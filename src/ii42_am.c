@@ -1102,13 +1102,11 @@ struct ii42_am_scan_opaque
     uint32_t *deferred_candidate_ids;
     uint32_t *deferred_query_ids;
     uint32_t *init_query_ids;
-    uint32_t *init_filtered_ids;
     char **init_query_tokens;
     bool *init_query_prefixes;
     bool *init_query_prefix_expanded;
     ArrayType *init_query_array;
     bool initialized;
-    bool use_sparse;
     bool verify_query_active;
     bool init_query_ids_managed;
     bool init_query_array_owned;
@@ -1117,7 +1115,6 @@ struct ii42_am_scan_opaque
     bool page_native_numeric_source;
     bool page_native_root_valid;
     size_t ranked_pos;
-    uint32_t next_zero_doc_id;
     AttrNumber verify_attnum;
     Oid verify_source_type;
     ii42_text_options verify_text_options;
@@ -28429,102 +28426,6 @@ ii42_am_append_visible_ranked_hits(
 }
 
 static bool
-ii42_am_sparse_weight_mask_supported(
-    const float *weight_mask,
-    size_t num_docs
-)
-{
-    size_t i;
-
-    if (weight_mask == NULL)
-    {
-        return true;
-    }
-
-    for (i = 0; i < num_docs; i++)
-    {
-        if (!isfinite(weight_mask[i]))
-        {
-            return false;
-        }
-    }
-
-    return true;
-}
-
-static bool
-ii42_am_sparse_weight_mask_nonnegative(
-    const float *weight_mask,
-    size_t num_docs
-)
-{
-    size_t i;
-
-    if (weight_mask == NULL)
-    {
-        return true;
-    }
-
-    for (i = 0; i < num_docs; i++)
-    {
-        if (weight_mask[i] < 0.0f)
-        {
-            return false;
-        }
-    }
-
-    return true;
-}
-
-static bool
-ii42_am_field_weights_supported(
-    const float *field_weights,
-    size_t num_fields
-)
-{
-    size_t i;
-
-    if (field_weights == NULL || num_fields == 0)
-    {
-        return false;
-    }
-
-    for (i = 0; i < num_fields; i++)
-    {
-        if (!isfinite(field_weights[i]))
-        {
-            return false;
-        }
-    }
-
-    return true;
-}
-
-static bool
-ii42_am_field_weights_nonnegative(
-    const float *field_weights,
-    size_t num_fields
-)
-{
-    size_t i;
-
-    if (field_weights == NULL || num_fields == 0)
-    {
-        return false;
-    }
-
-    for (i = 0; i < num_fields; i++)
-    {
-        if (field_weights[i] < 0.0f)
-        {
-            return false;
-        }
-    }
-
-    return true;
-}
-
-static bool
 ii42_am_sparse_posting_scores_strictly_positive(
     const ii42_am_cache_entry *entry
 )
@@ -28537,24 +28438,6 @@ ii42_am_sparse_posting_scores_strictly_positive(
      */
     return entry->generation.index.params.idf_method ==
         II42_METHOD_LUCENE;
-}
-
-static bool
-ii42_am_can_use_unsigned_sparse_path(
-    const ii42_am_cache_entry *entry,
-    const float *weight_mask
-)
-{
-    return entry->generation.segment_snapshot == NULL &&
-        entry->generation.index.indptr != NULL &&
-        entry->generation.index.indices != NULL &&
-        entry->generation.index.data != NULL &&
-        entry->generation.index.nonoccurrence == NULL &&
-        ii42_am_sparse_posting_scores_strictly_positive(entry) &&
-        ii42_am_sparse_weight_mask_nonnegative(
-            weight_mask,
-            entry->generation.index.num_docs
-        );
 }
 
 static bool
@@ -28641,18 +28524,6 @@ ii42_am_can_use_segment_impact_sparse_path(
     return true;
 }
 
-static bool
-ii42_am_can_use_legacy_sparse_path(
-    const ii42_am_cache_entry *entry
-)
-{
-    return entry != NULL &&
-        entry->generation.segment_snapshot == NULL &&
-        entry->generation.index.indptr != NULL &&
-        entry->generation.index.indices != NULL &&
-        entry->generation.index.data != NULL;
-}
-
 static ii42_status
 ii42_am_scores_from_ids(
     const ii42_am_cache_entry *entry,
@@ -28662,11 +28533,10 @@ ii42_am_scores_from_ids(
     float **scores_out
 )
 {
-    if (entry == NULL)
+    if (entry == NULL || entry->generation.segment_snapshot == NULL)
     {
         return II42_ERR_INVALID;
     }
-    if (entry->generation.segment_snapshot != NULL)
     {
         const ii42_segment_storage_snapshot *snapshot =
             entry->generation.segment_snapshot;
@@ -28684,24 +28554,13 @@ ii42_am_scores_from_ids(
             scores_out
         );
     }
-    return ii42_scores_from_ids(
-        &entry->generation.index,
-        query_ids,
-        query_len,
-        weight_mask,
-        scores_out
-    );
 }
 
 typedef struct ii42_am_posting_cursor
 {
-    const ii42_am_cache_entry *entry;
     const ii42_term_extent_list *term;
-    uint64 legacy_pos;
-    uint64 legacy_end;
     size_t extent_index;
     uint64 extent_pos;
-    bool segmented;
 } ii42_am_posting_cursor;
 
 static void
@@ -28712,23 +28571,18 @@ ii42_am_posting_cursor_init(
 )
 {
     memset(cursor, 0, sizeof(*cursor));
-    cursor->entry = entry;
     if (entry == NULL ||
+        entry->generation.segment_snapshot == NULL ||
         token_id >= entry->generation.index.vocab_size)
     {
         return;
     }
-    if (entry->generation.segment_snapshot != NULL)
     {
         const ii42_segment_storage_snapshot *snapshot =
             entry->generation.segment_snapshot;
 
-        cursor->segmented = true;
         cursor->term = &snapshot->read_view.terms[token_id];
-        return;
     }
-    cursor->legacy_pos = entry->generation.index.indptr[token_id];
-    cursor->legacy_end = entry->generation.index.indptr[token_id + 1];
 }
 
 static bool
@@ -28737,22 +28591,10 @@ ii42_am_posting_cursor_next(
     uint32_t *doc_id_out
 )
 {
-    if (cursor == NULL || doc_id_out == NULL || cursor->entry == NULL)
+    if (cursor == NULL || doc_id_out == NULL)
     {
         return false;
     }
-    if (!cursor->segmented)
-    {
-        if (cursor->legacy_pos >= cursor->legacy_end)
-        {
-            return false;
-        }
-        *doc_id_out = cursor->entry->generation.index.indices[
-            cursor->legacy_pos++
-        ];
-        return true;
-    }
-
     while (cursor->term != NULL &&
            cursor->extent_index < cursor->term->len)
     {
@@ -28794,12 +28636,7 @@ ii42_am_term_posting_count(
     }
     if (entry->generation.segment_snapshot == NULL)
     {
-        uint64 start = entry->generation.index.indptr[token_id];
-        uint64 end = entry->generation.index.indptr[token_id + 1];
-
-        return end - start > SIZE_MAX
-            ? SIZE_MAX
-            : (size_t) (end - start);
+        return 0;
     }
 
     {
@@ -28823,24 +28660,6 @@ ii42_am_term_posting_count(
     return count;
 }
 
-static inline void
-ii42_am_sparse_add_score(
-    ii42_am_cache_entry *entry,
-    uint32_t doc_id,
-    float score
-)
-{
-    if ((entry->workspace.candidate_workspace[doc_id] &
-         II42_WORKSPACE_TOUCHED) == 0)
-    {
-        entry->workspace.candidate_workspace[doc_id] |=
-            II42_WORKSPACE_TOUCHED;
-        entry->workspace.touched_doc_ids[
-            entry->workspace.touched_doc_len++
-        ] = doc_id;
-    }
-    entry->workspace.score_workspace[doc_id] += score;
-}
 
 static inline void
 ii42_am_unsigned_sparse_add_score(
@@ -29226,28 +29045,6 @@ ii42_am_filter_query_ids_for_sparse(
     return filtered_ids;
 }
 
-static float
-ii42_am_sparse_nonoccurrence_sum(
-    const ii42_index *index,
-    const uint32_t *query_ids,
-    size_t query_len
-)
-{
-    double sum = 0.0;
-    size_t i;
-
-    if (index->nonoccurrence == NULL)
-    {
-        return 0.0f;
-    }
-
-    for (i = 0; i < query_len; i++)
-    {
-        sum += (double) index->nonoccurrence[query_ids[i]];
-    }
-
-    return (float) sum;
-}
 
 static const uint64_t *
 ii42_am_document_tie_break_keys(const ii42_am_cache_entry *entry)
@@ -29338,196 +29135,6 @@ ii42_am_append_visible_zero_score_hits(
     return visible;
 }
 
-static void
-ii42_am_rank_signed_sparse_scores(
-    ii42_am_cache_entry *entry,
-    float base_score,
-    bool finalize_scores,
-    size_t requested_k,
-    ii42_topk_result *ranked_out
-)
-{
-    ii42_topk_result above_ranked = {0};
-    ii42_topk_result below_ranked = {0};
-    uint32_t *above_ids = NULL;
-    uint32_t *base_ids = NULL;
-    uint32_t *below_ids = NULL;
-    size_t above_len = 0;
-    size_t base_len = 0;
-    size_t below_len = 0;
-    size_t wanted_k;
-    size_t out_len = 0;
-    size_t i;
-    ii42_status status;
-
-    wanted_k = Min(requested_k, (size_t) entry->generation.index.num_docs);
-    memset(ranked_out, 0, sizeof(*ranked_out));
-    if (wanted_k == 0)
-    {
-        return;
-    }
-
-    ii42_am_init_ranked_storage(wanted_k, ranked_out);
-    if (entry->workspace.touched_doc_len > 0)
-    {
-        size_t bytes;
-
-        if (!ii42_am_checked_mul_size(
-                entry->workspace.touched_doc_len,
-                sizeof(*above_ids),
-                &bytes))
-        {
-            ii42_am_oom();
-        }
-        above_ids = malloc(bytes);
-        below_ids = malloc(bytes);
-        if (above_ids == NULL || below_ids == NULL)
-        {
-            free(above_ids);
-            free(below_ids);
-            ii42_am_oom();
-        }
-    }
-
-    /*
-     * Dense scoring adds the BM25+ non-occurrence constant after doc masks.
-     * Apply the same float operation only to touched docs; untouched docs all
-     * share base_score and are merged by stable incarnation order below.
-     */
-    for (i = 0; i < entry->workspace.touched_doc_len; i++)
-    {
-        uint32_t doc_id = entry->workspace.touched_doc_ids[i];
-        float final_score = entry->workspace.score_workspace[doc_id];
-
-        if (finalize_scores)
-        {
-            final_score += base_score;
-            entry->workspace.score_workspace[doc_id] = final_score;
-        }
-        if (final_score > base_score)
-        {
-            above_ids[above_len++] = doc_id;
-        }
-        else if (final_score < base_score)
-        {
-            below_ids[below_len++] = doc_id;
-        }
-    }
-
-    if (above_len > 0)
-    {
-        status = ii42_topk_subset_with_tie_breaks(
-            entry->workspace.score_workspace,
-            above_ids,
-            above_len,
-            wanted_k,
-            true,
-            false,
-            ii42_am_document_tie_break_keys(entry),
-            &above_ranked
-        );
-        if (status != II42_OK)
-        {
-            free(above_ids);
-            free(below_ids);
-            ii42_topk_result_free(ranked_out);
-            ereport(ERROR, (errmsg("failed to compute sparse top-k: %s",
-                                   ii42_strerror(status))));
-        }
-
-        for (i = 0; i < above_ranked.len && out_len < wanted_k; i++)
-        {
-            ranked_out->doc_ids[out_len] = above_ranked.doc_ids[i];
-            ranked_out->scores[out_len] = above_ranked.scores[i];
-            out_len++;
-        }
-    }
-
-    if (out_len < wanted_k)
-    {
-        size_t bytes;
-
-        if (!ii42_am_checked_mul_size(
-                entry->generation.index.num_docs,
-                sizeof(*base_ids),
-                &bytes))
-        {
-            free(above_ids);
-            free(below_ids);
-            ii42_topk_result_free(&above_ranked);
-            ii42_topk_result_free(ranked_out);
-            ii42_am_oom();
-        }
-        base_ids = malloc(bytes);
-        if (base_ids == NULL)
-        {
-            free(above_ids);
-            free(below_ids);
-            ii42_topk_result_free(&above_ranked);
-            ii42_topk_result_free(ranked_out);
-            ii42_am_oom();
-        }
-        for (i = 0; i < entry->generation.index.num_docs; i++)
-        {
-            if ((entry->workspace.candidate_workspace[i] &
-                 II42_WORKSPACE_TOUCHED) != 0 &&
-                entry->workspace.score_workspace[i] != base_score)
-            {
-                continue;
-            }
-            base_ids[base_len++] = (uint32_t) i;
-        }
-        ii42_am_sort_document_ids_by_tie_break(
-            entry,
-            base_ids,
-            base_len
-        );
-        for (i = 0; i < base_len && out_len < wanted_k; i++)
-        {
-            ranked_out->doc_ids[out_len] = base_ids[i];
-            ranked_out->scores[out_len] = base_score;
-            out_len++;
-        }
-    }
-
-    if (out_len < wanted_k && below_len > 0)
-    {
-        status = ii42_topk_subset_with_tie_breaks(
-            entry->workspace.score_workspace,
-            below_ids,
-            below_len,
-            wanted_k - out_len,
-            true,
-            false,
-            ii42_am_document_tie_break_keys(entry),
-            &below_ranked
-        );
-        if (status != II42_OK)
-        {
-            free(above_ids);
-            free(base_ids);
-            free(below_ids);
-            ii42_topk_result_free(&above_ranked);
-            ii42_topk_result_free(ranked_out);
-            ereport(ERROR, (errmsg("failed to compute sparse top-k: %s",
-                                   ii42_strerror(status))));
-        }
-
-        for (i = 0; i < below_ranked.len && out_len < wanted_k; i++)
-        {
-            ranked_out->doc_ids[out_len] = below_ranked.doc_ids[i];
-            ranked_out->scores[out_len] = below_ranked.scores[i];
-            out_len++;
-        }
-    }
-
-    ranked_out->len = out_len;
-    ii42_topk_result_free(&above_ranked);
-    ii42_topk_result_free(&below_ranked);
-    free(above_ids);
-    free(base_ids);
-    free(below_ids);
-}
 
 static void
 ii42_am_rank_unsigned_sparse_candidates_impl(
@@ -29922,308 +29529,6 @@ ii42_am_rank_unsigned_sparse_candidates_impl(
     free(zero_ids);
 }
 
-static void
-ii42_am_rank_signed_sparse_candidates_impl(
-    ii42_am_cache_entry *entry,
-    const uint32_t *candidate_ids,
-    size_t candidate_len,
-    const uint32_t *query_ids,
-    size_t query_len,
-    const float *weight_mask,
-    size_t limit,
-    bool positive_only,
-    ii42_topk_result *ranked_out
-)
-{
-    ii42_topk_result above_ranked = {0};
-    ii42_topk_result below_ranked = {0};
-    uint32_t *filtered_ids = NULL;
-    uint32_t *above_ids = NULL;
-    uint32_t *base_ids = NULL;
-    uint32_t *below_ids = NULL;
-    size_t filtered_len = 0;
-    size_t above_len = 0;
-    size_t base_len = 0;
-    size_t below_len = 0;
-    size_t out_len = 0;
-    size_t wanted;
-    size_t bytes;
-    size_t i;
-    float base_score;
-    ii42_status status;
-
-    wanted = Min(limit, candidate_len);
-    memset(ranked_out, 0, sizeof(*ranked_out));
-    if (wanted == 0)
-    {
-        return;
-    }
-
-    ii42_am_cache_ensure_sparse_workspace(entry);
-    ii42_am_cache_ensure_candidate_workspace(entry);
-    ii42_am_cache_reset_signed_sparse_workspace(entry);
-    ii42_am_init_ranked_storage(wanted, ranked_out);
-    filtered_ids = ii42_am_filter_query_ids_for_sparse(
-        &entry->generation.index,
-        query_ids,
-        query_len,
-        &filtered_len
-    );
-    for (i = 0; i < candidate_len; i++)
-    {
-        entry->workspace.candidate_workspace[candidate_ids[i]] |=
-            II42_WORKSPACE_CANDIDATE;
-    }
-
-    for (i = 0; i < filtered_len; i++)
-    {
-        uint32_t token_id = filtered_ids[i];
-        uint64_t start = entry->generation.index.indptr[token_id];
-        uint64_t end = entry->generation.index.indptr[token_id + 1];
-        uint64_t j;
-
-        for (j = start; j < end; j++)
-        {
-            uint32_t doc_id = entry->generation.index.indices[j];
-
-            if ((entry->workspace.candidate_workspace[doc_id] &
-                 II42_WORKSPACE_CANDIDATE) == 0)
-            {
-                continue;
-            }
-            ii42_am_sparse_add_score(
-                entry,
-                doc_id,
-                entry->generation.index.data[j]
-            );
-        }
-    }
-
-    ii42_am_apply_sparse_weight_mask(entry, weight_mask);
-    base_score = ii42_am_sparse_nonoccurrence_sum(
-        &entry->generation.index,
-        filtered_ids,
-        filtered_len
-    );
-
-    if (entry->workspace.touched_doc_len > 0)
-    {
-        if (!ii42_am_checked_mul_size(
-                entry->workspace.touched_doc_len,
-                sizeof(*above_ids),
-                &bytes))
-        {
-            ii42_am_clear_sparse_candidate_flags(
-                entry,
-                candidate_ids,
-                candidate_len
-            );
-            ii42_am_cache_reset_signed_sparse_workspace(entry);
-            ii42_topk_result_free(ranked_out);
-            free(filtered_ids);
-            ii42_am_oom();
-        }
-        above_ids = malloc(bytes);
-        below_ids = malloc(bytes);
-        if (above_ids == NULL || below_ids == NULL)
-        {
-            free(above_ids);
-            free(below_ids);
-            ii42_am_clear_sparse_candidate_flags(
-                entry,
-                candidate_ids,
-                candidate_len
-            );
-            ii42_am_cache_reset_signed_sparse_workspace(entry);
-            ii42_topk_result_free(ranked_out);
-            free(filtered_ids);
-            ii42_am_oom();
-        }
-    }
-
-    /*
-     * Candidate-restricted ranking must still account for untouched docs:
-     * with BM25+ they carry base_score, and with negative weights/masks they
-     * can outrank touched docs that were pushed below the base.
-     */
-    for (i = 0; i < entry->workspace.touched_doc_len; i++)
-    {
-        uint32_t doc_id = entry->workspace.touched_doc_ids[i];
-        float final_score = entry->workspace.score_workspace[doc_id] +
-            base_score;
-
-        entry->workspace.score_workspace[doc_id] = final_score;
-        if (positive_only && final_score <= 0.0f)
-        {
-            continue;
-        }
-        if (final_score > base_score)
-        {
-            above_ids[above_len++] = doc_id;
-        }
-        else if (final_score < base_score)
-        {
-            below_ids[below_len++] = doc_id;
-        }
-    }
-
-    if (above_len > 0)
-    {
-        status = ii42_topk_subset_with_tie_breaks(
-            entry->workspace.score_workspace,
-            above_ids,
-            above_len,
-            wanted,
-            true,
-            false,
-            ii42_am_document_tie_break_keys(entry),
-            &above_ranked
-        );
-        if (status != II42_OK)
-        {
-            ii42_topk_result_free(&above_ranked);
-            ii42_topk_result_free(&below_ranked);
-            ii42_topk_result_free(ranked_out);
-            ii42_am_clear_sparse_candidate_flags(
-                entry,
-                candidate_ids,
-                candidate_len
-            );
-            ii42_am_cache_reset_signed_sparse_workspace(entry);
-            free(filtered_ids);
-            free(above_ids);
-            free(base_ids);
-            free(below_ids);
-            ereport(ERROR, (errmsg("failed to rank sparse candidates: %s",
-                                   ii42_strerror(status))));
-        }
-
-        for (i = 0; i < above_ranked.len && out_len < wanted; i++)
-        {
-            ranked_out->doc_ids[out_len] = above_ranked.doc_ids[i];
-            ranked_out->scores[out_len] = above_ranked.scores[i];
-            out_len++;
-        }
-    }
-
-    if (out_len < wanted && (!positive_only || base_score > 0.0f))
-    {
-        if (!ii42_am_checked_mul_size(
-                candidate_len,
-                sizeof(*base_ids),
-                &bytes))
-        {
-            ii42_topk_result_free(&above_ranked);
-            ii42_topk_result_free(&below_ranked);
-            ii42_topk_result_free(ranked_out);
-            ii42_am_clear_sparse_candidate_flags(
-                entry,
-                candidate_ids,
-                candidate_len
-            );
-            ii42_am_cache_reset_signed_sparse_workspace(entry);
-            free(filtered_ids);
-            free(above_ids);
-            free(below_ids);
-            ii42_am_oom();
-        }
-        base_ids = malloc(bytes);
-        if (base_ids == NULL)
-        {
-            ii42_topk_result_free(&above_ranked);
-            ii42_topk_result_free(&below_ranked);
-            ii42_topk_result_free(ranked_out);
-            ii42_am_clear_sparse_candidate_flags(
-                entry,
-                candidate_ids,
-                candidate_len
-            );
-            ii42_am_cache_reset_signed_sparse_workspace(entry);
-            free(filtered_ids);
-            free(above_ids);
-            free(below_ids);
-            ii42_am_oom();
-        }
-
-        for (i = 0; i < candidate_len; i++)
-        {
-            uint32_t doc_id = candidate_ids[i];
-
-            if ((entry->workspace.candidate_workspace[doc_id] &
-                 II42_WORKSPACE_TOUCHED) != 0 &&
-                entry->workspace.score_workspace[doc_id] != base_score)
-            {
-                continue;
-            }
-            base_ids[base_len++] = doc_id;
-        }
-        ii42_am_sort_document_ids_by_tie_break(
-            entry,
-            base_ids,
-            base_len
-        );
-
-        for (i = 0; i < base_len && out_len < wanted; i++)
-        {
-            ranked_out->doc_ids[out_len] = base_ids[i];
-            ranked_out->scores[out_len] = base_score;
-            out_len++;
-        }
-    }
-
-    if (out_len < wanted && below_len > 0)
-    {
-        status = ii42_topk_subset_with_tie_breaks(
-            entry->workspace.score_workspace,
-            below_ids,
-            below_len,
-            wanted - out_len,
-            true,
-            false,
-            ii42_am_document_tie_break_keys(entry),
-            &below_ranked
-        );
-        if (status != II42_OK)
-        {
-            ii42_topk_result_free(&above_ranked);
-            ii42_topk_result_free(&below_ranked);
-            ii42_topk_result_free(ranked_out);
-            ii42_am_clear_sparse_candidate_flags(
-                entry,
-                candidate_ids,
-                candidate_len
-            );
-            ii42_am_cache_reset_signed_sparse_workspace(entry);
-            free(filtered_ids);
-            free(above_ids);
-            free(base_ids);
-            free(below_ids);
-            ereport(ERROR, (errmsg("failed to rank sparse candidates: %s",
-                                   ii42_strerror(status))));
-        }
-
-        for (i = 0; i < below_ranked.len && out_len < wanted; i++)
-        {
-            ranked_out->doc_ids[out_len] = below_ranked.doc_ids[i];
-            ranked_out->scores[out_len] = below_ranked.scores[i];
-            out_len++;
-        }
-    }
-
-    ranked_out->len = out_len;
-    ii42_topk_result_free(&above_ranked);
-    ii42_topk_result_free(&below_ranked);
-    ii42_am_clear_sparse_candidate_flags(
-        entry,
-        candidate_ids,
-        candidate_len
-    );
-    ii42_am_cache_reset_signed_sparse_workspace(entry);
-    free(filtered_ids);
-    free(above_ids);
-    free(base_ids);
-    free(below_ids);
-}
 
 static void
 ii42_am_rank_unsigned_sparse_candidates(
@@ -30266,146 +29571,8 @@ ii42_am_rank_unsigned_sparse_candidates(
     PG_END_TRY();
 }
 
-static void
-ii42_am_rank_signed_sparse_candidates(
-    ii42_am_cache_entry *entry,
-    const uint32_t *candidate_ids,
-    size_t candidate_len,
-    const uint32_t *query_ids,
-    size_t query_len,
-    const float *weight_mask,
-    size_t limit,
-    bool positive_only,
-    ii42_topk_result *ranked_out
-)
-{
-    PG_TRY();
-    {
-        ii42_am_rank_signed_sparse_candidates_impl(
-            entry,
-            candidate_ids,
-            candidate_len,
-            query_ids,
-            query_len,
-            weight_mask,
-            limit,
-            positive_only,
-            ranked_out
-        );
-    }
-    PG_CATCH();
-    {
-        ii42_topk_result_free(ranked_out);
-        ii42_am_clear_sparse_candidate_flags(
-            entry,
-            candidate_ids,
-            candidate_len
-        );
-        ii42_am_cache_reset_signed_sparse_workspace(entry);
-        PG_RE_THROW();
-    }
-    PG_END_TRY();
-}
 
-static void
-ii42_am_rank_all_signed_sparse_impl(
-    ii42_am_cache_entry *entry,
-    const uint32_t *query_ids,
-    size_t query_len,
-    ii42_topk_result *ranked_out,
-    uint32_t **filtered_ids_owner
-)
-{
-    uint32_t *filtered_ids;
-    size_t filtered_len = 0;
-    size_t i;
-    float base_score;
 
-    memset(ranked_out, 0, sizeof(*ranked_out));
-    if (entry->generation.index.num_docs == 0)
-    {
-        return;
-    }
-
-    ii42_am_cache_ensure_sparse_workspace(entry);
-    ii42_am_cache_ensure_candidate_workspace(entry);
-    ii42_am_cache_reset_signed_sparse_workspace(entry);
-    *filtered_ids_owner = ii42_am_filter_query_ids_for_sparse(
-        &entry->generation.index,
-        query_ids,
-        query_len,
-        &filtered_len
-    );
-    filtered_ids = *filtered_ids_owner;
-
-    for (i = 0; i < filtered_len; i++)
-    {
-        uint32_t token_id = filtered_ids[i];
-        uint64_t start = entry->generation.index.indptr[token_id];
-        uint64_t end = entry->generation.index.indptr[token_id + 1];
-        uint64_t j;
-
-        for (j = start; j < end; j++)
-        {
-            uint32_t doc_id = entry->generation.index.indices[j];
-
-            ii42_am_sparse_add_score(
-                entry,
-                doc_id,
-                entry->generation.index.data[j]
-            );
-        }
-    }
-
-    base_score = ii42_am_sparse_nonoccurrence_sum(
-        &entry->generation.index,
-        filtered_ids,
-        filtered_len
-    );
-    ii42_am_rank_signed_sparse_scores(
-        entry,
-        base_score,
-        true,
-        entry->generation.index.num_docs,
-        ranked_out
-    );
-    ii42_am_cache_reset_signed_sparse_workspace(entry);
-    free(filtered_ids);
-    *filtered_ids_owner = NULL;
-}
-
-static void
-ii42_am_rank_all_signed_sparse(
-    ii42_am_cache_entry *entry,
-    const uint32_t *query_ids,
-    size_t query_len,
-    ii42_topk_result *ranked_out
-)
-{
-    uint32_t **filtered_ids_owner;
-
-    filtered_ids_owner = palloc0(sizeof(*filtered_ids_owner));
-    PG_TRY();
-    {
-        ii42_am_rank_all_signed_sparse_impl(
-            entry,
-            query_ids,
-            query_len,
-            ranked_out,
-            filtered_ids_owner
-        );
-    }
-    PG_CATCH();
-    {
-        free(*filtered_ids_owner);
-        ii42_am_cache_reset_signed_sparse_workspace(entry);
-        ii42_topk_result_free(ranked_out);
-        pfree(filtered_ids_owner);
-        PG_RE_THROW();
-    }
-    PG_END_TRY();
-    pfree(filtered_ids_owner);
-}
 
 static void
 ii42_am_prepare_search_state_unsigned_sparse(
@@ -30575,498 +29742,8 @@ ii42_am_prepare_search_state_unsigned_sparse(
     ii42_am_search_prepare_cleanup_release(cleanup, false);
 }
 
-static void
-ii42_am_prepare_search_state_sparse(
-    ii42_am_cache_entry *entry,
-    Relation heapRelation,
-    const uint32_t *query_ids,
-    size_t query_len,
-    const float *weight_mask,
-    size_t requested_k,
-    ii42_search_state *state_out
-)
-{
-    ii42_am_search_prepare_cleanup *cleanup;
-    uint32_t *filtered_ids = NULL;
-    size_t filtered_len = 0;
-    size_t visible = 0;
-    size_t wanted_k;
-    size_t i;
-    size_t rank_limit;
-    size_t rank_max;
-    float base_score;
 
-    wanted_k = Min(requested_k, (size_t) entry->generation.index.num_docs);
-    memset(state_out, 0, sizeof(*state_out));
-    if (wanted_k == 0)
-    {
-        return;
-    }
 
-    cleanup = palloc0(sizeof(*cleanup));
-    cleanup->entry = entry;
-    cleanup->state = state_out;
-    cleanup->workspace_kind = II42_AM_SEARCH_WORKSPACE_SIGNED;
-    PG_TRY();
-    {
-        ii42_am_visibility_begin(
-            heapRelation,
-            &cleanup->visibility
-        );
-        ii42_am_cache_ensure_sparse_workspace(entry);
-        ii42_am_cache_ensure_candidate_workspace(entry);
-        ii42_am_cache_reset_signed_sparse_workspace(entry);
-        filtered_ids = ii42_am_filter_query_ids_for_sparse(
-            &entry->generation.index,
-            query_ids,
-            query_len,
-            &filtered_len
-        );
-        cleanup->native[0] = filtered_ids;
-
-        for (i = 0; i < filtered_len; i++)
-        {
-            uint32_t token_id = filtered_ids[i];
-            uint64_t start = entry->generation.index.indptr[token_id];
-            uint64_t end = entry->generation.index.indptr[token_id + 1];
-            uint64_t j;
-
-            for (j = start; j < end; j++)
-            {
-                uint32_t doc_id = entry->generation.index.indices[j];
-
-                ii42_am_sparse_add_score(
-                    entry,
-                    doc_id,
-                    entry->generation.index.data[j]
-                );
-            }
-        }
-
-        ii42_am_apply_sparse_weight_mask(entry, weight_mask);
-        base_score = ii42_am_sparse_nonoccurrence_sum(
-            &entry->generation.index,
-            filtered_ids,
-            filtered_len
-        );
-        ii42_am_init_search_result(wanted_k, state_out);
-        rank_max = entry->generation.index.num_docs;
-        rank_limit = Min(wanted_k, rank_max);
-        while (rank_limit > 0)
-        {
-            ii42_am_rank_signed_sparse_scores(
-                entry,
-                base_score,
-                rank_limit == wanted_k,
-                rank_limit,
-                &cleanup->ranked
-            );
-            visible = ii42_am_append_visible_ranked_hits(
-                entry,
-                &cleanup->ranked,
-                wanted_k,
-                &cleanup->visibility,
-                state_out
-            );
-            if (visible >= wanted_k || rank_limit >= rank_max)
-            {
-                break;
-            }
-
-            ii42_topk_result_free(&cleanup->ranked);
-            ii42_am_search_state_reset(state_out);
-            ii42_am_init_search_result(wanted_k, state_out);
-            rank_limit = ii42_am_next_visibility_rank_limit(
-                rank_limit,
-                wanted_k,
-                rank_max
-            );
-        }
-
-        state_out->topk.len = visible;
-    }
-    PG_CATCH();
-    {
-        ii42_am_search_prepare_cleanup_release(cleanup, true);
-        PG_RE_THROW();
-    }
-    PG_END_TRY();
-    ii42_am_search_prepare_cleanup_release(cleanup, false);
-}
-
-static void
-ii42_am_prepare_field_tokens_search_state_unsigned_sparse(
-    ii42_am_cache_entry *entry,
-    Relation heapRelation,
-    char **query_tokens,
-    size_t query_len,
-    int *field_indexes,
-    float *field_weights,
-    size_t num_fields,
-    const float *weight_mask,
-    size_t requested_k,
-    ii42_search_state *state_out
-)
-{
-    ii42_am_search_prepare_cleanup *cleanup;
-    size_t wanted_k;
-    size_t visible = 0;
-    size_t rank_limit;
-    size_t rank_max;
-    size_t field_idx;
-    size_t i;
-    ii42_status status;
-
-    wanted_k = Min(requested_k, (size_t) entry->generation.index.num_docs);
-    memset(state_out, 0, sizeof(*state_out));
-    if (wanted_k == 0)
-    {
-        return;
-    }
-
-    cleanup = palloc0(sizeof(*cleanup));
-    cleanup->entry = entry;
-    cleanup->state = state_out;
-    cleanup->workspace_kind = II42_AM_SEARCH_WORKSPACE_UNSIGNED;
-    PG_TRY();
-    {
-    /*
-     * Field-aware scoring has the same non-negative hot path when all field
-     * weights are >= 0 and there is no BM25+ base score. Negative boosts must
-     * stay on the signed path so zero-score docs can outrank penalized docs.
-     */
-    ii42_am_visibility_begin(heapRelation, &cleanup->visibility);
-    ii42_am_cache_ensure_sparse_workspace(entry);
-    ii42_am_cache_reset_sparse_workspace(entry);
-
-    for (field_idx = 0; field_idx < num_fields; field_idx++)
-    {
-        char **field_tokens = NULL;
-        uint32_t *query_ids = NULL;
-        size_t query_id_len = 0;
-        uint32_t *filtered_ids = NULL;
-        size_t filtered_len = 0;
-        size_t bytes;
-        float field_weight = field_weights[field_idx];
-
-        if (field_weight == 0.0f)
-        {
-            continue;
-        }
-
-        if (!ii42_am_checked_mul_size(
-                query_len,
-                sizeof(*field_tokens),
-                &bytes))
-        {
-            ereport(ERROR, (errmsg("ii42 query is too large")));
-        }
-        field_tokens = palloc0(bytes);
-        for (i = 0; i < query_len; i++)
-        {
-            field_tokens[i] = ii42_am_make_field_token(
-                field_indexes[field_idx],
-                query_tokens[i]
-            );
-        }
-
-        status = ii42_am_query_token_ids_cached(
-            entry,
-            field_tokens,
-            query_len,
-            &query_ids,
-            &query_id_len
-        );
-        cleanup->native[0] = query_ids;
-        for (i = 0; i < query_len; i++)
-        {
-            pfree(field_tokens[i]);
-        }
-        pfree(field_tokens);
-        if (status != II42_OK)
-        {
-            ereport(ERROR, (errmsg("failed to resolve field query tokens: %s",
-                                   ii42_strerror(status))));
-        }
-
-        filtered_ids = ii42_am_filter_query_ids_for_sparse(
-            &entry->generation.index,
-            query_ids,
-            query_id_len,
-            &filtered_len
-        );
-        cleanup->native[1] = filtered_ids;
-        free(query_ids);
-        cleanup->native[0] = NULL;
-
-        for (i = 0; i < filtered_len; i++)
-        {
-            uint32_t token_id = filtered_ids[i];
-            uint64_t start = entry->generation.index.indptr[token_id];
-            uint64_t end = entry->generation.index.indptr[token_id + 1];
-            uint64_t j;
-
-            for (j = start; j < end; j++)
-            {
-                uint32_t doc_id = entry->generation.index.indices[j];
-                float score = entry->generation.index.data[j] * field_weight;
-
-                ii42_am_unsigned_sparse_add_score(
-                    entry,
-                    doc_id,
-                    score
-                );
-            }
-        }
-        free(filtered_ids);
-        cleanup->native[1] = NULL;
-    }
-
-    ii42_am_apply_sparse_weight_mask(entry, weight_mask);
-    ii42_am_init_search_result(wanted_k, state_out);
-    rank_max = entry->workspace.touched_doc_len;
-    rank_limit = Min(wanted_k, rank_max);
-    while (rank_limit > 0)
-    {
-        status = ii42_topk_subset_with_tie_breaks(
-            entry->workspace.score_workspace,
-            entry->workspace.touched_doc_ids,
-            entry->workspace.touched_doc_len,
-            rank_limit,
-            true,
-            true,
-            ii42_am_document_tie_break_keys(entry),
-            &cleanup->ranked
-        );
-        if (status != II42_OK)
-        {
-            ereport(ERROR, (errmsg("failed to compute field-aware top-k: %s",
-                                   ii42_strerror(status))));
-        }
-
-        visible = ii42_am_append_visible_ranked_hits(
-            entry,
-            &cleanup->ranked,
-            wanted_k,
-            &cleanup->visibility,
-            state_out
-        );
-        if (visible >= wanted_k || rank_limit >= rank_max)
-        {
-            break;
-        }
-
-        /*
-         * Keep MVCC catch-up bounded. Full positive reranking is only reached
-         * after several failed expansions, not for the first invisible top hit.
-         */
-        ii42_topk_result_free(&cleanup->ranked);
-        ii42_am_search_state_reset(state_out);
-        ii42_am_init_search_result(wanted_k, state_out);
-        rank_limit = ii42_am_next_visibility_rank_limit(
-            rank_limit,
-            wanted_k,
-            rank_max
-        );
-    }
-
-    /*
-     * Field-aware unsigned scoring follows the same ordering rule as the
-     * single-field path: all positive visible docs must be considered before
-     * zero-score fallback docs are emitted.
-     */
-    visible = ii42_am_append_visible_zero_score_hits(
-        entry,
-        wanted_k,
-        &cleanup->visibility,
-        state_out
-    );
-
-    state_out->topk.len = visible;
-    }
-    PG_CATCH();
-    {
-        ii42_am_search_prepare_cleanup_release(cleanup, true);
-        PG_RE_THROW();
-    }
-    PG_END_TRY();
-    ii42_am_search_prepare_cleanup_release(cleanup, false);
-}
-
-static void
-ii42_am_prepare_field_tokens_search_state_sparse(
-    ii42_am_cache_entry *entry,
-    Relation heapRelation,
-    char **query_tokens,
-    size_t query_len,
-    int *field_indexes,
-    float *field_weights,
-    size_t num_fields,
-    const float *weight_mask,
-    size_t requested_k,
-    ii42_search_state *state_out
-)
-{
-    ii42_am_search_prepare_cleanup *cleanup;
-    size_t wanted_k;
-    size_t visible = 0;
-    size_t field_idx;
-    size_t i;
-    float base_score = 0.0f;
-    size_t rank_limit;
-    size_t rank_max;
-    ii42_status status;
-
-    wanted_k = Min(requested_k, (size_t) entry->generation.index.num_docs);
-    memset(state_out, 0, sizeof(*state_out));
-    if (wanted_k == 0)
-    {
-        return;
-    }
-
-    cleanup = palloc0(sizeof(*cleanup));
-    cleanup->entry = entry;
-    cleanup->state = state_out;
-    cleanup->workspace_kind = II42_AM_SEARCH_WORKSPACE_SIGNED;
-    PG_TRY();
-    {
-    ii42_am_visibility_begin(heapRelation, &cleanup->visibility);
-    ii42_am_cache_ensure_sparse_workspace(entry);
-    ii42_am_cache_ensure_candidate_workspace(entry);
-    ii42_am_cache_reset_signed_sparse_workspace(entry);
-
-    for (field_idx = 0; field_idx < num_fields; field_idx++)
-    {
-        char **field_tokens = NULL;
-        uint32_t *query_ids = NULL;
-        size_t query_id_len = 0;
-        uint32_t *filtered_ids = NULL;
-        size_t filtered_len = 0;
-        size_t bytes;
-        float field_weight = field_weights[field_idx];
-
-        if (field_weight == 0.0f)
-        {
-            continue;
-        }
-
-        if (!ii42_am_checked_mul_size(
-                query_len,
-                sizeof(*field_tokens),
-                &bytes))
-        {
-            ereport(ERROR, (errmsg("ii42 query is too large")));
-        }
-        field_tokens = palloc0(bytes);
-        for (i = 0; i < query_len; i++)
-        {
-            field_tokens[i] = ii42_am_make_field_token(
-                field_indexes[field_idx],
-                query_tokens[i]
-            );
-        }
-
-        status = ii42_am_query_token_ids_cached(
-            entry,
-            field_tokens,
-            query_len,
-            &query_ids,
-            &query_id_len
-        );
-        cleanup->native[0] = query_ids;
-        for (i = 0; i < query_len; i++)
-        {
-            pfree(field_tokens[i]);
-        }
-        pfree(field_tokens);
-        if (status != II42_OK)
-        {
-            ereport(ERROR, (errmsg("failed to resolve field query tokens: %s",
-                                   ii42_strerror(status))));
-        }
-
-        filtered_ids = ii42_am_filter_query_ids_for_sparse(
-            &entry->generation.index,
-            query_ids,
-            query_id_len,
-            &filtered_len
-        );
-        cleanup->native[1] = filtered_ids;
-        free(query_ids);
-        cleanup->native[0] = NULL;
-        base_score += ii42_am_sparse_nonoccurrence_sum(
-            &entry->generation.index,
-            filtered_ids,
-            filtered_len
-        ) * field_weight;
-
-        for (i = 0; i < filtered_len; i++)
-        {
-            uint32_t token_id = filtered_ids[i];
-            uint64_t start;
-            uint64_t end;
-            uint64_t j;
-
-            start = entry->generation.index.indptr[token_id];
-            end = entry->generation.index.indptr[token_id + 1];
-            for (j = start; j < end; j++)
-            {
-                uint32_t doc_id = entry->generation.index.indices[j];
-                float score = entry->generation.index.data[j] * field_weight;
-
-                ii42_am_sparse_add_score(entry, doc_id, score);
-            }
-        }
-        free(filtered_ids);
-        cleanup->native[1] = NULL;
-    }
-
-    ii42_am_apply_sparse_weight_mask(entry, weight_mask);
-    ii42_am_init_search_result(wanted_k, state_out);
-    rank_max = entry->generation.index.num_docs;
-    rank_limit = Min(wanted_k, rank_max);
-    while (rank_limit > 0)
-    {
-        ii42_am_rank_signed_sparse_scores(
-            entry,
-            base_score,
-            rank_limit == wanted_k,
-            rank_limit,
-            &cleanup->ranked
-        );
-
-        visible = ii42_am_append_visible_ranked_hits(
-            entry,
-            &cleanup->ranked,
-            wanted_k,
-            &cleanup->visibility,
-            state_out
-        );
-        if (visible >= wanted_k || rank_limit >= rank_max)
-        {
-            break;
-        }
-
-        ii42_topk_result_free(&cleanup->ranked);
-        ii42_am_search_state_reset(state_out);
-        ii42_am_init_search_result(wanted_k, state_out);
-        rank_limit = ii42_am_next_visibility_rank_limit(
-            rank_limit,
-            wanted_k,
-            rank_max
-        );
-    }
-
-    state_out->topk.len = visible;
-    }
-    PG_CATCH();
-    {
-        ii42_am_search_prepare_cleanup_release(cleanup, true);
-        PG_RE_THROW();
-    }
-    PG_END_TRY();
-    ii42_am_search_prepare_cleanup_release(cleanup, false);
-}
 
 static void
 ii42_am_scan_opaque_reset(ii42_am_scan_opaque *opaque)
@@ -31100,7 +29777,6 @@ ii42_am_scan_opaque_reset(ii42_am_scan_opaque *opaque)
     ii42_am_search_state_reset(&opaque->page_native_state);
     free(opaque->deferred_candidate_ids);
     free(opaque->deferred_query_ids);
-    free(opaque->init_filtered_ids);
     if (opaque->init_query_ids_managed)
     {
         if (opaque->init_query_ids != NULL)
@@ -31115,10 +29791,6 @@ ii42_am_scan_opaque_reset(ii42_am_scan_opaque *opaque)
     if (opaque->heap_relation_owned && opaque->heap_relation != NULL)
     {
         table_close(opaque->heap_relation, AccessShareLock);
-    }
-    if (opaque->use_sparse && opaque->entry != NULL)
-    {
-        ii42_am_cache_reset_sparse_workspace(opaque->entry);
     }
     if (opaque->entry != NULL)
     {
@@ -31589,134 +30261,38 @@ ii42_am_scan_init(IndexScanDesc scan, ii42_am_scan_opaque *opaque)
         opaque->init_query_ids_managed = false;
     }
 
-    opaque->use_sparse = ii42_am_can_use_unsigned_sparse_path(
-        opaque->entry,
-        NULL
-    );
-    if (opaque->use_sparse)
     {
-        uint32_t *filtered_ids = NULL;
-        size_t filtered_len = 0;
+        float *scores = NULL;
 
-        ii42_am_cache_ensure_sparse_workspace(opaque->entry);
-        ii42_am_cache_reset_sparse_workspace(opaque->entry);
-        /*
-         * This ordered-scan path is latency-sensitive enough that even a
-         * non-inlined helper call is measurable. Keep the tiny filter loop
-         * local and leave the shared helper for candidate/direct ranking paths
-         * where correctness cleanup is more important than sub-millisecond
-         * call overhead.
-         */
-        if (query_len > 0)
-        {
-            filtered_ids = malloc(sizeof(*filtered_ids) * query_len);
-            if (filtered_ids == NULL)
-            {
-                ereport(ERROR, (errmsg("out of memory while filtering query ids")));
-            }
-            opaque->init_filtered_ids = filtered_ids;
-        }
-
-        for (i = 0; i < query_len; i++)
-        {
-            if (query_ids[i] < opaque->entry->generation.index.vocab_size)
-            {
-                filtered_ids[filtered_len++] = query_ids[i];
-            }
-        }
-
-        for (i = 0; i < filtered_len; i++)
-        {
-            uint32_t token_id = filtered_ids[i];
-            uint64_t start = opaque->entry->generation.index.indptr[token_id];
-            uint64_t end = opaque->entry->generation.index.indptr[token_id + 1];
-            uint64_t j;
-
-            for (j = start; j < end; j++)
-            {
-                uint32_t doc_id = opaque->entry->generation.index.indices[j];
-
-                if (opaque->entry->workspace.score_workspace[doc_id] == 0.0f)
-                {
-                    opaque->entry->workspace.touched_doc_ids[
-                        opaque->entry->workspace.touched_doc_len++
-                    ] = doc_id;
-                }
-                opaque->entry->workspace.score_workspace[doc_id] +=
-                    opaque->entry->generation.index.data[j];
-            }
-        }
-
-        status = ii42_topk_subset_with_tie_breaks(
-            opaque->entry->workspace.score_workspace,
-            opaque->entry->workspace.touched_doc_ids,
-            opaque->entry->workspace.touched_doc_len,
-            opaque->entry->workspace.touched_doc_len,
-            true,
-            true,
-            ii42_am_document_tie_break_keys(opaque->entry),
-            &opaque->ranked
+        status = ii42_am_scores_from_ids(
+            opaque->entry,
+            query_ids,
+            query_len,
+            NULL,
+            &scores
         );
-        free(filtered_ids);
-        opaque->init_filtered_ids = NULL;
+        if (status == II42_OK)
+        {
+            status = ii42_topk_with_tie_breaks(
+                scores,
+                opaque->entry->generation.index.num_docs,
+                opaque->entry->generation.index.num_docs,
+                true,
+                ii42_am_document_tie_break_keys(opaque->entry),
+                &opaque->ranked
+            );
+        }
+        free(scores);
         if (status != II42_OK)
         {
-            ii42_am_cache_reset_sparse_workspace(opaque->entry);
-            ereport(ERROR, (errmsg("failed to compute ordered sparse scan: %s",
-                                   ii42_strerror(status))));
-        }
-    }
-    else
-    {
-        if (opaque->entry->generation.segment_snapshot != NULL)
-        {
-            float *scores = NULL;
-
-            status = ii42_am_scores_from_ids(
-                opaque->entry,
-                query_ids,
-                query_len,
-                NULL,
-                &scores
-            );
-            if (status == II42_OK)
-            {
-                status = ii42_topk_with_tie_breaks(
-                    scores,
-                    opaque->entry->generation.index.num_docs,
-                    opaque->entry->generation.index.num_docs,
-                    true,
-                    ii42_am_document_tie_break_keys(opaque->entry),
-                    &opaque->ranked
-                );
-            }
-            free(scores);
-            if (status != II42_OK)
-            {
-                ereport(
-                    ERROR,
-                    (
-                        errmsg(
-                            "failed to compute ordered segment scan: %s",
-                            ii42_strerror(status)
-                        )
+            ereport(
+                ERROR,
+                (
+                    errmsg(
+                        "failed to compute ordered segment scan: %s",
+                        ii42_strerror(status)
                     )
-                );
-            }
-        }
-        else
-        {
-            /*
-             * BM25+ non-occurrence gives every untouched document a shared
-             * base score. Build a complete signed sparse ranking and disable
-             * the old zero-tail iterator so the scan does not duplicate
-             * base-score docs.
-             */
-            ii42_am_rank_all_signed_sparse(
-                opaque->entry,
-                query_ids,
-                query_len,
-                &opaque->ranked
+                )
             );
         }
     }
@@ -31825,38 +30401,6 @@ ii42_am_scan_next_hit(
         if (ii42_am_scan_expand_deferred_ordered_ranking(opaque))
         {
             continue;
-        }
-
-        if (!opaque->use_sparse)
-        {
-            return false;
-        }
-
-        while (opaque->next_zero_doc_id < opaque->entry->generation.index.num_docs)
-        {
-            uint32_t doc_id = opaque->next_zero_doc_id++;
-
-            if (opaque->entry->workspace.score_workspace[doc_id] > 0.0f)
-            {
-                continue;
-            }
-            if (!ii42_am_tid_visible(&opaque->visibility,
-                                           &opaque->entry->generation.doc_tids[doc_id]))
-            {
-                continue;
-            }
-            if (opaque->verify_query_active &&
-                !ii42_am_scan_doc_matches_verify_query(
-                    opaque,
-                    &opaque->entry->generation.doc_tids[doc_id]))
-            {
-                continue;
-            }
-
-            *tid_out = opaque->entry->generation.doc_tids[doc_id];
-            *doc_id_out = doc_id;
-            *score_out = 0.0f;
-            return true;
         }
 
         return false;
@@ -33281,47 +31825,17 @@ ii42_am_prepare_search_state(
             entry->generation.index.num_docs
         );
         cleanup->managed[0] = weight_mask;
-        if (ii42_am_can_use_legacy_sparse_path(entry) &&
-            ii42_am_sparse_weight_mask_supported(
-                weight_mask,
-                entry->generation.index.num_docs))
-        {
-            if (ii42_am_can_use_unsigned_sparse_path(entry, weight_mask))
-            {
-                ii42_am_prepare_search_state_unsigned_sparse(
-                    entry,
-                    heapRelation,
-                    query_ids,
-                    query_len,
-                    weight_mask,
-                    requested_k,
-                    state_out
-                );
-            }
-            else
-            {
-                ii42_am_prepare_search_state_sparse(
-                    entry,
-                    heapRelation,
-                    query_ids,
-                    query_len,
-                    weight_mask,
-                    requested_k,
-                    state_out
-                );
-            }
-        }
         /*
          * A selected impact fold is already the terminal hot representation.
          * Once a mutation makes it stale, this path becomes ineligible and
          * the generic segmented path resumes workload observation.
          */
-        else if (entry->generation.segment_snapshot != NULL &&
-                 weight_mask == NULL &&
-                 ii42_am_can_use_segment_impact_sparse_path(
-                     entry,
-                     query_ids,
-                     query_len))
+        if (entry->generation.segment_snapshot != NULL &&
+            weight_mask == NULL &&
+            ii42_am_can_use_segment_impact_sparse_path(
+                entry,
+                query_ids,
+                query_len))
         {
             ii42_am_prepare_search_state_unsigned_sparse(
                 entry,
@@ -33491,47 +32005,6 @@ ii42_am_prepare_field_tokens_search_state(
             entry->generation.index.num_docs
         );
         cleanup->managed[0] = weight_mask;
-        if (ii42_am_can_use_legacy_sparse_path(entry) &&
-            ii42_am_sparse_weight_mask_supported(
-                weight_mask,
-                entry->generation.index.num_docs) &&
-            ii42_am_field_weights_supported(field_weights, num_fields))
-        {
-            if (ii42_am_can_use_unsigned_sparse_path(entry, weight_mask) &&
-                ii42_am_field_weights_nonnegative(
-                    field_weights,
-                    num_fields))
-            {
-                ii42_am_prepare_field_tokens_search_state_unsigned_sparse(
-                    entry,
-                    heapRelation,
-                    query_tokens,
-                    query_len,
-                    field_indexes,
-                    field_weights,
-                    num_fields,
-                    weight_mask,
-                    requested_k,
-                    state_out
-                );
-            }
-            else
-            {
-                ii42_am_prepare_field_tokens_search_state_sparse(
-                    entry,
-                    heapRelation,
-                    query_tokens,
-                    query_len,
-                    field_indexes,
-                    field_weights,
-                    num_fields,
-                    weight_mask,
-                    requested_k,
-                    state_out
-                );
-            }
-        }
-        else
         {
             if (!ii42_am_checked_mul_size(
                     entry->generation.index.num_docs,
@@ -35570,7 +34043,6 @@ ii42_am_prepare_filtered_query_search_state(
     float *weight_mask = NULL;
     size_t candidate_len = 0;
     size_t rank_k;
-    bool use_sparse_scores;
     ii42_status status;
 
     memset(state_out, 0, sizeof(*state_out));
@@ -35599,27 +34071,6 @@ ii42_am_prepare_filtered_query_search_state(
             );
             cleanup->managed[0] = weight_mask;
             rank_k = Min(candidate_len, Max(requested_k, (size_t) 1));
-            use_sparse_scores =
-                ii42_am_can_use_legacy_sparse_path(entry) &&
-                ii42_am_sparse_weight_mask_supported(
-                    weight_mask,
-                    entry->generation.index.num_docs
-                );
-            if (use_sparse_scores)
-            {
-                ii42_am_rank_signed_sparse_candidates(
-                    entry,
-                    candidate_ids,
-                    candidate_len,
-                    plan->positive_ids,
-                    plan->positive_len,
-                    weight_mask,
-                    rank_k,
-                    true,
-                    &cleanup->ranked
-                );
-            }
-            else
             {
                 status = ii42_am_scores_from_ids(
                     entry,
@@ -35674,44 +34125,27 @@ ii42_am_prepare_filtered_query_search_state(
                 rank_k < candidate_len)
             {
                 ii42_topk_result_free(&cleanup->ranked);
-                if (use_sparse_scores)
+                status = ii42_topk_subset_with_tie_breaks(
+                    scores,
+                    candidate_ids,
+                    candidate_len,
+                    candidate_len,
+                    true,
+                    true,
+                    ii42_am_document_tie_break_keys(entry),
+                    &cleanup->ranked
+                );
+                if (status != II42_OK)
                 {
-                    ii42_am_rank_signed_sparse_candidates(
-                        entry,
-                        candidate_ids,
-                        candidate_len,
-                        plan->positive_ids,
-                        plan->positive_len,
-                        weight_mask,
-                        candidate_len,
-                        true,
-                        &cleanup->ranked
-                    );
-                }
-                else
-                {
-                    status = ii42_topk_subset_with_tie_breaks(
-                        scores,
-                        candidate_ids,
-                        candidate_len,
-                        candidate_len,
-                        true,
-                        true,
-                        ii42_am_document_tie_break_keys(entry),
-                        &cleanup->ranked
-                    );
-                    if (status != II42_OK)
-                    {
-                        ereport(
-                            ERROR,
-                            (
-                                errmsg(
-                                    "failed to expand filtered top-k: %s",
-                                    ii42_strerror(status)
-                                )
+                    ereport(
+                        ERROR,
+                        (
+                            errmsg(
+                                "failed to expand filtered top-k: %s",
+                                ii42_strerror(status)
                             )
-                        );
-                    }
+                        )
+                    );
                 }
 
                 ii42_am_search_state_reset(state_out);
@@ -36737,7 +35171,6 @@ ii42_am_prepare_verified_query_search_state_with_candidates(
     float *weight_mask = NULL;
     ii42_status status;
     size_t rank_k;
-    bool use_sparse_scores;
 
     memset(state_out, 0, sizeof(*state_out));
     if (requested_k == 0)
@@ -36761,44 +35194,6 @@ ii42_am_prepare_verified_query_search_state_with_candidates(
         );
         cleanup->managed[0] = weight_mask;
         rank_k = Min(candidate_len, Max(requested_k, (size_t) 1));
-        use_sparse_scores =
-            ii42_am_can_use_legacy_sparse_path(entry) &&
-            ii42_am_sparse_weight_mask_supported(
-                weight_mask,
-                entry->generation.index.num_docs
-            );
-        if (use_sparse_scores)
-        {
-            if (ii42_am_can_use_unsigned_sparse_path(entry, weight_mask))
-            {
-                ii42_am_rank_unsigned_sparse_candidates(
-                    entry,
-                    candidate_ids,
-                    candidate_len,
-                    query_ids,
-                    query_len,
-                    weight_mask,
-                    rank_k,
-                    true,
-                    &cleanup->ranked
-                );
-            }
-            else
-            {
-                ii42_am_rank_signed_sparse_candidates(
-                    entry,
-                    candidate_ids,
-                    candidate_len,
-                    query_ids,
-                    query_len,
-                    weight_mask,
-                    rank_k,
-                    true,
-                    &cleanup->ranked
-                );
-            }
-        }
-        else
         {
             status = ii42_am_scores_from_ids(
                 entry,
@@ -36859,63 +35254,27 @@ ii42_am_prepare_verified_query_search_state_with_candidates(
             rank_k < candidate_len)
         {
             ii42_topk_result_free(&cleanup->ranked);
-            if (use_sparse_scores)
+            status = ii42_topk_subset_with_tie_breaks(
+                scores,
+                candidate_ids,
+                candidate_len,
+                candidate_len,
+                true,
+                true,
+                ii42_am_document_tie_break_keys(entry),
+                &cleanup->ranked
+            );
+            if (status != II42_OK)
             {
-                if (ii42_am_can_use_unsigned_sparse_path(
-                        entry,
-                        weight_mask))
-                {
-                    ii42_am_rank_unsigned_sparse_candidates(
-                        entry,
-                        candidate_ids,
-                        candidate_len,
-                        query_ids,
-                        query_len,
-                        weight_mask,
-                        candidate_len,
-                        true,
-                        &cleanup->ranked
-                    );
-                }
-                else
-                {
-                    ii42_am_rank_signed_sparse_candidates(
-                        entry,
-                        candidate_ids,
-                        candidate_len,
-                        query_ids,
-                        query_len,
-                        weight_mask,
-                        candidate_len,
-                        true,
-                        &cleanup->ranked
-                    );
-                }
-            }
-            else
-            {
-                status = ii42_topk_subset_with_tie_breaks(
-                    scores,
-                    candidate_ids,
-                    candidate_len,
-                    candidate_len,
-                    true,
-                    true,
-                    ii42_am_document_tie_break_keys(entry),
-                    &cleanup->ranked
-                );
-                if (status != II42_OK)
-                {
-                    ereport(
-                        ERROR,
-                        (
-                            errmsg(
-                                "failed to expand verified query candidates: %s",
-                                ii42_strerror(status)
-                            )
+                ereport(
+                    ERROR,
+                    (
+                        errmsg(
+                            "failed to expand verified query candidates: %s",
+                            ii42_strerror(status)
                         )
-                    );
-                }
+                    )
+                );
             }
 
             ii42_am_search_state_reset(state_out);
@@ -40039,27 +38398,12 @@ ii42_am_rank_candidate_ids(
         return;
     }
 
-    if (ii42_am_can_use_unsigned_sparse_path(entry, NULL) ||
-        ii42_am_can_use_segment_impact_sparse_path(
+    if (ii42_am_can_use_segment_impact_sparse_path(
             entry,
             query_ids,
             query_len))
     {
         ii42_am_rank_unsigned_sparse_candidates(
-            entry,
-            candidate_ids,
-            candidate_len,
-            query_ids,
-            query_len,
-            NULL,
-            candidate_len,
-            false,
-            ranked_out
-        );
-    }
-    else if (ii42_am_can_use_legacy_sparse_path(entry))
-    {
-        ii42_am_rank_signed_sparse_candidates(
             entry,
             candidate_ids,
             candidate_len,
@@ -40115,27 +38459,12 @@ ii42_am_rank_candidate_ids_prefix(
         return;
     }
 
-    if (ii42_am_can_use_unsigned_sparse_path(entry, NULL) ||
-        ii42_am_can_use_segment_impact_sparse_path(
+    if (ii42_am_can_use_segment_impact_sparse_path(
             entry,
             query_ids,
             query_len))
     {
         ii42_am_rank_unsigned_sparse_candidates(
-            entry,
-            candidate_ids,
-            candidate_len,
-            query_ids,
-            query_len,
-            NULL,
-            wanted,
-            false,
-            ranked_out
-        );
-    }
-    else if (ii42_am_can_use_legacy_sparse_path(entry))
-    {
-        ii42_am_rank_signed_sparse_candidates(
             entry,
             candidate_ids,
             candidate_len,
