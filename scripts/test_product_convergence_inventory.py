@@ -35,6 +35,8 @@ ONNXRUNTIME_CHECKSUM_PATH = REPO_ROOT / 'packaging/onnxruntime.sha256'
 ONNXRUNTIME_INSTALLER_PATH = REPO_ROOT / 'scripts/install_onnxruntime_c.sh'
 POSTGRES_APT_INSTALLER_PATH = REPO_ROOT / 'scripts/install_postgres_apt.sh'
 AM_SOURCE_PATH = REPO_ROOT / 'src/ii42_am.c'
+AM_BUILD_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_build.c'
+AM_BUILD_HEADER_PATH = REPO_ROOT / 'src/ii42_am_build.h'
 AM_META_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_meta.c'
 AM_META_HEADER_PATH = REPO_ROOT / 'src/ii42_am_meta.h'
 AM_OPTIONS_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_options.c'
@@ -864,6 +866,8 @@ def check_active_scripts(errors: list[str]) -> None:
 
 def check_c_contract(errors: list[str]) -> None:
     source = AM_SOURCE_PATH.read_text(encoding='utf-8')
+    build_source = AM_BUILD_SOURCE_PATH.read_text(encoding='utf-8')
+    build_header = AM_BUILD_HEADER_PATH.read_text(encoding='utf-8')
     meta_source = AM_META_SOURCE_PATH.read_text(encoding='utf-8')
     meta_header = AM_META_HEADER_PATH.read_text(encoding='utf-8')
     options_source = AM_OPTIONS_SOURCE_PATH.read_text(encoding='utf-8')
@@ -1586,6 +1590,8 @@ def check_c_contract(errors: list[str]) -> None:
     makefile = MAKEFILE_PATH.read_text(encoding='utf-8')
     if 'ii42_sae_blockmax' in makefile:
         errors.append('Makefile: retired SAE implementation module remains')
+    if makefile.count('src/ii42_am_build.o') != 1:
+        errors.append('Makefile: build authority does not have one owner')
     if 'src/ii42_am_options.o' not in makefile:
         errors.append('Makefile: reloption authority module is missing')
     if makefile.count('src/ii42_am_meta.o') != 1:
@@ -1848,6 +1854,99 @@ def check_c_contract(errors: list[str]) -> None:
         path: path.read_text(encoding='utf-8')
         for path in sorted((REPO_ROOT / 'src').glob('*.c'))
     }
+    for layout, expected_owner in (
+        ('typedef enum ii42_am_rebuild_builder', AM_BUILD_HEADER_PATH),
+        ('typedef struct ii42_am_rebuild_workload', AM_BUILD_HEADER_PATH),
+    ):
+        owners = [
+            path
+            for path in sorted((REPO_ROOT / 'src').glob('*.[ch]'))
+            if layout in path.read_text(encoding='utf-8')
+        ]
+        if owners != [expected_owner]:
+            owner_names = ', '.join(path.name for path in owners)
+            errors.append(
+                f'{layout}: build value does not have one header owner: '
+                f'{owner_names or "<none>"}'
+            )
+    for function, return_type in (
+        ('ii42_am_rebuild_memory_budget_choose', 'bool'),
+        ('ii42_am_rebuild_builder_name', r'const char \*'),
+    ):
+        definition = re.compile(
+            rf'\n{return_type}\n{re.escape(function)}\('
+        )
+        owners = [
+            path
+            for path, implementation_source in all_c_sources.items()
+            if definition.search(implementation_source)
+        ]
+        if owners != [AM_BUILD_SOURCE_PATH]:
+            owner_names = ', '.join(path.name for path in owners)
+            errors.append(
+                f'{function}: build admission does not have one owner: '
+                f'{owner_names or "<none>"}'
+            )
+        if build_header.count(f'{function}(') != 1:
+            errors.append(
+                f'{AM_BUILD_HEADER_PATH.name}: build admission does not '
+                f'have one declaration: {function}'
+            )
+    for constant in (
+        'II42_AM_REBUILD_MEMORY_ESTIMATE_MULTIPLIER',
+        'II42_AM_COMPACT_REBUILD_MEMORY_ESTIMATE_MULTIPLIER',
+        'II42_AM_SPILL_REBUILD_MEMORY_ESTIMATE_MULTIPLIER',
+        'II42_AM_STANDARD_REBUILD_BUDGET_HEADROOM_NUM',
+        'II42_AM_STANDARD_REBUILD_BUDGET_HEADROOM_DEN',
+        'II42_AM_COMPACT_REBUILD_BUDGET_HEADROOM_NUM',
+        'II42_AM_COMPACT_REBUILD_BUDGET_HEADROOM_DEN',
+        'II42_AM_STANDARD_REBUILD_MAX_PAYLOAD_BYTES',
+        'II42_AM_COMPACT_REBUILD_MAX_PAYLOAD_BYTES',
+        'II42_AM_SEMANTIC_BUILD_FIXED_WORKSPACE_BYTES',
+    ):
+        definition = re.compile(rf'^#define {constant}\b', re.MULTILINE)
+        owners = [
+            path
+            for path in sorted((REPO_ROOT / 'src').glob('*.[ch]'))
+            if definition.search(path.read_text(encoding='utf-8'))
+        ]
+        if owners != [AM_BUILD_SOURCE_PATH]:
+            owner_names = ', '.join(path.name for path in owners)
+            errors.append(
+                f'{constant}: build admission constant does not have one '
+                f'owner: {owner_names or "<none>"}'
+            )
+    for forbidden_build_dependency in (
+        'Relation',
+        'MarkBufferDirty',
+        'GenericXLog',
+        'XLog',
+        'LWLock',
+        'LockRelation',
+        'ii42_am_meta',
+        'ii42_segment_',
+        'ii42_runtime',
+        'ii42_maintenance_rebuild_memory_budget_mb',
+        'ereport(',
+        'palloc',
+    ):
+        if forbidden_build_dependency in build_source:
+            errors.append(
+                f'{AM_BUILD_SOURCE_PATH.name}: pure build admission acquired '
+                f'forbidden authority: {forbidden_build_dependency!r}'
+            )
+    for forbidden_build_header_dependency in (
+        'utils/rel.h',
+        'storage/bufmgr.h',
+        'ii42_am_meta.h',
+        'ii42_segment_pages.h',
+        'ii42_runtime_service.h',
+    ):
+        if forbidden_build_header_dependency in build_header:
+            errors.append(
+                f'{AM_BUILD_HEADER_PATH.name}: build value contract exposes '
+                f'forbidden authority: {forbidden_build_header_dependency!r}'
+            )
     for constructor in array_constructors:
         definition = re.compile(
             rf'\nArrayType \*\n{re.escape(constructor)}\('

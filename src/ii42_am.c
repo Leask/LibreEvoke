@@ -83,6 +83,7 @@
 #include "common/sha2.h"
 
 #include "ii42_core.h"
+#include "ii42_am_build.h"
 #include "ii42_am_meta.h"
 #include "ii42_am_options.h"
 #include "ii42_page_query.h"
@@ -170,17 +171,6 @@
 #define II42_AM_MIN_PRELOAD_TIMER_INTERVAL_MS 1000
 #define II42_AM_DEFAULT_MAINTENANCE_WORKER_LIMIT 1
 #define II42_AM_DEFAULT_REBUILD_MEMORY_BUDGET_MB 32768
-#define II42_AM_REBUILD_MEMORY_ESTIMATE_MULTIPLIER 6
-#define II42_AM_COMPACT_REBUILD_MEMORY_ESTIMATE_MULTIPLIER 4
-#define II42_AM_SPILL_REBUILD_MEMORY_ESTIMATE_MULTIPLIER 2
-#define II42_AM_STANDARD_REBUILD_BUDGET_HEADROOM_NUM 3
-#define II42_AM_STANDARD_REBUILD_BUDGET_HEADROOM_DEN 5
-#define II42_AM_COMPACT_REBUILD_BUDGET_HEADROOM_NUM 3
-#define II42_AM_COMPACT_REBUILD_BUDGET_HEADROOM_DEN 4
-#define II42_AM_STANDARD_REBUILD_MAX_PAYLOAD_BYTES \
-    (UINT64_C(1024) * 1024 * 1024)
-#define II42_AM_COMPACT_REBUILD_MAX_PAYLOAD_BYTES \
-    (UINT64_C(512) * 1024 * 1024)
 #define II42_AM_SEGMENT_COMPACTION_MAX_INPUT_BYTES \
     (UINT64_C(64) * 1024 * 1024)
 #define II42_AM_SEGMENT_COMPACTION_TIER_WIDTH UINT32_C(4)
@@ -193,8 +183,6 @@
      II42_AM_TERM_FOLD_MAX_NEW_EXTENTS)
 #define II42_AM_TERM_FOLD_MAJOR_PROMOTION_DENOMINATOR UINT64_C(2)
 #define II42_AM_RECLAIM_RETIRED_RANGE_THRESHOLD UINT32_C(16)
-#define II42_AM_SEMANTIC_BUILD_FIXED_WORKSPACE_BYTES \
-    (UINT64_C(32) * 1024 * 1024)
 #define II42_AM_BACKGROUND_LAUNCH_STAMP_LIMIT 1024
 #define II42_AM_WORKER_LAUNCH_RESERVATION_TIMEOUT_MS 30000
 #define II42_AM_MALLOC_TRIM_THRESHOLD (64 * 1024 * 1024)
@@ -264,21 +252,6 @@ typedef enum ii42_am_build_mode
     II42_AM_BUILD_MODE_SCALAR_SINGLE,
     II42_AM_BUILD_MODE_SCALAR_MULTI
 } ii42_am_build_mode;
-
-typedef enum ii42_am_rebuild_builder
-{
-    II42_AM_REBUILD_BUILDER_STANDARD = 0,
-    II42_AM_REBUILD_BUILDER_COMPACT,
-    II42_AM_REBUILD_BUILDER_SPILL,
-    II42_AM_REBUILD_BUILDER_SEMANTIC_STREAM
-} ii42_am_rebuild_builder;
-
-typedef struct ii42_am_rebuild_workload
-{
-    uint64 live_payload_bytes;
-    uint64 identity_source_bytes;
-    uint64 mutation_bytes;
-} ii42_am_rebuild_workload;
 
 typedef struct ii42_am_policy_recommendation
 {
@@ -1299,18 +1272,6 @@ static bool ii42_am_document_fingerprint_is_zero(
     const uint8 *fingerprint
 );
 static int ii42_am_index_natts(Relation indexRelation);
-static bool ii42_am_rebuild_memory_budget_choose(
-    bool semantic_streaming,
-    const ii42_am_rebuild_workload *workload,
-    ii42_am_rebuild_builder *builder_out,
-    uint64 *standard_estimated_bytes_out,
-    uint64 *compact_estimated_bytes_out,
-    uint64 *spill_estimated_bytes_out,
-    uint64 *budget_bytes_out
-);
-static const char *ii42_am_rebuild_builder_name(
-    ii42_am_rebuild_builder builder
-);
 static ii42_am_rebuild_builder
 ii42_am_choose_explicit_build_builder(
     Relation heapRelation,
@@ -14814,33 +14775,6 @@ ii42_am_prewarm_convergent_generation_pages(
 
 
 
-static uint64
-ii42_am_rebuild_estimate(
-    uint64 payload_bytes,
-    uint64 multiplier
-)
-{
-    if (multiplier == 0)
-    {
-        return 0;
-    }
-    if (payload_bytes > UINT64_MAX / multiplier)
-    {
-        return UINT64_MAX;
-    }
-    return payload_bytes * multiplier;
-}
-
-static uint64
-ii42_am_rebuild_estimate_add(uint64 left, uint64 right)
-{
-    if (left > UINT64_MAX - right)
-    {
-        return UINT64_MAX;
-    }
-    return left + right;
-}
-
 static void
 ii42_am_rebuild_workload_from_convergent(
     Relation index_relation,
@@ -14871,10 +14805,8 @@ ii42_am_rebuild_workload_from_convergent(
         index_relation,
         meta
     );
-    workload_out->identity_source_bytes = ii42_am_rebuild_estimate(
-        meta->num_docs,
-        sizeof(ItemPointerData)
-    );
+    workload_out->identity_source_bytes =
+        (uint64) meta->num_docs * sizeof(ItemPointerData);
     workload_out->mutation_bytes = known_debt->bytes;
 }
 
@@ -14905,223 +14837,6 @@ ii42_am_rebuild_workload_from_heap(
     {
         workload_out->live_payload_bytes = heap_bytes;
     }
-}
-
-static const char *
-ii42_am_rebuild_builder_name(ii42_am_rebuild_builder builder)
-{
-    switch (builder)
-    {
-        case II42_AM_REBUILD_BUILDER_COMPACT:
-            return "compact";
-        case II42_AM_REBUILD_BUILDER_SPILL:
-            return "spill";
-        case II42_AM_REBUILD_BUILDER_SEMANTIC_STREAM:
-            return "semantic_stream";
-        case II42_AM_REBUILD_BUILDER_STANDARD:
-        default:
-            return "standard";
-    }
-}
-
-static uint64
-ii42_am_budget_headroom_limit(
-    uint64 budget_bytes,
-    uint64 numerator,
-    uint64 denominator
-)
-{
-    if (denominator == 0)
-    {
-        return 0;
-    }
-    if (budget_bytes > UINT64_MAX / numerator)
-    {
-        return budget_bytes;
-    }
-    return (budget_bytes * numerator) / denominator;
-}
-
-static bool
-ii42_am_rebuild_memory_budget_choose(
-    bool semantic_streaming,
-    const ii42_am_rebuild_workload *workload,
-    ii42_am_rebuild_builder *builder_out,
-    uint64 *standard_estimated_bytes_out,
-    uint64 *compact_estimated_bytes_out,
-    uint64 *spill_estimated_bytes_out,
-    uint64 *budget_bytes_out
-)
-{
-    uint64 payload_bytes;
-    uint64 standard_estimated_bytes;
-    uint64 compact_estimated_bytes;
-    uint64 spill_estimated_bytes;
-    uint64 budget_bytes;
-    uint64 standard_budget_limit;
-    uint64 compact_budget_limit;
-    bool standard_safe;
-    bool compact_safe;
-
-    if (builder_out != NULL)
-    {
-        *builder_out = semantic_streaming
-            ? II42_AM_REBUILD_BUILDER_SEMANTIC_STREAM
-            : II42_AM_REBUILD_BUILDER_STANDARD;
-    }
-    if (standard_estimated_bytes_out != NULL)
-    {
-        *standard_estimated_bytes_out = 0;
-    }
-    if (compact_estimated_bytes_out != NULL)
-    {
-        *compact_estimated_bytes_out = 0;
-    }
-    if (spill_estimated_bytes_out != NULL)
-    {
-        *spill_estimated_bytes_out = 0;
-    }
-    if (budget_bytes_out != NULL)
-    {
-        *budget_bytes_out = 0;
-    }
-    if (ii42_maintenance_rebuild_memory_budget_mb <= 0 ||
-        workload == NULL)
-    {
-        return true;
-    }
-
-    budget_bytes = (uint64) ii42_maintenance_rebuild_memory_budget_mb *
-        1024ULL * 1024ULL;
-    if (budget_bytes_out != NULL)
-    {
-        *budget_bytes_out = budget_bytes;
-    }
-    if (semantic_streaming)
-    {
-        uint64 identity_workspace = ii42_am_rebuild_estimate(
-            workload->identity_source_bytes,
-            8
-        );
-        uint64 delta_workspace = ii42_am_rebuild_estimate(
-            workload->mutation_bytes,
-            4
-        );
-        uint64 sort_workspace = ii42_am_rebuild_estimate(
-            (uint64) Max(work_mem, 0),
-            1024
-        );
-
-        /*
-         * Incremental unified compaction retains several O(documents) maps:
-         * source descriptors, liveness flags, lengths, build TIDs,
-         * replacement TIDs, and semantic starts. Eight times persisted TID
-         * bytes conservatively covers those arrays and allocator growth.
-         * Decoded linked-L0 rows transiently coexist with their durable
-         * payload; reserve four times raw mutation bytes for atoms, weights,
-         * and maps.
-         */
-        spill_estimated_bytes = ii42_am_rebuild_estimate_add(
-            identity_workspace,
-            delta_workspace
-        );
-        spill_estimated_bytes = ii42_am_rebuild_estimate_add(
-            spill_estimated_bytes,
-            sort_workspace
-        );
-        spill_estimated_bytes = ii42_am_rebuild_estimate_add(
-            spill_estimated_bytes,
-            II42_AM_SEMANTIC_BUILD_FIXED_WORKSPACE_BYTES
-        );
-        if (spill_estimated_bytes_out != NULL)
-        {
-            *spill_estimated_bytes_out = spill_estimated_bytes;
-        }
-        return spill_estimated_bytes <= budget_bytes;
-    }
-
-    payload_bytes = workload->live_payload_bytes;
-    /*
-     * BM25 standard keeps raw docs, term stats, COO arrays, CSC arrays, and
-     * serialized bytes live at overlapping points. Compact removes the
-     * doc_terms/COO overlap. Spill moves term entries to PostgreSQL temp files
-     * and streams publish, leaving final arrays as the main memory consumer.
-     * SAE builds return above: posting pairs and impact-head starts spill for
-     * every builder, so only document maps, work_mem, and bounded batch state
-     * count toward backend memory admission.
-     */
-    standard_estimated_bytes = ii42_am_rebuild_estimate(
-        payload_bytes,
-        II42_AM_REBUILD_MEMORY_ESTIMATE_MULTIPLIER
-    );
-    compact_estimated_bytes = ii42_am_rebuild_estimate(
-        payload_bytes,
-        II42_AM_COMPACT_REBUILD_MEMORY_ESTIMATE_MULTIPLIER
-    );
-    spill_estimated_bytes = ii42_am_rebuild_estimate(
-        payload_bytes,
-        II42_AM_SPILL_REBUILD_MEMORY_ESTIMATE_MULTIPLIER
-    );
-    standard_safe =
-        payload_bytes <= II42_AM_STANDARD_REBUILD_MAX_PAYLOAD_BYTES;
-    compact_safe =
-        payload_bytes <= II42_AM_COMPACT_REBUILD_MAX_PAYLOAD_BYTES;
-    standard_budget_limit = ii42_am_budget_headroom_limit(
-        budget_bytes,
-        II42_AM_STANDARD_REBUILD_BUDGET_HEADROOM_NUM,
-        II42_AM_STANDARD_REBUILD_BUDGET_HEADROOM_DEN
-    );
-    compact_budget_limit = ii42_am_budget_headroom_limit(
-        budget_bytes,
-        II42_AM_COMPACT_REBUILD_BUDGET_HEADROOM_NUM,
-        II42_AM_COMPACT_REBUILD_BUDGET_HEADROOM_DEN
-    );
-    if (standard_estimated_bytes_out != NULL)
-    {
-        *standard_estimated_bytes_out = standard_estimated_bytes;
-    }
-    if (compact_estimated_bytes_out != NULL)
-    {
-        *compact_estimated_bytes_out = compact_estimated_bytes;
-    }
-    if (spill_estimated_bytes_out != NULL)
-    {
-        *spill_estimated_bytes_out = spill_estimated_bytes;
-    }
-    /*
-     * Automatic rebuilds optimize for steady query service, not fastest build
-     * time. The standard builder has the widest live-memory overlap, so it
-     * needs substantial headroom below the configured budget. Compact is
-     * safer but still keeps final arrays plus term entries live. Spill is the
-     * only path allowed to use the full budget envelope.
-     */
-    if (standard_safe && standard_estimated_bytes <= standard_budget_limit)
-    {
-        return true;
-    }
-    /*
-     * Compact still keeps its term-entry array in backend memory. Large
-     * payloads can cross PostgreSQL's single-allocation cap even when the
-     * coarse total-byte estimate appears to fit, so large rebuilds must go to
-     * the spill builder.
-     */
-    if (compact_safe && compact_estimated_bytes <= compact_budget_limit)
-    {
-        if (builder_out != NULL)
-        {
-            *builder_out = II42_AM_REBUILD_BUILDER_COMPACT;
-        }
-        return true;
-    }
-    if (spill_estimated_bytes <= budget_bytes)
-    {
-        if (builder_out != NULL)
-        {
-            *builder_out = II42_AM_REBUILD_BUILDER_SPILL;
-        }
-        return true;
-    }
-    return false;
 }
 
 static ii42_am_rebuild_builder
@@ -15198,6 +14913,8 @@ ii42_am_choose_explicit_build_builder(
     admitted = ii42_am_rebuild_memory_budget_choose(
         semantic_streaming,
         &workload,
+        ii42_maintenance_rebuild_memory_budget_mb,
+        work_mem,
         &builder,
         &standard_estimated_bytes,
         &compact_estimated_bytes,
@@ -37342,6 +37059,8 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
     rebuild_admitted = ii42_am_rebuild_memory_budget_choose(
         sae_enabled,
         &workload,
+        ii42_maintenance_rebuild_memory_budget_mb,
+        work_mem,
         &admitted_builder,
         &standard_estimated_bytes,
         &compact_estimated_bytes,

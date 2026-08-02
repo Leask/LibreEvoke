@@ -1944,6 +1944,8 @@ def run_low_memory_semantic_completion_probe(
         or int(initial_generation['docs']) != 4096
         or initial_cache['generation']['rebuild_builder']
             != 'semantic_stream'
+        or bool(initial_cache['generation']['rebuild_admitted'])
+        or bool(pending_cache['generation']['rebuild_admitted'])
         or initial_rebuild_estimate != expected_initial_estimate
         or pending_delta_bytes <= 0
         or pending_rebuild_estimate

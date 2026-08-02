@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 3b qualified
+Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 4a qualified
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -3735,6 +3735,54 @@ Mechanical acceptance gate:
 This is a planning-only contract. The subsequent mechanical extraction is a
 separate commit and may not absorb workload measurement, relation build,
 publication, or maintenance dispatch.
+
+ARCH-4 slice 4a closure evidence:
+
+- `ii42_am_build.h` now solely owns the rebuild-builder enum and immutable
+  three-counter workload value. `ii42_am_build.c` solely owns builder naming,
+  overflow-saturating estimates, headroom, allocation guards, and
+  standard/compact/spill/semantic-stream admission. The two callers pass the
+  existing rebuild-memory budget and `work_mem` by value; relation workload
+  measurement, explicit-build fallback/notice, and maintenance selection stay
+  in `ii42_am.c`.
+- Product inventory enforces one value/function/constant owner and rejects
+  relation, metapage, segment, runtime/model, lock, WAL, GUC, allocation, or
+  error-policy authority in the new module. Object inspection finds the two
+  implementations only in `ii42_am_build.o`; the final dylib exports neither.
+  `ii42_am.c` is reduced by 281 net lines to 45,652 without moving a callback,
+  mutable state, publication, or scheduler decision.
+- The focused compact and spill maintenance-builder smokes preserve both
+  automatic status selection and explicit REINDEX selection. The staged
+  runtime-service smoke now directly requires a 1 MiB semantic workload to
+  report `rebuild_admitted=false` with builder `semantic_stream`, while bounded
+  completion still converges and a later REINDEX remains valid.
+- Independent golden parity passes at
+  `/tmp/ii42-arch4-build-admission-golden.json`, retaining manifest SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`. The current
+  native lifecycle passes `71/71` at
+  `/tmp/ii42-arch4-build-admission-native.json`; the focused lexical-first SAE
+  lifecycle passes `15/15` at
+  `/tmp/ii42-arch4-build-admission-sae.json`.
+- Isolated SQL regression passes `1/1` under
+  `/tmp/ii42-arch4-build-admission-regression`; schema and runtime-role
+  privilege smokes pass. Fresh warning-clean PG18, CMake/CTest `1/1` at
+  `/tmp/ii42-arch4-build-admission-cmake`, modified-script `py_compile`, product
+  inventory, artifact/symbol inspection, and diff checks pass.
+- The 40,000-document, five-trial current artifact passes all 22 exactness and
+  performance gates at
+  `/tmp/ii42-arch4-build-admission-perf-new.json`. Relative to the preceding
+  accepted artifact, median mean ratios for static-before, static-after,
+  fragmented, workload-folded, impact, and static-reference are `0.9885x`,
+  `0.9993x`, `0.9902x`, `1.0103x`, `0.9880x`, and `1.0047x`; worst QPS is
+  `0.9898x` and worst p99 is `1.0793x`. Rows, order, and scores remain exact,
+  and the mixed bounded movement passes the frozen performance gate.
+- Source, staged, and installed dylibs are byte-identical at SHA-256
+  `f184f3be07646fef22a77449ea824acea7489fff1500c6dbbea1da4de6438565`.
+  SQL remains
+  `f3cc649bf34fda1eec5f5617d8b4940b77bb8ad8876a93aa6c8b69c04ca58d2f`;
+  control remains
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
 
 For every extraction:
 
