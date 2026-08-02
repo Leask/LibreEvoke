@@ -187,8 +187,6 @@ Send traffic only when `query_ready` is true. Useful fields include:
 - `generation.posting.active` and `generation.posting.record_count`;
 - `generation.delta.semantic_completion.pending`, `pending_bytes`,
   `oldest_age_ms`, and `converged`;
-- `generation.delta.semantic_completion.backlog_record_limit` and
-  `backlog_byte_limit`, the physical-delta write-admission limits;
 - `generation.delta.semantic_completion.telemetry`, including bounded attempts,
   completions, retirements, retries, failures, throughput, and last error;
 - `runtime_signature_matches`: whether current options match physical pages;
@@ -207,11 +205,12 @@ Artifact corruption is a hard readiness failure. Status reports
 is restored. Restoring the checkout does not require a rebuild when its
 canonical contract signature still matches the physical generation.
 
-If semantic completion is unavailable long enough to reach either backlog
-limit, the next foreground mutation batch fails with SQLSTATE `54000` rather
-than allowing unbounded delta growth. Restore the maintenance worker or call
-`ii42_index_maintain(...)` until pending semantic work has drained, completed
-debt has compacted, and the reported admission limits have headroom.
+If semantic completion is unavailable, foreground mutations remain
+lexical-visible while exact pending debt grows in the linked L0. Restore the
+maintenance worker or call `ii42_index_maintain(...)` until pending semantic
+work has drained and completed debt has compacted. The active/pending linked-L0
+hard frontier is the physical write-safety bound; status does not advertise a
+separate semantic backlog limit.
 
 ## Backup, Restart, And Replication
 

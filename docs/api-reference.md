@@ -393,22 +393,20 @@ the same debt reflected by `details.pending_*` and `details.delta_*`.
 For SAE eventual indexes,
 `generation.delta.semantic_completion` reports whether completion is enabled,
 pending records and bytes, oldest pending age, convergence, the fixed batch
-limit, the effective `backlog_record_limit` and `backlog_byte_limit`, durable
-semantic-quarantine counts and bytes, whether both counts are exact, oldest
-quarantine age, next retry delay, and bounded telemetry for attempts, completed
-or retired records, retries, failures, throughput, and the latest error.
+limit, durable semantic-quarantine counts and bytes, whether both counts are
+exact, oldest quarantine age, next retry delay, and bounded telemetry for
+attempts, completed or retired records, retries, failures, throughput, and the
+latest error.
 Quarantined rows remain lexical-visible but are explicitly non-converged until
 semantic completion succeeds or a later update, delete, or rebuild supersedes
 their identity. Exact row identities and error metadata are available only to
 the extension owner through
 `ii42_index_semantic_quarantine_internal(regclass)`.
 
-The reported admission targets are respectively the larger of 4,096 or four
-times the effective record threshold, and 64 MiB or four times the effective
-byte threshold. Admission is serialized at the physical append boundary, so
-concurrent writers may exceed a limit only by the documented one-batch bound.
-`ii42_index_status(...)` reports these durable linked-L0 and semantic-backlog
-authorities directly. Decoded-cache state, publication, pressure, and coverage
+`ii42_index_status(...)` reports the durable linked-L0 frontier and semantic
+completion debt directly. Physical active/pending linked-L0 capacity is the
+write-safety authority; there is no separate decoded-cache or semantic-backlog
+admission policy. Decoded-cache state, publication, pressure, and coverage
 fields are absent from the v3 product contract.
 For SAE indexes, status also performs a deep checkout artifact audit. It emits
 `model_artifacts_valid = false` and `blocker = 'model_artifact_invalid'` when a

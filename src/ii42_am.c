@@ -44167,12 +44167,6 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
     uint32 pending_maintenance_worker_launches = 0;
     uint64 relation_entry_evictions = 0;
     uint64 relation_entry_eviction_bytes = 0;
-    uint64 preload_admission_misses = 0;
-    uint64 preload_admission_miss_bytes = 0;
-    Oid last_preload_admission_miss_index_oid = InvalidOid;
-    Size last_preload_admission_miss_bytes = 0;
-    int last_preload_admission_miss_priority = 0;
-    int64 last_preload_admission_miss_age_ms = -1;
     uint64 shared_preload_access_clock = 0;
     int64 maintenance_cycle_age_ms = -1;
     uint64 work_hint_sequence = 0;
@@ -44285,16 +44279,6 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
             ii42_shared_preload->relation_entry_evictions;
         relation_entry_eviction_bytes =
             ii42_shared_preload->relation_entry_eviction_bytes;
-        preload_admission_misses =
-            ii42_shared_preload->preload_admission_misses;
-        preload_admission_miss_bytes =
-            ii42_shared_preload->preload_admission_miss_bytes;
-        last_preload_admission_miss_index_oid =
-            ii42_shared_preload->last_preload_admission_miss_index_oid;
-        last_preload_admission_miss_bytes =
-            ii42_shared_preload->last_preload_admission_miss_bytes;
-        last_preload_admission_miss_priority =
-            ii42_shared_preload->last_preload_admission_miss_priority;
         shared_preload_access_clock = pg_atomic_read_u64(
             &ii42_shared_preload->access_clock
         );
@@ -44313,20 +44297,6 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
                 &usecs
             );
             maintenance_cycle_age_ms =
-                ((int64) secs * 1000) + (usecs / 1000);
-        }
-        if (ii42_shared_preload->last_preload_admission_miss_time != 0)
-        {
-            long secs;
-            int usecs;
-
-            TimestampDifference(
-                ii42_shared_preload->last_preload_admission_miss_time,
-                state_now,
-                &secs,
-                &usecs
-            );
-            last_preload_admission_miss_age_ms =
                 ((int64) secs * 1000) + (usecs / 1000);
         }
         for (i = 0; i < II42_AM_WORK_HINT_CAPACITY; i++)
@@ -44551,12 +44521,6 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         "pending_maintenance_worker_launches=%u, "
         "shared_preload_relation_entry_evictions=%llu, "
         "shared_preload_relation_entry_eviction_bytes=%llu, "
-        "shared_preload_admission_misses=%llu, "
-        "shared_preload_admission_miss_bytes=%llu, "
-        "shared_preload_last_preload_admission_miss_index=%u, "
-        "shared_preload_last_preload_admission_miss_bytes=%zu, "
-        "shared_preload_last_preload_admission_miss_priority=%d, "
-        "shared_preload_last_preload_admission_miss_age_ms=%lld, "
         "shared_preload_access_clock=%llu, "
         "maintenance_cycle_age_ms=%lld, "
         "work_hint_sequence=%llu, "
@@ -44634,12 +44598,6 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         pending_maintenance_worker_launches,
         (unsigned long long) relation_entry_evictions,
         (unsigned long long) relation_entry_eviction_bytes,
-        (unsigned long long) preload_admission_misses,
-        (unsigned long long) preload_admission_miss_bytes,
-        (unsigned int) last_preload_admission_miss_index_oid,
-        (size_t) last_preload_admission_miss_bytes,
-        last_preload_admission_miss_priority,
-        (long long) last_preload_admission_miss_age_ms,
         (unsigned long long) shared_preload_access_clock,
         (long long) maintenance_cycle_age_ms,
         (unsigned long long) work_hint_sequence,

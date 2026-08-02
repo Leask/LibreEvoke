@@ -1657,6 +1657,53 @@ ARCH-3 slice 4c-mechanical-4 closure evidence:
   results, root authority, lock/WAL ordering, scheduler behavior, shared
   residency, or backend ownership.
 
+ARCH-3 slice 4d-contract stale-admission closure:
+
+- Keep the live shared-arena admission projection: current root residency,
+  loading, candidate size, slot/space availability, reusable or evictable
+  capacity, and the computed `admission_state`. These values describe the
+  current nonblocking `UNIFIED_WARM`/`HOT_FOLD` arena and remain useful.
+- Remove preload admission-miss totals and last-miss identity/age from raw and
+  structured status. Since generation-v2 publication was retired, no product
+  writer updates these counters; permanently zero history is a false contract,
+  not operational telemetry.
+- Remove the obsolete semantic `backlog_record_limit`/`backlog_byte_limit`
+  documentation and the uncalled legacy backpressure audit. V3 write safety is
+  the physical active/pending linked-L0 hard frontier; semantic completion
+  reports exact pending/quarantine debt and worker progress without claiming a
+  separate 4,096-record/64-MiB admission policy.
+- Change the status/API/docs/test contract in one commit while leaving the now
+  unreachable shared-control fields in place. Remove those fields and advance
+  the private shared-memory ABI only in the following mechanical commit.
+- Gate both commits with a warning-clean PG18 build, independent golden parity,
+  native and real-model lifecycle, preload lifecycle, SQL regression, product
+  inventory, modified-script `py_compile`, and `git diff --check`. The
+  mechanical commit additionally requires restart/preload evidence against a
+  fresh staged binary. Stop on any result, root, lock/WAL, shared residency,
+  RSS, or BM25 change.
+
+ARCH-3 slice 4d-contract closure evidence:
+
+- The fresh staged root is
+  `/tmp/ii42-arch3-4d-contract-stage.V8H4gY`. Source and staged dylibs have the
+  identical SHA-256
+  `3a1b3481a20ebf829ad6c25fe346f1920cab816d8a90ecd7e4079f8381ecafa1`.
+  The Homebrew PG18 build is warning-clean.
+- Independent golden parity passes every frozen initial, predicate,
+  linked-L0, MVCC, and semantic surface at
+  `/tmp/ii42-arch3-4d-contract-golden.json`. Native v3 lifecycle passes
+  `80/80` at `/tmp/ii42-arch3-4d-contract-native-rerun.json`; real-model
+  lexical-first mutable lifecycle passes `71/71` at
+  `/tmp/ii42-arch3-4d-contract-mutable.json`.
+- Exact-root preload lifecycle passes with only current `UNIFIED_WARM` and
+  `HOT_FOLD` admission state. Isolated staged SQL regression passes `1/1`
+  under `/tmp/ii42-arch3-4d-contract-regression.87cXdO`.
+- Product inventory, modified-script `py_compile`, and `git diff --check`
+  pass. Current raw and structured status retain live arena capacity,
+  eviction, residency, and computed admission state while omitting false
+  admission history; current docs and tests no longer claim a semantic
+  backlog limit that v3 does not enforce.
+
 ### ARCH-4: Modularize The Access Method
 
 Closes CSG-I114 through behavior-preserving extraction. Each slice is a

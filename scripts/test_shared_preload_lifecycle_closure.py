@@ -25,6 +25,11 @@ RETIRED_GENERATION_FIELDS = frozenset({
     'descriptor_valid',
     'mapped_size',
 })
+RETIRED_SHARED_PRELOAD_FIELDS = frozenset({
+    'admission_misses',
+    'admission_miss_bytes',
+    'last_admission_miss',
+})
 
 
 def parse_args() -> argparse.Namespace:
@@ -394,9 +399,9 @@ def run_oversized_exact_root_case(args: argparse.Namespace) -> None:
                 'convergent exact root has no unified warm entry: '
                 f'{state}'
             )
-        if shared['admission_misses'] != 0:
+        if RETIRED_SHARED_PRELOAD_FIELDS.intersection(shared):
             raise AssertionError(
-                'buffer-cache prewarm incorrectly consumed DSM admission: '
+                'buffer-cache prewarm exposed retired admission history: '
                 f'{state}'
             )
 
@@ -581,9 +586,11 @@ def run_registry_isolation_case(args: argparse.Namespace) -> None:
                 'foreground churn did not advance access clock: '
                 f'{after}'
             )
-        if after['shared_preload']['admission_misses'] != 0:
+        if RETIRED_SHARED_PRELOAD_FIELDS.intersection(
+            after['shared_preload']
+        ):
             raise AssertionError(
-                'convergent buffer-cache reads consumed DSM admission: '
+                'convergent status exposed retired admission history: '
                 f'{after}'
             )
         print('registry_state=' + json.dumps(after, sort_keys=True))

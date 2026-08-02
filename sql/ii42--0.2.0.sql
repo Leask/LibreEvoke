@@ -468,51 +468,6 @@ AS $$
                         'shared_preload_relation_entry_eviction_bytes=([0-9]+)'
                     )
                 )[1]::int8,
-            'admission_misses',
-                (
-                    regexp_match(
-                        raw_state,
-                        'shared_preload_admission_misses=([0-9]+)'
-                    )
-                )[1]::int8,
-            'admission_miss_bytes',
-                (
-                    regexp_match(
-                        raw_state,
-                        'shared_preload_admission_miss_bytes=([0-9]+)'
-                    )
-                )[1]::int8,
-            'last_admission_miss',
-                jsonb_build_object(
-                    'index_oid',
-                        (
-                            regexp_match(
-                                raw_state,
-                                'shared_preload_last_preload_admission_miss_index=([0-9]+)'
-                            )
-                        )[1]::int8,
-                    'bytes',
-                        (
-                            regexp_match(
-                                raw_state,
-                                'shared_preload_last_preload_admission_miss_bytes=([0-9]+)'
-                            )
-                        )[1]::int8,
-                    'priority',
-                        (
-                            regexp_match(
-                                raw_state,
-                                'shared_preload_last_preload_admission_miss_priority=([0-9]+)'
-                            )
-                        )[1]::int4,
-                    'age_ms',
-                        (
-                            regexp_match(
-                                raw_state,
-                                'shared_preload_last_preload_admission_miss_age_ms=(-?[0-9]+)'
-                            )
-                        )[1]::int8
-                ),
             'access_clock',
                 (
                     regexp_match(

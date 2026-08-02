@@ -1965,6 +1965,11 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
         'generation_wait_interrupts',
         'generation_wait_broadcasts',
         'shared_holder_effective',
+        'admission_misses',
+        'admission_miss_bytes',
+        'last_admission_miss',
+        'backlog_record_limit',
+        'backlog_byte_limit',
     )
     page_native_status_paths = (
         CURRENT_SQL_PATH,
@@ -1974,6 +1979,8 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
         REPO_ROOT / 'docs' / 'index-policy.md',
         REPO_ROOT / 'docs' / 'shared-generation-cache.md',
         REPO_ROOT / 'docs' / 'testing-and-validation.md',
+        REPO_ROOT / 'docs' / 'examples' /
+        'model-backed-operations-guide.md',
     )
     for path in page_native_status_paths:
         content = path.read_text(encoding='utf-8')
@@ -1983,6 +1990,18 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
                     f'{path.relative_to(REPO_ROOT)}: retired page-native '
                     f'status remains: {needle!r}'
                 )
+
+    am_source = AM_SOURCE_PATH.read_text(encoding='utf-8')
+    for needle in (
+        'shared_preload_admission_misses=',
+        'shared_preload_admission_miss_bytes=',
+        'shared_preload_last_preload_admission_miss_',
+    ):
+        if needle in am_source:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: retired preload admission status '
+                f'remains: {needle!r}'
+            )
 
     current_sql = CURRENT_SQL_PATH.read_text(encoding='utf-8')
     for needle in (
