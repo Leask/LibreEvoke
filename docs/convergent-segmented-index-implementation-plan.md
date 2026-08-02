@@ -5253,6 +5253,76 @@ not itself a new maintenance lifecycle.
   `0.9991x`, and `0.9934x`. Slice 5b is closed with no observed MVCC, lock,
   root, WAL, score, lifecycle, RSS, storage, package, or BM25 regression.
 
+#### ARCH-4 Slice 5c: Linked-L0 Append-Lock Authority Contract
+
+Foreground linked-L0 mutation, maintenance rotation, semantic transition, and
+COW root publication all serialize their short physical frontier changes with
+one advisory append lock. Its tag and helpers remain embedded in the AM entry
+module after transaction-scoped maintenance ownership moved. Leaving that lock
+behind would force later mutation, publication, semantic, and VACUUM modules to
+reverse-call `ii42_am.c`. Extend the existing maintenance lock authority rather
+than introduce a second lock module.
+
+Move exactly:
+
+```c
+#define II42_AM_APPEND_LOCK_TAG UINT32_C(0x32534241)
+
+void ii42_am_lock_append(Relation index_relation);
+void ii42_am_unlock_append(Relation index_relation);
+```
+
+The implementation must preserve the current protocol exactly:
+
+1. derive one PostgreSQL advisory lock tag from `MyDatabaseId`, the frozen
+   append tag, and `RelationGetRelid(index_relation)`;
+2. acquire a transaction-owned `ExclusiveLock` with `dont_wait=false` and no
+   session ownership;
+3. release that same transaction-owned lock and raise
+   `ii42 append lock is not held` if release fails;
+4. retain no relation pointer, lock tag, root, frontier, buffer, snapshot, or
+   backend-sized state after return.
+
+Boundary rules:
+
+- all six lock callers and eight unlock callers continue to bracket their
+  existing root revalidation, linked-L0 append/rotation, COW publication, or
+  semantic-transition critical sections. No caller changes lock ordering,
+  `PG_TRY`/`PG_FINALLY` cleanup, WAL flush, or publication behavior;
+- maintenance owns only the append lock primitive in this slice. Linked-L0
+  page layout, root validation, record encoding, sequence reservation, append,
+  rotation, COW publication, semantic work, VACUUM, action selection,
+  scheduling, preload, scan, and SQL control do not move;
+- the AM-local tag, prototypes, and implementations are deleted immediately.
+  No wrapper, duplicate tag, alternate lock mode, try-lock variant, early
+  unlock policy, or reverse include of `ii42_am.c` may remain;
+- mutation, semantic maintenance, VACUUM, publication, scan, preload, and the
+  AM entry may depend one-way on maintenance lock authority. Maintenance may
+  continue to depend only on immutable options and PostgreSQL lock APIs.
+
+Mechanical acceptance gate:
+
+1. `ii42_am_maintenance.c/.h` have the sole tag, implementation, and typed
+   declarations. Inventory freezes exact tag fields, lock flags, caller counts,
+   error text, and forbidden authority. Object inspection finds unresolved AM
+   callers, sole maintenance-object definitions, and no product export.
+2. Current-XID mutation visibility, writer serialization, active/pending L0
+   rotation, pending seal, semantic completion/quarantine, COW publication,
+   VACUUM retirement, page reuse, restart, and physical replay remain exact.
+3. Warning-clean PG18, fresh CMake/CTest, golden, native, transaction,
+   mutable/SAE, same-index 8x8, 140K VACUUM, storage, builders, regression,
+   replication, schema/ACL, inventory, `py_compile`, `git diff --check`, and
+   the frozen 40K matrix pass from one staged artifact.
+4. Any lock-order or wait change, deadlock, MVCC difference, root/WAL or score
+   drift, lifecycle/RSS/storage/package change, or BM25 regression stops the
+   slice.
+
+This is a planning-only contract. Its mechanical extraction is a separate
+commit and may not absorb any linked-L0, publication, maintenance-action,
+semantic, VACUUM, scan, preload, or SQL-control implementation. Closing this
+slice supplies a shared one-way serialization primitive; it does not create a
+second maintenance lifecycle.
+
 For every extraction:
 
 - [ ] Move ownership, tests, and documentation together; do not copy logic.
