@@ -1,5 +1,7 @@
 #include "postgres.h"
 
+#include <stdlib.h>
+
 #include "ii42_am_build.h"
 
 #define II42_AM_REBUILD_MEMORY_ESTIMATE_MULTIPLIER 6
@@ -28,6 +30,37 @@ ii42_am_rebuild_estimate(uint64 payload_bytes, uint64 multiplier)
         return UINT64_MAX;
     }
     return payload_bytes * multiplier;
+}
+
+void
+ii42_am_rebuild_output_release(ii42_am_rebuild_output *output)
+{
+    if (output == NULL)
+    {
+        return;
+    }
+
+    if (output->doc_tids != NULL)
+    {
+        pfree(output->doc_tids);
+    }
+    if (output->index_bytes != NULL)
+    {
+        free(output->index_bytes);
+    }
+    if (output->segment_semantic_postings != NULL)
+    {
+        pfree(output->segment_semantic_postings);
+    }
+    if (output->segment_semantic_input_fingerprints != NULL)
+    {
+        pfree(output->segment_semantic_input_fingerprints);
+    }
+    if (output->index_valid)
+    {
+        ii42_index_free(&output->index);
+    }
+    memset(output, 0, sizeof(*output));
 }
 
 static uint64

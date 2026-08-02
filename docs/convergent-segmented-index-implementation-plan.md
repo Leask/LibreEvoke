@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 4b qualified; slice 4c contract frozen
+Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 4c qualified
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -3960,6 +3960,49 @@ Mechanical acceptance gate:
 This is a planning-only contract. The type move and rename occur in a separate
 mechanical commit. No builder, publisher, runtime-contract, semantic validation,
 field deletion, or allocator conversion may ride with it.
+
+ARCH-4 slice 4c closure evidence:
+
+- `ii42_am_build.c/.h` now solely own the hidden
+  `ii42_am_rebuild_output` value and
+  `ii42_am_rebuild_output_release()` implementation. The value preserves every
+  former field and exact type. The release preserves `pfree`, `free`, and
+  `ii42_index_free` provenance, remains null-safe, and zeroes the complete
+  value. The old replacement names and duplicate AM cleanup body are absent.
+- `ii42_am.c` retains output construction, validation, sealed-bundle
+  publication, generation-barrier ownership, and one normal release call. The
+  INIT-fork empty build retains its existing `PG_FINALLY` index owner and has no
+  second release. Object inspection finds one undefined caller in `ii42_am.o`,
+  one private implementation in `ii42_am_build.o`, and no exported dylib
+  symbol. Product inventory rejects relation, metapage, segment-page,
+  runtime/model, lock, WAL, scheduler, GUC, publication, and allocation
+  authority in the moved release closure.
+- Fresh empty/UNLOGGED lifecycle passes `7/7`; independent golden parity
+  retains manifest SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`. Native mutable
+  lifecycle passes `71/71` at
+  `/tmp/ii42-arch4-rebuild-output-native.json`; convergent real-model SAE
+  lifecycle passes `15/15` at
+  `/tmp/ii42-arch4-rebuild-output-sae.json`.
+- Physical replication, including 2PC, linked-L0, maintained CRUD, REINDEX,
+  layout transitions, and drop replay, passes at
+  `/tmp/ii42-arch4-rebuild-output-replication.json`. Compact and spill
+  builders, failed-rebuild rollback, schema, runtime-role privilege, isolated
+  SQL regression, warning-clean PG18, and fresh CMake/CTest `1/1` also pass.
+- The preceding and current 40,000-document, five-trial artifacts pass all 22
+  internal exactness/performance gates at
+  `/tmp/ii42-arch4-rebuild-output-perf-old.json` and
+  `/tmp/ii42-arch4-rebuild-output-perf-new.json`. IDs, order, and scores are
+  exact. Across fragmented, static, static-reference, workload-folded, and
+  impact-specialized states, the worst new/old latency ratio is `1.0149x` and
+  the worst QPS ratio is `0.9893x`; every frozen paired threshold passes.
+- Source, staged, and installed dylibs are byte-identical at SHA-256
+  `e1a95c9200c3468f6d38607528f66fa76b437384d42e240971a491d73e3ded8a`.
+  Installed SQL remains
+  `f3cc649bf34fda1eec5f5617d8b4940b77bb8ad8876a93aa6c8b69c04ca58d2f`;
+  control remains
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
 
 For every extraction:
 

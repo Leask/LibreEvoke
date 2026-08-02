@@ -3,6 +3,12 @@
 
 #include "postgres.h"
 
+#include "storage/itemptr.h"
+
+#include "ii42_core.h"
+#include "ii42_semantic.h"
+#include "ii42_segments.h"
+
 typedef enum ii42_am_rebuild_builder
 {
     II42_AM_REBUILD_BUILDER_STANDARD = 0,
@@ -17,6 +23,29 @@ typedef struct ii42_am_rebuild_workload
     uint64 identity_source_bytes;
     uint64 mutation_bytes;
 } ii42_am_rebuild_workload;
+
+typedef struct ii42_am_rebuild_output
+{
+    Oid source_type;
+    ItemPointerData *doc_tids;
+    size_t num_docs;
+    uint8_t *index_bytes;
+    size_t index_bytes_len;
+    char semantic_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
+    ii42_index index;
+    bool index_valid;
+    bool segment_sae;
+    ii42_segment_semantic_posting *segment_semantic_postings;
+    size_t segment_semantic_posting_count;
+    uint8 *segment_semantic_input_fingerprints;
+    size_t segment_semantic_input_fingerprint_count;
+    double heap_tuples;
+    double index_tuples;
+} ii42_am_rebuild_output;
+
+void ii42_am_rebuild_output_release(
+    ii42_am_rebuild_output *output
+);
 
 bool ii42_am_rebuild_memory_budget_choose(
     bool semantic_streaming,

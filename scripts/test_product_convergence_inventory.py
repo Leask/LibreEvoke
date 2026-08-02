@@ -1857,6 +1857,7 @@ def check_c_contract(errors: list[str]) -> None:
     for layout, expected_owner in (
         ('typedef enum ii42_am_rebuild_builder', AM_BUILD_HEADER_PATH),
         ('typedef struct ii42_am_rebuild_workload', AM_BUILD_HEADER_PATH),
+        ('typedef struct ii42_am_rebuild_output', AM_BUILD_HEADER_PATH),
     ):
         owners = [
             path
@@ -1872,6 +1873,7 @@ def check_c_contract(errors: list[str]) -> None:
     for function, return_type in (
         ('ii42_am_rebuild_memory_budget_choose', 'bool'),
         ('ii42_am_rebuild_builder_name', r'const char \*'),
+        ('ii42_am_rebuild_output_release', 'void'),
     ):
         definition = re.compile(
             rf'\n{return_type}\n{re.escape(function)}\('
@@ -1891,6 +1893,152 @@ def check_c_contract(errors: list[str]) -> None:
             errors.append(
                 f'{AM_BUILD_HEADER_PATH.name}: build admission does not '
                 f'have one declaration: {function}'
+            )
+    rebuild_output_start = build_header.find(
+        'typedef struct ii42_am_rebuild_output'
+    )
+    rebuild_output_end = build_header.find(
+        '} ii42_am_rebuild_output;',
+        rebuild_output_start,
+    )
+    if rebuild_output_start < 0 or rebuild_output_end < 0:
+        errors.append(
+            f'{AM_BUILD_HEADER_PATH.name}: rebuild output layout not found'
+        )
+    else:
+        rebuild_output_block = build_header[
+            rebuild_output_start:
+            rebuild_output_end + len('} ii42_am_rebuild_output;')
+        ]
+        for field in (
+            'Oid source_type;',
+            'ItemPointerData *doc_tids;',
+            'size_t num_docs;',
+            'uint8_t *index_bytes;',
+            'size_t index_bytes_len;',
+            'char semantic_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];',
+            'ii42_index index;',
+            'bool index_valid;',
+            'bool segment_sae;',
+            'ii42_segment_semantic_posting *segment_semantic_postings;',
+            'size_t segment_semantic_posting_count;',
+            'uint8 *segment_semantic_input_fingerprints;',
+            'size_t segment_semantic_input_fingerprint_count;',
+            'double heap_tuples;',
+            'double index_tuples;',
+        ):
+            if rebuild_output_block.count(field) != 1:
+                errors.append(
+                    f'{AM_BUILD_HEADER_PATH.name}: rebuild output field does '
+                    f'not have one owner: {field!r}'
+                )
+    rebuild_release_start = build_source.find(
+        '\nvoid\nii42_am_rebuild_output_release('
+    )
+    rebuild_release_end = build_source.find(
+        '\n\nstatic uint64\nii42_am_rebuild_estimate_add(',
+        rebuild_release_start,
+    )
+    if rebuild_release_start < 0 or rebuild_release_end < 0:
+        errors.append(
+            f'{AM_BUILD_SOURCE_PATH.name}: rebuild output release not found'
+        )
+    else:
+        rebuild_release_block = build_source[
+            rebuild_release_start:rebuild_release_end
+        ]
+        for required in (
+            'if (output == NULL)',
+            'pfree(output->doc_tids);',
+            'free(output->index_bytes);',
+            'pfree(output->segment_semantic_postings);',
+            'pfree(output->segment_semantic_input_fingerprints);',
+            'if (output->index_valid)',
+            'ii42_index_free(&output->index);',
+            'memset(output, 0, sizeof(*output));',
+        ):
+            if required not in rebuild_release_block:
+                errors.append(
+                    f'{AM_BUILD_SOURCE_PATH.name}: rebuild output release is '
+                    f'missing {required!r}'
+                )
+        for forbidden in (
+            'Relation',
+            'ii42_am_meta',
+            'ii42_segment_pages',
+            'ii42_runtime',
+            'ii42_model',
+            'LockRelation',
+            'LWLock',
+            'XLog',
+            'GenericXLog',
+            'ereport(',
+            'palloc',
+        ):
+            if forbidden in rebuild_release_block:
+                errors.append(
+                    f'{AM_BUILD_SOURCE_PATH.name}: rebuild output release '
+                    f'acquired forbidden authority: {forbidden!r}'
+                )
+    for retired_rebuild_output_name in (
+        'ii42_am_replacement',
+        'ii42_am_replacement_free',
+    ):
+        owners = [
+            path
+            for path in sorted((REPO_ROOT / 'src').glob('*.[ch]'))
+            if retired_rebuild_output_name in path.read_text(encoding='utf-8')
+        ]
+        if owners:
+            owner_names = ', '.join(path.name for path in owners)
+            errors.append(
+                f'{retired_rebuild_output_name}: retired rebuild output '
+                f'name remains in {owner_names}'
+            )
+    build_common_start = source.find(
+        '\nstatic IndexBuildResult *\nii42_am_build_common('
+    )
+    build_common_end = source.find(
+        '\n\nstatic IndexBuildResult *\nii42_ambuild(',
+        build_common_start,
+    )
+    if build_common_start < 0 or build_common_end < 0:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: normal rebuild output owner not found'
+        )
+    else:
+        build_common_block = source[build_common_start:build_common_end]
+        if build_common_block.count(
+                'ii42_am_rebuild_output_release(&replacement);') != 1:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: normal rebuild output does not have '
+                'one release'
+            )
+    build_empty_start = source.find('\nstatic void\nii42_ambuildempty(')
+    build_empty_end = source.find(
+        '\n\nstatic char *\nii42_am_compile_semantic_documents_query(',
+        build_empty_start,
+    )
+    if build_empty_start < 0 or build_empty_end < 0:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: empty rebuild borrowed owner not found'
+        )
+    else:
+        build_empty_block = source[build_empty_start:build_empty_end]
+        for required in (
+            'ii42_am_rebuild_output replacement;',
+            'replacement.index = cleanup->index;',
+            'ii42_index_free(&cleanup->index);',
+        ):
+            if required not in build_empty_block:
+                errors.append(
+                    f'{AM_SOURCE_PATH.name}: empty rebuild borrowed owner is '
+                    f'missing {required!r}'
+                )
+        if 'ii42_am_rebuild_output_release(' in build_empty_block:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: empty rebuild double-releases its '
+                'borrowed index'
             )
     for constant in (
         'II42_AM_REBUILD_MEMORY_ESTIMATE_MULTIPLIER',

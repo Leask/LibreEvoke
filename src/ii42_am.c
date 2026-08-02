@@ -457,25 +457,6 @@ typedef struct ii42_am_payload
     size_t index_bytes_len;
 } ii42_am_payload;
 
-typedef struct ii42_am_replacement
-{
-    Oid source_type;
-    ItemPointerData *doc_tids;
-    size_t num_docs;
-    uint8_t *index_bytes;
-    size_t index_bytes_len;
-    char semantic_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
-    ii42_index index;
-    bool index_valid;
-    bool segment_sae;
-    ii42_segment_semantic_posting *segment_semantic_postings;
-    size_t segment_semantic_posting_count;
-    uint8 *segment_semantic_input_fingerprints;
-    size_t segment_semantic_input_fingerprint_count;
-    double heap_tuples;
-    double index_tuples;
-} ii42_am_replacement;
-
 typedef struct ii42_am_search_state_owner ii42_am_search_state_owner;
 
 typedef struct ii42_search_state
@@ -1277,9 +1258,6 @@ ii42_am_choose_explicit_build_builder(
     Relation heapRelation,
     Relation indexRelation
 );
-static void ii42_am_replacement_free(
-    ii42_am_replacement *replacement
-);
 static void ii42_am_build_replacement(
     Relation heapRelation,
     Relation indexRelation,
@@ -1287,7 +1265,7 @@ static void ii42_am_build_replacement(
     ii42_am_rebuild_builder builder,
     bool keep_index_for_streaming,
     bool convergent_segment_output,
-    ii42_am_replacement *replacement_out
+    ii42_am_rebuild_output *replacement_out
 );
 static IndexBuildResult *ii42_am_build_common(
     Relation heapRelation,
@@ -1412,7 +1390,7 @@ static bool ii42_am_tid_visible_as(
 static void ii42_am_visibility_end(ii42_am_visibility_ctx *visibility);
 static void ii42_am_write_convergent_segment_relation(
     Relation indexRelation,
-    const ii42_am_replacement *replacement,
+    const ii42_am_rebuild_output *replacement,
     uint16 cache_epoch,
     uint16 flags
 );
@@ -4740,37 +4718,6 @@ ii42_am_spill_term_entry_rewind(void *ctx)
         return II42_ERR_FORMAT;
     }
     return II42_OK;
-}
-
-static void
-ii42_am_replacement_free(ii42_am_replacement *replacement)
-{
-    if (replacement == NULL)
-    {
-        return;
-    }
-
-    if (replacement->doc_tids != NULL)
-    {
-        pfree(replacement->doc_tids);
-    }
-    if (replacement->index_bytes != NULL)
-    {
-        free(replacement->index_bytes);
-    }
-    if (replacement->segment_semantic_postings != NULL)
-    {
-        pfree(replacement->segment_semantic_postings);
-    }
-    if (replacement->segment_semantic_input_fingerprints != NULL)
-    {
-        pfree(replacement->segment_semantic_input_fingerprints);
-    }
-    if (replacement->index_valid)
-    {
-        ii42_index_free(&replacement->index);
-    }
-    memset(replacement, 0, sizeof(*replacement));
 }
 
 static uint32
@@ -13018,7 +12965,7 @@ static void
 ii42_am_publish_replacement_segments(
     Relation indexRelation,
     ForkNumber fork_number,
-    const ii42_am_replacement *replacement,
+    const ii42_am_rebuild_output *replacement,
     uint16 cache_epoch,
     uint16 flags,
     uint64 rebuild_count
@@ -13345,7 +13292,7 @@ ii42_am_publish_replacement_segments(
 static void
 ii42_am_write_convergent_segment_relation(
     Relation indexRelation,
-    const ii42_am_replacement *replacement,
+    const ii42_am_rebuild_output *replacement,
     uint16 cache_epoch,
     uint16 flags
 )
@@ -21845,7 +21792,7 @@ ii42_am_build_replacement(
     ii42_am_rebuild_builder builder,
     bool keep_index_for_streaming,
     bool convergent_segment_output,
-    ii42_am_replacement *replacement_out
+    ii42_am_rebuild_output *replacement_out
 )
 {
     Oid source_type;
@@ -22266,7 +22213,7 @@ ii42_am_build_common(
     IndexInfo *indexInfo
 )
 {
-    ii42_am_replacement replacement;
+    ii42_am_rebuild_output replacement;
     ii42_am_meta_page current_meta;
     ii42_am_rebuild_builder builder;
     IndexBuildResult *result;
@@ -22308,7 +22255,7 @@ ii42_am_build_common(
     result = palloc0(sizeof(*result));
     result->heap_tuples = replacement.heap_tuples;
     result->index_tuples = replacement.index_tuples;
-    ii42_am_replacement_free(&replacement);
+    ii42_am_rebuild_output_release(&replacement);
     return result;
 }
 
@@ -22333,7 +22280,7 @@ ii42_ambuildempty(Relation indexRelation)
     {
         ii42_index index;
     } *cleanup;
-    ii42_am_replacement replacement;
+    ii42_am_rebuild_output replacement;
     ii42_am_meta_page meta;
     ii42_params params;
     ii42_status status = II42_OK;
