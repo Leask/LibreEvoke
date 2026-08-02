@@ -176,7 +176,7 @@
 #define II42_AM_WRITER_BARRIER_LOCK_TAG UINT32_C(0x32534242)
 #define II42_AM_MAINTENANCE_WORKER_LOCK_TAG UINT32_C(0x32534257)
 #define II42_AM_SHARED_PRELOAD_MAGIC UINT32_C(0x50323542)
-#define II42_AM_SHARED_PRELOAD_VERSION 24
+#define II42_AM_SHARED_PRELOAD_VERSION 25
 #define II42_AM_SHARED_PRELOAD_MIN_ENTRIES 1024
 #define II42_AM_SHARED_PRELOAD_MAX_ENTRIES 65536
 #define II42_AM_SHARED_PRELOAD_ENTRY_TARGET_BYTES (4 * 1024 * 1024)
@@ -184,7 +184,6 @@
 #define II42_AM_SHARED_PRELOAD_WATCHDOG_MS 1000
 #define II42_AM_WORK_HINT_CAPACITY 4096
 #define II42_AM_RECONCILE_DB_CAPACITY 256
-#define II42_AM_OVERSIZED_IDENTITY_CAPACITY 256
 #define II42_AM_SEMANTIC_TELEMETRY_CAPACITY 1024
 #define II42_AM_SEMANTIC_ERROR_LEN 160
 #define II42_AM_POSTING_HEAT_CAPACITY 4096
@@ -1043,8 +1042,6 @@ typedef struct ii42_am_shared_preload_entry
     bool ready;
     bool obsolete;
     uint8 generation_kind;
-    uint32 chain_depth;
-    int32 parent_slot;
     int auto_preload_priority;
     Oid database_oid;
     Oid index_oid;
@@ -1097,16 +1094,6 @@ typedef struct ii42_am_reconcile_db
     uint64 preload_max_duration_us;
     uint64 last_access_counter;
 } ii42_am_reconcile_db;
-
-typedef struct ii42_am_oversized_identity
-{
-    bool valid;
-    Oid database_oid;
-    Oid index_oid;
-    Size required_bytes;
-    TimestampTz last_seen;
-    Ii42UnifiedDeltaIdentity identity;
-} ii42_am_oversized_identity;
 
 typedef struct ii42_am_semantic_telemetry
 {
@@ -1170,23 +1157,7 @@ typedef struct ii42_am_shared_preload_control
     Size last_preload_admission_miss_bytes;
     int last_preload_admission_miss_priority;
     TimestampTz last_preload_admission_miss_time;
-    uint64 unified_delta_admission_misses;
-    uint64 unified_delta_admission_miss_bytes;
-    uint64 unified_delta_full_publishes;
-    uint64 unified_delta_incremental_publishes;
-    uint64 unified_delta_incremental_records;
-    uint64 unified_delta_incremental_bytes;
-    uint64 unified_delta_incremental_timing_samples;
-    uint64 unified_delta_incremental_last_publish_us;
-    uint64 unified_delta_incremental_max_publish_us;
-    uint64 unified_delta_incremental_last_append_lock_us;
-    uint64 unified_delta_incremental_max_append_lock_us;
-    uint32 unified_delta_max_chain_depth;
-    Oid last_unified_delta_admission_miss_index_oid;
-    Size last_unified_delta_admission_miss_bytes;
-    TimestampTz last_unified_delta_admission_miss_time;
     TimestampTz last_preload_warning_time;
-    TimestampTz last_unified_delta_warning_time;
     pg_atomic_uint64 access_clock;
     pg_atomic_uint32 maintenance_worker_limit;
     Oid last_maintenance_db_oid;
@@ -1209,8 +1180,6 @@ typedef struct ii42_am_shared_preload_control
     uint32 hash_capacity;
     ii42_am_work_hint work_hints[II42_AM_WORK_HINT_CAPACITY];
     ii42_am_reconcile_db reconcile_dbs[II42_AM_RECONCILE_DB_CAPACITY];
-    ii42_am_oversized_identity
-        oversized_identities[II42_AM_OVERSIZED_IDENTITY_CAPACITY];
     ii42_am_semantic_telemetry
         semantic_telemetry[II42_AM_SEMANTIC_TELEMETRY_CAPACITY];
     ii42_posting_heat_entry
@@ -1224,7 +1193,6 @@ typedef enum ii42_am_shared_generation_kind
 {
     II42_AM_SHARED_GENERATION_BASE = 0,
     II42_AM_SHARED_GENERATION_LEXICAL_DELTA_CACHE = 1,
-    II42_AM_SHARED_GENERATION_UNIFIED_DELTA_CACHE = 2,
     II42_AM_SHARED_GENERATION_TOMBSTONE = 3,
     II42_AM_SHARED_GENERATION_UNIFIED_WARM = 4,
     II42_AM_SHARED_GENERATION_HOT_FOLD = 5
@@ -3128,7 +3096,6 @@ ii42_am_cache_reset_all(void)
 {
     size_t i;
 
-    ii42_unified_local_delta_cache_reset();
     if (ii42_am_cache.mcxt == NULL)
     {
         return;
@@ -3919,7 +3886,6 @@ ii42_am_shared_preload_entry_key_hash(
     }
 
     if (kind == II42_AM_SHARED_GENERATION_LEXICAL_DELTA_CACHE ||
-        kind == II42_AM_SHARED_GENERATION_UNIFIED_DELTA_CACHE ||
         kind == II42_AM_SHARED_GENERATION_TOMBSTONE)
     {
         hash = ii42_am_shared_preload_hash_mix(hash, meta->flags);
@@ -3986,273 +3952,6 @@ ii42_am_unified_delta_identity_init(
     identity->delta_bytes_len = meta->delta_bytes_len;
     identity->pending_write_tuples = meta->pending_write_tuples;
     identity->pending_delete_tuples = meta->pending_delete_tuples;
-}
-
-static bool
-ii42_am_unified_delta_identity_equal(
-    const Ii42UnifiedDeltaIdentity *left,
-    const Ii42UnifiedDeltaIdentity *right
-)
-{
-    return left != NULL &&
-        right != NULL &&
-        RelFileLocatorEquals(left->locator, right->locator) &&
-        left->meta_magic == right->meta_magic &&
-        left->meta_version == right->meta_version &&
-        left->page_kind == right->page_kind &&
-        left->cache_epoch == right->cache_epoch &&
-        left->flags == right->flags &&
-        left->source_type == right->source_type &&
-        left->storage_version == right->storage_version &&
-        left->active_generation == right->active_generation &&
-        left->active_start_blkno == right->active_start_blkno &&
-        left->active_data_pages == right->active_data_pages &&
-        left->base_doc_count == right->base_doc_count &&
-        left->tid_bytes_len == right->tid_bytes_len &&
-        left->index_bytes_len == right->index_bytes_len &&
-        left->semantic_start_blkno == right->semantic_start_blkno &&
-        left->semantic_data_pages == right->semantic_data_pages &&
-        left->semantic_record_count == right->semantic_record_count &&
-        left->semantic_bytes_len == right->semantic_bytes_len &&
-        memcmp(
-            left->semantic_signature,
-            right->semantic_signature,
-            sizeof(left->semantic_signature)
-        ) == 0 &&
-        left->delta_start_blkno == right->delta_start_blkno &&
-        left->delta_data_pages == right->delta_data_pages &&
-        left->delta_record_count == right->delta_record_count &&
-        left->delta_bytes_len == right->delta_bytes_len &&
-        left->pending_write_tuples == right->pending_write_tuples &&
-        left->pending_delete_tuples == right->pending_delete_tuples;
-}
-
-static bool
-ii42_am_unified_delta_identity_matches(
-    const Relation indexRelation,
-    const ii42_am_meta_page *meta,
-    const Ii42UnifiedDeltaIdentity *identity
-)
-{
-    Ii42UnifiedDeltaIdentity current;
-
-    if (identity == NULL)
-    {
-        return false;
-    }
-    ii42_am_unified_delta_identity_init(indexRelation, meta, &current);
-    return ii42_am_unified_delta_identity_equal(&current, identity);
-}
-
-static Size
-ii42_am_sae_delta_cache_estimated_payload_bytes(
-    uint64 delta_bytes_len
-)
-{
-    uint64 estimate;
-
-    if (delta_bytes_len == 0)
-    {
-        return 0;
-    }
-    if (delta_bytes_len >
-        (uint64) SIZE_MAX / II42_AM_COMPILED_DELTA_ESTIMATE_MULTIPLIER)
-    {
-        return SIZE_MAX;
-    }
-
-    estimate = delta_bytes_len *
-        II42_AM_COMPILED_DELTA_ESTIMATE_MULTIPLIER;
-    estimate = Max(
-        estimate,
-        (uint64) II42_AM_COMPILED_DELTA_ESTIMATE_MIN_BYTES
-    );
-    return (Size) estimate;
-}
-
-static Size
-ii42_am_saturating_size_add(Size left, Size right)
-{
-    if (left > SIZE_MAX - right)
-    {
-        return SIZE_MAX;
-    }
-    return left + right;
-}
-
-static Size
-ii42_am_percent_size(Size total, int percent)
-{
-    return (total / 100) * (Size) percent +
-        ((total % 100) * (Size) percent) / 100;
-}
-
-static Size
-ii42_am_sae_delta_cache_high_watermark(Size arena_size)
-{
-    return ii42_am_percent_size(
-        arena_size,
-        100 - II42_AM_LEGACY_SAE_DELTA_CACHE_HEADROOM_PERCENT
-    );
-}
-
-static void
-ii42_am_sae_delta_cache_pressure_snapshot_locked(
-    Relation indexRelation,
-    const ii42_am_meta_page *meta,
-    Size *active_bytes_out,
-    Size *additional_bytes_out,
-    Size *projected_bytes_out
-)
-{
-    Size active_bytes = 0;
-    Size additional_bytes = 0;
-    uint64 prefix_delta_bytes = 0;
-    uint32 prefix_chain_depth = 0;
-    bool exact_resident = false;
-    Oid index_oid;
-
-    if (active_bytes_out != NULL)
-    {
-        *active_bytes_out = 0;
-    }
-    if (additional_bytes_out != NULL)
-    {
-        *additional_bytes_out = 0;
-    }
-    if (projected_bytes_out != NULL)
-    {
-        *projected_bytes_out = 0;
-    }
-    if (indexRelation == NULL || meta == NULL)
-    {
-        return;
-    }
-
-    index_oid = RelationGetRelid(indexRelation);
-    for (uint32 i = 0;
-         i < ii42_am_shared_preload_entry_capacity();
-         i++)
-    {
-        const ii42_am_shared_preload_entry *entry =
-            &ii42_shared_preload->entries[i];
-
-        if (!entry->in_use ||
-            entry->generation_kind !=
-                II42_AM_SHARED_GENERATION_UNIFIED_DELTA_CACHE)
-        {
-            continue;
-        }
-        if (ii42_am_shared_preload_entry_has_block(entry))
-        {
-            /*
-             * Incremental children retain their obsolete parents by lease.
-             * Every in-use block consumes arena bytes even when only the
-             * newest child remains hash-addressable.
-             */
-            active_bytes = ii42_am_saturating_size_add(
-                active_bytes,
-                entry->mapped_size
-            );
-        }
-        if (!entry->ready || entry->obsolete)
-        {
-            continue;
-        }
-        if (entry->database_oid != MyDatabaseId ||
-            entry->index_oid != index_oid ||
-            !RelFileLocatorEquals(
-                entry->locator,
-                indexRelation->rd_locator
-            ) ||
-            !ii42_am_generation_identity_matches(&entry->meta, meta))
-        {
-            continue;
-        }
-        if (ii42_am_delta_generation_identity_matches(
-                &entry->meta,
-                meta
-            ))
-        {
-            exact_resident = true;
-            continue;
-        }
-        if (entry->meta.flags == meta->flags &&
-            entry->meta.delta_record_count < meta->delta_record_count &&
-            entry->meta.delta_bytes_len <= meta->delta_bytes_len &&
-            entry->meta.delta_bytes_len > prefix_delta_bytes)
-        {
-            prefix_delta_bytes = entry->meta.delta_bytes_len;
-            prefix_chain_depth = entry->chain_depth;
-        }
-    }
-
-    if (!exact_resident &&
-        meta->delta_record_count > 0 &&
-        meta->delta_bytes_len > prefix_delta_bytes)
-    {
-        uint64 estimated_delta_bytes = meta->delta_bytes_len;
-        uint64 tail_bytes = meta->delta_bytes_len - prefix_delta_bytes;
-
-        if (prefix_delta_bytes > 0 &&
-            prefix_chain_depth > 0 &&
-            prefix_chain_depth <
-                II42_UNIFIED_DELTA_CACHE_MAX_SEGMENTS &&
-            tail_bytes <= II42_UNIFIED_DELTA_CACHE_MAX_SEGMENT_BYTES)
-        {
-            estimated_delta_bytes = tail_bytes;
-        }
-        additional_bytes =
-            ii42_am_sae_delta_cache_estimated_payload_bytes(
-                estimated_delta_bytes
-            );
-    }
-    if (active_bytes_out != NULL)
-    {
-        *active_bytes_out = active_bytes;
-    }
-    if (additional_bytes_out != NULL)
-    {
-        *additional_bytes_out = additional_bytes;
-    }
-    if (projected_bytes_out != NULL)
-    {
-        *projected_bytes_out = ii42_am_saturating_size_add(
-            active_bytes,
-            additional_bytes
-        );
-    }
-}
-
-static bool
-ii42_am_sae_delta_cache_pressure_due(
-    Relation indexRelation,
-    const ii42_am_meta_page *meta
-)
-{
-    Size arena_size;
-    Size projected_bytes;
-
-    if (!ii42_am_shared_preload_cache_available())
-    {
-        return false;
-    }
-    LWLockAcquire(ii42_shared_preload_lock, LW_SHARED);
-    arena_size = ii42_shared_preload->arena_size;
-    ii42_am_sae_delta_cache_pressure_snapshot_locked(
-        indexRelation,
-        meta,
-        NULL,
-        NULL,
-        &projected_bytes
-    );
-    LWLockRelease(ii42_shared_preload_lock);
-    if (projected_bytes == 0)
-    {
-        return false;
-    }
-    return projected_bytes >=
-        ii42_am_sae_delta_cache_high_watermark(arena_size);
 }
 
 static bool
@@ -5918,68 +5617,8 @@ ii42_am_shared_preload_entry_reset(
     }
 
     memset(entry, 0, sizeof(*entry));
-    entry->parent_slot = -1;
     pg_atomic_init_u32(&entry->refcount, 0);
     pg_atomic_init_u64(&entry->last_access_counter, 0);
-}
-
-static void
-ii42_am_shared_preload_release_parent_locked(
-    ii42_am_shared_preload_entry *entry
-)
-{
-    int parent_slot;
-
-    if (entry == NULL || entry->parent_slot < 0)
-    {
-        return;
-    }
-    parent_slot = entry->parent_slot;
-    entry->parent_slot = -1;
-    for (;;)
-    {
-        ii42_am_shared_preload_entry *parent;
-        uint32 previous;
-
-        if ((uint32) parent_slot >=
-            ii42_am_shared_preload_entry_capacity())
-        {
-            ereport(
-                ERROR,
-                (errmsg("ii42 shared generation parent slot is invalid"))
-            );
-        }
-        parent = &ii42_shared_preload->entries[parent_slot];
-        if (!parent->in_use)
-        {
-            ereport(
-                ERROR,
-                (errmsg("ii42 shared generation parent is unavailable"))
-            );
-        }
-        previous = pg_atomic_fetch_sub_u32(&parent->refcount, 1);
-        if (previous == 0)
-        {
-            ereport(
-                ERROR,
-                (errmsg("ii42 shared generation parent refcount underflow"))
-            );
-        }
-        if (previous != 1 || !parent->obsolete)
-        {
-            return;
-        }
-
-        parent->in_use = false;
-        parent->ready = false;
-        parent->obsolete = false;
-        if (parent->parent_slot < 0)
-        {
-            return;
-        }
-        parent_slot = parent->parent_slot;
-        parent->parent_slot = -1;
-    }
 }
 
 static void
@@ -6065,7 +5704,6 @@ ii42_am_shared_preload_retire_entry_locked(
     {
         entry->in_use = false;
         entry->obsolete = false;
-        ii42_am_shared_preload_release_parent_locked(entry);
     }
     else
     {
@@ -6105,7 +5743,6 @@ ii42_am_shared_preload_entry_same_kind_generation(
             );
             break;
         case II42_AM_SHARED_GENERATION_LEXICAL_DELTA_CACHE:
-        case II42_AM_SHARED_GENERATION_UNIFIED_DELTA_CACHE:
         case II42_AM_SHARED_GENERATION_TOMBSTONE:
             identity_matches = ii42_am_delta_generation_identity_matches(
                 &shared_entry->meta,
@@ -6130,10 +5767,6 @@ ii42_am_shared_preload_entry_same_kind_generation(
     {
         return shared_entry->mapped_size > 0 &&
             shared_entry->mapped_size % sizeof(uint32_t) == 0;
-    }
-    if (kind == II42_AM_SHARED_GENERATION_UNIFIED_DELTA_CACHE)
-    {
-        return shared_entry->mapped_size > 0;
     }
     if (kind == II42_AM_SHARED_GENERATION_UNIFIED_WARM)
     {
@@ -6569,7 +6202,6 @@ ii42_am_shared_preload_release_ref(int slot)
         entry->in_use = false;
         entry->ready = false;
         entry->obsolete = false;
-        ii42_am_shared_preload_release_parent_locked(entry);
     }
     ii42_am_shared_preload_try_rewind_locked();
     LWLockRelease(ii42_shared_preload_lock);
@@ -6925,23 +6557,6 @@ ii42_am_shared_lexical_delta_cache_state(
 }
 
 static bool
-ii42_am_shared_unified_delta_cache_state(
-    Relation indexRelation,
-    const ii42_am_meta_page *meta,
-    bool *resident_out,
-    bool *loading_out
-)
-{
-    return ii42_am_shared_preload_exact_state(
-        indexRelation,
-        meta,
-        II42_AM_SHARED_GENERATION_UNIFIED_DELTA_CACHE,
-        resident_out,
-        loading_out
-    );
-}
-
-static bool
 ii42_am_shared_tombstone_state(
     Relation indexRelation,
     const ii42_am_meta_page *meta,
@@ -7122,166 +6737,6 @@ ii42_am_shared_preload_note_admission_miss(
                     "Increase ii42.shared_generation_cache_size, lower "
                     "auto_preload priority for colder indexes, or let "
                     "foreground queries use pressure eviction."
-                )
-            )
-        );
-    }
-}
-
-static void
-ii42_am_shared_preload_record_oversized_identity_locked(
-    Oid index_oid,
-    const Ii42UnifiedDeltaIdentity *identity,
-    Size required_bytes,
-    TimestampTz now
-)
-{
-    ii42_am_oversized_identity *match = NULL;
-    ii42_am_oversized_identity *free_entry = NULL;
-    ii42_am_oversized_identity *oldest = NULL;
-
-    for (uint32 i = 0; i < II42_AM_OVERSIZED_IDENTITY_CAPACITY; i++)
-    {
-        ii42_am_oversized_identity *entry =
-            &ii42_shared_preload->oversized_identities[i];
-
-        if (!entry->valid)
-        {
-            if (free_entry == NULL)
-            {
-                free_entry = entry;
-            }
-            continue;
-        }
-        if (entry->database_oid == MyDatabaseId &&
-            entry->index_oid == index_oid &&
-            ii42_am_unified_delta_identity_equal(
-                &entry->identity,
-                identity
-            ))
-        {
-            match = entry;
-            break;
-        }
-        if (oldest == NULL || entry->last_seen < oldest->last_seen)
-        {
-            oldest = entry;
-        }
-    }
-    match = match != NULL
-        ? match
-        : (free_entry != NULL ? free_entry : oldest);
-    if (match == NULL)
-    {
-        return;
-    }
-
-    memset(match, 0, sizeof(*match));
-    match->valid = true;
-    match->database_oid = MyDatabaseId;
-    match->index_oid = index_oid;
-    match->required_bytes = required_bytes;
-    match->last_seen = now;
-    memcpy(&match->identity, identity, sizeof(*identity));
-}
-
-static void
-ii42_am_shared_preload_note_unified_delta_admission_miss(
-    Relation indexRelation,
-    const Ii42UnifiedDeltaIdentity *identity,
-    Size payload_size
-)
-{
-    TimestampTz now;
-    bool warn = false;
-    Size arena_size = 0;
-    Size used = 0;
-    uint64 misses = 0;
-    bool exact_oversized = false;
-
-    if (indexRelation == NULL ||
-        identity == NULL ||
-        payload_size == 0 ||
-        !ii42_am_shared_preload_available())
-    {
-        return;
-    }
-
-    now = GetCurrentTimestamp();
-    LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
-    arena_size = ii42_shared_preload->arena_size;
-    used = ii42_shared_preload->used;
-    if (ii42_shared_preload->unified_delta_admission_misses < UINT64_MAX)
-    {
-        ii42_shared_preload->unified_delta_admission_misses++;
-    }
-    if (UINT64_MAX -
-        ii42_shared_preload->unified_delta_admission_miss_bytes >=
-        payload_size)
-    {
-        ii42_shared_preload->unified_delta_admission_miss_bytes +=
-            payload_size;
-    }
-    else
-    {
-        ii42_shared_preload->unified_delta_admission_miss_bytes =
-            UINT64_MAX;
-    }
-    ii42_shared_preload->last_unified_delta_admission_miss_index_oid =
-        RelationGetRelid(indexRelation);
-    ii42_shared_preload->last_unified_delta_admission_miss_bytes =
-        payload_size;
-    ii42_shared_preload->last_unified_delta_admission_miss_time = now;
-    exact_oversized = payload_size > arena_size;
-    if (exact_oversized)
-    {
-        ii42_am_shared_preload_record_oversized_identity_locked(
-            RelationGetRelid(indexRelation),
-            identity,
-            payload_size,
-            now
-        );
-    }
-    misses = ii42_shared_preload->unified_delta_admission_misses;
-    if (ii42_shared_preload->last_unified_delta_warning_time == 0 ||
-        TimestampDifferenceExceeds(
-            ii42_shared_preload->last_unified_delta_warning_time,
-            now,
-            60000))
-    {
-        ii42_shared_preload->last_unified_delta_warning_time = now;
-        warn = true;
-    }
-    LWLockRelease(ii42_shared_preload_lock);
-
-    if (exact_oversized)
-    {
-        ii42_unified_delta_request_compaction(
-            RelationGetRelid(indexRelation)
-        );
-    }
-    if (warn)
-    {
-        ereport(
-            WARNING,
-            (
-                errmsg(
-                    "ii42 unified delta cache could not be admitted to "
-                    "the shared arena"
-                ),
-                errdetail(
-                    "index=\"%s\", payload_bytes=%zu, arena_size=%zu, "
-                    "used=%zu, admission_misses=%llu",
-                    RelationGetRelationName(indexRelation),
-                    (size_t) payload_size,
-                    (size_t) arena_size,
-                    (size_t) used,
-                    (unsigned long long) misses
-                ),
-                errhint(
-                    "Increase ii42.shared_generation_cache_size, lower "
-                    "the index delta-byte rebuild threshold, or allow "
-                    "maintenance to compact the durable delta."
                 )
             )
         );
@@ -7517,8 +6972,6 @@ retry_allocate:
     ii42_shared_preload->entries[free_slot].in_use = true;
     ii42_shared_preload->entries[free_slot].ready = false;
     ii42_shared_preload->entries[free_slot].generation_kind = kind;
-    ii42_shared_preload->entries[free_slot].chain_depth =
-        kind == II42_AM_SHARED_GENERATION_UNIFIED_DELTA_CACHE ? 1u : 0u;
     ii42_shared_preload->entries[free_slot].auto_preload_priority =
         auto_preload_priority;
     ii42_shared_preload->entries[free_slot].database_oid = MyDatabaseId;
@@ -7676,43 +7129,6 @@ ii42_am_shared_preload_waiter(
     return &ii42_shared_preload->generation_waiters[stripe].cv;
 }
 
-static ConditionVariable *
-ii42_am_unified_delta_waiter(
-    Oid index_oid,
-    const Ii42UnifiedDeltaIdentity *identity
-)
-{
-    uint32 stripe;
-
-    if (!ii42_am_shared_preload_available() ||
-        !OidIsValid(index_oid) ||
-        identity == NULL)
-    {
-        return NULL;
-    }
-    stripe = ii42_am_shared_preload_waiter_stripe(
-        MyDatabaseId,
-        index_oid,
-        identity->locator,
-        II42_AM_SHARED_GENERATION_UNIFIED_DELTA_CACHE,
-        identity->cache_epoch,
-        identity->flags,
-        identity->active_generation,
-        identity->active_start_blkno,
-        identity->active_data_pages,
-        identity->semantic_start_blkno,
-        identity->semantic_data_pages,
-        identity->semantic_record_count,
-        identity->delta_start_blkno,
-        identity->delta_data_pages,
-        identity->delta_record_count,
-        identity->delta_bytes_len,
-        identity->pending_write_tuples,
-        identity->pending_delete_tuples
-    );
-    return &ii42_shared_preload->generation_waiters[stripe].cv;
-}
-
 static void
 ii42_am_shared_preload_broadcast_all(void)
 {
@@ -7729,115 +7145,6 @@ ii42_am_shared_preload_broadcast_all(void)
         );
         ii42_am_generation_wait_note(II42_AM_GENERATION_WAIT_BROADCAST);
     }
-}
-
-static void
-ii42_am_shared_preload_note_unified_delta_publish_locked(
-    const ii42_am_shared_preload_entry *entry
-)
-{
-    if (entry == NULL ||
-        entry->generation_kind !=
-            II42_AM_SHARED_GENERATION_UNIFIED_DELTA_CACHE)
-    {
-        return;
-    }
-
-    if (entry->parent_slot >= 0 &&
-        (uint32) entry->parent_slot <
-            ii42_am_shared_preload_entry_capacity())
-    {
-        const ii42_am_shared_preload_entry *parent =
-            &ii42_shared_preload->entries[entry->parent_slot];
-        uint64 incremental_bytes;
-        uint64 incremental_records;
-
-        Assert(parent->in_use);
-        Assert(
-            parent->meta.delta_record_count <
-                entry->meta.delta_record_count
-        );
-        Assert(
-            parent->meta.delta_bytes_len <
-                entry->meta.delta_bytes_len
-        );
-        incremental_records =
-            entry->meta.delta_record_count -
-            parent->meta.delta_record_count;
-        incremental_bytes =
-            entry->meta.delta_bytes_len -
-            parent->meta.delta_bytes_len;
-        if (ii42_shared_preload->
-                unified_delta_incremental_publishes < UINT64_MAX)
-        {
-            ii42_shared_preload->unified_delta_incremental_publishes++;
-        }
-        if (UINT64_MAX - ii42_shared_preload->
-                unified_delta_incremental_records >= incremental_records)
-        {
-            ii42_shared_preload->unified_delta_incremental_records +=
-                incremental_records;
-        }
-        else
-        {
-            ii42_shared_preload->unified_delta_incremental_records =
-                UINT64_MAX;
-        }
-        if (UINT64_MAX - ii42_shared_preload->
-                unified_delta_incremental_bytes >= incremental_bytes)
-        {
-            ii42_shared_preload->unified_delta_incremental_bytes +=
-                incremental_bytes;
-        }
-        else
-        {
-            ii42_shared_preload->unified_delta_incremental_bytes =
-                UINT64_MAX;
-        }
-    }
-    else if (ii42_shared_preload->unified_delta_full_publishes < UINT64_MAX)
-    {
-        ii42_shared_preload->unified_delta_full_publishes++;
-    }
-
-    if (entry->chain_depth >
-        ii42_shared_preload->unified_delta_max_chain_depth)
-    {
-        ii42_shared_preload->unified_delta_max_chain_depth =
-            entry->chain_depth;
-    }
-}
-
-void
-ii42_unified_delta_shared_note_incremental_timing(
-    uint64 publish_us,
-    uint64 append_lock_us
-)
-{
-    if (!ii42_am_shared_preload_cache_available())
-    {
-        return;
-    }
-
-    LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
-    if (ii42_shared_preload->unified_delta_incremental_timing_samples <
-        UINT64_MAX)
-    {
-        ii42_shared_preload->unified_delta_incremental_timing_samples++;
-    }
-    ii42_shared_preload->unified_delta_incremental_last_publish_us =
-        publish_us;
-    ii42_shared_preload->unified_delta_incremental_max_publish_us = Max(
-        ii42_shared_preload->unified_delta_incremental_max_publish_us,
-        publish_us
-    );
-    ii42_shared_preload->unified_delta_incremental_last_append_lock_us =
-        append_lock_us;
-    ii42_shared_preload->unified_delta_incremental_max_append_lock_us = Max(
-        ii42_shared_preload->unified_delta_incremental_max_append_lock_us,
-        append_lock_us
-    );
-    LWLockRelease(ii42_shared_preload_lock);
 }
 
 static void
@@ -7867,7 +7174,6 @@ ii42_am_shared_preload_entry_publish(int slot, bool ready)
     }
     if (ready)
     {
-        ii42_am_shared_preload_note_unified_delta_publish_locked(entry);
         entry->ready = true;
         entry->obsolete = false;
     }
@@ -8511,735 +7817,9 @@ ii42_am_shared_hot_fold_publish(
 }
 
 bool
-ii42_unified_delta_shared_available(void)
+ii42_shared_preload_available(void)
 {
     return ii42_am_shared_preload_cache_available();
-}
-
-bool
-ii42_unified_delta_shared_known_oversized(
-    Oid index_oid,
-    const Ii42UnifiedDeltaIdentity *identity,
-    Size *required_bytes_out,
-    Size *arena_bytes_out
-)
-{
-    bool known_oversized = false;
-    Size required_bytes = 0;
-    Size arena_bytes = 0;
-
-    if (required_bytes_out != NULL)
-    {
-        *required_bytes_out = 0;
-    }
-    if (arena_bytes_out != NULL)
-    {
-        *arena_bytes_out = 0;
-    }
-    if (!OidIsValid(index_oid) ||
-        identity == NULL ||
-        !ii42_am_shared_preload_cache_available())
-    {
-        return false;
-    }
-
-    LWLockAcquire(ii42_shared_preload_lock, LW_SHARED);
-    arena_bytes = ii42_shared_preload->arena_size;
-    for (uint32 i = 0;
-         i < II42_AM_OVERSIZED_IDENTITY_CAPACITY;
-         i++)
-    {
-        const ii42_am_oversized_identity *entry =
-            &ii42_shared_preload->oversized_identities[i];
-
-        if (!entry->valid ||
-            entry->database_oid != MyDatabaseId ||
-            entry->index_oid != index_oid ||
-            entry->required_bytes <= arena_bytes ||
-            !ii42_am_unified_delta_identity_equal(
-                &entry->identity,
-                identity
-            ))
-        {
-            continue;
-        }
-        required_bytes = entry->required_bytes;
-        known_oversized = true;
-        break;
-    }
-    LWLockRelease(ii42_shared_preload_lock);
-
-    if (required_bytes_out != NULL)
-    {
-        *required_bytes_out = required_bytes;
-    }
-    if (arena_bytes_out != NULL)
-    {
-        *arena_bytes_out = arena_bytes;
-    }
-    return known_oversized;
-}
-
-void
-ii42_unified_delta_request_compaction(Oid index_oid)
-{
-    if (!OidIsValid(index_oid) || RecoveryInProgress())
-    {
-        return;
-    }
-    ii42_am_work_hint_mark(
-        index_oid,
-        II42_AM_WORK_HINT_MAINTENANCE
-    );
-}
-
-static void
-ii42_unified_delta_shared_invalidate_internal(
-    Oid index_oid,
-    bool preserve_unified_prefix
-)
-{
-    bool retired = false;
-
-    if (!ii42_am_shared_preload_available() || !OidIsValid(index_oid))
-    {
-        return;
-    }
-
-    LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
-    for (uint32 i = 0;
-         i < II42_AM_OVERSIZED_IDENTITY_CAPACITY;
-         i++)
-    {
-        ii42_am_oversized_identity *entry =
-            &ii42_shared_preload->oversized_identities[i];
-
-        if (entry->valid &&
-            entry->database_oid == MyDatabaseId &&
-            entry->index_oid == index_oid)
-        {
-            memset(entry, 0, sizeof(*entry));
-        }
-    }
-    for (uint32 i = 0;
-         i < ii42_am_shared_preload_entry_capacity();
-         i++)
-    {
-        ii42_am_shared_preload_entry *entry =
-            &ii42_shared_preload->entries[i];
-
-        if (!entry->in_use ||
-            entry->database_oid != MyDatabaseId ||
-            entry->index_oid != index_oid)
-        {
-            continue;
-        }
-        if (entry->generation_kind !=
-                II42_AM_SHARED_GENERATION_LEXICAL_DELTA_CACHE &&
-            entry->generation_kind !=
-                II42_AM_SHARED_GENERATION_UNIFIED_DELTA_CACHE &&
-            entry->generation_kind !=
-                II42_AM_SHARED_GENERATION_TOMBSTONE)
-        {
-            continue;
-        }
-        if (preserve_unified_prefix &&
-            entry->generation_kind ==
-                II42_AM_SHARED_GENERATION_UNIFIED_DELTA_CACHE &&
-            entry->ready &&
-            !entry->obsolete)
-        {
-            /*
-             * A committed/aborted append advances the durable identity but
-             * does not mutate any existing compiled prefix. Keep the newest
-             * ready prefix hash-addressable until a child publisher transfers
-             * its lease. It is never accepted as the new exact identity.
-             */
-            continue;
-        }
-        ii42_am_shared_preload_retire_entry_locked(entry);
-        retired = true;
-    }
-    if (retired)
-    {
-        ii42_am_shared_preload_try_rewind_locked();
-    }
-    LWLockRelease(ii42_shared_preload_lock);
-
-    if (retired)
-    {
-        ii42_am_shared_preload_broadcast_all();
-    }
-}
-
-void
-ii42_unified_delta_shared_invalidate(Oid index_oid)
-{
-    ii42_unified_delta_shared_invalidate_internal(index_oid, false);
-}
-
-void
-ii42_unified_delta_shared_advance(Oid index_oid)
-{
-    ii42_unified_delta_shared_invalidate_internal(index_oid, true);
-}
-
-bool
-ii42_unified_delta_shared_prepare_wait(
-    Oid index_oid,
-    const Ii42UnifiedDeltaIdentity *identity
-)
-{
-    ConditionVariable *waiter =
-        ii42_am_unified_delta_waiter(index_oid, identity);
-
-    if (waiter == NULL)
-    {
-        return false;
-    }
-    ConditionVariablePrepareToSleep(waiter);
-    ii42_am_generation_wait_note(II42_AM_GENERATION_WAIT_PREPARE);
-    return true;
-}
-
-bool
-ii42_unified_delta_shared_timed_wait(
-    Oid index_oid,
-    const Ii42UnifiedDeltaIdentity *identity,
-    long timeout_ms
-)
-{
-    ConditionVariable *waiter =
-        ii42_am_unified_delta_waiter(index_oid, identity);
-
-    if (waiter == NULL)
-    {
-        ereport(
-            ERROR,
-            (errmsg("ii42 shared delta waiter is unavailable"))
-        );
-    }
-    if (timeout_ms <= 0)
-    {
-        timeout_ms = 1;
-    }
-    ii42_am_generation_wait_note(II42_AM_GENERATION_WAIT_SLEEP);
-    if (ConditionVariableTimedSleep(
-        waiter,
-        timeout_ms,
-        PG_WAIT_EXTENSION
-    ))
-    {
-        ii42_am_generation_wait_note(II42_AM_GENERATION_WAIT_TIMEOUT);
-        return true;
-    }
-    return false;
-}
-
-void
-ii42_unified_delta_shared_cancel_wait(bool interrupted)
-{
-    if (interrupted)
-    {
-        ii42_am_generation_wait_note(II42_AM_GENERATION_WAIT_INTERRUPT);
-    }
-    (void) ConditionVariableCancelSleep();
-}
-
-static void
-ii42_unified_delta_shared_build_locktag(
-    Oid index_oid,
-    LOCKTAG *locktag
-)
-{
-    SET_LOCKTAG_ADVISORY(
-        *locktag,
-        MyDatabaseId,
-        index_oid,
-        UINT32_C(0x49313432),
-        1u
-    );
-}
-
-void
-ii42_unified_delta_shared_build_lock(Oid index_oid)
-{
-    LOCKTAG locktag;
-
-    ii42_unified_delta_shared_build_locktag(index_oid, &locktag);
-    (void) LockAcquire(&locktag, ExclusiveLock, false, false);
-}
-
-void
-ii42_unified_delta_shared_build_unlock(Oid index_oid)
-{
-    LOCKTAG locktag;
-
-    ii42_unified_delta_shared_build_locktag(index_oid, &locktag);
-    if (!LockRelease(&locktag, ExclusiveLock, false))
-    {
-        ereport(
-            ERROR,
-            (errmsg("ii42 unified delta build lock is not held"))
-        );
-    }
-}
-
-bool
-ii42_unified_delta_shared_resolve(
-    const Ii42SemanticReader *reader,
-    Ii42UnifiedDeltaIdentity *identity_out,
-    uint64 *payload_bytes_out,
-    const void **payload_out,
-    Size *payload_size_out,
-    int *lease_out
-)
-{
-    Relation index_relation;
-    const ii42_am_meta_page *meta;
-    Size offset = 0;
-    Size mapped_size = 0;
-    char *arena_base;
-    int slot = -1;
-
-    if (reader == NULL || reader->index_relation == NULL ||
-        identity_out == NULL || payload_out == NULL ||
-        payload_size_out == NULL || lease_out == NULL)
-    {
-        ereport(ERROR, (errmsg("ii42 shared delta outputs are required")));
-    }
-    memset(identity_out, 0, sizeof(*identity_out));
-    if (payload_bytes_out != NULL)
-    {
-        *payload_bytes_out = 0;
-    }
-    *payload_out = NULL;
-    *payload_size_out = 0;
-    *lease_out = -1;
-
-    index_relation = reader->index_relation;
-    meta = &reader->meta;
-    if (!ii42_am_sae_enabled(index_relation) ||
-        !ii42_am_meta_uses_generation_delta_storage(meta))
-    {
-        ereport(ERROR, (errmsg("ii42 index is not SAE-enabled")));
-    }
-    ii42_am_unified_delta_identity_init(
-        index_relation,
-        meta,
-        identity_out
-    );
-    if (payload_bytes_out != NULL)
-    {
-        *payload_bytes_out = meta->delta_bytes_len;
-    }
-    if (!ii42_am_shared_preload_attach_exact(
-            index_relation,
-            meta,
-            II42_AM_SHARED_GENERATION_UNIFIED_DELTA_CACHE,
-            &offset,
-            &mapped_size,
-            &slot))
-    {
-        return false;
-    }
-    arena_base = ii42_am_shared_preload_arena_base();
-    if (arena_base == NULL ||
-        offset > ii42_shared_preload->arena_size ||
-        mapped_size > ii42_shared_preload->arena_size - offset)
-    {
-        ii42_am_shared_preload_release_ref(slot);
-        return false;
-    }
-    *payload_out = arena_base + offset;
-    *payload_size_out = mapped_size;
-    *lease_out = slot;
-    return true;
-}
-
-bool
-ii42_unified_delta_shared_resolve_prefix(
-    const Ii42SemanticReader *reader,
-    const Ii42UnifiedDeltaIdentity *identity,
-    Ii42UnifiedDeltaIdentity *prefix_identity_out,
-    const void **payload_out,
-    Size *payload_size_out,
-    int *lease_out
-)
-{
-    Relation index_relation;
-    const ii42_am_meta_page *current_meta;
-    ii42_am_shared_preload_entry *best = NULL;
-    char *arena_base;
-    int best_slot = -1;
-
-    if (reader == NULL || reader->index_relation == NULL ||
-        identity == NULL || prefix_identity_out == NULL ||
-        payload_out == NULL || payload_size_out == NULL ||
-        lease_out == NULL)
-    {
-        ereport(
-            ERROR,
-            (errmsg("ii42 shared delta prefix outputs are required"))
-        );
-    }
-    memset(prefix_identity_out, 0, sizeof(*prefix_identity_out));
-    *payload_out = NULL;
-    *payload_size_out = 0;
-    *lease_out = -1;
-    if (!ii42_am_shared_preload_cache_available() ||
-        identity->delta_record_count == 0)
-    {
-        return false;
-    }
-
-    index_relation = reader->index_relation;
-    current_meta = &reader->meta;
-    LWLockAcquire(ii42_shared_preload_lock, LW_SHARED);
-    for (uint32 slot = 0;
-         slot < ii42_am_shared_preload_entry_capacity();
-         slot++)
-    {
-        ii42_am_shared_preload_entry *entry =
-            &ii42_shared_preload->entries[slot];
-
-        if (!entry->in_use || !entry->ready || entry->obsolete ||
-            entry->generation_kind !=
-                II42_AM_SHARED_GENERATION_UNIFIED_DELTA_CACHE ||
-            entry->database_oid != MyDatabaseId ||
-            entry->index_oid != RelationGetRelid(index_relation) ||
-            !RelFileLocatorEquals(
-                entry->locator,
-                index_relation->rd_locator) ||
-            !ii42_am_generation_identity_matches(
-                &entry->meta,
-                current_meta) ||
-            entry->meta.flags != current_meta->flags ||
-            entry->meta.delta_record_count == 0 ||
-            entry->meta.delta_record_count >=
-                identity->delta_record_count)
-        {
-            continue;
-        }
-        if (best == NULL ||
-            entry->meta.delta_record_count >
-                best->meta.delta_record_count)
-        {
-            best = entry;
-            best_slot = (int) slot;
-        }
-    }
-    if (best == NULL ||
-        !ii42_am_shared_preload_try_acquire_ref(best))
-    {
-        LWLockRelease(ii42_shared_preload_lock);
-        return false;
-    }
-    ii42_am_shared_preload_touch_entry_locked(best);
-    arena_base = ii42_am_shared_preload_arena_base();
-    if (arena_base == NULL ||
-        best->offset > ii42_shared_preload->arena_size ||
-        best->mapped_size >
-            ii42_shared_preload->arena_size - best->offset)
-    {
-        LWLockRelease(ii42_shared_preload_lock);
-        ii42_am_shared_preload_release_ref(best_slot);
-        return false;
-    }
-    ii42_am_unified_delta_identity_init(
-        index_relation,
-        &best->meta,
-        prefix_identity_out
-    );
-    *payload_out = arena_base + best->offset;
-    *payload_size_out = best->mapped_size;
-    *lease_out = best_slot;
-    LWLockRelease(ii42_shared_preload_lock);
-    return true;
-}
-
-bool
-ii42_unified_delta_shared_resolve_parent(
-    int child_lease,
-    const void **payload_out,
-    Size *payload_size_out,
-    int *parent_lease_out
-)
-{
-    ii42_am_shared_preload_entry *child;
-    ii42_am_shared_preload_entry *parent;
-    char *arena_base;
-    int parent_slot;
-
-    if (payload_out == NULL || payload_size_out == NULL ||
-        parent_lease_out == NULL)
-    {
-        ereport(
-            ERROR,
-            (errmsg("ii42 shared delta parent outputs are required"))
-        );
-    }
-    *payload_out = NULL;
-    *payload_size_out = 0;
-    *parent_lease_out = -1;
-    if (!ii42_am_shared_preload_cache_available() ||
-        child_lease < 0 ||
-        (uint32) child_lease >=
-            ii42_am_shared_preload_entry_capacity())
-    {
-        return false;
-    }
-
-    LWLockAcquire(ii42_shared_preload_lock, LW_SHARED);
-    child = &ii42_shared_preload->entries[child_lease];
-    parent_slot = child->parent_slot;
-    if (!child->in_use || parent_slot < 0 ||
-        (uint32) parent_slot >=
-            ii42_am_shared_preload_entry_capacity())
-    {
-        LWLockRelease(ii42_shared_preload_lock);
-        return false;
-    }
-    parent = &ii42_shared_preload->entries[parent_slot];
-    if (!parent->in_use ||
-        parent->generation_kind !=
-            II42_AM_SHARED_GENERATION_UNIFIED_DELTA_CACHE ||
-        parent->database_oid != child->database_oid ||
-        parent->index_oid != child->index_oid ||
-        !RelFileLocatorEquals(parent->locator, child->locator) ||
-        !ii42_am_generation_identity_matches(
-            &parent->meta,
-            &child->meta
-        ) ||
-        parent->meta.flags != child->meta.flags ||
-        parent->meta.delta_start_blkno !=
-            child->meta.delta_start_blkno ||
-        parent->meta.delta_record_count >=
-            child->meta.delta_record_count ||
-        parent->meta.delta_bytes_len >=
-            child->meta.delta_bytes_len ||
-        !ii42_am_shared_preload_entry_has_block(parent) ||
-        !ii42_am_shared_preload_try_acquire_ref(parent))
-    {
-        LWLockRelease(ii42_shared_preload_lock);
-        return false;
-    }
-    ii42_am_shared_preload_touch_entry_locked(parent);
-    arena_base = ii42_am_shared_preload_arena_base();
-    if (arena_base == NULL ||
-        parent->offset > ii42_shared_preload->arena_size ||
-        parent->mapped_size >
-            ii42_shared_preload->arena_size - parent->offset)
-    {
-        LWLockRelease(ii42_shared_preload_lock);
-        ii42_am_shared_preload_release_ref(parent_slot);
-        return false;
-    }
-    *payload_out = arena_base + parent->offset;
-    *payload_size_out = parent->mapped_size;
-    *parent_lease_out = parent_slot;
-    LWLockRelease(ii42_shared_preload_lock);
-    return true;
-}
-
-static bool
-ii42_am_shared_preload_link_parent(int child_slot, int parent_slot)
-{
-    ii42_am_shared_preload_entry *child;
-    ii42_am_shared_preload_entry *parent;
-    bool linked = false;
-
-    if (child_slot < 0 || parent_slot < 0 ||
-        child_slot == parent_slot ||
-        (uint32) child_slot >=
-            ii42_am_shared_preload_entry_capacity() ||
-        (uint32) parent_slot >=
-            ii42_am_shared_preload_entry_capacity())
-    {
-        return false;
-    }
-
-    LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
-    child = &ii42_shared_preload->entries[child_slot];
-    parent = &ii42_shared_preload->entries[parent_slot];
-    if (child->in_use && !child->ready &&
-        child->parent_slot < 0 &&
-        parent->in_use &&
-        child->generation_kind ==
-            II42_AM_SHARED_GENERATION_UNIFIED_DELTA_CACHE &&
-        parent->generation_kind ==
-            II42_AM_SHARED_GENERATION_UNIFIED_DELTA_CACHE &&
-        child->database_oid == parent->database_oid &&
-        child->index_oid == parent->index_oid &&
-        RelFileLocatorEquals(child->locator, parent->locator) &&
-        ii42_am_generation_identity_matches(
-            &parent->meta,
-            &child->meta
-        ) &&
-        parent->meta.flags == child->meta.flags &&
-        parent->meta.delta_start_blkno ==
-            child->meta.delta_start_blkno &&
-        parent->meta.delta_record_count <
-            child->meta.delta_record_count &&
-        parent->meta.delta_bytes_len <
-            child->meta.delta_bytes_len &&
-        parent->chain_depth > 0 &&
-        parent->chain_depth < UINT32_MAX)
-    {
-        child->parent_slot = parent_slot;
-        child->chain_depth = parent->chain_depth + 1u;
-        ii42_am_shared_preload_hash_remove_locked(parent);
-        parent->ready = false;
-        parent->obsolete = true;
-        linked = true;
-    }
-    LWLockRelease(ii42_shared_preload_lock);
-    return linked;
-}
-
-bool
-ii42_unified_delta_shared_publish(
-    Oid index_oid,
-    const Ii42UnifiedDeltaIdentity *identity,
-    const void *payload,
-    Size payload_size,
-    int parent_lease
-)
-{
-    struct
-    {
-        int slot;
-        bool reserved_new;
-        bool reservation_done;
-    } *cleanup;
-    Relation volatile index_relation = NULL;
-    ii42_am_meta_page meta;
-    Size offset = 0;
-    bool existing_loading = false;
-    bool published = false;
-    bool identity_matches = false;
-    bool reserve_succeeded = false;
-    bool parent_transferred = false;
-    char *arena_base;
-
-    if (identity == NULL || payload == NULL || payload_size == 0 ||
-        !ii42_am_shared_preload_cache_available())
-    {
-        return false;
-    }
-    cleanup = palloc0(sizeof(*cleanup));
-    cleanup->slot = -1;
-    PG_TRY();
-    {
-        index_relation = index_open(index_oid, AccessShareLock);
-        ii42_am_read_meta(index_relation, &meta);
-        identity_matches =
-            ii42_am_sae_enabled(index_relation) &&
-            ii42_am_unified_delta_identity_matches(
-                index_relation,
-                &meta,
-                identity);
-        if (identity_matches)
-        {
-            reserve_succeeded = ii42_am_shared_preload_reserve_entry(
-                index_relation,
-                &meta,
-                II42_AM_SHARED_GENERATION_UNIFIED_DELTA_CACHE,
-                payload_size,
-                &offset,
-                &cleanup->slot,
-                &cleanup->reserved_new,
-                &existing_loading
-            );
-            if (!reserve_succeeded)
-            {
-                ii42_am_shared_preload_note_unified_delta_admission_miss(
-                    index_relation,
-                    identity,
-                    payload_size
-                );
-            }
-        }
-        if (reserve_succeeded &&
-            !existing_loading &&
-            !cleanup->reserved_new)
-        {
-            published = true;
-        }
-        else if (reserve_succeeded && !existing_loading)
-        {
-            ii42_am_reserved_preload_slot = cleanup->slot;
-            if (parent_lease >= 0)
-            {
-                parent_transferred =
-                    ii42_am_shared_preload_link_parent(
-                        cleanup->slot,
-                        parent_lease
-                    );
-                if (!parent_transferred)
-                {
-                    ii42_am_shared_preload_entry_publish(
-                        cleanup->slot,
-                        false
-                    );
-                    reserve_succeeded = false;
-                }
-            }
-            arena_base = ii42_am_shared_preload_arena_base();
-            if (!reserve_succeeded)
-            {
-                /* The failed reservation is released below. */
-            }
-            else if (arena_base == NULL)
-            {
-                ii42_am_shared_preload_entry_publish(cleanup->slot, false);
-            }
-            else
-            {
-                memcpy(arena_base + offset, payload, payload_size);
-                ii42_am_shared_preload_entry_publish(cleanup->slot, true);
-                published = true;
-            }
-            ii42_am_shared_preload_release_ref(cleanup->slot);
-            ii42_am_reserved_preload_slot = -1;
-            cleanup->reservation_done = true;
-        }
-    }
-    PG_CATCH();
-    {
-        if (!cleanup->reservation_done &&
-            cleanup->reserved_new &&
-            cleanup->slot >= 0)
-        {
-            ii42_am_shared_preload_entry_publish(cleanup->slot, false);
-            ii42_am_shared_preload_release_ref(cleanup->slot);
-            ii42_am_reserved_preload_slot = -1;
-        }
-        if (parent_lease >= 0 && !parent_transferred)
-        {
-            ii42_am_shared_preload_release_ref(parent_lease);
-        }
-        if (index_relation != NULL)
-        {
-            index_close(index_relation, AccessShareLock);
-        }
-        pfree(cleanup);
-        PG_RE_THROW();
-    }
-    PG_END_TRY();
-    index_close(index_relation, AccessShareLock);
-    if (parent_lease >= 0 && !parent_transferred)
-    {
-        ii42_am_shared_preload_release_ref(parent_lease);
-    }
-    pfree(cleanup);
-    return published;
-}
-
-void
-ii42_unified_delta_shared_release(int lease)
-{
-    ii42_am_shared_preload_release_ref(lease);
 }
 
 static ii42_am_auto_preload_attempt
@@ -10732,22 +9312,6 @@ static void
 ii42_am_clear_pinned_maintenances(void)
 {
     ii42_am_pinned_maintenances = NIL;
-}
-
-static void
-ii42_am_advance_pinned_delta_caches(void)
-{
-    ListCell *cell;
-
-    foreach (cell, ii42_am_pinned_maintenances)
-    {
-        const ii42_am_scoped_index *entry = lfirst(cell);
-
-        if (entry != NULL && OidIsValid(entry->index_oid))
-        {
-            ii42_unified_delta_shared_advance(entry->index_oid);
-        }
-    }
 }
 
 static void
@@ -14011,30 +12575,6 @@ ii42_am_touch_background_maintenance(void)
     );
 }
 
-void
-ii42_unified_delta_request_background(Oid index_oid)
-{
-    if (!OidIsValid(index_oid))
-    {
-        return;
-    }
-
-    ii42_am_shared_preload_note_delta_offload();
-    if (!ii42_am_background_launch_allowed(
-            index_oid,
-            II42_AM_MIN_MAINTENANCE_TIMER_INTERVAL_MS))
-    {
-        return;
-    }
-
-    ii42_am_work_hint_mark(index_oid, II42_AM_WORK_HINT_PRELOAD);
-    (void) ii42_am_launch_background_maintenance(
-        MyDatabaseId,
-        GetUserId(),
-        false
-    );
-}
-
 static void
 ii42_am_schedule_background_maintenance(Relation indexRelation)
 {
@@ -14815,7 +13355,6 @@ ii42_am_shmem_startup(void)
                 entry->ready = true;
                 entry->generation_kind =
                     II42_AM_SHARED_GENERATION_UNIFIED_WARM;
-                entry->parent_slot = -1;
                 entry->key_hash = key_hash == 0 ? UINT64_C(1) : key_hash;
                 ii42_am_shared_preload_hash_insert_locked((int) i);
             }
@@ -21513,9 +20052,6 @@ ii42_am_append_convergent_l0_record(
                 II42_AM_WORK_HINT_MAINTENANCE
             );
         }
-        ii42_unified_local_delta_cache_invalidate(
-            RelationGetRelid(indexRelation)
-        );
         appended = true;
 
 append_done:
@@ -22511,10 +21047,6 @@ ii42_am_note_delta_record_internal(
         );
         (void) GenericXLogFinish(state);
     }
-
-    ii42_unified_local_delta_cache_invalidate(
-        RelationGetRelid(indexRelation)
-    );
     UnlockReleaseBuffer(delta_buffer);
     UnlockReleaseBuffer(meta_buffer);
     if (!append_lock_held)
@@ -22941,12 +21473,6 @@ ii42_am_freeze_delta_record_xids(
         PG_RE_THROW();
     }
     PG_END_TRY();
-    if (frozen_count > 0)
-    {
-        ii42_unified_local_delta_cache_invalidate(
-            RelationGetRelid(indexRelation)
-        );
-    }
     return frozen_count;
 }
 
@@ -26066,14 +24592,7 @@ ii42_am_online_maintain_relation(
         maintenance_needed =
             ii42_am_meta_has_pending_maintenance(&start_meta) ||
             (start_meta.flags & II42_AM_FLAG_STALE) != 0 ||
-            start_health.rebuild_required ||
-            (
-                ii42_am_sae_enabled(indexRelation) &&
-                ii42_am_sae_delta_cache_pressure_due(
-                    indexRelation,
-                    &start_meta
-                )
-            );
+            start_health.rebuild_required;
         if (maintenance_needed)
         {
             maintenance_due = force_convergence ||
@@ -30589,7 +29108,6 @@ ii42_am_subxact_callback(
         return;
     }
     aborting = event == SUBXACT_EVENT_ABORT_SUB;
-    ii42_am_advance_pinned_delta_caches();
     ii42_am_reparent_scoped_indexes(
         ii42_am_pinned_maintenances,
         mySubid,
@@ -30629,7 +29147,6 @@ ii42_am_xact_callback(XactEvent event, void *arg)
     {
         case XACT_EVENT_PRE_COMMIT:
         case XACT_EVENT_PRE_PREPARE:
-            ii42_unified_local_delta_cache_reset();
             /*
              * Durable append-only delta is the only transaction callback
              * publication. A replacement generation cannot be rolled back if
@@ -30645,8 +29162,6 @@ ii42_am_xact_callback(XactEvent event, void *arg)
             break;
         case XACT_EVENT_COMMIT:
         case XACT_EVENT_PARALLEL_COMMIT:
-            ii42_unified_local_delta_cache_reset();
-            ii42_am_advance_pinned_delta_caches();
             ii42_am_cache_release_shared_preload_leases();
             if (modified_delta)
             {
@@ -30664,8 +29179,6 @@ ii42_am_xact_callback(XactEvent event, void *arg)
         case XACT_EVENT_ABORT:
         case XACT_EVENT_PARALLEL_ABORT:
         case XACT_EVENT_PREPARE:
-            ii42_unified_local_delta_cache_reset();
-            ii42_am_advance_pinned_delta_caches();
             ii42_am_cache_release_shared_preload_leases();
             ii42_am_cache_reset_all();
             ii42_am_clear_pending_background_maintenance();
@@ -34103,36 +32616,13 @@ ii42_am_background_maintenance_due(
         (uint64) meta->pending_delete_tuples;
     stale = (meta->flags & II42_AM_FLAG_STALE) != 0;
 
-    /*
-     * Quarantined rows remain query-visible through the unified delta but must
-     * not be folded into a replacement generation. While backoff is active,
-     * only a missing shared delta publication is maintenance work; semantic
-     * retry admission is decided separately from the durable retry timestamp.
-     */
+    /* Quarantine retry admission is owned by its durable retry timestamp. */
     if (ii42_am_sae_enabled(indexRelation) &&
         (meta->flags & II42_AM_FLAG_SEMANTIC_QUARANTINE) != 0)
     {
-        bool current = false;
-        bool loading = false;
-
-        if (!ii42_am_shared_preload_cache_available())
-        {
-            return false;
-        }
-        ii42_am_shared_unified_delta_cache_state(
-            indexRelation,
-            meta,
-            &current,
-            &loading
-        );
-        return !current && !loading;
+        return false;
     }
     if (stale || health->rebuild_required)
-    {
-        return true;
-    }
-    if (ii42_am_sae_enabled(indexRelation) &&
-        ii42_am_sae_delta_cache_pressure_due(indexRelation, meta))
     {
         return true;
     }
@@ -34188,23 +32678,9 @@ ii42_am_background_maintenance_due(
             }
         }
     }
-    if (pending_total > 0 &&
-        ii42_am_sae_enabled(indexRelation) &&
-        ii42_am_shared_preload_cache_available())
+    if (pending_total > 0 && ii42_am_sae_enabled(indexRelation))
     {
-        bool current = false;
-        bool loading = false;
-
-        ii42_am_shared_unified_delta_cache_state(
-            indexRelation,
-            meta,
-            &current,
-            &loading
-        );
-        if (!current && !loading)
-        {
-            return true;
-        }
+        return true;
     }
     threshold = ii42_am_legacy_rebuild_threshold(indexRelation);
     if (pending_total > 0 && threshold > 0 &&
@@ -37329,10 +35805,6 @@ ii42_am_publish_cow_manifest(
     if (published)
     {
         ii42_am_meta_page current_meta;
-
-        ii42_unified_local_delta_cache_invalidate(
-            RelationGetRelid(index_relation)
-        );
         ii42_am_read_meta(index_relation, &current_meta);
         ii42_am_shared_preload_retire_obsolete(
             index_relation,
@@ -46034,7 +44506,7 @@ ii42_am_semantic_compaction_phase_due(
     {
         return true;
     }
-    return ii42_am_sae_delta_cache_pressure_due(indexRelation, meta);
+    return false;
 }
 
 static bool
@@ -46293,12 +44765,6 @@ ii42_am_rotate_convergent_active_l0(Relation indexRelation)
     }
     PG_END_TRY();
 
-    if (rotated)
-    {
-        ii42_unified_local_delta_cache_invalidate(
-            RelationGetRelid(indexRelation)
-        );
-    }
     return rotated;
 }
 
@@ -46385,9 +44851,6 @@ ii42_am_rotate_convergent_semantic_transitions(
             {
                 XLogFlush(rotation_lsn);
             }
-            ii42_unified_local_delta_cache_invalidate(
-                RelationGetRelid(indexRelation)
-            );
             rotated = true;
         }
 
@@ -63606,11 +62069,6 @@ ii42_generation_cache_clear(PG_FUNCTION_ARGS)
         uint32 i;
 
         LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
-        memset(
-            ii42_shared_preload->oversized_identities,
-            0,
-            sizeof(ii42_shared_preload->oversized_identities)
-        );
         for (i = 0; i < ii42_am_shared_preload_entry_capacity(); i++)
         {
             if (ii42_shared_preload->entries[i].in_use)
@@ -64144,8 +62602,6 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
                         break;
                     case II42_AM_SHARED_GENERATION_LEXICAL_DELTA_CACHE:
                         shared_preload_lexical_delta_cache_entries++;
-                        break;
-                    case II42_AM_SHARED_GENERATION_UNIFIED_DELTA_CACHE:
                         break;
                     case II42_AM_SHARED_GENERATION_TOMBSTONE:
                         shared_preload_tombstone_entries++;

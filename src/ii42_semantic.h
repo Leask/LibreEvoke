@@ -11,10 +11,6 @@
 #define II42_UNIFIED_DELTA_FLAG_KNOWN_MASK                         \
     (II42_UNIFIED_DELTA_FLAG_SEMANTIC_PENDING |                    \
      II42_UNIFIED_DELTA_FLAG_SEMANTIC_QUARANTINED)
-#define II42_UNIFIED_DELTA_CACHE_MAX_SEGMENTS 8u
-#define II42_UNIFIED_DELTA_CACHE_MAX_SEGMENT_BYTES \
-    (16u * 1024u * 1024u)
-
 /*
  * The persisted checkout manifest still uses the ii42_model_v1 format label.
  * That label is data-format identity, not an internal or public SQL API.
@@ -211,14 +207,6 @@ typedef struct Ii42UnifiedDelta
     uint64 payload_bytes;
 } Ii42UnifiedDelta;
 
-typedef enum Ii42UnifiedDeltaPreloadResult
-{
-    II42_UNIFIED_DELTA_PRELOAD_NONE = 0,
-    II42_UNIFIED_DELTA_PRELOAD_CURRENT,
-    II42_UNIFIED_DELTA_PRELOAD_PUBLISHED,
-    II42_UNIFIED_DELTA_PRELOAD_ADMISSION_FAILED
-} Ii42UnifiedDeltaPreloadResult;
-
 Ii42SemanticReader *ii42_semantic_reader_open_expected(
     Oid index_oid,
     const char *expected_signature,
@@ -321,74 +309,6 @@ void ii42_unified_delta_snapshot_unlock(Oid index_oid);
 void ii42_unified_delta_append_lock(Oid index_oid);
 void ii42_unified_delta_append_unlock(Oid index_oid);
 bool ii42_unified_delta_current_xact_modified(Oid index_oid);
-Ii42UnifiedDeltaPreloadResult ii42_unified_delta_cache_preload(
-    Oid index_oid
-);
-bool ii42_unified_delta_shared_available(void);
-void ii42_unified_delta_request_background(Oid index_oid);
-void ii42_unified_delta_request_compaction(Oid index_oid);
-bool ii42_unified_delta_shared_known_oversized(
-    Oid index_oid,
-    const Ii42UnifiedDeltaIdentity *identity,
-    Size *required_bytes_out,
-    Size *arena_bytes_out
-);
-bool ii42_unified_delta_shared_prepare_wait(
-    Oid index_oid,
-    const Ii42UnifiedDeltaIdentity *identity
-);
-bool ii42_unified_delta_shared_timed_wait(
-    Oid index_oid,
-    const Ii42UnifiedDeltaIdentity *identity,
-    long timeout_ms
-);
-void ii42_unified_delta_shared_cancel_wait(bool interrupted);
-void ii42_unified_delta_shared_build_lock(Oid index_oid);
-void ii42_unified_delta_shared_build_unlock(Oid index_oid);
-bool ii42_unified_delta_shared_resolve(
-    const Ii42SemanticReader *reader,
-    Ii42UnifiedDeltaIdentity *identity_out,
-    uint64 *payload_bytes_out,
-    const void **payload_out,
-    Size *payload_size_out,
-    int *lease_out
-);
-bool ii42_unified_delta_shared_resolve_prefix(
-    const Ii42SemanticReader *reader,
-    const Ii42UnifiedDeltaIdentity *identity,
-    Ii42UnifiedDeltaIdentity *prefix_identity_out,
-    const void **payload_out,
-    Size *payload_size_out,
-    int *lease_out
-);
-bool ii42_unified_delta_shared_resolve_parent(
-    int child_lease,
-    const void **payload_out,
-    Size *payload_size_out,
-    int *parent_lease_out
-);
-bool ii42_unified_delta_shared_publish(
-    Oid index_oid,
-    const Ii42UnifiedDeltaIdentity *identity,
-    const void *payload,
-    Size payload_size,
-    int parent_lease
-);
-void ii42_unified_delta_shared_note_incremental_timing(
-    uint64 publish_us,
-    uint64 append_lock_us
-);
-void ii42_unified_delta_shared_invalidate(Oid index_oid);
-void ii42_unified_delta_shared_advance(Oid index_oid);
-void ii42_unified_delta_shared_release(int lease);
-void ii42_unified_local_delta_cache_invalidate(Oid index_oid);
-void ii42_unified_local_delta_cache_reset(void);
-void ii42_unified_local_delta_cache_stats(
-    uint32 *entry_count_out,
-    uint64 *retained_bytes_out,
-    uint64 *hits_out,
-    uint64 *builds_out,
-    uint64 *evictions_out
-);
+bool ii42_shared_preload_available(void);
 
 #endif

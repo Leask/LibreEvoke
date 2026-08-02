@@ -1052,7 +1052,7 @@ ARCH-3 slice 4b-contract closure evidence:
   now-unreachable decoded-cache implementation; generation-delta storage stays
   reserved for slice 4c.
 
-ARCH-3 slice 4b-mechanical active boundary:
+ARCH-3 slice 4b-mechanical deletion boundary:
 
 - A fresh Clang call graph over the current source identifies the decoded
   semantic closure at `sae_semantic_reader_read_raw_tid` through end of
@@ -1089,6 +1089,49 @@ ARCH-3 slice 4b validation correction:
   `/tmp/ii42-arch3-4b-contract-registry-baseline-fixed.json`. This test-only
   correction is committed before the mechanical product deletion; the full
   capacity gate must run again against the new staged binary.
+
+ARCH-3 slice 4b-mechanical closure evidence:
+
+- The compiler-driven deletion removes all 54 decoded semantic-cache
+  definitions, `SaeUnifiedDeltaCache`, backend-local decoded snapshots, shared
+  decoded-payload publication/resolution, decoded-cache-only waits and registry
+  state, oversized-identity admission, and decoded-cache telemetry. Six
+  resident-reader leaves that became unreachable with that closure are also
+  removed; the page-native document/posting cursor leaves remain live.
+- `ii42_am.c` no longer owns decoded-cache scheduling, pressure, pinning,
+  invalidation, publication, or telemetry. Shared-preload ABI version 25 removes
+  the dead shared-memory layout while retaining generic generation CV waits,
+  exact-root `UNIFIED_WARM`, `HOT_FOLD`, lexical delta and tombstone residency,
+  linked-L0 authority, and PostgreSQL buffer prewarm. Generation-delta storage
+  read/write dispatch remains intentionally isolated for slice 4c.
+- Four cache-only runnable programs are removed. Product inventory now rejects
+  their return and every retired decoded-cache runtime symbol while retaining
+  negative absence checks in replication. The staged dynamic-symbol inventory
+  exposes only `ii42_index_semantic_query_native_internal` and its `pg_finfo`
+  symbol; no decoded-cache string or old semantic scorer remains.
+- The final PG18 package at
+  `/tmp/ii42-arch3-4b-mechanical-stage.vAe9dg` passes core CTest `1/1`, isolated
+  SQL regression `1/1`, independent golden parity at
+  `/tmp/ii42-arch3-4b-mechanical-golden-final.json`, native lifecycle `80/80`
+  at `/tmp/ii42-arch3-4b-mechanical-native80-final.json`, SAE lifecycle `15/15`
+  at `/tmp/ii42-arch3-4b-mechanical-sae-lifecycle-final.json`, and mutable
+  lifecycle `71/71` at
+  `/tmp/ii42-arch3-4b-mechanical-mutable-lifecycle-final.json`.
+- Standby exact-root auto-preload passes at
+  `/tmp/ii42-arch3-4b-mechanical-standby-preload-final.json`; physical
+  replication, including 2PC, linked-L0, maintained CRUD, REINDEX, layout
+  transitions, and drop replay, passes at
+  `/tmp/ii42-arch3-4b-mechanical-replication-final.json`.
+- The final 1K/10K/65K registry gate passes at
+  `/tmp/ii42-arch3-4b-mechanical-shared-registry-final.json`: the 65K/1K
+  single-client p95 ratio is `1.0584`, 64-client throughput scale is `4.4394`,
+  and the 65K/1K 64-client QPS ratio is `0.873`. Exact results, one real root
+  marker, eviction/clear/reload, and invalid startup remain covered.
+- PostgreSQL resolves version SQL from its installed share directory even when
+  the primary control file and dylib are staged. The final run therefore first
+  verifies source, staged, and installed SQL/control/dylib SHA-256 identity;
+  `ARCH-5` must preserve this binding check so a stale system SQL file cannot
+  masquerade as a staged-package product failure or success.
 
 ### ARCH-4: Modularize The Access Method
 
@@ -1148,6 +1191,10 @@ cohesion, one-way dependencies, and single authority are the acceptance test.
   completion/quarantine, VACUUM, linked-L0, fold, concurrent writer/reader,
   worker fairness, restart, UNLOGGED, replication, migration, DDL, and package
   gates on the staged binary.
+- [ ] Before every temporary-cluster staged run, verify that the PostgreSQL
+  installed version SQL/control files are byte-identical to the staged package,
+  or use a package-isolated script loader. `extension_control_path` alone does
+  not bind version SQL and must not be accepted as staged-package evidence.
 - [ ] Re-run full-overlay differential and golden-oracle exactness for every
   supported query shape and lifecycle state.
 - [ ] Re-run backend RSS and shared-runtime ownership tests. SAE must fail

@@ -964,39 +964,6 @@ def check_c_contract(errors: list[str]) -> None:
                 'the non-blocking generation-to-append lock order'
             )
 
-    publisher_start = semantic_source.find(
-        'ii42_unified_delta_shared_build_lock(index_oid);'
-    )
-    publisher_end = semantic_source.find(
-        '\nIi42UnifiedDeltaPreloadResult\n'
-        'ii42_unified_delta_cache_preload(',
-        publisher_start,
-    )
-    if publisher_start < 0 or publisher_end < 0:
-        errors.append(
-            f'{SEMANTIC_SOURCE_PATH.name}: delta publisher block not found'
-        )
-    else:
-        publisher_block = semantic_source[publisher_start:publisher_end]
-        publisher_order = (
-            'ii42_unified_delta_shared_build_lock(index_oid)',
-            'ii42_unified_delta_append_lock(index_oid)',
-            'ii42_semantic_reader_refresh_delta_snapshot(reader)',
-            'ii42_unified_delta_load_snapshot(reader, delta)',
-            'ii42_unified_delta_shared_publish(',
-        )
-        publisher_positions = [
-            publisher_block.find(needle) for needle in publisher_order
-        ]
-        if (
-            any(position < 0 for position in publisher_positions)
-            or publisher_positions != sorted(publisher_positions)
-        ):
-            errors.append(
-                f'{SEMANTIC_SOURCE_PATH.name}: shared delta publication no '
-                'longer fences one exact append-only prefix'
-            )
-
     reader_start = source.find(
         'ii42_semantic_reader_open_expected_internal('
     )
@@ -1057,33 +1024,6 @@ def check_c_contract(errors: list[str]) -> None:
                     f'{AM_SOURCE_PATH.name}: transaction callback can publish '
                     f'a non-rollbackable generation via {forbidden!r}'
                 )
-
-    preload_start = semantic_source.find(
-        '\nIi42UnifiedDeltaPreloadResult\n'
-        'ii42_unified_delta_cache_preload('
-    )
-    preload_end = semantic_source.find(
-        '\nstatic uint32\nsae_delta_lexical_lower_bound(',
-        preload_start,
-    )
-    if preload_start < 0 or preload_end < 0:
-        errors.append(
-            f'{SEMANTIC_SOURCE_PATH.name}: stable delta preload block '
-            'not found'
-        )
-    else:
-        preload_block = semantic_source[preload_start:preload_end]
-        if (
-            'ii42_semantic_reader_open_delta_snapshot(index_oid)'
-            not in preload_block
-            or preload_block.count(
-                'ii42_semantic_reader_close(reader)'
-            ) < 2
-        ):
-            errors.append(
-                f'{SEMANTIC_SOURCE_PATH.name}: stable delta preload does '
-                'not release its snapshot on success and error paths'
-            )
 
     reader_close_start = source.find(
         '\nvoid\nii42_semantic_reader_close('
@@ -1588,9 +1528,6 @@ def check_lifecycle_smoke(errors: list[str]) -> None:
         REPO_ROOT / 'scripts/test_concurrent_ddl_lifecycle_smoke.py',
         REPO_ROOT / 'scripts/test_onnxruntime_provider_matrix.py',
         REPO_ROOT / 'scripts/test_runtime_service_temp_pg.py',
-        REPO_ROOT / 'scripts/test_unified_delta_incremental_cache.py',
-        REPO_ROOT / 'scripts/test_unified_delta_pressure_compaction.py',
-        REPO_ROOT / 'scripts/benchmark_unified_delta_incremental_capacity.py',
     )
     for path in realtime_sae_fixtures:
         source = path.read_text(encoding='utf-8')
@@ -1696,6 +1633,12 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
         'ii42.test_legacy_v2_build',
         'CREATE FUNCTION ii42_index_semantic_query_internal(',
         'ii42_index_semantic_query_internal',
+        'SaeUnifiedDeltaCache',
+        'Ii42UnifiedDeltaPreloadResult',
+        'II42_AM_SHARED_GENERATION_UNIFIED_DELTA_CACHE',
+        'ii42_unified_delta_cache_preload',
+        'ii42_unified_delta_shared_',
+        'ii42_unified_local_delta_cache',
     )
     paths = (
         AM_SOURCE_PATH,
@@ -1715,6 +1658,18 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
                     f'{path.relative_to(REPO_ROOT)}: retired ARCH-3 runtime '
                     f'contract remains: {needle!r}'
                 )
+
+    retired_cache_programs = (
+        'scripts/test_unified_delta_incremental_cache.py',
+        'scripts/test_unified_delta_pressure_compaction.py',
+        'scripts/benchmark_local_delta_cache_capacity.py',
+        'scripts/benchmark_unified_delta_incremental_capacity.py',
+    )
+    for relative_path in retired_cache_programs:
+        if (REPO_ROOT / relative_path).exists():
+            errors.append(
+                f'{relative_path}: retired decoded-cache program remains'
+            )
 
     retired_decoded_contract = (
         'shared_preload_unified_delta_cache_entries',
