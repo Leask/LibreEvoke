@@ -4999,11 +4999,13 @@ publication, generation-barrier scope, INIT build, or another helper.
 
 #### ARCH-4 Slice 5a: Linked-L0 XID Classification Authority Contract
 
-The VACUUM, page-native query, semantic-quarantine, overlay, and pending-seal
-closures all consume the same linked-L0 transaction-visibility classifier.
-That classifier is currently embedded in the AM entry module, so extracting
-VACUUM or scan first would require a reverse call into `ii42_am.c`. Establish
-the mutation module as the sole owner before either larger authority moves.
+The VACUUM, page-native query, semantic-quarantine, and overlay closures all
+consume the same linked-L0 transaction-visibility classifier. Pending seal
+shares its result-state type while retaining a separate safe-horizon audit.
+The classifier and type are currently embedded in the AM entry module, so
+extracting VACUUM or scan first would require a reverse call into
+`ii42_am.c`. Establish the mutation module as the sole owner before either
+larger authority moves.
 
 Add `ii42_am_mutation.c/.h` and move exactly:
 
@@ -5041,9 +5043,10 @@ Boundary rules:
 - mutation owns only this linked-L0 transaction-visibility primitive and its
   specialized test-audit lookup in this slice. It retains no XID array,
   snapshot, relation, root, buffer, lock, or backend-sized state after return;
-- every existing caller, including the page-query adapter, full-overlay
-  oracle, pending-seal safety check, semantic-quarantine scan, and VACUUM,
-  continues to allocate and interpret its own result array;
+- every existing classifier caller, including the page-query adapter,
+  full-overlay oracle, semantic-quarantine scan, and VACUUM, continues to
+  allocate and interpret its own result array. Pending seal continues to own
+  its stricter safe-horizon classification while consuming the shared enum;
 - no append, rotation, transaction queue, COW publication, VACUUM callback,
   semantic inference, query scoring, maintenance policy, preload, or SQL
   control may move in this slice;
@@ -5054,8 +5057,9 @@ Boundary rules:
 Mechanical acceptance gate:
 
 1. `ii42_am_mutation.c/.h` have the sole enum, sentinel, implementation, and
-   declaration. Existing AM callers include the typed header and retain their
-   exact call/result branches. Inventory freezes caller count, classification
+   declaration. The four existing AM callers include the typed header and
+   retain their exact call/result branches. Inventory freezes caller count,
+   classification
    order, fault gate, lock scope, return value, and forbidden authority.
 2. Object inspection finds one mutation-object definition, unresolved AM
    callers, and no exported dylib symbol. Query L0 visibility, overlay replay,
