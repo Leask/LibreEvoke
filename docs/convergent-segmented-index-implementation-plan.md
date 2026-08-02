@@ -2986,7 +2986,8 @@ generation, runtime signatures, text tokenization, or SQL control.
 
 Move these existing functions without changing names or behavior:
 
-- the private explicit-reloptions catalog check;
+- `ii42_am_relation_has_explicit_reloptions()` as a read-only catalog
+  projection;
 - `ii42_am_get_consistency()` and `ii42_am_validate_relation_policy()`;
 - `ii42_am_auto_preload_priority()`, `ii42_am_field_aware_enabled()`, and
   `ii42_am_sae_enabled()`;
@@ -3004,9 +3005,11 @@ Boundary rules:
 - callers pass an already-open `Relation`; the options module neither opens nor
   closes relations and acquires no index lock, snapshot, buffer, root, WAL,
   runtime lease, or model session;
-- the explicit-reloptions check may pin `pg_class` through `SearchSysCache1`
-  and must release the tuple before return. Parsed `rd_options` remains borrowed
-  immutable relcache memory and is never retained;
+- the explicit-reloptions projection may pin `pg_class` through
+  `SearchSysCache1` and must release the tuple before return. It exposes only a
+  boolean so the not-yet-extracted text-normalizer reader does not force an
+  options-to-AM dependency. Parsed `rd_options` remains borrowed immutable
+  relcache memory and is never retained;
 - the only non-PostgreSQL dependency is the current `ii42_params`/BM25 method
   contract from `ii42_core.h`;
 - the AM module may retain direct access only to model-path and text-normalizer
