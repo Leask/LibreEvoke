@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 5b qualified
+Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 5c qualified
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -5322,6 +5322,43 @@ commit and may not absorb any linked-L0, publication, maintenance-action,
 semantic, VACUUM, scan, preload, or SQL-control implementation. Closing this
 slice supplies a shared one-way serialization primitive; it does not create a
 second maintenance lifecycle.
+
+#### ARCH-4 Slice 5c Closure Evidence
+
+- Commit `8f77f7f6` moves only the linked-L0 append advisory tag and typed
+  lock/unlock helpers into `ii42_am_maintenance.c/.h`. All six lock and eight
+  unlock call sites retain their existing critical sections. Linked-L0 page
+  layout, root validation, append/rotation, COW publication, semantic work,
+  VACUUM, action selection, scheduling, preload, scan, and SQL control do not
+  move.
+- Inventory freezes tag fields, transaction ownership, `ExclusiveLock`,
+  blocking acquisition, exact release error, caller counts, and one-way module
+  ownership. Object inspection finds unresolved AM callers and the sole
+  maintenance-object definitions; the final dylib adds no public symbol.
+- Warning-clean PG18 PGXS and fresh CMake builds, CTest `1/1`, modified-script
+  `py_compile`, product inventory, and `git diff --check` pass. Source, staged,
+  and installed artifacts are byte-identical at dylib SHA-256
+  `0a31b078bb2f552ad33ef9783f00f18db2ef9c496a449fba5c0bd51ae2962782`.
+  The independent golden manifest remains
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  with runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`.
+- The serial one-artifact matrix passes native page/scorer `80/80`, empty and
+  UNLOGGED `7/7`, transaction/savepoint/2PC/restart `21/21`, mutable real-model
+  `71/71`, SAE lifecycle `15/15`, runtime-required/privilege/restart,
+  compact/spill builders, all twelve storage rejection/recovery boundaries,
+  isolated SQL regression `1/1`, physical replication, and schema/ACL.
+- The 140,000-document VACUUM frontier passes `10/10`. Same-index concurrency
+  passes eight writers, eight readers, and all `288/288` writer operations; a
+  second writer enters in `0.549 ms`, maintenance defers behind the active
+  writer, final linked-L0 debt is zero, semantic completion converges, and the
+  shared runtime reports no failure.
+- The 40,000-base/10,000-delta five-trial matrix passes all `22` gates. Static,
+  fragmented, folded, impact-specialized, and static-reference top-100 IDs and
+  scores are exact with maximum drift `0.0`. Folded/static mean, p50, p95, p99,
+  and QPS ratios are `1.0028x`, `1.0023x`, `1.0054x`, `0.9957x`, and
+  `0.9972x`; fragmented/static ratios are `1.0058x`, `1.0077x`, `1.0076x`,
+  `1.0099x`, and `0.9943x`. Slice 5c is closed with no observed lock-order,
+  MVCC, root, WAL, score, lifecycle, RSS, storage, package, or BM25 regression.
 
 For every extraction:
 
