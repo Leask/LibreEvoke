@@ -1747,18 +1747,84 @@ def check_c_contract(errors: list[str]) -> None:
                 f'{AM_SOURCE_PATH.name}: immutable SQL helper returned to the '
                 f'AM entry module: {sql_helper}'
             )
+    hybrid_symbol = 'ii42_hybrid_fuse_candidates'
+    hybrid_info = f'PG_FUNCTION_INFO_V1({hybrid_symbol});'
+    hybrid_definition = re.compile(
+        rf'\nDatum\n{re.escape(hybrid_symbol)}\(PG_FUNCTION_ARGS\)'
+    )
+    if (
+        sql_source.count(hybrid_info) != 1
+        or len(hybrid_definition.findall(sql_source)) != 1
+    ):
+        errors.append(
+            f'{AM_SQL_SOURCE_PATH.name}: value-only hybrid fusion does not '
+            f'have one owner: {hybrid_symbol}'
+        )
+    for path in sorted((REPO_ROOT / 'src').glob('*.c')):
+        if path == AM_SQL_SOURCE_PATH:
+            continue
+        if 'ii42_hybrid_' in path.read_text(encoding='utf-8'):
+            errors.append(
+                f'{path.name}: value-only hybrid fusion escaped the '
+                'SQL-value module'
+            )
+    for hybrid_state in (
+        'ii42_hybrid_candidate_state',
+        'ii42_hybrid_source_state',
+        'ii42_hybrid_hit_state',
+        'ii42_hybrid_search_state',
+    ):
+        if sql_source.count(f'typedef struct {hybrid_state}') != 1:
+            errors.append(
+                f'{AM_SQL_SOURCE_PATH.name}: hybrid state does not have one '
+                f'private owner: {hybrid_state}'
+            )
+    for hybrid_helper in (
+        'ii42_hybrid_tid_text',
+        'ii42_hybrid_parse_fusion',
+        'ii42_hybrid_parse_normalizer',
+        'ii42_hybrid_parse_direction',
+        'ii42_hybrid_deform_candidate',
+        'ii42_hybrid_prepare_candidates',
+        'ii42_hybrid_deduplicate_candidates',
+        'ii42_hybrid_build_hits',
+        'ii42_hybrid_prepare_search_state',
+    ):
+        if sql_source.count(f'{hybrid_helper}(') < 1:
+            errors.append(
+                f'{AM_SQL_SOURCE_PATH.name}: value-only hybrid helper is '
+                f'missing: {hybrid_helper}'
+            )
     for forbidden_sql_dependency in (
         'Relation ',
         'index_open(',
+        'table_open(',
         'rd_options',
         'LockRelation',
+        'LWLock',
         'XLog',
+        'GenericXLog',
+        'Snapshot',
+        'BackgroundWorker',
+        'SPI_',
         'ii42_am_cache',
         'ii42_semantic',
+        'ii42_runtime',
+        'ii42_segment',
+        'ii42_storage',
+        'ii42_posting',
+        'ii42_page',
+        'ii42_query',
+        '"ii42_am_options.h"',
+        '"ii42_page_query.h"',
+        '"ii42_runtime_service.h"',
+        '"ii42_segment_pages.h"',
+        '"ii42_semantic.h"',
+        '"ii42_storage.h"',
     ):
         if forbidden_sql_dependency in sql_source:
             errors.append(
-                f'{AM_SQL_SOURCE_PATH.name}: immutable SQL operator acquired '
+                f'{AM_SQL_SOURCE_PATH.name}: SQL-value module acquired '
                 f'forbidden authority: {forbidden_sql_dependency!r}'
             )
     array_constructors = (

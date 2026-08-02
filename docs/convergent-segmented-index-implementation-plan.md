@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 2c contract frozen
+Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 2c closed
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -3314,11 +3314,11 @@ ARCH-4 slice 2b closure evidence:
 
 #### ARCH-4 Slice 2c: Value-Only Hybrid Fusion Contract
 
-Move the dependency-closed `ii42_hybrid_fuse_candidates()` SQL SRF, its four
-private enums/structs, and only its `ii42_hybrid_*` value-processing helpers
-from `ii42_am.c` into the existing `ii42_am_sql.c` SQL-value authority. The
-routine consumes an array of `ii42_result_hybrid_candidate` composite values,
-normalizes and deduplicates them, and projects
+Move the dependency-closed `ii42_hybrid_fuse_candidates()` SQL SRF, its private
+enums and four state structs, and only its `ii42_hybrid_*` value-processing
+helpers from `ii42_am.c` into the existing `ii42_am_sql.c` SQL-value authority.
+The routine consumes an array of `ii42_result_hybrid_candidate` composite
+values, normalizes and deduplicates them, and projects
 `ii42_result_hybrid_hit` rows. It does not generate candidates or acquire an
 index, relation, root, snapshot, lock, WAL, cache, runtime, model, worker, or
 maintenance authority.
@@ -3361,6 +3361,41 @@ Mechanical acceptance gate:
 
 This is a planning-only contract. The exact dependency closure moves in a
 separate mechanical commit.
+
+ARCH-4 slice 2c closure evidence:
+
+- `ii42_am_sql.c` now solely owns the hybrid fusion finfo/entrypoint, three
+  private enums, four private state structs, and every `ii42_hybrid_*` value
+  helper. `ii42_am.c` contains no `ii42_hybrid_*` symbol. The moved type block,
+  19,347-byte helper block, and 3,316-byte SRF wrapper compare byte-for-byte
+  with their pre-move source; only required includes and ownership location
+  changed.
+- Object inspection places the exported entrypoint and finfo record in
+  `ii42_am_sql.o`, none in `ii42_am.o`; helpers remain local symbols. Inventory
+  enforces this ownership and rejects relation, root, snapshot, lock/WAL,
+  cache, runtime/model, worker, maintenance, AM-option, page-query, segment, or
+  storage dependencies in the SQL-value module.
+- `ii42_am.c` is reduced by 939 further lines, to 46,185. No SQL routine,
+  candidate generator, prepared-query path, scorer, relation lifecycle, or AM
+  authority moved with the fusion closure.
+- The exact staged artifact at
+  `/tmp/ii42-arch4-hybrid-sql-stage.iVOSnR` passes golden parity at
+  `/tmp/ii42-arch4-hybrid-sql-evidence.hnfTfv/golden.json`, with manifest
+  SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`. Native v3
+  lifecycle passes `80/80`; real-model default-SAE lifecycle passes `71/71`;
+  isolated full SQL regression passes `1/1`.
+- Extension schema and runtime privilege smokes pass against the staged PG18
+  package. Fresh warning-clean PG18 compilation, CMake build and CTest `1/1`
+  at `/tmp/ii42-arch4-hybrid-sql-cmake.9NANjL`, inventory, modified-script
+  `py_compile`, and diff checks pass.
+- Source, staged, and installed dylibs are byte-identical at SHA-256
+  `0b782029689a109eab8b6213a9ba2f812782c5b1eb84396c61a321af749ddb02`.
+  Installed SQL remains
+  `628325edc3f61f9ff13ebbaa2e872f7dbddf0a40241459ab64a130b076d2d5f9`;
+  control remains
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
 
 For every extraction:
 
