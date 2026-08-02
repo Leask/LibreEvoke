@@ -12695,7 +12695,7 @@ ii42_am_l0_store_root(
     /*
      * Linked L0 is the complete mutation-debt authority for automatic v3
      * policies.  Clear counters retained for manual consistency whenever a
-     * page-native root advances so stale legacy accounting cannot survive a
+     * page-native root advances so retired counter accounting cannot survive a
      * rotate, seal, or COW publication.
      */
     meta->pending_write_tuples = 0;
@@ -15601,11 +15601,11 @@ ii42_am_normalize_meta_storage(
     if (ii42_am_meta_uses_convergent_segment_storage(meta))
     {
         /*
-         * The fixed root blob is the only physical authority in v3. These v2
-         * fields must not silently describe a second base/delta/semantic
-         * layout beside it. The pending counters are non-physical manual-mode
-         * debt: manual writes deliberately leave the published root unchanged
-         * while reporting that an explicit refresh is required.
+         * The fixed root blob is the only physical authority in v3. Retired
+         * fixed-layout fields must not silently describe a second
+         * base/delta/semantic layout beside it. Pending counters are
+         * non-physical manual-mode debt: manual writes leave the root
+         * unchanged while reporting that an explicit refresh is required.
          */
         if (meta->tid_bytes_len != 0 ||
             meta->index_bytes_len != 0 ||

@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2 closed, ARCH-3 active
+Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 next
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -711,12 +711,12 @@ Closes CSG-I113 after ARCH-1 and ARCH-2 establish the sole product contract.
 - [x] Make installed SQL dispatch enter the v3 page-native executor directly;
   storage authority is read once in C rather than selected by PL/pgSQL status
   JSON and dynamic function names.
-- [ ] Move generation-delta v2 construction/scoring behind a test-only build or
+- [x] Move generation-delta v2 construction/scoring behind a test-only build or
   standalone oracle fixture. It must not ship as product query, mutation,
   maintenance, migration, or fallback behavior.
-- [ ] Remove v2-only reloptions, recommendations, GUC descriptions, status
+- [x] Remove v2-only reloptions, recommendations, GUC descriptions, status
   fields, error hints, and product tests after golden parity is established.
-- [ ] Keep only the supported `psql_bm25s` to II-42 migration boundary and
+- [x] Keep only the supported `psql_bm25s` to II-42 migration boundary and
   explicit v3 `REINDEX`; do not preserve experimental II-42 upgrade chains.
 
 Gate: a production build contains one installed query/mutation lifecycle, while
@@ -751,11 +751,11 @@ ARCH-3 proceeds in independently reviewable contract slices:
 3. [x] Remove the installed legacy scorer and `ii42.test_legacy_v2_build`.
    Convert still-relevant lifecycle tests to v3 or the frozen fixture; archive
    only evidence that exists solely to prove unsupported-v2 compatibility.
-4. [ ] Delete generation-delta build/query/mutation/maintenance/preload and
+4. [x] Delete generation-delta build/query/mutation/maintenance/preload and
    decoded-cache telemetry from the product binary. Preserve only typed v3
    linked-L0 decoding, query-bounded overlay scratch, and the full-overlay
    oracle, with names and interfaces that describe those authorities.
-5. [ ] Prove that installed SQL, exported symbols, GUCs, status, preload, tests,
+5. [x] Prove that installed SQL, exported symbols, GUCs, status, preload, tests,
    and current docs contain no v2 runtime fallback. Retain only the supported
    `psql_bm25s` migration input and explicit v3 `REINDEX` behavior.
 
@@ -2819,6 +2819,41 @@ ARCH-3 slice 4y installed-boundary absence contract:
   API, SQL, or installed-binary change. ARCH-4 may begin only from that clean
   boundary.
 
+ARCH-3 slice 4y closure evidence:
+
+- Current product source and version SQL, compiled binary strings, and exported
+  symbols contain no generation-delta or decoded-cache runtime, v2 builder,
+  scorer, mutation, maintenance, preload, or fallback. `Makefile` installs one
+  version SQL. The native 15-column semantic scorer is the only installed
+  semantic query executor.
+- Public design now distinguishes pre/post slot-reuse and repeated benchmark
+  gates without using storage-version names. It states the implemented product
+  boundary: all non-v3 roots fail closed for query, mutation, maintenance,
+  preload, and status; explicit `REINDEX` is the sole migration to v3. Static
+  inventory rejects regression of those claims.
+- The current model ABI, upstream CUDA V2 provider API, and isolated
+  storage-version-2 corruption fixture remain for their independent contracts.
+  No shipped SQL or runtime dispatch treats them as an alternate lifecycle.
+- The fresh staged root is `/tmp/ii42-arch3-4y-stage.edgbmu`; evidence is under
+  `/tmp/ii42-arch3-4y-evidence.eVrjeK`. Source, staged, and installed dylibs are
+  byte-identical to the fully qualified 4x artifact at SHA-256
+  `f146e385776d3da9a340f2488e2c32b728ff69df9ee344bfa340bd0f5c9bd02c`.
+  Version SQL remains
+  `628325edc3f61f9ff13ebbaa2e872f7dbddf0a40241459ab64a130b076d2d5f9`;
+  control remains
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
+- Independent golden parity retains manifest SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`. All 12
+  storage-v2 product boundaries reject the negative fixture and explicit
+  `REINDEX` restores v3 plus correct query and insert behavior. Staged schema,
+  privilege, and SQL regression `1/1`, PG18 and CMake builds, CTest `1/1`,
+  inventory, modified-script `py_compile`, and `git diff --check` pass.
+- CSG-I113 and ARCH-3 are closed. The 4x full lifecycle, replication, restart,
+  preload, RSS, and exactness matrix applies byte-for-byte to this artifact;
+  4y changes only design language, comments at fixed source line positions, and
+  static regression checks.
+
 ### ARCH-4: Modularize The Access Method
 
 Closes CSG-I114 through behavior-preserving extraction. Each slice is a
@@ -3787,8 +3822,8 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I110 | P0 | The design requires lexical-first eventual SAE mutation, but the public default, quickstart, policy recommendation, and reloption validator still advertise or accept SAE realtime. Fresh v3 mutation rejects that combination, so a documented index can fail on its first write. | SAE now defaults to eventual, rejects explicit realtime/manual at definition time, emits only eventual SAE policy recommendations, and shares one current contract across public docs. Default-SAE CRUD, worker completion, REINDEX, restart, transactional lifecycle, and physical replay pass staged PG18 gates. | Resolved |
 | CSG-I111 | P1 | Public architecture, parameter, policy, and shared-cache documentation still describe a complete unified-delta cache as mandatory v3 query state. Current v3 public routes instead use bounded page-native context, posting cursors, query-specific L0 projection, PostgreSQL shared buffers, and exact-root markers. | Current product docs define relation pages, checked roots, page-native cursors, matching-L0 scratch, shared buffers, exact-root markers, and optional HOT_FOLD residency as the v3 memory model. Legacy complete snapshots/caches are labeled oracle-only, and static inventory rejects stale authority claims. | Resolved |
 | CSG-I112 | P1 | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes`, and policy sizing still inherit cache-centric v2 semantics, while v3 maintenance is primarily driven by linked-L0 frontier, semantic debt, structural pressure, and fair worker rounds. The advertised knobs may not control the behavior users infer from their names. | The inert public thresholds, decoded-overlay limits, and decoded-cache GUCs are removed. V3 exposes physical linked-L0, semantic-debt, worker-progress, and root-residency state; immediate low-rate convergence remains driven by one coalesced hint/reconciliation scheduler and one bounded action. Current staged exactness, lifecycle, concurrency, replication, and static gates pass. | Resolved |
-| CSG-I113 | P1 | The hidden legacy-v2 differential oracle still participates in installed SQL dispatch and a large runtime implementation, allowing test-only architecture to influence product documentation and policy. | Preserve v2 only until independent golden artifacts cover exact scoring and lifecycle differentials. Then move it behind a test-only fixture/tool and make installed dispatch select one v3 product scorer directly from checked storage authority. | Open |
-| CSG-I114 | P2 | `ii42_am.c` combines reloptions, shared memory, build, linked-L0 publication, maintenance scheduling, VACUUM, query execution, SQL functions, folds, and legacy dispatch in one oversized authority surface. The public design is compact, but implementation review and change isolation are not. | After CSG-I110 through CSG-I113, produce a behavior-preserving split along existing authority boundaries: AM/build, v3 root/L0 publication, maintenance selection, page-native query, and legacy-oracle adapter. Do not create alternate roots, scorers, lifecycles, or public APIs. | Open |
+| CSG-I113 | P1 | The hidden legacy-v2 differential oracle still participates in installed SQL dispatch and a large runtime implementation, allowing test-only architecture to influence product documentation and policy. | Independent checked golden artifacts cover numeric/text BM25, semantic scoring, MVCC, zero-score ordering, predicates, and linked-L0 overlays. Installed SQL enters one native v3 scorer; product source, symbols, strings, GUCs, status, preload, tests, and current docs contain no v2 runtime fallback. Non-v3 roots fail closed and migrate only by explicit `REINDEX`; the isolated corruption fixture remains negative evidence. | Resolved |
+| CSG-I114 | P2 | `ii42_am.c` combines reloptions, shared memory, build, linked-L0 publication, maintenance scheduling, VACUUM, query execution, SQL functions, and folds in one oversized authority surface. The public design is compact, but implementation review and change isolation are not. | Produce a behavior-preserving split along the existing options, meta/root, build, mutation, maintenance, semantic-maintenance, VACUUM, scan, preload, and SQL-control authority boundaries. Do not create alternate roots, scorers, lifecycles, public APIs, or generic dispatch frameworks. | Open |
 | CSG-I115 | P0 | The current-source 8-writer/8-reader real-model concurrency gate completed every foreground mutation and query, but concurrent VACUUM rejected a document-COW transition. The 4x4 replay proved that L0 closure rebuilt an already materialized same-sequence COW version as `L0_OWNED`; this changed ownership instead of adding retirement to the current record. Page refs, decoding, query parity, and bounded frontier replay remained valid. | L0 closure now classifies the current slot incarnation: same-version materialized records retain ownership/residency and receive retirement in place; same-version aborted placeholders become retired L0 records; stale incarnations are ignored; only unmaterialized/reusable versions become `L0_OWNED`. Final staged evidence passes 8x8 concurrency, 80 native, 11 SAE, 21 transactional, and 10 large-frontier gates. | Resolved |
 | CSG-I116 | P0 | The v3 fast path in the owner-only `ii42_query(...)` exact-BM25 diagnostic entered page-native lexical preparation before checking whether an SAE index actually owns an exact-BM25 payload. A unified SAE index therefore reached an unrelated COW lexical-lookup error instead of the frozen capability rejection. | Apply the exact-BM25 capability gate before every raw diagnostic preparation path. Keep `ii42_search(...)` as the unified product route and prove BM25 exact diagnostics remain unchanged while SAE fails with the documented `feature_not_supported` error. | Resolved |
 | CSG-I117 | P1 | The installed mutable-lifecycle gate still synchronized on the retired v2 `lightweight_delta_fold` and required a concurrent writer to invalidate a whole-generation swap. V3 seals one frozen pending L0 while writers append to an independent active L0, so the test neither exercised nor proved the current publication boundary. | Add a test-only pause after the checked pending-seal snapshot, append concurrently to active L0, require the frozen prefix to publish without rejecting or absorbing the new tail, then complete the tail through normal bounded maintenance. Remove the old `meta_changed`, decoded-delta, and generation-swap assertions. | Resolved |

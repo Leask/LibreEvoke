@@ -40,6 +40,9 @@ SEMANTIC_HEADER_PATH = REPO_ROOT / 'src/ii42_semantic.h'
 P2_RUNTIME_SOURCE_PATH = REPO_ROOT / 'src/ii42_p2_runtime.c'
 RUNTIME_SERVICE_HEADER_PATH = REPO_ROOT / 'src/ii42_runtime_service.h'
 RELEASE_READINESS_PLAN_PATH = REPO_ROOT / 'docs/release-readiness-plan.md'
+CONVERGENT_DESIGN_PATH = (
+    REPO_ROOT / 'docs/convergent-segmented-index-design.md'
+)
 STORAGE_SOURCE_PATH = REPO_ROOT / 'src/ii42_storage.c'
 STORAGE_HEADER_PATH = REPO_ROOT / 'src/ii42_storage.h'
 QUERY_SOURCE_PATH = REPO_ROOT / 'src/ii42_query.c'
@@ -2004,6 +2007,27 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
         errors.append(
             f'{CURRENT_SQL_PATH.name}: generation cache JSON retains an '
             'unused second details authority'
+        )
+
+    design = CONVERGENT_DESIGN_PATH.read_text(encoding='utf-8')
+    for stale_claim in (
+        'preserving exact v2/v3 rows and scores',
+        'The v2 gate interleaves the convergent index',
+        'Legacy v2\nroots',
+    ):
+        if stale_claim in design:
+            errors.append(
+                f'{CONVERGENT_DESIGN_PATH.name}: stale ARCH-3 design claim '
+                f'remains: {stale_claim!r}'
+            )
+    required_boundary = (
+        'Any non-v3 root\nfails closed at installed query, mutation, '
+        'maintenance, preload, and status\nboundaries.'
+    )
+    if required_boundary not in design:
+        errors.append(
+            f'{CONVERGENT_DESIGN_PATH.name}: non-v3 fail-closed boundary '
+            'is missing'
         )
 
     retired_cache_programs = (

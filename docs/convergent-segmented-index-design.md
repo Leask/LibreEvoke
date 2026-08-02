@@ -71,7 +71,8 @@ active, pending, immutable, fold, retirement, and semantic reference has been
 evacuated. Old roots continue to bind the prior incarnation. The manifest
 remains the only durable publication authority throughout both page and slot
 reuse. A 48-cycle fixed-live gate now plateaus at slot high watermark seven and
-page high watermark 82 while preserving exact v2/v3 rows and scores.
+page high watermark 82 while preserving exact pre- and post-reuse rows and
+scores.
 
 The read root defines a logical linked-L0 prefix, not exclusive ownership of
 the physical tail page. A later append may legally add checked whole records to
@@ -148,9 +149,10 @@ reachable page reusable. Explicit scrub may recover leaked markers later,
 but normal maintenance never scans the corpus to rebuild the FSM.
 
 A focused native 40,000-document matrix gives direct evidence for the
-three-state performance contract. The v2 gate interleaves the convergent index
-with a one-segment control, requires byte-identical top-100 scores, and rejects
-mean/p50/p95 latency above `1.05x`, p99 above `1.10x`, or QPS below `0.95x`.
+three-state performance contract. The repeated gate interleaves the convergent
+index with a one-segment control, requires byte-identical top-100 scores, and
+rejects mean/p50/p95 latency above `1.05x`, p99 above `1.10x`, or QPS below
+`0.95x`.
 The final 40,000- and 250,000-document paired matrices preserve byte-identical
 top-100 ids and scores and pass every declared mean, percentile, and QPS gate.
 Active-L0, mixed BM25/SAE workload, concurrent writer/reader, replication,
@@ -1132,10 +1134,11 @@ Positive scores still come from the single global scorer. If fewer than `k`
 positive scores exist, MVCC zero-score completion walks only the required
 prefix of this live order, skipping candidates already selected. The all-zero
 path for an empty or unknown query atom uses the same bounded prefix. It must
-never scan `document_slot_count` merely to reproduce tie order. Legacy v2
-roots, which cannot reuse slots and have no owning-sequence array, retain their
-existing numeric-slot order. Generation-attachment cost and cache residency
-remain subject to the full 40k/250k performance and RSS gates.
+never scan `document_slot_count` merely to reproduce tie order. Any non-v3 root
+fails closed at installed query, mutation, maintenance, preload, and status
+boundaries. Explicit `REINDEX` is the only supported operation that publishes a
+current v3 root. Generation-attachment cost and cache residency remain subject
+to the full 40k/250k performance and RSS gates.
 
 Foreground claims are serialized by the append lock and a root-persisted
 monotonic cursor. A claim performs one current-manifest read and one bounded
