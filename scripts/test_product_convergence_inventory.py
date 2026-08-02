@@ -2090,7 +2090,7 @@ def check_c_contract(errors: list[str]) -> None:
         '\nstatic void\nii42_am_write_convergent_segment_relation('
     )
     main_publish_end = source.find(
-        '\n\nstatic uint16\nii42_am_next_cache_epoch(',
+        '\n\nstatic void\nii42_am_reindex_relation(',
         main_publish_start,
     )
     init_publish_start = source.find('\nstatic void\nii42_ambuildempty(')
@@ -2748,6 +2748,87 @@ def check_c_contract(errors: list[str]) -> None:
         meta_read_source = meta_read_source.replace(accounting_block, '')
     if debt_start >= 0 and debt_end >= 0:
         meta_read_source = meta_read_source.replace(debt_block, '')
+    ordinal_functions = (
+        ('ii42_am_next_rebuild_count', 'uint64'),
+        ('ii42_am_next_cache_epoch', 'uint16'),
+    )
+    for function, return_type in ordinal_functions:
+        definition = re.compile(
+            rf'\n{return_type}\n{re.escape(function)}\('
+        )
+        owners = [
+            path
+            for path, implementation_source in all_c_sources.items()
+            if definition.search(implementation_source)
+        ]
+        if owners != [AM_META_SOURCE_PATH]:
+            owner_names = ', '.join(path.name for path in owners)
+            errors.append(
+                f'{function}: rebuild ordinal projection does not have one '
+                f'owner: {owner_names or "<none>"}'
+            )
+        if meta_header.count(f'{function}(') != 1:
+            errors.append(
+                f'{AM_META_HEADER_PATH.name}: rebuild ordinal projection '
+                f'does not have one declaration: {function}'
+            )
+        if source.count(f'{function}(') != 1:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: rebuild ordinal projection does not '
+                f'have exactly one caller: {function}'
+            )
+    ordinal_start = meta_source.find(
+        '\nuint64\nii42_am_next_rebuild_count('
+    )
+    ordinal_end = meta_source.find(
+        '\n\nvoid\nii42_am_publish_rebuild_meta(',
+        ordinal_start,
+    )
+    if ordinal_start < 0 or ordinal_end < 0:
+        errors.append(
+            f'{AM_META_SOURCE_PATH.name}: rebuild ordinal projection closure '
+            'not found'
+        )
+    else:
+        ordinal_block = meta_source[ordinal_start:ordinal_end]
+        for required in (
+            'RelationGetNumberOfBlocks(indexRelation) == 0',
+            'ii42_am_read_meta(indexRelation, &meta);',
+            'meta.rebuild_count == UINT64_MAX',
+            'return UINT64_MAX;',
+            'return meta.rebuild_count + 1;',
+            'meta.cache_epoch == UINT16_MAX',
+            'return (uint16) (meta.cache_epoch + 1);',
+        ):
+            if required not in ordinal_block:
+                errors.append(
+                    f'{AM_META_SOURCE_PATH.name}: rebuild ordinal projection '
+                    f'is missing {required!r}'
+                )
+        for forbidden in (
+            'RelationTruncate(',
+            'RelationOpenSmgr(',
+            'LockRelation',
+            'LockAcquire',
+            'LockBuffer',
+            'MarkBufferDirty',
+            'GenericXLog',
+            'XLog',
+            'ii42_am_publish',
+            'ii42_am_schedule',
+            'ii42_am_preload',
+            'ii42_runtime',
+            'ii42_model',
+            'table_index_build_scan',
+            'ambulkdelete',
+            'ii42_page_query',
+        ):
+            if forbidden in ordinal_block:
+                errors.append(
+                    f'{AM_META_SOURCE_PATH.name}: rebuild ordinal projection '
+                    f'acquired forbidden authority: {forbidden!r}'
+                )
+        meta_read_source = meta_read_source.replace(ordinal_block, '')
     normalize_definition = re.compile(
         r'\nstatic void\nii42_am_normalize_meta_storage\('
     )

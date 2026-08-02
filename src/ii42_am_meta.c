@@ -484,6 +484,44 @@ ii42_am_read_meta(
     UnlockReleaseBuffer(buffer);
 }
 
+uint64
+ii42_am_next_rebuild_count(Relation indexRelation)
+{
+    ii42_am_meta_page meta;
+
+    if (RelationGetNumberOfBlocks(indexRelation) == 0)
+    {
+        return 1;
+    }
+
+    ii42_am_read_meta(indexRelation, &meta);
+    if (meta.rebuild_count == UINT64_MAX)
+    {
+        return UINT64_MAX;
+    }
+
+    return meta.rebuild_count + 1;
+}
+
+uint16
+ii42_am_next_cache_epoch(Relation indexRelation)
+{
+    ii42_am_meta_page meta;
+
+    if (RelationGetNumberOfBlocks(indexRelation) == 0)
+    {
+        return 1;
+    }
+
+    ii42_am_read_meta(indexRelation, &meta);
+    if (meta.cache_epoch == UINT16_MAX)
+    {
+        return 1;
+    }
+
+    return (uint16) (meta.cache_epoch + 1);
+}
+
 void
 ii42_am_publish_rebuild_meta(
     Relation indexRelation,

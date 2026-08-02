@@ -83,6 +83,8 @@ void ii42_am_read_meta(
     Relation indexRelation,
     ii42_am_meta_page *meta_out
 );
+uint64 ii42_am_next_rebuild_count(Relation indexRelation);
+uint16 ii42_am_next_cache_epoch(Relation indexRelation);
 void ii42_am_publish_rebuild_meta(
     Relation indexRelation,
     ForkNumber fork_number,

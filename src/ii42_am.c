@@ -4845,25 +4845,6 @@ ii42_am_pin_maintenance_xact(Relation indexRelation)
     MemoryContextSwitchTo(oldcontext);
 }
 
-static uint64
-ii42_am_next_rebuild_count(Relation indexRelation)
-{
-    ii42_am_meta_page meta;
-
-    if (RelationGetNumberOfBlocks(indexRelation) == 0)
-    {
-        return 1;
-    }
-
-    ii42_am_read_meta(indexRelation, &meta);
-    if (meta.rebuild_count == UINT64_MAX)
-    {
-        return UINT64_MAX;
-    }
-
-    return meta.rebuild_count + 1;
-}
-
 static bool
 ii42_am_maintenance_tracking_enabled(Relation indexRelation)
 {
@@ -13016,25 +12997,6 @@ ii42_am_write_convergent_segment_relation(
         ii42_am_unlock_generation_barrier(indexRelation);
     }
     PG_END_TRY();
-}
-
-static uint16
-ii42_am_next_cache_epoch(Relation indexRelation)
-{
-    ii42_am_meta_page meta;
-
-    if (RelationGetNumberOfBlocks(indexRelation) == 0)
-    {
-        return 1;
-    }
-
-    ii42_am_read_meta(indexRelation, &meta);
-    if (meta.cache_epoch == UINT16_MAX)
-    {
-        return 1;
-    }
-
-    return (uint16) (meta.cache_epoch + 1);
 }
 
 static void
