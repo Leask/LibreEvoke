@@ -3513,8 +3513,7 @@ Boundary rules:
 
 - `ii42_am_payload_health()` runs before any manifest, linked-L0, object-byte,
   document-summary, reachability, or warm-generation traversal in
-  `ii42_index_details()`, generation status, generation-cache state, and the
-  textual relation description;
+  `ii42_index_details()`, generation status, and generation-cache state;
 - healthy and merely stale/rebuild-marked roots retain their exact existing
   output and traversal behavior. Only `health.corrupt` takes the bounded
   diagnostic path;
@@ -3531,6 +3530,11 @@ Boundary rules:
   containing health, expected/capacity bytes, flags, relation blocks, document
   snapshot, and locator. Existing regexp consumers must still recover the
   health fields;
+- `ii42_index_status()` composes only those bounded results while the root is
+  corrupt. The private textual relation description remains a post-publication
+  maintenance result: its only callers invoke it after a successful rebuild,
+  so this slice must not add a public diagnostic API or an unreachable corrupt
+  formatting branch;
 - no callback, score, root byte, lock order, WAL record, publication,
   scheduler, cache admission, or healthy-path SQL representation may change.
 
@@ -3538,7 +3542,7 @@ Acceptance gate:
 
 1. A staged corruption smoke truncates a valid relation to one page and proves
    generation-cache state, generation status, index details, index status, and
-   textual description return bounded diagnostics without touching invalid
+   their JSON wrapper return bounded diagnostics without touching invalid
    segment pages.
 2. The same corrupt root is rejected by native query and preload with the exact
    health reason; explicit refresh restores health and exact top-k results.
