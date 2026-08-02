@@ -5360,6 +5360,75 @@ second maintenance lifecycle.
   `1.0099x`, and `0.9943x`. Slice 5c is closed with no observed lock-order,
   MVCC, root, WAL, score, lifecycle, RSS, storage, package, or BM25 regression.
 
+#### ARCH-4 Slice 5d: Scan Visibility-Context Authority Contract
+
+Every ranked, filtered, phrase, raw, bitmap, and native page-query route uses
+one PostgreSQL heap-visibility context. Its value type and lifecycle remain in
+the AM entry module even though they own no scorer or durable state. Establish
+`ii42_am_scan.c/.h` with this exact visibility boundary before moving scan
+opaque state or AM scan callbacks.
+
+Move exactly:
+
+- `ii42_am_visibility_ctx`;
+- `ii42_am_visibility_begin()` and
+  `ii42_am_visibility_begin_with_snapshot()`;
+- `ii42_am_tid_visible()` and `ii42_am_tid_visible_as()`;
+- `ii42_am_visibility_end()`.
+
+The implementation must preserve the current protocol exactly:
+
+1. the caller owns an open heap relation and a snapshot whose lifetime exceeds
+   every visibility probe; `begin()` borrows `GetActiveSnapshot()` while the
+   explicit form borrows the supplied snapshot;
+2. the context owns one `table_index_fetch_begin()` handle and one
+   `TTSOpsBufferHeapTuple` slot in the caller's current memory context;
+3. each probe resets the table fetch, follows PostgreSQL's `call_again` chain,
+   clears the slot after every attempt, and returns the slot TID when valid or
+   the current heap TID otherwise;
+4. `end()` remains null-safe and releases the slot before the table-fetch
+   handle, then clears all borrowed pointers. It retains no relation, tuple,
+   snapshot, result, or index-sized state after return.
+
+Boundary rules:
+
+- this slice moves no AM callback, scan opaque/result owner, query parser,
+  page-native builder, ranking, scorer, token expansion, phrase verification,
+  highlight rendering, runtime/model request, root read, linked-L0 projection,
+  preload, SQL function, or test hook;
+- `ii42_am_scan` depends only on PostgreSQL executor/table/snapshot APIs. It
+  must not include AM options/meta/build/mutation/maintenance, segment, scorer,
+  runtime, preload, SPI, WAL, worker, or SQL-control headers;
+- all existing callers keep the same relation, snapshot, `PG_TRY` cleanup, and
+  memory-context scope. No snapshot registration, copy, ownership transfer,
+  alternate HOT-chain policy, visibility cache, or callback indirection is
+  introduced;
+- the AM-local type, prototypes, and implementations are deleted immediately.
+  No wrapper, duplicate context, or alternate visibility route may remain.
+
+Mechanical acceptance gate:
+
+1. `ii42_am_scan.c/.h` have the sole type, declarations, and implementations.
+   Inventory freezes definition/caller counts, table-fetch/slot construction,
+   `call_again`, slot clearing, visible-TID fallback, cleanup order, and
+   forbidden authority. The new PGXS object is not added to the independent
+   core CMake target.
+2. Object inspection finds unresolved AM callers, sole scan-object
+   definitions, and no new dylib export. The scan module has no static mutable
+   state and retains no backend memory between calls.
+3. Golden, native, transaction, mutable/SAE, same-index 8x8, 140K VACUUM,
+   empty/UNLOGGED, storage, builders, regression, replication, runtime-service,
+   schema/ACL, inventory, `py_compile`, `git diff --check`, and the frozen 40K
+   matrix pass from one staged artifact.
+4. Any visible-TID, HOT-chain, bitmap/ordered result, score, snapshot, cleanup,
+   RSS, root/WAL/lock, lifecycle, package, or BM25 performance difference stops
+   the slice.
+
+This is a planning-only contract. Its mechanical extraction is a separate
+commit and may not absorb scan callbacks or any query/scorer implementation.
+Closing it creates the first narrow scan authority; it does not create a second
+query path.
+
 For every extraction:
 
 - [ ] Move ownership, tests, and documentation together; do not copy logic.
