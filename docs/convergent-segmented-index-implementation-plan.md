@@ -4412,6 +4412,69 @@ state and qualified as an independent arithmetic-only extraction.
   result, builder selection, lock/WAL order, score, lifecycle, or BM25
   performance change was observed. Slice 4f is closed.
 
+#### ARCH-4 Slice 4g: Linked-L0 Mutation-Debt Projection Contract
+
+The next extraction moves only the checked linked-L0 mutation-debt projection
+from `ii42_am.c` into the existing metapage/root authority. Status, policy,
+diagnostics, and rebuild admission all consume this same read-only projection;
+leaving the type and decoder private to the AM callback file would force each
+later module either to duplicate L0 accounting or to depend back on the entry
+module.
+
+Move the exact `ii42_am_convergent_mutation_debt` type and
+`ii42_am_convergent_mutation_debt_read()` implementation to
+`ii42_am_meta.c/.h` without changing their observable behavior:
+
+- automatic consistency derives exact upsert and retirement counts from the
+  current linked-L0 storage snapshot;
+- manual consistency starts from the metapage's non-physical pending counters,
+  then adds any linked-L0 records if present;
+- semantic-complete and semantic-quarantine records remain excluded from
+  lexical mutation counts while total records and payload bytes still report
+  the full L0 snapshot;
+- `uint32` upsert and retirement counters retain saturating arithmetic;
+- invalid roots, invalid record kinds, snapshot load errors, and
+  `PG_TRY`/`PG_FINALLY` cleanup retain the current fail-closed behavior.
+
+Boundary rules:
+
+- the meta module may consume the immutable consistency projection from
+  `ii42_am_options.h` and the existing typed L0 storage reader. It gains no
+  mutation publication, maintenance selection, scheduler, model/runtime,
+  preload, VACUUM, query, SQL-control, or reloption-definition authority;
+- the projection reads one checked root and one L0 snapshot. It may not rotate,
+  seal, compact, reclaim, mutate the metapage, scan the heap, or acquire a
+  maintenance/action lock;
+- the existing callers in generation status, explicit-build admission,
+  maintenance policy, maintenance execution, and index details continue
+  through one typed private declaration. This slice moves none of those
+  callers and changes no JSON, tuple, builder, or action-selection output;
+- the old AM-local type and implementation are deleted immediately. No wrapper,
+  callback, alias, or alternate debt counter may remain.
+
+Mechanical acceptance gate:
+
+1. `ii42_am_meta.c/.h` have the sole type and implementation; `ii42_am.c` has
+   calls only. Inventory proves consistency handling, all four L0 record-kind
+   cases, saturated counters, full record/byte identity, cleanup, and forbidden
+   authority absence.
+2. Object inspection finds AM callers and the meta-module definition but no
+   exported dylib symbol. Generation status, index details, policy output,
+   explicit builder choice, and automatic maintenance decisions are unchanged
+   on the same fixtures.
+3. Golden parity, native lifecycle, real-model SAE lifecycle, transaction/2PC,
+   restart, physical replication, compact/spill builders, storage plateau,
+   schema/ACL, and the frozen 40K performance matrix pass against one staged
+   artifact.
+4. Warning-clean PG18, fresh CMake/CTest, inventory, modified-script
+   `py_compile`, and `git diff --check` pass. Any debt, status, root, builder,
+   action, lock/WAL, score, lifecycle, RSS, or BM25 performance change stops
+   the slice for diagnosis.
+
+This is a planning-only contract. Its mechanical extraction is a separate
+commit and may not absorb generation JSON, rebuild workload construction,
+policy recommendation, maintenance dispatch, or another meta helper.
+
 For every extraction:
 
 - [ ] Move ownership, tests, and documentation together; do not copy logic.
