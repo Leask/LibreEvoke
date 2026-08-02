@@ -4950,6 +4950,53 @@ This is a planning-only contract. Its mechanical extraction is a separate
 commit and may not absorb runtime-contract calculation, sealed-bundle
 publication, generation-barrier scope, INIT build, or another helper.
 
+#### ARCH-4 Slice 4k Closure Evidence
+
+- Commit `2c2968f8` moves exactly the MAIN replacement preparation closure
+  into `ii42_am_build.c`: checked next-rebuild projection, MAIN truncate,
+  zeroed v3 metapage bootstrap through the root-owned page writer, and returned
+  ordinal. The AM has one typed call and no duplicate empty metapage, truncate,
+  ordinal, or page-write logic. It still owns the generation-barrier
+  `PG_TRY`/`PG_FINALLY`, current runtime-contract hash, and sealed publication
+  in exact `lock -> prepare -> hash -> publish -> unlock` order. INIT build,
+  writer barrier, heap scan, builder selection, mutation, maintenance, VACUUM,
+  query, preload, and SQL control are unchanged.
+- Object inspection finds one unresolved call in `ii42_am.o`, the sole
+  definition in `ii42_am_build.o`, and no exported dylib symbol. Inventory
+  freezes the owner/declaration/caller counts, exact metapage fields, ordinal,
+  truncate/page-writer sequence, AM orchestration order, and forbidden
+  authority. PG18 and fresh CMake builds are warning-clean; CTest passes `1/1`;
+  modified-script `py_compile`, inventory, and `git diff --check` pass.
+- The fresh staged root is
+  `/private/tmp/ii42-arch4-4k-stage.Yk4ZsR`; evidence is under
+  `/private/tmp/ii42-arch4-4k-evidence.qInS6O`. Source, staged, and installed
+  dylibs are byte-identical at SHA-256
+  `25713a50aab974549609b816314e5df8fe411ee5064c98419d0a22877da9f292`.
+  Control and version SQL remain byte-identical at
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`
+  and `f3cc649bf34fda1eec5f5617d8b4940b77bb8ad8876a93aa6c8b69c04ca58d2f`.
+- Golden parity retains manifest SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`.
+  Empty/UNLOGGED passes `7/7`, native page/scorer `80/80`, mutable real-model
+  lifecycle `71/71`, convergent SAE `15/15`, transaction/2PC/restart `21/21`,
+  and the 140,000-row VACUUM frontier `10/10`. Physical replication,
+  runtime-required/privilege/restart, non-public schema, isolated SQL
+  regression `1/1`, compact/spill builders, and all 12 storage-version
+  rejection/explicit-`REINDEX` recovery boundaries pass.
+- The canonical same-index gate passes 8 readers, 8 writers, all `288/288`
+  expected mutations, linked-L0 logical-prefix checks, VACUUM maintenance
+  authority, and 24 fixed-live cycles. Physical pages remain at or below
+  `1666` under the frozen `1668`-page limit and finish exact with no actionable
+  debt. The 40,000-base/10,000-delta five-trial matrix passes all `22` gates:
+  static, fragmented, folded, impact-specialized, and static-reference top-100
+  IDs/scores are exact with maximum drift `0.0`. Folded/static mean, p50, p95,
+  p99, and QPS ratios are `1.0167x`, `1.0189x`, `1.0117x`, `1.0258x`, and
+  `0.9836x`; fragmented/static ratios are `1.0062x`, `1.0099x`, `1.0072x`,
+  `1.0067x`, and `0.9938x`. Slice 4k is closed with no observed ordering,
+  lock, page byte, fork, WAL, root, ordinal, score, lifecycle, RSS, storage,
+  package, or BM25 regression.
+
 For every extraction:
 
 - [ ] Move ownership, tests, and documentation together; do not copy logic.
