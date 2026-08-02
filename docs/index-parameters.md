@@ -366,10 +366,10 @@ The estimate fields are conservative admission bounds:
 
 | Estimate field | Formula | Applies to |
 | --- | --- | --- |
-| `spill_estimated_bytes` with `semantic_stream` | `2 * (document/version-map bytes) + work_mem + 32MB` | SAE retained COW maps, external sort, and bounded batch/SPI state |
-| `standard_estimated_bytes` | `active_payload_bytes * 6` | BM25 |
-| `compact_estimated_bytes` | `active_payload_bytes * 4` | BM25 |
-| `spill_estimated_bytes` | `active_payload_bytes * 2` | BM25 |
+| `spill_estimated_bytes` with `semantic_stream` | `8 * live_document_TID_bytes + 4 * linked_L0_bytes + work_mem + 32MB` | SAE retained COW maps, current mutation decode, external sort, and bounded batch/SPI state |
+| `standard_estimated_bytes` | `reachable_v3_object_bytes * 6` | BM25 |
+| `compact_estimated_bytes` | `reachable_v3_object_bytes * 4` | BM25 |
+| `spill_estimated_bytes` | `reachable_v3_object_bytes * 2` | BM25 |
 
 The extra `40%` standard-builder and `25%` compact-builder budget headroom is
 intentional: rebuild RSS includes allocator fragmentation, PostgreSQL executor

@@ -605,6 +605,11 @@ below the compact payload cap, and otherwise choose `spill` when
 `spill_estimated_bytes <= budget_bytes`. If even spill does not fit,
 maintenance reports `reason=memory_budget` with the estimate fields and leaves
 the readable resident generation in place instead of risking swap pressure.
+For an existing page-native v3 index, admission derives BM25 bytes from the
+checked reachable root and derives SAE document/mutation workspace from the
+live document count and linked-L0 debt; retired metapage lengths are never an
+accounting source. First build uses heap size as a conservative proxy because
+no published root exists yet.
 Explicit `CREATE INDEX` / `REINDEX` uses the same estimates for builder choice,
 but falls through to `spill` with a `NOTICE` because the operator asked for a
 controlled rebuild.

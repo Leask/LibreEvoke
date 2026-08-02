@@ -281,6 +281,13 @@ typedef enum ii42_am_rebuild_builder
     II42_AM_REBUILD_BUILDER_SEMANTIC_STREAM
 } ii42_am_rebuild_builder;
 
+typedef struct ii42_am_rebuild_workload
+{
+    uint64 live_payload_bytes;
+    uint64 identity_source_bytes;
+    uint64 mutation_bytes;
+} ii42_am_rebuild_workload;
+
 typedef enum ii42_am_consistency
 {
     II42_AM_CONSISTENCY_REALTIME = 0,
@@ -1474,7 +1481,7 @@ static bool ii42_am_document_fingerprint_is_zero(
 static int ii42_am_index_natts(Relation indexRelation);
 static bool ii42_am_rebuild_memory_budget_choose(
     bool semantic_streaming,
-    const ii42_am_meta_page *meta,
+    const ii42_am_rebuild_workload *workload,
     ii42_am_rebuild_builder *builder_out,
     uint64 *standard_estimated_bytes_out,
     uint64 *compact_estimated_bytes_out,
@@ -15897,6 +15904,72 @@ ii42_am_rebuild_estimate_add(uint64 left, uint64 right)
     return left + right;
 }
 
+static void
+ii42_am_rebuild_workload_from_convergent(
+    Relation index_relation,
+    const ii42_am_meta_page *meta,
+    const ii42_am_convergent_mutation_debt *known_debt,
+    ii42_am_rebuild_workload *workload_out
+)
+{
+    ii42_am_convergent_mutation_debt debt = {0};
+
+    if (index_relation == NULL || meta == NULL || workload_out == NULL ||
+        !ii42_am_meta_uses_convergent_segment_storage(meta))
+    {
+        ereport(ERROR, (errmsg("invalid ii42 rebuild workload request")));
+    }
+    if (known_debt == NULL)
+    {
+        ii42_am_convergent_mutation_debt_read(
+            index_relation,
+            meta,
+            &debt
+        );
+        known_debt = &debt;
+    }
+
+    memset(workload_out, 0, sizeof(*workload_out));
+    workload_out->live_payload_bytes = ii42_am_convergent_object_bytes(
+        index_relation,
+        meta
+    );
+    workload_out->identity_source_bytes = ii42_am_rebuild_estimate(
+        meta->num_docs,
+        sizeof(ItemPointerData)
+    );
+    workload_out->mutation_bytes = known_debt->bytes;
+}
+
+static void
+ii42_am_rebuild_workload_from_heap(
+    Relation heap_relation,
+    bool semantic_streaming,
+    ii42_am_rebuild_workload *workload_out
+)
+{
+    uint64 heap_bytes = 0;
+
+    if (workload_out == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 heap rebuild workload")));
+    }
+    memset(workload_out, 0, sizeof(*workload_out));
+    if (heap_relation != NULL)
+    {
+        heap_bytes =
+            (uint64) RelationGetNumberOfBlocks(heap_relation) * BLCKSZ;
+    }
+    if (semantic_streaming)
+    {
+        workload_out->identity_source_bytes = heap_bytes;
+    }
+    else
+    {
+        workload_out->live_payload_bytes = heap_bytes;
+    }
+}
+
 static const char *
 ii42_am_rebuild_builder_name(ii42_am_rebuild_builder builder)
 {
@@ -15935,7 +16008,7 @@ ii42_am_budget_headroom_limit(
 static bool
 ii42_am_rebuild_memory_budget_choose(
     bool semantic_streaming,
-    const ii42_am_meta_page *meta,
+    const ii42_am_rebuild_workload *workload,
     ii42_am_rebuild_builder *builder_out,
     uint64 *standard_estimated_bytes_out,
     uint64 *compact_estimated_bytes_out,
@@ -15976,7 +16049,7 @@ ii42_am_rebuild_memory_budget_choose(
         *budget_bytes_out = 0;
     }
     if (ii42_maintenance_rebuild_memory_budget_mb <= 0 ||
-        meta == NULL)
+        workload == NULL)
     {
         return true;
     }
@@ -15990,11 +16063,11 @@ ii42_am_rebuild_memory_budget_choose(
     if (semantic_streaming)
     {
         uint64 identity_workspace = ii42_am_rebuild_estimate(
-            meta->tid_bytes_len,
+            workload->identity_source_bytes,
             8
         );
         uint64 delta_workspace = ii42_am_rebuild_estimate(
-            meta->delta_bytes_len,
+            workload->mutation_bytes,
             4
         );
         uint64 sort_workspace = ii42_am_rebuild_estimate(
@@ -16007,8 +16080,9 @@ ii42_am_rebuild_memory_budget_choose(
          * source descriptors, liveness flags, lengths, build TIDs,
          * replacement TIDs, and semantic starts. Eight times persisted TID
          * bytes conservatively covers those arrays and allocator growth.
-         * Decoded delta rows transiently coexist with their durable payload;
-         * reserve four times raw delta bytes for atoms, weights, and maps.
+         * Decoded linked-L0 rows transiently coexist with their durable
+         * payload; reserve four times raw mutation bytes for atoms, weights,
+         * and maps.
          */
         spill_estimated_bytes = ii42_am_rebuild_estimate_add(
             identity_workspace,
@@ -16029,25 +16103,7 @@ ii42_am_rebuild_memory_budget_choose(
         return spill_estimated_bytes <= budget_bytes;
     }
 
-    if (meta->tid_bytes_len > UINT64_MAX - meta->index_bytes_len)
-    {
-        payload_bytes = UINT64_MAX;
-    }
-    else
-    {
-        payload_bytes = meta->tid_bytes_len + meta->index_bytes_len;
-    }
-    if (payload_bytes != UINT64_MAX)
-    {
-        if (meta->semantic_bytes_len > UINT64_MAX - payload_bytes)
-        {
-            payload_bytes = UINT64_MAX;
-        }
-        else
-        {
-            payload_bytes += meta->semantic_bytes_len;
-        }
-    }
+    payload_bytes = workload->live_payload_bytes;
     /*
      * BM25 standard keeps raw docs, term stats, COO arrays, CSC arrays, and
      * serialized bytes live at overlapping points. Compact removes the
@@ -16137,11 +16193,13 @@ ii42_am_choose_explicit_build_builder(
     Relation indexRelation
 )
 {
+    bool semantic_streaming = ii42_am_sae_enabled(indexRelation);
     ii42_am_rebuild_builder builder =
-        ii42_am_sae_enabled(indexRelation)
+        semantic_streaming
             ? II42_AM_REBUILD_BUILDER_SEMANTIC_STREAM
             : II42_AM_REBUILD_BUILDER_STANDARD;
-    ii42_am_meta_page estimate_meta;
+    ii42_am_meta_page current_meta;
+    ii42_am_rebuild_workload workload;
     bool has_estimate = false;
     uint64 standard_estimated_bytes = 0;
     uint64 compact_estimated_bytes = 0;
@@ -16149,40 +16207,49 @@ ii42_am_choose_explicit_build_builder(
     uint64 budget_bytes = 0;
     bool admitted;
 
-    memset(&estimate_meta, 0, sizeof(estimate_meta));
+    memset(&current_meta, 0, sizeof(current_meta));
+    memset(&workload, 0, sizeof(workload));
 
     /*
-     * REINDEX may still expose the old metapage at build entry. Prefer that
-     * exact active-payload estimate because it ignores retired-page bloat:
-     * a physically huge relation can still have a much smaller live
-     * generation, and choosing spill from live bytes avoids a standard
-     * rebuild that would spike memory.
+     * REINDEX may still expose the old metapage at build entry. A healthy v3
+     * root provides the checked reachable workload without consulting retired
+     * metapage lengths. Unsupported or explicitly damaged layouts must remain
+     * repairable, so they use the same conservative heap proxy as first build.
      */
     if (RelationGetNumberOfBlocks(indexRelation) > 0)
     {
-        ii42_am_read_meta(indexRelation, &estimate_meta);
-        has_estimate = true;
-    }
-    else if (heapRelation != NULL)
-    {
-        uint64 heap_bytes =
-            (uint64) RelationGetNumberOfBlocks(heapRelation) * BLCKSZ;
-
-        /*
-         * CREATE INDEX has no old metapage. Heap size is an intentionally
-         * conservative proxy: if it looks too large for the standard builder,
-         * choose the safer compact/spill path rather than risking the first
-         * build on a large table.
-         */
-        if (ii42_am_sae_enabled(indexRelation))
+        ii42_am_read_meta(indexRelation, &current_meta);
+        if (ii42_am_meta_uses_convergent_segment_storage(&current_meta) &&
+            (current_meta.flags &
+             (II42_AM_FLAG_CORRUPT | II42_AM_FLAG_REBUILD_REQUIRED)) == 0)
         {
-            estimate_meta.tid_bytes_len = heap_bytes;
+            ii42_am_rebuild_workload_from_convergent(
+                indexRelation,
+                &current_meta,
+                NULL,
+                &workload
+            );
+            has_estimate = true;
         }
         else
         {
-            estimate_meta.index_bytes_len = heap_bytes;
+            ii42_am_rebuild_workload_from_heap(
+                heapRelation,
+                semantic_streaming,
+                &workload
+            );
+            has_estimate = heapRelation != NULL;
         }
-        has_estimate = heap_bytes > 0;
+    }
+    else if (heapRelation != NULL)
+    {
+        /* CREATE INDEX has no old root, so heap size is the safe proxy. */
+        ii42_am_rebuild_workload_from_heap(
+            heapRelation,
+            semantic_streaming,
+            &workload
+        );
+        has_estimate = true;
     }
 
     if (!has_estimate ||
@@ -16192,8 +16259,8 @@ ii42_am_choose_explicit_build_builder(
     }
 
     admitted = ii42_am_rebuild_memory_budget_choose(
-        ii42_am_sae_enabled(indexRelation),
-        &estimate_meta,
+        semantic_streaming,
+        &workload,
         &builder,
         &standard_estimated_bytes,
         &compact_estimated_bytes,
@@ -16230,7 +16297,7 @@ ii42_am_choose_explicit_build_builder(
             )
         )
     );
-    return ii42_am_sae_enabled(indexRelation)
+    return semantic_streaming
         ? II42_AM_REBUILD_BUILDER_SEMANTIC_STREAM
         : II42_AM_REBUILD_BUILDER_SPILL;
 }
@@ -39365,6 +39432,7 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
     char *state;
     TimestampTz state_now;
     ii42_am_convergent_mutation_debt debt = {0};
+    ii42_am_rebuild_workload workload;
 
     ii42_init_reloptions();
     state_now = GetCurrentTimestamp();
@@ -39383,9 +39451,15 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
     auto_preload_priority = ii42_am_auto_preload_priority(indexRelation);
     shared_preload_candidate_bytes = 1;
     shared_preload_available = ii42_am_shared_preload_available();
-    rebuild_admitted = ii42_am_rebuild_memory_budget_choose(
-        ii42_am_sae_enabled(indexRelation),
+    ii42_am_rebuild_workload_from_convergent(
+        indexRelation,
         &meta,
+        &debt,
+        &workload
+    );
+    rebuild_admitted = ii42_am_rebuild_memory_budget_choose(
+        sae_enabled,
+        &workload,
         &admitted_builder,
         &standard_estimated_bytes,
         &compact_estimated_bytes,

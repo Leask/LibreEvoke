@@ -1956,6 +1956,10 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
         'meta.semantic_signature',
         'meta.delta_record_count',
         'meta.delta_bytes_len',
+        'estimate_meta.tid_bytes_len',
+        'estimate_meta.index_bytes_len',
+        'meta->tid_bytes_len,\n            8',
+        'meta->delta_bytes_len,\n            4',
     )
     paths = (
         AM_SOURCE_PATH,

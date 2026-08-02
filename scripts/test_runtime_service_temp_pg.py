@@ -24,6 +24,18 @@ from ii42_test_support import extension_control_root
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+ITEM_POINTER_BYTES = 6
+SEMANTIC_FIXED_WORKSPACE_BYTES = 32 * 1024 * 1024
+
+
+def rebuild_estimate(cache_state: dict[str, object], name: str) -> int:
+    raw_state = str(cache_state['raw_state'])
+    match = re.search(rf'{name}=([0-9]+)', raw_state)
+    if match is None:
+        raise AssertionError(
+            f'could not parse {name} from generation state: {raw_state}'
+        )
+    return int(match.group(1))
 
 
 def parse_args() -> argparse.Namespace:
@@ -1772,6 +1784,14 @@ def run_low_memory_semantic_completion_probe(
                     WHERE id <= 256
                     """
                 )
+                cursor.execute(
+                    """
+                    SELECT ii42_generation_cache_state_json(
+                        'semantic_spill_docs_idx'::regclass
+                    )
+                    """
+                )
+                pending_cache = cursor.fetchone()[0]
                 budget_results: list[str] = []
                 budget_status = initial_status
                 for _ in range(32):
@@ -1862,6 +1882,23 @@ def run_low_memory_semantic_completion_probe(
     budget_generation = budget_status['generation']
     budget_completion = budget_generation['delta']['semantic_completion']
     rebuilt_generation = rebuilt_status['generation']
+    initial_rebuild_estimate = rebuild_estimate(
+        initial_cache,
+        'spill_estimated_bytes',
+    )
+    pending_rebuild_estimate = rebuild_estimate(
+        pending_cache,
+        'spill_estimated_bytes',
+    )
+    expected_initial_estimate = (
+        SEMANTIC_FIXED_WORKSPACE_BYTES
+        + 64 * 1024
+        + 4096 * ITEM_POINTER_BYTES * 8
+    )
+    pending_delta_bytes = rebuild_estimate(
+        pending_cache,
+        'delta_bytes',
+    )
     if initial_hits != 10:
         raise AssertionError(
             f'low-work-mem semantic query returned {initial_hits} rows'
@@ -1872,22 +1909,29 @@ def run_low_memory_semantic_completion_probe(
         or int(initial_generation['docs']) != 4096
         or initial_cache['generation']['rebuild_builder']
             != 'semantic_stream'
+        or initial_rebuild_estimate != expected_initial_estimate
+        or pending_delta_bytes <= 0
+        or pending_rebuild_estimate
+            != expected_initial_estimate + pending_delta_bytes * 4
     ):
         raise AssertionError(
-            f'low-work-mem initial generation is invalid: {initial_status}'
+            'low-work-mem semantic rebuild workload is invalid: '
+            f'initial_status={initial_status}, initial_cache={initial_cache}, '
+            f'pending_cache={pending_cache}'
         )
-    if (
-        not any(
-            'reason=active_l0_rotated' in result
+    completion_progress_observed = (
+        any(
+            reason in result
             for result in budget_results
-        )
-        or (
-            not any(
-                'reason=semantic_completed' in result
-                for result in budget_results
+            for reason in (
+                'reason=active_l0_rotated',
+                'reason=semantic_completed',
             )
-            and int(budget_completion['telemetry']['completed']) <= 0
         )
+        or int(budget_completion['telemetry']['completed']) > 0
+    )
+    if (
+        not completion_progress_observed
         or budget_generation['generation_id']
             == initial_generation['generation_id']
         or int(budget_status['details']['delta_records']) != 0
