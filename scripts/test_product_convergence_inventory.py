@@ -1632,6 +1632,46 @@ def check_c_contract(errors: list[str]) -> None:
                 f'{AM_SOURCE_PATH.name}: reloption ownership returned to '
                 f'the AM entry module: {retired_options_owner}'
             )
+    for option_projection in (
+        'ii42_am_relation_has_explicit_reloptions',
+        'ii42_am_get_consistency',
+        'ii42_am_validate_relation_policy',
+        'ii42_am_auto_preload_priority',
+        'ii42_am_field_aware_enabled',
+        'ii42_am_sae_enabled',
+        'ii42_am_read_params',
+    ):
+        definition = re.compile(
+            rf'\n(?:static )?(?:bool|int|void)\n'
+            rf'{re.escape(option_projection)}\('
+        )
+        if len(definition.findall(options_source)) != 1:
+            errors.append(
+                f'{AM_OPTIONS_SOURCE_PATH.name}: option projection does '
+                f'not have one owner: {option_projection}'
+            )
+        if definition.search(source):
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: option projection returned to '
+                f'the AM entry module: {option_projection}'
+            )
+    for direct_option_field in (
+        'options->sae',
+        'options->consistency',
+        'options->auto_preload',
+        'options->field_aware',
+        'options->method',
+        'options->idf_method',
+        'options->k1',
+        'options->b',
+        'options->delta',
+        'options->create_empty_token',
+    ):
+        if direct_option_field in source:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: direct option projection remains: '
+                f'{direct_option_field}'
+            )
 
 
 def check_lifecycle_smoke(errors: list[str]) -> None:

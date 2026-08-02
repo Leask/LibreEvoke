@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 1a closed
+Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 1b closed
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -3032,6 +3032,37 @@ Mechanical acceptance gate:
 
 This is a planning-only contract and must be committed before the mechanical
 projection move.
+
+ARCH-4 slice 1b closure evidence:
+
+- The seven immutable relation-option projections now have one owner in
+  `ii42_am_options.c`; `ii42_am.c` retains calls but no direct interpretation
+  of SAE, consistency, auto-preload, field-aware, or BM25 numeric fields. The
+  explicit-reloptions helper returns only a boolean and releases its syscache
+  tuple before return. Maintenance recommendation, root/debt state, text
+  normalization, runtime signatures, GUCs, SQL control, locks, WAL, and model
+  ownership remain unmoved. The AM entry module is reduced by another 203
+  lines without a duplicate policy route.
+- The exact staged artifact at
+  `/tmp/ii42-arch4-option-projection-stage.N74fJO` passes independent golden
+  parity at
+  `/tmp/ii42-arch4-option-projection-evidence.kXtqSV/golden.json`, with
+  manifest SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`. Native v3
+  lifecycle passes `80/80`; real-model default-SAE lifecycle passes `15/15`,
+  including the SAE eventual-only and BM25 realtime/default contract.
+- Fresh PostgreSQL 18 PGXS compilation is warning-clean; fresh CMake/CTest
+  passes `1/1`; extension schema, runtime privilege, and isolated SQL
+  regression `1/1` pass. `nm -gU` confirms no moved projection is a product
+  export. Product inventory rejects duplicate owners and direct AM field
+  interpretation; modified-script `py_compile` and `git diff --check` pass.
+- Source, staged, and installed dylibs are byte-identical at SHA-256
+  `be9e6b2065897f4877d05ae8ca7e91c0f6c1dead70a8b6bd47066fcc8fa4e508`.
+  Installed SQL remains
+  `628325edc3f61f9ff13ebbaa2e872f7dbddf0a40241459ab64a130b076d2d5f9`;
+  control remains
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
 
 For every extraction:
 

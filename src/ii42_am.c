@@ -1541,7 +1541,6 @@ static void ii42_am_require_semantic_index_superuser_owner(
     Relation indexRelation
 );
 static void ii42_am_require_index_read(Relation indexRelation);
-static bool ii42_am_sae_enabled(Relation indexRelation);
 static Oid ii42_am_source_type(Relation indexRelation);
 static bool ii42_am_source_type_is_scalar_text(Oid source_type);
 static void ii42_am_runtime_signature_for_contract(
@@ -1571,7 +1570,6 @@ static void ii42_am_require_segment_manifest_runtime_contract(
 );
 static void ii42_am_require_exact_bm25_index(Relation indexRelation);
 static text *ii42_am_describe_relation(Relation indexRelation);
-static int ii42_am_auto_preload_priority(Relation indexRelation);
 static void ii42_am_note_maintenance_activity(
     Relation indexRelation,
     uint32 pending_write_add,
@@ -1706,7 +1704,6 @@ static int ii42_am_maintenance_worker_due_indexes(void);
 static void ii42_am_note_background_worker_phase(
     ii42_am_background_worker_phase phase
 );
-static void ii42_am_validate_relation_policy(Relation indexRelation);
 static bool ii42_am_maintenance_result_counts(text *result);
 static bool ii42_am_eventual_policy_enabled(Relation indexRelation);
 static bool ii42_am_automatic_policy_enabled(Relation indexRelation);
@@ -5090,35 +5087,6 @@ ii42_am_pin_maintenance_xact(Relation indexRelation)
     MemoryContextSwitchTo(oldcontext);
 }
 
-static bool
-ii42_am_relation_has_explicit_reloptions(Relation relation)
-{
-    HeapTuple tuple;
-    Datum datum;
-    bool isnull = true;
-    bool has_options = false;
-
-    tuple = SearchSysCache1(RELOID, ObjectIdGetDatum(RelationGetRelid(relation)));
-    if (!HeapTupleIsValid(tuple))
-    {
-        return false;
-    }
-
-    datum = SysCacheGetAttr(RELOID, tuple, Anum_pg_class_reloptions, &isnull);
-    if (!isnull)
-    {
-        ArrayType *options = DatumGetArrayTypeP(datum);
-
-        has_options = ARR_NDIM(options) > 0 && ArrayGetNItems(
-            ARR_NDIM(options),
-            ARR_DIMS(options)
-        ) > 0;
-    }
-
-    ReleaseSysCache(tuple);
-    return has_options;
-}
-
 static uint64
 ii42_am_next_rebuild_count(Relation indexRelation)
 {
@@ -5137,22 +5105,6 @@ ii42_am_next_rebuild_count(Relation indexRelation)
 
     return meta.rebuild_count + 1;
 }
-
-static int
-ii42_am_get_consistency(Relation indexRelation)
-{
-    ii42_am_options *options;
-
-    options = (ii42_am_options *) indexRelation->rd_options;
-    if (options == NULL ||
-        !ii42_am_relation_has_explicit_reloptions(indexRelation))
-    {
-        return II42_AM_CONSISTENCY_REALTIME;
-    }
-
-    return options->consistency;
-}
-
 
 static bool
 ii42_am_maintenance_tracking_enabled(Relation indexRelation)
@@ -5176,78 +5128,11 @@ ii42_am_eventual_policy_enabled(Relation indexRelation)
     return ii42_am_eventual_consistency_enabled(indexRelation);
 }
 
-static void
-ii42_am_validate_relation_policy(Relation indexRelation)
-{
-    if (indexRelation == NULL || indexRelation->rd_rel == NULL)
-    {
-        return;
-    }
-    if (indexRelation->rd_rel->relpersistence != RELPERSISTENCE_TEMP)
-    {
-        return;
-    }
-    if (ii42_am_sae_enabled(indexRelation))
-    {
-        ereport(
-            ERROR,
-            (
-                errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
-                errmsg(
-                    "temporary ii42 indexes do not support SAE"
-                ),
-                errdetail(
-                    "The shared model and generation runtime cannot own "
-                    "another backend's temporary relation."
-                ),
-                errhint(
-                    "Use a permanent or unlogged relation for SAE indexes."
-                )
-            )
-        );
-    }
-    if (ii42_am_get_consistency(indexRelation) !=
-        II42_AM_CONSISTENCY_MANUAL)
-    {
-        ereport(
-            ERROR,
-            (
-                errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
-                errmsg(
-                    "temporary ii42 indexes require manual consistency"
-                ),
-                errdetail(
-                    "Automatic maintenance workers cannot own another "
-                    "backend's temporary relation."
-                ),
-                errhint(
-                    "Set consistency=manual and call "
-                    "ii42_index_maintain() from the owning session."
-                )
-            )
-        );
-    }
-}
-
 static bool
 ii42_am_automatic_policy_enabled(Relation indexRelation)
 {
     return ii42_am_get_consistency(indexRelation) !=
         II42_AM_CONSISTENCY_MANUAL;
-}
-
-static int
-ii42_am_auto_preload_priority(Relation indexRelation)
-{
-    ii42_am_options *options;
-
-    options = (ii42_am_options *) indexRelation->rd_options;
-    if (options == NULL)
-    {
-        return 0;
-    }
-
-    return options->auto_preload;
 }
 
 static bool
@@ -8316,98 +8201,10 @@ _PG_init(void)
     }
 }
 
-static void
-ii42_am_read_params(
-    Relation indexRelation,
-    ii42_params *params_out,
-    bool *create_empty_token_out
-)
-{
-    ii42_am_options *options;
-
-    Assert(params_out != NULL);
-    Assert(create_empty_token_out != NULL);
-
-    params_out->method = II42_METHOD_LUCENE;
-    params_out->idf_method = II42_METHOD_LUCENE;
-    params_out->k1 = 1.5f;
-    params_out->b = 0.75f;
-    params_out->delta = 0.5f;
-    *create_empty_token_out = true;
-
-    options = (ii42_am_options *) indexRelation->rd_options;
-    if (options == NULL ||
-        !ii42_am_relation_has_explicit_reloptions(indexRelation))
-    {
-        return;
-    }
-
-    params_out->method = (ii42_method) options->method;
-    params_out->idf_method = (ii42_method) options->idf_method;
-    if (!isfinite(options->k1) ||
-        !isfinite(options->b) ||
-        !isfinite(options->delta) ||
-        options->k1 < 0.0 ||
-        options->k1 > FLT_MAX ||
-        options->b < 0.0 ||
-        options->b > 1.0 ||
-        options->delta < 0.0 ||
-        options->delta > FLT_MAX)
-    {
-        ereport(
-            ERROR,
-            (
-                errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-                errmsg(
-                    "ii42 BM25 reloptions are outside the supported "
-                    "finite range"
-                ),
-                errdetail(
-                    "k1=%g, b=%g, delta=%g.",
-                    options->k1,
-                    options->b,
-                    options->delta
-                ),
-                errhint(
-                    "Use finite k1 and delta values representable as real, "
-                    "and set b between 0 and 1."
-                )
-            )
-        );
-    }
-    params_out->k1 = (float) options->k1;
-    params_out->b = (float) options->b;
-    params_out->delta = (float) options->delta;
-    *create_empty_token_out = options->create_empty_token;
-}
-
 static int
 ii42_am_index_natts(Relation indexRelation)
 {
     return indexRelation->rd_att->natts;
-}
-
-static bool
-ii42_am_field_aware_enabled(Relation indexRelation)
-{
-    ii42_am_options *options;
-
-    options = (ii42_am_options *) indexRelation->rd_options;
-    if (options == NULL)
-    {
-        return false;
-    }
-
-    return options->field_aware;
-}
-
-static bool
-ii42_am_sae_enabled(Relation indexRelation)
-{
-    ii42_am_options *options;
-
-    options = (ii42_am_options *) indexRelation->rd_options;
-    return options != NULL && options->sae;
 }
 
 static void
