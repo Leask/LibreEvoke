@@ -1914,6 +1914,13 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
         'II42_AM_LEGACY_DELTA_OVERLAY_MAX_RECORDS',
         'II42_AM_LEGACY_DELTA_OVERLAY_MAX_BYTES',
         'II42_AM_LEGACY_SAE_DELTA_CACHE_HEADROOM_PERCENT',
+        'overlay_full_scan_calls',
+        'overlay_base_docs_scanned',
+        'overlay_delta_docs_scanned',
+        'delta_cache_builds',
+        'delta_cache_hits',
+        'delta_cache_misses',
+        'delta_cache_decoded_postings',
     )
     paths = (
         AM_SOURCE_PATH,
@@ -1933,6 +1940,13 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
                     f'{path.relative_to(REPO_ROOT)}: retired ARCH-3 runtime '
                     f'contract remains: {needle!r}'
                 )
+
+    am_source = AM_SOURCE_PATH.read_text(encoding='utf-8')
+    if '#define II42_AM_SEMANTIC_QUERY_RESULT_COLS 15' not in am_source:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: native semantic query contract is not '
+            'the 15-column page-native contract'
+        )
 
     retired_cache_programs = (
         'scripts/test_unified_delta_incremental_cache.py',
@@ -2012,7 +2026,6 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
                     f'status remains: {needle!r}'
                 )
 
-    am_source = AM_SOURCE_PATH.read_text(encoding='utf-8')
     for needle in (
         'shared_preload_admission_misses=',
         'shared_preload_admission_miss_bytes=',

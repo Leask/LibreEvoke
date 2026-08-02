@@ -112,7 +112,7 @@
 #define II42_AM_COMPILED_DELTA_ESTIMATE_MIN_BYTES (64 * 1024)
 #define II42_AM_DML_BATCH_MAX_ROWS 256
 #define II42_AM_VACUUM_COW_BATCH_RECORDS UINT32_C(65536)
-#define II42_AM_SEMANTIC_QUERY_RESULT_COLS 22
+#define II42_AM_SEMANTIC_QUERY_RESULT_COLS 15
 #define II42_AM_DML_BATCH_MAX_BYTES (8 * 1024 * 1024)
 #define II42_AM_SEMANTIC_QUARANTINE_MAX_PER_BATCH 8
 #define II42_AM_SEMANTIC_QUARANTINE_BASE_RETRY_MS INT64_C(60000)
@@ -49165,13 +49165,6 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
             values[12] = Int64GetDatum(0);
             values[13] = Int64GetDatum(0);
             values[14] = Int64GetDatum(ii42_am_trace_i64(memory_bytes));
-            values[15] = Int64GetDatum(0);
-            values[16] = Int64GetDatum(0);
-            values[17] = Int64GetDatum(0);
-            values[18] = Int64GetDatum(0);
-            values[19] = Int64GetDatum(0);
-            values[20] = Int64GetDatum(0);
-            values[21] = Int64GetDatum(0);
             tuplestore_putvalues(tupstore, tupdesc, values, nulls);
         }
     }

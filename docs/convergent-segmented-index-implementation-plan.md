@@ -2341,6 +2341,53 @@ ARCH-3 slice 4o closure evidence:
   PG18/CMake builds, CTest `1/1`, inventory, modified-script `py_compile`, and
   `git diff --check` pass. No product behavior or public contract changed.
 
+ARCH-3 slice 4p retired-query-telemetry boundary:
+
+- The native semantic scorer returns 22 columns, but only the first 15 are
+  populated from the page-native execution trace. The final seven
+  decoded-overlay/cache counters are hard-coded to zero and have no current C,
+  script, test, documentation, or policy consumer. They expose retired v2
+  architecture through installed internal SQL without observing v3 behavior.
+- Remove only those seven columns from both installed internal result types,
+  their PL/pgSQL projection, and the C tuple contract. Retain rank, score,
+  page-native candidate/posting work, rerank work, and bounded memory telemetry
+  unchanged. Product inventory must reject the retired names and verify the
+  15-column native contract.
+- This is an internal installed-contract change, not a mechanical source move.
+  Qualify a fresh staged PG18 package through schema/privilege checks,
+  independent golden parity, native and real-model mutable lifecycle,
+  transaction/2PC/restart, quarantine, replication, preload/restart,
+  storage-v2 fail-closed recovery, and SQL regression. Stop if result identity,
+  score, root bytes, lock/WAL order, memory authority, or BM25 behavior changes.
+
+ARCH-3 slice 4p closure evidence:
+
+- Both installed internal result types and the C tuple contract now expose only
+  the 15 current page-native fields. The seven decoded-overlay/cache fields and
+  their zero placeholders are absent; product inventory rejects their return
+  and locks the native tuple width to 15. Public `ii42_search` behavior and its
+  three-column result remain unchanged.
+- The fresh staged root is `/tmp/ii42-arch3-4p-stage.kAwHLb`; full evidence is
+  under `/tmp/ii42-arch3-4p-evidence.9tq3sL`. Source, staged, and installed
+  dylibs share SHA-256
+  `b2e2253374920e58d4c50b2d00a875650f0ab738ac2ac4d79b2fee3d7ef061c7`.
+  Source, staged, and installed version SQL share SHA-256
+  `c07c9b57e2ec59a21e081cf4fb8e3a9e6579973dfef05ab276326e89d7ed69ed`;
+  control remains
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
+- Schema and runtime-service privilege smokes pass. Independent golden parity
+  retains manifest SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`.
+  Native v3 lifecycle passes `80/80`, real-model mutable lifecycle passes
+  `71/71`, and transaction/2PC/restart passes `21/21`.
+- Quarantine, physical replication, exact-root preload, standby replay and
+  auto-preload, runtime-service restart, all 12 storage-v2 fail-closed
+  boundaries with explicit v3 `REINDEX`, and staged SQL regression `1/1` pass.
+  PG18/CMake builds, CTest `1/1`, inventory, modified-script `py_compile`, and
+  `git diff --check` pass. Result identity, score, root authority, lock/WAL,
+  bounded memory, runtime ownership, and BM25 behavior did not change.
+
 ### ARCH-4: Modularize The Access Method
 
 Closes CSG-I114 through behavior-preserving extraction. Each slice is a
