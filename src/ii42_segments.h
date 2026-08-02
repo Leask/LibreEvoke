@@ -605,6 +605,25 @@ ii42_status ii42_active_l0_frontier_validate(
     bool allow_absent
 );
 
+static inline bool
+ii42_document_fingerprint_is_zero(const uint8_t *fingerprint)
+{
+    size_t index;
+
+    if (fingerprint == NULL)
+    {
+        return true;
+    }
+    for (index = 0; index < II42_DOCUMENT_FINGERPRINT_BYTES; index++)
+    {
+        if (fingerprint[index] != 0)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 ii42_status ii42_l0_record_serialized_size(
     const ii42_l0_record *record,
     size_t *size_out

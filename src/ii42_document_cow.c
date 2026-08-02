@@ -116,21 +116,6 @@ ii42_document_cow_read_u64(const uint8_t *bytes)
 }
 
 static bool
-ii42_document_cow_fingerprint_is_zero(const uint8_t *fingerprint)
-{
-    for (size_t index = 0;
-         index < II42_DOCUMENT_FINGERPRINT_BYTES;
-         index++)
-    {
-        if (fingerprint[index] != 0)
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
-static bool
 ii42_document_cow_ref_is_bound(const ii42_document_cow_ref *ref)
 {
     return ref->start_block != 0 &&
@@ -443,7 +428,7 @@ ii42_document_cow_record_validate(
         return II42_ERR_FORMAT;
     }
     if (semantic_version_flags != 0 &&
-        ii42_document_cow_fingerprint_is_zero(
+        ii42_document_fingerprint_is_zero(
             version->semantic_input_fingerprint))
     {
         return II42_ERR_FORMAT;
@@ -531,7 +516,7 @@ ii42_document_cow_record_validate(
              semantic->flags != 0 ||
              semantic->failure_count != 0 ||
              semantic->reserved != 0 ||
-             !ii42_document_cow_fingerprint_is_zero(
+             !ii42_document_fingerprint_is_zero(
                  semantic->semantic_input_fingerprint))
     {
         return II42_ERR_FORMAT;

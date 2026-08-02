@@ -817,25 +817,6 @@ ii42_l0_term_compare(
     return 0;
 }
 
-static bool
-ii42_l0_fingerprint_is_zero(const uint8_t *fingerprint)
-{
-    size_t index;
-
-    if (fingerprint == NULL)
-    {
-        return true;
-    }
-    for (index = 0; index < II42_DOCUMENT_FINGERPRINT_BYTES; index++)
-    {
-        if (fingerprint[index] != 0)
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
 static ii42_status
 ii42_l0_record_input_validate(
     const ii42_l0_record *record,
@@ -880,7 +861,7 @@ ii42_l0_record_input_validate(
             record->semantic_error_code == 0 ||
             record->semantic_pending_since <= 0 ||
             record->semantic_retry_after < record->semantic_pending_since ||
-            ii42_l0_fingerprint_is_zero(
+            ii42_document_fingerprint_is_zero(
                 record->semantic_input_fingerprint))
         {
             return II42_ERR_FORMAT;
@@ -898,7 +879,7 @@ ii42_l0_record_input_validate(
             record->semantic_retry_after != 0 ||
             record->semantic_pending_since != 0 ||
             record->semantic_error_hash != 0 ||
-            ii42_l0_fingerprint_is_zero(
+            ii42_document_fingerprint_is_zero(
                 record->semantic_input_fingerprint) ||
             (record->atom_count > 0 &&
              record->semantic_atoms == NULL))
@@ -1197,7 +1178,7 @@ ii42_l0_record_view_validate_payload(
             view->semantic_retry_after != 0 ||
             view->semantic_pending_since != 0 ||
             view->semantic_error_hash != 0 ||
-            !ii42_l0_fingerprint_is_zero(
+            !ii42_document_fingerprint_is_zero(
                 view->semantic_input_fingerprint))
         {
             return II42_ERR_FORMAT;
@@ -1214,7 +1195,7 @@ ii42_l0_record_view_validate_payload(
             view->semantic_error_code == 0 ||
             view->semantic_pending_since <= 0 ||
             view->semantic_retry_after < view->semantic_pending_since ||
-            ii42_l0_fingerprint_is_zero(
+            ii42_document_fingerprint_is_zero(
                 view->semantic_input_fingerprint))
         {
             return II42_ERR_FORMAT;
@@ -1231,7 +1212,7 @@ ii42_l0_record_view_validate_payload(
             view->semantic_retry_after != 0 ||
             view->semantic_pending_since != 0 ||
             view->semantic_error_hash != 0 ||
-            ii42_l0_fingerprint_is_zero(
+            ii42_document_fingerprint_is_zero(
                 view->semantic_input_fingerprint) ||
             view->atom_count >
                 view->payload_size / (sizeof(uint32_t) * 2) ||

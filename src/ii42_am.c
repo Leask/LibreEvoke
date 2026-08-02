@@ -1249,9 +1249,6 @@ static void ii42_am_semantic_input_fingerprint(
     const char *input_text,
     uint8 fingerprint_out[II42_DOCUMENT_FINGERPRINT_BYTES]
 );
-static bool ii42_am_document_fingerprint_is_zero(
-    const uint8 *fingerprint
-);
 static int ii42_am_index_natts(Relation indexRelation);
 static ii42_am_rebuild_builder
 ii42_am_choose_explicit_build_builder(
@@ -13136,7 +13133,7 @@ ii42_am_publish_replacement_segments(
                             version->semantic_input_fingerprint
                         )
                     );
-                    if (ii42_am_document_fingerprint_is_zero(
+                    if (ii42_document_fingerprint_is_zero(
                             version->semantic_input_fingerprint))
                     {
                         ereport(
@@ -16759,25 +16756,6 @@ ii42_am_cmp_document_retirement(const void *left, const void *right)
 }
 
 static bool
-ii42_am_document_fingerprint_is_zero(const uint8 *fingerprint)
-{
-    if (fingerprint == NULL)
-    {
-        return true;
-    }
-    for (size_t index = 0;
-         index < II42_DOCUMENT_FINGERPRINT_BYTES;
-         index++)
-    {
-        if (fingerprint[index] != 0)
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
-static bool
 ii42_am_pending_l0_xids_are_safe(
     Relation index_relation,
     const ii42_l0_storage_snapshot *pending,
@@ -17115,7 +17093,7 @@ ii42_am_pending_seal_build(
                 continue;
             }
             if (semantic_manifest &&
-                ii42_am_document_fingerprint_is_zero(
+                ii42_document_fingerprint_is_zero(
                     view->semantic_input_fingerprint))
             {
                 ereport(
@@ -17180,7 +17158,7 @@ ii42_am_pending_seal_build(
                     II42_L0_TERM_ENCODING_NUMERIC ||
                 view->document_slot >=
                     old_manifest->document_slot_count ||
-                ii42_am_document_fingerprint_is_zero(
+                ii42_document_fingerprint_is_zero(
                     view->semantic_input_fingerprint))
             {
                 ereport(
@@ -17210,7 +17188,7 @@ ii42_am_pending_seal_build(
                 view->atom_count != 0 ||
                 view->document_slot >=
                     old_manifest->document_slot_count ||
-                ii42_am_document_fingerprint_is_zero(
+                ii42_document_fingerprint_is_zero(
                     view->semantic_input_fingerprint))
             {
                 ereport(

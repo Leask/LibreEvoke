@@ -56,6 +56,9 @@ STORAGE_SOURCE_PATH = REPO_ROOT / 'src/ii42_storage.c'
 STORAGE_HEADER_PATH = REPO_ROOT / 'src/ii42_storage.h'
 QUERY_SOURCE_PATH = REPO_ROOT / 'src/ii42_query.c'
 QUERY_HEADER_PATH = REPO_ROOT / 'src/ii42_query.h'
+SEGMENTS_SOURCE_PATH = REPO_ROOT / 'src/ii42_segments.c'
+SEGMENTS_HEADER_PATH = REPO_ROOT / 'src/ii42_segments.h'
+DOCUMENT_COW_SOURCE_PATH = REPO_ROOT / 'src/ii42_document_cow.c'
 LIFECYCLE_SMOKE_PATH = (
     REPO_ROOT / 'scripts/test_p2_mutable_lifecycle_smoke.py'
 )
@@ -885,6 +888,11 @@ def check_c_contract(errors: list[str]) -> None:
     storage_header = STORAGE_HEADER_PATH.read_text(encoding='utf-8')
     query_source = QUERY_SOURCE_PATH.read_text(encoding='utf-8')
     query_header = QUERY_HEADER_PATH.read_text(encoding='utf-8')
+    segments_source = SEGMENTS_SOURCE_PATH.read_text(encoding='utf-8')
+    segments_header = SEGMENTS_HEADER_PATH.read_text(encoding='utf-8')
+    document_cow_source = DOCUMENT_COW_SOURCE_PATH.read_text(
+        encoding='utf-8'
+    )
     required = (
         'ii42_am_semantic_builder_begin(',
         'ii42_am_semantic_builder_finish(',
@@ -1994,6 +2002,94 @@ def check_c_contract(errors: list[str]) -> None:
             errors.append(
                 f'{retired_rebuild_output_name}: retired rebuild output '
                 f'name remains in {owner_names}'
+            )
+    fingerprint_predicate = 'ii42_document_fingerprint_is_zero'
+    out_of_line_fingerprint_definition = re.compile(
+        rf'\n(?:static\s+)?bool\n{fingerprint_predicate}\('
+    )
+    out_of_line_fingerprint_owners = [
+        path
+        for path, implementation_source in all_c_sources.items()
+        if out_of_line_fingerprint_definition.search(implementation_source)
+    ]
+    if out_of_line_fingerprint_owners:
+        owner_names = ', '.join(
+            path.name for path in out_of_line_fingerprint_owners
+        )
+        errors.append(
+            f'{fingerprint_predicate}: out-of-line fingerprint predicate '
+            f'remains in {owner_names}'
+        )
+    fingerprint_definition = re.compile(
+        rf'\nstatic inline bool\n{fingerprint_predicate}'
+        rf'\(const uint8_t \*fingerprint\)\n\{{(?P<body>.*?)\n\}}\n',
+        re.DOTALL,
+    )
+    fingerprint_matches = list(
+        fingerprint_definition.finditer(segments_header)
+    )
+    if len(fingerprint_matches) != 1:
+        errors.append(
+            f'{SEGMENTS_HEADER_PATH.name}: fingerprint predicate does not '
+            'have one static inline definition'
+        )
+    else:
+        fingerprint_block = fingerprint_matches[0].group('body')
+        for required_predicate_part in (
+            'if (fingerprint == NULL)',
+            'index < II42_DOCUMENT_FINGERPRINT_BYTES',
+            'if (fingerprint[index] != 0)',
+            'return false;',
+            'return true;',
+        ):
+            if required_predicate_part not in fingerprint_block:
+                errors.append(
+                    f'{SEGMENTS_HEADER_PATH.name}: fingerprint predicate is '
+                    f'missing {required_predicate_part!r}'
+                )
+        for forbidden_predicate_authority in (
+            'ereport(',
+            'palloc',
+            'malloc',
+            'Relation',
+            'Lock',
+            'XLog',
+            'WAL',
+            'ii42_am_',
+            'ii42_runtime',
+            'ii42_model',
+        ):
+            if forbidden_predicate_authority in fingerprint_block:
+                errors.append(
+                    f'{SEGMENTS_HEADER_PATH.name}: fingerprint predicate '
+                    'acquired forbidden authority: '
+                    f'{forbidden_predicate_authority!r}'
+                )
+    for retired_fingerprint_name in (
+        'ii42_am_document_fingerprint_is_zero',
+        'ii42_l0_fingerprint_is_zero',
+        'ii42_document_cow_fingerprint_is_zero',
+    ):
+        retired_owners = [
+            path
+            for path in sorted((REPO_ROOT / 'src').glob('*.[ch]'))
+            if retired_fingerprint_name in path.read_text(encoding='utf-8')
+        ]
+        if retired_owners:
+            owner_names = ', '.join(path.name for path in retired_owners)
+            errors.append(
+                f'{retired_fingerprint_name}: retired fingerprint helper '
+                f'remains in {owner_names}'
+            )
+    for caller_source, expected_calls in (
+        (source, 4),
+        (segments_source, 5),
+        (document_cow_source, 2),
+    ):
+        if caller_source.count(f'{fingerprint_predicate}(') != expected_calls:
+            errors.append(
+                f'{fingerprint_predicate}: expected {expected_calls} typed '
+                'uses in one former owner'
             )
     build_common_start = source.find(
         '\nstatic IndexBuildResult *\nii42_am_build_common('

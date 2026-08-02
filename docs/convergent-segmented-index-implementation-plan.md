@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 4c qualified; slice 4d inline contract frozen
+Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 4d qualified
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -4076,6 +4076,53 @@ static-reference control still placed the candidate centre approximately
 `1.043x`. Source inspection identified the per-record document-COW validation
 call. The contract therefore preserves one logical definition but requires it
 to remain inline; it does not weaken any performance threshold.
+
+ARCH-4 slice 4d closure evidence:
+
+- `ii42_segments.h` now solely defines the null-safe fixed-width
+  `ii42_document_fingerprint_is_zero()` predicate as `static inline`. The AM,
+  linked-L0, and document-COW callers use that definition; all three retired
+  private helpers are absent. Object and dylib inspection find no unresolved
+  predicate call and no exported symbol.
+- Product inventory requires one inline definition, its exact null/all-zero/
+  first-nonzero behavior, no policy or PostgreSQL authority, the expected
+  typed call counts, and complete removal of the old names. Warning-clean PG18
+  and fresh CMake/CTest `1/1` pass.
+- Fresh empty/UNLOGGED lifecycle passes `7/7` at
+  `/tmp/ii42-arch4-fingerprint-inline-unlogged.json`. Independent golden
+  parity passes at `/tmp/ii42-arch4-fingerprint-inline-golden.json`, retaining
+  manifest SHA-256
+  `5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32`
+  and runtime signature `5f24130eb550dd59f88fdab3cc1c1dda`. Native
+  mutable lifecycle passes `71/71` at
+  `/tmp/ii42-arch4-fingerprint-inline-native.json`; convergent real-model SAE
+  lifecycle passes `15/15` at
+  `/tmp/ii42-arch4-fingerprint-inline-sae.json`.
+- Physical replication passes at
+  `/tmp/ii42-arch4-fingerprint-inline-replication.json`. Compact and spill
+  builders, schema, runtime-role privilege, and isolated SQL regression gates
+  also pass.
+- The standard 40,000-document, five-trial inline artifact passes all 22
+  internal exactness/performance gates at
+  `/tmp/ii42-arch4-fingerprint-inline-perf.json`. IDs and scores are exact.
+  After an initial cross-window stop, the old and inline artifacts were tested
+  in an `inline-old-inline-old` process bracket with each static-reference
+  index measured twice per process. Aggregate inline/old mean, p50, p95, p99,
+  and QPS ratios are `0.9572x`, `0.9513x`, `0.9662x`, `0.9711x`, and
+  `1.0459x`. Same-index 9-by-4,096 impact measurements normalized by their
+  interleaved controls report `0.9638x`, `0.9659x`, `0.9846x`, `1.0063x`,
+  and `1.0376x`. Every frozen threshold passes.
+- Binary inspection confirms that the page-native AM scan, complete page-query
+  range, document-COW validation range, and segment query-contract range have
+  identical addresses and machine code in the old and inline artifacts. This
+  independently validates that the earlier cross-window red result was host/
+  process variance rather than an accepted query-path change.
+- Source, staged, and installed dylibs are byte-identical at SHA-256
+  `fb7f09aa810bd44e4e1f430ced24dc68bec7cf5cd1fd88294ef89d971c7bd49b`.
+  Installed SQL remains
+  `f3cc649bf34fda1eec5f5617d8b4940b77bb8ad8876a93aa6c8b69c04ca58d2f`;
+  control remains
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
 
 For every extraction:
 
