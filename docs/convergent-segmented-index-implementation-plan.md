@@ -3784,6 +3784,69 @@ ARCH-4 slice 4a closure evidence:
   control remains
   `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`.
 
+#### ARCH-4 Slice 4b: Rebuild Metapage Publication Contract
+
+Continue the build extraction with the final full-rebuild metapage switch,
+which is the smallest remaining mutable authority with a closed resource
+boundary. Move only the MAIN/INIT-fork rebuild-root publication function from
+`ii42_am.c` into `ii42_am_meta.c/.h` and rename it to describe that narrow
+role. The caller continues to build and validate the replacement, write the
+sealed bundle, own the generation barrier, and decide cache epoch, flags, and
+rebuild count.
+
+The meta publication function receives only immutable typed values:
+
+- the already-open index relation and MAIN or INIT fork;
+- the fully written and serialized `ii42_segment_read_root`;
+- source type, checked `uint32` document count, cache epoch, flags, and a
+  nonzero rebuild count.
+
+Boundary rules:
+
+- the caller must validate the replacement and ensure every immutable bundle
+  page is written before calling. The meta module must not know the build
+  replacement type, index payload, semantic postings, builder choice, runtime
+  model, or workload policy;
+- the caller retains the generation-barrier lock. The moved function acquires
+  only the metapage buffer's exclusive content lock, performs the existing
+  critical-section overwrite, marks the buffer dirty, emits the same full-page
+  WAL record when required, releases the buffer, and flushes the publication
+  LSN before returning;
+- the exact MAIN/INIT fork validation, root serialization, physical
+  high-water check, fixed-field zeroing, flags, cache epoch, source type,
+  document count, rebuild count, and error text remain unchanged;
+- no generic root writer, callback table, publication policy, lock helper, or
+  compatibility path is introduced. Incremental linked-L0/COW publication,
+  flag-only updates, relation truncation, page allocation, and INIT-fork page
+  creation remain in their current owners;
+- the function is a hidden internal module symbol, not an installed C or SQL
+  API. `ii42_am_meta` retains no relation pointer, buffer, root, or backend
+  state after return.
+
+Mechanical acceptance gate:
+
+1. The rebuild metapage switch has exactly one owner in `ii42_am_meta.*`;
+   `ii42_am.c` contains one typed call and no implementation, private
+   prototype, WAL call, or copied fixed-field initialization for this route.
+2. Inventory rejects build-output/runtime/model dependencies and relation
+   truncation, page allocation, generation-barrier, scheduler, or incremental
+   publication authority in the moved closure. Object inspection proves one
+   implementation and no product export.
+3. CREATE INDEX, REINDEX, UNLOGGED INIT-fork recovery, explicit corruption and
+   refresh, compact/spill/semantic builders, restart, and physical replay
+   preserve exact roots, cache epochs, rebuild counts, errors, and durability.
+4. Golden parity, native lifecycle, real-model SAE lifecycle, schema/ACL,
+   isolated regression, warning-clean PG18, CMake/CTest, artifact identity,
+   inventory, modified-script `py_compile`, `git diff --check`, and the frozen
+   BM25 performance matrix pass from fresh directories.
+5. Any root byte, lock order, WAL record/flush, score/order, status, RSS,
+   lifecycle, or BM25 baseline change stops the slice for diagnosis.
+
+This is a planning-only contract. The subsequent mechanical move is a
+separate commit and may not absorb sealed-bundle construction, relation
+truncation, page allocation, `ambuildempty`, generation barriers, or any
+incremental publication path.
+
 For every extraction:
 
 - [ ] Move ownership, tests, and documentation together; do not copy logic.
