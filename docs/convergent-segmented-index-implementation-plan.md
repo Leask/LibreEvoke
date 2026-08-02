@@ -4621,6 +4621,50 @@ This is a planning-only contract. Its mechanical extraction is a separate
 commit and may not absorb relation initialization, rebuild publication, build
 orchestration, preload scheduling, or another metapage helper.
 
+#### ARCH-4 Slice 4h Closure Evidence
+
+- Commit `79996f7d` moves only `ii42_am_next_rebuild_count()` and
+  `ii42_am_next_cache_epoch()` into `ii42_am_meta.c/.h`. The AM retains one
+  caller of each helper. Object inspection finds unresolved AM references and
+  the sole meta-module definitions; the final dylib exports neither private
+  symbol. Product inventory freezes the zero-block branch, checked metapage
+  read, rebuild-count saturation, cache-epoch wrap, and forbidden-authority
+  boundary.
+- The fresh staged root is
+  `/private/tmp/ii42-arch4-4h-stage.K5o0TA`; evidence is under
+  `/private/tmp/ii42-arch4-4h-evidence.0ii221`. Source, staged, and installed
+  dylibs are byte-identical at SHA-256
+  `28846a7e2f2083849ea8a0a0922c10553d56ee1f6c79636ac71804e812d34b5a`.
+  Control and version SQL remain byte-identical at
+  `7ca220e11d5304982709e2300389394c0930a8b82c7248d4d105429d477989db`
+  and `f3cc649bf34fda1eec5f5617d8b4940b77bb8ad8876a93aa6c8b69c04ca58d2f`.
+- Golden parity, empty/UNLOGGED `7/7`, native page/scorer `80/80`, mutable
+  real-model `71/71`, convergent SAE `15/15`, and transaction/2PC `21/21`
+  pass. Runtime-required, runtime-privilege, non-public-schema, isolated SQL
+  regression, compact/spill builders, all 12 storage-version rejection and
+  `REINDEX` recovery boundaries, physical replication, and the 140,000-row
+  VACUUM frontier `10/10` also pass against the same artifact.
+- The canonical same-index gate passes 8 readers, 8 writers, all `288/288`
+  expected mutations, concurrent maintenance/VACUUM, linked-L0 logical-prefix
+  and VACUUM-authority checks. Its 24 fixed-live cycles remain at or below
+  `1938` physical pages under the `1940`-page plateau limit and finish with
+  exact rows and zero actionable debt.
+- The 40,000-base-document, 10,000-delta-document, five-trial matrix passes all
+  `22` gates at
+  `/private/tmp/ii42-arch4-4h-evidence.0ii221/perf-40k.json`. Static,
+  fragmented, folded, and impact-specialized top-100 IDs and scores are exact,
+  with maximum score drift `0.0`. Folded/static mean, p50, p95, p99, and QPS
+  ratios are `1.0015x`, `1.0022x`, `1.0092x`, `0.9999x`, and `0.9985x`;
+  fragmented/static ratios are `1.0064x`, `1.0056x`, `1.0134x`, `1.0219x`,
+  and `0.9936x`.
+- Warning-clean PG18, fresh CMake/CTest `1/1` at
+  `/private/tmp/ii42-arch4-4h-cmake.fLgHca`, modified-script `py_compile`,
+  product inventory, object ownership inspection, and `git diff --check` pass.
+  No ordinal, root byte, status, builder, lock/WAL, score, lifecycle, RSS, or
+  BM25 behavior change was observed. Slice 4h is closed; CSG-I114 remains open
+  until the substantive build, VACUUM, scan, mutation, maintenance, semantic,
+  and preload authorities are extracted.
+
 For every extraction:
 
 - [ ] Move ownership, tests, and documentation together; do not copy logic.
