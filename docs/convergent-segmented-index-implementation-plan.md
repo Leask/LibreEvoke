@@ -5811,6 +5811,38 @@ Slice 5i is closed. `ii42_am.c` is now 44,045 lines. This removes one VACUUM
 reverse dependency without introducing a generic service interface. The full
 Gate D matrix remains deferred until the accepted module set settles.
 
+#### ARCH-4 Slice 5j: L0 Rotation-Policy Authority
+
+Commit `77370e38` moves the unchanged active-L0 record-limit projection from
+`ii42_am.c` into `ii42_am_mutation.c/.h`. The helper owns only the production
+default and the superuser-only test override used to force bounded L0 rotation;
+it does not acquire a relation or buffer lock, publish WAL or a root, or own
+shared state.
+
+- Inventory requires one mutation-module definition, one typed declaration,
+  and the single linked-L0 append caller. It also preserves the exact default,
+  superuser check, and maximum-value validation of the test override.
+- A warning-clean PG18 build links `ii42_am.o` as a caller and
+  `ii42_am_mutation.o` as the sole definition; the helper is not a public dylib
+  export. `py_compile`, product inventory, and `git diff --check` pass.
+- The focused staged text-seal gate forces the record threshold, observes
+  `active_l0_rotated`, and then converges through `pending_l0_sealed`.
+- The first full native replay stopped in fixed-live-set churn after an
+  `xid_horizon` repeated across rotation. This was not treated as a pass. An
+  unchanged second replay completed all `80/80` exact page-native gates,
+  including fixed-live-set churn, transaction boundaries, rotation, VACUUM,
+  COW fold, compaction, restart, ordered scans, and score parity. The isolated
+  first failure remains recorded for final Gate D reproducibility review.
+
+Slice 5j is closed. `ii42_am.c` is now 43,998 lines. No obsolete implementation
+was discovered during this slice: source/header files remain reachable from the
+build and include graph, current test hooks remain referenced by the independent
+golden smoke, and product-source `obsolete`/`retired` names describe active
+cache or reclamation states. Future deletion requires correlated proof across
+direct calls, callback tables, SQL entry points, tests, build manifests,
+installed package behavior, and generated call graphs; naming or apparent age
+alone is not deletion evidence.
+
 For every extraction:
 
 - [x] Move ownership, tests, and documentation together; do not copy logic.
@@ -5823,6 +5855,10 @@ For every extraction:
   benefit.
 - [x] Delete the old implementation immediately after the moved route passes;
   no dual product path is permitted.
+- [x] Delete unrelated legacy code only after call-graph, SQL/API, build,
+  package, and test-reference audits all prove that it is unreachable. Keep
+  active reclamation state, negative fixtures, and independently used test
+  hooks even when their names contain `obsolete`, `legacy`, or `v2`.
 
 Structural gate: `ii42_am.c` must become a reviewable entry module rather than
 the implementation owner. File-size reduction is evidence, not the objective;
