@@ -5680,6 +5680,37 @@ not close CSG-I114: major callback implementations and shared-preload,
 semantic-maintenance, VACUUM, and scan orchestration still reside in
 `ii42_am.c`.
 
+#### ARCH-4 Slice 5e: Source-Schema Option Authority
+
+Commit `9988e95b` moves the unchanged indexed-column count, multicolumn,
+source-type validation, and textlike-source predicates from `ii42_am.c` into
+`ii42_am_options.c/.h`. These functions interpret relation options and indexed
+column shape; placing them beside reloption validation removes a duplicated
+schema authority without changing any callback, score, lock, WAL, memory, or
+error contract. The monolith is reduced from 44,515 to 44,411 lines.
+
+- A warning-clean PG18 PGXS build links one implementation owner. Object
+  inspection shows callers in `ii42_am.o`, definitions in
+  `ii42_am_options.o`, and no new public dylib export.
+- The product inventory and `git diff --check` pass. A DESTDIR-staged PG18
+  package passes the isolated non-public-schema installation smoke, including
+  fresh, pinned, and intentional non-relocatable cases.
+- A Clang call-graph and repository-reference audit found no unreferenced
+  `ii42_am.c` function that can safely be deleted. The 12 white-box
+  `ii42_test_*` hooks are all used by the independent page-native golden smoke
+  and none is installed by product SQL. Inventory now enforces exact equality
+  between hook implementations and test references and rejects installed-SQL
+  exposure.
+- The retained `generation_cache` and `mutable_delta` names are documented
+  public diagnostics for shared derived residency and the linked-L0 read view.
+  They do not own storage or a second lifecycle, so cosmetic renaming would add
+  compatibility debt without removing an authority.
+
+Slice 5e is closed. The dead-code audit closes CSG-I126 and CSG-I127 without
+deleting active test coverage or churning stable diagnostics. CSG-I114 remains
+open for the larger callback authorities that cannot be separated by a pure
+body relocation.
+
 For every extraction:
 
 - [x] Move ownership, tests, and documentation together; do not copy logic.
@@ -6660,8 +6691,8 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I123 | P0 | Retired-page reuse originally released its reader fence before reused-page writes and root publication. After retaining that fence, mixed pressure exposed a second defect: one shared COW retirement sequence retired several dead L0 upserts, but only one physical `RETIRE` named the reservation slot, so later `VACUUM` could retire another already-retired same-born slot again. | Commit `f649b60d` retains reader-fence ownership and validates the expected L0 born sequence under the append lock. The post-CSG-I124 staged artifact passes deterministic double-`VACUUM`, exact 8x8x24 normal/oracle concurrency with zero debt, native 80/80, mutable 71/71, transaction 21/21, 140k VACUUM frontier 10/10, physical replication, fixed-live storage plateau, restart/reuse, and the 40k exact performance matrix. | Resolved |
 | CSG-I124 | P1 | Retirement metadata was capped at 64 ranges by silently deleting the smallest excess ranges before root publication. Mixed 8x8x24 runs completed correctly but left interior-unreachable pages that were neither manifest retirement hints nor WAL-logged recyclable markers, so those pages could not return through ordinary maintenance. | Commits `b0aa6ffd` and `1d21a0e7` add side-effect-free exact retirement preflight, a conditional reader-fence retry, and dynamically sized post-publication FSM handoff of all new plus unused prior ranges. No new persistent authority or free-list lifecycle was added. Greater-than-64 accounting, restart/reuse, native 80/80, exact 8x8x24 pressure, mutable 71/71, transaction 21/21, 140k frontier 10/10, physical replication, storage plateau, and 40k performance gates pass. | Resolved |
 | CSG-I125 | P1 | The final qualified lifecycle artifact predates the documentation-only milestone HEAD, so current evidence does not yet bind one authorized commit, source archive, staged package, runtime library, and checksum set. | Complete ARCH-4, authorize one clean HEAD, then run the external release execution gate without `allow-dirty`. Record matching source, package, runtime, PostgreSQL 17/18, migration, container, and checksum evidence. | Pending |
-| CSG-I126 | P2 | The production shared library exports internal `ii42_test_*` C entry points used by superuser-created white-box smoke functions, although installed SQL exposes none of them. | Audit whether each hook can be replaced by public/native behavior. Remove obsolete hooks. Keep any indispensable white-box hook out of installed SQL and document its superuser-only test boundary; do not add a second test runtime or duplicate storage implementation merely to hide symbols. | In progress |
-| CSG-I127 | P3 | Diagnostic names such as `generation_cache` and `mutable_delta` can be mistaken for retired storage authorities even when they now describe shared derived residency and the linked-L0 read view. | Prefer current page-native/linked-L0 terminology in new code and documentation. Rename only private diagnostics when compatibility cost is negligible; do not churn stable SQL or JSON solely for cosmetic purity. | In progress |
+| CSG-I126 | P2 | The production shared library exports internal `ii42_test_*` C entry points used by superuser-created white-box smoke functions, although installed SQL exposes none of them. | All 12 hooks are used by the independent page-native golden smoke and none appears in installed SQL. Product inventory now requires exact implementation-to-test-reference equality and rejects installed exposure. A second test runtime would duplicate storage code, so the indispensable superuser-only white-box boundary remains isolated in test code. | Resolved |
+| CSG-I127 | P3 | Diagnostic names such as `generation_cache` and `mutable_delta` can be mistaken for retired storage authorities even when they now describe shared derived residency and the linked-L0 read view. | Current docs explicitly define these retained public diagnostics as shared derived residency and linked-L0 read-view state, not storage or lifecycle authorities. New internals use page-native/linked-L0 terminology; stable SQL and JSON names remain unchanged to avoid cosmetic compatibility churn. | Resolved |
 
 ### CSG-I119 closure slices
 
