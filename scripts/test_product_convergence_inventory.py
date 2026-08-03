@@ -2032,16 +2032,28 @@ def check_c_contract(errors: list[str]) -> None:
     makefile = MAKEFILE_PATH.read_text(encoding='utf-8')
     if 'src/ii42_am_maintenance.o \\' not in makefile:
         errors.append('Makefile: maintenance module is not linked')
+    fence_authority = 'ii42_am_acquire_convergent_reader_fence_internal'
     reuse_authority = 'ii42_am_acquire_convergent_reuse_arena'
+    required_fence = 'ii42_am_acquire_convergent_reader_fence'
     if 'ii42_am_prepare_convergent_reuse_arena' in source:
         errors.append(
             f'{AM_SOURCE_PATH.name}: retired-page reuse keeps the old '
             'non-owning helper contract'
         )
-    if source.count(f'{reuse_authority}(') != 5:
+    if source.count(f'{fence_authority}(') != 3:
         errors.append(
-            f'{AM_SOURCE_PATH.name}: retired-page reuse must have one '
-            'definition and four callers'
+            f'{AM_SOURCE_PATH.name}: reader-fence authority must have one '
+            'definition and two narrow wrappers'
+        )
+    if source.count(f'{reuse_authority}(') != 3:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: opportunistic reuse must have one '
+            'definition and two callers'
+        )
+    if source.count(f'{required_fence}(') != 7:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: required reader fence must have one '
+            'definition and six callers'
         )
     if source.count(
         'volatile bool reuse_reader_fence_locked = false;'
@@ -2059,9 +2071,9 @@ def check_c_contract(errors: list[str]) -> None:
             f'{AM_SOURCE_PATH.name}: reuse callers do not release all four '
             'reader fences in cleanup'
         )
-    reuse_start = source.find(f'\n{reuse_authority}(')
+    reuse_start = source.find(f'\n{fence_authority}(')
     reuse_end = source.find(
-        '\nstatic void\nii42_am_pending_seal_build(',
+        f'\nstatic bool\n{reuse_authority}(',
         reuse_start,
     )
     reuse_body = (
@@ -2072,6 +2084,7 @@ def check_c_contract(errors: list[str]) -> None:
     for required in (
         'ConditionalLockRelation(',
         'ii42_segment_page_reuse_arena_build_retired(',
+        'ii42_segment_page_reuse_arena_build_empty_fenced(',
         'ii42.test_reuse_reader_fence_pause_ms',
         'relation_locked = false;',
         'UnlockRelation(index_relation, AccessExclusiveLock);',
@@ -2086,7 +2099,7 @@ def check_c_contract(errors: list[str]) -> None:
         "SET ii42.test_reuse_reader_fence_pause_ms = '2000'",
         "SET ii42.test_convergent_root_snapshot_pause_ms ",
         "mode = 'AccessShareLock'",
-        "'reason=retired_pages_reclaimed' in maintenance_result",
+        "and handoff_reused_blocks > 0",
         "normal_ids == oracle_ids == ['stable']",
     ):
         if required not in same_index_concurrency:

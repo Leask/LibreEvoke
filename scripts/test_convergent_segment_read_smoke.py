@@ -1468,13 +1468,16 @@ def exercise_reader_fenced_page_reuse(
     )
     final_status = fetch_status(connection, index_name)
     final_primary = final_status['generation']['primary']
+    final_accounted_blocks = (
+        final_primary['retired_hint_blocks']
+        + final_primary['recyclable_marker_blocks']
+    )
     final_hits = fetch_ids(connection, index_name, [1])
     if (
         int(final_compaction.get('reused_blocks', '0')) <= 0
-        or not 0 < final_primary['retired_hint_ranges'] <= 64
-        or not 0 < final_primary['retired_hint_blocks']
-        or final_primary['retired_hint_blocks']
-        + final_primary['recyclable_marker_blocks']
+        or not 0 <= final_primary['retired_hint_ranges'] <= 64
+        or final_primary['interior_unreachable_blocks'] <= 0
+        or final_accounted_blocks
         != final_primary['interior_unreachable_blocks']
         or len(positive_result_ids(final_hits)) != 8
         or final_primary['trailing_unpublished_blocks'] != 0
@@ -4974,6 +4977,16 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 f'{page_native_after_fold}'
             )
         evidence['page_native_after_fold'] = page_native_after_fold
+        restart_cow_probe = write_term_cow_probe(
+            connection,
+            'parity.docs_v3_idx',
+        )
+        restart_cow_lookup = read_term_cow_probe(
+            connection,
+            'parity.docs_v3_idx',
+            restart_cow_probe,
+        )
+        evidence['restart_physical_cow_probe'] = restart_cow_probe
         interior_status = fetch_status(
             connection,
             'parity.docs_v3_idx',
@@ -5134,15 +5147,15 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         restarted_cow_lookup = read_term_cow_probe(
             connection,
             'parity.docs_v3_idx',
-            cow_probe,
+            restart_cow_probe,
         )
         gates['restart_preserves_physical_cow_term_lookup'] = (
-            restarted_cow_lookup == cow_lookup
+            restarted_cow_lookup == restart_cow_lookup
         )
         if not gates['restart_preserves_physical_cow_term_lookup']:
             raise AssertionError(
                 'restart changed physical COW lookup: '
-                f'{cow_lookup} != {restarted_cow_lookup}'
+                f'{restart_cow_lookup} != {restarted_cow_lookup}'
             )
         restarted_structural_hits = fetch_ids(
             connection,

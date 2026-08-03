@@ -360,6 +360,20 @@ def maintain_index_until_clean(
     )
 
 
+def maintenance_result_fields(result: str) -> dict[str, str]:
+    prefix = 'ii42_maintenance_result('
+
+    if not result.startswith(prefix) or not result.endswith(')'):
+        raise AssertionError(f'invalid maintenance result: {result}')
+    fields: dict[str, str] = {}
+    for item in result[len(prefix):-1].split(', '):
+        name, separator, value = item.partition('=')
+        if not separator or not name or not value:
+            raise AssertionError(f'invalid maintenance field: {item}')
+        fields[name] = value
+    return fields
+
+
 def maintain_model_until_clean(
     connection: psycopg.Connection[Any],
     *,
@@ -712,6 +726,10 @@ def exercise_shared_retirement_sequence_guard(
 def exercise_retired_page_reader_fence(
     socket_dir: Path,
     port: int,
+    *,
+    pg_ctl: Path,
+    data_dir: Path,
+    log_path: Path,
 ) -> dict[str, Any]:
     index_name = 'reuse_fence_docs_body_idx'
     table_name = 'reuse_fence_docs'
@@ -742,106 +760,23 @@ def exercise_retired_page_reader_fence(
             )
             return [str(row[0]) for row in cursor.fetchall()]
 
-    with connect(socket_dir, port, autocommit=True) as connection:
-        with connection.cursor() as cursor:
-            cursor.execute(
-                f"""
-                CREATE TABLE {table_name} (
-                    id text PRIMARY KEY,
-                    body text NOT NULL
-                );
-                INSERT INTO {table_name} VALUES
-                    ('stable', 'reader fence stable initial');
-                CREATE INDEX {index_name}
-                ON {table_name} USING ii42 (body)
-                WITH (consistency = eventual);
-                """
-            )
-
-        retired_ranges = 0
-        for cycle in range(48):
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    f'UPDATE {table_name} SET body = %s WHERE id = %s',
-                    (
-                        f'reader fence stable cycle {cycle}',
-                        'stable',
-                    ),
-                )
-                cursor.execute(f'VACUUM {table_name}')
-
-            cycle_results: list[str] = []
-            for _ in range(12):
-                status_value = fetch_json(
-                    connection,
-                    'SELECT ii42_index_status(%s::regclass)',
-                    (index_name,),
-                )
-                delta_records = int(
-                    status_value.get('details', {}).get(
-                        'delta_records',
-                        -1,
-                    )
-                )
-                if delta_records == 0:
-                    break
-                with connection.cursor() as cursor:
-                    cursor.execute(
-                        'SELECT ii42_index_try_maintain(%s::regclass)',
-                        (index_name,),
-                    )
-                    row = cursor.fetchone()
-                cycle_results.append(
-                    str(row[0]) if row is not None else 'missing'
-                )
-            else:
-                raise AssertionError(
-                    'reader-fence fixture did not seal its linked L0'
-                )
-
-            status_value = fetch_json(
-                connection,
-                'SELECT ii42_index_status(%s::regclass)',
-                (index_name,),
-            )
-            primary = status_value.get('generation', {}).get(
-                'primary',
-                {},
-            )
-            retired_ranges = int(primary.get('retired_hint_ranges', -1))
-            history.append({
-                'cycle': cycle,
-                'retired_ranges': retired_ranges,
-                'results': cycle_results,
-            })
-            if retired_ranges >= 16:
-                break
-
-    if retired_ranges < 16:
-        raise AssertionError(
-            'reader-fence fixture did not reach reclamation pressure: '
-            f'{json.dumps(history, sort_keys=True)}'
-        )
-
-    maintenance_pid: list[int] = []
-    maintenance_ready = threading.Event()
+    maintenance_connection = connect(socket_dir, port, autocommit=True)
+    maintenance_locked = False
+    blocker: psycopg.Connection[Any] | None = None
     reader_pid: list[int] = []
     reader_ready = threading.Event()
+    maintenance_pid = 0
+    busy_result = ''
+    pressure_status: dict[str, Any] = {}
+    blocker_ids: list[str] = []
 
     def maintenance_actor() -> str:
-        with connect(socket_dir, port, autocommit=True) as connection:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    "SET ii42.test_reuse_reader_fence_pause_ms = '2000'"
-                )
-                cursor.execute('SELECT pg_backend_pid()')
-                maintenance_pid.append(int(cursor.fetchone()[0]))
-                maintenance_ready.set()
-                cursor.execute(
-                    'SELECT ii42_index_try_maintain(%s::regclass)',
-                    (index_name,),
-                )
-                row = cursor.fetchone()
+        with maintenance_connection.cursor() as cursor:
+            cursor.execute(
+                'SELECT ii42_index_try_maintain(%s::regclass)',
+                (index_name,),
+            )
+            row = cursor.fetchone()
         return str(row[0]) if row is not None else 'missing'
 
     def reader_actor() -> list[str]:
@@ -856,80 +791,334 @@ def exercise_retired_page_reader_fence(
                 reader_ready.set()
             return query_ids(connection)
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
-        maintenance_future = executor.submit(maintenance_actor)
-        if not maintenance_ready.wait(timeout=15.0):
-            raise TimeoutError('reader-fence maintenance actor did not start')
-        with connect(socket_dir, port, autocommit=True) as observer:
-            wait_for_extension_pause(
-                observer,
-                maintenance_pid[0],
-                maintenance_future,
-                'retired-page reader fence',
+    try:
+        with maintenance_connection.cursor() as cursor:
+            cursor.execute(
+                f"""
+                CREATE TABLE {table_name} (
+                    id text PRIMARY KEY,
+                    body text NOT NULL
+                ) WITH (autovacuum_enabled = false);
+                INSERT INTO {table_name} VALUES
+                    ('stable', 'reader fence stable initial');
+                CREATE INDEX {index_name}
+                ON {table_name} USING ii42 (body)
+                WITH (consistency = eventual);
+                """
             )
-        reader_future = executor.submit(reader_actor)
-        if not reader_ready.wait(timeout=15.0):
-            raise TimeoutError('reader-fence query actor did not start')
+            cursor.execute(
+                'SELECT ii42_index_try_maintenance_lock(%s::regclass)',
+                (index_name,),
+            )
+            row = cursor.fetchone()
+        maintenance_locked = row is not None and bool(row[0])
+        if not maintenance_locked:
+            raise AssertionError(
+                'reader-fence fixture could not isolate maintenance'
+            )
 
-        relation_waited = False
-        wait_deadline = time.monotonic() + 15.0
-        while not relation_waited:
-            with connect(socket_dir, port, autocommit=True) as observer:
-                with observer.cursor() as cursor:
-                    cursor.execute(
-                        """
-                        SELECT EXISTS (
-                            SELECT 1
-                            FROM pg_locks
-                            WHERE pid = %s
-                              AND locktype = 'relation'
-                              AND relation = %s::regclass
-                              AND mode = 'AccessShareLock'
-                              AND NOT granted
-                        )
-                        """,
-                        (reader_pid[0], index_name),
-                    )
-                    relation_waited = bool(cursor.fetchone()[0])
-            if relation_waited:
-                break
-            if reader_future.done():
-                break
-            if time.monotonic() >= wait_deadline:
-                raise TimeoutError(
-                    'query did not wait on the retired-page reader fence'
+        blocker = connect(socket_dir, port, autocommit=False)
+        blocker_ids = query_ids(blocker)
+        with maintenance_connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM pg_locks
+                    WHERE pid = %s
+                      AND relation = %s::regclass
+                      AND mode = 'AccessShareLock'
+                      AND granted
                 )
-            time.sleep(0.002)
+                """,
+                (blocker.info.backend_pid, index_name),
+            )
+            blocker_holds_fence = bool(cursor.fetchone()[0])
+        if not blocker_holds_fence:
+            raise AssertionError(
+                'retirement-pressure reader did not retain its index lock'
+            )
 
-        maintenance_result = maintenance_future.result(timeout=15.0)
-        paused_reader_ids = reader_future.result(timeout=15.0)
+        for cycle in range(144):
+            repeated_initial = ' '.join(
+                ['initial'] * (1 + cycle % 2)
+            )
+            with maintenance_connection.cursor() as cursor:
+                cursor.execute(
+                    f'UPDATE {table_name} SET body = %s WHERE id = %s',
+                    (
+                        f'reader fence stable {repeated_initial}',
+                        'stable',
+                    ),
+                )
+                cursor.execute(f'VACUUM {table_name}')
 
-    with connect(socket_dir, port, autocommit=True) as connection:
+            cycle_results: list[str] = []
+            for _ in range(16):
+                with maintenance_connection.cursor() as cursor:
+                    cursor.execute(
+                        'SELECT ii42_index_try_maintain(%s::regclass)',
+                        (index_name,),
+                    )
+                    row = cursor.fetchone()
+                result = str(row[0]) if row is not None else 'missing'
+                fields = maintenance_result_fields(result)
+                cycle_results.append(result)
+                if fields.get('reason') == 'reader_fence_busy':
+                    busy_result = result
+                    break
+                status_value = fetch_json(
+                    maintenance_connection,
+                    'SELECT ii42_index_status(%s::regclass)',
+                    (index_name,),
+                )
+                if int(
+                    status_value.get('details', {}).get(
+                        'delta_records',
+                        -1,
+                    )
+                ) == 0:
+                    break
+            pressure_status = fetch_json(
+                maintenance_connection,
+                'SELECT ii42_index_status(%s::regclass)',
+                (index_name,),
+            )
+            pressure_primary = pressure_status.get('generation', {}).get(
+                'primary',
+                {},
+            )
+            history.append({
+                'cycle': cycle,
+                'retired_hint_ranges': int(
+                    pressure_primary.get('retired_hint_ranges', -1)
+                ),
+                'retired_hint_blocks': int(
+                    pressure_primary.get('retired_hint_blocks', -1)
+                ),
+                'interior_unreachable_blocks': int(
+                    pressure_primary.get('interior_unreachable_blocks', -1)
+                ),
+                'recyclable_marker_blocks': int(
+                    pressure_primary.get('recyclable_marker_blocks', -1)
+                ),
+                'results': cycle_results,
+            })
+            if busy_result:
+                break
+
+        pressure_primary = pressure_status.get('generation', {}).get(
+            'primary',
+            {},
+        )
+        pressure_ranges = int(
+            pressure_primary.get('retired_hint_ranges', -1)
+        )
+        pressure_accounted = (
+            int(pressure_primary.get('retired_hint_blocks', -1))
+            + int(pressure_primary.get('recyclable_marker_blocks', -1))
+        )
+        pressure_interior = int(
+            pressure_primary.get('interior_unreachable_blocks', -1)
+        )
+        if (
+            not busy_result
+            or not 56 <= pressure_ranges <= 64
+            or pressure_accounted != pressure_interior
+        ):
+            raise AssertionError(
+                'reader-fence fixture did not stop losslessly at the '
+                'retirement-range boundary: '
+                f'busy={busy_result}, status={pressure_status}, '
+                f'history={json.dumps(history, sort_keys=True)}'
+            )
+
+        blocker.rollback()
+        blocker.close()
+        blocker = None
+
+        with maintenance_connection.cursor() as cursor:
+            cursor.execute(
+                "SET ii42.test_reuse_reader_fence_pause_ms = '2000'"
+            )
+            cursor.execute('SELECT pg_backend_pid()')
+            maintenance_pid = int(cursor.fetchone()[0])
+
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=2,
+        ) as executor:
+            maintenance_future = executor.submit(maintenance_actor)
+            with connect(
+                socket_dir,
+                port,
+                autocommit=True,
+            ) as observer:
+                wait_for_extension_pause(
+                    observer,
+                    maintenance_pid,
+                    maintenance_future,
+                    'retired-page overflow handoff',
+                )
+            reader_future = executor.submit(reader_actor)
+            if not reader_ready.wait(timeout=15.0):
+                raise TimeoutError('reader-fence query actor did not start')
+
+            relation_waited = False
+            wait_deadline = time.monotonic() + 15.0
+            while not relation_waited:
+                with connect(
+                    socket_dir,
+                    port,
+                    autocommit=True,
+                ) as observer:
+                    with observer.cursor() as cursor:
+                        cursor.execute(
+                            """
+                            SELECT EXISTS (
+                                SELECT 1
+                                FROM pg_locks
+                                WHERE pid = %s
+                                  AND locktype = 'relation'
+                                  AND relation = %s::regclass
+                                  AND mode = 'AccessShareLock'
+                                  AND NOT granted
+                            )
+                            """,
+                            (reader_pid[0], index_name),
+                        )
+                        relation_waited = bool(cursor.fetchone()[0])
+                if relation_waited or reader_future.done():
+                    break
+                if time.monotonic() >= wait_deadline:
+                    raise TimeoutError(
+                        'query did not wait on the retirement handoff fence'
+                    )
+                time.sleep(0.002)
+
+            maintenance_result = maintenance_future.result(timeout=15.0)
+            paused_reader_ids = reader_future.result(timeout=15.0)
+
+        with maintenance_connection.cursor() as cursor:
+            cursor.execute('RESET ii42.test_reuse_reader_fence_pause_ms')
         convergence = maintain_index_until_clean(
-            connection,
+            maintenance_connection,
             index_name=index_name,
         )
-        normal_ids = query_ids(connection)
-        oracle_ids = query_ids(connection, oracle=True)
+        normal_ids = query_ids(maintenance_connection)
+        oracle_ids = query_ids(maintenance_connection, oracle=True)
         final_status = fetch_json(
+            maintenance_connection,
+            'SELECT ii42_index_status(%s::regclass)',
+            (index_name,),
+        )
+        final_primary = final_status.get('generation', {}).get(
+            'primary',
+            {},
+        )
+        final_accounted = (
+            int(final_primary.get('retired_hint_blocks', -1))
+            + int(final_primary.get('recyclable_marker_blocks', -1))
+        )
+        final_interior = int(
+            final_primary.get('interior_unreachable_blocks', -1)
+        )
+        handoff_fields = maintenance_result_fields(maintenance_result)
+        handoff_reused_blocks = int(
+            handoff_fields.get('reused_blocks', '0')
+        )
+        passed = (
+            relation_waited
+            and handoff_fields.get('maintained') == 'true'
+            and handoff_reused_blocks > 0
+            and paused_reader_ids == ['stable']
+            and normal_ids == oracle_ids == ['stable']
+            and final_status.get('query_ready') is True
+            and int(
+                final_status.get('details', {}).get('delta_records', -1)
+            ) == 0
+            and final_accounted == final_interior
+        )
+        if not passed:
+            raise AssertionError(
+                'retired-page overflow handoff failed: '
+                f'result={maintenance_result}, status={final_status}'
+            )
+    finally:
+        if blocker is not None:
+            blocker.rollback()
+            blocker.close()
+        if maintenance_locked:
+            with maintenance_connection.cursor() as cursor:
+                cursor.execute(
+                    'SELECT ii42_index_maintenance_unlock(%s::regclass)',
+                    (index_name,),
+                )
+        maintenance_connection.close()
+
+    run([
+        str(pg_ctl),
+        '-D',
+        str(data_dir),
+        '-l',
+        str(log_path),
+        'restart',
+        '-m',
+        'fast',
+        '-w',
+    ])
+    with connect(socket_dir, port, autocommit=True) as connection:
+        restarted_ids = query_ids(connection)
+        restarted_oracle_ids = query_ids(connection, oracle=True)
+        restarted_status = fetch_json(
             connection,
             'SELECT ii42_index_status(%s::regclass)',
             (index_name,),
         )
+        restarted_primary = restarted_status.get('generation', {}).get(
+            'primary',
+            {},
+        )
+        restarted_accounted = (
+            int(restarted_primary.get('retired_hint_blocks', -1))
+            + int(restarted_primary.get('recyclable_marker_blocks', -1))
+        )
+        restarted_interior = int(
+            restarted_primary.get('interior_unreachable_blocks', -1)
+        )
+        before_reuse_blocks = int(
+            restarted_primary.get('physical_blocks', -1)
+        )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f'UPDATE {table_name} SET body = %s WHERE id = %s',
+                ('reader fence stable reuse proof', 'stable'),
+            )
+            cursor.execute(f'VACUUM {table_name}')
+        reuse_convergence = maintain_index_until_clean(
+            connection,
+            index_name=index_name,
+        )
+        reuse_fields = [
+            maintenance_result_fields(result)
+            for result in reuse_convergence['results']
+        ]
+        reused_blocks = max(
+            (int(fields.get('reused_blocks', '0')) for fields in reuse_fields),
+            default=0,
+        )
+        reuse_status = fetch_json(
+            connection,
+            'SELECT ii42_index_status(%s::regclass)',
+            (index_name,),
+        )
+        reuse_ids = query_ids(connection)
+        reuse_oracle_ids = query_ids(connection, oracle=True)
 
-    passed = (
-        relation_waited
-        and 'reason=retired_pages_reclaimed' in maintenance_result
-        and paused_reader_ids == ['stable']
-        and normal_ids == oracle_ids == ['stable']
-        and final_status.get('query_ready') is True
-        and int(
-            final_status.get('details', {}).get('delta_records', -1)
-        ) == 0
-    )
     evidence = {
         'history': history,
-        'retired_ranges_before': retired_ranges,
+        'blocking_reader_ids': blocker_ids,
+        'overflow_busy_result': busy_result,
+        'pressure_status': pressure_status,
         'query_waited_for_relation_fence': relation_waited,
         'maintenance_result': maintenance_result,
         'paused_reader_ids': paused_reader_ids,
@@ -937,11 +1126,28 @@ def exercise_retired_page_reader_fence(
         'normal_query_ids': normal_ids,
         'oracle_query_ids': oracle_ids,
         'final_status': final_status,
-        'passed': passed,
+        'restarted_query_ids': restarted_ids,
+        'restarted_oracle_query_ids': restarted_oracle_ids,
+        'restarted_status': restarted_status,
+        'restart_accounted_blocks': restarted_accounted,
+        'restart_interior_blocks': restarted_interior,
+        'before_reuse_physical_blocks': before_reuse_blocks,
+        'reuse_maintenance': reuse_convergence['results'],
+        'reused_blocks': reused_blocks,
+        'reuse_status': reuse_status,
+        'reuse_query_ids': reuse_ids,
+        'reuse_oracle_query_ids': reuse_oracle_ids,
+        'passed': (
+            passed
+            and restarted_ids == restarted_oracle_ids == ['stable']
+            and restarted_accounted == restarted_interior
+            and reused_blocks > 0
+            and reuse_ids == reuse_oracle_ids == ['stable']
+        ),
     }
-    if not passed:
+    if not evidence['passed']:
         raise AssertionError(
-            'retired-page reader fence failed: '
+            'retired-page restart/reuse closure failed: '
             f'{json.dumps(evidence, sort_keys=True)}'
         )
     return evidence
@@ -952,6 +1158,21 @@ def exercise_linked_l0_logical_prefix(
     port: int,
 ) -> dict[str, Any]:
     observer = connect(socket_dir, port, autocommit=True)
+    maintenance_locked = False
+
+    with observer.cursor() as cursor:
+        cursor.execute(
+            "SELECT ii42_index_try_maintenance_lock("
+            "'docs_body_idx'::regclass)"
+        )
+        row = cursor.fetchone()
+    maintenance_locked = row is not None and bool(row[0])
+    if not maintenance_locked:
+        observer.close()
+        raise AssertionError(
+            'linked-L0 prefix fixture could not isolate maintenance'
+        )
+
     baseline_rows = lexical_search_ids(observer, 'base stable sentinel')
 
     def frontier_page_count(status_value: dict[str, Any]) -> int:
@@ -959,6 +1180,14 @@ def exercise_linked_l0_logical_prefix(
         return sum(
             int(delta.get(role, {}).get('pages', 0))
             for role in ('active', 'pending')
+        )
+
+    def active_page_count(status_value: dict[str, Any]) -> int:
+        return int(
+            status_value.get('generation', {})
+            .get('delta', {})
+            .get('active', {})
+            .get('pages', 0)
         )
 
     def frontier_bytes(status_value: dict[str, Any]) -> int:
@@ -1015,6 +1244,8 @@ def exercise_linked_l0_logical_prefix(
         after_status = lexical_status(observer)
         before_pages = frontier_page_count(before_status)
         after_pages = frontier_page_count(after_status)
+        before_delta = before_status.get('generation', {}).get('delta', {})
+        after_delta = after_status.get('generation', {}).get('delta', {})
         if paused_rows != before_rows:
             raise AssertionError(
                 'old linked-L0 root exposed a physical suffix: '
@@ -1033,7 +1264,9 @@ def exercise_linked_l0_logical_prefix(
                 f'after_pages={after_pages}, '
                 f'expected_growth={expected_page_growth}, '
                 f'before_bytes={frontier_bytes(before_status)}, '
-                f'after_bytes={frontier_bytes(after_status)}'
+                f'after_bytes={frontier_bytes(after_status)}, '
+                f'before_delta={json.dumps(before_delta, sort_keys=True)}, '
+                f'after_delta={json.dumps(after_delta, sort_keys=True)}'
             )
         return {
             'new_id': new_id,
@@ -1056,7 +1289,7 @@ def exercise_linked_l0_logical_prefix(
             )
         anchor_status = lexical_status(observer)
         seed_count = 0
-        while frontier_page_count(anchor_status) == 0 and seed_count < 8:
+        while active_page_count(anchor_status) == 0 and seed_count < 8:
             seed_count += 1
             with observer.cursor() as cursor:
                 cursor.execute(
@@ -1067,7 +1300,7 @@ def exercise_linked_l0_logical_prefix(
                     ),
                 )
             anchor_status = lexical_status(observer)
-        if frontier_page_count(anchor_status) == 0:
+        if active_page_count(anchor_status) == 0:
             raise AssertionError(
                 'linked-L0 prefix fixture could not seed a physical root'
             )
@@ -1121,6 +1354,12 @@ def exercise_linked_l0_logical_prefix(
             )
         return evidence
     finally:
+        if maintenance_locked:
+            with observer.cursor() as cursor:
+                cursor.execute(
+                    "SELECT ii42_index_maintenance_unlock("
+                    "'docs_body_idx'::regclass)"
+                )
         observer.close()
 
 
@@ -2178,6 +2417,9 @@ def main() -> None:
                     exercise_retired_page_reader_fence(
                         socket_dir,
                         port,
+                        pg_ctl=pg_ctl,
+                        data_dir=data_dir,
+                        log_path=log_path,
                     )
                 )
                 if args.model_path is not None:

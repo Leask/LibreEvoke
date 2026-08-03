@@ -23,12 +23,16 @@ typedef struct ii42_segment_cow_result
     ii42_segment_object_ref manifest;
     uint32 published_block_high_watermark;
     uint32 reused_block_count;
-    ii42_block_range fsm_handoff_ranges[
-        II42_SEGMENT_MANIFEST_MAX_RETIRED_RANGES
-    ];
+    ii42_block_range *fsm_handoff_ranges;
     uint32 fsm_handoff_range_count;
     uint32 fsm_handoff_block_count;
 } ii42_segment_cow_result;
+
+typedef enum ii42_segment_cow_write_outcome
+{
+    II42_SEGMENT_COW_WRITE_WRITTEN = 0,
+    II42_SEGMENT_COW_WRITE_READER_FENCE_REQUIRED
+} ii42_segment_cow_write_outcome;
 
 typedef struct ii42_segment_page_reuse_arena
 {
@@ -202,6 +206,19 @@ ii42_status ii42_segment_page_reuse_arena_build_retired(
     size_t range_count,
     uint32_t published_block_high_watermark,
     ii42_segment_page_reuse_arena *arena
+);
+
+ii42_status ii42_segment_page_reuse_arena_build_empty_fenced(
+    uint32_t published_block_high_watermark,
+    ii42_segment_page_reuse_arena *arena
+);
+
+void ii42_segment_cow_result_init(
+    ii42_segment_cow_result *result
+);
+
+void ii42_segment_cow_result_free(
+    ii42_segment_cow_result *result
 );
 
 /*
@@ -719,7 +736,7 @@ void ii42_segment_pages_write_sealed_bundle_fork(
  * must re-read the latest root, verify the pending/build identities are still
  * current, and publish with ii42_segment_read_root_seal_pending().
  */
-void ii42_segment_pages_write_cow_append(
+ii42_segment_cow_write_outcome ii42_segment_pages_write_cow_append(
     Relation index_relation,
     const ii42_segment_read_root *build_root,
     const ii42_segment_manifest *old_manifest,
@@ -738,7 +755,7 @@ void ii42_segment_pages_write_cow_append(
  * The returned descendant manifest remains unreachable until the caller
  * performs a latest-root compare-and-publish.
  */
-void ii42_segment_pages_write_cow_replace(
+ii42_segment_cow_write_outcome ii42_segment_pages_write_cow_replace(
     Relation index_relation,
     const ii42_segment_read_root *build_root,
     const ii42_segment_manifest *old_manifest,
@@ -757,7 +774,7 @@ void ii42_segment_pages_write_cow_replace(
  * PostgreSQL has proved tuple versions globally dead. Immutable segments,
  * postings, folds, query metadata, and linked L0 frontiers are retained.
  */
-void ii42_segment_pages_write_cow_document_patch(
+ii42_segment_cow_write_outcome ii42_segment_pages_write_cow_document_patch(
     Relation index_relation,
     const ii42_segment_read_root *build_root,
     const ii42_segment_manifest *old_manifest,
@@ -790,7 +807,7 @@ void ii42_segment_pages_write_cow_reclaim(
  * unreachable; callers must perform a latest-root compare-and-publish before
  * readers can discover the descendant manifest.
  */
-void ii42_segment_pages_write_cow_neutral_fold(
+ii42_segment_cow_write_outcome ii42_segment_pages_write_cow_neutral_fold(
     Relation index_relation,
     const ii42_segment_read_root *build_root,
     const ii42_segment_manifest *old_manifest,
@@ -807,7 +824,7 @@ void ii42_segment_pages_write_cow_neutral_fold(
  * manifest transition as a neutral fold. Both active and pending L0 must be
  * empty; otherwise the caller must retain the exact neutral read surface.
  */
-void ii42_segment_pages_write_cow_impact_fold(
+ii42_segment_cow_write_outcome ii42_segment_pages_write_cow_impact_fold(
     Relation index_relation,
     const ii42_segment_read_root *build_root,
     const ii42_segment_manifest *old_manifest,
