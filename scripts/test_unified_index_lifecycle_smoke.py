@@ -51,8 +51,8 @@ def make_owner_writable(path: Path) -> None:
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            'Validate the unified ii42 SAE index through CREATE, CRUD, '
-            'VACUUM, REINDEX, restart, and DROP.'
+            'Validate the unified II-42 index through CREATE, CRUD, VACUUM, '
+            'REINDEX, restart, and DROP.'
         ),
     )
     parser.add_argument(

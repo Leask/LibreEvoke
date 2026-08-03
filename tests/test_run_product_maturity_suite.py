@@ -24,13 +24,16 @@ def mock_pg_config_paths(
     )
 
 
-def test_maturity_preflight_compiles_shared_test_support() -> None:
+def test_maturity_preflight_compiles_all_product_python() -> None:
     source = (
         run_product_maturity_suite.REPO_ROOT
         / 'scripts/run_product_maturity_suite.py'
     ).read_text(encoding='utf-8')
 
-    assert "'scripts/ii42_test_support.py'" in source
+    assert "'compileall'" in source
+    assert "'scripts'," in source
+    assert "'tests'," in source
+    assert "'py_compile'" not in source
 
 
 def test_failed_step_is_persisted_before_suite_stops(
@@ -49,7 +52,7 @@ def test_failed_step_is_persisted_before_suite_stops(
         benchmark_concurrency=1,
         model_path=None,
         skip_benchmark=True,
-        include_restart_smoke=False,
+        skip_restart_smoke=False,
         restart_wait_seconds=1.0,
     )
     monkeypatch.setattr(
@@ -107,7 +110,7 @@ def test_package_mismatch_stops_before_product_steps(
         benchmark_concurrency=1,
         model_path=None,
         skip_benchmark=True,
-        include_restart_smoke=False,
+        skip_restart_smoke=False,
         restart_wait_seconds=1.0,
     )
     monkeypatch.setattr(
@@ -286,9 +289,9 @@ def test_maturity_suite_uses_only_current_catalog_stages(
         benchmark_docs=10,
         benchmark_repeats=1,
         benchmark_concurrency=1,
-        model_path=None,
+        model_path=tmp_path / 'model',
         skip_benchmark=True,
-        include_restart_smoke=False,
+        skip_restart_smoke=False,
         restart_wait_seconds=1.0,
     )
     monkeypatch.setattr(
@@ -329,6 +332,28 @@ def test_maturity_suite_uses_only_current_catalog_stages(
 
     assert run_product_maturity_suite.main() == 0
     assert all('upgrade' not in name.lower() for name in commands)
+    assert commands['product Python compileall'] == [
+        run_product_maturity_suite.sys.executable,
+        '-m',
+        'compileall',
+        '-q',
+        'scripts',
+        'tests',
+    ]
+    assert 'independent page-native golden' in commands
+    assert 'convergent SAE lexical-first lifecycle smoke' in commands
+    assert 'backend memory ownership smoke' in commands
+    assert 'eventual semantic maintenance fairness smoke' in commands
+    assert 'compact maintenance builder smoke' in commands
+    assert 'spill maintenance builder smoke' in commands
+    assert 'shared preload lifecycle closure' in commands
+    assert 'shared preload automatic warmup smoke' in commands
+    assert 'standby exact-root automatic preload smoke' in commands
+    assert 'runtime service restart smoke' in commands
+    lifecycle = commands['production model unified lifecycle smoke']
+    assert lifecycle[1] == (
+        'scripts/test_unified_index_lifecycle_smoke.py'
+    )
     source_migration = commands['source-table BM25S migration smoke']
     assert source_migration == [
         run_product_maturity_suite.sys.executable,

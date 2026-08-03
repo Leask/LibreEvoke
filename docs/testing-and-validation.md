@@ -42,7 +42,7 @@ python3 scripts/test_extension_regression_temp_pg.py \
 ## Unified Lifecycle
 
 ```bash
-python3 scripts/test_p2_mutable_lifecycle_smoke.py \
+python3 scripts/test_unified_index_lifecycle_smoke.py \
     --model-path /path/to/model-checkout \
     --mixed-soak-cycles 10 \
     --concurrent-crud-cycles 8 \
@@ -110,12 +110,11 @@ completed.
 ## Page-Native Exactness And Memory
 
 ```bash
-python3 scripts/test_p2_mutable_lifecycle_smoke.py \
+python3 scripts/test_unified_index_lifecycle_smoke.py \
     --model-path /path/to/model-checkout \
     --output /tmp/ii42-page-native-lifecycle.json
 
 python3 scripts/test_backend_memory_ownership.py \
-    --model-path /path/to/model-checkout \
     --output /tmp/ii42-backend-memory.json
 
 python3 scripts/test_convergent_segment_read_smoke.py
@@ -170,7 +169,11 @@ python3 scripts/run_product_maturity_suite.py \
 
 The package suite verifies the extension binary, control file, install SQL,
 bundled runtime, licenses, and `BUILD-INFO.txt` before database tests. A staged
-package must remain byte-identical throughout qualification.
+package must remain byte-identical throughout qualification. Restart,
+independent golden, low-memory maintenance, backend RSS, semantic fairness,
+shared-preload, and replication gates run by default. Use
+`--skip-restart-smoke` only for focused diagnosis, never for release
+qualification.
 
 The only historical product migration gate is source-table migration from a
 self-consistent `psql_bm25s` package:

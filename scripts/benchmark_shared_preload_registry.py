@@ -16,7 +16,7 @@ from typing import Any
 
 import psycopg
 
-from test_p2_mutable_lifecycle_smoke import (
+from test_unified_index_lifecycle_smoke import (
     configure_cluster,
     connect,
     run,

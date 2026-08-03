@@ -12,7 +12,7 @@ from typing import Any
 
 import psycopg
 
-from test_p2_mutable_lifecycle_smoke import (
+from test_unified_index_lifecycle_smoke import (
     configure_cluster,
     connect,
     restart_cluster,
@@ -758,6 +758,16 @@ def run_restart_reconciliation(
 
 def main() -> None:
     args = parse_args()
+    args.pg_bin = args.pg_bin.expanduser().resolve()
+    args.model_path = args.model_path.expanduser().resolve()
+    if args.extension_libdir is not None:
+        args.extension_libdir = (
+            args.extension_libdir.expanduser().resolve()
+        )
+    if args.extension_control_dir is not None:
+        args.extension_control_dir = (
+            args.extension_control_dir.expanduser().resolve()
+        )
     if not (args.model_path / 'manifest.json').is_file():
         raise FileNotFoundError(
             f'model checkout is missing: {args.model_path}'

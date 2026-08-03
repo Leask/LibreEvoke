@@ -101,7 +101,7 @@ SEGMENTS_SOURCE_PATH = REPO_ROOT / 'src/ii42_segments.c'
 SEGMENTS_HEADER_PATH = REPO_ROOT / 'src/ii42_segments.h'
 DOCUMENT_COW_SOURCE_PATH = REPO_ROOT / 'src/ii42_document_cow.c'
 LIFECYCLE_SMOKE_PATH = (
-    REPO_ROOT / 'scripts/test_p2_mutable_lifecycle_smoke.py'
+    REPO_ROOT / 'scripts/test_unified_index_lifecycle_smoke.py'
 )
 SAME_INDEX_CONCURRENCY_PATH = (
     REPO_ROOT / 'scripts/test_same_index_writer_concurrency_temp_pg.py'
@@ -143,7 +143,7 @@ MODEL_MANIFEST_ENTRYPOINTS = (
     REPO_ROOT / 'scripts/test_model_lifecycle_medium_perf.py',
     REPO_ROOT / 'scripts/test_onnxruntime_provider_matrix.py',
     REPO_ROOT / 'scripts/test_onnxruntime_resource_soak.py',
-    REPO_ROOT / 'scripts/test_p2_mutable_lifecycle_smoke.py',
+    REPO_ROOT / 'scripts/test_unified_index_lifecycle_smoke.py',
     REPO_ROOT / 'scripts/test_replication_lifecycle_smoke.py',
     REPO_ROOT / 'scripts/test_runtime_service_privilege_smoke.py',
     REPO_ROOT / 'scripts/test_runtime_service_required_smoke.py',
@@ -6302,7 +6302,7 @@ def check_repository_layout(errors: list[str]) -> None:
             errors='replace',
         )
         shared_runtime_helper = (
-            'from test_p2_mutable_lifecycle_smoke import (' in text
+            'from test_unified_index_lifecycle_smoke import (' in text
             and 'configure_cluster,' in text
             and 'configure_cluster(' in text
         )

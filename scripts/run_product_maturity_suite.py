@@ -62,11 +62,9 @@ def parse_args() -> argparse.Namespace:
         help='Run smokes only, skipping the product path benchmark.',
     )
     parser.add_argument(
-        '--include-restart-smoke',
+        '--skip-restart-smoke',
         action='store_true',
-        help=(
-            'Also run the runtime-worker crash-restart smoke.'
-        ),
+        help='Skip the runtime-worker crash-restart smoke.',
     )
     parser.add_argument(
         '--restart-wait-seconds',
@@ -460,6 +458,14 @@ def benchmark_output_path(output: Path) -> Path:
 
 def main() -> int:
     args = parse_args()
+    args.pg_bin = args.pg_bin.expanduser().resolve()
+    args.package_root = args.package_root.expanduser().resolve()
+    args.source_package_root = (
+        args.source_package_root.expanduser().resolve()
+    )
+    args.output = args.output.expanduser().resolve()
+    if args.model_path is not None:
+        args.model_path = args.model_path.expanduser().resolve()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     benchmark_output = benchmark_output_path(args.output)
     package_preflight = inspect_package_binding(
@@ -515,50 +521,14 @@ def main() -> int:
             [sys.executable, 'scripts/test_product_convergence_inventory.py'],
         ),
         (
-            'product script py_compile',
+            'product Python compileall',
             [
                 sys.executable,
                 '-m',
-                'py_compile',
-                'scripts/ii42_test_support.py',
-                'scripts/test_onnxruntime_smoke.py',
-                'scripts/test_onnxruntime_provider_matrix.py',
-                'scripts/test_extension_schema_smoke.py',
-                'scripts/test_extension_regression_temp_pg.py',
-                'scripts/test_empty_unlogged_lifecycle_smoke.py',
-                'scripts/test_crash_recovery_smoke.py',
-                'scripts/test_convergent_segment_read_smoke.py',
-                'scripts/test_convergent_vacuum_frontier_smoke.py',
-                'scripts/test_storage_layout_boundary.py',
-                'scripts/test_metapage_read_boundary.py',
-                'scripts/benchmark_maintenance_churn.py',
-                'scripts/benchmark_maintenance_policy_sweep.py',
-                'scripts/benchmark_maintenance_policy_matrix.py',
-                'scripts/benchmark_maintenance_longrun_profiles.py',
-                'scripts/benchmark_maintenance_trace_profiles.py',
-                'scripts/test_maintenance_concurrency_smoke.py',
-                'scripts/test_maintenance_concurrency_stress.py',
-                'scripts/test_maintenance_concurrency_families.py',
-                'scripts/test_same_index_writer_concurrency_temp_pg.py',
-                'scripts/test_transactional_delta_lifecycle.py',
-                'scripts/test_eventual_semantic_quarantine.py',
-                'scripts/test_cache_failure_safety_temp_pg.py',
-                'scripts/benchmark_shared_preload_registry.py',
-                'scripts/benchmark_maintenance_discovery_scale.py',
-                'scripts/test_payload_health_corruption_smoke.py',
-                'scripts/test_p2_mutable_lifecycle_smoke.py',
-                'scripts/test_sae_transaction_many_index_budget.py',
-                'scripts/test_concurrent_ddl_lifecycle_smoke.py',
-                'scripts/test_onnxruntime_resource_soak.py',
-                'scripts/test_runtime_service_required_smoke.py',
-                'scripts/test_runtime_service_temp_pg.py',
-                'scripts/test_runtime_service_privilege_smoke.py',
-                'scripts/test_runtime_service_restart_smoke.py',
-                'scripts/test_replication_lifecycle_smoke.py',
-                'scripts/test_psql_bm25s_source_migration_smoke.py',
-                'scripts/test_model_lifecycle_medium_perf.py',
-                'scripts/benchmark_ii42_product_path.py',
-                'scripts/run_product_maturity_suite.py',
+                'compileall',
+                '-q',
+                'scripts',
+                'tests',
             ],
         ),
         (
@@ -580,6 +550,25 @@ def main() -> int:
             ],
         ),
         (
+            'independent page-native golden',
+            [
+                sys.executable,
+                'scripts/test_page_native_golden.py',
+                '--pg-bin',
+                args.pg_bin,
+                '--extension-libdir',
+                staged_pkglibdir,
+                '--extension-control-dir',
+                staged_sharedir,
+                '--model-path',
+                args.model_path,
+                '--output',
+                args.output.with_name(
+                    f'{args.output.stem}.page-native-golden.json'
+                ),
+            ],
+        ),
+        (
             'convergent v3 lifecycle smoke',
             [
                 sys.executable,
@@ -594,6 +583,55 @@ def main() -> int:
                 args.output.with_name(
                     f'{args.output.stem}.convergent-v3.json'
                 ),
+            ],
+        ),
+        (
+            'convergent SAE lexical-first lifecycle smoke',
+            [
+                sys.executable,
+                'scripts/test_convergent_sae_lifecycle_smoke.py',
+                '--pg-bin',
+                args.pg_bin,
+                '--extension-libdir',
+                staged_pkglibdir,
+                '--extension-control-dir',
+                staged_sharedir,
+                '--model-path',
+                args.model_path,
+                '--output',
+                args.output.with_name(
+                    f'{args.output.stem}.convergent-sae.json'
+                ),
+            ],
+        ),
+        (
+            'compact maintenance builder smoke',
+            [
+                sys.executable,
+                'scripts/test_compact_maintenance_builder.py',
+                '--bindir',
+                args.pg_bin,
+                '--builder',
+                'compact',
+                '--extension-libdir',
+                staged_pkglibdir,
+                '--extension-control-dir',
+                staged_sharedir,
+            ],
+        ),
+        (
+            'spill maintenance builder smoke',
+            [
+                sys.executable,
+                'scripts/test_compact_maintenance_builder.py',
+                '--bindir',
+                args.pg_bin,
+                '--builder',
+                'spill',
+                '--extension-libdir',
+                staged_pkglibdir,
+                '--extension-control-dir',
+                staged_sharedir,
             ],
         ),
         (
@@ -719,6 +757,23 @@ def main() -> int:
             ],
         ),
         (
+            'backend memory ownership smoke',
+            [
+                sys.executable,
+                'scripts/test_backend_memory_ownership.py',
+                '--bindir',
+                args.pg_bin,
+                '--extension-libdir',
+                staged_pkglibdir,
+                '--extension-control-dir',
+                staged_sharedir,
+                '--output',
+                args.output.with_name(
+                    f'{args.output.stem}.backend-memory.json'
+                ),
+            ],
+        ),
+        (
             'eventual semantic quarantine smoke',
             [
                 sys.executable,
@@ -730,6 +785,25 @@ def main() -> int:
                 '--output',
                 args.output.with_name(
                     f'{args.output.stem}.semantic-quarantine.json'
+                ),
+            ],
+        ),
+        (
+            'eventual semantic maintenance fairness smoke',
+            [
+                sys.executable,
+                'scripts/test_eventual_semantic_maintenance_fairness.py',
+                '--pg-bin',
+                args.pg_bin,
+                '--model-path',
+                args.model_path,
+                '--extension-libdir',
+                staged_pkglibdir,
+                '--extension-control-dir',
+                staged_sharedir,
+                '--output',
+                args.output.with_name(
+                    f'{args.output.stem}.semantic-fairness.json'
                 ),
             ],
         ),
@@ -789,6 +863,49 @@ def main() -> int:
             ],
         ),
         (
+            'shared preload lifecycle closure',
+            [
+                sys.executable,
+                'scripts/test_shared_preload_lifecycle_closure.py',
+                '--bindir',
+                args.pg_bin,
+                '--extension-libdir',
+                staged_pkglibdir,
+                '--extension-control-dir',
+                staged_sharedir,
+            ],
+        ),
+        (
+            'shared preload automatic warmup smoke',
+            [
+                sys.executable,
+                'scripts/test_shared_preload_auto_preload.py',
+                '--bindir',
+                args.pg_bin,
+                '--extension-libdir',
+                staged_pkglibdir,
+                '--extension-control-dir',
+                staged_sharedir,
+            ],
+        ),
+        (
+            'standby exact-root automatic preload smoke',
+            [
+                sys.executable,
+                'scripts/test_shared_preload_standby_auto_preload.py',
+                '--pg-bin',
+                args.pg_bin,
+                '--extension-libdir',
+                staged_pkglibdir,
+                '--extension-control-dir',
+                staged_sharedir,
+                '--output',
+                args.output.with_name(
+                    f'{args.output.stem}.standby-preload.json'
+                ),
+            ],
+        ),
+        (
             'physical replication lifecycle smoke',
             [
                 sys.executable,
@@ -842,7 +959,7 @@ def main() -> int:
                 'production model unified lifecycle smoke',
                 [
                     sys.executable,
-                    'scripts/test_p2_mutable_lifecycle_smoke.py',
+                    'scripts/test_unified_index_lifecycle_smoke.py',
                     '--pg-bin',
                     args.pg_bin,
                     '--model-path',
@@ -881,7 +998,7 @@ def main() -> int:
                 ],
             )
         )
-    if args.include_restart_smoke:
+    if not args.skip_restart_smoke:
         steps.append(
             (
                 'runtime service restart smoke',

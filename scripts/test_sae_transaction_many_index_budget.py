@@ -13,7 +13,7 @@ from typing import Any
 
 import psycopg
 
-from test_p2_mutable_lifecycle_smoke import (
+from test_unified_index_lifecycle_smoke import (
     backend_memory_state,
     configure_cluster,
     connect,
