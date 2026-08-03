@@ -5,6 +5,7 @@
 
 #include "access/reloptions.h"
 #include "catalog/pg_class.h"
+#include "catalog/pg_type_d.h"
 #include "commands/defrem.h"
 #include "storage/lockdefs.h"
 #include "utils/array.h"
@@ -38,6 +39,107 @@ typedef struct ii42_am_options
 
 static relopt_kind ii42_relopt_kind = RELOPT_KIND_LOCAL;
 static bool ii42_relopts_initialized = false;
+
+int
+ii42_am_index_natts(Relation index_relation)
+{
+    return index_relation->rd_att->natts;
+}
+
+bool
+ii42_am_is_multicol_index(Relation index_relation)
+{
+    return ii42_am_index_natts(index_relation) > 1;
+}
+
+Oid
+ii42_am_source_type(Relation index_relation)
+{
+    int natts;
+    Oid source_type;
+    int i;
+
+    natts = ii42_am_index_natts(index_relation);
+    if (natts <= 0)
+    {
+        ereport(ERROR, (errmsg("ii42 requires at least one indexed column")));
+    }
+
+    source_type = TupleDescAttr(index_relation->rd_att, 0)->atttypid;
+    for (i = 1; i < natts; i++)
+    {
+        Oid column_type = TupleDescAttr(index_relation->rd_att, i)->atttypid;
+
+        if (column_type != source_type)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg(
+                        "ii42 multicolumn indexes require matching column types"
+                    )
+                )
+            );
+        }
+    }
+
+    return source_type;
+}
+
+void
+ii42_am_validate_source_type(Oid source_type)
+{
+    if (source_type != INT4ARRAYOID &&
+        source_type != TEXTARRAYOID &&
+        source_type != VARCHARARRAYOID &&
+        source_type != TEXTOID &&
+        source_type != VARCHAROID)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg(
+                    "ii42 indexes require int4[], text[], varchar[], text, or varchar input"
+                )
+            )
+        );
+    }
+}
+
+bool
+ii42_am_source_type_is_text_array(Oid source_type)
+{
+    return source_type == TEXTARRAYOID || source_type == VARCHARARRAYOID;
+}
+
+bool
+ii42_am_source_type_is_scalar_text(Oid source_type)
+{
+    return source_type == TEXTOID || source_type == VARCHAROID;
+}
+
+bool
+ii42_am_source_type_is_textlike(Oid source_type)
+{
+    return ii42_am_source_type_is_text_array(source_type) ||
+        ii42_am_source_type_is_scalar_text(source_type);
+}
+
+Oid
+ii42_am_require_textlike_source_type(
+    Relation index_relation,
+    const char *context
+)
+{
+    Oid source_type = ii42_am_source_type(index_relation);
+
+    if (!ii42_am_source_type_is_textlike(source_type))
+    {
+        ereport(ERROR, (errmsg("%s", context)));
+    }
+
+    return source_type;
+}
 
 static const relopt_enum_elt_def ii42_method_members[] = {
     {"robertson", II42_METHOD_ROBERTSON},

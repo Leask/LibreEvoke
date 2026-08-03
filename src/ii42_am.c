@@ -1233,7 +1233,6 @@ static void ii42_am_semantic_input_fingerprint(
     const char *input_text,
     uint8 fingerprint_out[II42_DOCUMENT_FINGERPRINT_BYTES]
 );
-static int ii42_am_index_natts(Relation indexRelation);
 static ii42_am_rebuild_builder
 ii42_am_choose_explicit_build_builder(
     Relation heapRelation,
@@ -1308,8 +1307,6 @@ static void ii42_am_require_semantic_index_superuser_owner(
     Relation indexRelation
 );
 static void ii42_am_require_index_read(Relation indexRelation);
-static Oid ii42_am_source_type(Relation indexRelation);
-static bool ii42_am_source_type_is_scalar_text(Oid source_type);
 static void ii42_am_runtime_signature_for_contract(
     Relation indexRelation,
     uint32 contract_version,
@@ -7668,12 +7665,6 @@ _PG_init(void)
     }
 }
 
-static int
-ii42_am_index_natts(Relation indexRelation)
-{
-    return indexRelation->rd_att->natts;
-}
-
 static void
 ii42_am_append_contract_string(
     StringInfo contract,
@@ -7941,12 +7932,6 @@ ii42_am_contract_hash_signature(
 }
 
 static bool
-ii42_am_is_multicol_index(Relation indexRelation)
-{
-    return ii42_am_index_natts(indexRelation) > 1;
-}
-
-static bool
 ii42_am_all_index_values_null(const bool *isnull, int natts)
 {
     int i;
@@ -7961,79 +7946,6 @@ ii42_am_all_index_values_null(const bool *isnull, int natts)
 
     return true;
 }
-
-static Oid
-ii42_am_source_type(Relation indexRelation)
-{
-    int natts;
-    Oid source_type;
-    int i;
-
-    natts = ii42_am_index_natts(indexRelation);
-    if (natts <= 0)
-    {
-        ereport(ERROR, (errmsg("ii42 requires at least one indexed column")));
-    }
-
-    source_type = TupleDescAttr(indexRelation->rd_att, 0)->atttypid;
-    for (i = 1; i < natts; i++)
-    {
-        Oid column_type = TupleDescAttr(indexRelation->rd_att, i)->atttypid;
-
-        if (column_type != source_type)
-        {
-            ereport(
-                ERROR,
-                (
-                    errmsg("ii42 multicolumn indexes require matching column types")
-                )
-            );
-        }
-    }
-
-    return source_type;
-}
-
-static void
-ii42_am_validate_source_type(Oid source_type)
-{
-    if (source_type != INT4ARRAYOID &&
-        source_type != TEXTARRAYOID &&
-        source_type != VARCHARARRAYOID &&
-        source_type != TEXTOID &&
-        source_type != VARCHAROID)
-    {
-        ereport(
-            ERROR,
-            (
-                errmsg(
-                    "ii42 indexes require int4[], text[], varchar[], text, or varchar input"
-                )
-            )
-        );
-    }
-}
-
-static bool
-ii42_am_source_type_is_text_array(Oid source_type)
-{
-    return source_type == TEXTARRAYOID || source_type == VARCHARARRAYOID;
-}
-
-static bool
-ii42_am_source_type_is_scalar_text(Oid source_type)
-{
-    return source_type == TEXTOID || source_type == VARCHAROID;
-}
-
-static bool
-ii42_am_source_type_is_textlike(Oid source_type)
-{
-    return ii42_am_source_type_is_text_array(source_type) ||
-        ii42_am_source_type_is_scalar_text(source_type);
-}
-
-
 
 static ii42_am_build_mode
 ii42_am_build_mode_from_source_type(Oid source_type, int natts)
@@ -8069,22 +7981,6 @@ ii42_am_build_mode_from_source_type(Oid source_type, int natts)
     }
 
     return II42_AM_BUILD_MODE_SCALAR_MULTI;
-}
-
-static Oid
-ii42_am_require_textlike_source_type(
-    Relation indexRelation,
-    const char *context
-)
-{
-    Oid source_type = ii42_am_source_type(indexRelation);
-
-    if (!ii42_am_source_type_is_textlike(source_type))
-    {
-        ereport(ERROR, (errmsg("%s", context)));
-    }
-
-    return source_type;
 }
 
 static void

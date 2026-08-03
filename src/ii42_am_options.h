@@ -23,6 +23,17 @@ typedef struct ii42_am_text_policy
 
 void ii42_init_reloptions(void);
 bytea *ii42_amoptions(Datum reloptions, bool validate);
+int ii42_am_index_natts(Relation index_relation);
+bool ii42_am_is_multicol_index(Relation index_relation);
+Oid ii42_am_source_type(Relation index_relation);
+void ii42_am_validate_source_type(Oid source_type);
+bool ii42_am_source_type_is_text_array(Oid source_type);
+bool ii42_am_source_type_is_scalar_text(Oid source_type);
+bool ii42_am_source_type_is_textlike(Oid source_type);
+Oid ii42_am_require_textlike_source_type(
+    Relation index_relation,
+    const char *context
+);
 int ii42_am_get_consistency(Relation index_relation);
 void ii42_am_validate_relation_policy(Relation index_relation);
 int ii42_am_auto_preload_priority(Relation index_relation);
