@@ -6061,6 +6061,43 @@ Slice 5q is closed. `ii42_am_build.c` is now 624 lines. The next extraction
 remains gated on a narrow shared-runtime/preload authority boundary; direct
 scan or VACUUM movement would still create reverse dependencies.
 
+#### ARCH-4 Slice 5r: Shared-State Authority Split Contract
+
+The current `ii42_am_shared_preload_control` is not one cohesive authority. It
+combines an evictable exact-root/HOT_FOLD arena with worker limits, work hints,
+catalog reconciliation, semantic telemetry, and posting heat. This accidental
+layout coupling blocks one-way scan, VACUUM, preload, and maintenance module
+dependencies. Slice 5r will separate the private shared-memory layout before
+moving any of those behaviors.
+
+The implementation contract is:
+
+- `ii42_am_shared_preload_control` retains only cache identity, arena usage,
+  entry/hash capacity, relation-entry eviction counters, access clock, entry
+  metadata, hash slots, and arena bytes.
+- A private `ii42_am_scheduler_control` owns background-worker accounting,
+  maintenance timing and fairness, work hints, reconciliation state, semantic
+  telemetry, and posting heat. It is reconstructible scheduling state, not an
+  index root or model-session owner.
+- Both controls remain postmaster-owned, are initialized by the existing shmem
+  startup hook under `AddinShmemInitLock`, and continue to use the same named
+  LWLock. The slice may change private offsets and ABI version only; it must not
+  change lock order, atomicity, GUC behavior, worker admission, cache eviction,
+  status text, SQL/API shape, root bytes, scores, or lifecycle policy.
+- AM callers receive separate cache-availability and scheduler-availability
+  predicates. No public control struct, generic service table, callback bridge,
+  raw shared-state accessor, or reverse dependency is permitted.
+- After the split, cache/HOT_FOLD code can move to `ii42_am_preload.c`, while
+  maintenance and semantic modules can absorb their own typed scheduler
+  operations. Scan and VACUUM remain in AM until those APIs are narrow.
+
+This is a private-state Gate B change, not mechanical relocation. Acceptance
+requires warning-clean PG18 and no-ONNX builds, product inventory, exact status
+shape, staged native `80/80`, worker fairness and work-hint/reconcile coverage,
+shared-preload restart/standby coverage, semantic telemetry coverage, symbol
+inspection, and `git diff --check`. Any changed score, status field, worker
+decision, cache residency, lock order, or restart behavior rejects the slice.
+
 For every extraction:
 
 - [x] Move ownership, tests, and documentation together; do not copy logic.
