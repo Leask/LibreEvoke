@@ -2354,6 +2354,78 @@ def check_c_contract(errors: list[str]) -> None:
                     f'{AM_MUTATION_SOURCE_PATH.name}: linked-L0 XID '
                     f'classifier is missing {required!r}'
                 )
+    source_guard = 'ii42_am_l0_expected_source_matches'
+    source_guard_definition = re.compile(
+        rf'\nbool\n{re.escape(source_guard)}\('
+    )
+    source_guard_owners = [
+        path
+        for path, implementation_source in all_c_sources.items()
+        if source_guard_definition.search(implementation_source)
+    ]
+    if source_guard_owners != [AM_MUTATION_SOURCE_PATH]:
+        owner_names = ', '.join(
+            path.name for path in source_guard_owners
+        )
+        errors.append(
+            f'{source_guard}: L0 source-incarnation guard does not have one '
+            f'mutation-module owner: {owner_names or "<none>"}'
+        )
+    if mutation_header.count(f'{source_guard}(') != 1:
+        errors.append(
+            f'{AM_MUTATION_HEADER_PATH.name}: L0 source-incarnation guard '
+            'does not have one declaration'
+        )
+    if source.count(f'{source_guard}(') != 2:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: L0 source-incarnation guard does not '
+            'have the append and VACUUM callers'
+        )
+    source_guard_start = mutation_source.find(
+        f'\nbool\n{source_guard}('
+    )
+    if source_guard_start < 0:
+        errors.append(
+            f'{AM_MUTATION_SOURCE_PATH.name}: L0 source-incarnation guard '
+            'closure not found'
+        )
+    else:
+        source_guard_block = mutation_source[source_guard_start:]
+        for required in (
+            'record_kind != II42_L0_RECORD_RETIRE',
+            'ii42_document_cow_records_equal(expected, current)',
+            'expected->version.document_slot',
+            'expected->version.born_sequence',
+            'expected->version.heap_block',
+            'expected->version.heap_offset',
+            'expected->version.document_length',
+            'expected->version.semantic_input_fingerprint',
+            'II42_DOCUMENT_FINGERPRINT_BYTES',
+        ):
+            if required not in source_guard_block:
+                errors.append(
+                    f'{AM_MUTATION_SOURCE_PATH.name}: L0 source-incarnation '
+                    f'guard is missing {required!r}'
+                )
+        for forbidden in (
+            'Relation ',
+            'Buffer ',
+            'LockBuffer',
+            'MarkBufferDirty',
+            'XLog',
+            'ii42_am_read_meta',
+            'ii42_am_append',
+            'ii42_am_publish',
+            'ii42_segment_pages_',
+            'ii42_runtime',
+            'ii42_model',
+            'ii42_page_query',
+        ):
+            if forbidden in source_guard_block:
+                errors.append(
+                    f'{AM_MUTATION_SOURCE_PATH.name}: L0 source-incarnation '
+                    f'guard acquired forbidden authority: {forbidden!r}'
+                )
     for required in (
         '"ii42.test_require_frozen_delta_xids"',
         'GetConfigOptionByName(',

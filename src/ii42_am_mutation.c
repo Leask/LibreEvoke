@@ -143,3 +143,37 @@ ii42_am_delta_record_states(
     PG_END_TRY();
     return has_normal_xid;
 }
+
+bool
+ii42_am_l0_expected_source_matches(
+    uint8 record_kind,
+    const ii42_document_cow_record *expected,
+    const ii42_document_cow_record *current
+)
+{
+    if (record_kind != II42_L0_RECORD_RETIRE)
+    {
+        return ii42_document_cow_records_equal(expected, current);
+    }
+
+    /*
+     * Semantic completion and quarantine may change the mutable state of a
+     * live record after VACUUM has proved its heap TID dead. RETIRE guards
+     * therefore bind to the immutable slot incarnation rather than to that
+     * complete mutable state. Born sequence plus heap TID prevents a reused
+     * slot from inheriting the retirement.
+     */
+    return expected != NULL && current != NULL &&
+        expected->version.document_slot ==
+            current->version.document_slot &&
+        expected->version.born_sequence ==
+            current->version.born_sequence &&
+        expected->version.heap_block == current->version.heap_block &&
+        expected->version.heap_offset == current->version.heap_offset &&
+        expected->version.document_length ==
+            current->version.document_length &&
+        memcmp(
+            expected->version.semantic_input_fingerprint,
+            current->version.semantic_input_fingerprint,
+            II42_DOCUMENT_FINGERPRINT_BYTES) == 0;
+}
