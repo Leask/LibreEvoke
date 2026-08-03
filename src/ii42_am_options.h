@@ -21,6 +21,19 @@ typedef struct ii42_am_text_policy
     const char *raw_stopwords;
 } ii42_am_text_policy;
 
+typedef struct ii42_am_policy_recommendation
+{
+    const char *profile;
+    const char *confidence;
+    const char *recommended_options;
+    const char *recommended_consistency;
+    bool matches_current;
+    bool refresh_now;
+    uint32 docs;
+    uint64 pending_total;
+    const char *reason;
+} ii42_am_policy_recommendation;
+
 void ii42_init_reloptions(void);
 bytea *ii42_amoptions(Datum reloptions, bool validate);
 int ii42_am_index_natts(Relation index_relation);
@@ -33,6 +46,12 @@ bool ii42_am_source_type_is_textlike(Oid source_type);
 Oid ii42_am_require_textlike_source_type(
     Relation index_relation,
     const char *context
+);
+const char *ii42_am_consistency_name(int consistency);
+void ii42_am_get_policy_recommendation(
+    Relation index_relation,
+    const char *profile,
+    ii42_am_policy_recommendation *recommendation
 );
 int ii42_am_get_consistency(Relation index_relation);
 void ii42_am_validate_relation_policy(Relation index_relation);

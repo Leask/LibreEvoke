@@ -11,6 +11,7 @@
 #include "utils/array.h"
 #include "utils/syscache.h"
 
+#include "ii42_am_meta.h"
 #include "ii42_am_options.h"
 #include "ii42_core.h"
 
@@ -139,6 +140,131 @@ ii42_am_require_textlike_source_type(
     }
 
     return source_type;
+}
+
+const char *
+ii42_am_consistency_name(int consistency)
+{
+    switch (consistency)
+    {
+        case II42_AM_CONSISTENCY_REALTIME:
+            return "realtime";
+        case II42_AM_CONSISTENCY_EVENTUAL:
+            return "eventual";
+        case II42_AM_CONSISTENCY_MANUAL:
+            return "manual";
+        default:
+            return "unknown";
+    }
+}
+
+void
+ii42_am_get_policy_recommendation(
+    Relation index_relation,
+    const char *profile,
+    ii42_am_policy_recommendation *recommendation
+)
+{
+    ii42_am_meta_page meta;
+    ii42_am_convergent_mutation_debt debt = {0};
+    bool sae_enabled;
+
+    memset(recommendation, 0, sizeof(*recommendation));
+    ii42_am_read_meta(index_relation, &meta);
+    ii42_am_require_convergent_segment_storage(&meta);
+    recommendation->docs = meta.num_docs;
+    ii42_am_convergent_mutation_debt_read(
+        index_relation,
+        &meta,
+        &debt
+    );
+    recommendation->pending_total =
+        (uint64) debt.upserts + (uint64) debt.retirements;
+    recommendation->refresh_now =
+        (meta.flags & II42_AM_FLAG_STALE) != 0;
+    sae_enabled = ii42_am_sae_enabled(index_relation);
+
+    if (sae_enabled)
+    {
+        if (profile == NULL || *profile == '\0' ||
+            pg_strcasecmp(profile, "balanced") == 0 ||
+            pg_strcasecmp(profile, "query_first") == 0 ||
+            pg_strcasecmp(profile, "write_tolerant_query_first") == 0 ||
+            pg_strcasecmp(profile, "write_first") == 0)
+        {
+            recommendation->profile = "balanced";
+            recommendation->recommended_options =
+                "WITH (consistency = 'eventual')";
+            recommendation->recommended_consistency = "eventual";
+            recommendation->reason =
+                "SAE always publishes lexical evidence first and completes "
+                "semantic postings through bounded page-native maintenance";
+            recommendation->confidence = "high";
+            recommendation->matches_current =
+                ii42_am_get_consistency(index_relation) ==
+                II42_AM_CONSISTENCY_EVENTUAL;
+            return;
+        }
+
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                errmsg(
+                    "maintenance recommendation profile \"%s\" applies "
+                    "only to sae=false indexes",
+                    profile
+                ),
+                errhint(
+                    "Use the \"balanced\" profile for SAE indexes."
+                )
+            )
+        );
+        pg_unreachable();
+    }
+
+    if (profile == NULL || *profile == '\0' ||
+        pg_strcasecmp(profile, "balanced") == 0 ||
+        pg_strcasecmp(profile, "query_first") == 0)
+    {
+        recommendation->profile = pg_strcasecmp(profile, "query_first") == 0
+            ? "query_first"
+            : "balanced";
+        recommendation->recommended_options =
+            "WITH (consistency = 'realtime')";
+        recommendation->recommended_consistency = "realtime";
+        recommendation->reason =
+            "BM25 realtime keeps committed lexical evidence query-visible "
+            "while bounded page-native maintenance converges structure";
+        recommendation->confidence = "high";
+        recommendation->matches_current =
+            ii42_am_get_consistency(index_relation) ==
+            II42_AM_CONSISTENCY_REALTIME;
+    }
+    else if (pg_strcasecmp(profile, "write_tolerant_query_first") == 0 ||
+             pg_strcasecmp(profile, "write_first") == 0)
+    {
+        recommendation->profile = "write_tolerant_query_first";
+        recommendation->recommended_options =
+            "WITH (consistency = 'eventual')";
+        recommendation->recommended_consistency = "eventual";
+        recommendation->reason =
+            "eventual consistency minimizes foreground write and query "
+            "maintenance while converging automatically";
+        recommendation->confidence = "medium";
+        recommendation->matches_current =
+            ii42_am_get_consistency(index_relation) ==
+            II42_AM_CONSISTENCY_EVENTUAL;
+    }
+    else
+    {
+        ereport(
+            ERROR,
+            (errmsg("unsupported maintenance recommendation profile: %s",
+                    profile))
+        );
+        pg_unreachable();
+    }
 }
 
 static const relopt_enum_elt_def ii42_method_members[] = {
