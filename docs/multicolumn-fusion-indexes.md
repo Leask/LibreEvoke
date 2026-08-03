@@ -169,8 +169,8 @@ So the practical rule is:
 The fused token stream is materialized during:
 
 - initial index build
-- auto-maintain delta recording
-- index refresh / reindex
+- foreground mutation into the relation-owned linked L0
+- explicit `REINDEX`
 
 That keeps the storage format aligned with the existing single-column
 core design. The current implementation does not introduce a second

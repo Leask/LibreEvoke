@@ -58,19 +58,16 @@ by the SQL helpers:
 For the index-level scalar text parameters, see
 [Index Parameters](index-parameters.md#text-processing-parameters).
 
-## Performance Characteristics
+## Selection Guidance
 
 ### `int4[]`
 
-This is the fastest and most stable exact-retrieval path when the
-application can own vocabulary management and token-ID assignment. It is
-the basis of the published `ii42 ids` benchmark line.
+This path avoids text tokenization inside the extension and gives the
+application complete ownership of vocabulary and token-ID assignment.
 
 ### `text[]`
 
-This is the main pretokenized text path. It keeps the token stream
-explicit, avoids scalar retokenization, and is the basis of the
-published `ii42 text[]` benchmark line.
+This path keeps the token stream explicit and avoids scalar retokenization.
 
 Use it when:
 
@@ -98,22 +95,10 @@ That makes scalar text columns the best choice when:
   acceptable
 - the application wants a direct SQL-column search surface
 
-Pretokenized arrays remain the more performance-oriented choice when the
-application already owns tokenization or wants the most stable
-high-throughput benchmark path.
-
-## Public Benchmark Scope
-
-The main published PG18 cross-engine benchmark matrix in
-[Performance and Benchmarks](performance/README.md) is currently based
-on the pretokenized input paths:
-
-- `ii42 ids` uses `int4[]`
-- `ii42 text[]` uses `text[]`
-
-Scalar `text` and `varchar` are supported for ordinary application
-schemas, but they are not the basis of the current public cross-engine
-matrix.
+Pretokenized arrays can reduce indexing CPU when the application already owns
+tokenization. Actual throughput depends on corpus shape, token distribution,
+PostgreSQL configuration, and hardware; use the current benchmark harness
+before choosing a type for performance alone.
 
 ## Multicolumn Fusion
 
@@ -136,8 +121,8 @@ Use:
 - `text` or `varchar` when you want the easiest schema-level start
 - `text[]` or `varchar[]` when you already own tokenization and want the
   clearest text-token contract
-- `int4[]` when you need the highest-throughput exact path and can own
-  token IDs upstream
+- `int4[]` when you can own stable token IDs upstream and want to avoid text
+  processing inside the extension
 
 Related docs:
 

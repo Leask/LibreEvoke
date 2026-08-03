@@ -1,38 +1,45 @@
 # Testing And Validation
 
-Validation is layered so a green model or scorer test cannot hide an invalid
-PostgreSQL lifecycle.
+II-42 validation is layered so a scorer unit test cannot hide an invalid
+PostgreSQL lifecycle. Product acceptance uses the installed or explicitly
+staged extension, one page-native index path, and the public
+`ii42_search(...)` route.
 
-## Build
-
-```bash
-make PG_CONFIG=/opt/homebrew/opt/postgresql@18/bin/pg_config -j4
-make PG_CONFIG=/opt/homebrew/opt/postgresql@18/bin/pg_config install
-```
-
-The build must complete without compiler warnings introduced by the change.
-
-The SQL regression runs the same page-native BM25 path with and without shared
-preload. Eventual assertions require exact snapshot-visible linked-L0 results
-before explicit convergence and exact folded results afterward. Shared-runtime
-configuration may affect warm latency, but never rows, scores, or freshness.
-
-## Static Product Contract
+## Fast Checks
 
 ```bash
 python3 scripts/test_product_convergence_inventory.py
+python3 -m compileall -q scripts tests
+
+find scripts packaging \
+    -type f -name '*.sh' -print0 \
+    | xargs -0 -n1 bash -n
+
+git diff --check
 ```
 
-This gate requires:
+The inventory gate enforces one search/status/maintenance/drop lifecycle,
+eventual-only SAE, current page-native documentation, and absence of retired
+sidecar or split application APIs.
 
-- one public `ii42_search(...)` route;
-- one `ii42_index_status(...)`, maintenance, and `ii42_index_drop(...)`
-  lifecycle;
-- no active sidecar reloptions or scheduler bridge;
-- no product documentation that instructs applications to publish a corpus;
-- one current shared-runtime contract for semantic encoding.
+## Build And Core Tests
 
-## Unified Lifecycle Smoke
+```bash
+make PG_CONFIG=/opt/homebrew/opt/postgresql@18/bin/pg_config -j4
+ctest --test-dir build_tmp --output-on-failure
+```
+
+Run PostgreSQL regressions in an isolated temporary cluster so a resident
+preloaded library cannot mask the candidate build:
+
+```bash
+python3 scripts/test_extension_regression_temp_pg.py \
+    --pg-bin /opt/homebrew/opt/postgresql@18/bin
+```
+
+`make installcheck` remains appropriate for a fresh CI cluster.
+
+## Unified Lifecycle
 
 ```bash
 python3 scripts/test_p2_mutable_lifecycle_smoke.py \
@@ -45,96 +52,39 @@ python3 scripts/test_p2_mutable_lifecycle_smoke.py \
     --output /tmp/ii42-unified-lifecycle.json
 ```
 
-To bind the result to a staged source build instead of the currently installed
-extension, provide both `--extension-libdir` and
-`--extension-control-dir`. The script rejects a partial staged binding and
-records the resolved library and control roots in the JSON report.
+To bind the run to staged source, provide both `--extension-libdir` and
+`--extension-control-dir`. The harness rejects a partial binding and records
+the resolved package roots.
 
-The smoke starts a fresh PostgreSQL 18 instance with `ii42` preloaded and uses
-a real model checkout. The concurrent phase runs independent reader, writer,
-and maintenance backends against the same unified index, then requires the
-runtime queue and shared cache to drain before final generation validation. It
-validates:
+The lifecycle gate must prove:
 
-1. `CREATE INDEX ... WITH (sae = true)` publishes one COW document authority
-   and merged lexical/model posting space under an atomic checked root;
-2. the SAE primary section is `unified_posting` with nonzero payload for a
-   non-empty index and contains no duplicate exact-BM25 payload;
-3. no side generation or registry, overlay, debt, or identity relation is
-   created;
-4. an ordinary product role queries through `ii42_search(...)`;
-5. exact-BM25 SRFs and operators reject SAE indexes instead of using a hidden
-   second payload;
-6. default/eventual SAE `INSERT` and indexed-column `UPDATE` publish exact
-   lexical-pending records with zero foreground inference, while top-level and
-   savepoint rollbacks remain hidden by heap MVCC and leave only reclaimable
-   physical debt;
-7. a non-indexed HOT update keeps the generation stable and resolves its old
-   indexed TID to the current visible tuple;
-8. committed `DELETE` is hidden immediately even before retirement statistics
-   converge;
-9. `VACUUM` pins one generation while it visits the authoritative document
-   directory and bounded linked L0, applies PostgreSQL's deadness callback, and
-   publishes bounded COW retirements; a recycled CTID cannot revive the retired posting, and
-   UPDATE/DELETE scores and rank then match a fresh `REINDEX` oracle exactly;
-10. `REINDEX` preserves the rounded ranking digest;
-11. a failed model rebuild preserves the complete previous generation;
-12. SAE writes append exact lexical-pending records with zero foreground
-    model inference, then complete semantic postings in bounded maintenance
-    batches before compaction, all in the same relation-owned linked L0;
-    with maintenance deliberately blocked, 4,096 pending records remain
-    lexical-visible without inference and the next write fails with SQLSTATE
-    `54000` at the reported admission limit;
-13. preload warms relation-owned unified pages and invalidates its marker on
-    generation replacement;
-14. BM25-only indexes hide rolled-back top-level and savepoint writes, then
-    fold their dead index debt on the next exact query without false hits;
-15. cold and immediate-crash PostgreSQL restarts preserve readiness and
-    ranking for non-empty logged indexes in both modes;
-16. a released savepoint appends its encoded mutations once during top-level
-    pre-commit;
-17. `ii42_index_drop(...)` removes only the index and its payloads;
-18. deterministic full-text windows retrieve tail-only markers, one-window
-    inputs retain parity, and oversized inputs fail explicitly;
-19. changed SAE rows perform zero foreground inference and exactly one
-    applicable background completion, while healthy compaction performs zero
-    document inference;
-20. explicit `REINDEX` re-encodes every live document;
-21. delta results match the full-overlay oracle, compaction, and full
-    `REINDEX` within the documented float32 score tolerance;
-22. full build/REINDEX and background semantic completion use bounded
-    multi-document runtime batches while application queries remain single-text;
-23. automatic reconciliation may race a state sample, but either the exact
-    delta or its atomically published replacement must satisfy the same result
-    oracle;
-24. 68 caught multi-row write failures inside one outer transaction leave no
-    pending mutation context, row, delta record, or generation change, and
-    backend memory remains within a 2 MiB bounded-growth gate;
-25. an oversized second row after one valid row was physically appended leaves
-    no visible row or pending mutation context, while preserving exactly one
-    reclaimable delta/debt record;
-26. after `CHECKPOINT`, the owning metapage and active delta page have the same
-    nonzero LSN, proving their bytes and counters were emitted by one Generic
-    WAL action;
-27. a deterministic online-maintenance pause fixes the build snapshot, then a
-    concurrent writer advances the linked-L0 frontier while an older root is
-    pinned. The old reader excludes the later record, a new reader includes it,
-    both match the full-overlay oracle across fast restart, and maintenance
-    converges to zero debt with a bounded page plateau;
-28. a deterministic BM25 lightweight-fold pause permits a normal writer to
-    commit during the build, rejects the stale publication with `meta_changed`,
-    and preserves every physical TID not authorized for reclamation by a VACUUM
-    tombstone. An open writer produces `lock_busy`; old snapshots retain their
-    old tuple version until snapshot end plus VACUUM; cold restart, crash
-    restart, and full `REINDEX` remain exact;
-29. a deterministic semantic-reader pause pins the relation, snapshot, checked
-    root, and exact linked-L0 identity as one read surface. Concurrent online
-    publication cannot mix roots and produces the same query digest; a later
-    maintenance attempt converges.
+1. BM25 and `sae = true` publish one checked relation root and use
+   `ii42_search(...)`.
+2. Lexical and semantic atoms occupy one posting namespace; no second index,
+   registry, or application-managed payload exists.
+3. SAE is eventual-only: foreground DML publishes lexical evidence and pending
+   identity with zero document inference; shared workers complete semantics.
+4. Commit, abort, savepoint, two-phase commit, old snapshots, HOT/non-HOT
+   updates, delete, and TID reuse obey heap MVCC.
+5. Maintenance consumes bounded linked-L0 intervals and never rescans or
+   re-encodes unchanged source rows.
+6. `VACUUM` supplies exact dead-TID retirement and reader-safe reclamation.
+7. Concurrent reader, writer, maintenance, fold, and root publication cannot
+   expose mixed-root results.
+8. Cold restart, immediate crash, `REINDEX`, and physical replay preserve
+   readiness and exact ranking.
+9. Shared workers own model sessions; backends retain no index-sized semantic
+   state.
+10. A failed build or model-contract mismatch preserves the previous readable
+    root and fails closed.
+11. `ii42_index_status(...)` exposes readiness, semantic debt, convergence,
+    artifact validity, and blockers.
+12. `ii42_index_drop(...)` removes the complete index lifecycle without an
+    external cleanup step.
 
-Any failed gate is a product failure, not a known-warning baseline.
+Any failed invariant is a product failure, not a known-warning baseline.
 
-The focused transaction and writer gates are:
+## Focused Mutation And Concurrency Gates
 
 ```bash
 python3 scripts/test_transactional_delta_lifecycle.py \
@@ -145,124 +95,70 @@ python3 scripts/test_same_index_writer_concurrency_temp_pg.py \
 
 python3 scripts/test_eventual_semantic_maintenance_fairness.py \
     --model-path /path/to/model-checkout
-```
 
-The first is a 21-gate BM25-and-SAE transaction suite. It covers
-commit-prepared, rollback-prepared, deterministic late-pre-commit failure,
-old/new statement snapshots, savepoint rollback, non-HOT `indexUnchanged`,
-NULL and oversized transitions, append-only callback publication, restart,
-VACUUM-only physical reclamation, and zero-debt convergence. Neither
-`PRE_COMMIT` nor `PRE_PREPARE` may publish a descendant manifest.
-
-The second runs eight semantic writers, eight readers, maintenance, and VACUUM
-together, then alternates four insert/delete-compaction cycles. It requires
-exact normal/oracle results, zero final debt, and a physical relation size that
-plateaus within two active generation footprints. Before that stress phase, it
-also forces the no-prefix online tail-handoff fallback, restarts PostgreSQL
-with the carried tail active, and proves exact counters, visibility, and
-subsequent reclamation.
-
-The fairness gate also holds maintenance locks across durable writes and a
-postmaster restart. With no new query or DML wakeup, catalog reconciliation must
-drain five default/explicit-eventual SAE indexes and one realtime BM25 index.
-This proves that volatile work-hint loss does not strand any automatic
-consistency policy after restart.
-
-The focused concurrency smoke verifies that the canonical `ii42_search(...)`
-route remains bounded while another transaction holds unrelated row locks:
-
-```bash
 python3 scripts/test_unified_query_concurrency_smoke.py \
     --dbname contrib_regression
 ```
 
-## Page-Native V3 Acceptance
+These isolate transaction callbacks, writer serialization, semantic
+completion fairness, restart reconciliation, query admission, and bounded
+storage under sustained CRUD. They must compare result identities, order, and
+scores with the independent oracle rather than merely checking that SQL
+completed.
 
-The product gate compares page-native v3 results with the independent
-full-overlay/golden oracle across checked-root, active/pending L0, compaction,
-VACUUM, restart, and `REINDEX` states:
+## Page-Native Exactness And Memory
 
 ```bash
 python3 scripts/test_p2_mutable_lifecycle_smoke.py \
     --model-path /path/to/model-checkout \
-    --output /tmp/ii42-v3-mutable-lifecycle.json
+    --output /tmp/ii42-page-native-lifecycle.json
 
 python3 scripts/test_backend_memory_ownership.py \
     --model-path /path/to/model-checkout \
-    --output /tmp/ii42-v3-backend-memory.json
+    --output /tmp/ii42-backend-memory.json
+
+python3 scripts/test_convergent_segment_read_smoke.py
+python3 scripts/test_convergent_vacuum_frontier_smoke.py
 ```
 
-Acceptance requires exact rows/order and the frozen score tolerance, zero
-corpus scans, zero foreground document inference, bounded query-specific L0
-projection, and no index-sized retained backend state. Cache clear, eviction,
-cold restart, and standby reconstruction may affect latency only.
+Acceptance requires:
 
-Legacy complete-cache and generation-waiter programs were retired under ARCH-3.
-Their checked reports and raw evidence remain historical diagnostics, but their
-decoded-cache publication or capacity expectations are not v3 product gates.
+- exact result rows/order and documented float tolerance;
+- checked-root plus snapshot-visible linked-L0 parity;
+- exactness before and after seal, compaction, fold, `VACUUM`, and restart;
+- bounded query-specific L0 projection and no corpus scan;
+- no foreground document inference;
+- bounded backend private memory and worker-owned model sessions;
+- storage plateau for a fixed live set after reader-safe reclamation.
 
-## Core And Resident Regressions
+Cache clear, eviction, and cold warmup may change latency only. Disposable
+residency is never correctness evidence.
 
-Run the repository's PostgreSQL regressions against isolated temporary
-instances. BM25 core coverage exercises page-native cold and warm reads;
-model-backed coverage uses the required shared runtime tests and exact query
-parity. This also avoids testing a library already resident in a long-lived
-PostgreSQL server:
-
-```bash
-python3 scripts/test_extension_regression_temp_pg.py \
-    --pg-bin /opt/homebrew/opt/postgresql@18/bin
-```
-
-`make installcheck` remains suitable for a fresh CI cluster. On a developer
-machine it may connect to a long-lived server whose preloaded `ii42` library
-cannot be replaced without a restart, so it is not the preferred local gate.
-
-Preload lifecycle coverage verifies the current convergent root independently
-of the test-only decoded oracle:
+## Shared Runtime And Preload
 
 ```bash
 python3 scripts/test_shared_preload_lifecycle_closure.py \
     --bindir /opt/homebrew/opt/postgresql@18/bin
+
 python3 scripts/test_shared_preload_auto_preload.py \
     --bindir /opt/homebrew/opt/postgresql@18/bin
+
+python3 scripts/test_runtime_service_required_smoke.py
+python3 scripts/test_runtime_service_privilege_smoke.py
+python3 scripts/test_runtime_service_restart_smoke.py
 ```
 
-Both gates require fresh v3 roots to prewarm relation pages through
-PostgreSQL shared buffers and retain only exact-root markers in the II-42
-registry. Historical v2 arena payload admission, pressure eviction, and
-obsolete-generation reports are not current product qualification. A v3 root
-may be larger than the II-42 arena because its relation pages remain in
-PostgreSQL shared buffers.
+These gates require semantic operation to fail closed without the shared
+runtime, enforce privilege boundaries, validate worker restart/liveness, warm
+relation pages through PostgreSQL shared buffers, and retain only bounded
+markers or derived residency in the II-42 arena.
 
-## Python And Shell Checks
-
-```bash
-python3 -m compileall -q scripts tests
-
-find scripts packaging \
-    -type f -name '*.sh' -print0 \
-    | xargs -0 -n1 bash -n
-
-git diff --check
-```
-
-The release gate checks every active Python module and shell runner, not only
-files modified in the current patch.
-
-## Extension Schema Placement
-
-Verify fresh and explicitly version-pinned installation in a non-`public`
-schema, plus the intentional non-relocatable guard, in an isolated cluster:
+## Schema And Package Boundaries
 
 ```bash
 python3 scripts/test_extension_schema_smoke.py \
     --pg-bin /opt/homebrew/opt/postgresql@18/bin
-```
 
-## Product Maturity Suite
-
-```bash
 python3 scripts/run_product_maturity_suite.py \
     --package-root /path/to/staged/package \
     --source-package-root /path/to/psql_bm25s-package \
@@ -271,36 +167,12 @@ python3 scripts/run_product_maturity_suite.py \
     --output /tmp/ii42-product-maturity.json
 ```
 
-The suite requires both the current staged package and an internally
-consistent historical `psql_bm25s` package. It runs the supported source-table
-migration in the same result set as the unified lifecycle, runtime-service,
-immediate-crash, and pending write/delete recovery gates. Historical II-42
-generation-publication and sidecar tests are research archaeology, not product
-acceptance.
+The package suite verifies the extension binary, control file, install SQL,
+bundled runtime, licenses, and `BUILD-INFO.txt` before database tests. A staged
+package must remain byte-identical throughout qualification.
 
-Before running any database step, the suite requires `BUILD-INFO.txt` to name
-the clean current source commit and pinned ONNX Runtime version. It also checks
-the packaged README, project license, ONNX Runtime license, extension binary,
-control file, install SQL, and bundled runtime. The same package fingerprint
-must remain installed before and after the suite.
-
-The physical-replication smoke runs BM25-only and model-backed indexes through
-all CRUD operations on the primary. It requires WAL replay to preserve one
-atomic generation, document counts, exact native ranking results, REINDEX
-filenode replacement, and final index drop on the standby. Both index modes
-must independently exercise `INSERT`, indexed-column `UPDATE`, and `DELETE`;
-testing one mutation family through each mode is not sufficient.
-
-`--temp-root` may be any writable directory, including a previously absent or
-long path. Cluster data and logs remain below that root; the smoke allocates a
-short-lived Unix-socket directory separately so PostgreSQL socket path limits
-do not make a valid workspace unusable.
-
-The only historical compatibility gate is source-table migration from an
-internally consistent `psql_bm25s` package. It installs II-42 in a separate
-schema, keeps both indexes queryable during concurrent build, verifies exact
-BM25 identity and score parity, tests rollback before cutover, applies CRUD
-through both indexes, and removes the old extension only after validation:
+The only historical product migration gate is source-table migration from a
+self-consistent `psql_bm25s` package:
 
 ```bash
 python3 scripts/test_psql_bm25s_source_migration_smoke.py \
@@ -310,50 +182,45 @@ python3 scripts/test_psql_bm25s_source_migration_smoke.py \
     --output /tmp/ii42-source-migration.json
 ```
 
-This test does not load an old II-42 catalog or payload. A mismatched
-`psql_bm25s` control/SQL/binary installation is rejected before migration.
-When the current staged paths are provided, both options are mandatory and the
-temporary cluster loads the candidate II-42 binary and catalog directly rather
-than accepting a separately installed system copy. The full maturity suite may
-omit them only after its package preflight proves the installed and staged
-artifacts byte-identical.
+It keeps both products queryable during side-by-side validation, exercises
+CRUD, and removes the old extension only after result and dependency checks.
+Intermediate II-42 experiment catalogs are not a compatibility target.
 
-The runtime-service smoke also forces `work_mem = '64kB'` for a 4,096-document
-model-backed `CREATE INDEX` and `REINDEX`. It requires an atomic generation,
-unchanged document count, a rotated generation id after rebuild, successful
-native query results, and `rebuild_builder=semantic_stream`. This is the
-regression gate for bounded semantic sorting and streamed publication.
+## Restart And Replication
 
-## Performance
+`scripts/test_replication_lifecycle_smoke.py` must run BM25 and semantic-enabled
+indexes through create, CRUD, maintenance, `VACUUM`, restart, `REINDEX`, replay,
+promotion readiness, and drop. Primary and standby must agree on checked-root
+contract, document count, readiness, and representative ordered results.
 
-Performance validation must separate:
+Logical replication copies source rows rather than index relations and is
+validated by independently building the subscriber index.
 
-- BM25-only query throughput;
-- `sae = true` query encoding and native posting traversal;
-- `CREATE INDEX` and rebuild encoding cost;
-- single-text versus build-batch atom/weight parity;
-- runtime runs, encoded texts, average build batch, and inference wall share;
-- realtime commit latency;
-- eventual convergence latency;
-- resident and cold-start memory.
+## Performance Qualification
 
-Use the same schema and `ii42_search(...)` call shape for both index types.
-Avoid benchmark-only publication paths that applications cannot use.
-The product benchmark also verifies that build batches exceed one while the
-subsequent `ii42_search(...)` phase retains one encoded text per runtime run.
-Benchmark PostgreSQL work directories are removed after shutdown by default;
-use `--keep-pg` only when the complete diagnostic cluster must remain running.
+Performance work is a separate evidence gate. It must measure the same
+installed page-native product path used by applications and keep these surfaces
+separate:
 
-Provider validation must cover both capability and model compatibility.
-Availability-only fixtures are insufficient: `auto` must fall back to CPU for
-a checkout validated only on CPU, and an explicit unvalidated accelerator must
-fail without terminating PostgreSQL.
+- BM25 query throughput and tail latency;
+- semantic query encoding plus posting traversal;
+- build and `REINDEX` encoding throughput;
+- eventual completion latency under sustained writes;
+- batch versus single-text atom/weight parity;
+- worker/session RSS, backend private memory, and storage plateau;
+- cold versus warm relation-page behavior.
 
-## Native Qrels
+Query encoding remains single-text. Only build and maintenance document work
+may batch. Do not copy historical measurements into product claims; publish
+new numbers only with a reproducible workload, package fingerprint, hardware,
+provider, raw artifacts, and current dataset.
 
-Quality evaluation must query relation-owned indexes through `ii42_search` and
-join results back to the corpus table by TID. The document identifier column is
-explicit because product tables commonly use either `id` or `doc_id`:
+See [Performance Evidence](performance/README.md).
+
+## Native Quality Evaluation
+
+Quality evaluation must query relation-owned indexes through
+`ii42_search(...)` and join TIDs back to the corpus table:
 
 ```bash
 python3 scripts/evaluate_ii42_native_qrels.py \
@@ -362,66 +229,16 @@ python3 scripts/evaluate_ii42_native_qrels.py \
     --schema bench \
     --table docs \
     --id-column id \
-    --index bm25=bench.docs_body_ii42_idx \
-    --index p2=bench.docs_body_semantic_idx \
+    --index bm25=bench.docs_body_idx \
+    --index semantic=bench.docs_semantic_idx \
     --queries-jsonl /path/to/queries.jsonl \
-    --qrels-json /path/to/quality_qrels.json \
+    --qrels-json /path/to/qrels.json \
     --k 1000 \
     --output-json /tmp/scifact-native-qrels.json
 ```
 
-The evaluator rejects sidecar-owned, non-atomic, invalid, or non-query-ready
-indexes. A sampled/shared candidate surface is a canary, not a substitute for
-the official full corpus.
+The evaluator rejects invalid or non-query-ready indexes. A sampled candidate
+surface is a canary, not a substitute for the official full corpus.
 
-### Batch Encoding Reference Gate
-
-The 2026-07-19 CPU gate used the production P2 compiler checkout on
-`spark-1` with 10,000 synthetic documents. The only manifest difference
-between runs was `runtime_parameters.max_batch_size`.
-
-| Measurement | Batch 1 | Batch 32 |
-| --- | ---: | ---: |
-| Unified index build | 110.420 s | 63.130 s |
-| Runtime inference | 98.818 s | 61.376 s |
-| Runtime requests | 10,000 | 313 |
-| Average build batch | 1.000 | 31.949 |
-| Runtime failures/recoveries | 0 / 0 | 0 / 0 |
-| Index bytes | 5,832,704 | 5,832,704 |
-| Query average batch | 1.000 | 1.000 |
-
-This is a `1.75x` end-to-end build improvement. Single-versus-batch atom
-comparison had zero mismatches, and sampled native query rows were unchanged.
-The query phase remained one text per runtime run in both cases, which is a
-hard product invariant rather than an optimization target.
-
-The corresponding 10,000-document eventual-consistency lifecycle gate measured
-an 8.9 ms foreground CRUD/VACUUM command sequence, about 21.3 s for
-convergence, and
-21.5 s for `REINDEX`. Batch encoding improves full-build throughput. P2.2 adds
-the separately validated relation-owned unified delta for incremental writes;
-bulk DML also uses bounded mutation batches, while query encoding remains
-immediate.
-
-These values are CPU-only. The P2 checkout is validated for
-`CPUExecutionProvider`, so they make no CUDA throughput claim.
-
-## Convergent Retirement Statistics Gate
-
-`scripts/test_convergent_segment_read_smoke.py` includes a differential
-UPDATE/DELETE fixture for convergent v3. Before `VACUUM`, it requires the live
-business-ID set to match a fresh `REINDEX` oracle while preserving measurable
-score drift from still-unretired tuple versions. After
-`VACUUM (INDEX_CLEANUP ON)`, it requires exact business-ID, rank, and score
-parity for multiple terms. This prevents an accidental return to a
-whole-table query overlay while enforcing the documented
-`vacuum_convergent` boundary.
-
-`scripts/test_convergent_vacuum_frontier_smoke.py` extends this gate beyond the
-131,072-record linked-L0 hard frontier. It creates 140,000 documents, injects an
-error after the first 65,536-record document-COW batch, and requires the partial
-publication to remain exact, bounded, independently sealable, resumable, and
-restart-safe. The completed VACUUM may expose at most one active or pending
-sequence fence before maintenance seals it; it must never emit one retirement
-record per document. Both convergent tests are mandatory staged-package steps
-in `scripts/run_product_maturity_suite.py`.
+See [Contribution](contribution.md), [Architecture](architecture-and-design.md),
+and [Semantic Index Operations](examples/semantic-index-operations.md).

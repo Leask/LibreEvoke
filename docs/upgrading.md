@@ -39,8 +39,8 @@ SELECT ii42_index_status('docs_search_idx'::regclass);
 
 Reset every explicitly stored BM25-only scoring, tokenizer, field, delta, and
 overlay option before enabling SAE. Until `REINDEX` publishes a matching
-generation, status reports a physical-layout mismatch and `ii42_search(...)`
-fails closed.
+checked root, status reports a physical-layout mismatch and
+`ii42_search(...)` fails closed.
 
 Validate a real application query before restoring traffic:
 

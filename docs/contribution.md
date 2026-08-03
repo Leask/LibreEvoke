@@ -144,5 +144,5 @@ maintained in the
 Release and deployment changes must preserve the
 [BM25 migration contract](upgrading.md). The mutable lifecycle suite must
 continue to prove that a current `sae = false` relation fails closed during
-the reloption transition and becomes a valid `sae = true` generation only
-after `REINDEX`.
+the reloption transition and becomes a valid `sae = true` page-native index
+only after `REINDEX` publishes the matching checked root.
