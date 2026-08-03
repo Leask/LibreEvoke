@@ -1376,6 +1376,28 @@ def check_c_contract(errors: list[str]) -> None:
         errors.append(
             f'{AM_SOURCE_PATH.name}: retired preload warning state remains'
         )
+    identity_definition = 'bool\nii42_am_generation_identity_matches('
+    identity_declaration = 'bool ii42_am_generation_identity_matches('
+    if AM_SOURCE_PATH.read_text(encoding='utf-8').count(
+        identity_definition
+    ) != 0:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: generation identity returned to AM'
+        )
+    if AM_META_SOURCE_PATH.read_text(encoding='utf-8').count(
+        identity_definition
+    ) != 1:
+        errors.append(
+            f'{AM_META_SOURCE_PATH.name}: generation identity definition '
+            'must be unique'
+        )
+    if AM_META_HEADER_PATH.read_text(encoding='utf-8').count(
+        identity_declaration
+    ) != 1:
+        errors.append(
+            f'{AM_META_HEADER_PATH.name}: generation identity declaration '
+            'must be unique'
+        )
     am_allocator_contracts = (
         'Size allocation_size;',
         'entry->mapped_size > entry->allocation_size',

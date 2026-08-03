@@ -30,6 +30,40 @@ ii42_am_meta_uses_convergent_segment_storage(
         meta->storage_version == II42_AM_STORAGE_CONVERGENT_SEGMENTS;
 }
 
+bool
+ii42_am_generation_identity_matches(
+    const ii42_am_meta_page *cached,
+    const ii42_am_meta_page *current
+)
+{
+    if (cached == NULL || current == NULL)
+    {
+        return false;
+    }
+
+    if (cached->magic != current->magic ||
+        cached->version != current->version ||
+        cached->page_kind != current->page_kind ||
+        cached->cache_epoch != current->cache_epoch ||
+        cached->storage_version != current->storage_version ||
+        cached->source_type != current->source_type)
+    {
+        return false;
+    }
+
+    if (!ii42_am_meta_uses_convergent_segment_storage(current))
+    {
+        return false;
+    }
+
+    /* The checked v3 read-root blob is the complete physical identity. */
+    return memcmp(
+        cached->segment_read_root_bytes,
+        current->segment_read_root_bytes,
+        sizeof(current->segment_read_root_bytes)
+    ) == 0;
+}
+
 void
 ii42_am_require_convergent_segment_storage(
     const ii42_am_meta_page *meta

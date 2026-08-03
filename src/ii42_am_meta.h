@@ -74,6 +74,10 @@ typedef struct ii42_am_convergent_mutation_debt
 bool ii42_am_meta_uses_convergent_segment_storage(
     const ii42_am_meta_page *meta
 );
+bool ii42_am_generation_identity_matches(
+    const ii42_am_meta_page *cached,
+    const ii42_am_meta_page *current
+);
 void ii42_am_require_convergent_segment_storage(
     const ii42_am_meta_page *meta
 );
