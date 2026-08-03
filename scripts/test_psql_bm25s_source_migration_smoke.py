@@ -190,7 +190,6 @@ def relation_exists(
 
 def require_current_index(
     conn: psycopg.Connection[Any],
-    expected_docs: int,
 ) -> dict[str, Any]:
     row = conn.execute(
         "SELECT ii42_ext.ii42_index_status('docs_new_idx'::regclass)"
@@ -201,14 +200,73 @@ def require_current_index(
     generation = status.get('generation')
     if (
         status.get('query_ready') is not True
+        or status.get('index_valid') is not True
+        or status.get('index_ready') is not True
         or status.get('index_type') != 'bm25s'
         or not isinstance(generation, dict)
         or generation.get('atomic') is not True
         or generation.get('valid') is not True
-        or int(generation.get('docs', -1)) != expected_docs
     ):
         raise AssertionError(f'current ii42 index is not ready: {status}')
     return status
+
+
+def current_index_is_converged(
+    status: dict[str, Any],
+    expected_docs: int,
+) -> bool:
+    generation = status.get('generation')
+    details = status.get('details')
+    if not isinstance(generation, dict) or not isinstance(details, dict):
+        return False
+    delta = generation.get('delta')
+    if not isinstance(delta, dict):
+        return False
+    return (
+        generation.get('docs_scope') == 'sealed_generation'
+        and int(generation.get('docs', -1)) == expected_docs
+        and int(generation.get('sealed_docs', -1)) == expected_docs
+        and int(delta.get('records', -1)) == 0
+        and int(details.get('pending_writes', -1)) == 0
+        and int(details.get('pending_deletes', -1)) == 0
+        and int(details.get('delta_records', -1)) == 0
+    )
+
+
+def require_converged_current_index(
+    conn: psycopg.Connection[Any],
+    expected_docs: int,
+) -> dict[str, Any]:
+    status = require_current_index(conn)
+    if not current_index_is_converged(status, expected_docs):
+        raise AssertionError(
+            f'current ii42 index is not converged: {status}'
+        )
+    return status
+
+
+def maintain_current_index_until_converged(
+    conn: psycopg.Connection[Any],
+    expected_docs: int,
+    max_attempts: int = 16,
+) -> tuple[dict[str, Any], list[str]]:
+    phases: list[str] = []
+    for _attempt in range(max_attempts):
+        status = require_current_index(conn)
+        if current_index_is_converged(status, expected_docs):
+            return status, phases
+        row = conn.execute(
+            "SELECT ii42_ext.ii42_index_maintain("
+            "'docs_new_idx'::regclass)"
+        ).fetchone()
+        phases.append(str(row[0]) if row is not None else '<no result>')
+
+    status = require_current_index(conn)
+    raise AssertionError(
+        'current ii42 index did not converge after '
+        f'{max_attempts} maintenance phases: phases={phases}, '
+        f'status={status}'
+    )
 
 
 def extension_version(
@@ -447,7 +505,7 @@ def main() -> None:
                 WITH (sae = false)
                 '''
             )
-            require_current_index(conn, expected_docs=4)
+            require_converged_current_index(conn, expected_docs=4)
             new_before = new_hits(conn, query)
             assert_hits_match(old_before, new_before)
             assert_source_rows(conn, base_rows)
@@ -472,7 +530,7 @@ def main() -> None:
                 WITH (sae = false)
                 '''
             )
-            require_current_index(conn, expected_docs=4)
+            require_converged_current_index(conn, expected_docs=4)
             assert_hits_match(old_before, new_hits(conn, query))
 
             conn.execute(
@@ -491,11 +549,16 @@ def main() -> None:
                 "SELECT public.psql_bm25s_index_maintain("
                 "'docs_old_idx'::regclass)"
             )
-            conn.execute(
-                "SELECT ii42_ext.ii42_index_maintain("
-                "'docs_new_idx'::regclass)"
+            assert_hits_match(
+                old_hits(conn, updated_query),
+                new_hits(conn, updated_query),
             )
-            require_current_index(conn, expected_docs=4)
+            _status, maintenance_phases = (
+                maintain_current_index_until_converged(
+                    conn,
+                    expected_docs=4,
+                )
+            )
             assert_hits_match(
                 old_hits(conn, updated_query),
                 new_hits(conn, updated_query),
@@ -511,7 +574,7 @@ def main() -> None:
                 raise AssertionError(
                     'dropping psql_bm25s changed the ii42 extension'
                 )
-            require_current_index(conn, expected_docs=4)
+            require_converged_current_index(conn, expected_docs=4)
             if new_hits(conn, updated_query) != current_cutover_hits:
                 raise AssertionError(
                     'current query changed after removing psql_bm25s'
@@ -522,6 +585,7 @@ def main() -> None:
                 'current_index_ready': True,
                 'dual_index_crud_parity': True,
                 'old_extension_version': old_version,
+                'bounded_maintenance_phases': maintenance_phases,
                 'pre_cutover_rollback': True,
                 'side_by_side_score_parity': True,
                 'source_rows_preserved': True,
