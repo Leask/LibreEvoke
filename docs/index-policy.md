@@ -1,552 +1,164 @@
 # Index Policy
 
-`ii42` uses one public maintenance switch:
-`consistency`. The option selects the contract between write cost, query
-freshness, and automatic convergence.
+`consistency` controls foreground mutation behavior. It does not choose a
+different index, scorer, or maintenance implementation.
 
-For the complete `CREATE INDEX ... WITH (...)` parameter reference, see
-[Index Parameters](index-parameters.md).
+## Policy Matrix
 
-## Exact-BM25 Consistency Policies
-
-This table describes `sae=false`. Automatic policies append lexical and
-retirement events to the same linked L0 used by the convergent manifest.
-
-| Policy | Best Fit | Query Contract | Write And Convergence |
+| Mode | `realtime` | `eventual` | `manual` |
 | --- | --- | --- | --- |
-| `realtime` | Default for ordinary mutable tables.<br>Committed writes should be searchable immediately. | Exact statement-snapshot row visibility through folds, immutable extents, and linked L0.<br>Before `VACUUM`, superseded tuple versions may still affect corpus statistics but cannot be returned.<br>Unrepresentable same-transaction state fails closed. | Appends exact events in transaction callbacks; bounded post-transaction maintenance seals and compacts them.<br>`VACUUM (INDEX_CLEANUP ON)` publishes exact retirement statistics.<br>`INSERT`, `UPDATE`, `DELETE`, and `VACUUM` participate automatically. |
-| `eventual` | Large RAG and AI knowledge-base tables.<br>Foreground cost matters more than immediate structural convergence. | Committed lexical events remain exact through linked L0 while read shape may be temporarily fragmented. | Records exact durable events.<br>Bounded workers seal, compact, and fold later. |
-| `manual` | Mostly static corpora, benchmarks, and explicit refresh jobs. | Reads the pinned manifest root.<br>Emits a stale-index `NOTICE` when pending stale state exists. | Marks stale with lightweight counters.<br>No self-triggered maintenance.<br>Use explicit maintenance APIs or an external scheduler. |
+| BM25 | Supported; default | Supported | Supported |
+| `sae = true` | Rejected | Supported; default | Rejected |
 
-## Semantic-Enabled Policy Specialization
+SAE is eventual-only because document inference belongs to shared workers, not
+foreground DML.
 
-`sae=true` is eventual-only. Omitting `consistency` selects `eventual`;
-explicit `realtime` and `manual` definitions fail before index publication.
-Foreground mutation appends exact lexical-pending records without model
-inference. The worker completes semantic postings in bounded batches, then
-uses later bounded actions to seal or compact an eligible interval. Both
-states share the relation, document authority, linked L0, scorer, and
-maintenance APIs; there is no semantic side delta.
+## BM25 Policies
 
-SAE has no per-index rebuild threshold. Physical linked-L0 bounds, periodic
-reconciliation, and one-action worker rounds own convergence. They never
-authorize foreground inference or a hidden whole-heap rebuild.
+### Realtime
 
-When the active SAE manifest is healthy and its runtime contract still
-matches, automatic maintenance reads only the selected immutable segments,
-linked-L0 interval, COW metadata, and retirements. It does not scan source text,
-re-encode unchanged documents, or rebuild unrelated postings. Exact global
-statistics are carried in the same descendant manifest. Explicit `REINDEX` and
-initial build use the heap and infer every live document. Stale, corrupt, or
-contract-incompatible state fails closed until an operator performs explicit
-`REINDEX`; ordinary maintenance does not choose that corpus-wide path.
-
-Semantic candidate traversal validates physical TIDs against the active PostgreSQL
-snapshot. A committed delete therefore cannot consume a returned top-k slot
-before VACUUM records delete debt. This visibility check is candidate-bounded;
-it does not allocate a corpus-sized TID array per query.
-
-## Policy Details
-
-### `realtime`
-
-Use `realtime` for BM25-only mutable tables where results must reflect
-committed writes immediately. It is the BM25 default and is closest to
-PostgreSQL's usual index-freshness expectation. SAE does not support this
-policy.
-
-Internally, the index appends exact mutation records and maintenance debt.
-`PRE_COMMIT` and `PRE_PREPARE` never publish a descendant manifest.
-Canonical reads apply the statement snapshot to inherited folds, immutable
-extents, and linked L0, then perform replacement-chain pruning. Ordinary
-post-transaction maintenance performs
-bounded seal, compaction, and fold work. If a text-like payload cannot fit
-the bounded BM25 L0 format, the write fails closed rather than committing an
-invisible lexical change. Contract drift similarly requires explicit
-`REINDEX`; ordinary maintenance never hides a whole-heap rebuild.
-
-`INSERT`, `UPDATE`, `DELETE`, and `VACUUM` participate in automatic
-maintenance. The physical L0 remains append-only across abort and
-savepoint rollback, while later compaction reclaims records that have no live
-heap tuple. Pending document copies use independently reclaimable transaction
-contexts; a failed savepoint drops them immediately rather than retaining
-inactive rows until the outer transaction ends.
-
-### `eventual`
-
-Use `eventual` for large RAG and AI knowledge-base tables where foreground
-read/write latency matters more than immediate compaction.
-
-Internally, the index is query-first. Writes record durable maintenance debt,
-but foreground queries and writers do not perform long rebuilds. Exact pending
-events remain queryable through linked L0 regardless of whether a volatile
-cache is warm. A mutation that cannot be represented by the current event
-format fails closed rather than committing an invisible lexical change.
-
-Queries stay responsive by design. A private local mini-index may accelerate
-small BM25 tails; all larger state remains exact through page-native traversal
-instead of an unbounded backend cache. Workers rotate, seal, and compact the
-linked L0 from durable physical state, not an operator-selected cache target.
-
-For `sae=true`, every committed lexical-pending record, semantic completion,
-and retirement is part of the
-current progressive query surface. Queries pin one checked root and traverse
-immutable postings plus a bounded query-specific projection of visible linked
-L0; they never silently drop declared state or scan the complete corpus.
-Same-transaction read-your-writes uses that same snapshot-bound projection,
-not an index-sized private cache.
-
-SAE deployments must load `ii42` through `shared_preload_libraries` and
-configure a positive `ii42.shared_generation_cache_size`. That starts the
-shared runtime, arena, and timer-based catch-up supervisor. Each worker
-maintains at most one due index, exits, and uses advisory locks to avoid
-duplicate work on the same index. Urgent and stale work is considered first;
-within that state, query visibility precedes semantic completion, structural
-convergence, and optional workload folds. A database-local fairness cursor
-rotates service within each action class. BM25-only deployments may still use
-lightweight touch wakeups without shared preload. External schedulers use the
-same classifier and comparator through the maintenance helpers. Canceled
-maintenance before the final swap is retryable and leaves the old index plus
-debt intact.
-
-For `sae=true`, every changed text value appends its exact lexical posting map
-and a semantic-pending identity before commit, without invoking the document
-model. Queries score inherited folds, immutable extents, visible
-lexical-pending records, matching semantic completions, and retirements. The worker drains pending
-semantic work first; larger compaction runs only after the eligible prefix is
-complete and may require a later committed maintenance phase. An obsolete
-completion is retired rather than attached to a newer tuple version.
-Compaction remains a bounded background action. It neither changes query
-correctness nor authorizes a full-corpus maintenance action.
-An SAE mutation whose lexical-pending record cannot fit the durable record
-format fails the write; it is never committed without its declared lexical
-state and semantic-pending identity.
-
-### `manual`
-
-Use BM25 `manual` for mostly static corpora, benchmark runs, one-shot imports,
-or deployments that refresh indexes explicitly. SAE does not support this
-policy.
-
-Internally, writes do not record queryable delta payloads or delete tombstones.
-`INSERT` and `UPDATE` mark the index stale and may increment lightweight
-pending-write counters. `VACUUM` marks stale for deletes. The pinned manifest
-remains readable until an explicit maintenance job rebuilds it.
-
-Queries return the current pinned-root result and emit a stale-index `NOTICE`
-when the index has pending stale state. Results are usable, but they are not
-fresh until maintenance runs.
-
-No self-triggered background maintenance runs for this policy. Use
-`ii42_index_maintain(...)`, `ii42_index_try_maintain(...)`,
-`ii42_index_refresh(...)`, or `REINDEX INDEX` on an explicit schedule.
-
-## Defaults and Valid Parameters
-
-When `consistency` is omitted, a BM25 index uses `realtime` and an SAE index
-uses `eventual`. Explicit SAE realtime/manual definitions are rejected.
-
-There are no per-index rebuild thresholds in v3. Page-native visibility is
-independent of maintenance timing. Active and pending linked-L0 frontiers have
-fixed physical bounds; worker hints and periodic reconciliation guarantee that
-even low-rate debt converges without adding a second age scheduler. Global maintenance scheduling is
-controlled by `ii42.maintenance_worker_limit` and
-`ii42.maintenance_timer_interval_ms`; shared-preload startup warmup is
-controlled separately by `ii42.preload_timer_interval_ms` so maintenance
-throttling does not delay resident-cache warmup. Set them in
-`postgresql.conf` and reload or restart PostgreSQL.
-
-## Scenario Presets
-
-Default BM25 realtime index:
+Use for ordinary mutable tables when newly committed lexical evidence must be
+searchable immediately. Writes append exact relation-owned posting changes;
+bounded maintenance later improves physical read shape.
 
 ```sql
-CREATE INDEX docs_body_bm25_idx
-    ON docs USING ii42 (body)
-    WITH (
-        consistency = 'realtime'
-    );
+CREATE INDEX docs_body_idx
+ON docs USING ii42 (body)
+WITH (consistency = 'realtime');
 ```
 
-BM25 query-first knowledge-base index:
+### Eventual
+
+Use when foreground write cost matters more than immediate lexical freshness.
+The index records durable debt and converges automatically. Reads remain
+page-native and MVCC-correct; status exposes outstanding work.
 
 ```sql
-CREATE INDEX docs_body_bm25_idx
-    ON docs USING ii42 (body)
-    WITH (
-        consistency = 'eventual'
-    );
+CREATE INDEX docs_body_idx
+ON docs USING ii42 (body)
+WITH (consistency = 'eventual');
 ```
 
-BM25 manual-refresh index:
+### Manual
+
+Use for static corpora or deployments with explicit refresh scheduling. DML
+marks the index stale; automatic due-index discovery does not maintain it.
 
 ```sql
-CREATE INDEX docs_body_bm25_idx
-    ON docs USING ii42 (body)
-    WITH (
-        consistency = 'manual'
-    );
+CREATE INDEX docs_body_idx
+ON docs USING ii42 (body)
+WITH (consistency = 'manual');
 ```
 
-Semantic-enabled eventual index (omitting `consistency` is equivalent):
+## Semantic Policy
+
+Omitting `consistency` with `sae = true` selects `eventual`:
 
 ```sql
-CREATE INDEX docs_body_sae_idx
-    ON docs USING ii42 (body)
-    WITH (
-        sae = true,
-        consistency = 'eventual'
-    );
+CREATE INDEX docs_semantic_idx
+ON docs USING ii42 (body)
+WITH (sae = true);
 ```
 
-## Maintenance Mechanics
+Foreground semantic mutation does three bounded things:
 
-Every index stores maintenance metadata on its metapage:
+1. records the exact document version;
+2. publishes lexical evidence;
+3. records semantic-pending state.
 
-- `pending_write_tuples`
-- `pending_delete_tuples`
-- `delta_records`
-- `delta_bytes`
-- `stale`
-- `rebuild_count`
+It performs no document inference. The worker then completes a bounded batch,
+and later attempts may seal, compact, fold, or reclaim the same relation-owned
+state. Lexical and semantic evidence are never published as independent
+indexes.
 
-BM25 realtime/eventual and SAE eventual store exact relation-owned linked-L0
-records.
-BM25-only records contain the source representation needed for exact lexical
-scoring. SAE records progress through exact
-lexical-pending, semantic-completion, quarantine, and retirement states. All
-use the same linked pages, retirement state, counters, and manifest ownership.
-Manual policy does not store queryable delta payloads or materialize delete
-tombstones; its counters are only stale-state signals for explicit refresh
-tooling.
+If semantic completion cannot progress, the bounded mutation/admission limits
+eventually reject additional work rather than allowing unbounded memory or
+storage growth. Existing readable state remains authoritative.
 
-Each automatic-policy append updates the linked-L0 page and metapage counters in
-one PostgreSQL Generic WAL record. Their matching page LSN is a lifecycle gate:
-crash recovery cannot expose event bytes without the corresponding frontier,
-record count, byte count, and maintenance debt.
+## Automatic Maintenance
 
-Query acceleration does not change this ownership. PostgreSQL shared buffers,
-exact-root markers, and optional HOT_FOLD residency are reconstructible. Every
-query still fixes one relation root and uses page-native cursors plus bounded
-matching-L0 scratch; no volatile cache is a relation, WAL state, scheduler
-target, or publication generation.
+The built-in selector orders work by product impact:
 
-For BM25-only text-like indexes, eventual consistency has an important write-path
-optimization: when PostgreSQL reports that an indexed value is unchanged,
-`ii42` can skip storing a full delta payload and batch lightweight debt
-until commit. This is the path intended for large backfills that update
-non-indexed columns on knowledge-base tables.
+1. query-visibility obligations;
+2. semantic completion;
+3. structural convergence;
+4. optional workload folds;
+5. reclamation when reader fencing permits reuse.
 
-`DELETE` cleanup is synchronized through normal PostgreSQL `VACUUM`. Automatic
-policies use the relation-owned tombstone stream. Semantic-enabled queries also
-check candidate TIDs against the current snapshot immediately, so deleted rows
-cannot consume top-k slots before VACUUM materializes the tombstone. In manual
-policy, VACUUM marks the index stale.
+One attempt publishes at most one bounded action. It captures the current root
+and eligible linked-L0 frontier, builds descendants outside authority, then
+revalidates before one WAL-logged root switch. Concurrent later commits remain
+visible and are not consumed by the older attempt.
 
-PostgreSQL supplies VACUUM with a deadness callback rather than a dead-TID
-list. The access method visits the authoritative fixed-depth COW document
-directory and bounded linked L0, asks the callback about each live indexed TID,
-and publishes exact retirements in bounded COW batches. Discovery is therefore
-`O(document slots + bounded L0)`, but it never decodes posting payloads or
-allocates a corpus-sized deleted-row bitmap. VACUUM pins the root writer barrier
-through retirement publication. PostgreSQL cannot recycle a dead tuple's TID
-before the corresponding old posting is hidden.
+Worker hints reduce latency but are not durable authority. Periodic catalog
+reconciliation rediscovers automatic-policy debt after restart or lost hints.
 
-## Parameters
-
-Core policy parameter:
-
-| Parameter | Default | Applies to | Meaning |
-| --- | --- | --- | --- |
-| `consistency` | `'realtime'` for BM25; `'eventual'` for SAE | all indexes | BM25 accepts realtime, eventual, or manual. SAE accepts eventual only. |
-
-Shared-preload parameters:
-
-| Parameter | Default | Meaning |
-| --- | --- | --- |
-| `auto_preload` | `0` | Best-effort shared-preload priority. `0` disables proactive background preload only. Positive values mark the index for background preload when `ii42` is loaded through `shared_preload_libraries` and `ii42.shared_generation_cache_size` is positive. Larger values are attempted first; equal values have no ordering guarantee. |
-
-`auto_preload` is independent of `consistency`: it controls proactive checked-
-root page warming and optional HOT_FOLD residency, not write/query freshness.
-Eviction may change cold latency but cannot change results. Small BM25-only
-indexes may use the documented bounded backend compatibility path when no
-shared tier exists. SAE always requires shared preload and never loads model or
-index-sized state into a query backend.
-
-Global maintenance GUCs:
-
-| GUC | Default | Meaning |
-| --- | --- | --- |
-| `ii42.maintenance_worker_limit` | `1` | Extension-level worker cap, clamped to PostgreSQL `max_worker_processes`. |
-| `ii42.preload_timer_interval_ms` | `1000` | Shared-preload warmup interval. Each warmup cycle drains all currently due marked indexes in priority order; values below `1000` are clamped to one second. |
-| `ii42.maintenance_timer_interval_ms` | `60000` | Rebuild/catch-up interval and no-preload touch cooldown; values below `1000` are clamped to one second. |
-| `ii42.maintenance_rebuild_memory_budget` | `32768MB` | Automatic rebuild memory admission budget. Workers use the standard in-memory builder only when its estimate has substantial headroom and the active payload is small enough for the in-memory path, fall back to compact for smaller medium payloads, then to the spill builder, and skip with `reason=memory_budget` when no estimate fits. |
-These GUCs are global `SIGHUP` settings. Configure them through PostgreSQL
-configuration and reload or restart the server; they are not per-index
-reloptions and are not meant to be adjusted per query session.
-
-Example service configuration:
-
-```conf
-shared_preload_libraries = 'ii42'
-ii42.shared_generation_cache_size = '64GB'
-ii42.maintenance_worker_limit = 1
-ii42.preload_timer_interval_ms = 1000
-ii42.maintenance_timer_interval_ms = 60000
-ii42.maintenance_rebuild_memory_budget = '32768MB'
-```
-
-Equivalent SQL configuration for a running cluster:
+## Operator Functions
 
 ```sql
-ALTER SYSTEM SET ii42.shared_generation_cache_size = '64GB';
-ALTER SYSTEM SET ii42.maintenance_worker_limit = '1';
-ALTER SYSTEM SET ii42.preload_timer_interval_ms = '1000';
-ALTER SYSTEM SET ii42.maintenance_timer_interval_ms = '60000';
-ALTER SYSTEM SET ii42.maintenance_rebuild_memory_budget = '32768MB';
-SELECT pg_reload_conf();
+SELECT ii42_index_status('docs_body_idx'::regclass);
+SELECT * FROM ii42_index_details('docs_body_idx'::regclass);
+SELECT ii42_index_policy_recommend(
+    'docs_body_idx'::regclass,
+    'balanced'
+);
+
+SELECT ii42_index_try_maintain('docs_body_idx'::regclass);
+SELECT ii42_index_maintain('docs_body_idx'::regclass);
+SELECT * FROM ii42_index_maintain_due(4);
 ```
 
-`pg_reload_conf()` applies the four maintenance and timer settings. The
-`shared_generation_cache_size` value is recorded by `ALTER SYSTEM` but does not
-take effect until PostgreSQL restarts. It also requires `ii42` in
-`shared_preload_libraries`, which is itself a restart-level deployment change.
+- Prefer `try_maintain` for unattended work because it does not wait on a busy
+  publication boundary.
+- Use `maintain` when the caller is allowed to wait.
+- `maintain_due` is revoked from `PUBLIC`; run it as a trusted role that owns
+  its target indexes.
+- `ii42_index_policy_recommend(...)` is advisory and does not mutate options.
+  For SAE it always recommends eventual.
 
-Indexes opt into proactive warmup with a reloption:
-
-```sql
-ALTER INDEX docs_bm25_idx SET (auto_preload = 1);
-```
-
-`auto_preload` changes residency priority only. It does not make an index
-fresher or change scoring. Rebuild eligibility still comes from stale/pending
-maintenance state plus the automatic builder admission rules below.
-
-## Full-Rebuild Builder Selection
-
-Normal convergent maintenance does not use this ladder; it performs bounded
-manifest transitions described below. `maintenance_rebuild_memory_budget`
-applies only to an operator-requested full build/refresh path. Unsupported
-storage and contract drift fail closed and require explicit `REINDEX`; they do
-not enter this ladder from ordinary maintenance.
-
-| Builder | Automatic admission condition | Operational intent |
-| --- | --- | --- |
-| `semantic_stream` | Model-backed retained document maps, `work_mem`, and bounded encoder state fit the budget. | Unified posting pairs, impact-head starts, sort runs, and compact payload use PostgreSQL temporary files; publication is page-streamed. |
-| `standard` | `standard_estimated_bytes <= budget_bytes * 0.60` and active payload is below the standard-builder payload cap. | Fast path for genuinely small indexes with large memory headroom. |
-| `compact` | Standard was rejected, `compact_estimated_bytes <= budget_bytes * 0.75`, and active payload is below the compact-builder payload cap. | Lower-memory in-memory path for smaller medium indexes. |
-| `spill` | Compact was rejected and `spill_estimated_bytes <= budget_bytes`. | Default safe path for large indexes; spills term entries to PostgreSQL temp files and streams publish. |
-| skip | Spill estimate also exceeds `budget_bytes`. | Keep the readable current root and report `reason=memory_budget`. |
-
-`semantic_stream` is selected independently of the BM25 builder ladder. The
-standard and compact payload caps are hard-coded safety rails in addition
-to the budget headroom. They prevent large payloads from entering builders with
-known live-memory overlap or PostgreSQL single-allocation risk. The current
-code uses a standard-builder cap of `1GB` active payload and a compact-builder
-cap of `512MB` active payload. Larger payloads go directly to spill when the
-spill estimate fits.
-
-The estimates are coarse by design:
-
-| Estimate field | Formula | What it approximates |
-| --- | --- | --- |
-| `spill_estimated_bytes` with `semantic_stream` | `2 * (identity bytes + document-start bytes) + work_mem + 32MB` | Power-of-two growth of retained O(documents) maps, external-sort memory, and bounded batch/SPI state. Semantic posting bytes are spilled, not multiplied as resident memory. |
-| `standard_estimated_bytes` | `active_payload_bytes * 6` | Raw docs, term stats, COO arrays, CSC arrays, serialized bytes, and allocator overhead. |
-| `compact_estimated_bytes` | `active_payload_bytes * 4` | Compact term entries plus final arrays and publish state. |
-| `spill_estimated_bytes` | `active_payload_bytes * 2` | Final arrays and streaming publish state after term entries move to PostgreSQL temp files. |
-
-The extra `40%` standard-builder and `25%` compact-builder budget headroom is
-intentional. Rebuild RSS includes allocator fragmentation, PostgreSQL executor
-state, shared-buffer effects, and resident shared-preload pressure that are
-not perfectly captured by the payload multipliers. If a host shows rebuild RSS
-too close to the configured budget, lower the budget or let the headroom push
-more work to spill.
-
-Automatic maintenance and explicit operator rebuilds differ in two important
-ways. Automatic workers skip when no bounded v3 action fits the budget.
-Explicit `CREATE INDEX` / `REINDEX` always scans and derives the complete live corpus
-because the operator requested a controlled rebuild; if no builder is
-admitted, it emits a `NOTICE` and uses the bounded `semantic_stream` or BM25
-spill builder.
-
-The skip result includes `standard_estimated_bytes`,
-`compact_estimated_bytes`, `spill_estimated_bytes`, and `budget_bytes`; use
-those fields to decide whether the configured budget is intentionally
-protective or too low for the deployment. For `semantic_stream`, the spill
-estimate is the semantic workspace estimate and the standard/compact fields are
-zero. BM25 spill moves term entries to PostgreSQL temp files and streams
-publication; semantic stream spills posting pairs, head starts, sort runs, and
-the compact payload.
-
-Inspect current state and the selected automatic builder with:
-
-```sql
-SELECT ii42_generation_cache_state('docs_bm25_idx'::regclass);
-```
-
-For a compact fleet view:
-
-```sql
-SELECT
-    n.nspname || '.' || c.relname AS index_name,
-    ii42_generation_cache_state(c.oid) AS state
-FROM pg_class c
-JOIN pg_namespace n ON n.oid = c.relnamespace
-JOIN pg_am am ON am.oid = c.relam
-WHERE am.amname = 'ii42'
-ORDER BY n.nspname, c.relname;
-```
-
-The state string includes `rebuild_builder`, `standard_estimated_bytes`,
-`compact_estimated_bytes`, `spill_estimated_bytes`, `rebuild_budget_bytes`,
-`payload_health`, `shared_preload_resident`, `active_background_workers`,
-`active_preload_workers`, and `active_index_maintenance_workers`.
-`active_background_workers` is the shared worker-slot count;
-`active_index_maintenance_workers` counts only workers currently rebuilding or
-maintaining an index.
-Maintenance API results include the same builder name when a rebuild actually
-runs.
-
-Online convergence distinguishes true stale data from heap-TID freshness debt.
-Concurrent `indexUnchanged` updates can advance pending counters without
-materialized delta text because the indexed values did not change. Automatic
-SAE maintenance resolves the old TID through its HOT chain and records the
-result in the descendant COW document directory without source-text inference.
-BM25-only eventual indexes may also carry oversized text payloads as pending
-freshness debt for the next threshold-driven rebuild. SAE changes never use
-that lossy fallback. SAE is eventual-only and must durably append the exact
-lexical state and semantic-pending identity before commit; bounded worker
-maintenance supplies semantic completion later.
-
-## Maintenance APIs
-
-- `ii42_index_details(regclass)` reports index metadata, consistency
-  mode, pending writes, pending deletes, delta records, delta bytes, rebuild
-  count, stale state, and active maintenance policy parameters as structured
-  columns.
-- `ii42_index_policy_recommend(regclass, profile text DEFAULT
-  'balanced')` returns a structured recommendation for a workload profile. It
-  is advisory only and does not mutate the index.
-- `ii42_index_maintain(regclass)` rebuilds when pending or stale state
-  exists, and otherwise returns a no-op result.
-- `ii42_index_try_maintain(regclass)` is the non-blocking scheduler
-  primitive. It returns retryable no-op results when locks are busy or the
-  staged payload is invalidated by non-tail-compatible concurrent changes.
-- `ii42_index_maintain_due(max_indexes integer DEFAULT 1)` scans due
-  automatic-policy (`realtime` and `eventual`) indexes owned by the current
-  role in the current database and calls the same non-blocking maintenance
-  primitive. It shares the built-in worker's native classifier and order:
-  query visibility, semantic completion, structural convergence, then optional
-  workload fold, with urgent/stale state and database-local fairness applied
-  consistently.
-- `ii42_index_refresh(regclass)` forces a refresh of the named index.
-- `ii42_generation_cache_clear()` clears bounded backend workspace and
-  best-effort volatile root markers, HOT_FOLD projections, and runtime
-  registry state.
-- `ii42_generation_cache_state(regclass)` reports checked-root health,
-  linked-L0 debt, worker state, shared-runtime capacity, and exact-root or
-  HOT_FOLD residency for one index.
-- `ii42_generation_cache_preload(regclass)` warms manifest-reachable relation
-  pages and records an exact-root marker before application traffic arrives.
-
-For convergent indexes, `ii42_index_try_maintain(...)` performs one bounded
-action selected from semantic completion, pending seal, selective compaction,
-term-local fold, impact specialization, or reclamation. It builds new immutable
-objects outside the current root, validates their recursive closure, then
-publishes one descendant manifest through a small metapage switch. A crash
-before the switch leaves the old root authoritative; a crash after it sees the
-complete descendant.
-
-Optional page reuse requires a non-blocking `AccessExclusiveLock` fence, old
-reader drainage, and exact root revalidation. If the fence is busy, work
-defers or uses append-only allocation; it never blocks foreground traffic or
-trusts an unfenced free page. A concurrent root change makes publication
-retryable. New commits remain in the linked L0 and are not consumed by a worker
-that captured an earlier frontier, so records, bytes, and pending debt become
-visible exactly once.
-
-Semantic-enabled indexes use the identical manifest and L0 lifecycle.
-Lexical-pending, semantic-completion, quarantine, and retirement events are
-ordered records for exact document versions. Maintenance
-may consume only a complete eligible interval and must preserve later events.
-Unsafe or incompatible state retries or fails closed; lexical and semantic
-postings are never published as independent generations.
-
-## Shared Runtime And Residency
-
-Current convergent BM25 and SAE roots remain relation-owned and use PostgreSQL
-shared buffers. Every query validates one exact root and uses page-native
-posting cursors plus bounded matching-L0 scratch. The postmaster-owned arena
-contains runtime queues, exact-root markers, and optional HOT_FOLD residency;
-none is durable or a query-correctness authority.
-
-SAE creation and query require `shared_preload_libraries = 'ii42'` and a
-positive `ii42.shared_generation_cache_size` because ONNX sessions, tokenizers,
-request queues, and runtime health are worker-owned. Query backends never load
-a model or retain index-sized SAE state. Small BM25-only indexes may retain the
-bounded compatibility path documented in
-[Shared Runtime And Residency](shared-generation-cache.md).
-
-`REINDEX`, explicit refresh, and bounded maintenance publish a new root key.
-Existing readers retain their checked relation/snapshot root; new readers see
-the latest valid root. Preload warms relation pages and records an exact-root
-marker. Eviction, restart, and standby replay may make the first read colder but
-cannot change rows or scores. Standbys perform no durable maintenance while in
-recovery; they may only warm replayed relation pages and derived residency.
-
-The retained `ii42_generation_cache_*` names are privileged diagnostics, not
-application query APIs. Their installed fields describe only v3 root health,
-linked-L0 debt, shared-runtime scheduling, and disposable exact-root/HOT_FOLD
-residency.
-
-## Scheduling With pg_cron
-
-`pg_cron` is optional. The extension can already wake a dynamic worker for
-`eventual` indexes when committed write debt, VACUUM cleanup, or later query
-traffic is observed. Use pg_cron only when you want a time-based maintenance
-wakeup.
-
-Minimal setup:
-
-1. Add `pg_cron` to `shared_preload_libraries` and restart PostgreSQL.
-2. Create `pg_cron` in the scheduling database.
-3. Schedule one lightweight SQL maintenance command per target database.
-
-For automatic-policy indexes, schedule the due-index helper:
+The built-in worker already handles automatic policies. `pg_cron` is optional
+and useful only when an operator wants an additional time-based wakeup:
 
 ```sql
 SELECT ii42_index_maintain_due(2);
 ```
 
-For `manual` indexes, schedule explicit index maintenance:
+List manual indexes explicitly; they are never selected by `maintain_due`.
+
+## Preload Policy
+
+`auto_preload` is independent from `consistency`:
 
 ```sql
-SELECT ii42_index_try_maintain('docs_body_bm25_idx'::regclass);
+ALTER INDEX docs_body_idx SET (auto_preload = 10);
 ```
 
-Use `ii42_index_maintain(...)` instead of
-`ii42_index_try_maintain(...)` only when the scheduled job is allowed to
-wait for the required locks. Manual indexes are not discovered by
-`ii42_index_maintain_due(...)`; list them explicitly in the scheduled
-SQL.
+It prioritizes best-effort relation-page warmup and optional exact-root
+HOT_FOLD residency. It does not change freshness, scoring, or durable state.
+Eviction may change cold latency only.
 
-## Operational Guidance
+Semantic indexes require shared preload for model execution regardless of
+`auto_preload`; the option controls proactive warming, not runtime existence.
 
-- Use `realtime` unless there is a clear reason to trade freshness for
-  foreground latency.
-- Use `eventual` for large knowledge-base tables where short-term stale search
-  results are acceptable and automatic convergence is desired.
-- Use `manual` for static benchmark paths, one-shot imports, or systems where
-  index refresh is controlled by an external job.
-- Monitor maintenance with
-  `ii42_index_details('index_name'::regclass)`.
-- Prefer `ii42_index_try_maintain(...)` in unattended jobs because it is
-  retryable and avoids waiting on busy locks.
+## `VACUUM`, `REINDEX`, And Drop
 
-Representative benchmark summaries are collected in
-[Mutable Maintenance Benchmarks](performance/mutable-maintenance-benchmarks.md).
-The archived detailed checkpoint report is stored in
-[Index Maintenance Benchmark](performance/reports/index-maintenance-benchmark.md).
-For the implemented segmented publish, catch-up, crash, preload, and
-lower-memory rebuild design, see
-[Reliable Maintenance and Generation Lifecycle](reliable-maintenance-preload-generations.md).
+- `VACUUM` supplies exact dead-TID retirement. Use
+  `VACUUM (INDEX_CLEANUP ON)` when testing immediate retirement convergence.
+- `REINDEX` is the explicit whole-corpus rebuild for changed physical options,
+  model contract, repair, or operator-requested compaction.
+- routine maintenance never silently expands into a corpus scan;
+- `ii42_index_drop(...)` removes either BM25 or semantic-enabled index through
+  the same PostgreSQL lifecycle.
+
+## Operational Defaults
+
+- Start BM25 with `realtime` unless measured write pressure justifies eventual.
+- Use BM25 `manual` only when an external refresh contract is intentional.
+- Use the default eventual-only semantic policy; size shared runtime and worker
+  throughput from measured completion backlog.
+- Monitor `ii42_index_status(...)` for readiness and blocker state, then use
+  `ii42_index_details(...)` for diagnosis.
+- Treat warm residency as acceleration, never as correctness evidence.
+
+For exact reloptions and GUCs see [Index Parameters](index-parameters.md). For
+storage mechanics see [Maintenance Lifecycle](reliable-maintenance-preload-generations.md).
