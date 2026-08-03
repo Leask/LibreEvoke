@@ -5733,6 +5733,35 @@ checkpoint for the policy portion of `ii42_am_options`; no SAE, 2PC,
 replication, RSS, package, or performance matrix was rerun for this mechanical
 move.
 
+#### ARCH-4 Slice 5g: Source Build-Mode Authority
+
+Commit `be56507b` moves the unchanged source-type-to-build-mode enum and
+validator from `ii42_am.c` into `ii42_am_options.c/.h`. Build mode is a
+definition-time projection of source type and indexed-column count, so it
+belongs with the source-schema option authority rather than the pure build
+helpers.
+
+The first attempted placement in `ii42_am_build` was rejected before commit:
+product inventory detected its `ereport()` contract and correctly refused to
+let a pure build-admission module acquire definition-time validation authority.
+The gate was not weakened. The final placement leaves build orchestration,
+storage publication, locks, WAL, scoring, and runtime state unchanged.
+
+- A warning-clean PG18 PGXS build links callers from `ii42_am.o` to the sole
+  definition in `ii42_am_options.o`; the helper is not a public dylib export.
+- Product convergence inventory and `git diff --check` pass.
+- A fresh DESTDIR-staged PG18 artifact passes the isolated extension-schema
+  smoke, binding the evidence to the corrected options-module placement.
+- Repository references and the generated call graph remain the deletion
+  authority. No function or source file is removed merely because its name
+  appears old; removal requires proof that it is absent from direct calls,
+  callback tables, SQL entry points, tests, build manifests, and installed
+  runtime behavior.
+
+Slice 5g is closed. `ii42_am.c` is now 44,228 lines. No score, root, lock,
+WAL, memory, lifecycle, or public API behavior changed, so the full Gate D
+matrix remains deferred until all accepted ARCH-4 slices settle.
+
 For every extraction:
 
 - [x] Move ownership, tests, and documentation together; do not copy logic.
