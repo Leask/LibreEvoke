@@ -6187,6 +6187,40 @@ status-shape equality, HOT_FOLD exactness, semantic fairness, and
 `git diff --check`. The slice is rejected if AM still names preload control,
 entry, hash-slot, arena-offset, or preload-lock storage after the move.
 
+#### ARCH-4 Slice 5t Closure Evidence
+
+Slice 5t is closed by implementation commit `d63389ca`. The preload module now
+owns registry, hash, arena, GUC, admission, eviction, retirement, lease,
+reservation, and status-snapshot state. The AM retains HOT_FOLD codec and
+publication policy, but accesses residency only through typed preload APIs;
+semantic runtime checks only typed preload availability. Product inventory
+rejects a second layout owner, direct private-handle access, or old publisher
+state.
+
+- PostgreSQL 18 ONNX and no-ONNX PGXS builds are warning-clean under `-Werror`;
+  CMake/CTest passes `1/1`. `py_compile`, product inventory, private-symbol and
+  staged-library dependency inspection, and `git diff --check` pass.
+- The staged native lifecycle passes `80/80` at
+  `/tmp/ii42-arch4-preload-native80-final-rerun.json`, including restart
+  HOT_FOLD republication, exact query behavior, CRUD, transaction visibility,
+  reclamation, and bounded query context.
+- Shared preload admission, exact-root residency, eviction, and registry
+  lifecycle pass at `/tmp/ii42-arch4-preload-lifecycle-final.log`.
+- Primary/standby generation replacement and automatic exact-root prewarm pass
+  at `/tmp/ii42-arch4-preload-standby-final.json`; every recovery-side durable
+  maintenance route remains a no-op.
+- Eventual semantic fairness passes at
+  `/tmp/ii42-arch4-preload-semantic-fairness-final.json`: one- and four-worker
+  sustained-ingress scenarios converge, four SAE indexes retain oracle parity,
+  restart reconciliation converges, and the realtime BM25 route remains live.
+- Preload diagnostics are one internally atomic value snapshot under the
+  preload lock. Scheduler telemetry remains a separate diagnostic snapshot;
+  no public contract requires cross-owner point-in-time atomicity.
+
+This closure does not claim that HOT_FOLD codec or publication policy moved out
+of the AM. It closes only preload residency authority and preserves private
+shared-memory ABI version 28 because layout and behavior did not change.
+
 For every extraction:
 
 - [x] Move ownership, tests, and documentation together; do not copy logic.
