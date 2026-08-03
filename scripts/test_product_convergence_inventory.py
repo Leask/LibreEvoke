@@ -4254,6 +4254,34 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
         )
 
     current_sql = CURRENT_SQL_PATH.read_text(encoding='utf-8')
+    segment_smoke = (
+        REPO_ROOT / 'scripts' / 'test_convergent_segment_read_smoke.py'
+    ).read_text(encoding='utf-8')
+    test_hooks = set(
+        re.findall(
+            r'PG_FUNCTION_INFO_V1\((ii42_test_[A-Za-z0-9_]+)\);',
+            am_source,
+        )
+    )
+    smoke_hooks = set(
+        re.findall(r"['\"](ii42_test_[A-Za-z0-9_]+)['\"]", segment_smoke)
+    )
+    if test_hooks != smoke_hooks:
+        errors.append(
+            'ii42_am.c: white-box C hooks must exactly match the isolated '
+            'page-native golden smoke; missing from smoke='
+            f'{sorted(test_hooks - smoke_hooks)!r}, missing from AM='
+            f'{sorted(smoke_hooks - test_hooks)!r}'
+        )
+    installed_test_hooks = sorted(
+        hook for hook in test_hooks if hook in current_sql
+    )
+    if installed_test_hooks:
+        errors.append(
+            f'{CURRENT_SQL_PATH.name}: installed SQL exposes white-box test '
+            f'hooks: {installed_test_hooks!r}'
+        )
+
     state_json_sql = current_sql.split(
         'CREATE FUNCTION ii42_generation_cache_state_json(index_name regclass)',
         maxsplit=1,
