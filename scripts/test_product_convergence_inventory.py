@@ -2235,7 +2235,7 @@ def check_c_contract(errors: list[str]) -> None:
         )
     saturating_u64_functions = (
         ('ii42_u64_saturating_add', 32, 3, 1),
-        ('ii42_u64_saturating_mul', 4, 0, 0),
+        ('ii42_u64_saturating_mul', 4, 6, 0),
     )
     for function, am_callers, build_callers, meta_callers in (
         saturating_u64_functions
@@ -2277,6 +2277,7 @@ def check_c_contract(errors: list[str]) -> None:
         'ii42_am_segment_identity_build_manifest',
         'ii42_am_saturating_add_u32',
         'ii42_am_meta_saturating_add_u32',
+        'ii42_am_rebuild_estimate',
         'ii42_am_rebuild_estimate_add',
         'ii42_am_posting_heat_add_saturating',
         'ii42_am_posting_heat_multiply_saturating',

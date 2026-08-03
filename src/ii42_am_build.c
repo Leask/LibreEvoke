@@ -22,20 +22,6 @@
 #define II42_AM_SEMANTIC_BUILD_FIXED_WORKSPACE_BYTES \
     (UINT64_C(32) * 1024 * 1024)
 
-static uint64
-ii42_am_rebuild_estimate(uint64 payload_bytes, uint64 multiplier)
-{
-    if (multiplier == 0)
-    {
-        return 0;
-    }
-    if (payload_bytes > UINT64_MAX / multiplier)
-    {
-        return UINT64_MAX;
-    }
-    return payload_bytes * multiplier;
-}
-
 void
 ii42_am_rebuild_output_release(ii42_am_rebuild_output *output)
 {
@@ -512,15 +498,15 @@ ii42_am_rebuild_memory_budget_choose(
     }
     if (semantic_streaming)
     {
-        uint64 identity_workspace = ii42_am_rebuild_estimate(
+        uint64 identity_workspace = ii42_u64_saturating_mul(
             workload->identity_source_bytes,
             8
         );
-        uint64 delta_workspace = ii42_am_rebuild_estimate(
+        uint64 delta_workspace = ii42_u64_saturating_mul(
             workload->mutation_bytes,
             4
         );
-        uint64 sort_workspace = ii42_am_rebuild_estimate(
+        uint64 sort_workspace = ii42_u64_saturating_mul(
             (uint64) Max(work_mem_kb, 0),
             1024
         );
@@ -563,15 +549,15 @@ ii42_am_rebuild_memory_budget_choose(
      * every builder, so only document maps, work_mem, and bounded batch state
      * count toward backend memory admission.
      */
-    standard_estimated_bytes = ii42_am_rebuild_estimate(
+    standard_estimated_bytes = ii42_u64_saturating_mul(
         payload_bytes,
         II42_AM_REBUILD_MEMORY_ESTIMATE_MULTIPLIER
     );
-    compact_estimated_bytes = ii42_am_rebuild_estimate(
+    compact_estimated_bytes = ii42_u64_saturating_mul(
         payload_bytes,
         II42_AM_COMPACT_REBUILD_MEMORY_ESTIMATE_MULTIPLIER
     );
-    spill_estimated_bytes = ii42_am_rebuild_estimate(
+    spill_estimated_bytes = ii42_u64_saturating_mul(
         payload_bytes,
         II42_AM_SPILL_REBUILD_MEMORY_ESTIMATE_MULTIPLIER
     );
