@@ -1289,6 +1289,93 @@ def check_c_contract(errors: list[str]) -> None:
             f'{AM_SOURCE_PATH.name}: shared arena ABI predates logical '
             'allocation tracking'
         )
+    scheduler_start = source.find(
+        'typedef struct ii42_am_scheduler_control'
+    )
+    scheduler_end = source.find(
+        '} ii42_am_scheduler_control;',
+        scheduler_start,
+    )
+    preload_start = source.find(
+        'typedef struct ii42_am_shared_preload_control'
+    )
+    preload_end = source.find(
+        '} ii42_am_shared_preload_control;',
+        preload_start,
+    )
+    scheduler_body = (
+        source[scheduler_start:scheduler_end]
+        if scheduler_start >= 0 and scheduler_end > scheduler_start
+        else ''
+    )
+    preload_body = (
+        source[preload_start:preload_end]
+        if preload_start >= 0 and preload_end > preload_start
+        else ''
+    )
+    for required in (
+        'active_background_workers',
+        'work_hints[II42_AM_WORK_HINT_CAPACITY]',
+        'reconcile_dbs[II42_AM_RECONCILE_DB_CAPACITY]',
+        'semantic_telemetry[II42_AM_SEMANTIC_TELEMETRY_CAPACITY]',
+        'posting_heat[II42_AM_POSTING_HEAT_CAPACITY]',
+    ):
+        if required not in scheduler_body:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: scheduler control is missing '
+                f'{required!r}'
+            )
+    for forbidden in (
+        'arena_size',
+        'entry_capacity',
+        'ii42_am_shared_preload_entry entries',
+    ):
+        if forbidden in scheduler_body:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: scheduler control acquired cache '
+                f'authority {forbidden!r}'
+            )
+    for required in (
+        'Size arena_size;',
+        'Size used;',
+        'uint32 entry_capacity;',
+        'uint32 hash_capacity;',
+        'ii42_am_shared_preload_entry entries[FLEXIBLE_ARRAY_MEMBER];',
+    ):
+        if required not in preload_body:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: preload control is missing '
+                f'{required!r}'
+            )
+    for forbidden in (
+        'active_background_workers',
+        'work_hints[',
+        'reconcile_dbs[',
+        'semantic_telemetry[',
+        'posting_heat[',
+        'last_preload_warning_time',
+    ):
+        if forbidden in preload_body:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: preload control reacquired '
+                f'scheduler authority {forbidden!r}'
+            )
+    for required in (
+        '#define II42_AM_SCHEDULER_MAGIC',
+        '#define II42_AM_SCHEDULER_VERSION',
+        'RequestAddinShmemSpace(ii42_am_scheduler_shmem_size());',
+        '"ii42 scheduler state",',
+        'static ii42_am_scheduler_control *ii42_shared_scheduler = NULL;',
+    ):
+        if required not in source:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: shared-state split is missing '
+                f'{required!r}'
+            )
+    if 'last_preload_warning_time' in source:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: retired preload warning state remains'
+        )
     am_allocator_contracts = (
         'Size allocation_size;',
         'entry->mapped_size > entry->allocation_size',

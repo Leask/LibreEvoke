@@ -133,8 +133,10 @@
      II42_STORAGE_FLAG_HAS_EMPTY_TOKEN |                              \
      II42_STORAGE_FLAG_HAS_EXACT_STATS)
 #define II42_AM_MAINTENANCE_WORKER_LOCK_TAG UINT32_C(0x32534257)
+#define II42_AM_SCHEDULER_MAGIC UINT32_C(0x53433249)
+#define II42_AM_SCHEDULER_VERSION 1
 #define II42_AM_SHARED_PRELOAD_MAGIC UINT32_C(0x50323542)
-#define II42_AM_SHARED_PRELOAD_VERSION 27
+#define II42_AM_SHARED_PRELOAD_VERSION 28
 #define II42_AM_SHARED_PRELOAD_MIN_ENTRIES 1024
 #define II42_AM_SHARED_PRELOAD_MAX_ENTRIES 65536
 #define II42_AM_SHARED_PRELOAD_ENTRY_TARGET_BYTES (4 * 1024 * 1024)
@@ -589,20 +591,14 @@ typedef struct ii42_am_local_posting_heat
     ii42_posting_heat_observation observation;
 } ii42_am_local_posting_heat;
 
-typedef struct ii42_am_shared_preload_control
+typedef struct ii42_am_scheduler_control
 {
     uint32 magic;
     uint32 version;
-    Size arena_size;
-    Size used;
     uint32 active_background_workers;
     uint32 pending_maintenance_worker_launches;
     uint32 active_preload_workers;
     uint32 active_index_maintenance_workers;
-    uint64 relation_entry_evictions;
-    uint64 relation_entry_eviction_bytes;
-    TimestampTz last_preload_warning_time;
-    pg_atomic_uint64 access_clock;
     pg_atomic_uint32 maintenance_worker_limit;
     Oid last_maintenance_db_oid;
     TimestampTz last_maintenance_cycle;
@@ -615,14 +611,25 @@ typedef struct ii42_am_shared_preload_control
     uint64 posting_heat_flushes;
     uint64 posting_heat_query_observations;
     uint64 posting_heat_evictions;
-    uint32 entry_capacity;
-    uint32 hash_capacity;
     ii42_am_work_hint work_hints[II42_AM_WORK_HINT_CAPACITY];
     ii42_am_reconcile_db reconcile_dbs[II42_AM_RECONCILE_DB_CAPACITY];
     ii42_am_semantic_telemetry
         semantic_telemetry[II42_AM_SEMANTIC_TELEMETRY_CAPACITY];
     ii42_posting_heat_entry
         posting_heat[II42_AM_POSTING_HEAT_CAPACITY];
+} ii42_am_scheduler_control;
+
+typedef struct ii42_am_shared_preload_control
+{
+    uint32 magic;
+    uint32 version;
+    Size arena_size;
+    Size used;
+    uint64 relation_entry_evictions;
+    uint64 relation_entry_eviction_bytes;
+    pg_atomic_uint64 access_clock;
+    uint32 entry_capacity;
+    uint32 hash_capacity;
     ii42_am_shared_preload_entry entries[FLEXIBLE_ARRAY_MEMBER];
 } ii42_am_shared_preload_control;
 
@@ -917,6 +924,7 @@ static void ii42_am_cache_build_sorted_vocab(
 );
 static bool ii42_am_shared_preload_available(void);
 static bool ii42_am_shared_preload_cache_available(void);
+static bool ii42_am_scheduler_available(void);
 static Size ii42_am_shared_preload_arena_size(void);
 static char *ii42_am_shared_preload_arena_base(void);
 static ii42_am_shared_preload_hash_slot *
@@ -1477,6 +1485,7 @@ extern int ii42_onnxruntime_intra_op_threads;
 static shmem_request_hook_type ii42_prev_shmem_request_hook = NULL;
 static shmem_startup_hook_type ii42_prev_shmem_startup_hook = NULL;
 static ii42_am_shared_preload_control *ii42_shared_preload = NULL;
+static ii42_am_scheduler_control *ii42_shared_scheduler = NULL;
 ii42_runtime_service_control *ii42_runtime_service = NULL;
 LWLock *ii42_runtime_service_lock = NULL;
 static LWLock *ii42_shared_preload_lock = NULL;
@@ -4570,10 +4579,10 @@ ii42_am_effective_maintenance_worker_limit(void)
     long max_workers = 1;
     long configured = ii42_maintenance_worker_limit;
 
-    if (ii42_shared_preload != NULL)
+    if (ii42_shared_scheduler != NULL)
     {
         configured = (long) pg_atomic_read_u32(
-            &ii42_shared_preload->maintenance_worker_limit
+            &ii42_shared_scheduler->maintenance_worker_limit
         );
     }
 
@@ -4614,10 +4623,10 @@ ii42_am_assign_maintenance_worker_limit(int newval, void *extra)
      * in extension shared memory so a postmaster SIGHUP updates every process
      * without asking the supervisor to parse postgresql.conf itself.
      */
-    if (ii42_shared_preload != NULL)
+    if (ii42_shared_scheduler != NULL)
     {
         pg_atomic_write_u32(
-            &ii42_shared_preload->maintenance_worker_limit,
+            &ii42_shared_scheduler->maintenance_worker_limit,
             (uint32) Max(newval, 1)
         );
     }
@@ -4660,14 +4669,14 @@ ii42_am_note_maintenance_cycle(void)
 {
     TimestampTz now;
 
-    if (!ii42_am_shared_preload_available())
+    if (!ii42_am_scheduler_available())
     {
         return;
     }
 
     now = GetCurrentTimestamp();
     LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
-    ii42_shared_preload->last_maintenance_cycle = now;
+    ii42_shared_scheduler->last_maintenance_cycle = now;
     LWLockRelease(ii42_shared_preload_lock);
 }
 
@@ -4681,7 +4690,7 @@ ii42_am_work_hint_mark(Oid index_oid, uint8 flags)
     uint32 tombstone_slot = II42_AM_WORK_HINT_CAPACITY;
     bool request_reconcile = false;
 
-    if (!ii42_am_shared_preload_available() ||
+    if (!ii42_am_scheduler_available() ||
         !OidIsValid(index_oid) ||
         flags == 0)
     {
@@ -4701,7 +4710,7 @@ ii42_am_work_hint_mark(Oid index_oid, uint8 flags)
         uint32 slot =
             (start_slot + probe) % II42_AM_WORK_HINT_CAPACITY;
         ii42_am_work_hint *candidate =
-            &ii42_shared_preload->work_hints[slot];
+            &ii42_shared_scheduler->work_hints[slot];
 
         if (candidate->flags != 0)
         {
@@ -4723,24 +4732,24 @@ ii42_am_work_hint_mark(Oid index_oid, uint8 flags)
         }
         hint = tombstone_slot == II42_AM_WORK_HINT_CAPACITY
             ? candidate
-            : &ii42_shared_preload->work_hints[tombstone_slot];
+            : &ii42_shared_scheduler->work_hints[tombstone_slot];
         break;
     }
     if (hint == NULL &&
         tombstone_slot != II42_AM_WORK_HINT_CAPACITY)
     {
-        hint = &ii42_shared_preload->work_hints[tombstone_slot];
+        hint = &ii42_shared_scheduler->work_hints[tombstone_slot];
     }
     if (hint == NULL)
     {
-        ii42_shared_preload->work_hint_overflows++;
+        ii42_shared_scheduler->work_hint_overflows++;
         request_reconcile = true;
     }
     else
     {
-        sequence = ii42_shared_preload->work_hint_sequence;
+        sequence = ii42_shared_scheduler->work_hint_sequence;
         sequence = sequence == UINT64_MAX ? 1 : sequence + 1;
-        ii42_shared_preload->work_hint_sequence = sequence;
+        ii42_shared_scheduler->work_hint_sequence = sequence;
         if (hint->flags != 0)
         {
             hint->flags |= flags;
@@ -4774,7 +4783,7 @@ ii42_am_work_hint_consume(uint8 flag, size_t *count_out)
         ereport(ERROR, (errmsg("ii42 work hint count output is required")));
     }
     *count_out = 0;
-    if (!ii42_am_shared_preload_available())
+    if (!ii42_am_scheduler_available())
     {
         return NULL;
     }
@@ -4788,7 +4797,7 @@ ii42_am_work_hint_consume(uint8 flag, size_t *count_out)
     LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
     for (i = 0; i < II42_AM_WORK_HINT_CAPACITY; i++)
     {
-        ii42_am_work_hint *hint = &ii42_shared_preload->work_hints[i];
+        ii42_am_work_hint *hint = &ii42_shared_scheduler->work_hints[i];
 
         if (hint->database_oid != MyDatabaseId ||
             !OidIsValid(hint->index_oid) ||
@@ -4804,11 +4813,11 @@ ii42_am_work_hint_consume(uint8 flag, size_t *count_out)
             hint->index_oid = InvalidOid;
             hint->sequence = UINT64_MAX;
         }
-        ii42_shared_preload->work_hints_consumed++;
+        ii42_shared_scheduler->work_hints_consumed++;
     }
     for (i = 0; i < II42_AM_WORK_HINT_CAPACITY; i++)
     {
-        if (ii42_shared_preload->work_hints[i].flags != 0)
+        if (ii42_shared_scheduler->work_hints[i].flags != 0)
         {
             active_count++;
         }
@@ -4816,9 +4825,9 @@ ii42_am_work_hint_consume(uint8 flag, size_t *count_out)
     if (active_count == 0)
     {
         memset(
-            ii42_shared_preload->work_hints,
+            ii42_shared_scheduler->work_hints,
             0,
-            sizeof(ii42_shared_preload->work_hints)
+            sizeof(ii42_shared_scheduler->work_hints)
         );
     }
     LWLockRelease(ii42_shared_preload_lock);
@@ -4865,7 +4874,7 @@ ii42_am_work_hint_snapshot(uint8 flag, size_t *count_out)
         ereport(ERROR, (errmsg("ii42 work hint count output is required")));
     }
     *count_out = 0;
-    if (!ii42_am_shared_preload_available())
+    if (!ii42_am_scheduler_available())
     {
         return NULL;
     }
@@ -4880,7 +4889,7 @@ ii42_am_work_hint_snapshot(uint8 flag, size_t *count_out)
     for (i = 0; i < II42_AM_WORK_HINT_CAPACITY; i++)
     {
         const ii42_am_work_hint *hint =
-            &ii42_shared_preload->work_hints[i];
+            &ii42_shared_scheduler->work_hints[i];
 
         if (hint->database_oid != MyDatabaseId ||
             !OidIsValid(hint->index_oid) ||
@@ -4948,7 +4957,7 @@ ii42_am_work_hint_clear_if_unchanged(
     uint32 i;
     bool cleared_entry = false;
 
-    if (!ii42_am_shared_preload_available() ||
+    if (!ii42_am_scheduler_available() ||
         !OidIsValid(index_oid) ||
         sequence == 0 ||
         flag == 0)
@@ -4968,7 +4977,7 @@ ii42_am_work_hint_clear_if_unchanged(
         uint32 slot =
             (start_slot + i) % II42_AM_WORK_HINT_CAPACITY;
         ii42_am_work_hint *hint =
-            &ii42_shared_preload->work_hints[slot];
+            &ii42_shared_scheduler->work_hints[slot];
 
         if (hint->flags == 0 && hint->sequence == 0)
         {
@@ -4991,7 +5000,7 @@ ii42_am_work_hint_clear_if_unchanged(
             hint->sequence = UINT64_MAX;
             cleared_entry = true;
         }
-        ii42_shared_preload->work_hints_consumed++;
+        ii42_shared_scheduler->work_hints_consumed++;
         break;
     }
     if (cleared_entry)
@@ -5000,7 +5009,7 @@ ii42_am_work_hint_clear_if_unchanged(
 
         for (i = 0; i < II42_AM_WORK_HINT_CAPACITY; i++)
         {
-            if (ii42_shared_preload->work_hints[i].flags != 0)
+            if (ii42_shared_scheduler->work_hints[i].flags != 0)
             {
                 active = true;
                 break;
@@ -5009,9 +5018,9 @@ ii42_am_work_hint_clear_if_unchanged(
         if (!active)
         {
             memset(
-                ii42_shared_preload->work_hints,
+                ii42_shared_scheduler->work_hints,
                 0,
-                sizeof(ii42_shared_preload->work_hints)
+                sizeof(ii42_shared_scheduler->work_hints)
             );
         }
     }
@@ -5119,7 +5128,7 @@ ii42_am_posting_heat_flush_local(void)
     uint64 query_observations = 0;
     uint64 evictions = 0;
 
-    if (!ii42_am_shared_preload_available())
+    if (!ii42_am_scheduler_available())
     {
         memset(
             ii42_am_local_posting_heat_entries,
@@ -5144,7 +5153,7 @@ ii42_am_posting_heat_flush_local(void)
             continue;
         }
         merged = ii42_posting_heat_merge(
-            ii42_shared_preload->posting_heat,
+            ii42_shared_scheduler->posting_heat,
             II42_AM_POSTING_HEAT_CAPACITY,
             &local->observation,
             II42_AM_POSTING_HEAT_HALF_LIFE_MS,
@@ -5186,19 +5195,19 @@ ii42_am_posting_heat_flush_local(void)
             }
         }
     }
-    ii42_shared_preload->posting_heat_flushes =
+    ii42_shared_scheduler->posting_heat_flushes =
         ii42_u64_saturating_add(
-            ii42_shared_preload->posting_heat_flushes,
+            ii42_shared_scheduler->posting_heat_flushes,
             1
         );
-    ii42_shared_preload->posting_heat_query_observations =
+    ii42_shared_scheduler->posting_heat_query_observations =
         ii42_u64_saturating_add(
-            ii42_shared_preload->posting_heat_query_observations,
+            ii42_shared_scheduler->posting_heat_query_observations,
             query_observations
         );
-    ii42_shared_preload->posting_heat_evictions =
+    ii42_shared_scheduler->posting_heat_evictions =
         ii42_u64_saturating_add(
-            ii42_shared_preload->posting_heat_evictions,
+            ii42_shared_scheduler->posting_heat_evictions,
             evictions
         );
     LWLockRelease(ii42_shared_preload_lock);
@@ -5379,7 +5388,7 @@ ii42_am_posting_heat_observe(
     uint64 observed_at_ms;
     bool exact_term_work = query_len == 1;
 
-    if (!ii42_am_shared_preload_available() ||
+    if (!ii42_am_scheduler_available() ||
         entry == NULL ||
         entry->generation.segment_snapshot == NULL ||
         (query_len > 0 && query_ids == NULL))
@@ -5539,7 +5548,7 @@ ii42_am_posting_heat_observe_page_native(
     bool hot_fold_attached = false;
     bool exact_term_work = query_len == 1;
 
-    if (!ii42_am_shared_preload_available() ||
+    if (!ii42_am_scheduler_available() ||
         index_relation == NULL || context == NULL ||
         context->root.root_id == 0 ||
         (query_len > 0 && query_ids == NULL))
@@ -5684,7 +5693,7 @@ ii42_am_posting_heat_candidate_snapshot(
         ereport(ERROR, (errmsg("ii42 posting heat candidate is required")));
     }
     memset(candidate_out, 0, sizeof(*candidate_out));
-    if (!ii42_am_shared_preload_available() ||
+    if (!ii42_am_scheduler_available() ||
         !OidIsValid(index_oid) ||
         root_id == 0)
     {
@@ -5692,7 +5701,7 @@ ii42_am_posting_heat_candidate_snapshot(
     }
     LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
     found = ii42_posting_heat_select(
-        ii42_shared_preload->posting_heat,
+        ii42_shared_scheduler->posting_heat,
         II42_AM_POSTING_HEAT_CAPACITY,
         (uint32) MyDatabaseId,
         (uint32) index_oid,
@@ -5715,7 +5724,7 @@ ii42_am_posting_heat_note_attempt(
     uint64 root_id
 )
 {
-    if (!ii42_am_shared_preload_available() ||
+    if (!ii42_am_scheduler_available() ||
         !OidIsValid(index_oid) ||
         root_id == 0)
     {
@@ -5723,7 +5732,7 @@ ii42_am_posting_heat_note_attempt(
     }
     LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
     (void) ii42_posting_heat_note_attempt(
-        ii42_shared_preload->posting_heat,
+        ii42_shared_scheduler->posting_heat,
         II42_AM_POSTING_HEAT_CAPACITY,
         (uint32) MyDatabaseId,
         (uint32) index_oid,
@@ -5741,7 +5750,7 @@ ii42_am_posting_heat_note_hot_cache_resident(
     uint64 root_id
 )
 {
-    if (!ii42_am_shared_preload_available() ||
+    if (!ii42_am_scheduler_available() ||
         !OidIsValid(index_oid) ||
         root_id == 0)
     {
@@ -5749,7 +5758,7 @@ ii42_am_posting_heat_note_hot_cache_resident(
     }
     LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
     (void) ii42_posting_heat_note_hot_cache_resident(
-        ii42_shared_preload->posting_heat,
+        ii42_shared_scheduler->posting_heat,
         II42_AM_POSTING_HEAT_CAPACITY,
         (uint32) MyDatabaseId,
         (uint32) index_oid,
@@ -5786,7 +5795,7 @@ ii42_am_posting_heat_summary_snapshot(
     {
         *evictions_out = 0;
     }
-    if (!ii42_am_shared_preload_available() ||
+    if (!ii42_am_scheduler_available() ||
         !OidIsValid(index_oid) ||
         root_id == 0)
     {
@@ -5794,7 +5803,7 @@ ii42_am_posting_heat_summary_snapshot(
     }
     LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
     ii42_posting_heat_summarize(
-        ii42_shared_preload->posting_heat,
+        ii42_shared_scheduler->posting_heat,
         II42_AM_POSTING_HEAT_CAPACITY,
         (uint32) MyDatabaseId,
         (uint32) index_oid,
@@ -5808,16 +5817,16 @@ ii42_am_posting_heat_summary_snapshot(
     );
     if (flushes_out != NULL)
     {
-        *flushes_out = ii42_shared_preload->posting_heat_flushes;
+        *flushes_out = ii42_shared_scheduler->posting_heat_flushes;
     }
     if (query_observations_out != NULL)
     {
         *query_observations_out =
-            ii42_shared_preload->posting_heat_query_observations;
+            ii42_shared_scheduler->posting_heat_query_observations;
     }
     if (evictions_out != NULL)
     {
-        *evictions_out = ii42_shared_preload->posting_heat_evictions;
+        *evictions_out = ii42_shared_scheduler->posting_heat_evictions;
     }
     LWLockRelease(ii42_shared_preload_lock);
 }
@@ -5832,7 +5841,7 @@ ii42_am_semantic_telemetry_locked(Oid index_oid, bool create)
     for (uint32 i = 0; i < II42_AM_SEMANTIC_TELEMETRY_CAPACITY; i++)
     {
         ii42_am_semantic_telemetry *candidate =
-            &ii42_shared_preload->semantic_telemetry[i];
+            &ii42_shared_scheduler->semantic_telemetry[i];
 
         if (candidate->database_oid == MyDatabaseId &&
             candidate->index_oid == index_oid)
@@ -5946,20 +5955,20 @@ ii42_am_semantic_telemetry_touch_locked(
     {
         return;
     }
-    if (ii42_shared_preload->semantic_telemetry_access_clock == UINT64_MAX)
+    if (ii42_shared_scheduler->semantic_telemetry_access_clock == UINT64_MAX)
     {
         for (uint32 i = 0; i < II42_AM_SEMANTIC_TELEMETRY_CAPACITY; i++)
         {
-            ii42_shared_preload->semantic_telemetry[i].access_sequence = 0;
+            ii42_shared_scheduler->semantic_telemetry[i].access_sequence = 0;
         }
-        ii42_shared_preload->semantic_telemetry_access_clock = 1;
+        ii42_shared_scheduler->semantic_telemetry_access_clock = 1;
     }
     else
     {
-        ii42_shared_preload->semantic_telemetry_access_clock++;
+        ii42_shared_scheduler->semantic_telemetry_access_clock++;
     }
     entry->access_sequence =
-        ii42_shared_preload->semantic_telemetry_access_clock;
+        ii42_shared_scheduler->semantic_telemetry_access_clock;
 }
 
 static void
@@ -5972,7 +5981,7 @@ ii42_am_semantic_telemetry_note_result(
     ii42_am_semantic_telemetry *entry;
     TimestampTz now;
 
-    if (!ii42_am_shared_preload_available() ||
+    if (!ii42_am_scheduler_available() ||
         !OidIsValid(index_oid) || result == NULL)
     {
         return;
@@ -6046,7 +6055,7 @@ ii42_am_semantic_telemetry_note_error(
     ii42_am_semantic_telemetry *entry;
     TimestampTz now;
 
-    if (!ii42_am_shared_preload_available() ||
+    if (!ii42_am_scheduler_available() ||
         !OidIsValid(index_oid))
     {
         return;
@@ -6092,7 +6101,7 @@ ii42_am_semantic_telemetry_snapshot(
         ereport(ERROR, (errmsg("ii42 semantic telemetry output is required")));
     }
     memset(snapshot_out, 0, sizeof(*snapshot_out));
-    if (!ii42_am_shared_preload_available() ||
+    if (!ii42_am_scheduler_available() ||
         !OidIsValid(index_oid))
     {
         return false;
@@ -6113,7 +6122,7 @@ static char *
 ii42_am_semantic_telemetry_json(Oid index_oid, bool enabled)
 {
     ii42_am_semantic_telemetry telemetry;
-    bool available = ii42_am_shared_preload_available();
+    bool available = ii42_am_scheduler_available();
     bool observed;
     int64 last_attempt_age_ms;
     int64 last_completed_age_ms;
@@ -6229,7 +6238,7 @@ ii42_am_reconcile_db_locked(bool create)
     for (i = 0; i < II42_AM_RECONCILE_DB_CAPACITY; i++)
     {
         ii42_am_reconcile_db *candidate =
-            &ii42_shared_preload->reconcile_dbs[i];
+            &ii42_shared_scheduler->reconcile_dbs[i];
 
         if (candidate->database_oid == MyDatabaseId)
         {
@@ -6273,20 +6282,20 @@ ii42_am_reconcile_db_touch_locked(ii42_am_reconcile_db *entry)
     {
         return;
     }
-    if (ii42_shared_preload->reconcile_access_clock == UINT64_MAX)
+    if (ii42_shared_scheduler->reconcile_access_clock == UINT64_MAX)
     {
         for (uint32 i = 0; i < II42_AM_RECONCILE_DB_CAPACITY; i++)
         {
-            ii42_shared_preload->reconcile_dbs[i].last_access_counter = 0;
+            ii42_shared_scheduler->reconcile_dbs[i].last_access_counter = 0;
         }
-        ii42_shared_preload->reconcile_access_clock = 1;
+        ii42_shared_scheduler->reconcile_access_clock = 1;
     }
     else
     {
-        ii42_shared_preload->reconcile_access_clock++;
+        ii42_shared_scheduler->reconcile_access_clock++;
     }
     entry->last_access_counter =
-        ii42_shared_preload->reconcile_access_clock;
+        ii42_shared_scheduler->reconcile_access_clock;
 }
 
 static bool
@@ -6297,7 +6306,7 @@ ii42_am_claim_catalog_reconcile(uint8 flag)
     TimestampTz completed_at;
     int reconcile_interval_ms;
 
-    if (!ii42_am_shared_preload_available())
+    if (!ii42_am_scheduler_available())
     {
         return true;
     }
@@ -6359,7 +6368,7 @@ ii42_am_request_catalog_reconcile(uint8 flags)
 {
     ii42_am_reconcile_db *entry;
 
-    if (!ii42_am_shared_preload_available())
+    if (!ii42_am_scheduler_available())
     {
         return;
     }
@@ -6390,7 +6399,7 @@ ii42_am_complete_catalog_reconcile(
 {
     ii42_am_reconcile_db *entry;
 
-    if (!ii42_am_shared_preload_available())
+    if (!ii42_am_scheduler_available())
     {
         return;
     }
@@ -6437,7 +6446,7 @@ ii42_am_release_catalog_reconcile(uint8 flag)
 {
     ii42_am_reconcile_db *entry;
 
-    if (!ii42_am_shared_preload_available())
+    if (!ii42_am_scheduler_available())
     {
         return;
     }
@@ -6464,7 +6473,7 @@ ii42_am_maintenance_fairness_cursor(void)
     ii42_am_reconcile_db *entry;
     Oid cursor = InvalidOid;
 
-    if (!ii42_am_shared_preload_available())
+    if (!ii42_am_scheduler_available())
     {
         return InvalidOid;
     }
@@ -6483,7 +6492,7 @@ ii42_am_note_maintenance_service(Oid index_oid)
 {
     ii42_am_reconcile_db *entry;
 
-    if (!ii42_am_shared_preload_available() ||
+    if (!ii42_am_scheduler_available() ||
         !OidIsValid(index_oid))
     {
         return;
@@ -6911,6 +6920,20 @@ ii42_am_runtime_service_shmem_size(void)
     return MAXALIGN(sizeof(ii42_runtime_service_control));
 }
 
+static Size
+ii42_am_scheduler_shmem_size(void)
+{
+    return MAXALIGN(sizeof(ii42_am_scheduler_control));
+}
+
+static bool
+ii42_am_scheduler_available(void)
+{
+    return ii42_shared_scheduler != NULL &&
+        ii42_shared_scheduler->magic == II42_AM_SCHEDULER_MAGIC &&
+        ii42_shared_scheduler->version == II42_AM_SCHEDULER_VERSION;
+}
+
 static bool
 ii42_am_shared_preload_available(void)
 {
@@ -7045,6 +7068,7 @@ ii42_am_shmem_request(void)
     {
         RequestAddinShmemSpace(shmem_size);
     }
+    RequestAddinShmemSpace(ii42_am_scheduler_shmem_size());
     RequestAddinShmemSpace(ii42_am_runtime_service_shmem_size());
     RequestNamedLWLockTranche(
         II42_LWLOCK_TRANCHE_NAME,
@@ -7056,6 +7080,7 @@ static void
 ii42_am_shmem_startup(void)
 {
     Size shmem_size;
+    Size scheduler_size;
     Size arena_size;
     LWLockPadded *locks;
     uint32 i;
@@ -7067,6 +7092,7 @@ ii42_am_shmem_startup(void)
     }
 
     shmem_size = ii42_am_shared_preload_shmem_size();
+    scheduler_size = ii42_am_scheduler_shmem_size();
     if (shmem_size == 0)
     {
         return;
@@ -7112,6 +7138,42 @@ ii42_am_shmem_startup(void)
         );
     }
 
+    ii42_shared_scheduler = ShmemInitStruct(
+        "ii42 scheduler state",
+        scheduler_size,
+        &found
+    );
+    if (!found)
+    {
+        memset(ii42_shared_scheduler, 0, scheduler_size);
+        ii42_shared_scheduler->magic = II42_AM_SCHEDULER_MAGIC;
+        ii42_shared_scheduler->version = II42_AM_SCHEDULER_VERSION;
+        pg_atomic_init_u32(
+            &ii42_shared_scheduler->maintenance_worker_limit,
+            (uint32) Max(ii42_maintenance_worker_limit, 1)
+        );
+    }
+    else if (!ii42_am_scheduler_available())
+    {
+        ereport(
+            FATAL,
+            (
+                errmsg("ii42 scheduler ABI does not match this binary"),
+                errdetail(
+                    "found magic=%08x version=%u, expected magic=%08x "
+                    "version=%u",
+                    ii42_shared_scheduler->magic,
+                    ii42_shared_scheduler->version,
+                    II42_AM_SCHEDULER_MAGIC,
+                    II42_AM_SCHEDULER_VERSION
+                ),
+                errhint(
+                    "Restart PostgreSQL with one consistent ii42 binary."
+                )
+            )
+        );
+    }
+
     ii42_shared_preload = ShmemInitStruct(
         "ii42 shared generation cache",
         shmem_size,
@@ -7133,10 +7195,6 @@ ii42_am_shmem_startup(void)
                 ii42_shared_preload->entry_capacity
             );
         pg_atomic_init_u64(&ii42_shared_preload->access_clock, 0);
-        pg_atomic_init_u32(
-            &ii42_shared_preload->maintenance_worker_limit,
-            (uint32) Max(ii42_maintenance_worker_limit, 1)
-        );
         ii42_shared_preload->used = 0;
         for (i = 0; i < ii42_shared_preload->entry_capacity; i++)
         {
@@ -11837,7 +11895,7 @@ ii42_am_convergent_generation_status_datum(
             RelationGetRelid(indexRelation),
             semantic_completion_enabled
         );
-        posting_heat_available = ii42_am_shared_preload_available();
+        posting_heat_available = ii42_am_scheduler_available();
         ii42_am_posting_heat_summary_snapshot(
             RelationGetRelid(indexRelation),
             root.root_id,
@@ -34168,13 +34226,13 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         shared_preload_candidate_fits_empty =
             shared_preload_candidate_bytes <= shared_preload_arena_size;
         active_background_workers =
-            ii42_shared_preload->active_background_workers;
+            ii42_shared_scheduler->active_background_workers;
         active_preload_workers =
-            ii42_shared_preload->active_preload_workers;
+            ii42_shared_scheduler->active_preload_workers;
         active_index_maintenance_workers =
-            ii42_shared_preload->active_index_maintenance_workers;
+            ii42_shared_scheduler->active_index_maintenance_workers;
         pending_maintenance_worker_launches =
-            ii42_shared_preload->pending_maintenance_worker_launches;
+            ii42_shared_scheduler->pending_maintenance_worker_launches;
         relation_entry_evictions =
             ii42_shared_preload->relation_entry_evictions;
         relation_entry_eviction_bytes =
@@ -34182,16 +34240,16 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         shared_preload_access_clock = pg_atomic_read_u64(
             &ii42_shared_preload->access_clock
         );
-        work_hint_sequence = ii42_shared_preload->work_hint_sequence;
-        work_hint_overflows = ii42_shared_preload->work_hint_overflows;
-        work_hints_consumed = ii42_shared_preload->work_hints_consumed;
-        if (ii42_shared_preload->last_maintenance_cycle != 0)
+        work_hint_sequence = ii42_shared_scheduler->work_hint_sequence;
+        work_hint_overflows = ii42_shared_scheduler->work_hint_overflows;
+        work_hints_consumed = ii42_shared_scheduler->work_hints_consumed;
+        if (ii42_shared_scheduler->last_maintenance_cycle != 0)
         {
             long secs;
             int usecs;
 
             TimestampDifference(
-                ii42_shared_preload->last_maintenance_cycle,
+                ii42_shared_scheduler->last_maintenance_cycle,
                 state_now,
                 &secs,
                 &usecs
@@ -34202,7 +34260,7 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         for (i = 0; i < II42_AM_WORK_HINT_CAPACITY; i++)
         {
             const ii42_am_work_hint *hint =
-                &ii42_shared_preload->work_hints[i];
+                &ii42_shared_scheduler->work_hints[i];
 
             if (hint->database_oid != MyDatabaseId)
             {
@@ -34220,7 +34278,7 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         for (i = 0; i < II42_AM_RECONCILE_DB_CAPACITY; i++)
         {
             const ii42_am_reconcile_db *entry =
-                &ii42_shared_preload->reconcile_dbs[i];
+                &ii42_shared_scheduler->reconcile_dbs[i];
 
             if (entry->database_oid != MyDatabaseId)
             {
@@ -39993,11 +40051,11 @@ ii42_am_adjust_background_worker_phase_locked(
     switch (phase)
     {
         case II42_AM_WORKER_PHASE_PRELOAD:
-            counter = &ii42_shared_preload->active_preload_workers;
+            counter = &ii42_shared_scheduler->active_preload_workers;
             break;
         case II42_AM_WORKER_PHASE_INDEX_MAINTENANCE:
             counter =
-                &ii42_shared_preload->active_index_maintenance_workers;
+                &ii42_shared_scheduler->active_index_maintenance_workers;
             break;
         case II42_AM_WORKER_PHASE_IDLE:
         default:
@@ -40031,7 +40089,7 @@ ii42_am_note_background_worker_phase(
         return;
     }
 
-    if (ii42_am_shared_preload_available())
+    if (ii42_am_scheduler_available())
     {
         LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
         ii42_am_adjust_background_worker_phase_locked(
@@ -40049,16 +40107,16 @@ ii42_am_note_background_worker_phase(
 static void
 ii42_am_note_maintenance_worker_started(void)
 {
-    if (!ii42_am_shared_preload_available() ||
+    if (!ii42_am_scheduler_available() ||
         ii42_am_maintenance_worker_counted_active)
     {
         return;
     }
 
     LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
-    if (ii42_shared_preload->active_background_workers < UINT32_MAX)
+    if (ii42_shared_scheduler->active_background_workers < UINT32_MAX)
     {
-        ii42_shared_preload->active_background_workers++;
+        ii42_shared_scheduler->active_background_workers++;
     }
     LWLockRelease(ii42_shared_preload_lock);
     ii42_am_maintenance_worker_counted_active = true;
@@ -40075,16 +40133,16 @@ ii42_am_note_maintenance_worker_finished(void)
     {
         return;
     }
-    if (!ii42_am_shared_preload_available())
+    if (!ii42_am_scheduler_available())
     {
         ii42_am_maintenance_worker_counted_active = false;
         return;
     }
 
     LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
-    if (ii42_shared_preload->active_background_workers > 0)
+    if (ii42_shared_scheduler->active_background_workers > 0)
     {
-        ii42_shared_preload->active_background_workers--;
+        ii42_shared_scheduler->active_background_workers--;
     }
     LWLockRelease(ii42_shared_preload_lock);
     ii42_am_maintenance_worker_counted_active = false;
@@ -40122,13 +40180,13 @@ ii42_am_active_background_workers(void)
 {
     uint32 active = 0;
 
-    if (!ii42_am_shared_preload_available())
+    if (!ii42_am_scheduler_available())
     {
         return 0;
     }
 
     LWLockAcquire(ii42_shared_preload_lock, LW_SHARED);
-    active = ii42_shared_preload->active_background_workers;
+    active = ii42_shared_scheduler->active_background_workers;
     LWLockRelease(ii42_shared_preload_lock);
     return active;
 }
@@ -40136,20 +40194,20 @@ ii42_am_active_background_workers(void)
 static void
 ii42_am_prune_maintenance_worker_launches_locked(TimestampTz now)
 {
-    if (ii42_shared_preload->pending_maintenance_worker_launches == 0)
+    if (ii42_shared_scheduler->pending_maintenance_worker_launches == 0)
     {
-        ii42_shared_preload->last_maintenance_worker_launch = 0;
+        ii42_shared_scheduler->last_maintenance_worker_launch = 0;
         return;
     }
 
-    if (ii42_shared_preload->last_maintenance_worker_launch == 0 ||
+    if (ii42_shared_scheduler->last_maintenance_worker_launch == 0 ||
         TimestampDifferenceExceeds(
-            ii42_shared_preload->last_maintenance_worker_launch,
+            ii42_shared_scheduler->last_maintenance_worker_launch,
             now,
             II42_AM_WORKER_LAUNCH_RESERVATION_TIMEOUT_MS))
     {
-        ii42_shared_preload->pending_maintenance_worker_launches = 0;
-        ii42_shared_preload->last_maintenance_worker_launch = 0;
+        ii42_shared_scheduler->pending_maintenance_worker_launches = 0;
+        ii42_shared_scheduler->last_maintenance_worker_launch = 0;
     }
 }
 
@@ -40161,7 +40219,7 @@ ii42_am_try_reserve_maintenance_worker_launch(void)
     uint32 pending;
     int limit;
 
-    if (!ii42_am_shared_preload_available())
+    if (!ii42_am_scheduler_available())
     {
         return true;
     }
@@ -40170,22 +40228,22 @@ ii42_am_try_reserve_maintenance_worker_launch(void)
     now = GetCurrentTimestamp();
     LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
     ii42_am_prune_maintenance_worker_launches_locked(now);
-    active = ii42_shared_preload->active_background_workers;
-    pending = ii42_shared_preload->pending_maintenance_worker_launches;
+    active = ii42_shared_scheduler->active_background_workers;
+    pending = ii42_shared_scheduler->pending_maintenance_worker_launches;
     if ((uint64) active + (uint64) pending >= (uint64) limit)
     {
         LWLockRelease(ii42_shared_preload_lock);
         return false;
     }
-    if (ii42_shared_preload->pending_maintenance_worker_launches >=
+    if (ii42_shared_scheduler->pending_maintenance_worker_launches >=
         UINT32_MAX)
     {
         LWLockRelease(ii42_shared_preload_lock);
         return false;
     }
 
-    ii42_shared_preload->pending_maintenance_worker_launches++;
-    ii42_shared_preload->last_maintenance_worker_launch = now;
+    ii42_shared_scheduler->pending_maintenance_worker_launches++;
+    ii42_shared_scheduler->last_maintenance_worker_launch = now;
     LWLockRelease(ii42_shared_preload_lock);
     return true;
 }
@@ -40193,19 +40251,19 @@ ii42_am_try_reserve_maintenance_worker_launch(void)
 static void
 ii42_am_release_maintenance_worker_launch(void)
 {
-    if (!ii42_am_shared_preload_available())
+    if (!ii42_am_scheduler_available())
     {
         return;
     }
 
     LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
-    if (ii42_shared_preload->pending_maintenance_worker_launches > 0)
+    if (ii42_shared_scheduler->pending_maintenance_worker_launches > 0)
     {
-        ii42_shared_preload->pending_maintenance_worker_launches--;
+        ii42_shared_scheduler->pending_maintenance_worker_launches--;
     }
-    if (ii42_shared_preload->pending_maintenance_worker_launches == 0)
+    if (ii42_shared_scheduler->pending_maintenance_worker_launches == 0)
     {
-        ii42_shared_preload->last_maintenance_worker_launch = 0;
+        ii42_shared_scheduler->last_maintenance_worker_launch = 0;
     }
     LWLockRelease(ii42_shared_preload_lock);
 }
@@ -40254,13 +40312,13 @@ ii42_am_last_maintenance_db_oid(void)
 {
     Oid db_oid = InvalidOid;
 
-    if (!ii42_am_shared_preload_available())
+    if (!ii42_am_scheduler_available())
     {
         return InvalidOid;
     }
 
     LWLockAcquire(ii42_shared_preload_lock, LW_SHARED);
-    db_oid = ii42_shared_preload->last_maintenance_db_oid;
+    db_oid = ii42_shared_scheduler->last_maintenance_db_oid;
     LWLockRelease(ii42_shared_preload_lock);
     return db_oid;
 }
@@ -40268,13 +40326,13 @@ ii42_am_last_maintenance_db_oid(void)
 static void
 ii42_am_set_last_maintenance_db_oid(Oid db_oid)
 {
-    if (!ii42_am_shared_preload_available())
+    if (!ii42_am_scheduler_available())
     {
         return;
     }
 
     LWLockAcquire(ii42_shared_preload_lock, LW_EXCLUSIVE);
-    ii42_shared_preload->last_maintenance_db_oid = db_oid;
+    ii42_shared_scheduler->last_maintenance_db_oid = db_oid;
     LWLockRelease(ii42_shared_preload_lock);
 }
 
