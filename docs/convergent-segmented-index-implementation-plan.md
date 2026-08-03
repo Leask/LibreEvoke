@@ -6009,7 +6009,7 @@ not be removed merely to reduce AM size.
 #### ARCH-4 Slice 5p: Unsigned 64-Bit Saturating Arithmetic
 
 Commit `a770b253` gives unsigned 64-bit saturating addition and multiplication
-one typed core owner. Four private arithmetic implementations are deleted from
+one typed core owner. Five private arithmetic implementations are deleted from
 build estimation, posting-heat accounting, and page-native telemetry. The
 root object-byte API remains in the metapage module because its name and caller
 surface express accounting authority, but its arithmetic delegates to core.
@@ -6038,6 +6038,28 @@ Slice 5p is closed. `ii42_am.c` is now 42,723 lines,
 structural slice must define one narrow shared-runtime/preload boundary before
 moving scan or VACUUM orchestration; a callback table, public control struct,
 or temporary reverse dependency is not acceptable.
+
+#### ARCH-4 Slice 5q: Rebuild Saturation Cleanup
+
+Commit `6d5d91f6` removes the last independent saturating multiplication
+implementation from rebuild memory admission. All six semantic-streaming and
+BM25 builder estimates now call `ii42_u64_saturating_mul`; their multipliers,
+inputs, saturation boundary, and admission decisions are unchanged.
+
+- Correlated source, caller, API, build, package, test, and symbol inspection
+  showed that `ii42_am_rebuild_estimate` had no contract or behavior distinct
+  from the core primitive. Product inventory freezes the six build callers and
+  rejects reintroduction of the retired helper.
+- CMake/CTest pass `1/1`; the Homebrew PostgreSQL 18 PGXS build is warning-clean
+  under `-Werror`. The DESTDIR-staged native lifecycle matrix passes `80/80` at
+  `/tmp/ii42-arch4-rebuild-sat-native.json`.
+- Product inventory, private-symbol inspection, and `git diff --check` pass.
+  Only the core u64 add/multiply implementation symbols remain; no obsolete
+  build route was deleted because every surrounding builder remains active.
+
+Slice 5q is closed. `ii42_am_build.c` is now 624 lines. The next extraction
+remains gated on a narrow shared-runtime/preload authority boundary; direct
+scan or VACUUM movement would still create reverse dependencies.
 
 For every extraction:
 
