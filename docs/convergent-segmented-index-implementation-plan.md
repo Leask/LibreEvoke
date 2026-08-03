@@ -6541,6 +6541,32 @@ the removed process authority cannot silently return to the AM.
   launch reservation is reported. `ii42_am.c` is 38,643 lines after this
   slice.
 
+#### ARCH-4 Stop Gate: Remaining Orchestration Closure
+
+The accepted Gate A/B extraction set stops after Slice 5y. A current-source
+function-dependency audit finds that the remaining build, foreground mutation,
+VACUUM, semantic completion, maintenance action, page-native query, and SQL
+search implementations share one large orchestration closure. In particular,
+moving the VACUUM callbacks would require exporting publication, linked-L0,
+document-COW, scheduler, and test-control helpers back from the AM; moving a
+worker main loop would require the scheduler module to call AM-owned preload
+and maintenance orchestrators. Moving query entrypoints independently would
+similarly expose cache, parser, visibility, candidate, and scorer internals.
+
+Those dependency reversals would violate the one-way module graph and the
+explicit stop condition against callback frameworks, broad private APIs, or a
+second lifecycle. Small disconnected comparator or prefix helpers do not own
+an authority and moving them would reduce line count without improving review
+isolation. Therefore no further change may be classified as a mechanical
+ARCH-4 slice.
+
+This is not a claim that the ideal forwarding-only AM shape has been reached.
+`CSG-I114` remains open for a future, separately reviewed Gate B/C redesign of
+one complete orchestration boundary. The current beta close-out instead freezes
+the already extracted single-owner modules and proceeds to one Gate D matrix.
+Any later split must begin with a typed, one-way interface contract and may not
+reuse the Gate A relocation exception.
+
 For every extraction:
 
 - [x] Move ownership, tests, and documentation together; do not copy logic.
