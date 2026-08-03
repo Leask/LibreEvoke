@@ -645,7 +645,6 @@ typedef struct ii42_am_lexical_atom_parts
 typedef struct ii42_am_vacuum_stats
 {
     IndexBulkDeleteResult base;
-    bool needs_refresh;
     bool delete_recorded;
     uint32 pending_delete_tuples;
 } ii42_am_vacuum_stats;
@@ -19822,7 +19821,11 @@ ii42_ambulkdelete(
 
             vacuum_stats->pending_delete_tuples = pending_delete_tuples;
             vacuum_stats->delete_recorded = true;
-            if (pending_delete_tuples > 0 && !tracking_enabled)
+            if (pending_delete_tuples > 0 && tracking_enabled)
+            {
+                ii42_am_schedule_background_maintenance(info->index);
+            }
+            else if (pending_delete_tuples > 0)
             {
                 ii42_am_note_maintenance_activity(
                     info->index,
@@ -19832,13 +19835,7 @@ ii42_ambulkdelete(
             }
         }
 
-        if (ii42_am_maintenance_tracking_enabled(info->index))
-        {
-            vacuum_stats->needs_refresh =
-                vacuum_stats->needs_refresh ||
-                vacuum_stats->pending_delete_tuples > 0;
-        }
-        else
+        if (!ii42_am_maintenance_tracking_enabled(info->index))
         {
             ii42_am_mark_stale(info->index);
         }

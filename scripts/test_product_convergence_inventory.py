@@ -1152,6 +1152,7 @@ def check_c_contract(errors: list[str]) -> None:
         for needle in (
             'ii42_am_require_convergent_segment_storage(&meta)',
             'ii42_am_record_convergent_deletes(',
+            'ii42_am_schedule_background_maintenance(info->index)',
         ):
             if needle not in bulkdelete_block:
                 errors.append(
@@ -1162,6 +1163,11 @@ def check_c_contract(errors: list[str]) -> None:
             errors.append(
                 f'{AM_SOURCE_PATH.name}: v3 bulk-delete retains the retired '
                 'generation-relative tombstone writer'
+            )
+        if 'needs_refresh' in bulkdelete_block:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: v3 bulk-delete retains the dead '
+                'VACUUM refresh statistic'
             )
 
     vacuum_start = bulkdelete_end
