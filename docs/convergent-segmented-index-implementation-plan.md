@@ -6221,6 +6221,33 @@ This closure does not claim that HOT_FOLD codec or publication policy moved out
 of the AM. It closes only preload residency authority and preserves private
 shared-memory ABI version 28 because layout and behavior did not change.
 
+#### ARCH-4 Slice 5u: HOT_FOLD Codec And View Authority Contract
+
+Move the complete immutable HOT_FOLD representation boundary into
+`ii42_am_hot_fold.c/.h`: checksum, ordered term/entry validation, lease-backed
+attach/release, binary term lookup, replacement-block construction, and typed
+publication through preload reservations. The module owns wire-layout
+interpretation and may depend one-way on preload, segment snapshots, term-fold
+codec, and PostgreSQL memory APIs.
+
+The AM retains policy only: query-heat observation decides whether a resident
+term is useful, impact specialization decides when and which term to publish,
+and query execution decides when the exact hot path is eligible. Callers may
+inspect immutable term/entry values through the typed view, but may not access
+its preload lease, payload base, mapped size, checksum, or reservation state.
+Publication still releases the prior lease before retiring the exact root,
+commits only after a fully validated replacement is copied, and aborts on every
+error path. No alternate cache, score path, root identity, or background
+lifecycle is introduced.
+
+This is a Gate B relocation. Acceptance requires sole codec/view ownership in
+the new module, no direct preload-handle access in AM, warning-clean ONNX and
+no-ONNX PG18 builds, product inventory and private-symbol checks, staged native
+lifecycle `80/80` including cache clear, L0 invalidation, retirement, restart,
+and HOT_FOLD republication, shared-preload lifecycle, and `git diff --check`.
+Any wire byte, checksum, ordering, score, exactness, lock, lease, publication,
+root-epoch, or status change rejects the slice.
+
 For every extraction:
 
 - [x] Move ownership, tests, and documentation together; do not copy logic.
