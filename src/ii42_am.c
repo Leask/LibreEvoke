@@ -1317,7 +1317,6 @@ static bool ii42_am_test_setting_enabled(
     const char *setting_name,
     const char *description
 );
-static uint32 ii42_am_active_l0_rotation_record_limit(void);
 static void ii42_am_test_error_if_enabled(
     const char *setting_name,
     const char *description
@@ -12463,52 +12462,6 @@ ii42_am_test_force_fold_conflict_compaction_enabled(void)
         "fold-conflict compaction selection"
     );
 }
-
-static uint32
-ii42_am_active_l0_rotation_record_limit(void)
-{
-    const char *setting = GetConfigOptionByName(
-        "ii42.test_convergent_l0_rotation_records",
-        NULL,
-        true
-    );
-    char *end = NULL;
-    unsigned long long value;
-
-    if (setting == NULL || setting[0] == '\0')
-    {
-        return II42_ACTIVE_L0_ROTATION_RECORDS;
-    }
-    if (!superuser_arg(GetOuterUserId()))
-    {
-        ereport(
-            ERROR,
-            (
-                errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
-                errmsg(
-                    "ii42 convergent-L0 test threshold is "
-                    "superuser-only"
-                )
-            )
-        );
-    }
-    errno = 0;
-    value = strtoull(setting, &end, 10);
-    if (errno != 0 || end == setting || *end != '\0' ||
-        value == 0 || value > II42_ACTIVE_L0_MAX_RECORDS)
-    {
-        ereport(
-            ERROR,
-            (errmsg(
-                "ii42.test_convergent_l0_rotation_records must be "
-                "between 1 and %u",
-                II42_ACTIVE_L0_MAX_RECORDS
-            ))
-        );
-    }
-    return (uint32) value;
-}
-
 
 static void
 ii42_am_test_online_maintenance_pause(void)

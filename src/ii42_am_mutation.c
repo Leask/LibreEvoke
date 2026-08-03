@@ -1,5 +1,8 @@
 #include "postgres.h"
 
+#include <errno.h>
+#include <stdlib.h>
+
 #include "access/transam.h"
 #include "access/xact.h"
 #include "miscadmin.h"
@@ -58,6 +61,51 @@ ii42_am_frozen_xid_audit_enabled(void)
         );
     }
     return true;
+}
+
+uint32
+ii42_am_active_l0_rotation_record_limit(void)
+{
+    const char *setting = GetConfigOptionByName(
+        "ii42.test_convergent_l0_rotation_records",
+        NULL,
+        true
+    );
+    char *end = NULL;
+    unsigned long long value;
+
+    if (setting == NULL || setting[0] == '\0')
+    {
+        return II42_ACTIVE_L0_ROTATION_RECORDS;
+    }
+    if (!superuser_arg(GetOuterUserId()))
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                errmsg(
+                    "ii42 convergent-L0 test threshold is "
+                    "superuser-only"
+                )
+            )
+        );
+    }
+    errno = 0;
+    value = strtoull(setting, &end, 10);
+    if (errno != 0 || end == setting || *end != '\0' ||
+        value == 0 || value > II42_ACTIVE_L0_MAX_RECORDS)
+    {
+        ereport(
+            ERROR,
+            (errmsg(
+                "ii42.test_convergent_l0_rotation_records must be "
+                "between 1 and %u",
+                II42_ACTIVE_L0_MAX_RECORDS
+            ))
+        );
+    }
+    return (uint32) value;
 }
 
 bool

@@ -16,6 +16,7 @@ typedef enum ii42_am_delta_xid_state
     II42_AM_DELTA_XID_UNRESOLVED
 } ii42_am_delta_xid_state;
 
+uint32 ii42_am_active_l0_rotation_record_limit(void);
 bool ii42_am_delta_record_states(
     const TransactionId *record_xids,
     ii42_am_delta_xid_state *states_out,

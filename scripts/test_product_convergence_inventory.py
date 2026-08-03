@@ -2325,6 +2325,60 @@ def check_c_contract(errors: list[str]) -> None:
                 f'{layout}: linked-L0 XID value does not have one mutation '
                 f'header owner: {owner_names or "<none>"}'
             )
+    rotation_limit = 'ii42_am_active_l0_rotation_record_limit'
+    rotation_limit_definition = re.compile(
+        rf'\nuint32\n{re.escape(rotation_limit)}\('
+    )
+    rotation_limit_owners = [
+        path
+        for path, implementation_source in all_c_sources.items()
+        if rotation_limit_definition.search(implementation_source)
+    ]
+    if rotation_limit_owners != [AM_MUTATION_SOURCE_PATH]:
+        owner_names = ', '.join(
+            path.name for path in rotation_limit_owners
+        )
+        errors.append(
+            f'{rotation_limit}: L0 rotation policy does not have one '
+            f'mutation-module owner: {owner_names or "<none>"}'
+        )
+    if mutation_header.count(f'{rotation_limit}(') != 1:
+        errors.append(
+            f'{AM_MUTATION_HEADER_PATH.name}: L0 rotation policy does not '
+            'have one declaration'
+        )
+    if source.count(f'{rotation_limit}(') != 1:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: L0 append does not have one rotation '
+            'policy caller'
+        )
+    rotation_limit_start = mutation_source.find(
+        f'\nuint32\n{rotation_limit}('
+    )
+    rotation_limit_end = mutation_source.find(
+        f'\n\nbool\n{xid_classifier}(',
+        rotation_limit_start,
+    )
+    if rotation_limit_start < 0 or rotation_limit_end < 0:
+        errors.append(
+            f'{AM_MUTATION_SOURCE_PATH.name}: L0 rotation policy closure '
+            'not found'
+        )
+    else:
+        rotation_limit_block = mutation_source[
+            rotation_limit_start:rotation_limit_end
+        ]
+        for required in (
+            '"ii42.test_convergent_l0_rotation_records"',
+            'return II42_ACTIVE_L0_ROTATION_RECORDS;',
+            'superuser_arg(GetOuterUserId())',
+            'value > II42_ACTIVE_L0_MAX_RECORDS',
+        ):
+            if required not in rotation_limit_block:
+                errors.append(
+                    f'{AM_MUTATION_SOURCE_PATH.name}: L0 rotation policy '
+                    f'is missing {required!r}'
+                )
     xid_classifier_start = mutation_source.find(
         f'\nbool\n{xid_classifier}('
     )
