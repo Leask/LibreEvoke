@@ -196,8 +196,8 @@ semantic-pending document version without running model inference. Shared
 workers later add semantic atoms in bounded batches. Both states are read by
 the same page-native scorer.
 
-See the [semantic index quickstart](docs/examples/model-backed-index-quickstart.md)
-and [operations guide](docs/examples/model-backed-operations-guide.md).
+See the [semantic index quickstart](docs/examples/semantic-index-quickstart.md)
+and [operations guide](docs/examples/semantic-index-operations.md).
 
 ## Product API
 

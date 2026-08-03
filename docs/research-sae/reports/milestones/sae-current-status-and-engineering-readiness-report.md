@@ -161,8 +161,8 @@ The exact gates and stop conditions are maintained in the
 | --- | --- |
 | [Productization plan](../designs/ii42-sae-productization-plan.md) | Public contract and release engineering |
 | [P2.2 mutable design](../designs/ii42-mutable-hybrid-index-plan.md) | One base/delta/tombstone lifecycle |
-| [Model index quickstart](../../../examples/model-backed-index-quickstart.md) | Minimal model-backed setup |
-| [Operations guide](../../../examples/model-backed-operations-guide.md) | CRUD, maintenance, recovery, and diagnostics |
+| [Semantic index quickstart](../../../examples/semantic-index-quickstart.md) | Minimal semantic setup |
+| [Operations guide](../../../examples/semantic-index-operations.md) | CRUD, maintenance, recovery, and diagnostics |
 | [API reference](../../../api-reference.md) | Supported SQL surfaces and privilege boundaries |
 | [Testing and validation](../../../testing-and-validation.md) | Current qualification commands |
 

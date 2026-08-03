@@ -1,0 +1,116 @@
+# Semantic Index Quickstart
+
+A semantic-enabled II-42 index stores lexical and model atoms in one
+page-native posting relation. It uses the same search, status, maintenance, and
+drop APIs as BM25.
+
+## 1. Configure The Shared Runtime
+
+Install a digest-valid model checkout on every PostgreSQL node. Configure the
+server before restart:
+
+```conf
+shared_preload_libraries = 'ii42'
+ii42.shared_generation_cache_size = '64MB'
+ii42.sae_model_path = '/opt/ii42/models/default'
+ii42.control_database = 'ii42_control'
+ii42.runtime_worker_count = 2
+```
+
+Create the control database once, restart PostgreSQL, and create the extension
+in the application database:
+
+```sql
+CREATE DATABASE ii42_control;
+CREATE EXTENSION ii42;
+```
+
+`II42_SAE_MODEL_PATH` is the process-startup fallback for
+`ii42.sae_model_path`. A per-index `model_path` takes precedence.
+
+## 2. Build The Index
+
+```sql
+CREATE TABLE docs (
+    id bigint PRIMARY KEY,
+    body text NOT NULL
+);
+
+INSERT INTO docs VALUES
+    (1, 'postgres index maintenance and transaction safety'),
+    (2, 'semantic retrieval with sparse postings'),
+    (3, 'cooking pasta with tomato sauce');
+
+CREATE INDEX docs_search_idx
+ON docs USING ii42 (body)
+WITH (sae = true);
+```
+
+SAE is eventual-only; omitting `consistency` selects `eventual`. Explicit
+`realtime` and `manual` are rejected. The initial build encodes the complete
+MVCC snapshot, validates the relation closure, and publishes one checked root.
+
+## 3. Verify Readiness
+
+```sql
+SELECT ii42_index_options('docs_search_idx'::regclass);
+SELECT ii42_index_status('docs_search_idx'::regclass);
+```
+
+Require `query_ready = true`. Fix any reported runtime, model, artifact,
+contract, or physical blocker before serving traffic.
+
+## 4. Search
+
+```sql
+SELECT source.id, source.body, hit.score
+FROM ii42_search(
+    'docs_search_idx'::regclass,
+    'reliable database search',
+    10
+) AS hit
+JOIN docs AS source ON source.ctid = hit.ctid
+ORDER BY hit.score DESC, source.id;
+```
+
+Applications never call a model-specific query function. `ii42_search(...)`
+reads the index contract and dispatches internally.
+
+## 5. Mutate And Converge
+
+```sql
+INSERT INTO docs VALUES
+    (4, 'incremental inverted index maintenance');
+
+UPDATE docs
+SET body = 'bounded semantic index maintenance'
+WHERE id = 2;
+
+DELETE FROM docs WHERE id = 3;
+
+SELECT ii42_index_status('docs_search_idx'::regclass);
+SELECT ii42_index_try_maintain('docs_search_idx'::regclass);
+```
+
+Foreground writes run no document inference. They append exact lexical state
+and semantic-pending identity. The row is lexical-searchable after commit;
+shared workers later append semantic completion for the same document version.
+
+## 6. Rebuild Or Drop
+
+Use `REINDEX` after changing the model contract or physical reloptions:
+
+```sql
+REINDEX INDEX docs_search_idx;
+SELECT ii42_index_status('docs_search_idx'::regclass);
+```
+
+Drop through the common lifecycle:
+
+```sql
+SELECT ii42_index_drop('docs_search_idx'::regclass);
+```
+
+See [Semantic Index Operations](semantic-index-operations.md),
+[Semantic Model Checkout](semantic-model-checkout.md), and
+[Semantic Runtime](semantic-runtime.md).

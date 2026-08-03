@@ -156,9 +156,9 @@ PRODUCT_DOCS = (
     'docs/query-semantics.md',
     'docs/testing-and-validation.md',
     'docs/upgrading.md',
-    'docs/examples/model-backed-index-quickstart.md',
-    'docs/examples/model-backed-operations-guide.md',
-    'docs/examples/model-backed-query-api-reference.md',
+    'docs/examples/semantic-index-quickstart.md',
+    'docs/examples/semantic-index-operations.md',
+    'docs/examples/semantic-query-api.md',
 )
 
 CURRENT_LIFECYCLE_DOCS = (
@@ -186,10 +186,10 @@ SAE_EVENTUAL_ONLY_DOCS = (
     'docs/index-policy.md',
     'docs/query-semantics.md',
     'docs/upgrading.md',
-    'docs/examples/model-backed-index-quickstart.md',
-    'docs/examples/model-backed-operations-guide.md',
-    'docs/examples/model-backed-query-api-reference.md',
-    'docs/examples/model-runtime-contract.md',
+    'docs/examples/semantic-index-quickstart.md',
+    'docs/examples/semantic-index-operations.md',
+    'docs/examples/semantic-query-api.md',
+    'docs/examples/semantic-runtime.md',
 )
 
 PAGE_NATIVE_V3_DOCS = (
@@ -203,7 +203,7 @@ PAGE_NATIVE_V3_DOCS = (
     'docs/query-semantics.md',
     'docs/shared-runtime-and-residency.md',
     'docs/testing-and-validation.md',
-    'docs/examples/model-backed-operations-guide.md',
+    'docs/examples/semantic-index-operations.md',
 )
 
 STALE_PAGE_NATIVE_DOC_PHRASES = (
@@ -5524,7 +5524,7 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
         REPO_ROOT / 'docs' / 'shared-runtime-and-residency.md',
         REPO_ROOT / 'docs' / 'testing-and-validation.md',
         REPO_ROOT / 'docs' / 'examples' /
-        'model-backed-operations-guide.md',
+        'semantic-index-operations.md',
     )
     for path in page_native_status_paths:
         content = path.read_text(encoding='utf-8')

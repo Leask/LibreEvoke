@@ -8,7 +8,7 @@ mutable-index design record. The current product additionally supports
 single API and lifecycle contract, read
 [Architecture and Design](architecture-and-design.md),
 [API Reference](api-reference.md), and the
-[model-backed quickstart](examples/model-backed-index-quickstart.md).
+[semantic index quickstart](examples/semantic-index-quickstart.md).
 
 ## Abstract
 

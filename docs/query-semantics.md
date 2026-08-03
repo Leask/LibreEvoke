@@ -159,4 +159,4 @@ different BM25-only route.
 `ii42_index_drop(...)` removes the same index authority queried above.
 
 See [API Reference](api-reference.md), [Index Policy](index-policy.md), and
-[Semantic Query API](examples/model-backed-query-api-reference.md).
+[Semantic Query API](examples/semantic-query-api.md).

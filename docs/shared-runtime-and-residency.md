@@ -145,5 +145,5 @@ summing process RSS:
 - BM25-only behavior remains valid when the semantic runtime is disabled.
 
 See [Connection Memory](connection-memory.md),
-[Semantic Runtime Contract](examples/model-runtime-contract.md), and
+[Semantic Runtime](examples/semantic-runtime.md), and
 [Testing And Validation](testing-and-validation.md).

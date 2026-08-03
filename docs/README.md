@@ -14,7 +14,7 @@ semantic postings without creating a second index or mutation lifecycle.
 ## Start
 
 - [Main README](../README.md): installation and minimal BM25/semantic examples.
-- [Semantic index quickstart](examples/model-backed-index-quickstart.md): model
+- [Semantic index quickstart](examples/semantic-index-quickstart.md): model
   runtime setup, index creation, search, health, maintenance, and drop.
 - [Supported input types](input-types.md): scalar, token-array, and multicolumn
   choices.
@@ -39,12 +39,12 @@ semantic postings without creating a second index or mutation lifecycle.
 - [Function index](functions.md): compact function lookup.
 - [Index parameters](index-parameters.md): reloptions and server settings.
 - [Index policy](index-policy.md): BM25 consistency and eventual-only SAE.
-- [Semantic query API](examples/model-backed-query-api-reference.md): how the
+- [Semantic query API](examples/semantic-query-api.md): how the
   unified application route dispatches.
 
 ## Operate
 
-- [Semantic index operations](examples/model-backed-operations-guide.md): CRUD,
+- [Semantic index operations](examples/semantic-index-operations.md): CRUD,
   completion, health, rebuild, backup, restart, and replication.
 - [Shared runtime and residency](shared-runtime-and-residency.md): model-session,
   shared-memory, backend-memory, and warmup ownership.

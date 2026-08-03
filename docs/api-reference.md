@@ -204,4 +204,4 @@ grant them to application roles.
 - [Query Semantics](query-semantics.md)
 - [Index Parameters](index-parameters.md)
 - [Index Policy](index-policy.md)
-- [Semantic Query API](examples/model-backed-query-api-reference.md)
+- [Semantic Query API](examples/semantic-query-api.md)
