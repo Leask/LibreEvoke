@@ -6276,6 +6276,43 @@ preload can enforce the minimum mapped-size invariant. Codec interpretation and
 all mutable view state have one implementation owner. `ii42_am.c` is 40,360
 lines after this slice; file size remains evidence rather than the objective.
 
+#### ARCH-4 Slice 5v: Scheduler Shared-State Authority Contract
+
+Move the scheduler's complete reconstructible shared-state boundary into
+`ii42_am_scheduler.c/.h`: shared-memory sizing/startup, worker admission and
+phase accounting, launch reservations, work hints, catalog-reconcile leases,
+fairness cursors, semantic telemetry, and the shared posting-heat store. The
+module owns its private control layout, capacities, access clocks, and shared
+lock pointer. No caller may retain or inspect the control, an array slot, or
+the lock.
+
+The boundary remains deliberately narrower than background maintenance:
+
+- the AM retains PostgreSQL worker registration and main loops, catalog/SPI
+  discovery, per-index candidate classification, bounded action dispatch,
+  local query-heat aggregation, and all query/build/VACUUM behavior;
+- callers exchange typed work-hint tokens, telemetry/result values, posting
+  observations/summaries, worker phases, and one database-scoped scheduler
+  status snapshot; JSON/text formatting remains with the existing SQL/status
+  owner;
+- GUC storage and assignment remain process-local AM configuration, while the
+  assignment hook updates the scheduler through a typed worker-limit setter;
+- shared-memory startup continues under the existing postmaster hook and
+  `AddinShmemInitLock`. The scheduler receives the existing named LWLock once
+  and neither owns nor calls preload or runtime-service storage;
+- missing shared preload retains the current best-effort fallback behavior.
+  Work hints and telemetry may be absent, while foreground BM25 remains live
+  and SAE continues to fail closed at its existing runtime boundary.
+
+This is a Gate B ownership move. Acceptance requires no scheduler layout,
+slot, access-clock, or shared-lock access in `ii42_am.c`; warning-clean PG18
+ONNX/no-ONNX builds; product inventory and private-symbol checks; exact status
+shape; native lifecycle `80/80`; shared-preload restart/standby; semantic
+fairness, work-hint overflow/reconciliation, and posting-heat/HOT_FOLD gates;
+and `git diff --check`. Any worker decision, fairness order, status field,
+telemetry value, heat candidate, lock order, score, root, or public ABI change
+rejects the slice.
+
 For every extraction:
 
 - [x] Move ownership, tests, and documentation together; do not copy logic.
