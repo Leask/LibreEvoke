@@ -8,6 +8,7 @@ staged extension, one page-native index path, and the public
 ## Fast Checks
 
 ```bash
+python3 -m pytest -q
 python3 scripts/test_product_convergence_inventory.py
 python3 -m compileall -q scripts tests
 
@@ -18,9 +19,17 @@ find scripts packaging \
 git diff --check
 ```
 
-The inventory gate enforces one search/status/maintenance/drop lifecycle,
-eventual-only SAE, current page-native documentation, and absence of split
-storage or application APIs.
+`pytest` owns deterministic Python units for packaging, native evaluation,
+release provenance, and maturity-runner composition. It does not claim
+PostgreSQL lifecycle coverage. The inventory gate enforces one
+search/status/maintenance/drop lifecycle, eventual-only SAE, current
+page-native documentation, and absence of split storage or application APIs.
+
+All `scripts/test_*.py` entrypoints belong to the canonical product maturity
+suite. Focused invocation is supported for diagnosis, but standalone smoke
+wrappers are not a second acceptance surface. `scripts/benchmark_*.py` and the
+native qrels tools produce performance or quality evidence; they are not
+correctness gates unless the maturity runner invokes them explicitly.
 
 ## Build And Core Tests
 
@@ -96,16 +105,15 @@ python3 scripts/test_same_index_writer_concurrency_temp_pg.py \
 
 python3 scripts/test_eventual_semantic_maintenance_fairness.py \
     --model-path /path/to/model-checkout
-
-python3 scripts/test_unified_query_concurrency_smoke.py \
-    --dbname contrib_regression
 ```
 
 These isolate transaction callbacks, writer serialization, semantic
-completion fairness, restart reconciliation, query admission, and bounded
-storage under sustained CRUD. They must compare result identities, order, and
-scores with the independent oracle rather than merely checking that SQL
-completed.
+completion fairness, restart reconciliation, query admission while a writer is
+open, and bounded storage under sustained CRUD. The staged same-index writer
+gate owns both writer and public-query admission coverage so those contracts
+cannot drift across separate database fixtures. The gates must compare result
+identities, order, and scores with the independent oracle rather than merely
+checking that SQL completed.
 
 ## Page-Native Exactness And Memory
 

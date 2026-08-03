@@ -5312,6 +5312,13 @@ def check_maturity_suite(errors: list[str]) -> None:
         errors.append(
             f'{MATURITY_SUITE_PATH.name}: retired catalog upgrade gate remains'
         )
+    for path in sorted((REPO_ROOT / 'scripts').glob('test_*.py')):
+        relative = path.relative_to(REPO_ROOT).as_posix()
+        if relative not in suite:
+            errors.append(
+                f'{relative}: product test is orphaned from the canonical '
+                'maturity suite'
+            )
 
 
 def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:

@@ -14,7 +14,7 @@ The project benchmarked:
 - heavy delete skew
 - longer-run mixed churn
 - production-shaped trace profiles
-- concurrent stress and family soak coverage
+- staged same-index writer concurrency and semantic fairness coverage
 
 ## Current Guidance
 

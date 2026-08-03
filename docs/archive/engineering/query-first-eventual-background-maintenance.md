@@ -1,5 +1,10 @@
 # Query-First Eventual Background Maintenance Report
 
+> Historical record. The standalone query-triggered smoke and benchmark
+> entrypoints described below were retired after linked-L0, page-native reads,
+> and the shared maintenance service became the canonical v3 product path.
+> Current validation is owned by `scripts/run_product_maturity_suite.py`.
+
 This report records the local validation for the self-triggered background
 maintenance milestone on the `codex/query-first-eventual-maintenance` branch.
 

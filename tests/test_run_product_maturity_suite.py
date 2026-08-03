@@ -332,6 +332,12 @@ def test_maturity_suite_uses_only_current_catalog_stages(
 
     assert run_product_maturity_suite.main() == 0
     assert all('upgrade' not in name.lower() for name in commands)
+    assert commands['product Python unit tests'] == [
+        run_product_maturity_suite.sys.executable,
+        '-m',
+        'pytest',
+        '-q',
+    ]
     assert commands['product Python compileall'] == [
         run_product_maturity_suite.sys.executable,
         '-m',

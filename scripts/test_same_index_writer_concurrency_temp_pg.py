@@ -1849,6 +1849,26 @@ def exercise_writer_protocol(
                 'transaction visibility changed while writer A was open: '
                 f'{visible_while_a_open}'
             )
+        with observer.cursor() as cursor:
+            cursor.execute(
+                f"SET statement_timeout = '{statement_timeout_ms}ms'"
+            )
+        query_started_at = time.monotonic()
+        visible_query_ids = search_ids(observer, 'stable')
+        concurrent_query_ms = (
+            time.monotonic() - query_started_at
+        ) * 1000.0
+        if sorted(visible_query_ids) != visible_while_a_open:
+            raise AssertionError(
+                'query visibility diverged from the heap while writer A '
+                f'was open: query={visible_query_ids}, '
+                f'heap={visible_while_a_open}'
+            )
+        if concurrent_query_ms >= statement_timeout_ms * 0.75:
+            raise AssertionError(
+                'query admission waited for an open same-index writer: '
+                f'{concurrent_query_ms:.1f}ms'
+            )
         status_while_a_open = status(observer)
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
@@ -1962,6 +1982,8 @@ def exercise_writer_protocol(
 
         return {
             'second_writer_ms': round(second_writer_ms, 3),
+            'concurrent_query_ms': round(concurrent_query_ms, 3),
+            'visible_query_ids_while_writer_a_open': visible_query_ids,
             'maintenance_waited_for_writer': maintenance_waited,
             'maintenance_deferred_for_writer': maintenance_deferred,
             'maintenance_rotated_only': maintenance_rotated_only,

@@ -521,6 +521,10 @@ def main() -> int:
             [sys.executable, 'scripts/test_product_convergence_inventory.py'],
         ),
         (
+            'product Python unit tests',
+            [sys.executable, '-m', 'pytest', '-q'],
+        ),
+        (
             'product Python compileall',
             [
                 sys.executable,
