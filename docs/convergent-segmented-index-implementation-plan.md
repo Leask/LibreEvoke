@@ -6248,6 +6248,34 @@ and HOT_FOLD republication, shared-preload lifecycle, and `git diff --check`.
 Any wire byte, checksum, ordering, score, exactness, lock, lease, publication,
 root-epoch, or status change rejects the slice.
 
+#### ARCH-4 Slice 5u Closure Evidence
+
+Slice 5u is closed by implementation commit `30f1235f`. The new HOT_FOLD
+module exclusively owns checksum, header/full validation, ordered term/entry
+codec, immutable lease-backed view, binary lookup, replacement-block build,
+and reservation-backed publication. The AM retains query eligibility, heat
+observation, impact-specialization policy, and visible-hit execution; it cannot
+access view or preload-handle internals. No second cache or lifecycle exists.
+
+- PostgreSQL 18 ONNX and no-ONNX PGXS builds pass under `-Werror`;
+  CMake/CTest passes `1/1`. Product inventory, modified-script `py_compile`,
+  private-symbol inspection, line-length audit, and `git diff --check` pass.
+- The staged artifact passes native lifecycle `80/80` at
+  `/tmp/ii42-arch4-hot-fold-native80-rerun.json`. Cache clear reload, epoch
+  binding, immediate L0 invalidation, post-convergence rebuild, retirement-aware
+  exactness, restart preservation, and shared HOT_FOLD republication all pass.
+- Shared preload admission, exact-root residency, eviction, and reclamation
+  pass at `/tmp/ii42-arch4-hot-fold-preload-lifecycle.log`.
+- The first native attempt stopped in the unrelated page-reuse setup after a
+  background worker held the maintenance lock through the bounded retry window.
+  It did not reach HOT_FOLD execution. An unchanged isolated rerun completed
+  `80/80`; no lock contention or HOT_FOLD failure repeated.
+
+The wire constants and serialized structs remain in the internal header so
+preload can enforce the minimum mapped-size invariant. Codec interpretation and
+all mutable view state have one implementation owner. `ii42_am.c` is 40,360
+lines after this slice; file size remains evidence rather than the objective.
+
 For every extraction:
 
 - [x] Move ownership, tests, and documentation together; do not copy logic.
