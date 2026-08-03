@@ -92,7 +92,7 @@ def configure_cluster(
                 f'{control_dir}:$system'
                 "'\n"
             )
-        handle.write("ii42.shared_generation_cache_size = '64MB'\n")
+        handle.write("ii42.shared_runtime_size = '64MB'\n")
         # Every maintenance transition in this harness is driven explicitly.
         # Keep the global supervisor outside the test window so it cannot
         # rotate an L0 chain between deterministic root-snapshot assertions.
@@ -1786,7 +1786,7 @@ def status(connection: psycopg.Connection[Any]) -> dict[str, Any]:
 def cache_status(connection: psycopg.Connection[Any]) -> dict[str, Any]:
     with connection.cursor() as cursor:
         cursor.execute(
-            "SELECT ii42_generation_cache_state_json("
+            "SELECT ii42_index_runtime_state_json("
             "'docs_body_idx'::regclass)"
         )
         row = cursor.fetchone()
@@ -2069,7 +2069,7 @@ def exercise_model_eventual_concurrency(
             )
             cache = fetch_json(
                 connection,
-                "SELECT ii42_generation_cache_state_json("
+                "SELECT ii42_index_runtime_state_json("
                 "'model_docs_body_idx'::regclass)",
             )
             raise AssertionError(json.dumps({

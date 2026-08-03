@@ -151,7 +151,7 @@ change latency but not rows, scores, or order.
 
 BM25 can run without the semantic runtime. Semantic-enabled indexes require
 `shared_preload_libraries = 'ii42'` and a positive
-`ii42.shared_generation_cache_size`; they fail closed rather than loading model
+`ii42.shared_runtime_size`; they fail closed rather than loading model
 state in an application backend.
 
 ## Correctness Boundaries

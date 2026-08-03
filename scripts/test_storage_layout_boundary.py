@@ -302,12 +302,12 @@ def run_boundary(
             );
         ''',
         'cache_state': '''
-            SELECT ii42_generation_cache_state(
+            SELECT ii42_index_runtime_state(
                 'docs_bm25_idx'::regclass
             );
         ''',
         'preload': '''
-            SELECT ii42_generation_cache_preload(
+            SELECT ii42_index_preload(
                 'docs_bm25_idx'::regclass
             );
         ''',

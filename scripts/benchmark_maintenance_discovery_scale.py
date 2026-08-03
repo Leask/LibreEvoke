@@ -87,7 +87,7 @@ def configure_cluster(
         handle.write('max_locks_per_transaction = 1024\n')
         handle.write("ii42.maintenance_timer_interval_ms = '1s'\n")
         handle.write("ii42.preload_timer_interval_ms = '1h'\n")
-        handle.write("ii42.shared_generation_cache_size = '256MB'\n")
+        handle.write("ii42.shared_runtime_size = '256MB'\n")
         handle.write('autovacuum = off\n')
         handle.write('fsync = off\n')
         handle.write('full_page_writes = off\n')
@@ -239,12 +239,12 @@ def cache_state(
 ) -> dict[str, Any]:
     with connection.cursor() as cursor:
         cursor.execute(
-            "SELECT ii42_generation_cache_state_json("
+            "SELECT ii42_index_runtime_state_json("
             "'maintenance_scale.ii42_scale_1'::regclass)"
         )
         row = cursor.fetchone()
     if row is None or not isinstance(row[0], dict):
-        raise AssertionError(f'invalid generation cache state: {row}')
+        raise AssertionError(f'invalid runtime state: {row}')
     return dict(row[0])
 
 

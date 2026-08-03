@@ -33,7 +33,7 @@ Semantic-enabled indexes are eventual-only and require:
 
 ```conf
 shared_preload_libraries = 'ii42'
-ii42.shared_generation_cache_size = '64MB'
+ii42.shared_runtime_size = '64MB'
 ii42.control_database = 'ii42_control'
 ii42.runtime_worker_count = 2
 ```
@@ -87,10 +87,10 @@ values cap each worker.
 privileged diagnostic can warm one index explicitly:
 
 ```sql
-SELECT ii42_generation_cache_preload('docs_search_idx'::regclass);
+SELECT ii42_index_preload('docs_search_idx'::regclass);
 ```
 
-The retained SQL name is compatibility only. On page-native v3 the function:
+On page-native v3 the function:
 
 1. validates the checked root;
 2. reads manifest-reachable relation pages through PostgreSQL buffers;
@@ -120,17 +120,17 @@ receive relation WAL, not server-local model files.
 Privileged runtime/residency diagnostics include:
 
 ```sql
-SELECT ii42_generation_cache_state('docs_search_idx'::regclass);
-SELECT ii42_generation_cache_state_json('docs_search_idx'::regclass);
+SELECT ii42_index_runtime_state('docs_search_idx'::regclass);
+SELECT ii42_index_runtime_state_json('docs_search_idx'::regclass);
 SELECT ii42_runtime_service_status();
-SELECT ii42_generation_cache_clear();
+SELECT ii42_runtime_cache_clear();
 ```
 
-The `generation_cache` label is retained SQL compatibility. Interpret its
-current fields as root health, linked-L0 debt, runtime capacity, worker state,
-and disposable residency. It is not a second storage or lifecycle authority.
+Interpret the runtime-state fields as root health, linked-L0 debt, runtime
+capacity, worker state, and disposable residency. They do not describe a
+second storage or lifecycle authority.
 
-`ii42_generation_cache_clear()` clears bounded backend workspace, root
+`ii42_runtime_cache_clear()` clears bounded backend workspace, root
 markers, optional projections, and volatile runtime registry state. It does not
 modify relation pages, the checked root, pending semantic work, or query
 results.

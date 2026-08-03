@@ -133,7 +133,7 @@ def configure_cluster(
     config = data_dir / 'postgresql.conf'
     with config.open('a', encoding='utf-8') as handle:
         handle.write("\nshared_preload_libraries = 'ii42'\n")
-        handle.write("ii42.shared_generation_cache_size = '256MB'\n")
+        handle.write("ii42.shared_runtime_size = '256MB'\n")
         handle.write(
             "ii42.maintenance_timer_interval_ms = '3600000ms'\n"
         )
@@ -577,7 +577,7 @@ def assert_initial_status(status: dict[str, Any]) -> None:
     generation = status['generation']
     completion = semantic_completion(status)
     if not (
-        status['index_type'] == 'bm25s_sae'
+        status['index_type'] == 'semantic'
         and status['sae_enabled'] is True
         and status['options']['consistency'] == 'eventual'
         and generation['layout']['storage'] == 'convergent_segments'

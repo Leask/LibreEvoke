@@ -98,7 +98,7 @@ These settings are meaningful only when `ii42` is loaded through
 
 | GUC | Default | Context | Meaning |
 | --- | ---: | --- | --- |
-| `ii42.shared_generation_cache_size` | `0` | Postmaster | Shared runtime/residency arena. A positive value is mandatory for SAE. |
+| `ii42.shared_runtime_size` | `0` | Postmaster | Shared runtime/residency arena. A positive value is mandatory for SAE. |
 | `ii42.control_database` | `postgres` | Postmaster | Stable database used by cluster-level II-42 workers. |
 | `ii42.sae_model_path` | empty | SIGHUP | Optional server-wide override for the bundled milestone checkout. |
 | `ii42.runtime_worker_count` | `2` | Postmaster | Shared inference worker count. |
@@ -106,15 +106,15 @@ These settings are meaningful only when `ii42` is loaded through
 | `ii42.runtime_liveness_timeout` | `5min` | Postmaster | ONNX execution liveness guard; `0` disables it. |
 | `ii42.onnxruntime_intra_op_threads` | `0` | Postmaster | Per-worker ONNX CPU thread cap; `0` uses the product auto policy. |
 
-`ii42.shared_generation_cache_size` is a retained public name. It sizes runtime
-queues, exact-root markers, and optional HOT_FOLD residency. Durable postings
-remain in relation pages and PostgreSQL shared buffers.
+`ii42.shared_runtime_size` sizes runtime queues, exact-root markers, and
+optional HOT_FOLD residency. Durable postings remain in relation pages and
+PostgreSQL shared buffers.
 
 Minimal semantic deployment:
 
 ```conf
 shared_preload_libraries = 'ii42'
-ii42.shared_generation_cache_size = '64MB'
+ii42.shared_runtime_size = '64MB'
 ii42.control_database = 'ii42_control'
 ii42.runtime_worker_count = 2
 ```

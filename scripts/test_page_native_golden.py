@@ -72,7 +72,7 @@ def assert_shared_runtime_config(config_path: Path) -> None:
     config = config_path.read_text(encoding='utf-8')
     required = (
         "shared_preload_libraries = 'ii42'",
-        'ii42.shared_generation_cache_size',
+        'ii42.shared_runtime_size',
     )
     missing = [setting for setting in required if setting not in config]
     if missing:

@@ -27,7 +27,7 @@ SCHEMA = 'cap3_registry'
 INDEX_NAME = f'{SCHEMA}.docs_idx'
 DEFAULT_CAPACITIES = (1024, 10000, 65536)
 DEFAULT_CLIENTS = (1, 16, 64)
-QUERY = 'shared generation registry'
+QUERY = 'shared preload registry'
 
 
 def raw_state_integer(state: dict[str, Any], name: str) -> int:
@@ -138,7 +138,7 @@ def setup(connection: psycopg.Connection[Any]) -> tuple[tuple[int, float], ...]:
             SELECT ordinal,
                    CASE
                        WHEN ordinal <= 20
-                           THEN 'shared generation registry exact lookup '
+                           THEN 'shared preload registry exact lookup '
                                 || ordinal::text
                        ELSE 'unrelated document ' || ordinal::text
                    END
@@ -150,7 +150,7 @@ def setup(connection: psycopg.Connection[Any]) -> tuple[tuple[int, float], ...]:
             """
         )
         cursor.execute(
-            'SELECT ii42_generation_cache_preload(%s::regclass)',
+            'SELECT ii42_index_preload(%s::regclass)',
             (INDEX_NAME,),
         )
         preload = str(cursor.fetchone()[0])
@@ -182,7 +182,7 @@ def registry_state(
 ) -> str:
     with connection.cursor() as cursor:
         cursor.execute(
-            'SELECT ii42_generation_cache_state(%s::regclass)',
+            'SELECT ii42_index_runtime_state(%s::regclass)',
             (INDEX_NAME,),
         )
         return str(cursor.fetchone()[0])
@@ -210,7 +210,7 @@ def registry_lifecycle_audit(
                 """
             )
             cursor.execute(
-                'SELECT ii42_generation_cache_preload(%s::regclass)',
+                'SELECT ii42_index_preload(%s::regclass)',
                 (f'{SCHEMA}.{index_name}',),
             )
             preload = str(cursor.fetchone()[0])
@@ -226,7 +226,7 @@ def registry_lifecycle_audit(
     )
     churn_query_exact = query_rows(connection) == expected
     with connection.cursor() as cursor:
-        cursor.execute('SELECT ii42_generation_cache_clear()')
+        cursor.execute('SELECT ii42_runtime_cache_clear()')
         clear_result = str(cursor.fetchone()[0])
     after_clear = registry_state(connection)
     clear_entries = raw_state_integer(
@@ -235,7 +235,7 @@ def registry_lifecycle_audit(
     )
     with connection.cursor() as cursor:
         cursor.execute(
-            'SELECT ii42_generation_cache_preload(%s::regclass)',
+            'SELECT ii42_index_preload(%s::regclass)',
             (INDEX_NAME,),
         )
         reload_result = str(cursor.fetchone()[0])
@@ -304,10 +304,10 @@ def invalid_startup_audit(
             encoding='utf-8',
         ) as handle:
             handle.write(
-                'ii42.test_shared_generation_registry_capacity = 1024\n'
+                'ii42.test_shared_preload_registry_capacity = 1024\n'
             )
             handle.write(
-                'ii42.test_shared_generation_registry_fill = 1024\n'
+                'ii42.test_shared_preload_registry_fill = 1024\n'
             )
         result = run(
             [
@@ -504,11 +504,11 @@ def observe_capacity(
             encoding='utf-8',
         ) as handle:
             handle.write(
-                'ii42.test_shared_generation_registry_capacity = '
+                'ii42.test_shared_preload_registry_capacity = '
                 f'{capacity}\n'
             )
             handle.write(
-                'ii42.test_shared_generation_registry_fill = '
+                'ii42.test_shared_preload_registry_fill = '
                 f'{fill}\n'
             )
 
@@ -521,7 +521,7 @@ def observe_capacity(
             expected = setup(connection)
             with connection.cursor() as cursor:
                 cursor.execute(
-                    'SELECT ii42_generation_cache_state(%s::regclass)',
+                    'SELECT ii42_index_runtime_state(%s::regclass)',
                     (INDEX_NAME,),
                 )
                 raw_state = str(cursor.fetchone()[0])

@@ -90,7 +90,7 @@ def configure_cluster(
                 f'{control_dir}:$system'
                 "'\n"
             )
-        handle.write("ii42.shared_generation_cache_size = '64MB'\n")
+        handle.write("ii42.shared_runtime_size = '64MB'\n")
         # Per-index locks below isolate hint-driven workers. Keep unrelated
         # periodic scans outside this test's execution window as well.
         handle.write("ii42.maintenance_timer_interval_ms = '1h'\n")

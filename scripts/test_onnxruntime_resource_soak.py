@@ -478,7 +478,7 @@ def main() -> None:
                     f'{control_dir}:$system'
                     "'\n"
                 )
-            config.write("ii42.shared_generation_cache_size = '64MB'\n")
+            config.write("ii42.shared_runtime_size = '64MB'\n")
             config.write(
                 f'ii42.runtime_worker_count = {args.worker_count}\n'
             )

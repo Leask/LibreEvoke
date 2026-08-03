@@ -45,16 +45,15 @@ semantic-enabled indexes where exact-BM25 state would be required.
 
 ## Runtime Diagnostics
 
-- `ii42_generation_cache_state(...)`;
-- `ii42_generation_cache_state_json(...)`;
-- `ii42_generation_cache_preload(...)`;
-- `ii42_generation_cache_clear()`;
+- `ii42_index_runtime_state(...)`;
+- `ii42_index_runtime_state_json(...)`;
+- `ii42_index_preload(...)`;
+- `ii42_runtime_cache_clear()`;
 - `ii42_runtime_service_status()`;
 - `ii42_onnxruntime_probe()` and `ii42_onnxruntime_build_info()`.
 
-The `generation_cache` name is retained SQL compatibility. These functions now
-describe page-native root/residency and shared-runtime state, not posting
-storage.
+These functions describe page-native root/residency and shared-runtime state,
+not posting storage.
 
 All `_internal` functions are implementation boundaries and must remain
 unavailable to application roles.

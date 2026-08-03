@@ -221,7 +221,7 @@ def main() -> int:
             file.write(f"unix_socket_directories = '{socket_dir}'\n")
             file.write(f'port = {port}\n')
             file.write('max_worker_processes = 16\n')
-            file.write("ii42.shared_generation_cache_size = '256MB'\n")
+            file.write("ii42.shared_runtime_size = '256MB'\n")
         run([pg_ctl, '-D', data_dir, '-l', log_path, 'start', '-w'])
         started = True
 
@@ -269,8 +269,8 @@ def main() -> int:
                 )
 
             for name, expected_type in (
-                ('ddl_lifecycle.docs_bm25_idx', 'bm25s'),
-                ('ddl_lifecycle.docs_semantic_idx', 'bm25s_sae'),
+                ('ddl_lifecycle.docs_bm25_idx', 'bm25'),
+                ('ddl_lifecycle.docs_semantic_idx', 'semantic'),
             ):
                 assert_ready(connection, name, expected_type)
                 assert_visible(connection, name, 'target')
@@ -447,20 +447,20 @@ def main() -> int:
             assert_ready(
                 connection,
                 'ddl_lifecycle.docs_bm25_idx',
-                'bm25s',
+                'bm25',
             )
             assert_ready(
                 connection,
                 'ddl_lifecycle.docs_semantic_idx',
-                'bm25s_sae',
+                'semantic',
             )
             report['gates'].append('reindex_concurrently')
 
             with connection.cursor() as cursor:
                 cursor.execute('VACUUM FULL ddl_lifecycle.docs')
             for name, expected_type in (
-                ('ddl_lifecycle.docs_bm25_idx', 'bm25s'),
-                ('ddl_lifecycle.docs_semantic_idx', 'bm25s_sae'),
+                ('ddl_lifecycle.docs_bm25_idx', 'bm25'),
+                ('ddl_lifecycle.docs_semantic_idx', 'semantic'),
             ):
                 assert_ready(connection, name, expected_type)
                 assert_visible(connection, name, 'inserted')
@@ -469,8 +469,8 @@ def main() -> int:
             with connection.cursor() as cursor:
                 cursor.execute('TRUNCATE ddl_lifecycle.docs')
             for name, expected_type in (
-                ('ddl_lifecycle.docs_bm25_idx', 'bm25s'),
-                ('ddl_lifecycle.docs_semantic_idx', 'bm25s_sae'),
+                ('ddl_lifecycle.docs_bm25_idx', 'bm25'),
+                ('ddl_lifecycle.docs_semantic_idx', 'semantic'),
             ):
                 assert_ready(connection, name, expected_type)
                 if search_ids(connection, name):

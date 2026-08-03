@@ -226,7 +226,7 @@ def run_smoke(
         args,
         pgdata,
         port,
-        "SELECT public.ii42_generation_cache_state('docs_bm25_idx');",
+        "SELECT public.ii42_index_runtime_state('docs_bm25_idx');",
     ).stdout.strip()
     if 'payload_health=corrupt' not in state:
         raise AssertionError(f'corrupt payload was not detected: {state}')
@@ -239,7 +239,7 @@ def run_smoke(
         args,
         pgdata,
         port,
-        "SELECT public.ii42_generation_cache_state_json("
+        "SELECT public.ii42_index_runtime_state_json("
         "'docs_bm25_idx')::text;",
     )
     cache_generation = cache_state['generation']
@@ -305,7 +305,7 @@ def run_smoke(
         args,
         pgdata,
         port,
-        "SELECT public.ii42_generation_cache_preload('docs_bm25_idx');",
+        "SELECT public.ii42_index_preload('docs_bm25_idx');",
         check=False,
     )
     if preload.returncode == 0:
@@ -361,7 +361,7 @@ def run_smoke(
         args,
         pgdata,
         port,
-        "SELECT public.ii42_generation_cache_state('docs_bm25_idx');",
+        "SELECT public.ii42_index_runtime_state('docs_bm25_idx');",
     ).stdout.strip()
     if 'payload_health=ok' not in repaired_state:
         raise AssertionError(f'repaired payload is still unhealthy: {repaired_state}')

@@ -198,7 +198,7 @@ def run_dataset(
     with psycopg.connect(db_dsn, autocommit=True) as conn:
         with conn.cursor() as cur:
             cur.execute('CREATE EXTENSION ii42')
-            cur.execute('SELECT public.ii42_generation_cache_clear()')
+            cur.execute('SELECT public.ii42_runtime_cache_clear()')
             cur.execute('CREATE SCHEMA bench')
             cur.execute(
                 'CREATE TABLE bench.docs_ids ('

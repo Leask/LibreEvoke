@@ -556,13 +556,13 @@ def check_sql_contract(errors: list[str]) -> None:
         "'ii42_index_generation_status_internal_c'",
         "'payload_owner', 'index_relation'",
         "'lifecycle', 'postgresql_index'",
-        "WHEN sae_enabled THEN 'bm25s_sae'",
-        "ELSE 'bm25s'",
+        "WHEN sae_enabled THEN 'semantic'",
+        "ELSE 'bm25'",
         "'mutable_delta'",
         "'tombstones'",
         "WHEN relation_kind = 'I' THEN '[]'::jsonb",
         'REVOKE EXECUTE ON FUNCTION ii42_runtime_service_query_atoms(',
-        'REVOKE EXECUTE ON FUNCTION ii42_generation_cache_clear()',
+        'REVOKE EXECUTE ON FUNCTION ii42_runtime_cache_clear()',
         'REVOKE EXECUTE ON FUNCTION ii42_index_touch_maintenance()',
         'REVOKE EXECUTE ON FUNCTION ii42_index_maintain_due(integer)',
         'REVOKE EXECUTE ON FUNCTION ii42_index_try_maintenance_lock(',
@@ -1042,7 +1042,7 @@ def check_c_contract(errors: list[str]) -> None:
         'ii42_am_schedule_background_maintenance(indexRelation)',
         'AND NOT COALESCE(c.reloptions, ARRAY[]::text[])',
         "@> ARRAY['consistency=manual']::text[]",
-        'must be superuser to clear the ii42 generation cache',
+        'must be superuser to clear the ii42 runtime cache',
         'ii42.onnxruntime_intra_op_threads',
     )
     for needle in required:
@@ -5176,7 +5176,7 @@ def check_storage_layout_boundary(errors: list[str]) -> None:
             ),
         ),
         (
-            '\nDatum\nii42_generation_cache_state(',
+            '\nDatum\nii42_index_runtime_state(',
             '\nPG_FUNCTION_INFO_V1(ii42_index_shared_preload_resident);',
             (
                 'ii42_am_convergent_mutation_debt_read(',
@@ -5400,6 +5400,8 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
         'II42_AM_LEGACY_DELTA_OVERLAY_MAX_RECORDS',
         'II42_AM_LEGACY_DELTA_OVERLAY_MAX_BYTES',
         'II42_AM_LEGACY_SAE_DELTA_CACHE_HEADROOM_PERCENT',
+        'ii42_generation_cache_',
+        'shared_generation_cache_size',
         'overlay_full_scan_calls',
         'overlay_base_docs_scanned',
         'overlay_delta_docs_scanned',
@@ -5503,20 +5505,20 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
         )
 
     state_json_sql = current_sql.split(
-        'CREATE FUNCTION ii42_generation_cache_state_json(index_name regclass)',
+        'CREATE FUNCTION ii42_index_runtime_state_json(index_name regclass)',
         maxsplit=1,
     )[-1].split(
-        'COMMENT ON FUNCTION ii42_generation_cache_state_json(regclass)',
+        'COMMENT ON FUNCTION ii42_index_runtime_state_json(regclass)',
         maxsplit=1,
     )[0]
     if 'WITH state AS MATERIALIZED (' not in state_json_sql:
         errors.append(
-            f'{CURRENT_SQL_PATH.name}: generation cache JSON does not '
+            f'{CURRENT_SQL_PATH.name}: runtime state JSON does not '
             'materialize one raw-state snapshot'
         )
     if 'ii42_index_details(index_name)' in state_json_sql:
         errors.append(
-            f'{CURRENT_SQL_PATH.name}: generation cache JSON retains an '
+            f'{CURRENT_SQL_PATH.name}: runtime state JSON retains an '
             'unused second details authority'
         )
 
@@ -5543,6 +5545,8 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
         )
 
     retired_cache_programs = (
+        'scripts/benchmark_generation_cache_churn.py',
+        'scripts/test_generation_cache_smoke.py',
         'scripts/test_unified_delta_incremental_cache.py',
         'scripts/test_unified_delta_pressure_compaction.py',
         'scripts/benchmark_local_delta_cache_capacity.py',
@@ -5553,6 +5557,12 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
             errors.append(
                 f'{relative_path}: retired decoded-cache program remains'
             )
+
+    if 'II42_AM_MAINTENANCE_QUERY_VISIBILITY' in am_source:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: unreachable query-visibility '
+            'maintenance class remains'
+        )
 
     retired_decoded_contract = (
         'shared_preload_unified_delta_cache_entries',
@@ -5682,8 +5692,8 @@ def check_replication_smoke(errors: list[str]) -> None:
         'ALTER INDEX docs_convert_idx SET',
         'ALTER INDEX docs_convert_idx RESET (model_path)',
         'REINDEX INDEX docs_convert_idx',
-        "'physical': 'bm25s'",
-        "'physical': 'bm25s_sae'",
+        "'physical': 'bm25'",
+        "'physical': 'semantic'",
         "summary['checks']['drop'] = 'ok'",
     )
     for needle in required:
@@ -6305,7 +6315,7 @@ def check_repository_layout(errors: list[str]) -> None:
             and not shared_runtime_helper
             and (
                 'shared_preload_libraries' not in text
-                or 'shared_generation_cache_size' not in text
+                or 'shared_runtime_size' not in text
             )
         ):
             errors.append(

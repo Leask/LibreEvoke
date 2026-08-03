@@ -111,14 +111,14 @@ RETURNS TABLE(
 AS 'MODULE_PATHNAME', 'ii42_index_details'
 LANGUAGE C STABLE PARALLEL SAFE;
 
-CREATE FUNCTION ii42_generation_cache_clear()
+CREATE FUNCTION ii42_runtime_cache_clear()
 RETURNS int4
-AS 'MODULE_PATHNAME', 'ii42_generation_cache_clear'
+AS 'MODULE_PATHNAME', 'ii42_runtime_cache_clear'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
 
-CREATE FUNCTION ii42_generation_cache_state(index_name regclass)
+CREATE FUNCTION ii42_index_runtime_state(index_name regclass)
 RETURNS text
-AS 'MODULE_PATHNAME', 'ii42_generation_cache_state'
+AS 'MODULE_PATHNAME', 'ii42_index_runtime_state'
 LANGUAGE C STABLE PARALLEL SAFE;
 
 CREATE FUNCTION ii42_index_try_maintenance_lock(index_name regclass)
@@ -205,13 +205,13 @@ completion quarantine. Application status exposes only aggregate quarantine
 counts and lag; this diagnostic is not part of the public search API.
 $ii42_comment$;
 
-CREATE FUNCTION ii42_generation_cache_state_json(index_name regclass)
+CREATE FUNCTION ii42_index_runtime_state_json(index_name regclass)
 RETURNS jsonb
 LANGUAGE sql STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
     WITH state AS MATERIALIZED (
-        SELECT ii42_generation_cache_state(index_name) AS raw_state
+        SELECT ii42_index_runtime_state(index_name) AS raw_state
     )
     SELECT jsonb_build_object(
         'raw_state', raw_state,
@@ -707,7 +707,7 @@ AS $$
     FROM state;
 $$;
 
-COMMENT ON FUNCTION ii42_generation_cache_state_json(regclass) IS
+COMMENT ON FUNCTION ii42_index_runtime_state_json(regclass) IS
 'Return one-snapshot structured page-native generation and runtime diagnostics.';
 
 CREATE FUNCTION ii42_index_shared_preload_resident(index_name regclass)
@@ -718,9 +718,9 @@ LANGUAGE C STABLE PARALLEL SAFE;
 COMMENT ON FUNCTION ii42_index_shared_preload_resident(regclass) IS
 'Return true when the exact current ii42 root has a shared warm marker.';
 
-CREATE FUNCTION ii42_generation_cache_preload(index_name regclass)
+CREATE FUNCTION ii42_index_preload(index_name regclass)
 RETURNS text
-AS 'MODULE_PATHNAME', 'ii42_generation_cache_preload'
+AS 'MODULE_PATHNAME', 'ii42_index_preload'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
 
 CREATE FUNCTION ii42_index_policy_recommend(
@@ -3261,8 +3261,8 @@ BEGIN
         'index_name', index_name::text,
         'access_method', access_method,
         'index_type', CASE
-            WHEN sae_enabled THEN 'bm25s_sae'
-            ELSE 'bm25s'
+            WHEN sae_enabled THEN 'semantic'
+            ELSE 'bm25'
         END,
         'sae_enabled', sae_enabled,
         'sae_explicit', sae_explicit,
@@ -3387,7 +3387,7 @@ $$;
 
 COMMENT ON FUNCTION ii42_index_options(regclass) IS
 $ii42_comment$
-Describe the unified ii42 index contract. index_type is bm25s or bm25s_sae,
+Describe the unified ii42 index contract. index_type is bm25 or semantic,
 sae_enabled is the authoritative query and lifecycle route, and
 sae_route_source records explicit or default selection. For sae=true,
 model_path overrides ii42.sae_model_path, which overrides the bundled milestone
@@ -4217,7 +4217,7 @@ $$;
 
 COMMENT ON FUNCTION ii42_index_status(regclass) IS
 $ii42_comment$
-Inspect either bm25s or bm25s_sae through one product lifecycle API. The
+Inspect either bm25 or semantic through one product lifecycle API. The
 generation object reports the primary identity/BM25 payload, unified posting
 payload, and mutable delta section under one publication and rollback boundary.
 $ii42_comment$;
@@ -4299,7 +4299,7 @@ BEGIN
                 'tombstones'
             )
             ELSE jsonb_build_array(
-                'bm25s',
+                'bm25',
                 'mutable_delta',
                 'tombstones'
             )
@@ -4310,7 +4310,7 @@ $$;
 
 COMMENT ON FUNCTION ii42_index_drop(regclass) IS
 $ii42_comment$
-Drop either bm25s or bm25s_sae through one lifecycle API. All payloads are
+Drop either bm25 or semantic through one lifecycle API. All payloads are
 owned by the physical index relation, so PostgreSQL DROP INDEX performs the
 complete teardown without sidecar cleanup.
 $ii42_comment$;
@@ -4476,7 +4476,7 @@ REVOKE EXECUTE ON FUNCTION ii42_hybrid_bm25_candidates(
 REVOKE EXECUTE ON FUNCTION ii42_hybrid_fuse_candidates(
     ii42_result_hybrid_candidate[], int4, text, real, real
 ) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_generation_cache_clear() FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_runtime_cache_clear() FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_index_touch_maintenance() FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_index_maintain_due(integer) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_index_try_maintenance_lock(regclass)

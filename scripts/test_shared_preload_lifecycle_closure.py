@@ -150,7 +150,7 @@ def init_cluster(
         conf.write(f"unix_socket_directories = '{pgdata}'\n")
         conf.write(f'port = {port}\n')
         conf.write("shared_preload_libraries = 'ii42'\n")
-        conf.write(f"ii42.shared_generation_cache_size = '{cache_mb}MB'\n")
+        conf.write(f"ii42.shared_runtime_size = '{cache_mb}MB'\n")
         conf.write('ii42.maintenance_worker_limit = 1\n')
         conf.write("ii42.preload_timer_interval_ms = '1000ms'\n")
         conf.write("ii42.maintenance_timer_interval_ms = '1000ms'\n")
@@ -202,7 +202,7 @@ def json_state(
         args,
         pgdata,
         port,
-        "SELECT public.ii42_generation_cache_state_json("
+        "SELECT public.ii42_index_runtime_state_json("
         f"'{index_name}'::regclass);",
     )
     return json.loads(payload)
@@ -409,7 +409,7 @@ def run_oversized_exact_root_case(args: argparse.Namespace) -> None:
             args,
             pgdata,
             port,
-            "SELECT public.ii42_generation_cache_preload("
+            "SELECT public.ii42_index_preload("
             "'docs_oversized_bm25_idx'::regclass);",
         )
         pages_match = re.search(r'pages_warmed=([0-9]+)', preload_result)
@@ -432,7 +432,7 @@ def run_oversized_exact_root_case(args: argparse.Namespace) -> None:
         )
         if (
             'ii42 auto_preload index could not be admitted to '
-            'the shared generation cache'
+            'the shared runtime arena'
         ) in read_log(pgdata):
             raise AssertionError(
                 'convergent exact-root prewarm emitted a DSM admission miss'

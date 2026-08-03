@@ -241,11 +241,11 @@ def generation_cache_state(
     name: str,
 ) -> dict[str, Any]:
     row = conn.execute(
-        'SELECT ii42_generation_cache_state_json(%s::regclass)',
+        'SELECT ii42_index_runtime_state_json(%s::regclass)',
         (name,),
     ).fetchone()
     if row is None or not isinstance(row[0], dict):
-        raise RuntimeError(f'generation cache state unavailable: {name}')
+        raise RuntimeError(f'runtime state unavailable: {name}')
     return row[0]
 
 
@@ -291,7 +291,7 @@ def generation_ready(
         ):
             return None
     elif (
-        primary_state.get('role') != 'bm25s'
+        primary_state.get('role') != 'bm25'
         or int(primary_state.get('payload_bytes', 0)) <= 0
         or posting_state.get('present') is not False
     ):
@@ -367,7 +367,7 @@ def write_cluster_config(
         'max_wal_senders = 5',
         'max_prepared_transactions = 10',
         'hot_standby = on',
-        "ii42.shared_generation_cache_size = '64MB'",
+        "ii42.shared_runtime_size = '64MB'",
     ]
     if extension_libdir is not None:
         libdir = str(extension_libdir).replace("'", "''")
@@ -1485,8 +1485,8 @@ def main() -> None:
             lambda: conversion_mismatch(
                 {
                     'matches': False,
-                    'physical': 'bm25s',
-                    'requested': 'bm25s_sae',
+                    'physical': 'bm25',
+                    'requested': 'semantic',
                     'storage': 'convergent_segments',
                 }
             ),
@@ -1561,8 +1561,8 @@ def main() -> None:
             lambda: conversion_mismatch(
                 {
                     'matches': False,
-                    'physical': 'bm25s_sae',
-                    'requested': 'bm25s',
+                    'physical': 'semantic',
+                    'requested': 'bm25',
                     'storage': 'convergent_segments',
                 }
             ),

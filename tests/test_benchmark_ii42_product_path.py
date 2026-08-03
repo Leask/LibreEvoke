@@ -272,7 +272,7 @@ def test_configure_postgres_records_runtime_thread_cap(tmp_path) -> None:
     )
 
     text = config.read_text(encoding='utf-8')
-    assert "ii42.shared_generation_cache_size = '512MB'" in text
+    assert "ii42.shared_runtime_size = '512MB'" in text
     assert 'ii42.onnxruntime_intra_op_threads = 4' in text
     assert "dynamic_library_path = '" in text
     assert str(tmp_path / 'lib') in text

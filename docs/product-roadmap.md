@@ -31,10 +31,6 @@ isolation. Start only with a typed one-way authority boundary; do not add a
 second root, scheduler, scorer, lifecycle, callback framework, or broad private
 API merely to reduce line count.
 
-The unused `II42_AM_MAINTENANCE_QUERY_VISIBILITY` action class should be
-removed or assigned only as part of that reviewed scheduler boundary. It must
-not become a new visibility worker or a second statistics lifecycle.
-
 ### CSG-I132: measured parallel scale work
 
 PostgreSQL parallel heap build, parallel VACUUM discovery, and parallel AM scan

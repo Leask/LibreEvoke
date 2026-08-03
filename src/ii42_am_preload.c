@@ -60,9 +60,9 @@ typedef struct ii42_am_preload_control
 } ii42_am_preload_control;
 
 static bool ii42_am_preload_gucs_initialized = false;
-static int ii42_shared_generation_cache_size_mb = 0;
-static int ii42_test_shared_generation_registry_capacity = 0;
-static int ii42_test_shared_generation_registry_fill = 0;
+static int ii42_shared_runtime_size_mb = 0;
+static int ii42_test_shared_preload_registry_capacity = 0;
+static int ii42_test_shared_preload_registry_fill = 0;
 static ii42_am_preload_control *ii42_preload = NULL;
 static LWLock *ii42_preload_lock = NULL;
 static uintptr_t ii42_active_publication_token = 0;
@@ -120,15 +120,15 @@ ii42_am_preload_arena_size(void)
 {
     uint64 bytes;
 
-    if (ii42_shared_generation_cache_size_mb <= 0)
+    if (ii42_shared_runtime_size_mb <= 0)
     {
         return 0;
     }
-    bytes = (uint64) ii42_shared_generation_cache_size_mb * 1024ULL *
+    bytes = (uint64) ii42_shared_runtime_size_mb * 1024ULL *
         1024ULL;
     if (bytes > (uint64) SIZE_MAX)
     {
-        ereport(ERROR, (errmsg("ii42 shared generation cache is too large")));
+        ereport(ERROR, (errmsg("ii42 shared runtime arena is too large")));
     }
     return (Size) bytes;
 }
@@ -139,9 +139,9 @@ ii42_am_preload_entry_capacity_for_arena(Size arena_size)
     uint64 capacity = II42_AM_PRELOAD_MIN_ENTRIES;
     uint64 arena_capacity;
 
-    if (ii42_test_shared_generation_registry_capacity > 0)
+    if (ii42_test_shared_preload_registry_capacity > 0)
     {
-        return (uint32) ii42_test_shared_generation_registry_capacity;
+        return (uint32) ii42_test_shared_preload_registry_capacity;
     }
     arena_capacity = (uint64) arena_size /
         II42_AM_PRELOAD_ENTRY_TARGET_BYTES;
@@ -176,7 +176,7 @@ ii42_am_preload_hash_capacity_for_entries(uint32 entry_capacity)
     {
         if (capacity > UINT32_MAX / 2)
         {
-            ereport(ERROR, (errmsg("ii42 shared generation hash is too large")));
+            ereport(ERROR, (errmsg("ii42 shared preload hash is too large")));
         }
         capacity *= 2;
     }
@@ -529,7 +529,7 @@ ii42_am_preload_hash_lookup_locked(
         }
         if (entry_slot_plus_one > ii42_preload->entry_capacity)
         {
-            ereport(ERROR, (errmsg("ii42 shared generation hash is corrupt")));
+            ereport(ERROR, (errmsg("ii42 shared preload hash is corrupt")));
         }
         if (hash_slot->key_hash == key_hash &&
             ii42_am_preload_entry_same_generation(
@@ -556,7 +556,7 @@ ii42_am_preload_hash_insert_locked(int entry_slot)
     if (entry_slot < 0 ||
         (uint32) entry_slot >= ii42_preload->entry_capacity)
     {
-        ereport(ERROR, (errmsg("ii42 shared generation slot is invalid")));
+        ereport(ERROR, (errmsg("ii42 shared preload slot is invalid")));
     }
     hash_slots = ii42_am_preload_hash_slots();
     hash_capacity = ii42_preload->hash_capacity;
@@ -566,7 +566,7 @@ ii42_am_preload_hash_insert_locked(int entry_slot)
     {
         ereport(
             ERROR,
-            (errmsg("ii42 shared generation hash is unavailable"))
+            (errmsg("ii42 shared preload hash is unavailable"))
         );
     }
     for (probe = 0; probe < hash_capacity; probe++)
@@ -584,7 +584,7 @@ ii42_am_preload_hash_insert_locked(int entry_slot)
         hash_slot->entry_slot_plus_one = (uint32) entry_slot + 1;
         return;
     }
-    ereport(ERROR, (errmsg("ii42 shared generation hash is full")));
+    ereport(ERROR, (errmsg("ii42 shared preload hash is full")));
 }
 
 static void
@@ -603,7 +603,7 @@ ii42_am_preload_hash_remove_locked(const ii42_am_preload_entry *entry)
     entry_slot = (uint32) (entry - ii42_preload->entries);
     if (entry_slot >= ii42_preload->entry_capacity)
     {
-        ereport(ERROR, (errmsg("ii42 shared generation slot is invalid")));
+        ereport(ERROR, (errmsg("ii42 shared preload slot is invalid")));
     }
     hash_slots = ii42_am_preload_hash_slots();
     hash_capacity = ii42_preload->hash_capacity;
@@ -1589,7 +1589,7 @@ ii42_am_preload_shmem_startup(LWLock *lock)
     }
     ii42_preload_lock = lock;
     ii42_preload = ShmemInitStruct(
-        "ii42 shared generation cache",
+        "ii42 shared runtime arena",
         shmem_size,
         &found
     );
@@ -1615,10 +1615,10 @@ ii42_am_preload_shmem_startup(LWLock *lock)
                 0
             );
         }
-        if (ii42_test_shared_generation_registry_fill > 0)
+        if (ii42_test_shared_preload_registry_fill > 0)
         {
             uint32 fill =
-                (uint32) ii42_test_shared_generation_registry_fill;
+                (uint32) ii42_test_shared_preload_registry_fill;
 
             if (fill >= ii42_preload->entry_capacity)
             {
@@ -1704,14 +1704,14 @@ ii42_am_preload_define_gucs(void)
         return;
     }
     DefineCustomIntVariable(
-        "ii42.shared_generation_cache_size",
+        "ii42.shared_runtime_size",
         "Sets the shared runtime and derived-residency arena size.",
         "When ii42 is loaded through shared_preload_libraries, this "
         "reserves shared memory for runtime queues, exact-root markers, and "
         "optional HOT_FOLD projections. Relation-owned posting pages remain "
         "in PostgreSQL shared buffers. A positive value is required for SAE "
         "indexes; BM25-only indexes remain page-native when it is 0.",
-        &ii42_shared_generation_cache_size_mb,
+        &ii42_shared_runtime_size_mb,
         0,
         0,
         II42_AM_PRELOAD_MAX_MB,
@@ -1722,11 +1722,11 @@ ii42_am_preload_define_gucs(void)
         NULL
     );
     DefineCustomIntVariable(
-        "ii42.test_shared_generation_registry_capacity",
-        "Overrides shared generation registry metadata capacity for tests.",
+        "ii42.test_shared_preload_registry_capacity",
+        "Overrides shared preload registry metadata capacity for tests.",
         "This restart-only test hook changes metadata capacity without "
         "inflating the payload arena. Zero keeps production auto-sizing.",
-        &ii42_test_shared_generation_registry_capacity,
+        &ii42_test_shared_preload_registry_capacity,
         0,
         0,
         II42_AM_PRELOAD_MAX_ENTRIES,
@@ -1737,11 +1737,11 @@ ii42_am_preload_define_gucs(void)
         NULL
     );
     DefineCustomIntVariable(
-        "ii42.test_shared_generation_registry_fill",
-        "Pre-fills shared generation hash entries for capacity tests.",
+        "ii42.test_shared_preload_registry_fill",
+        "Pre-fills shared preload hash entries for capacity tests.",
         "This restart-only test hook creates metadata-only occupancy before "
         "backends start. Zero disables synthetic entries.",
-        &ii42_test_shared_generation_registry_fill,
+        &ii42_test_shared_preload_registry_fill,
         0,
         0,
         II42_AM_PRELOAD_MAX_ENTRIES - 1,
@@ -1757,11 +1757,11 @@ ii42_am_preload_define_gucs(void)
 int
 ii42_am_preload_configured_mb(void)
 {
-    return ii42_shared_generation_cache_size_mb;
+    return ii42_shared_runtime_size_mb;
 }
 
 int
 ii42_am_preload_test_registry_fill(void)
 {
-    return ii42_test_shared_generation_registry_fill;
+    return ii42_test_shared_preload_registry_fill;
 }

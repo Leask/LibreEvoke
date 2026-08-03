@@ -32,7 +32,7 @@ def parse_args() -> argparse.Namespace:
         '--cache-mb',
         type=int,
         default=64,
-        help='Main shared-memory generation cache size for the temp cluster.',
+        help='Main shared runtime arena size for the temporary cluster.',
     )
     parser.add_argument(
         '--timeout',
@@ -135,7 +135,7 @@ def init_cluster(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         conf.write(f'port = {port}\n')
         conf.write("shared_preload_libraries = 'ii42'\n")
         conf.write(
-            f"ii42.shared_generation_cache_size = '{args.cache_mb}MB'\n"
+            f"ii42.shared_runtime_size = '{args.cache_mb}MB'\n"
         )
         conf.write('ii42.maintenance_worker_limit = 1\n')
         conf.write("ii42.preload_timer_interval_ms = '1000ms'\n")
@@ -284,7 +284,7 @@ def state(
         pgdata,
         port,
         f"""
-        SELECT public.ii42_generation_cache_state(
+        SELECT public.ii42_index_runtime_state(
             '{index_name}'::regclass
         );
         """,

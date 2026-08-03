@@ -10,7 +10,7 @@ document identity; shared workers perform bounded semantic completion.
 ## Ownership
 
 - `shared_preload_libraries = 'ii42'` starts the supervisor and runtime pool.
-- A positive `ii42.shared_generation_cache_size` provides bounded queues,
+- A positive `ii42.shared_runtime_size` provides bounded queues,
   root markers, and optional residency.
 - Runtime workers alone own tokenizers and ONNX sessions.
 - Application backends submit bounded requests and retain no model session.
@@ -56,7 +56,7 @@ This prevents nested model thread pools from erasing request-level parallelism.
 
 ```conf
 shared_preload_libraries = 'ii42'
-ii42.shared_generation_cache_size = '64MB'
+ii42.shared_runtime_size = '64MB'
 ii42.control_database = 'ii42_control'
 ii42.runtime_worker_count = 2
 ii42.runtime_liveness_timeout = '5min'

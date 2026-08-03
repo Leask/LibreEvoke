@@ -575,7 +575,7 @@ def cache_state(
 ) -> dict[str, Any]:
     return fetch_json(
         connection,
-        'SELECT ii42_generation_cache_state_json(%s::regclass)',
+        'SELECT ii42_index_runtime_state_json(%s::regclass)',
         (index_name,),
     )
 
@@ -805,7 +805,7 @@ def bm25_generation_ready(
         and generation.get('valid') is True
         and bool(generation.get('generation_id'))
         and int(generation.get('docs', -1)) == expected_docs
-        and primary.get('role') == 'bm25s'
+        and primary.get('role') == 'bm25'
         and primary.get('identity') == 'segment_versions'
         and primary.get('storage') == 'convergent_segments'
         and int(primary.get('payload_bytes', 0)) > 0
@@ -1553,7 +1553,7 @@ def configure_cluster(
         handle.write('max_worker_processes = 16\n')
         handle.write('max_prepared_transactions = 10\n')
         handle.write("ii42.maintenance_timer_interval_ms = '100ms'\n")
-        handle.write("ii42.shared_generation_cache_size = '256MB'\n")
+        handle.write("ii42.shared_runtime_size = '256MB'\n")
 
 
 def start_cluster(pg_ctl: Path, data_dir: Path, log_path: Path) -> None:
@@ -4094,7 +4094,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 reader_hits > 0
             )
             gates['unified_inspection_is_available_to_product_role'] = (
-                reader_options.get('index_type') == 'bm25s_sae'
+                reader_options.get('index_type') == 'semantic'
                 and reader_status.get('query_ready') is True
                 and reader_status.get('runtime_signature_matches') is True
             )
@@ -4764,7 +4764,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             deferred_pending = eventual_deferred_status(connection)
             with connection.cursor() as cursor:
                 cursor.execute(
-                    "SELECT ii42_generation_cache_preload("
+                    "SELECT ii42_index_preload("
                     "'p2_eventual.deferred_idx'::regclass)"
                 )
                 deferred_preload_result = str(cursor.fetchone()[0])
@@ -4878,7 +4878,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             )
             with connection.cursor() as cursor:
                 cursor.execute(
-                    "SELECT ii42_generation_cache_preload("
+                    "SELECT ii42_index_preload("
                     "'p2_eventual.deferred_idx'::regclass)"
                 )
                 deferred_repreload_result = str(cursor.fetchone()[0])
@@ -5435,9 +5435,9 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 and bm25_to_sae_pending['generation']['layout']['matches']
                     is False
                 and bm25_to_sae_pending['generation']['layout']['physical']
-                    == 'bm25s'
+                    == 'bm25'
                 and bm25_to_sae_pending['generation']['layout']['requested']
-                    == 'bm25s_sae'
+                    == 'semantic'
                 and bool(bm25_to_sae_error)
                 and unified_generation_ready(
                     bm25_to_sae_ready,
@@ -5448,9 +5448,9 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 and sae_to_bm25_pending['generation']['layout']['matches']
                     is False
                 and sae_to_bm25_pending['generation']['layout']['physical']
-                    == 'bm25s_sae'
+                    == 'semantic'
                 and sae_to_bm25_pending['generation']['layout']['requested']
-                    == 'bm25s'
+                    == 'bm25'
                 and bool(sae_to_bm25_error)
                 and bm25_generation_ready(
                     sae_to_bm25_ready,
@@ -5690,7 +5690,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             )
             gates['drop_reports_complete_relation_payloads'] = (
                 bm25_drop_result['payloads_dropped']
-                == ['bm25s', 'mutable_delta', 'tombstones']
+                == ['bm25', 'mutable_delta', 'tombstones']
                 and drop_result['payloads_dropped']
                 == [
                     'identity_map',

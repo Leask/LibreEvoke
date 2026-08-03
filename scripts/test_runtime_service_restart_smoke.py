@@ -101,7 +101,7 @@ def setup_runtime_cluster(
                 f'{control_dir}:$system'
                 "'\n"
             )
-        handle.write("ii42.shared_generation_cache_size = '64MB'\n")
+        handle.write("ii42.shared_runtime_size = '64MB'\n")
         handle.write(f"ii42.sae_model_path = '{escaped_model_path}'\n")
         handle.write("ii42.control_database = 'template1'\n")
         handle.write('ii42.runtime_worker_count = 2\n')

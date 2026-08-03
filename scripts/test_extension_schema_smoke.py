@@ -490,7 +490,7 @@ def wrapper_smoke_sql(version_sql: str) -> str:
             'public.docs_tokens_idx'::regclass
         );
         IF drop_result->'payloads_dropped' IS DISTINCT FROM
-                '["bm25s", "mutable_delta", "tombstones"]'::jsonb
+                '["bm25", "mutable_delta", "tombstones"]'::jsonb
             OR to_regclass('public.docs_tokens_idx') IS NOT NULL THEN
             RAISE EXCEPTION
                 'ii42_index_drop returned incomplete payload metadata: %',

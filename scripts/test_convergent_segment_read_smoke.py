@@ -134,7 +134,7 @@ def configure_cluster(
     config = data_dir / 'postgresql.conf'
     with config.open('a', encoding='utf-8') as handle:
         handle.write("\nshared_preload_libraries = 'ii42'\n")
-        handle.write("ii42.shared_generation_cache_size = '64MB'\n")
+        handle.write("ii42.shared_runtime_size = '64MB'\n")
         handle.write("listen_addresses = ''\n")
         handle.write(
             f"unix_socket_directories = '{quote_config(socket_dir)}'\n"
@@ -1071,7 +1071,7 @@ def fetch_generation_cache_state(
 ) -> str:
     with connection.cursor() as cursor:
         cursor.execute(
-            'SELECT ii42_generation_cache_state(%s::regclass)',
+            'SELECT ii42_index_runtime_state(%s::regclass)',
             (index_name,),
         )
         row = cursor.fetchone()
@@ -3429,7 +3429,7 @@ def exercise_impact_specialization(
             )
 
         with connection.cursor() as cursor:
-            cursor.execute('SELECT ii42_generation_cache_clear()')
+            cursor.execute('SELECT ii42_runtime_cache_clear()')
             cache_clear_count = int(cursor.fetchone()[0])
         cache_cleared_state = fetch_generation_cache_state(
             connection,

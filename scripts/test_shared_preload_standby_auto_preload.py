@@ -129,7 +129,7 @@ def write_cluster_config(
         'max_wal_senders = 5',
         'max_replication_slots = 5',
         'hot_standby = on',
-        "ii42.shared_generation_cache_size = '64MB'",
+        "ii42.shared_runtime_size = '64MB'",
         "ii42.preload_timer_interval_ms = '1000ms'",
         "ii42.maintenance_timer_interval_ms = '1h'",
         'ii42.maintenance_worker_limit = 1',
@@ -168,10 +168,10 @@ def index_status(
 
 def cache_state(conn: psycopg.Connection[Any]) -> str:
     row = conn.execute(
-        "SELECT ii42_generation_cache_state('docs_bm25_idx')",
+        "SELECT ii42_index_runtime_state('docs_bm25_idx')",
     ).fetchone()
     if row is None:
-        raise RuntimeError('generation cache state is unavailable')
+        raise RuntimeError('runtime state is unavailable')
     return str(row[0])
 
 
@@ -339,13 +339,13 @@ def explicit_exact_preload(dsn: str) -> dict[str, Any]:
         if lock_row is None or lock_row[0] is not True:
             raise RuntimeError('could not lock standby preload probe')
         try:
-            conn.execute('SELECT ii42_generation_cache_clear()')
+            conn.execute('SELECT ii42_runtime_cache_clear()')
             evicted = conn.execute(
                 "SELECT * FROM pg_buffercache_evict_relation("
                 "'docs_bm25_idx')",
             ).fetchone()
             preload_row = conn.execute(
-                "SELECT ii42_generation_cache_preload("
+                "SELECT ii42_index_preload("
                 "'docs_bm25_idx')",
             ).fetchone()
             if preload_row is None:

@@ -202,7 +202,7 @@ def require_current_index(
         status.get('query_ready') is not True
         or status.get('index_valid') is not True
         or status.get('index_ready') is not True
-        or status.get('index_type') != 'bm25s'
+        or status.get('index_type') != 'bm25'
         or not isinstance(generation, dict)
         or generation.get('atomic') is not True
         or generation.get('valid') is not True

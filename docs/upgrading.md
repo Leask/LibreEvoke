@@ -103,7 +103,7 @@ through `shared_preload_libraries`.
 
 Before creating or querying `sae=true` indexes, every primary and standby must
 load `ii42` through `shared_preload_libraries` and configure a positive
-`ii42.shared_generation_cache_size`. Model sessions, tokenizers, request queues,
+`ii42.shared_runtime_size`. Model sessions, tokenizers, request queues,
 and runtime health are intentionally unavailable as backend-local fallbacks.
 Postings and linked L0 remain relation-owned and queries use PostgreSQL shared
 buffers plus bounded page-native scratch.

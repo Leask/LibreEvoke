@@ -135,7 +135,7 @@ def init_cluster(
         conf.write(f"unix_socket_directories = '{pgdata}'\n")
         conf.write(f'port = {port}\n')
         conf.write("shared_preload_libraries = 'ii42'\n")
-        conf.write("ii42.shared_generation_cache_size = '1MB'\n")
+        conf.write("ii42.shared_runtime_size = '1MB'\n")
         if args.extension_libdir is not None:
             libdir = str(args.extension_libdir.resolve()).replace("'", "''")
             conf.write(
@@ -225,8 +225,8 @@ def build_fixture(
             ON memory_large USING ii42 (tokens)
             WITH (auto_preload = 20);
 
-        SELECT ii42_generation_cache_preload('memory_small_idx'::regclass);
-        SELECT ii42_generation_cache_preload('memory_large_idx'::regclass);
+        SELECT ii42_index_preload('memory_small_idx'::regclass);
+        SELECT ii42_index_preload('memory_large_idx'::regclass);
         ''',
     )
 
@@ -478,7 +478,7 @@ def observe_index(
                     )
             repeat_elapsed_ns = time.perf_counter_ns() - repeat_started
             cursor.execute(
-                'SELECT ii42_generation_cache_state_json(%s::regclass)',
+                'SELECT ii42_index_runtime_state_json(%s::regclass)',
                 (index_name,),
             )
             state = cursor.fetchone()[0]

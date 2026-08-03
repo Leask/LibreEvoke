@@ -259,7 +259,7 @@ def assert_health_sql(docs: int) -> str:
         options := ii42_index_options('medium.docs_body_idx'::regclass);
         status := ii42_index_status('medium.docs_body_idx'::regclass);
         generation := status->'generation';
-        IF options->>'index_type' <> 'bm25s_sae'
+        IF options->>'index_type' <> 'semantic'
             OR options->>'payload_owner' <> 'index_relation'
             OR options->>'lifecycle' <> 'postgresql_index'
             OR (status->>'query_ready')::boolean IS DISTINCT FROM true
@@ -458,7 +458,7 @@ def main() -> None:
                     f'{control_dir}:$system'
                     "'\n"
                 )
-            f.write("ii42.shared_generation_cache_size = '256MB'\n")
+            f.write("ii42.shared_runtime_size = '256MB'\n")
             f.write("listen_addresses = ''\n")
             f.write('max_worker_processes = 16\n')
             f.write("ii42.maintenance_timer_interval_ms = '60000ms'\n")

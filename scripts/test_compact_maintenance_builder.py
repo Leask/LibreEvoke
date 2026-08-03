@@ -153,7 +153,7 @@ def init_cluster(args: argparse.Namespace, pgdata: Path, port: int) -> None:
                 f'{control_dir}:$system'
                 "'\n"
             )
-        conf.write("ii42.shared_generation_cache_size = '16MB'\n")
+        conf.write("ii42.shared_runtime_size = '16MB'\n")
         conf.write("ii42.preload_timer_interval_ms = '1h'\n")
         conf.write("ii42.maintenance_timer_interval_ms = '1h'\n")
 
@@ -238,7 +238,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         args,
         pgdata,
         port,
-        "SELECT public.ii42_generation_cache_state('docs_bm25_idx');",
+        "SELECT public.ii42_index_runtime_state('docs_bm25_idx');",
     )
     standard_estimate, compact_estimate, spill_estimate = (
         estimates_from_state(state)
@@ -309,7 +309,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         args,
         pgdata,
         port,
-        "SELECT public.ii42_generation_cache_state('docs_bm25_idx');",
+        "SELECT public.ii42_index_runtime_state('docs_bm25_idx');",
     )
     if f'rebuild_builder={args.builder}' not in budget_state:
         raise AssertionError(
@@ -325,7 +325,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         args,
         pgdata,
         port,
-        "SELECT public.ii42_generation_cache_state('docs_bm25_idx');",
+        "SELECT public.ii42_index_runtime_state('docs_bm25_idx');",
     )
     if f'rebuild_builder={args.builder}' not in rebuilt_state:
         raise AssertionError(
@@ -337,7 +337,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         args,
         pgdata,
         port,
-        "SELECT public.ii42_generation_cache_preload('docs_bm25_idx');",
+        "SELECT public.ii42_index_preload('docs_bm25_idx');",
     )
     rows = psql(
         args,

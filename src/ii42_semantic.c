@@ -5039,12 +5039,12 @@ ii42_unified_require_shared_runtime(void)
                 errmsg("ii42 SAE shared arena is not available"),
                 errdetail(
                     "SAE indexes require a positive "
-                    "ii42.shared_generation_cache_size so exact-root "
+                    "ii42.shared_runtime_size so exact-root "
                     "residency and page-native preload state remain "
                     "postmaster-owned."
                 ),
                 errhint(
-                    "Set ii42.shared_generation_cache_size for the expected "
+                    "Set ii42.shared_runtime_size for the expected "
                     "hot-root working set and restart PostgreSQL."
                 )
             )

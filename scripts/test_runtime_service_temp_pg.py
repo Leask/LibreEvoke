@@ -45,7 +45,7 @@ def assert_cache_state_snapshot(cache_state: dict[str, object]) -> None:
     generation = cache_state['generation']
     debt = cache_state['debt']
     if not isinstance(generation, dict) or not isinstance(debt, dict):
-        raise AssertionError(f'invalid generation cache state: {cache_state}')
+        raise AssertionError(f'invalid runtime state: {cache_state}')
     expected = {
         'cache_epoch': int(cache_state['cache_epoch']),
         'docs': int(generation['docs']),
@@ -60,7 +60,7 @@ def assert_cache_state_snapshot(cache_state: dict[str, object]) -> None:
     }
     if observed != expected:
         raise AssertionError(
-            'generation cache JSON mixed multiple state snapshots: '
+            'runtime state JSON mixed multiple state snapshots: '
             f'observed={observed}, expected={expected}, state={cache_state}'
         )
 
@@ -323,7 +323,7 @@ def runtime_service_sql(
         END IF;
 
         options := ii42_index_options('docs_body_idx'::regclass);
-        IF options->>'index_type' <> 'bm25s_sae'
+        IF options->>'index_type' <> 'semantic'
             OR options->>'model_path_source'
                 <> '{escaped_model_path_source}'
             OR options->>'model_path' <> '{escaped_path}'
@@ -1821,7 +1821,7 @@ def run_low_memory_semantic_completion_probe(
                 initial_status = cursor.fetchone()[0]
                 cursor.execute(
                     """
-                    SELECT ii42_generation_cache_state_json(
+                    SELECT ii42_index_runtime_state_json(
                         'semantic_spill_docs_idx'::regclass
                     )
                     """
@@ -1848,7 +1848,7 @@ def run_low_memory_semantic_completion_probe(
                 )
                 cursor.execute(
                     """
-                    SELECT ii42_generation_cache_state_json(
+                    SELECT ii42_index_runtime_state_json(
                         'semantic_spill_docs_idx'::regclass
                     )
                     """
@@ -1876,7 +1876,7 @@ def run_low_memory_semantic_completion_probe(
                     budget_status = cursor.fetchone()[0]
                     cursor.execute(
                         """
-                        SELECT ii42_generation_cache_state_json(
+                        SELECT ii42_index_runtime_state_json(
                             'semantic_spill_docs_idx'::regclass
                         )
                         """
@@ -1923,7 +1923,7 @@ def run_low_memory_semantic_completion_probe(
                 rebuilt_status = cursor.fetchone()[0]
                 cursor.execute(
                     """
-                    SELECT ii42_generation_cache_state_json(
+                    SELECT ii42_index_runtime_state_json(
                         'semantic_spill_docs_idx'::regclass
                     )
                     """
@@ -3077,7 +3077,7 @@ def main() -> None:
                     f'{control_dir}:$system'
                     "'\n"
                 )
-            f.write("ii42.shared_generation_cache_size = '64MB'\n")
+            f.write("ii42.shared_runtime_size = '64MB'\n")
             if not args.use_packaged_model:
                 f.write(f"ii42.sae_model_path = '{escaped_model_path}'\n")
             f.write("ii42.control_database = 'template1'\n")

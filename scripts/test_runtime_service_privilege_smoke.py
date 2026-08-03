@@ -274,7 +274,7 @@ def privilege_sql(model_path: Path) -> str:
 
     DO $$
     BEGIN
-        PERFORM ii42_generation_cache_state('docs_body_idx'::regclass);
+        PERFORM ii42_index_runtime_state('docs_body_idx'::regclass);
         RAISE EXCEPTION
             'cache state should require source table SELECT privilege';
     EXCEPTION WHEN insufficient_privilege THEN
@@ -431,7 +431,7 @@ def privilege_sql(model_path: Path) -> str:
     DECLARE
         function_signature text;
         restricted_functions text[] := ARRAY[
-            'ii42_generation_cache_clear()',
+            'ii42_runtime_cache_clear()',
             'ii42_index_touch_maintenance()',
             'ii42_index_maintain_due(integer)',
             'ii42_index_try_maintenance_lock(regclass)',
@@ -569,7 +569,7 @@ def privilege_sql(model_path: Path) -> str:
 
     DO $$
     BEGIN
-        PERFORM ii42_generation_cache_preload(
+        PERFORM ii42_index_preload(
             'docs_body_idx'::regclass
         );
         RAISE EXCEPTION
@@ -601,7 +601,7 @@ def privilege_sql(model_path: Path) -> str:
         INTO index_options;
         SELECT ii42_index_status('docs_body_idx'::regclass)
         INTO index_status;
-        IF index_options->>'index_type' <> 'bm25s_sae'
+        IF index_options->>'index_type' <> 'semantic'
             OR (index_status->>'query_ready')::boolean IS DISTINCT FROM true
             OR (
                 index_status->>'runtime_signature_matches'
@@ -954,7 +954,7 @@ def main() -> None:
         run([str(initdb), '-D', str(data_dir), '-A', 'trust'])
         with (data_dir / 'postgresql.conf').open('a', encoding='utf-8') as f:
             f.write("\nshared_preload_libraries = 'ii42'\n")
-            f.write("ii42.shared_generation_cache_size = '64MB'\n")
+            f.write("ii42.shared_runtime_size = '64MB'\n")
             if args.extension_libdir is not None:
                 libdir = str(args.extension_libdir).replace("'", "''")
                 f.write(

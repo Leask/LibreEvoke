@@ -163,7 +163,7 @@ def set_fault(
 
 def clear_cache(connection: psycopg.Connection[Any]) -> None:
     with connection.cursor() as cursor:
-        cursor.execute('SELECT ii42_generation_cache_clear()')
+        cursor.execute('SELECT ii42_runtime_cache_clear()')
 
 
 def expect_fault(

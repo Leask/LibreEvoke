@@ -355,8 +355,7 @@ typedef struct ii42_am_background_launch_stamp
 
 typedef enum ii42_am_maintenance_action_class
 {
-    II42_AM_MAINTENANCE_QUERY_VISIBILITY = 0,
-    II42_AM_MAINTENANCE_SEMANTIC_COMPLETION,
+    II42_AM_MAINTENANCE_SEMANTIC_COMPLETION = 0,
     II42_AM_MAINTENANCE_STRUCTURAL,
     II42_AM_MAINTENANCE_OPTIONAL,
     II42_AM_MAINTENANCE_IDLE
@@ -743,8 +742,8 @@ static uint64 ii42_am_prewarm_convergent_generation_pages(
     Relation indexRelation,
     const ii42_am_meta_page *meta
 );
-Datum ii42_generation_cache_clear(PG_FUNCTION_ARGS);
-Datum ii42_generation_cache_state(PG_FUNCTION_ARGS);
+Datum ii42_runtime_cache_clear(PG_FUNCTION_ARGS);
+Datum ii42_index_runtime_state(PG_FUNCTION_ARGS);
 Datum ii42_index_try_maintenance_lock(PG_FUNCTION_ARGS);
 Datum ii42_index_maintenance_unlock(PG_FUNCTION_ARGS);
 Datum ii42_index_maintenance_lock_held(PG_FUNCTION_ARGS);
@@ -752,7 +751,7 @@ Datum ii42_index_generation_status_internal_c(PG_FUNCTION_ARGS);
 Datum ii42_index_semantic_quarantine_internal_c(PG_FUNCTION_ARGS);
 Datum ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS);
 Datum ii42_index_shared_preload_resident(PG_FUNCTION_ARGS);
-Datum ii42_generation_cache_preload(PG_FUNCTION_ARGS);
+Datum ii42_index_preload(PG_FUNCTION_ARGS);
 Datum ii42_field_aware_query_tokens(PG_FUNCTION_ARGS);
 Datum ii42_test_term_cow_pages_write(PG_FUNCTION_ARGS);
 Datum ii42_test_term_cow_pages_read(PG_FUNCTION_ARGS);
@@ -8180,8 +8179,8 @@ ii42_am_corrupt_generation_status_datum(
     }
 
     requested_mode = ii42_am_sae_enabled(indexRelation)
-        ? "bm25s_sae"
-        : "bm25s";
+        ? "semantic"
+        : "bm25";
     initStringInfo(&json);
     appendStringInfo(
         &json,
@@ -8392,9 +8391,9 @@ ii42_am_convergent_generation_status_datum(
             &posting_heat_query_observations,
             &posting_heat_evictions
         );
-        requested_mode = requested_sae ? "bm25s_sae" : "bm25s";
-        physical_mode = manifest_sae ? "bm25s_sae" : "bm25s";
-        primary_role = manifest_sae ? "unified_posting" : "bm25s";
+        requested_mode = requested_sae ? "semantic" : "bm25";
+        physical_mode = manifest_sae ? "semantic" : "bm25";
+        primary_role = manifest_sae ? "unified_posting" : "bm25";
         posting_role = manifest_sae ? "unified_posting" : "none";
         l0_query_supported = true;
         document_summary_matches =
@@ -30342,9 +30341,9 @@ ii42_tokenize_text_sql(PG_FUNCTION_ARGS)
     PG_RETURN_ARRAYTYPE_P(result);
 }
 
-PG_FUNCTION_INFO_V1(ii42_generation_cache_clear);
+PG_FUNCTION_INFO_V1(ii42_runtime_cache_clear);
 Datum
-ii42_generation_cache_clear(PG_FUNCTION_ARGS)
+ii42_runtime_cache_clear(PG_FUNCTION_ARGS)
 {
     int cleared = 0;
 
@@ -30354,7 +30353,7 @@ ii42_generation_cache_clear(PG_FUNCTION_ARGS)
             ERROR,
             (
                 errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
-                errmsg("must be superuser to clear the ii42 generation cache")
+                errmsg("must be superuser to clear the ii42 runtime cache")
             )
         );
     }
@@ -30372,9 +30371,9 @@ ii42_generation_cache_clear(PG_FUNCTION_ARGS)
     PG_RETURN_INT32(cleared);
 }
 
-PG_FUNCTION_INFO_V1(ii42_generation_cache_state);
+PG_FUNCTION_INFO_V1(ii42_index_runtime_state);
 Datum
-ii42_generation_cache_state(PG_FUNCTION_ARGS)
+ii42_index_runtime_state(PG_FUNCTION_ARGS)
 {
     Oid index_oid = PG_GETARG_OID(0);
     Relation indexRelation;
@@ -30462,7 +30461,7 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
     if (health.corrupt)
     {
         state = psprintf(
-            "ii42_generation_cache_state("
+            "ii42_index_runtime_state("
             "cache_epoch=%llu, "
             "sae_enabled=%s, "
             "storage=convergent_segments, "
@@ -30651,7 +30650,7 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         }
     }
     state = psprintf(
-        "ii42_generation_cache_state("
+        "ii42_index_runtime_state("
         "cache_epoch=%llu, "
         "sae_enabled=%s, "
         "storage=convergent_segments, "
@@ -30850,9 +30849,9 @@ ii42_index_shared_preload_resident(PG_FUNCTION_ARGS)
     PG_RETURN_BOOL(shared_preload_resident);
 }
 
-PG_FUNCTION_INFO_V1(ii42_generation_cache_preload);
+PG_FUNCTION_INFO_V1(ii42_index_preload);
 Datum
-ii42_generation_cache_preload(PG_FUNCTION_ARGS)
+ii42_index_preload(PG_FUNCTION_ARGS)
 {
     Oid index_oid = PG_GETARG_OID(0);
     Relation indexRelation;
@@ -30898,7 +30897,7 @@ ii42_generation_cache_preload(PG_FUNCTION_ARGS)
         PG_END_TRY();
 
         state = psprintf(
-            "ii42_generation_cache_preload("
+            "ii42_index_preload("
             "index_oid=%u, "
             "cache_epoch=%llu, "
             "storage=convergent_segments, "
@@ -35428,16 +35427,14 @@ ii42_am_maintenance_action_tier(
 {
     switch (action_class)
     {
-        case II42_AM_MAINTENANCE_QUERY_VISIBILITY:
-            return 0;
         case II42_AM_MAINTENANCE_SEMANTIC_COMPLETION:
         case II42_AM_MAINTENANCE_STRUCTURAL:
-            return 1;
+            return 0;
         case II42_AM_MAINTENANCE_OPTIONAL:
-            return 2;
+            return 1;
         case II42_AM_MAINTENANCE_IDLE:
         default:
-            return 3;
+            return 2;
     }
 }
 

@@ -255,7 +255,7 @@ def main() -> None:
             encoding='utf-8',
         ) as config:
             config.write("\nshared_preload_libraries = 'ii42'\n")
-            config.write("ii42.shared_generation_cache_size = '64MB'\n")
+            config.write("ii42.shared_runtime_size = '64MB'\n")
             config.write("listen_addresses = ''\n")
             config.write('max_worker_processes = 16\n')
 

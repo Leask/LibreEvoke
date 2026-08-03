@@ -50,7 +50,7 @@ The relevant postmaster settings are:
 
 | Setting | Default | Meaning |
 | --- | ---: | --- |
-| `ii42.shared_generation_cache_size` | `0` | Shared runtime/residency arena; must be positive for SAE. The public name is retained, but the arena is not posting authority. |
+| `ii42.shared_runtime_size` | `0` | Shared runtime/residency arena; must be positive for SAE. The arena is not posting authority. |
 | `ii42.runtime_worker_count` | `2` | Parallel inference workers, from 1 through 8. |
 | `ii42.runtime_liveness_timeout` | `5min` | Per-run liveness guard; `0` disables it. |
 | `ii42.control_database` | `postgres` | Stable database used for runtime initialization and cluster maintenance discovery. |
@@ -100,7 +100,7 @@ checked root through PostgreSQL shared buffers and records a small root marker;
 it may also warm an exact derived HOT_FOLD.
 
 ```sql
-SELECT ii42_generation_cache_preload(
+SELECT ii42_index_preload(
     'docs_search_idx'::regclass
 );
 ```
@@ -113,7 +113,7 @@ BM25 can operate without shared preload. Every semantic-enabled index requires:
 
 ```conf
 shared_preload_libraries = 'ii42'
-ii42.shared_generation_cache_size = '64MB'
+ii42.shared_runtime_size = '64MB'
 ```
 
 Size the arena from runtime queue/session needs plus optional residency. The
@@ -141,11 +141,11 @@ throughput and session RSS.
 ```sql
 SELECT ii42_index_status('docs_search_idx'::regclass);
 
-SELECT ii42_generation_cache_state(
+SELECT ii42_index_runtime_state(
     'docs_search_idx'::regclass
 );
 
-SELECT ii42_generation_cache_state_json(
+SELECT ii42_index_runtime_state_json(
     'docs_search_idx'::regclass
 );
 ```
@@ -157,7 +157,7 @@ index lifecycle.
 For controlled cold-start testing, a privileged operator may call:
 
 ```sql
-SELECT ii42_generation_cache_clear();
+SELECT ii42_runtime_cache_clear();
 ```
 
 This clears disposable workspace, markers, and derived residency only. It does

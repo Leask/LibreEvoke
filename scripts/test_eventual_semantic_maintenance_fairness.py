@@ -88,13 +88,13 @@ def fetch_cache_state(
 ) -> dict[str, Any]:
     with connection.cursor() as cursor:
         cursor.execute(
-            'SELECT ii42_generation_cache_state_json(%s::regclass)',
+            'SELECT ii42_index_runtime_state_json(%s::regclass)',
             (name,),
         )
         row = cursor.fetchone()
     if row is None or not isinstance(row[0], dict):
         raise RuntimeError(
-            f'ii42_generation_cache_state_json failed for {name}'
+            f'ii42_index_runtime_state_json failed for {name}'
         )
     return dict(row[0])
 

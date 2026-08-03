@@ -11,7 +11,7 @@ on every node. Configure the server before restart:
 
 ```conf
 shared_preload_libraries = 'ii42'
-ii42.shared_generation_cache_size = '64MB'
+ii42.shared_runtime_size = '64MB'
 ii42.control_database = 'ii42_control'
 ii42.runtime_worker_count = 2
 ```

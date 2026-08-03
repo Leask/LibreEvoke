@@ -23,7 +23,7 @@ psql \
     --set ON_ERROR_STOP=1 \
     --command "ALTER SYSTEM SET shared_preload_libraries = 'ii42';" \
     --command \
-        "ALTER SYSTEM SET ii42.shared_generation_cache_size = '64MB';"
+        "ALTER SYSTEM SET ii42.shared_runtime_size = '64MB';"
 
 if [ "${POSTGRES_DB:-postgres}" != 'postgres' ]; then
     create_extension "${POSTGRES_DB}"

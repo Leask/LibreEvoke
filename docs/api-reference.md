@@ -168,20 +168,18 @@ it does not execute BM25 plus ANN late fusion.
 Privileged diagnostics include:
 
 ```sql
-ii42_generation_cache_state(index_name regclass)
-ii42_generation_cache_state_json(index_name regclass)
-ii42_generation_cache_preload(index_name regclass)
-ii42_generation_cache_clear()
+ii42_index_runtime_state(index_name regclass)
+ii42_index_runtime_state_json(index_name regclass)
+ii42_index_preload(index_name regclass)
+ii42_runtime_cache_clear()
 ii42_runtime_service_status()
 ```
 
-The retained `generation_cache` SQL names are compatibility names. On the
-current page-native path they report or control checked-root markers, relation
-page warming, optional HOT_FOLD residency, bounded workspace, and shared
-runtime state. They do not expose posting storage or a second mutation
-authority.
+These functions report or control checked-root markers, relation page warming,
+optional HOT_FOLD residency, bounded workspace, and shared runtime state. They
+do not expose posting storage or a second mutation authority.
 
-`ii42_generation_cache_clear()` is revoked from `PUBLIC`. Clearing disposable
+`ii42_runtime_cache_clear()` is revoked from `PUBLIC`. Clearing disposable
 residency may change cold latency but cannot change results.
 
 ## Privilege Summary

@@ -543,7 +543,7 @@ def main() -> int:
                 'scripts/test_transactional_delta_lifecycle.py',
                 'scripts/test_eventual_semantic_quarantine.py',
                 'scripts/test_cache_failure_safety_temp_pg.py',
-                'scripts/benchmark_shared_generation_registry.py',
+                'scripts/benchmark_shared_preload_registry.py',
                 'scripts/benchmark_maintenance_discovery_scale.py',
                 'scripts/test_payload_health_corruption_smoke.py',
                 'scripts/test_p2_mutable_lifecycle_smoke.py',

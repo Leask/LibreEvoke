@@ -102,7 +102,7 @@ def configure_cluster(
     config = data_dir / 'postgresql.conf'
     with config.open('a', encoding='utf-8') as handle:
         handle.write("\nshared_preload_libraries = 'ii42'\n")
-        handle.write("ii42.shared_generation_cache_size = '64MB'\n")
+        handle.write("ii42.shared_runtime_size = '64MB'\n")
         handle.write("listen_addresses = ''\n")
         handle.write(f"unix_socket_directories = '{socket_dir}'\n")
         handle.write(f'port = {port}\n')
@@ -211,7 +211,7 @@ def generation_ready(
         return False
     if not sae:
         return (
-            primary.get('role') == 'bm25s'
+            primary.get('role') == 'bm25'
             and posting.get('role') == 'none'
             and posting.get('present') is False
             and posting.get('active') is False

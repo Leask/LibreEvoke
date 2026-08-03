@@ -185,7 +185,7 @@ def runtime_required_sql(model_path: Path) -> str:
         );
         SELECT ii42_index_status('docs_body_idx'::regclass)
         INTO status;
-        IF hit_count = 0 OR status->>'index_type' <> 'bm25s'
+        IF hit_count = 0 OR status->>'index_type' <> 'bm25'
             OR (status->>'query_ready')::boolean IS DISTINCT FROM true THEN
             RAISE EXCEPTION
                 'BM25-only route should remain available: %', status;
@@ -278,7 +278,7 @@ def runtime_enabled_sql(model_path: Path) -> str:
         ) AS hit
         JOIN docs AS source ON source.ctid = hit.ctid
         WHERE source.id = 1256;
-        SELECT ii42_generation_cache_state_json(
+        SELECT ii42_index_runtime_state_json(
             'docs_body_idx'::regclass
         )
         INTO cache_state;
@@ -293,7 +293,7 @@ def runtime_enabled_sql(model_path: Path) -> str:
                 hit_count,
                 cache_state;
         END IF;
-        IF index_status->>'index_type' <> 'bm25s_sae'
+        IF index_status->>'index_type' <> 'semantic'
             OR (index_status->>'query_ready')::boolean IS DISTINCT FROM true
             OR index_status#>>'{{generation,primary,storage}}'
                 <> 'convergent_segments'
@@ -456,7 +456,7 @@ def main() -> None:
                     data_dir / 'postgresql.conf'
                 ).open('a', encoding='utf-8') as f:
                     f.write(
-                        "ii42.shared_generation_cache_size = '1MB'\n"
+                        "ii42.shared_runtime_size = '1MB'\n"
                     )
                     f.write(
                         "ii42.maintenance_timer_interval_ms = '100ms'\n"

@@ -376,12 +376,12 @@ COPY (
     )
 ) TO STDOUT;
 COPY (
-    SELECT public.ii42_generation_cache_clear() >= 0
+    SELECT public.ii42_runtime_cache_clear() >= 0
 ) TO STDOUT;
 
 COPY (
     WITH state AS (
-        SELECT public.ii42_generation_cache_state(
+        SELECT public.ii42_index_runtime_state(
             'bm25_it.docs_tokens_bm25_idx'::regclass
         ) AS value
     )
@@ -393,7 +393,7 @@ COPY (
 
 COPY (
     SELECT
-        public.ii42_generation_cache_preload(
+        public.ii42_index_preload(
             'bm25_it.docs_tokens_bm25_idx'::regclass
         ) ~ 'tier=postgres_buffer_cache'
 ) TO STDOUT;
@@ -3238,7 +3238,7 @@ COPY (
 
 CREATE TEMP TABLE generation_epoch_probe AS
 SELECT substring(
-    public.ii42_generation_cache_state(
+    public.ii42_index_runtime_state(
         'bm25_it.docs_ids_bm25_idx'::regclass
     ) FROM 'cache_epoch=([0-9]+)'
 )::bigint AS epoch;
@@ -3251,7 +3251,7 @@ COPY (
 
 COPY (
     SELECT substring(
-        public.ii42_generation_cache_state(
+        public.ii42_index_runtime_state(
             'bm25_it.docs_ids_bm25_idx'::regclass
         ) FROM 'cache_epoch=([0-9]+)'
     )::bigint > (SELECT epoch FROM generation_epoch_probe)
@@ -4869,14 +4869,14 @@ COPY (
 ) TO STDOUT;
 
 CREATE TEMP TABLE reindex_generation_probe AS
-SELECT public.ii42_generation_cache_state(
+SELECT public.ii42_index_runtime_state(
     'bm25_it.docs_text_eventual_unchanged_bm25_idx'::regclass
 ) AS state;
 
 REINDEX INDEX bm25_it.docs_text_eventual_unchanged_bm25_idx;
 
 COPY (
-    SELECT public.ii42_generation_cache_state(
+    SELECT public.ii42_index_runtime_state(
         'bm25_it.docs_text_eventual_unchanged_bm25_idx'::regclass
     ) <> (SELECT state FROM reindex_generation_probe)
 ) TO STDOUT;

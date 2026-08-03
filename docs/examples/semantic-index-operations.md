@@ -145,9 +145,9 @@ rows.
 ## Memory And Security
 
 SAE requires `shared_preload_libraries = 'ii42'` and a positive
-`ii42.shared_generation_cache_size`. Despite the retained GUC name, this is the
-bounded shared runtime and residency arena. Runtime workers own tokenizer and
-ONNX sessions; query backends keep only bounded request and scoring scratch.
+`ii42.shared_runtime_size`. This is the bounded shared runtime and residency
+arena. Runtime workers own tokenizer and ONNX sessions; query backends keep
+only bounded request and scoring scratch.
 
 Server-local model paths require trusted deployment ownership. Grant
 applications table access and `ii42_search(...)`; do not grant internal runtime

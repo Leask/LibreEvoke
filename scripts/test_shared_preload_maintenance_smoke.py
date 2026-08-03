@@ -109,7 +109,7 @@ def init_cluster(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         conf.write(f"unix_socket_directories = '{pgdata}'\n")
         conf.write(f'port = {port}\n')
         conf.write("shared_preload_libraries = 'ii42'\n")
-        conf.write("ii42.shared_generation_cache_size = '64MB'\n")
+        conf.write("ii42.shared_runtime_size = '64MB'\n")
         conf.write('ii42.maintenance_worker_limit = 1\n')
         conf.write("ii42.maintenance_timer_interval_ms = '1000ms'\n")
 
@@ -221,7 +221,7 @@ def cache_state(args: argparse.Namespace, pgdata: Path, port: int) -> str:
         args,
         pgdata,
         port,
-        "SELECT public.ii42_generation_cache_state('docs_bm25_idx');",
+        "SELECT public.ii42_index_runtime_state('docs_bm25_idx');",
     )
 
 

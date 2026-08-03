@@ -362,7 +362,7 @@ def configure_postgres(data_dir: Path, args: argparse.Namespace) -> None:
         handle.write("listen_addresses = ''\n")
         handle.write('max_worker_processes = 16\n')
         handle.write(
-            f"ii42.shared_generation_cache_size = '{args.shared_cache_mb}MB'\n"
+            f"ii42.shared_runtime_size = '{args.shared_cache_mb}MB'\n"
         )
         handle.write(
             'ii42.onnxruntime_intra_op_threads = '
@@ -543,13 +543,13 @@ def setup_semantic(
     """)
     results['status'] = cur.fetchone()[0]
     cur.execute("""
-        SELECT ii42_generation_cache_preload(
+        SELECT ii42_index_preload(
             'bench.docs_body_semantic_idx'::regclass
         )
     """)
     results['generation_cache_preload'] = cur.fetchone()[0]
     cur.execute("""
-        SELECT ii42_generation_cache_state_json(
+        SELECT ii42_index_runtime_state_json(
             'bench.docs_body_semantic_idx'::regclass
         )
     """)
