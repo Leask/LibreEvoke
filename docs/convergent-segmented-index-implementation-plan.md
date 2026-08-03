@@ -6476,6 +6476,43 @@ and preload startup. The runtime queue layout and public ABI are unchanged.
   replay and recovery-mode maintenance no-ops. `ii42_am.c` is 38,828 lines
   after this slice.
 
+#### ARCH-4 Slice 5y: Worker-Process Scheduler Lifecycle Contract
+
+Complete scheduler ownership of worker accounting by moving its remaining
+process-local state and exit cleanup into `ii42_am_scheduler.c/.h`: current
+worker phase, active-worker registration, inherited launch-reservation state,
+one-time exit-hook registration, and phase-specific PostgreSQL activity
+reporting. These values coordinate one worker process with the scheduler's
+already-private shared counters; they are not AM query or maintenance policy.
+
+The boundary remains deliberately narrow:
+
+- `ii42_maintenance_worker_main` and the supervisor loop remain in the AM, as
+  do connection initialization, transactions, snapshots, SPI/catalog scans,
+  per-index slots, candidate ordering, action dispatch, retry, and sleep;
+- the worker process explicitly adopts the launch reservation created by its
+  parent before connection initialization, so an early connection failure
+  still releases the reservation through `before_shmem_exit`;
+- active-worker and preload/maintenance phase counters retain their current
+  transition order. Normal completion and process exit remain idempotent and
+  cannot decrement a counter twice;
+- `pgstat_report_appname` and `pgstat_report_activity` retain the exact
+  `ii42 background`, `ii42 preload`, and `ii42 maintenance` names and states;
+- the scheduler shared-memory layout, ABI version, worker limit, launch timeout,
+  fairness cursor, worker registration, and public status shape do not change;
+- no callback table, process-local fallback, second counter owner, or new
+  public C/SQL surface is introduced.
+
+This is a Gate A ownership relocation. Acceptance requires no worker-phase,
+active-registration, inherited-launch, or exit-registration state in
+`ii42_am.c`; one scheduler owner for the process lifecycle; warning-clean PG18
+ONNX and no-ONNX builds; product inventory and private-symbol checks;
+CMake/CTest; staged native lifecycle `80/80`; shared-preload maintenance and
+lifecycle coverage; eventual semantic fairness; runtime-service restart; and
+`git diff --check`. Any worker count, phase count, launch reservation,
+activity state, action order, root, score, public status, or ABI change rejects
+the slice.
+
 For every extraction:
 
 - [x] Move ownership, tests, and documentation together; do not copy logic.
