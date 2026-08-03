@@ -50,6 +50,8 @@ AM_OPTIONS_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_options.c'
 AM_OPTIONS_HEADER_PATH = REPO_ROOT / 'src/ii42_am_options.h'
 AM_PRELOAD_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_preload.c'
 AM_PRELOAD_HEADER_PATH = REPO_ROOT / 'src/ii42_am_preload.h'
+AM_SCHEDULER_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_scheduler.c'
+AM_SCHEDULER_HEADER_PATH = REPO_ROOT / 'src/ii42_am_scheduler.h'
 AM_SCAN_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_scan.c'
 AM_SCAN_HEADER_PATH = REPO_ROOT / 'src/ii42_am_scan.h'
 AM_SQL_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_sql.c'
@@ -906,6 +908,8 @@ def check_c_contract(errors: list[str]) -> None:
     options_header = AM_OPTIONS_HEADER_PATH.read_text(encoding='utf-8')
     preload_source = AM_PRELOAD_SOURCE_PATH.read_text(encoding='utf-8')
     preload_header = AM_PRELOAD_HEADER_PATH.read_text(encoding='utf-8')
+    scheduler_source = AM_SCHEDULER_SOURCE_PATH.read_text(encoding='utf-8')
+    scheduler_header = AM_SCHEDULER_HEADER_PATH.read_text(encoding='utf-8')
     scan_source = AM_SCAN_SOURCE_PATH.read_text(encoding='utf-8')
     scan_header = AM_SCAN_HEADER_PATH.read_text(encoding='utf-8')
     sql_source = AM_SQL_SOURCE_PATH.read_text(encoding='utf-8')
@@ -1297,10 +1301,10 @@ def check_c_contract(errors: list[str]) -> None:
             f'{AM_PRELOAD_SOURCE_PATH.name}: shared arena ABI predates logical '
             'allocation tracking'
         )
-    scheduler_start = source.find(
+    scheduler_start = scheduler_source.find(
         'typedef struct ii42_am_scheduler_control'
     )
-    scheduler_end = source.find(
+    scheduler_end = scheduler_source.find(
         '} ii42_am_scheduler_control;',
         scheduler_start,
     )
@@ -1312,7 +1316,7 @@ def check_c_contract(errors: list[str]) -> None:
         preload_start,
     )
     scheduler_body = (
-        source[scheduler_start:scheduler_end]
+        scheduler_source[scheduler_start:scheduler_end]
         if scheduler_start >= 0 and scheduler_end > scheduler_start
         else ''
     )
@@ -1330,7 +1334,8 @@ def check_c_contract(errors: list[str]) -> None:
     ):
         if required not in scheduler_body:
             errors.append(
-                f'{AM_SOURCE_PATH.name}: scheduler control is missing '
+                f'{AM_SCHEDULER_SOURCE_PATH.name}: scheduler control is '
+                'missing '
                 f'{required!r}'
             )
     for forbidden in (
@@ -1340,8 +1345,8 @@ def check_c_contract(errors: list[str]) -> None:
     ):
         if forbidden in scheduler_body:
             errors.append(
-                f'{AM_SOURCE_PATH.name}: scheduler control acquired cache '
-                f'authority {forbidden!r}'
+                f'{AM_SCHEDULER_SOURCE_PATH.name}: scheduler control '
+                f'acquired cache authority {forbidden!r}'
             )
     for required in (
         'Size arena_size;',
@@ -1371,15 +1376,19 @@ def check_c_contract(errors: list[str]) -> None:
     for required in (
         '#define II42_AM_SCHEDULER_MAGIC',
         '#define II42_AM_SCHEDULER_VERSION',
-        'RequestAddinShmemSpace(ii42_am_scheduler_shmem_size());',
         '"ii42 scheduler state",',
-        'static ii42_am_scheduler_control *ii42_shared_scheduler = NULL;',
+        'static ii42_am_scheduler_control *ii42_scheduler = NULL;',
     ):
-        if required not in source:
+        if required not in scheduler_source:
             errors.append(
-                f'{AM_SOURCE_PATH.name}: shared-state split is missing '
+                f'{AM_SCHEDULER_SOURCE_PATH.name}: shared-state split is '
+                'missing '
                 f'{required!r}'
             )
+    if 'RequestAddinShmemSpace(ii42_am_scheduler_shmem_size());' not in source:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: scheduler shmem request is missing'
+        )
     if 'last_preload_warning_time' in source:
         errors.append(
             f'{AM_SOURCE_PATH.name}: retired preload warning state remains'
@@ -1773,11 +1782,15 @@ def check_c_contract(errors: list[str]) -> None:
         errors.append('Makefile: metapage authority does not have one owner')
     if makefile.count('src/ii42_am_preload.o') != 1:
         errors.append('Makefile: preload authority does not have one owner')
+    if makefile.count('src/ii42_am_scheduler.o') != 1:
+        errors.append('Makefile: scheduler authority does not have one owner')
     if makefile.count('src/ii42_am_sql.o') != 1:
         errors.append('Makefile: SQL authority module does not have one owner')
 
     if '#include "ii42_am_preload.h"' not in source:
         errors.append(f'{AM_SOURCE_PATH.name}: preload API is not included')
+    if '#include "ii42_am_scheduler.h"' not in source:
+        errors.append(f'{AM_SOURCE_PATH.name}: scheduler API is not included')
     if '#include "ii42_am_hot_fold.h"' not in source:
         errors.append(f'{AM_SOURCE_PATH.name}: HOT_FOLD API is not included')
     for forbidden in (
@@ -1881,6 +1894,42 @@ def check_c_contract(errors: list[str]) -> None:
         errors.append(
             f'{SEMANTIC_HEADER_PATH.name}: retired AM preload wrapper remains'
         )
+    for forbidden in (
+        'typedef struct ii42_am_scheduler_control',
+        'ii42_shared_scheduler',
+        'ii42_shared_state_lock',
+        '->work_hints[',
+        '->reconcile_dbs[',
+        '->semantic_telemetry[',
+        '->posting_heat[',
+    ):
+        if forbidden in source:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: scheduler authority leaked into AM: '
+                f'{forbidden!r}'
+            )
+    for required in (
+        'typedef struct ii42_am_scheduler_control',
+        'static ii42_am_scheduler_control *ii42_scheduler = NULL;',
+        'static LWLock *ii42_scheduler_lock = NULL;',
+        'ii42_am_scheduler_shmem_startup(',
+        'ii42_am_scheduler_status_snapshot(',
+    ):
+        if scheduler_source.count(required) != 1:
+            errors.append(
+                f'{AM_SCHEDULER_SOURCE_PATH.name}: scheduler authority must '
+                f'own one {required!r}'
+            )
+    for required in (
+        'typedef struct ii42_am_scheduler_status',
+        'ii42_am_scheduler_shmem_startup(',
+        'ii42_am_scheduler_status_snapshot(',
+    ):
+        if scheduler_header.count(required) != 1:
+            errors.append(
+                f'{AM_SCHEDULER_HEADER_PATH.name}: scheduler typed boundary '
+                f'must declare one {required!r}'
+            )
     for path, implementation_source in (
         (AM_SOURCE_PATH, source),
         (AM_OPTIONS_SOURCE_PATH, options_source),
@@ -2461,10 +2510,10 @@ def check_c_contract(errors: list[str]) -> None:
             'changed from 4'
         )
     saturating_u64_functions = (
-        ('ii42_u64_saturating_add', 32, 3, 1),
-        ('ii42_u64_saturating_mul', 4, 6, 0),
+        ('ii42_u64_saturating_add', 28, 3, 1, 4),
+        ('ii42_u64_saturating_mul', 4, 6, 0, 0),
     )
-    for function, am_callers, build_callers, meta_callers in (
+    for function, am_callers, build_callers, meta_callers, scheduler_callers in (
         saturating_u64_functions
     ):
         definition = re.compile(
@@ -2490,6 +2539,11 @@ def check_c_contract(errors: list[str]) -> None:
             (AM_SOURCE_PATH, source, am_callers),
             (AM_BUILD_SOURCE_PATH, build_source, build_callers),
             (AM_META_SOURCE_PATH, meta_source, meta_callers),
+            (
+                AM_SCHEDULER_SOURCE_PATH,
+                scheduler_source,
+                scheduler_callers,
+            ),
         )
         for path, implementation_source, expected in caller_counts:
             if implementation_source.count(f'{function}(') != expected:
