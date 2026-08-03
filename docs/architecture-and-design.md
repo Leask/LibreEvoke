@@ -184,7 +184,7 @@ storage or query authority.
 
 ## Further Reading
 
-- [Detailed convergent index design](convergent-segmented-index-design.md)
+- [Convergent segmented index](convergent-segmented-index.md)
 - [Index policy](index-policy.md)
 - [Maintenance lifecycle](maintenance-lifecycle.md)
 - [Shared runtime and residency](shared-runtime-and-residency.md)

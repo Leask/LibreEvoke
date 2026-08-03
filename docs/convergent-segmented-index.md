@@ -1,217 +1,96 @@
-# Convergent Segmented Index Design
+# Convergent Segmented Index
 
 Status: implemented and beta-qualified product architecture
-Design version: 1.52
-Milestone before redesign: `ii42-pre-convergent-segments-20260730`
 
-This document defines the II-42 storage architecture. It is the design
-authority for the migration from one base generation plus a mutable delta to a
-convergent segmented inverted index. The public architecture and operations
-documentation describe the same implemented product, while the
-[implementation plan](convergent-segmented-index-implementation-plan.md)
-records its completed acceptance evidence.
+Design version: 1.53
 
-Implementation status for version 1.52: workload convergence, physical
-reclamation, and ordered text lookup are native. Successful segmented queries retain
-at most 64 posting keys in a
-backend-local table and merge one batch after 32 queries into a volatile,
-four-way, 4,096-entry shared heavy-hitter table. Excess keys are deliberately
-dropped rather than forcing a shared-lock flush inside a wide query. Heat is
-root-stable, decays by integer half-lives, and only schedules maintenance
-after the shared lock is released. The worker revalidates the exact manifest
-and COW term record, then may publish one bounded neutral term fold when
-measured heat and surface reduction repay its input bytes. Persistent folds
-survive restart; volatile heat does not.
+Baseline tag: `ii42-pre-convergent-segments-20260730`
 
-COW term-map v6 and the native worker now implement a stable major fold, one
-geometrically advanced minor fold, and a bounded raw tail. Normal minor carry
-is admitted only after the selected new posting bytes are at least the prior
-minor object bytes. Major promotion requires the minor to reach at least half
-the major, a mandatory structural repair, or measured quiet-workload return on
-the rewrite. A one-posting tail therefore remains raw instead of copying an
-existing minor, and no normal carry copies the large major. Promotion merges
-the two disjoint checked intervals without reopening source segments or
-consuming raw extents.
+Qualified milestone tag: `csg-beta-arch-1-qualified`
 
-Manifest v11 authenticates at most 64 canonical retired block ranges emitted
-by COW transitions. Optional compaction, fold, and thresholded clean-state
-reclamation may consume those ranges only after obtaining a nonblocking
-relation `AccessExclusiveLock`, draining every reader that could hold an older
-root, and revalidating the root and relation size. A rewriting transition
-keeps its replacement manifest append-only so retirement evidence cannot name
-a page consumed after serialization. A clean-state reclamation transition
-publishes an identity descendant manifest and hands off the prior ranges; it
-does not read posting payloads, enumerate terms, scan documents, or run model
-inference. Failure to obtain the fence is a zero-blocking deferral, not
-maintenance failure. Reused pages receive Generic WAL full-page images. The
-bounded ranges are advisory transition evidence, not a complete free list or
-second storage lifecycle; complete reachability remains the diagnostic and
-explicit scrub oracle.
-The native producer now also covers every successfully superseded term,
-document, and lexical-lookup COW object plus every consumed linked-L0 page.
-A no-failure lifecycle gate requires retired hints to equal the complete
-interior-unreachable inventory, not merely remain below it. A fixed-live-set
-UPDATE/VACUUM matrix proves that this evidence is exact. The reader-fenced
-CSG-I90 handoff into PostgreSQL's reconstructible index FSM is now native: it
-reduced 48-cycle high-water growth from `40 -> 608` blocks to `40 -> 79`
-without making the FSM durable authority. CSG-I91 then made the COW document
-directory the sole tuple-version metadata authority at query attach and
-removed VACUUM-safe retired postings, versions, retirements, and semantic
-states from only the selected compaction range. Alternating compaction input
-is now bounded at roughly `1,248 / 1,888-1,976` bytes. A selected range that
-contains no remaining posting or metadata event publishes one checked history
-barrier, preserving sequence coverage without retaining dead payload history.
+This document is the current design authority for II-42 storage, mutation,
+query, and maintenance. It describes one page-native PostgreSQL index that
+supports exact BM25 and optional model-generated semantic postings without a
+second index, scorer, root, or publication lifecycle.
 
-The earlier `76 -> 79` growth occurred exactly at cycles 16, 31, and 46: one
-new document-COW leaf per 16 permanently reserved tuple-version slots. This was
-not a page-FSM or posting-history defect. CSG-I92 replaced permanent slot
-uniqueness with root-relative safe reuse. A descendant root may reuse a retired
-score slot only after PostgreSQL's removal horizon and after every current
-active, pending, immutable, fold, retirement, and semantic reference has been
-evacuated. Old roots continue to bind the prior incarnation. The manifest
-remains the only durable publication authority throughout both page and slot
-reuse. A 48-cycle fixed-live gate now plateaus at slot high watermark seven and
-page high watermark 82 while preserving exact pre- and post-reuse rows and
-scores.
+The completed implementation programme and its detailed acceptance evidence are
+preserved in the
+[convergent segmented index development record](archive/engineering/convergent-segmented-index-development-record.md).
+That archive explains how the design was reached; it is not a second product
+contract or an active TODO ledger.
 
-The read root defines a logical linked-L0 prefix, not exclusive ownership of
-the physical tail page. A later append may legally add checked whole records to
-that page or link a complete successor chain after an older root was captured.
-An old-root reader validates every newer suffix frame and link but excludes
-records beyond its published record/sequence frontier. It must never interpret
-a valid later append as page-order corruption or expose that append through the
-old snapshot.
+## Product Shape
 
-A deterministic native race now freezes a reader after root decode. An inline
-append retained one physical frontier page and a later oversized append grew
-the linked frontier from one to eight pages. In both cases the old reader
-returned exactly its pre-append rows while a new reader observed the committed
-row. Linked page identity is therefore ordered by checked chain ordinal and
-`next_block`, never by numerical block order; FSM reuse may legally produce a
-tail block below its head block.
+```text
+heap rows
+    |
+    +-- foreground lexical mutation --------------------+
+    |                                                   |
+    `-- eventual semantic completion (sae=true) -------+
+                                                        v
+                                           one linked mutation stream
+                                                        |
+                                                        v
+checked root -> COW identity/catalog -> immutable segments and folds
+                                                        |
+                                                        v
+                                  one page-native scorer and top-k
+```
 
-Real-model fixed-live churn exposed a second bounded-history requirement. Even
-when semantic completion, L0 sealing, compaction, and query results were exact,
-retirement ranges could accumulate while the clean maintenance path returned
-`no_pending`. Once the range threshold is reached, maintenance therefore
-attempts one bounded reclamation-only root transition. The descendant preserves
-the complete query contract, segment descriptors, COW directories, folds,
-statistics, and active/pending L0 frontiers. It removes the fenced retirement
-ranges from durable authority, publishes one new manifest, retains only the
-superseded manifest as new retirement evidence, and marks the handed-off pages
-recyclable after publication. A threshold below the format cap provides
-headroom and prevents one-manifest reclaim loops.
+The relation is always queryable from its checked root. Fresh lexical changes
+are visible immediately through linked L0. Shared workers complete semantic
+postings, seal bounded immutable segments, compact selected extents, build
+query-heat-guided folds, and reclaim fenced pages. Maintenance therefore moves
+the index from correct-but-fragmented to correct-and-read-optimized without a
+whole-corpus rewrite.
 
-Reclamation also closes the physical allocation loop. Linked-L0 writers claim
-individual verified recyclable pages, so a noncontiguous free surface can
-still host a successor chain. Multi-page COW claims probe a bounded number of
-FSM runs, temporarily hide undersized fragments, restore them after selection,
-and refresh the FSM search state before the next claim. No foreground path
-inventories the relation. In a 24-cycle fixed-representation real-model churn
-gate, the complete second half held exactly 1,418 pages and 11,616,256 bytes;
-8 writers, 8 readers, explicit maintenance, and concurrent VACUUM completed
-288/288 mutations with native/full-overlay parity, zero runtime failures, and
-zero busy rejections.
+## Product Invariants
 
-The CSG-I90 handoff is an ownership transition, not a second free-page
-catalog. A block moves through exactly these states:
+- One `USING ii42` relation owns lexical and semantic postings, document
+  versions, mutation debt, convergence state, and reclamation evidence.
+- One checked manifest lineage is the durable publication and rollback
+  authority.
+- Foreground DML is independent of corpus size. Semantic-enabled writes are
+  lexical-first and never run document inference.
+- Query results are exact across active L0, immutable segments, folds,
+  compaction, restart, and replication. Derived read shapes may change latency,
+  never result semantics.
+- Ordinary maintenance is proportional to selected changed documents, terms,
+  segments, or retired ranges. Only `CREATE INDEX`, explicit `REINDEX`, or
+  explicit repair may derive the complete corpus.
+- Relation pages and PostgreSQL shared buffers own corpus data. Model sessions
+  and runtime queues are shared-worker state; application backends retain only
+  bounded query or transaction scratch.
+- BM25 and semantic-enabled indexes expose the same search, status,
+  maintenance, and drop APIs.
 
-1. `manifest-retired`: the current manifest authenticates the unreachable
-   block and no writer may obtain it from the FSM;
-2. `transition-fenced`: optional maintenance has acquired and then may release
-   a nonblocking relation `AccessExclusiveLock`, after draining primary
-   readers and WAL-logging the same relation fence for Hot Standby;
-3. `descendant-removed`: the replacement manifest omits the unconsumed old
-   retirement range and the replacement root is published;
-4. `fsm-free`: the publisher overwrites each handed-off block with a checked
-   recyclable-page marker using a Generic WAL full-page image, then records
-   that block in PostgreSQL's index FSM;
-5. `claimed`: an L0 or COW writer obtains a candidate under the relation
-   extension lock, verifies every marker in the contiguous range, marks the
-   range used in the FSM, and overwrites it with checked object pages.
+## Current Beta Boundaries
 
-The relation-level transition fence is intentionally stronger than a
-page-local snapshot horizon. PostgreSQL WAL-logs an `AccessExclusiveLock` on a
-relation and recovery retains that lock through transaction completion, so a
-standby cannot keep an old II-42 reader alive while the same transaction
-publishes the descendant root and recyclable markers. Later claims need no
-new relation fence: every reader admitted after the handoff sees a root that
-cannot reference the marked pages.
+The first beta deliberately keeps the following limits:
 
-FSM contents are hints and may be lost or stale after restart. Consequently a
-writer never trusts an FSM result by itself. Only an exact recyclable marker
-for that physical block is reusable; any other page is marked used and the
-writer falls back to extension. A crash before descendant publication leaves
-the old manifest authoritative. A crash after publication but before marker
-or FSM insertion leaks an unreachable block. A crash after an FSM claim but
-before object publication also leaks safely. None of these cases can make a
-reachable page reusable. Explicit scrub may recover leaked markers later,
-but normal maintenance never scans the corpus to rebuild the FSM.
+- semantic-enabled mutation is eventual-only; pure BM25 retains realtime,
+  eventual, and manual policies;
+- partitioned-parent global ranking is unsupported;
+- row-level security is unsupported because post-filtered top-k is not exact;
+- PostgreSQL parallel heap build, parallel AM scan, and parallel VACUUM
+  discovery are future scale work, not correctness dependencies;
+- physical standbys replay relation state but must provision the same external
+  model checkout and contract independently;
+- an unseen cold term may traverse a bounded number of fragments before
+  workload convergence builds its read-optimized fold.
 
-A focused native 40,000-document matrix gives direct evidence for the
-three-state performance contract. The repeated gate interleaves the convergent
-index with a one-segment control, requires byte-identical top-100 scores, and
-rejects mean/p50/p95 latency above `1.05x`, p99 above `1.10x`, or QPS below
-`0.95x`.
-The final 40,000- and 250,000-document paired matrices preserve byte-identical
-top-100 ids and scores and pass every declared mean, percentile, and QPS gate.
-Active-L0, mixed BM25/SAE workload, concurrent writer/reader, replication,
-restart, backend-memory, and bounded seal-I/O matrices also pass.
+## Implementation Organization
 
-The final beta policy deliberately selects one posting key per worker action
-and stores one immutable fold object per key. Multi-key physical bundling was
-rejected because it couples invalidation, reclamation, and rewrite scheduling
-without a measured performance benefit. Fold publication deserializes and
-validates the newly written object before the root switch, which also warms
-those exact pages in PostgreSQL shared buffers; cache residency remains
-disposable. Admission remains benefit-driven and bounded per key.
+Implementation modules follow authority boundaries rather than introducing
+service or repository abstractions: options, checked metadata/root, build,
+mutation, maintenance locking and selection, semantic completion, reclamation,
+scan, shared preload/runtime, and SQL control. Behavior-preserving extraction
+from the remaining access-method orchestration may continue, but it must not
+create another root, lifecycle, scorer, scheduler, or API.
 
-Ordinary pending-seal publication now compiles the changed lexical rows
-directly from sparse `(term_id, local_document_id, tf)` entries. It sorts only
-those entries, emits only touched term runs, and passes only an unseen lexical
-suffix to the catalog COW writer. It no longer clones a complete query
-contract, constructs a global-vocabulary `ii42_index`, or allocates complete
-DF/IDF/offset arrays merely to publish one pending frontier. The worker
-deduplicates only terms in the pending frontier, resolves each unique key
-through the manifest-owned lexical lookup, and path-copies only new suffix
-paths. Mandatory seal is append-only: it never derives the global page
-reachability complement merely to reclaim storage. Exact reader-fenced page
-reuse remains an optional compaction/fold responsibility.
-
-The lexical-lookup COW tree is now a manifest-owned native structure. It uses
-a 64-way hash trie whose leaves are packed, checksummed buckets rather than one
-object per term. Exact normalized bytes, not the hash, decide equality. A
-stable manifest seed routes a changed key to one bounded bucket; overflow
-splits only that bucket through additional radix chunks. Fresh text builds
-publish the initial closure, suffix admission path-copies only affected
-buckets and shared ancestors, and no-term append, compaction, and term fold
-reuse the immutable root. Recursive reachability includes every child page,
-so restart, reader fencing, reclamation, and REINDEX remain inside the one
-manifest lifecycle. The cold worker now uses this bounded lookup directly.
-With two changed terms, seal medians at 2,000, 20,000, and 100,000 existing
-terms are `1.29 ms`, `1.51 ms`, and `1.93 ms`; the former catalog reconstruction
-path measured `9.2 ms`, `86.7 ms`, and `452.9 ms`.
-
-Manifest v12 additionally owns a checksummed ordered prefix-COW tree. Packed
-leaves store exact normalized term bytes and stable ids in byte order; internal
-children store their maximum key and complete immutable page reference. Exact
-lookup continues to use the hash-COW tree, while prefix expansion performs one
-bounded range seek instead of scanning the vocabulary. New terms are a strict
-catalog suffix, so publication path-copies only the affected right-edge leaves
-and ancestors. Parent construction balances every level and never emits a
-singleton node; the 47/48/49-child boundary is a permanent regression gate.
-The ordered tree is reconstructible from the catalog, but while present it is
-part of the same manifest, recursive reachability, reader fence, reclamation,
-WAL, restart, and replication lifecycle and fails closed on mismatch.
-
-Optional compaction now consumes only the manifest-authenticated retirement
-ranges. With four fixed 416-byte input segments and two changed terms per
-segment, cold compaction medians at 2,000, 20,000, and 100,000 existing terms
-are `1.27 ms`, `1.27 ms`, and `1.56 ms`, versus `5.74 ms`, `63.83 ms`, and
-`285.88 ms` when it derived a complete reachability complement. The merged
-input remains exactly 1,664 bytes, every run returns the same five rows, and
-every run reuses four blocks. A complete root inventory remains an explicit
-diagnostic/scrub/recovery action, not routine convergence work.
+The absence of parallel build/scan is an explicit beta boundary. It should be
+addressed only after profiling demonstrates that shared-runtime batching and
+the current bounded maintenance actions no longer meet the intended scale.
 
 ## Product Goal
 
@@ -322,21 +201,19 @@ This design does not:
 - replace PostgreSQL MVCC, WAL, relation locking, or physical replication;
 - embed Tantivy, Lucene, or another complete search engine.
 
-## Why The Current Shape Must Change
+## Why Convergence Is Segmented
 
-The current relation stores one contiguous base generation and a durable
-mutation delta. The delta is an exact query surface, but the final maintenance
-step folds it into a replacement base generation. That has two structural
-costs:
+A replacement-generation index can make a mutation delta exact, but its final
+maintenance step still rewrites the complete base when only a small set of
+documents changed. Global BM25 statistics also make precomputed generation
+impacts appear invalid whenever corpus statistics move.
 
-1. normal convergence rewrites the complete base even when only a small set of
-   documents changed;
-2. BM25 postings contain impacts computed with the generation's global IDF and
-   average document length, so every corpus-statistics change logically
-   invalidates otherwise unchanged impacts.
-
-The replacement-generation path solved correctness and bounded query memory,
-but it did not eliminate whole-index maintenance.
+II-42 avoids that rewrite by separating durable logical evidence from derived
+read shapes. Changed posting facts append once. Global statistics remain
+checked root metadata. Immutable segments preserve exact neutral evidence,
+while bounded COW directories, compaction, and term-local folds progressively
+improve locality. A fold can therefore be replaced without republishing
+unchanged documents or changing the score contract.
 
 ## Evidence Behind The Design
 
@@ -2066,13 +1943,24 @@ The index relation and PostgreSQL shared buffers own durable corpus data.
 Shared memory contains only:
 
 - manifest and directory warm metadata;
-- bounded model runtime state;
+- bounded model runtime state, currently governed by runtime ABI version 15;
 - bounded query workspaces;
 - optional immutable hot-term cache metadata.
 
 No backend owns a corpus-sized private copy. No segment fanout path
 materializes all base documents. Memory admission has hard per-index and global
 budgets with measurable eviction.
+
+A small BM25-only index may use the documented bounded backend-local
+compatibility path when the shared tier is unavailable. Semantic-enabled
+indexes have no such fallback: tokenizer/model sessions, inference queues,
+exact-root registries, and derived residency belong to postmaster-started
+shared workers, and semantic search fails closed when that service is absent.
+Relation pages remain posting authority in both modes.
+
+The sole backend-local semantic exception is a bounded transaction-scoped
+read-your-writes view. It is released at transaction cleanup and cannot become
+a general index cache.
 
 ## Migration
 
@@ -2123,8 +2011,8 @@ Initial acceptance limits:
 - no result or ranking difference at any fragmentation level.
 
 These are release limits, not permission to regress every workload to the
-limit. The implementation plan records the measured matrix and tightens limits
-when evidence supports it.
+limit. The archived development record preserves the qualifying matrix;
+future limits change only with deliberately refreshed evidence.
 
 ### Fully converged surface
 
@@ -2172,4 +2060,5 @@ The implementation is complete only when:
    path without a mandatory whole-corpus fold;
 8. all correctness, lifecycle, failure, replication, memory, and performance
    gates pass;
-9. the implementation plan has no open item or unresolved issue.
+9. current product, operations, migration, and API documentation describe this
+   same lifecycle without an alternate authority.

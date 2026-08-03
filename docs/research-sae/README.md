@@ -21,8 +21,8 @@ experiments part of the product runtime.
 ## Authority
 
 This tree is historical research evidence, not a product API or active product
-TODO queue. The sole current engineering authority is the
-[Convergent Segmented Index Implementation Plan](../convergent-segmented-index-implementation-plan.md).
+TODO queue. The current storage and lifecycle authority is the
+[Convergent Segmented Index](../convergent-segmented-index.md).
 
 New SAE research should add a report or contract under `reports/`, write live
 outputs to the ignored `runs/` directory, and archive durable machine evidence

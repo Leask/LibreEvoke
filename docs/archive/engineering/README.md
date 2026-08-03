@@ -6,8 +6,11 @@ evidence remain useful but which no longer accept work items.
 - [Eventual SAE Release Readiness History](eventual-sae-release-readiness-history.md)
   records the closed path from split experimental lifecycles to the unified
   page-native product contract.
+- [Convergent Segmented Index Development Record](convergent-segmented-index-development-record.md)
+  preserves the implementation programme, issue history, and beta acceptance
+  evidence for the current storage architecture.
 
-The sole active planning and TODO authority is the
-[Convergent Segmented Index Implementation Plan](../../convergent-segmented-index-implementation-plan.md).
-Archived documents must not be used to reopen retired APIs or create a second
-lifecycle.
+The current product authority is the
+[Convergent Segmented Index](../../convergent-segmented-index.md). Archived
+documents must not be used to reopen retired APIs, physical formats, or a
+second lifecycle.

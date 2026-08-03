@@ -137,9 +137,12 @@ Detailed benchmark evidence and release-readiness checks should link to
 [Testing and Validation](testing-and-validation.md) rather than duplicating
 their contents here.
 
-The complete public-release gates, stop conditions, and open issues are
-maintained in the
-[Engineering Plan And Issue Ledger](convergent-segmented-index-implementation-plan.md).
+Storage and lifecycle changes must preserve the current
+[Convergent Segmented Index](convergent-segmented-index.md) contract. Historical
+implementation decisions and acceptance evidence are preserved in the
+[development record](archive/engineering/convergent-segmented-index-development-record.md);
+current release qualification belongs in
+[Testing and Validation](testing-and-validation.md).
 
 Release and deployment changes must preserve the
 [BM25 migration contract](upgrading.md). The mutable lifecycle suite must

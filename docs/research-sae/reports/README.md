@@ -7,9 +7,9 @@ design notes, milestone summaries, and route-closure documents. Research
 Markdown files no longer live in the repository root.
 
 Files whose names contain `plan` or `roadmap` are historical experiment
-records. They are not active engineering TODO authorities; current product
-work is tracked only in the
-[engineering plan](../../convergent-segmented-index-implementation-plan.md).
+records. They are not active engineering TODO authorities. Current storage and
+lifecycle behavior is defined by the
+[Convergent Segmented Index](../../convergent-segmented-index.md).
 
 The archive is organized by experiment number so that each directory remains
 small enough to browse on GitHub. Files without an II-42 experiment number use

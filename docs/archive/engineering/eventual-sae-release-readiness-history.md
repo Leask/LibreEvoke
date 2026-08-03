@@ -5,9 +5,9 @@ Closed: 2026-08-01
 Archived: 2026-08-03
 
 This is a closed historical ledger. All work packages and findings in this
-document reached their recorded terminal states. Current work and release
-decisions are tracked only in the
-[Convergent Segmented Index Implementation Plan](../../convergent-segmented-index-implementation-plan.md).
+document reached their recorded terminal states. The current product contract
+is defined by the
+[Convergent Segmented Index](../../convergent-segmented-index.md).
 
 The convergent segmented implementation supersedes the historical
 base-generation and unified-delta product shape discussed in older findings

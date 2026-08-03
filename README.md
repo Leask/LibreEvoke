@@ -53,6 +53,10 @@ The current storage path is page-native v3:
 There is no semantic side table, external ANN index, application-managed
 publish step, or second mutation lifecycle.
 
+The detailed storage, mutation, convergence, reclamation, and performance
+contract is defined in the
+[Convergent Segmented Index design](docs/convergent-segmented-index.md).
+
 ## Capabilities
 
 - PostgreSQL 17 and 18 extension packages; PostgreSQL 18 is the primary
@@ -71,6 +75,20 @@ publish step, or second mutation lifecycle.
   run document inference.
 - Shared-runtime model execution; application backends do not own model
   sessions or index-sized semantic state.
+
+## Semantic Retrieval Model
+
+With `sae = true`, a sparse encoder converts query and document text into
+weighted semantic atoms. Those atoms and lexical terms occupy one posting
+namespace and are accumulated by one page-native scorer. Foreground writes
+remain fast because lexical evidence is published first; shared workers encode
+only changed document versions and complete semantic evidence later.
+
+The frozen P2.1 report describes the first fully evaluated candidate for this
+product shape, including its 30.3M-parameter encoder and BEIR15/MTEB10 native
+single-index matrices. It is research evidence and an initial candidate, not a
+claim about the current release default: [English technical report](docs/research-sae/reports/m1900-m1999/ii42-p2.1-initial-product-technical-report-en.md) and
+[Traditional Chinese original](docs/research-sae/reports/m1900-m1999/ii42-p2.1-initial-product-technical-report.md).
 
 ## Install
 
@@ -253,6 +271,7 @@ SELECT ii42_index_drop('docs_body_idx'::regclass);
 
 - [Documentation map](docs/README.md)
 - [Architecture](docs/architecture-and-design.md)
+- [Convergent segmented index](docs/convergent-segmented-index.md)
 - [API reference](docs/api-reference.md)
 - [Index parameters](docs/index-parameters.md)
 - [Query semantics](docs/query-semantics.md)

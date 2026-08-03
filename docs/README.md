@@ -23,8 +23,9 @@ semantic postings without creating a second index or mutation lifecycle.
 
 - [Architecture](architecture-and-design.md): product boundaries, storage,
   query, mutation, maintenance, and process ownership.
-- [Convergent segmented index design](convergent-segmented-index-design.md):
-  detailed page and algorithm design.
+- [Convergent segmented index](convergent-segmented-index.md): current product
+  design for incremental mutation, bounded convergence, exact query, semantic
+  completion, and reclamation.
 - [Query semantics](query-semantics.md): ranking, operators, result identity,
   and filtering boundaries.
 - [Field-aware indexes](field-aware-indexes.md): one-index multicolumn field
@@ -59,8 +60,6 @@ semantic postings without creating a second index or mutation lifecycle.
 - [Contribution](contribution.md): build, test, and release workflow.
 - [Testing and validation](testing-and-validation.md): qualification layers and
   exactness boundaries.
-- [Engineering plan and issue ledger](convergent-segmented-index-implementation-plan.md):
-  the sole active engineering plan.
 
 ## Owner Diagnostics
 
@@ -80,6 +79,8 @@ revoked from `PUBLIC` and are not alternate application APIs:
 - [Performance archive](performance/README.md)
 - [Technical report](technical-report.md)
 - [Project narrative](blog.md)
+- [Convergent index development record](archive/engineering/convergent-segmented-index-development-record.md):
+  archived implementation programme and acceptance history.
 
 These are evidence surfaces, not substitutes for the current API and
 operations documents. Performance and technical conclusions remain frozen

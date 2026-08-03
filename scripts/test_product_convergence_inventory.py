@@ -65,8 +65,10 @@ SEMANTIC_SOURCE_PATH = REPO_ROOT / 'src/ii42_semantic.c'
 SEMANTIC_HEADER_PATH = REPO_ROOT / 'src/ii42_semantic.h'
 P2_RUNTIME_SOURCE_PATH = REPO_ROOT / 'src/ii42_p2_runtime.c'
 RUNTIME_SERVICE_HEADER_PATH = REPO_ROOT / 'src/ii42_runtime_service.h'
-ACTIVE_ENGINEERING_PLAN_PATH = (
-    REPO_ROOT / 'docs/convergent-segmented-index-implementation-plan.md'
+ARCHIVED_DEVELOPMENT_RECORD_PATH = (
+    REPO_ROOT
+    / 'docs/archive/engineering/'
+    'convergent-segmented-index-development-record.md'
 )
 ARCHIVED_RELEASE_READINESS_PATH = (
     REPO_ROOT
@@ -74,7 +76,7 @@ ARCHIVED_RELEASE_READINESS_PATH = (
     'eventual-sae-release-readiness-history.md'
 )
 CONVERGENT_DESIGN_PATH = (
-    REPO_ROOT / 'docs/convergent-segmented-index-design.md'
+    REPO_ROOT / 'docs/convergent-segmented-index.md'
 )
 STORAGE_SOURCE_PATH = REPO_ROOT / 'src/ii42_storage.c'
 STORAGE_HEADER_PATH = REPO_ROOT / 'src/ii42_storage.h'
@@ -433,6 +435,8 @@ VERSIONED_PRODUCT_SCRIPT_RE = re.compile(
     re.IGNORECASE,
 )
 RETIRED_SOURCE_PATHS = {
+    Path('docs/convergent-segmented-index-design.md'),
+    Path('docs/convergent-segmented-index-implementation-plan.md'),
     Path('docs/reliable-maintenance-preload-generations.md'),
     Path('docs/shared-generation-cache.md'),
     Path('docs/examples/model-backed-index-quickstart.md'),
@@ -5805,9 +5809,7 @@ def check_product_docs(errors: list[str]) -> None:
         runtime_header,
         re.MULTILINE,
     )
-    engineering_plan = ACTIVE_ENGINEERING_PLAN_PATH.read_text(
-        encoding='utf-8'
-    )
+    design_contract = CONVERGENT_DESIGN_PATH.read_text(encoding='utf-8')
     if runtime_version is None:
         errors.append(
             f'{RUNTIME_SERVICE_HEADER_PATH.name}: runtime ABI version is '
@@ -5815,10 +5817,10 @@ def check_product_docs(errors: list[str]) -> None:
         )
     elif (
         f'runtime ABI version {runtime_version.group(1)}'
-        not in engineering_plan
+        not in design_contract
     ):
         errors.append(
-            f'{ACTIVE_ENGINEERING_PLAN_PATH.name}: runtime ABI contract '
+            f'{CONVERGENT_DESIGN_PATH.name}: runtime ABI contract '
             'does not match the current header'
         )
 
@@ -6049,8 +6051,12 @@ def check_engineering_plan_authority(errors: list[str]) -> None:
 
     required_contracts = (
         (
-            ACTIVE_ENGINEERING_PLAN_PATH,
-            'sole dynamic ledger',
+            CONVERGENT_DESIGN_PATH,
+            'current design authority',
+        ),
+        (
+            ARCHIVED_DEVELOPMENT_RECORD_PATH,
+            'closed stage-development record',
         ),
         (
             ARCHIVED_RELEASE_READINESS_PATH,
@@ -6085,9 +6091,7 @@ def check_engineering_plan_authority(errors: list[str]) -> None:
         and relative.parts[:2] != ('docs', 'archive')
         and relative.parts[:3] != ('docs', 'research-sae', 'reports')
     }
-    expected = {
-        ACTIVE_ENGINEERING_PLAN_PATH.relative_to(REPO_ROOT),
-    }
+    expected: set[Path] = set()
     if active != expected:
         errors.append(
             'docs: active engineering planning authority must be exactly '

@@ -1,48 +1,32 @@
-# Convergent Segmented Index Implementation Plan
+# Convergent Segmented Index Development Record
 
-Status: functional `CSG-BETA-ARCH-1` milestone and external Gate D package
-qualified; bounded post-beta modularization remains in progress
-Design authority:
-[Convergent Segmented Index Design](convergent-segmented-index-design.md)  
+Archived: 2026-08-03
+
+Historical milestone: `CSG-BETA-ARCH-1`
+
 Baseline tag: `ii42-pre-convergent-segments-20260730`
-Qualified functional milestone tag: `csg-beta-arch-1-qualified`
 
-This is the sole dynamic ledger for the storage redesign. Every discovered
-correctness, performance, lifecycle, or documentation issue must be recorded
-here before it is fixed. An item closes only with reproducible evidence.
+Qualified milestone tag: `csg-beta-arch-1-qualified`
 
-## Active Work Summary
+This document preserves the implementation programme, decisions, issue history,
+and acceptance evidence that produced the current convergent segmented index.
+It is a closed stage-development record, not the current product design or an
+active TODO authority.
 
-- `CSG-I114` (`P2`, in progress): continue only cohesive, behavior-preserving
-  authority extraction from `ii42_am.c`; the qualified product path is not
-  blocked by this post-beta maintainability work.
-- `CSG-I132` (`P2`, deferred): evaluate PostgreSQL parallel heap build,
-  parallel VACUUM discovery, and parallel AM scan after beta. Their absence is
-  an accepted scale boundary, not a correctness or release blocker.
+The current contract is defined by the
+[Convergent Segmented Index](../../convergent-segmented-index.md). Historical
+wording below is retained as evidence of the implementation path and must not
+be used to reopen retired APIs, physical formats, or duplicate lifecycles.
 
-All other engineering planning documents are closed historical evidence. This
-file is the only current TODO and decision authority.
+At archival time, two non-blocking post-beta boundaries remained recorded:
 
-### Planning Authority Inventory
+- `CSG-I114`: optional behavior-preserving extraction from the remaining
+  access-method orchestration;
+- `CSG-I132`: deferred evaluation of PostgreSQL parallel heap build, parallel
+  VACUUM discovery, and parallel AM scan.
 
-The 2026-08-03 tracked-file audit found 118 names containing `plan`, `todo`,
-`roadmap`, or `checklist`: 115 are research-archive evidence, one is the
-`test_query_planner_contract.py` filename, and two were engineering plans. The
-closed release-readiness ledger is now archived under `docs/archive/`; this is
-the sole active engineering plan. The only non-resolved items are `CSG-I114`
-(`In progress`) and `CSG-I132` (`Deferred`).
-
-## Completion Rule
-
-The plan is complete when:
-
-- every phase below is checked;
-- the open-issue table is empty;
-- normal maintenance performs no whole-corpus scan or unchanged-row inference;
-- a fragmented index remains within the bounded latency contract;
-- a fully converged index has no core performance-matrix regression;
-- the final code, migration, operations, and test documentation match the
-  implementation.
+Neither item blocks the qualified functional milestone. Their product-facing
+constraints are carried forward in the current design document.
 
 ## Memory Ownership Invariant
 
