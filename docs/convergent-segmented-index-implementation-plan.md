@@ -5914,6 +5914,41 @@ shared-preload retirement and automatic prewarm scheduling in a narrow AM
 adapter. The full Gate D matrix remains deferred until that behavioral closure
 and the remaining accepted module set settle.
 
+#### ARCH-4 Slice 5m: COW Root Publication Authority
+
+Commit `104fd387` moves the complete checked COW root-publication transaction
+into `ii42_am_mutation.c/.h`. The mutation authority now owns append-lock
+serialization, latest-root revalidation, manifest validation, pending-seal or
+manifest replacement, metapage Generic WAL publication, root-LSN durability,
+and the reconstructible FSM handoff. `ii42_am.c` retains only a narrow adapter
+that retires obsolete shared-preload state and schedules automatic prewarm
+after successful publication.
+
+- The first warning-clean build rejected an incomplete direct-header choice
+  because `ii42_segment_cow_result` is owned by `ii42_segment_pages.h`. The
+  mutation interface now includes that canonical owner rather than adding a
+  duplicate declaration or a convenience type.
+- Product inventory requires one mutation implementation and declaration, one
+  AM adapter call, the complete lock/root/WAL/FSM closure in mutation, and the
+  shared-preload retirement/prewarm side effects in the adapter. It rejects
+  worker, SPI, scheduler, work-hint, or preload authority in mutation and
+  rejects page, WAL, FSM, or append-lock authority in the adapter.
+- The Homebrew PostgreSQL 18 PGXS build is warning-clean under `-Werror`. The
+  DESTDIR-staged native matrix passes `80/80`; same-index writer concurrency
+  passes linked-L0 prefix, reader-fence, shared-retirement, and score-parity
+  checks; the 140,000-row VACUUM-frontier matrix passes `10/10`; and the current
+  P2 model mutable lifecycle passes `71/71`.
+- Correlated source/header, call-graph, build, package, test, and symbol-table
+  inspection found no obsolete candidate that was safe to delete. The AM
+  adapter has eight active lifecycle callers, and the two retained symbols are
+  private implementation symbols rather than abandoned public ABI.
+
+Slice 5m is closed. `ii42_am.c` is now 42,809 lines and the cohesive mutation
+module is 1,429 lines. Shared work-hint/preload ownership remains active product
+authority and is not dead code. The next slice must map that authority as a
+whole or extract an independent VACUUM closure without introducing a reverse
+dependency on `ii42_am.c`.
+
 For every extraction:
 
 - [x] Move ownership, tests, and documentation together; do not copy logic.
