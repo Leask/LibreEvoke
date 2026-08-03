@@ -5888,6 +5888,32 @@ test, or repository reference, so no source deletion was performed. Shared
 work-hint/preload ownership remains a separate authority problem and was not
 hidden behind a callback table or duplicated state.
 
+#### ARCH-4 Slice 5l: COW Publication Helper Ownership
+
+Commit `04a8938b` removes three AM-private helper implementations that would
+otherwise have been copied into the mutation module. Exact object-reference and
+active-L0-frontier value comparisons now have one codec-layer owner in
+`ii42_segments.c/.h`; the unchanged segment-maintenance codec error projection
+now has one owner in `ii42_am_maintenance.c/.h`.
+
+- Product inventory requires one implementation and declaration for each moved
+  helper and rejects the three retired AM-private names anywhere under `src/`.
+  This makes future accidental reintroduction or duplicate authority a build
+  gate rather than a review convention.
+- A fresh CMake build and core CTest pass `1/1`. The Homebrew PostgreSQL 18
+  PGXS build is warning-clean under `-Werror`; product inventory,
+  `py_compile`, private-symbol inspection, and `git diff --check` pass.
+- No root, lock, WAL, page, score, memory, or API behavior changed. The old
+  helper bodies were removed in the same commit, and no newly unused function,
+  source file, test hook, SQL entry point, or package route was found by the
+  correlated dead-code audit.
+
+Slice 5l is closed. `ii42_am.c` is now 42,950 lines. The next accepted slice
+may move the COW page/root publication into mutation authority while retaining
+shared-preload retirement and automatic prewarm scheduling in a narrow AM
+adapter. The full Gate D matrix remains deferred until that behavioral closure
+and the remaining accepted module set settle.
+
 For every extraction:
 
 - [x] Move ownership, tests, and documentation together; do not copy logic.
