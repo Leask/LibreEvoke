@@ -88,6 +88,7 @@
 #include "ii42_am_meta.h"
 #include "ii42_am_mutation.h"
 #include "ii42_am_options.h"
+#include "ii42_am_scan.h"
 #include "ii42_page_query.h"
 #include "ii42_p2_runtime.h"
 #include "ii42_posting_heat.h"
@@ -723,13 +724,6 @@ typedef struct ii42_am_query_plan
     bool positive_ids_aliases_clause;
 } ii42_am_query_plan;
 
-typedef struct ii42_am_visibility_ctx
-{
-    IndexFetchTableData *fetch;
-    Snapshot snapshot;
-    TupleTableSlot *slot;
-} ii42_am_visibility_ctx;
-
 typedef enum ii42_am_search_workspace_kind
 {
     II42_AM_SEARCH_WORKSPACE_NONE = 0,
@@ -1364,17 +1358,6 @@ static void ii42_am_update_meta_flags(
     uint16 clear_mask
 );
 static void ii42_am_test_precommit_error_after_flush(void);
-static void ii42_am_visibility_begin_with_snapshot(
-    Relation heapRelation,
-    Snapshot snapshot,
-    ii42_am_visibility_ctx *visibility_out
-);
-static bool ii42_am_tid_visible_as(
-    ii42_am_visibility_ctx *visibility,
-    const ItemPointerData *tid,
-    ItemPointerData *visible_tid_out
-);
-static void ii42_am_visibility_end(ii42_am_visibility_ctx *visibility);
 static void ii42_am_write_convergent_segment_relation(
     Relation indexRelation,
     const ii42_am_rebuild_output *replacement,
@@ -25501,112 +25484,6 @@ ii42_am_query_term_token_len(
     }
 
     return strlen(term->tokens[index]);
-}
-
-static bool
-ii42_am_tid_visible_as(
-    ii42_am_visibility_ctx *visibility,
-    const ItemPointerData *tid,
-    ItemPointerData *visible_tid_out
-)
-{
-    ItemPointerData heap_tid;
-    bool call_again = false;
-    bool all_dead = false;
-
-    if (tid == NULL || !ItemPointerIsValid(tid))
-    {
-        return false;
-    }
-    heap_tid = *tid;
-    table_index_fetch_reset(visibility->fetch);
-    do
-    {
-        if (table_index_fetch_tuple(
-                visibility->fetch,
-                &heap_tid,
-                visibility->snapshot,
-                visibility->slot,
-                &call_again,
-                &all_dead))
-        {
-            if (visible_tid_out != NULL)
-            {
-                if (ItemPointerIsValid(&visibility->slot->tts_tid))
-                {
-                    *visible_tid_out = visibility->slot->tts_tid;
-                }
-                else
-                {
-                    *visible_tid_out = heap_tid;
-                }
-            }
-            ExecClearTuple(visibility->slot);
-            return true;
-        }
-        ExecClearTuple(visibility->slot);
-    } while (call_again);
-
-    return false;
-}
-
-static bool
-ii42_am_tid_visible(
-    ii42_am_visibility_ctx *visibility,
-    const ItemPointerData *tid
-)
-{
-    return ii42_am_tid_visible_as(visibility, tid, NULL);
-}
-
-static void
-ii42_am_visibility_begin(
-    Relation heapRelation,
-    ii42_am_visibility_ctx *visibility_out
-)
-{
-    ii42_am_visibility_begin_with_snapshot(
-        heapRelation,
-        GetActiveSnapshot(),
-        visibility_out
-    );
-}
-
-static void
-ii42_am_visibility_begin_with_snapshot(
-    Relation heapRelation,
-    Snapshot snapshot,
-    ii42_am_visibility_ctx *visibility_out
-)
-{
-    memset(visibility_out, 0, sizeof(*visibility_out));
-    visibility_out->fetch = table_index_fetch_begin(heapRelation);
-    visibility_out->snapshot = snapshot;
-    visibility_out->slot = MakeSingleTupleTableSlot(
-        RelationGetDescr(heapRelation),
-        &TTSOpsBufferHeapTuple
-    );
-}
-
-static void
-ii42_am_visibility_end(ii42_am_visibility_ctx *visibility)
-{
-    if (visibility == NULL)
-    {
-        return;
-    }
-
-    if (visibility->slot != NULL)
-    {
-        ExecDropSingleTupleTableSlot(visibility->slot);
-        visibility->slot = NULL;
-    }
-    if (visibility->fetch != NULL)
-    {
-        table_index_fetch_end(visibility->fetch);
-        visibility->fetch = NULL;
-    }
-    visibility->snapshot = NULL;
 }
 
 static void

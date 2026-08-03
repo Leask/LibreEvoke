@@ -23,6 +23,7 @@ if VERSION_MATCH is None:
 CURRENT_VERSION = VERSION_MATCH.group(1)
 CURRENT_SQL_PATH = REPO_ROOT / f'sql/ii42--{CURRENT_VERSION}.sql'
 MAKEFILE_PATH = REPO_ROOT / 'Makefile'
+CMAKE_PATH = REPO_ROOT / 'CMakeLists.txt'
 DOCKERFILE_PATH = (
     REPO_ROOT / 'packaging/docker/postgres18/Dockerfile'
 )
@@ -45,6 +46,8 @@ AM_MUTATION_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_mutation.c'
 AM_MUTATION_HEADER_PATH = REPO_ROOT / 'src/ii42_am_mutation.h'
 AM_OPTIONS_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_options.c'
 AM_OPTIONS_HEADER_PATH = REPO_ROOT / 'src/ii42_am_options.h'
+AM_SCAN_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_scan.c'
+AM_SCAN_HEADER_PATH = REPO_ROOT / 'src/ii42_am_scan.h'
 AM_SQL_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_sql.c'
 PG_COMMON_SOURCE_PATH = REPO_ROOT / 'src/ii42_pg_common.c'
 PG_COMMON_HEADER_PATH = REPO_ROOT / 'src/ii42_pg_common.h'
@@ -893,6 +896,8 @@ def check_c_contract(errors: list[str]) -> None:
     mutation_header = AM_MUTATION_HEADER_PATH.read_text(encoding='utf-8')
     options_source = AM_OPTIONS_SOURCE_PATH.read_text(encoding='utf-8')
     options_header = AM_OPTIONS_HEADER_PATH.read_text(encoding='utf-8')
+    scan_source = AM_SCAN_SOURCE_PATH.read_text(encoding='utf-8')
+    scan_header = AM_SCAN_HEADER_PATH.read_text(encoding='utf-8')
     sql_source = AM_SQL_SOURCE_PATH.read_text(encoding='utf-8')
     pg_common_source = PG_COMMON_SOURCE_PATH.read_text(encoding='utf-8')
     pg_common_header = PG_COMMON_HEADER_PATH.read_text(encoding='utf-8')
@@ -1887,6 +1892,125 @@ def check_c_contract(errors: list[str]) -> None:
         path: path.read_text(encoding='utf-8')
         for path in sorted((REPO_ROOT / 'src').glob('*.c'))
     }
+    visibility_layout = 'typedef struct ii42_am_visibility_ctx'
+    visibility_layout_owners = [
+        path
+        for path in sorted((REPO_ROOT / 'src').glob('*.[ch]'))
+        if visibility_layout in path.read_text(encoding='utf-8')
+    ]
+    if visibility_layout_owners != [AM_SCAN_HEADER_PATH]:
+        owner_names = ', '.join(
+            path.name for path in visibility_layout_owners
+        )
+        errors.append(
+            f'{visibility_layout}: visibility context does not have one '
+            f'header owner: {owner_names or "<none>"}'
+        )
+    scan_authorities = (
+        ('ii42_am_visibility_begin', 'void', 5),
+        ('ii42_am_visibility_begin_with_snapshot', 'void', 7),
+        ('ii42_am_tid_visible', 'bool', 1),
+        ('ii42_am_tid_visible_as', 'bool', 5),
+        ('ii42_am_visibility_end', 'void', 5),
+    )
+    for authority, return_type, am_caller_count in scan_authorities:
+        definition = re.compile(
+            rf'\n{return_type}\n{re.escape(authority)}\('
+        )
+        owners = [
+            path
+            for path, implementation_source in all_c_sources.items()
+            if definition.search(implementation_source)
+        ]
+        if owners != [AM_SCAN_SOURCE_PATH]:
+            owner_names = ', '.join(path.name for path in owners)
+            errors.append(
+                f'{authority}: scan visibility authority does not have one '
+                f'module owner: {owner_names or "<none>"}'
+            )
+        if scan_header.count(f'{authority}(') != 1:
+            errors.append(
+                f'{AM_SCAN_HEADER_PATH.name}: {authority} does not have one '
+                'typed declaration'
+            )
+        if source.count(f'{authority}(') != am_caller_count:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: {authority} caller count changed '
+                f'from {am_caller_count}'
+            )
+    for required in (
+        'GetActiveSnapshot()',
+        'table_index_fetch_begin(heap_relation)',
+        'table_index_fetch_reset(visibility->fetch)',
+        'table_index_fetch_tuple(',
+        '&call_again,',
+        '&all_dead)',
+        '} while (call_again);',
+        '&TTSOpsBufferHeapTuple',
+        '*visible_tid_out = visibility->slot->tts_tid;',
+        '*visible_tid_out = heap_tid;',
+        'ExecDropSingleTupleTableSlot(visibility->slot);',
+        'table_index_fetch_end(visibility->fetch);',
+        'visibility->snapshot = NULL;',
+    ):
+        if required not in scan_source:
+            errors.append(
+                f'{AM_SCAN_SOURCE_PATH.name}: visibility protocol is '
+                f'missing {required!r}'
+            )
+    if scan_source.count('ExecClearTuple(visibility->slot);') != 2:
+        errors.append(
+            f'{AM_SCAN_SOURCE_PATH.name}: visibility probes do not clear '
+            'the tuple slot on both paths'
+        )
+    slot_release = scan_source.find(
+        'ExecDropSingleTupleTableSlot(visibility->slot);'
+    )
+    fetch_release = scan_source.find(
+        'table_index_fetch_end(visibility->fetch);'
+    )
+    if slot_release < 0 or fetch_release < 0 or slot_release > fetch_release:
+        errors.append(
+            f'{AM_SCAN_SOURCE_PATH.name}: visibility cleanup does not '
+            'release the slot before the table fetch'
+        )
+    for forbidden in (
+        'static ',
+        'PG_FUNCTION_INFO',
+        'BackgroundWorker',
+        'SPI_',
+        'GenericXLog',
+        'XLog',
+        'LockRelation',
+        'ii42_am_build',
+        'ii42_am_maintenance',
+        'ii42_am_meta',
+        'ii42_am_mutation',
+        'ii42_am_options',
+        'ii42_page_query',
+        'ii42_posting',
+        'ii42_runtime',
+        'ii42_segment',
+        'ii42_semantic',
+        'ii42_storage',
+    ):
+        if forbidden in scan_source:
+            errors.append(
+                f'{AM_SCAN_SOURCE_PATH.name}: visibility slice acquired '
+                f'forbidden authority {forbidden!r}'
+            )
+    if '#include "ii42_am_scan.h"' not in source:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: scan visibility contract is not included'
+        )
+    makefile = MAKEFILE_PATH.read_text(encoding='utf-8')
+    if makefile.count('src/ii42_am_scan.o') != 1:
+        errors.append('Makefile: scan visibility authority has no sole object')
+    cmake = CMAKE_PATH.read_text(encoding='utf-8')
+    if 'src/ii42_am_scan.c' in cmake:
+        errors.append(
+            'CMakeLists.txt: PostgreSQL scan authority entered core target'
+        )
     maintenance_authorities = {
         'ii42_am_try_maintenance_lock': 2,
         'ii42_am_lock_maintenance_xact': 1,
