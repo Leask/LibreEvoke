@@ -5949,6 +5949,37 @@ authority and is not dead code. The next slice must map that authority as a
 whole or extract an independent VACUUM closure without introducing a reverse
 dependency on `ii42_am.c`.
 
+#### ARCH-4 Slice 5n: Identity Manifest Codec Ownership
+
+Commit `44187a57` removes the AM-private identity-manifest implementation.
+`ii42_segment_manifest_build_identity` now has one typed core-codec owner in
+`ii42_segments.c/.h`, and all four maintenance, reclamation, and VACUUM callers
+handle its status explicitly through the existing maintenance error projection.
+
+- The first proposed owner was the lock/pin maintenance module. Existing
+  inventory correctly rejected that choice because the module may not acquire
+  segment-codec authority. No rejected source change was committed; the final
+  implementation follows the one-way AM-to-codec dependency directly and adds
+  no module, callback, or duplicated type.
+- Product inventory requires one codec implementation and declaration, exactly
+  four AM callers, and zero occurrence of the retired
+  `ii42_am_segment_identity_build_manifest` name under `src/`. The warning-clean
+  dylib contains one private implementation symbol and no stale AM symbol.
+- A fresh CMake core build and CTest pass `1/1`; the Homebrew PostgreSQL 18 PGXS
+  build passes under `-Werror`. The same DESTDIR artifact passes the 140,000-row
+  VACUUM-frontier matrix `10/10` and the native maintenance, CRUD, fold,
+  reclamation, restart, and score-parity matrix `80/80`.
+- The correlated API, source/header, call-graph, build, package, test, and
+  symbol audit found no unrelated obsolete route safe to remove. Active
+  work-hint, reader-fence, fault-injection, and shared-preload code remains
+  reachable and is not treated as legacy because of its location in the AM.
+
+Slice 5n is closed. `ii42_am.c` is now 42,770 lines. The VACUUM closure has one
+fewer AM-private dependency, but reader-fence/reuse, work-hint scheduling, test
+fault injection, and successful-publication preload side effects still cross
+its boundary. Those authorities must be mapped or extracted independently
+before the VACUUM entry points can move without reverse dependencies.
+
 For every extraction:
 
 - [x] Move ownership, tests, and documentation together; do not copy logic.
