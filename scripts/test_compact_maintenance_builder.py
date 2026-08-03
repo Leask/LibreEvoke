@@ -11,6 +11,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from ii42_test_support import extension_control_root
+
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MB = 1024 * 1024
@@ -56,6 +58,19 @@ def parse_args() -> argparse.Namespace:
         choices=('compact', 'spill'),
         default='compact',
         help='Low-memory builder path to force with the memory budget.',
+    )
+    parser.add_argument(
+        '--extension-libdir',
+        type=Path,
+        help='Directory containing the staged ii42 shared library.',
+    )
+    parser.add_argument(
+        '--extension-control-dir',
+        type=Path,
+        help=(
+            'PostgreSQL share root containing extension/ii42.control, or '
+            'the extension directory itself.'
+        ),
     )
     return parser.parse_args()
 
@@ -124,6 +139,20 @@ def init_cluster(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         conf.write(f"unix_socket_directories = '{pgdata}'\n")
         conf.write(f'port = {port}\n')
         conf.write("shared_preload_libraries = 'ii42'\n")
+        if args.extension_libdir is not None:
+            libdir = str(args.extension_libdir).replace("'", "''")
+            conf.write(
+                "dynamic_library_path = '"
+                f'{libdir}:$libdir'
+                "'\n"
+            )
+        if args.extension_control_dir is not None:
+            control_dir = str(args.extension_control_dir).replace("'", "''")
+            conf.write(
+                "extension_control_path = '"
+                f'{control_dir}:$system'
+                "'\n"
+            )
         conf.write("ii42.shared_generation_cache_size = '16MB'\n")
         conf.write("ii42.preload_timer_interval_ms = '1h'\n")
         conf.write("ii42.maintenance_timer_interval_ms = '1h'\n")
@@ -334,6 +363,28 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
 
 def main() -> None:
     args = parse_args()
+    if (args.extension_libdir is None) != (
+        args.extension_control_dir is None
+    ):
+        raise ValueError(
+            '--extension-libdir and --extension-control-dir must be '
+            'provided together'
+        )
+    if args.extension_libdir is not None:
+        args.extension_libdir = args.extension_libdir.expanduser().resolve()
+        libraries = (
+            args.extension_libdir / 'ii42.so',
+            args.extension_libdir / 'ii42.dylib',
+        )
+        if not any(path.is_file() for path in libraries):
+            raise FileNotFoundError(
+                'ii42 extension library is missing from '
+                f'{args.extension_libdir}'
+            )
+    if args.extension_control_dir is not None:
+        args.extension_control_dir = extension_control_root(
+            args.extension_control_dir
+        )
     tmpdir = Path(tempfile.mkdtemp(
         prefix='ii42-compact-builder-',
         dir='/tmp',
