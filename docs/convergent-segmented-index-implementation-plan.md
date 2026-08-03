@@ -6132,6 +6132,30 @@ exact-root/HOT_FOLD cache authority, or move typed scheduler operations into
 their maintenance owners. Scan and VACUUM remain in the AM until those APIs are
 narrow; no callback table or raw shared-state accessor is permitted.
 
+Commit `f8bfa965` closes Slice 5s, the dependency cleanup required before the
+exact-root/HOT_FOLD extraction. The byte-identical
+`ii42_am_generation_identity_matches()` implementation now belongs to the
+metapage authority in `ii42_am_meta.c`; the two active cache callers retain the
+same typed function and no alternate identity route exists. This is a Gate A
+relocation: root bytes, comparison fields, error behavior, lock order, memory
+ownership, status shape, and public ABI are unchanged.
+
+- Product inventory enforces one definition in the meta authority, one header
+  declaration, and no implementation in the AM entry module.
+- CMake/CTest passes `1/1`; the ONNX-enabled Homebrew PostgreSQL 18 PGXS build
+  is warning-clean under `-Werror`. `py_compile`, `git diff --check`, and
+  private-symbol inspection pass. The dylib contains one local implementation
+  symbol and no public export.
+- The current DESTDIR artifact passes the checked metapage/root boundary at
+  `/tmp/ii42-arch4-generation-identity-metapage.json`: valid roots retain the
+  same hits before and after REINDEX, while empty relations, malformed headers,
+  retired fields, invalid roots, and out-of-bounds roots remain fail-closed.
+
+Slice 5s is closed. The next accepted Gate B slice must define a typed preload
+API before moving state: shared-memory sizing/startup, exact-root and HOT_FOLD
+residency, unified-warm transitions, and status snapshots must leave no direct
+AM access to preload entries or control storage.
+
 For every extraction:
 
 - [x] Move ownership, tests, and documentation together; do not copy logic.
