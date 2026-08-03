@@ -6413,6 +6413,40 @@ publication, or reuse policy changed.
   65,536-record COW batch boundary, fault resume, repeat VACUUM, restart, and
   post-frontier queryability. `ii42_am.c` is 38,868 lines after this slice.
 
+#### ARCH-4 Slice 5x: Runtime-Service Shared-Memory Authority Contract
+
+Move runtime-service shared-memory ownership into the existing semantic
+runtime boundary: control-pointer and lock storage, exact size calculation,
+`ShmemInitStruct` attachment, first-creation initialization, and magic/version
+validation. The AM keeps only postmaster hook composition, named tranche
+request/allocation, and the ordered startup calls for runtime service,
+scheduler, and preload.
+
+The boundary is intentionally behavior-preserving:
+
+- `ii42_runtime_service_control`, its queue/response/worker layout, magic,
+  version, capacities, configured worker count, atomics, provider defaults,
+  and public status shape remain byte-for-byte unchanged;
+- startup receives the already selected runtime-service tranche lock while
+  `AddinShmemInitLock` is held. It neither requests tranches nor initializes
+  scheduler/preload state;
+- the existing lazy backend attach remains available and validates the same
+  named shared-memory object. Missing shared preload and ABI mismatch retain
+  their current fail-closed errors;
+- AM still registers maintenance/runtime workers and owns `_PG_init`; no GUC,
+  worker count, restart interval, database connection, or startup order moves;
+- no new shared-memory copy, process-local fallback, callback framework, or
+  public C/SQL surface is introduced.
+
+This is a Gate A ownership relocation. Acceptance requires no runtime-service
+control/lock definition or direct layout access in `ii42_am.c`; one private
+owner for size/startup; warning-clean PG18 ONNX and no-ONNX builds;
+CMake/CTest; product inventory and private-symbol checks; staged native
+lifecycle `80/80`; runtime-service required/restart/privilege coverage; shared
+preload restart/standby coverage; and `git diff --check`. Any shared ABI,
+worker readiness, queue admission, runtime result, error contract, startup
+order, or BM25 behavior change rejects the slice.
+
 For every extraction:
 
 - [x] Move ownership, tests, and documentation together; do not copy logic.
