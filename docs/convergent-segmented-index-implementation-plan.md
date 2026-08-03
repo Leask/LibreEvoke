@@ -5843,6 +5843,51 @@ direct calls, callback tables, SQL entry points, tests, build manifests,
 installed package behavior, and generated call graphs; naming or apparent age
 alone is not deletion evidence.
 
+#### ARCH-4 Slice 5k: Linked-L0 Writer Authority
+
+Commit `cd5c522a` moves the complete linked-L0 page/write closure from
+`ii42_am.c` into `ii42_am_mutation.c/.h`: page framing and validation, exact
+metapage-root comparison, root advancement and WAL publication, active-to-
+pending rotation, inline and chained record append, reusable document-slot
+selection, source-incarnation validation, and hard-frontier enforcement.
+
+The mutation module does not acquire shared-preload or worker-scheduling
+authority. Instead, it returns one typed `maintenance_due` outcome. The AM
+entry module retains a small `PG_FINALLY` adapter that converts this outcome
+into the existing shared work hint. Both pre-error pending-frontier pressure
+and successful append-to-pending conditions set the outcome, so an error still
+wakes urgent maintenance after mutation lock cleanup without giving the
+mutation module a reverse dependency on preload state.
+
+- A warning-clean PG18 build links the AM wrapper as the sole caller of
+  `ii42_am_mutation_append_l0_record`; the root guard, root writer, rotation,
+  and append entry all have one mutation-module definition and no public dylib
+  export.
+- Product inventory now checks XID classification and source-incarnation
+  guards as pure sub-closures while allowing the enclosing module its intended
+  relation, buffer, GenericXLog, and segment-page authority. It rejects work
+  hints, shared preload, scheduling, workers, SPI, model, query, runtime, and
+  rebuild authority in the mutation module, and rejects page/WAL mutation in
+  the AM scheduling adapter.
+- The DESTDIR-staged native matrix passes `80/80`, including exact WAL/root
+  publication, active/pending rotation, transaction boundaries, CRUD,
+  VACUUM, compaction, COW folds, restart, and score parity.
+- The staged same-index concurrency gate exits successfully, including the
+  shared-retirement sequence guard, slot reuse, repeat VACUUM, and normal/
+  oracle query parity.
+- The same staged artifact and current P2 model pass the mutable lifecycle
+  matrix `71/71`, including BM25 realtime, SAE eventual completion, MVCC,
+  semantic quarantine/completion, restart, crash restart, REINDEX, and bounded
+  backend state.
+
+Slice 5k is closed. `ii42_am.c` is now 43,004 lines and the cohesive mutation
+module is 1,264 lines. A transient untracked sync-conflict copy of the product
+inventory appeared during the final gate and was rejected because it contained
+retired reloptions; it disappeared before intervention and had no Git, build,
+test, or repository reference, so no source deletion was performed. Shared
+work-hint/preload ownership remains a separate authority problem and was not
+hidden behind a callback table or duplicated state.
+
 For every extraction:
 
 - [x] Move ownership, tests, and documentation together; do not copy logic.
