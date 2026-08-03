@@ -5711,6 +5711,28 @@ deleting active test coverage or churning stable diagnostics. CSG-I114 remains
 open for the larger callback authorities that cannot be separated by a pure
 body relocation.
 
+#### ARCH-4 Slice 5f: Policy Recommendation Authority
+
+Commit `637415af` moves the unchanged policy-recommendation result type,
+consistency-name projection, and BM25/SAE recommendation function into
+`ii42_am_options.c/.h`. The policy module reads only the immutable relation
+options and checked metapage/debt projections; it acquires no lock, publishes
+no root or WAL, runs no inference, and owns no mutable lifecycle state.
+
+- A warning-clean PG18 PGXS build produces one caller in `ii42_am.o`, one
+  implementation in `ii42_am_options.o`, and no new public dylib export.
+- Product inventory, dependency inspection, and `git diff --check` pass.
+- The staged retired-layout boundary rejects policy access before explicit
+  `REINDEX`, then restores native v3 CRUD and query behavior.
+- The same staged artifact passes the native v3 `80/80` matrix, including
+  valid BM25 recommendation output, linked-L0 debt projection, contract drift,
+  CRUD, VACUUM, fold, compaction, restart, and exact page-native scoring.
+
+Slice 5f is closed. `ii42_am.c` is now 44,273 lines. This is the medium Gate C
+checkpoint for the policy portion of `ii42_am_options`; no SAE, 2PC,
+replication, RSS, package, or performance matrix was rerun for this mechanical
+move.
+
 For every extraction:
 
 - [x] Move ownership, tests, and documentation together; do not copy logic.
