@@ -16433,86 +16433,26 @@ ii42_am_segment_compaction_reason_name(
 }
 
 static void
-ii42_am_segment_identity_build_manifest(
-    const ii42_segment_read_root *build_root,
-    const ii42_segment_manifest *old_manifest,
-    ii42_segment_manifest *next_manifest
-)
-{
-    if (build_root == NULL || old_manifest == NULL ||
-        next_manifest == NULL ||
-        build_root->root_id != old_manifest->manifest_id ||
-        build_root->next_segment_id <= old_manifest->manifest_id)
-    {
-        ereport(ERROR, (errmsg("invalid ii42 identity manifest build")));
-    }
-    next_manifest->flags = old_manifest->flags;
-    next_manifest->manifest_id = build_root->next_segment_id;
-    next_manifest->parent_manifest_id = old_manifest->manifest_id;
-    next_manifest->max_sequence = old_manifest->max_sequence;
-    next_manifest->statistics_epoch = old_manifest->statistics_epoch;
-    next_manifest->visible_document_count =
-        old_manifest->visible_document_count;
-    next_manifest->document_slot_count =
-        old_manifest->document_slot_count;
-    next_manifest->total_document_length =
-        old_manifest->total_document_length;
-    next_manifest->reclaim_before_sequence =
-        old_manifest->reclaim_before_sequence;
-    next_manifest->neutral_fold_coverage =
-        old_manifest->neutral_fold_coverage;
-    next_manifest->impact_fold_coverage =
-        old_manifest->impact_fold_coverage;
-    next_manifest->impact_statistics_epoch =
-        old_manifest->impact_statistics_epoch;
-    next_manifest->vocab_size = old_manifest->vocab_size;
-    next_manifest->query_contract = old_manifest->query_contract;
-    next_manifest->term_directory = old_manifest->term_directory;
-    next_manifest->neutral_fold = old_manifest->neutral_fold;
-    next_manifest->impact_fold = old_manifest->impact_fold;
-    next_manifest->document_directory =
-        old_manifest->document_directory;
-    next_manifest->lexicon_lookup = old_manifest->lexicon_lookup;
-    next_manifest->prefix_lookup = old_manifest->prefix_lookup;
-    next_manifest->lexicon_hash_seed =
-        old_manifest->lexicon_hash_seed;
-    memcpy(
-        next_manifest->contract_hash,
-        old_manifest->contract_hash,
-        sizeof(next_manifest->contract_hash)
-    );
-    next_manifest->segment_count = old_manifest->segment_count;
-    if (next_manifest->segment_count > 0)
-    {
-        next_manifest->segments = calloc(
-            next_manifest->segment_count,
-            sizeof(*next_manifest->segments)
-        );
-        if (next_manifest->segments == NULL)
-        {
-            ii42_am_oom();
-        }
-        memcpy(
-            next_manifest->segments,
-            old_manifest->segments,
-            (size_t) next_manifest->segment_count *
-                sizeof(*next_manifest->segments)
-        );
-    }
-}
-
-static void
 ii42_am_segment_fold_build_manifest(
     const ii42_segment_read_root *build_root,
     const ii42_segment_manifest *old_manifest,
     ii42_segment_manifest *next_manifest
 )
 {
-    ii42_am_segment_identity_build_manifest(
+    ii42_status status;
+
+    status = ii42_segment_manifest_build_identity(
         build_root,
         old_manifest,
         next_manifest
     );
+    if (status != II42_OK)
+    {
+        ii42_am_maintenance_codec_error(
+            "build the identity manifest",
+            status
+        );
+    }
     next_manifest->flags &=
         ~(II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY |
           II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY);
@@ -16614,11 +16554,18 @@ ii42_am_try_reclaim_retired_pages(
         }
         else
         {
-            ii42_am_segment_identity_build_manifest(
+            status = ii42_segment_manifest_build_identity(
                 &build_root,
                 &old_manifest,
                 &next_manifest
             );
+            if (status != II42_OK)
+            {
+                ii42_am_maintenance_codec_error(
+                    "build the identity manifest",
+                    status
+                );
+            }
             ii42_segment_pages_write_cow_reclaim(
                 index_relation,
                 &build_root,
@@ -22479,11 +22426,18 @@ ii42_am_convergent_vacuum_publish_batch(
             {
                 ereport(ERROR, (errmsg("invalid ii42 VACUUM COW statistics")));
             }
-            ii42_am_segment_identity_build_manifest(
+            status = ii42_segment_manifest_build_identity(
                 &root,
                 &old_manifest,
                 &next_manifest
             );
+            if (status != II42_OK)
+            {
+                ii42_am_maintenance_codec_error(
+                    "build the identity manifest",
+                    status
+                );
+            }
             next_manifest.statistics_epoch++;
             next_manifest.visible_document_count -= update_count;
             next_manifest.total_document_length -= removed_document_length;
@@ -23071,11 +23025,18 @@ ii42_am_convergent_vacuum_publish_l0(
             next_document_slot_count = has_dead_tail
                 ? highest_dead_tail + 1
                 : old_manifest.document_slot_count;
-            ii42_am_segment_identity_build_manifest(
+            status = ii42_segment_manifest_build_identity(
                 &root,
                 &old_manifest,
                 &next_manifest
             );
+            if (status != II42_OK)
+            {
+                ii42_am_maintenance_codec_error(
+                    "build the identity manifest",
+                    status
+                );
+            }
             next_manifest.statistics_epoch++;
             next_manifest.visible_document_count -=
                 removed_visible_count;

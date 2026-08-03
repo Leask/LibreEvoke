@@ -734,6 +734,12 @@ ii42_status ii42_segment_read_root_deserialize(
 void ii42_segment_manifest_init(ii42_segment_manifest *manifest);
 void ii42_segment_manifest_free(ii42_segment_manifest *manifest);
 
+ii42_status ii42_segment_manifest_build_identity(
+    const ii42_segment_read_root *build_root,
+    const ii42_segment_manifest *old_manifest,
+    ii42_segment_manifest *next_manifest
+);
+
 ii42_status ii42_segment_manifest_validate(
     const ii42_segment_manifest *manifest
 );

@@ -2045,7 +2045,7 @@ def check_c_contract(errors: list[str]) -> None:
         'ii42_am_eventual_policy_enabled': 6,
         'ii42_am_automatic_policy_enabled': 1,
         'ii42_am_foreground_maintenance_enabled': 1,
-        'ii42_am_maintenance_codec_error': 12,
+        'ii42_am_maintenance_codec_error': 16,
     }
     maintenance_meta_callers = {
         'ii42_am_lock_append': 2,
@@ -2174,10 +2174,36 @@ def check_c_contract(errors: list[str]) -> None:
                 f'{SEGMENTS_HEADER_PATH.name}: {function} does not have '
                 'one declaration'
             )
+    identity_builder = 'ii42_segment_manifest_build_identity'
+    identity_definition = re.compile(
+        rf'\nii42_status\n{identity_builder}\('
+    )
+    identity_owners = [
+        path
+        for path, implementation_source in all_c_sources.items()
+        if identity_definition.search(implementation_source)
+    ]
+    if identity_owners != [SEGMENTS_SOURCE_PATH]:
+        owner_names = ', '.join(path.name for path in identity_owners)
+        errors.append(
+            f'{identity_builder}: identity-manifest builder does not have '
+            f'one codec owner: {owner_names or "<none>"}'
+        )
+    if segments_header.count(f'{identity_builder}(') != 1:
+        errors.append(
+            f'{SEGMENTS_HEADER_PATH.name}: identity-manifest builder does '
+            'not have one declaration'
+        )
+    if source.count(f'{identity_builder}(') != 4:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: identity-manifest caller count changed '
+            'from 4'
+        )
     for retired_name in (
         'ii42_am_segment_object_ref_equal',
         'ii42_am_l0_frontier_equal',
         'ii42_am_segment_maintenance_codec_error',
+        'ii42_am_segment_identity_build_manifest',
     ):
         owners = [
             path

@@ -2014,6 +2014,76 @@ ii42_segment_manifest_free(ii42_segment_manifest *manifest)
 }
 
 ii42_status
+ii42_segment_manifest_build_identity(
+    const ii42_segment_read_root *build_root,
+    const ii42_segment_manifest *old_manifest,
+    ii42_segment_manifest *next_manifest
+)
+{
+    if (build_root == NULL || old_manifest == NULL ||
+        next_manifest == NULL ||
+        build_root->root_id != old_manifest->manifest_id ||
+        build_root->next_segment_id <= old_manifest->manifest_id)
+    {
+        return II42_ERR_INVALID;
+    }
+    next_manifest->flags = old_manifest->flags;
+    next_manifest->manifest_id = build_root->next_segment_id;
+    next_manifest->parent_manifest_id = old_manifest->manifest_id;
+    next_manifest->max_sequence = old_manifest->max_sequence;
+    next_manifest->statistics_epoch = old_manifest->statistics_epoch;
+    next_manifest->visible_document_count =
+        old_manifest->visible_document_count;
+    next_manifest->document_slot_count =
+        old_manifest->document_slot_count;
+    next_manifest->total_document_length =
+        old_manifest->total_document_length;
+    next_manifest->reclaim_before_sequence =
+        old_manifest->reclaim_before_sequence;
+    next_manifest->neutral_fold_coverage =
+        old_manifest->neutral_fold_coverage;
+    next_manifest->impact_fold_coverage =
+        old_manifest->impact_fold_coverage;
+    next_manifest->impact_statistics_epoch =
+        old_manifest->impact_statistics_epoch;
+    next_manifest->vocab_size = old_manifest->vocab_size;
+    next_manifest->query_contract = old_manifest->query_contract;
+    next_manifest->term_directory = old_manifest->term_directory;
+    next_manifest->neutral_fold = old_manifest->neutral_fold;
+    next_manifest->impact_fold = old_manifest->impact_fold;
+    next_manifest->document_directory =
+        old_manifest->document_directory;
+    next_manifest->lexicon_lookup = old_manifest->lexicon_lookup;
+    next_manifest->prefix_lookup = old_manifest->prefix_lookup;
+    next_manifest->lexicon_hash_seed =
+        old_manifest->lexicon_hash_seed;
+    memcpy(
+        next_manifest->contract_hash,
+        old_manifest->contract_hash,
+        sizeof(next_manifest->contract_hash)
+    );
+    next_manifest->segment_count = old_manifest->segment_count;
+    if (next_manifest->segment_count > 0)
+    {
+        next_manifest->segments = calloc(
+            next_manifest->segment_count,
+            sizeof(*next_manifest->segments)
+        );
+        if (next_manifest->segments == NULL)
+        {
+            return II42_ERR_NOMEM;
+        }
+        memcpy(
+            next_manifest->segments,
+            old_manifest->segments,
+            (size_t) next_manifest->segment_count *
+                sizeof(*next_manifest->segments)
+        );
+    }
+    return II42_OK;
+}
+
+ii42_status
 ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
 {
     bool has_cow_term_directory;
