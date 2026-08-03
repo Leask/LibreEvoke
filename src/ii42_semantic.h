@@ -23,6 +23,5 @@ void ii42_checkout_unified_contract(
 );
 
 void ii42_unified_require_shared_runtime(void);
-bool ii42_shared_preload_available(void);
 
 #endif

@@ -46,6 +46,8 @@ AM_MUTATION_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_mutation.c'
 AM_MUTATION_HEADER_PATH = REPO_ROOT / 'src/ii42_am_mutation.h'
 AM_OPTIONS_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_options.c'
 AM_OPTIONS_HEADER_PATH = REPO_ROOT / 'src/ii42_am_options.h'
+AM_PRELOAD_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_preload.c'
+AM_PRELOAD_HEADER_PATH = REPO_ROOT / 'src/ii42_am_preload.h'
 AM_SCAN_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_scan.c'
 AM_SCAN_HEADER_PATH = REPO_ROOT / 'src/ii42_am_scan.h'
 AM_SQL_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_sql.c'
@@ -898,6 +900,8 @@ def check_c_contract(errors: list[str]) -> None:
     mutation_header = AM_MUTATION_HEADER_PATH.read_text(encoding='utf-8')
     options_source = AM_OPTIONS_SOURCE_PATH.read_text(encoding='utf-8')
     options_header = AM_OPTIONS_HEADER_PATH.read_text(encoding='utf-8')
+    preload_source = AM_PRELOAD_SOURCE_PATH.read_text(encoding='utf-8')
+    preload_header = AM_PRELOAD_HEADER_PATH.read_text(encoding='utf-8')
     scan_source = AM_SCAN_SOURCE_PATH.read_text(encoding='utf-8')
     scan_header = AM_SCAN_HEADER_PATH.read_text(encoding='utf-8')
     sql_source = AM_SQL_SOURCE_PATH.read_text(encoding='utf-8')
@@ -1277,8 +1281,8 @@ def check_c_contract(errors: list[str]) -> None:
                 f'ii42 runtime document admission is missing {contract!r}'
             )
     shared_preload_version = re.search(
-        r'^#define II42_AM_SHARED_PRELOAD_VERSION (\d+)$',
-        source,
+        r'^#define II42_AM_PRELOAD_VERSION (\d+)$',
+        preload_source,
         re.MULTILINE,
     )
     if (
@@ -1286,7 +1290,7 @@ def check_c_contract(errors: list[str]) -> None:
         or int(shared_preload_version.group(1)) < 19
     ):
         errors.append(
-            f'{AM_SOURCE_PATH.name}: shared arena ABI predates logical '
+            f'{AM_PRELOAD_SOURCE_PATH.name}: shared arena ABI predates logical '
             'allocation tracking'
         )
     scheduler_start = source.find(
@@ -1296,11 +1300,11 @@ def check_c_contract(errors: list[str]) -> None:
         '} ii42_am_scheduler_control;',
         scheduler_start,
     )
-    preload_start = source.find(
-        'typedef struct ii42_am_shared_preload_control'
+    preload_start = preload_source.find(
+        'typedef struct ii42_am_preload_control'
     )
-    preload_end = source.find(
-        '} ii42_am_shared_preload_control;',
+    preload_end = preload_source.find(
+        '} ii42_am_preload_control;',
         preload_start,
     )
     scheduler_body = (
@@ -1309,7 +1313,7 @@ def check_c_contract(errors: list[str]) -> None:
         else ''
     )
     preload_body = (
-        source[preload_start:preload_end]
+        preload_source[preload_start:preload_end]
         if preload_start >= 0 and preload_end > preload_start
         else ''
     )
@@ -1340,11 +1344,11 @@ def check_c_contract(errors: list[str]) -> None:
         'Size used;',
         'uint32 entry_capacity;',
         'uint32 hash_capacity;',
-        'ii42_am_shared_preload_entry entries[FLEXIBLE_ARRAY_MEMBER];',
+        'ii42_am_preload_entry entries[FLEXIBLE_ARRAY_MEMBER];',
     ):
         if required not in preload_body:
             errors.append(
-                f'{AM_SOURCE_PATH.name}: preload control is missing '
+                f'{AM_PRELOAD_SOURCE_PATH.name}: preload control is missing '
                 f'{required!r}'
             )
     for forbidden in (
@@ -1357,7 +1361,7 @@ def check_c_contract(errors: list[str]) -> None:
     ):
         if forbidden in preload_body:
             errors.append(
-                f'{AM_SOURCE_PATH.name}: preload control reacquired '
+                f'{AM_PRELOAD_SOURCE_PATH.name}: preload control reacquired '
                 f'scheduler authority {forbidden!r}'
             )
     for required in (
@@ -1401,18 +1405,18 @@ def check_c_contract(errors: list[str]) -> None:
     am_allocator_contracts = (
         'Size allocation_size;',
         'entry->mapped_size > entry->allocation_size',
-        'entry->allocation_size >= mapped_size',
+        'entry->allocation_size >= payload_size',
         'allocation_size =\n'
-        '            ii42_shared_preload->entries[free_slot].allocation_size;',
-        'ii42_shared_preload->entries[free_slot].allocation_size =\n'
-        '        allocation_size;',
-        '!ii42_am_shared_preload_entry_has_block(shared_entry) &&\n'
+        '            ii42_preload->entries[free_slot].allocation_size;',
+        'ii42_preload->entries[free_slot].allocation_size = allocation_size;',
+        '!entry->in_use && !ii42_am_preload_entry_has_block(entry) &&\n'
         '            free_slot < 0',
     )
     for contract in am_allocator_contracts:
-        if contract not in source:
+        if contract not in preload_source:
             errors.append(
-                f'{AM_SOURCE_PATH.name}: shared arena allocator is missing '
+                f'{AM_PRELOAD_SOURCE_PATH.name}: shared arena allocator is '
+                'missing '
                 f'{contract!r}'
             )
     session_cache_identity_contracts = (
@@ -1761,8 +1765,66 @@ def check_c_contract(errors: list[str]) -> None:
         errors.append('Makefile: reloption authority module is missing')
     if makefile.count('src/ii42_am_meta.o') != 1:
         errors.append('Makefile: metapage authority does not have one owner')
+    if makefile.count('src/ii42_am_preload.o') != 1:
+        errors.append('Makefile: preload authority does not have one owner')
     if makefile.count('src/ii42_am_sql.o') != 1:
         errors.append('Makefile: SQL authority module does not have one owner')
+
+    if '#include "ii42_am_preload.h"' not in source:
+        errors.append(f'{AM_SOURCE_PATH.name}: preload API is not included')
+    for forbidden in (
+        'typedef struct ii42_am_preload_entry',
+        'typedef struct ii42_am_preload_control',
+        'ii42_preload->',
+        'ii42_am_preload_publisher_active',
+        'ii42_am_reserved_preload_slot',
+    ):
+        if forbidden in source:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: preload authority leaked into AM: '
+                f'{forbidden!r}'
+            )
+    for required in (
+        'typedef struct ii42_am_preload_entry',
+        'typedef struct ii42_am_preload_control',
+        'static ii42_am_preload_control *ii42_preload = NULL;',
+        'static LWLock *ii42_preload_lock = NULL;',
+        'ii42_am_preload_shmem_startup(',
+        'ii42_am_preload_reserve(',
+        'ii42_am_preload_attach(',
+        'ii42_am_preload_status_snapshot(',
+    ):
+        if preload_source.count(required) != 1:
+            errors.append(
+                f'{AM_PRELOAD_SOURCE_PATH.name}: preload authority must own '
+                f'one {required!r}'
+            )
+    for private_field in (
+        '.private_token',
+        '.private_payload',
+        '.private_payload_size',
+        '->private_token',
+        '->private_payload',
+        '->private_payload_size',
+    ):
+        for path, implementation_source in (
+            (AM_SOURCE_PATH, source),
+            (SEMANTIC_SOURCE_PATH, semantic_source),
+        ):
+            if private_field in implementation_source:
+                errors.append(
+                    f'{path.name}: preload handle internals escaped typed API: '
+                    f'{private_field!r}'
+                )
+    if 'ii42_am_preload_cache_available(' not in semantic_source:
+        errors.append(
+            f'{SEMANTIC_SOURCE_PATH.name}: semantic runtime does not use '
+            'preload availability API'
+        )
+    if 'ii42_shared_preload_available(' in semantic_header:
+        errors.append(
+            f'{SEMANTIC_HEADER_PATH.name}: retired AM preload wrapper remains'
+        )
     for path, implementation_source in (
         (AM_SOURCE_PATH, source),
         (AM_OPTIONS_SOURCE_PATH, options_source),
@@ -2714,7 +2776,7 @@ def check_c_contract(errors: list[str]) -> None:
     for required in (
         'ii42_am_mutation_publish_cow_manifest(',
         'ii42_am_read_meta(index_relation, &current_meta);',
-        'ii42_am_shared_preload_retire_obsolete(',
+        'ii42_am_preload_retire_obsolete(',
         'ii42_am_schedule_auto_preload(index_relation);',
     ):
         if required not in cow_wrapper_body:

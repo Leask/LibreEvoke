@@ -54,6 +54,7 @@
 #include "utils/varlena.h"
 
 #include "ii42_semantic.h"
+#include "ii42_am_preload.h"
 #include "ii42_core.h"
 #include "ii42_runtime_service.h"
 #include "ii42_p2_runtime.h"
@@ -4982,7 +4983,7 @@ ii42_unified_require_shared_runtime(void)
             )
         );
     }
-    if (!ii42_shared_preload_available())
+    if (!ii42_am_preload_cache_available())
     {
         ereport(
             ERROR,
