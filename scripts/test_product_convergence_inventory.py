@@ -66,6 +66,9 @@ DOCUMENT_COW_SOURCE_PATH = REPO_ROOT / 'src/ii42_document_cow.c'
 LIFECYCLE_SMOKE_PATH = (
     REPO_ROOT / 'scripts/test_p2_mutable_lifecycle_smoke.py'
 )
+SAME_INDEX_CONCURRENCY_PATH = (
+    REPO_ROOT / 'scripts/test_same_index_writer_concurrency_temp_pg.py'
+)
 CACHE_FAILURE_SMOKE_PATH = (
     REPO_ROOT / 'scripts/test_cache_failure_safety_temp_pg.py'
 )
@@ -873,6 +876,9 @@ def check_active_scripts(errors: list[str]) -> None:
 
 def check_c_contract(errors: list[str]) -> None:
     source = AM_SOURCE_PATH.read_text(encoding='utf-8')
+    same_index_concurrency = SAME_INDEX_CONCURRENCY_PATH.read_text(
+        encoding='utf-8'
+    )
     build_source = AM_BUILD_SOURCE_PATH.read_text(encoding='utf-8')
     build_header = AM_BUILD_HEADER_PATH.read_text(encoding='utf-8')
     maintenance_source = AM_MAINTENANCE_SOURCE_PATH.read_text(
@@ -2026,6 +2032,107 @@ def check_c_contract(errors: list[str]) -> None:
     makefile = MAKEFILE_PATH.read_text(encoding='utf-8')
     if 'src/ii42_am_maintenance.o \\' not in makefile:
         errors.append('Makefile: maintenance module is not linked')
+    reuse_authority = 'ii42_am_acquire_convergent_reuse_arena'
+    if 'ii42_am_prepare_convergent_reuse_arena' in source:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: retired-page reuse keeps the old '
+            'non-owning helper contract'
+        )
+    if source.count(f'{reuse_authority}(') != 5:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: retired-page reuse must have one '
+            'definition and four callers'
+        )
+    if source.count(
+        'volatile bool reuse_reader_fence_locked = false;'
+    ) != 4:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: reuse callers do not retain four '
+            'explicit reader-fence owners'
+        )
+    reuse_cleanup = re.compile(
+        r'if \(reuse_reader_fence_locked\)\s*\{\s*'
+        r'UnlockRelation\(index_relation, AccessExclusiveLock\);\s*\}'
+    )
+    if len(reuse_cleanup.findall(source)) != 4:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: reuse callers do not release all four '
+            'reader fences in cleanup'
+        )
+    reuse_start = source.find(f'\n{reuse_authority}(')
+    reuse_end = source.find(
+        '\nstatic void\nii42_am_pending_seal_build(',
+        reuse_start,
+    )
+    reuse_body = (
+        source[reuse_start:reuse_end]
+        if reuse_start >= 0 and reuse_end > reuse_start
+        else ''
+    )
+    for required in (
+        'ConditionalLockRelation(',
+        'ii42_segment_page_reuse_arena_build_retired(',
+        'ii42.test_reuse_reader_fence_pause_ms',
+        'relation_locked = false;',
+        'UnlockRelation(index_relation, AccessExclusiveLock);',
+    ):
+        if required not in reuse_body:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: reuse lock-transfer authority is '
+                f'missing {required!r}'
+            )
+    for required in (
+        'def exercise_retired_page_reader_fence(',
+        "SET ii42.test_reuse_reader_fence_pause_ms = '2000'",
+        "SET ii42.test_convergent_root_snapshot_pause_ms ",
+        "mode = 'AccessShareLock'",
+        "'reason=retired_pages_reclaimed' in maintenance_result",
+        "normal_ids == oracle_ids == ['stable']",
+    ):
+        if required not in same_index_concurrency:
+            errors.append(
+                f'{SAME_INDEX_CONCURRENCY_PATH.name}: retired-page fence '
+                f'gate is missing {required!r}'
+            )
+    retirement_append_start = source.find(
+        '\nii42_am_append_convergent_l0_record('
+    )
+    retirement_append_end = source.find(
+        '\nstatic void\nii42_am_append_convergent_l0_upsert(',
+        retirement_append_start,
+    )
+    retirement_append_body = (
+        source[retirement_append_start:retirement_append_end]
+        if (
+            retirement_append_start >= 0 and
+            retirement_append_end > retirement_append_start
+        )
+        else ''
+    )
+    for required in (
+        'uint64 expected_l0_born_sequence',
+        'current_source.version.born_sequence >',
+        'expected_l0_born_sequence &&',
+        'current_source.retirement.retirement_sequence != 0',
+    ):
+        if required not in retirement_append_body:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: L0 retirement incarnation guard '
+                f'is missing {required!r}'
+            )
+    for required in (
+        'def exercise_shared_retirement_sequence_guard(',
+        'before_vacuum_records == 2',
+        'after_first_vacuum_records == 3',
+        'after_second_vacuum_records == after_first_vacuum_records',
+        "before_seal_normal_ids == before_seal_oracle_ids == ['stable']",
+        "after_seal_normal_ids == after_seal_oracle_ids == ['stable']",
+    ):
+        if required not in same_index_concurrency:
+            errors.append(
+                f'{SAME_INDEX_CONCURRENCY_PATH.name}: shared retirement '
+                f'guard is missing {required!r}'
+            )
     xid_classifier = 'ii42_am_delta_record_states'
     xid_classifier_definition = re.compile(
         rf'\nbool\n{re.escape(xid_classifier)}\('

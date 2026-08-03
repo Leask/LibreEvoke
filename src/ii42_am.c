@@ -11668,7 +11668,8 @@ static bool
 ii42_am_append_convergent_l0_record(
     Relation indexRelation,
     ii42_l0_record *record,
-    const ii42_document_cow_record *expected_source
+    const ii42_document_cow_record *expected_source,
+    uint64 expected_l0_born_sequence
 )
 {
     ii42_am_meta_page meta;
@@ -11689,12 +11690,15 @@ ii42_am_append_convergent_l0_record(
     {
         ereport(ERROR, (errmsg("invalid ii42 active L0 record")));
     }
-    if (expected_source != NULL &&
-        ((record->kind != II42_L0_RECORD_RETIRE &&
-          record->kind != II42_L0_RECORD_SEMANTIC_COMPLETE &&
-          record->kind != II42_L0_RECORD_SEMANTIC_QUARANTINE) ||
-         record->document_slot !=
-            expected_source->version.document_slot))
+    if ((expected_source != NULL &&
+         ((record->kind != II42_L0_RECORD_RETIRE &&
+           record->kind != II42_L0_RECORD_SEMANTIC_COMPLETE &&
+           record->kind != II42_L0_RECORD_SEMANTIC_QUARANTINE) ||
+          record->document_slot !=
+            expected_source->version.document_slot)) ||
+        (expected_l0_born_sequence != 0 &&
+         (expected_source != NULL ||
+          record->kind != II42_L0_RECORD_RETIRE)))
     {
         ereport(ERROR, (errmsg("invalid ii42 L0 source guard")));
     }
@@ -11753,6 +11757,45 @@ ii42_am_append_convergent_l0_record(
                  current_source.retirement.retirement_sequence != 0))
             {
                 goto append_done;
+            }
+        }
+        else if (expected_l0_born_sequence != 0)
+        {
+            ii42_document_cow_record current_source;
+
+            /*
+             * One VACUUM reservation can retire several dead L0 upserts in
+             * the same COW publication.  The physical RETIRE record names
+             * only the slot used to reserve that shared sequence, so guard
+             * every later reservation against the current slot incarnation.
+             */
+            if (record->document_slot >= root.next_document_slot)
+            {
+                goto append_done;
+            }
+            ii42_segment_pages_load_maintenance_manifest(
+                indexRelation,
+                &root,
+                &source_manifest
+            );
+            if (record->document_slot <
+                source_manifest.document_slot_count)
+            {
+                ii42_segment_pages_load_document_record(
+                    indexRelation,
+                    &root,
+                    &source_manifest,
+                    record->document_slot,
+                    &current_source
+                );
+                if (current_source.version.born_sequence >
+                        expected_l0_born_sequence ||
+                    (current_source.version.born_sequence ==
+                         expected_l0_born_sequence &&
+                     current_source.retirement.retirement_sequence != 0))
+                {
+                    goto append_done;
+                }
             }
         }
         if (root.next_sequence == UINT64_MAX)
@@ -12309,7 +12352,8 @@ ii42_am_append_convergent_l0_upsert(
         (void) ii42_am_append_convergent_l0_record(
             indexRelation,
             &record,
-            NULL
+            NULL,
+            0
         );
     }
     PG_FINALLY();
@@ -15669,7 +15713,7 @@ ii42_am_segment_maintenance_codec_error(
  * current manifest. Full-root orphan discovery belongs to explicit scrub.
  */
 static bool
-ii42_am_prepare_convergent_reuse_arena(
+ii42_am_acquire_convergent_reuse_arena(
     Relation index_relation,
     const ii42_segment_read_root *build_root,
     const ii42_segment_manifest *old_manifest,
@@ -15739,6 +15783,19 @@ ii42_am_prepare_convergent_reuse_arena(
                 }
                 prepared =
                     arena->allocator.available_block_count > 0;
+                if (prepared)
+                {
+                    ii42_am_test_pause_ms(
+                        "ii42.test_reuse_reader_fence_pause_ms",
+                        "ii42 retired-page reader fence"
+                    );
+                    /*
+                     * A true return transfers the relation fence to the
+                     * caller. It must cover every reused-page write and the
+                     * replacement-root publication before being released.
+                     */
+                    relation_locked = false;
+                }
             }
         }
     }
@@ -17964,6 +18021,7 @@ ii42_am_try_reclaim_retired_pages(
     ii42_segment_cow_result cow_result;
     ii42_am_retired_reclaim_outcome outcome =
         II42_AM_RETIRED_RECLAIM_NONE;
+    volatile bool reuse_reader_fence_locked = false;
     ii42_status status;
 
     if (index_relation == NULL || reason_out == NULL || result_out == NULL)
@@ -18011,11 +18069,12 @@ ii42_am_try_reclaim_retired_pages(
         {
             outcome = II42_AM_RETIRED_RECLAIM_NONE;
         }
-        else if (!ii42_am_prepare_convergent_reuse_arena(
-                     index_relation,
-                     &build_root,
-                     &old_manifest,
-                     &reuse_arena))
+        else if (!(reuse_reader_fence_locked =
+                       ii42_am_acquire_convergent_reuse_arena(
+                           index_relation,
+                           &build_root,
+                           &old_manifest,
+                           &reuse_arena)))
         {
             outcome = II42_AM_RETIRED_RECLAIM_DEFERRED;
             *reason_out = "reader_fence_busy";
@@ -18061,6 +18120,10 @@ ii42_am_try_reclaim_retired_pages(
     }
     PG_FINALLY();
     {
+        if (reuse_reader_fence_locked)
+        {
+            UnlockRelation(index_relation, AccessExclusiveLock);
+        }
         ii42_segment_page_reuse_arena_free(&reuse_arena);
         ii42_segment_manifest_free(&next_manifest);
         ii42_segment_manifest_free(&old_manifest);
@@ -18546,7 +18609,7 @@ ii42_am_try_term_fold(
     uint64 prior_coverage = 0;
     bool has_fold_record = false;
     bool promotion_requested = false;
-    bool reuse_prepared = false;
+    volatile bool reuse_reader_fence_locked = false;
     ii42_status status;
 
     if (index_relation == NULL || reason_out == NULL ||
@@ -18780,8 +18843,8 @@ ii42_am_try_term_fold(
                     status
                 );
             }
-            reuse_prepared =
-                ii42_am_prepare_convergent_reuse_arena(
+            reuse_reader_fence_locked =
+                ii42_am_acquire_convergent_reuse_arena(
                     index_relation,
                     &build_root,
                     &cleanup->old_manifest,
@@ -18795,7 +18858,7 @@ ii42_am_try_term_fold(
                 fold_record.term_id,
                 plan.fold_level,
                 &cleanup->next_fold,
-                reuse_prepared ? &reuse_arena : NULL,
+                reuse_reader_fence_locked ? &reuse_arena : NULL,
                 &cow_result
             );
             if (ii42_am_publish_cow_manifest(
@@ -18832,6 +18895,10 @@ ii42_am_try_term_fold(
     }
     PG_FINALLY();
     {
+        if (reuse_reader_fence_locked)
+        {
+            UnlockRelation(index_relation, AccessExclusiveLock);
+        }
         ii42_segment_page_reuse_arena_free(&reuse_arena);
         ii42_am_term_structural_fold_cleanup_free(cleanup);
         pfree(cleanup);
@@ -18898,7 +18965,7 @@ ii42_am_try_term_impact_specialization(
     uint32 live_document_frequency = 0;
     uint64 effective_coverage;
     bool has_lexical_tail = false;
-    bool reuse_prepared = false;
+    volatile bool reuse_reader_fence_locked = false;
     ii42_status status;
 
     if (index_relation == NULL || reason_out == NULL ||
@@ -19179,8 +19246,8 @@ ii42_am_try_term_impact_specialization(
                                 cleanup->impact_fold.posting_count
                             );
                         plan.impact_specialization = true;
-                        reuse_prepared =
-                            ii42_am_prepare_convergent_reuse_arena(
+                        reuse_reader_fence_locked =
+                            ii42_am_acquire_convergent_reuse_arena(
                                 index_relation,
                                 &build_root,
                                 &cleanup->old_manifest,
@@ -19193,7 +19260,9 @@ ii42_am_try_term_impact_specialization(
                             &cleanup->next_manifest,
                             term_id,
                             &cleanup->impact_fold,
-                            reuse_prepared ? &reuse_arena : NULL,
+                            reuse_reader_fence_locked
+                                ? &reuse_arena
+                                : NULL,
                             &cow_result
                         );
                         plan.reused_block_count =
@@ -19246,6 +19315,10 @@ ii42_am_try_term_impact_specialization(
     }
     PG_FINALLY();
     {
+        if (reuse_reader_fence_locked)
+        {
+            UnlockRelation(index_relation, AccessExclusiveLock);
+        }
         ii42_am_hot_fold_view_release(&prior_hot_fold);
         ii42_segment_page_reuse_arena_free(&reuse_arena);
         ii42_am_term_impact_fold_cleanup_free(cleanup);
@@ -19715,7 +19788,7 @@ ii42_am_try_compact_segments(
     ii42_segment_page_reuse_arena reuse_arena;
     ii42_am_segment_compaction_outcome outcome =
         II42_AM_SEGMENT_COMPACTION_NONE;
-    bool reuse_prepared = false;
+    volatile bool reuse_reader_fence_locked = false;
     ii42_status status;
 
     if (index_relation == NULL || reason_out == NULL ||
@@ -19822,8 +19895,8 @@ ii42_am_try_compact_segments(
                     &plan,
                     cleanup
                 );
-                reuse_prepared =
-                    ii42_am_prepare_convergent_reuse_arena(
+                reuse_reader_fence_locked =
+                    ii42_am_acquire_convergent_reuse_arena(
                         index_relation,
                         &build_root,
                         &cleanup->old_manifest,
@@ -19839,7 +19912,7 @@ ii42_am_try_compact_segments(
                     selected_payloads,
                     plan.segment_count,
                     &cleanup->replacement_payload,
-                    reuse_prepared ? &reuse_arena : NULL,
+                    reuse_reader_fence_locked ? &reuse_arena : NULL,
                     &cow_result
                 );
                 plan.reused_block_count =
@@ -19869,6 +19942,10 @@ ii42_am_try_compact_segments(
     }
     PG_FINALLY();
     {
+        if (reuse_reader_fence_locked)
+        {
+            UnlockRelation(index_relation, AccessExclusiveLock);
+        }
         ii42_segment_page_reuse_arena_free(&reuse_arena);
         ii42_am_segment_compaction_cleanup_free(cleanup);
         pfree(cleanup);
@@ -21972,7 +22049,8 @@ ii42_am_append_convergent_semantic_complete(
     return ii42_am_append_convergent_l0_record(
         indexRelation,
         &record,
-        source
+        source,
+        0
     );
 }
 
@@ -22023,7 +22101,8 @@ ii42_am_append_convergent_semantic_quarantine(
     if (!ii42_am_append_convergent_l0_record(
             indexRelation,
             &record,
-            source))
+            source,
+            0))
     {
         return 0;
     }
@@ -23776,6 +23855,7 @@ ii42_am_convergent_vacuum_reserve_sequence(
     ii42_am_convergent_vacuum_context *context,
     uint32 document_slot,
     uint32 document_length,
+    uint64 source_born_sequence,
     const ii42_document_cow_record *expected_source
 )
 {
@@ -23808,7 +23888,8 @@ ii42_am_convergent_vacuum_reserve_sequence(
     if (!ii42_am_append_convergent_l0_record(
             context->index_relation,
             &record,
-            expected_source))
+            expected_source,
+            expected_source == NULL ? source_born_sequence : 0))
     {
         return false;
     }
@@ -23865,6 +23946,7 @@ ii42_am_convergent_vacuum_publish_batch(
                     context,
                     (uint32) candidate->version.document_slot,
                     candidate->version.document_length,
+                    candidate->version.born_sequence,
                     candidate))
             {
                 reserved = true;
@@ -24267,6 +24349,7 @@ ii42_am_convergent_vacuum_publish_l0(
                     context,
                     (uint32) upsert->view->document_slot,
                     upsert->view->document_length,
+                    upsert->view->sequence,
                     NULL))
             {
                 break;

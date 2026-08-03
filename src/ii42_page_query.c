@@ -31,9 +31,12 @@ typedef struct ii42_page_query_l0_build_document
     uint32 document_slot;
     uint32 document_length;
     uint64 born_sequence;
+    uint64 initial_retirement_sequence;
     uint32 heap_block;
     uint16 heap_offset;
     uint64 immutable_last_sequence;
+    uint64 last_applied_sequence;
+    ii42_l0_record_kind last_applied_kind;
     bool initial_live;
     bool live;
     bool visible_event;
@@ -888,6 +891,8 @@ ii42_page_query_build_l0_projection(
                 document->live = document->initial_live;
                 document->document_length = record.version.document_length;
                 document->born_sequence = record.version.born_sequence;
+                document->initial_retirement_sequence =
+                    record.retirement.retirement_sequence;
                 document->heap_block = record.version.heap_block;
                 document->heap_offset = record.version.heap_offset;
                 document->immutable_last_sequence =
@@ -966,7 +971,46 @@ ii42_page_query_build_l0_projection(
                 {
                     ereport(
                         ERROR,
-                        (errmsg("invalid ii42 query L0 retirement target"))
+                        (
+                            errmsg(
+                                "invalid ii42 query L0 retirement target"
+                            ),
+                            errdetail(
+                                "slot=%u event_sequence=" UINT64_FORMAT
+                                " event_length=%u live=%s "
+                                "document_length=%u born_sequence="
+                                UINT64_FORMAT " retirement_sequence="
+                                UINT64_FORMAT " immutable_sequence="
+                                UINT64_FORMAT " last_event_kind=%u "
+                                "last_event_sequence=" UINT64_FORMAT " "
+                                "document_tid=%u/%u placeholder=%s "
+                                "manifest=%" PRIu64 " manifest_sequence="
+                                UINT64_FORMAT " pending_segment=%" PRIu64
+                                " pending_records=%u active_segment=%"
+                                PRIu64 " active_records=%u.",
+                                document->document_slot,
+                                event->sequence,
+                                event->document_length,
+                                document->live ? "true" : "false",
+                                document->document_length,
+                                document->born_sequence,
+                                document->initial_retirement_sequence,
+                                document->immutable_last_sequence,
+                                (unsigned int) document->last_applied_kind,
+                                document->last_applied_sequence,
+                                document->heap_block,
+                                (unsigned int) document->heap_offset,
+                                document->l0_placeholder
+                                    ? "true"
+                                    : "false",
+                                context->manifest.manifest_id,
+                                context->manifest.max_sequence,
+                                context->root.pending_l0.segment_id,
+                                context->root.pending_l0.record_count,
+                                context->root.active_l0.segment_id,
+                                context->root.active_l0.record_count
+                            )
+                        )
                     );
                 }
                 document->live = false;
@@ -974,6 +1018,8 @@ ii42_page_query_build_l0_projection(
                 visible_document_count--;
                 total_document_length -= event->document_length;
             }
+            document->last_applied_kind = event->kind;
+            document->last_applied_sequence = event->sequence;
         }
         if (visible_document_count > context->root.next_document_slot)
         {

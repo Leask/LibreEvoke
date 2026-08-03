@@ -592,6 +592,361 @@ def exercise_vacuum_maintenance_authority(
     return evidence
 
 
+def exercise_shared_retirement_sequence_guard(
+    socket_dir: Path,
+    port: int,
+) -> dict[str, Any]:
+    index_name = 'shared_retirement_docs_body_idx'
+    table_name = 'shared_retirement_docs'
+
+    def query_ids(
+        connection: psycopg.Connection[Any],
+        *,
+        oracle: bool = False,
+    ) -> list[str]:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT set_config("
+                "'ii42.test_unified_overlay_oracle', %s, false)",
+                ('on' if oracle else 'off',),
+            )
+            cursor.execute(
+                f"""
+                SELECT docs.id
+                FROM ii42_search(
+                    '{index_name}'::regclass,
+                    'shared retirement sentinel',
+                    100
+                ) AS hit
+                JOIN {table_name} AS docs ON docs.ctid = hit.ctid
+                ORDER BY docs.id
+                """
+            )
+            return [str(row[0]) for row in cursor.fetchall()]
+
+    def delta_records(connection: psycopg.Connection[Any]) -> int:
+        status_value = fetch_json(
+            connection,
+            'SELECT ii42_index_status(%s::regclass)',
+            (index_name,),
+        )
+        return int(
+            status_value.get('details', {}).get('delta_records', -1)
+        )
+
+    with connect(socket_dir, port, autocommit=True) as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"""
+                CREATE TABLE {table_name} (
+                    id text PRIMARY KEY,
+                    body text NOT NULL
+                ) WITH (autovacuum_enabled = false);
+                INSERT INTO {table_name} VALUES
+                    ('stable', 'shared retirement sentinel stable');
+                CREATE INDEX {index_name}
+                ON {table_name} USING ii42 (body)
+                WITH (consistency = eventual);
+                INSERT INTO {table_name} VALUES
+                    ('dead-a', 'shared retirement sentinel alpha'),
+                    ('dead-b', 'shared retirement sentinel beta');
+                DELETE FROM {table_name} WHERE id LIKE 'dead-%';
+                """
+            )
+
+        before_vacuum_records = delta_records(connection)
+        with connection.cursor() as cursor:
+            cursor.execute(f'VACUUM {table_name}')
+        after_first_vacuum_records = delta_records(connection)
+        before_seal_normal_ids = query_ids(connection)
+        before_seal_oracle_ids = query_ids(connection, oracle=True)
+
+        with connection.cursor() as cursor:
+            cursor.execute(f'VACUUM {table_name}')
+        after_second_vacuum_records = delta_records(connection)
+        after_repeat_normal_ids = query_ids(connection)
+        after_repeat_oracle_ids = query_ids(connection, oracle=True)
+
+        convergence = maintain_index_until_clean(
+            connection,
+            index_name=index_name,
+        )
+        after_seal_normal_ids = query_ids(connection)
+        after_seal_oracle_ids = query_ids(connection, oracle=True)
+
+    passed = (
+        before_vacuum_records == 2
+        and after_first_vacuum_records == 3
+        and after_second_vacuum_records == after_first_vacuum_records
+        and before_seal_normal_ids == before_seal_oracle_ids == ['stable']
+        and after_repeat_normal_ids == after_repeat_oracle_ids == ['stable']
+        and after_seal_normal_ids == after_seal_oracle_ids == ['stable']
+        and int(
+            convergence['status'].get('details', {}).get(
+                'delta_records',
+                -1,
+            )
+        ) == 0
+    )
+    evidence = {
+        'before_vacuum_records': before_vacuum_records,
+        'after_first_vacuum_records': after_first_vacuum_records,
+        'after_second_vacuum_records': after_second_vacuum_records,
+        'before_seal_normal_ids': before_seal_normal_ids,
+        'before_seal_oracle_ids': before_seal_oracle_ids,
+        'after_repeat_normal_ids': after_repeat_normal_ids,
+        'after_repeat_oracle_ids': after_repeat_oracle_ids,
+        'convergence': convergence['results'],
+        'after_seal_normal_ids': after_seal_normal_ids,
+        'after_seal_oracle_ids': after_seal_oracle_ids,
+        'passed': passed,
+    }
+    if not passed:
+        raise AssertionError(
+            'shared retirement sequence guard failed: '
+            f'{json.dumps(evidence, sort_keys=True)}'
+        )
+    return evidence
+
+
+def exercise_retired_page_reader_fence(
+    socket_dir: Path,
+    port: int,
+) -> dict[str, Any]:
+    index_name = 'reuse_fence_docs_body_idx'
+    table_name = 'reuse_fence_docs'
+    history: list[dict[str, Any]] = []
+
+    def query_ids(
+        connection: psycopg.Connection[Any],
+        *,
+        oracle: bool = False,
+    ) -> list[str]:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT set_config("
+                "'ii42.test_unified_overlay_oracle', %s, false)",
+                ('on' if oracle else 'off',),
+            )
+            cursor.execute(
+                f"""
+                SELECT docs.id
+                FROM ii42_search(
+                    '{index_name}'::regclass,
+                    'reader fence stable',
+                    100
+                ) AS hit
+                JOIN {table_name} AS docs ON docs.ctid = hit.ctid
+                ORDER BY docs.id
+                """
+            )
+            return [str(row[0]) for row in cursor.fetchall()]
+
+    with connect(socket_dir, port, autocommit=True) as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"""
+                CREATE TABLE {table_name} (
+                    id text PRIMARY KEY,
+                    body text NOT NULL
+                );
+                INSERT INTO {table_name} VALUES
+                    ('stable', 'reader fence stable initial');
+                CREATE INDEX {index_name}
+                ON {table_name} USING ii42 (body)
+                WITH (consistency = eventual);
+                """
+            )
+
+        retired_ranges = 0
+        for cycle in range(48):
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f'UPDATE {table_name} SET body = %s WHERE id = %s',
+                    (
+                        f'reader fence stable cycle {cycle}',
+                        'stable',
+                    ),
+                )
+                cursor.execute(f'VACUUM {table_name}')
+
+            cycle_results: list[str] = []
+            for _ in range(12):
+                status_value = fetch_json(
+                    connection,
+                    'SELECT ii42_index_status(%s::regclass)',
+                    (index_name,),
+                )
+                delta_records = int(
+                    status_value.get('details', {}).get(
+                        'delta_records',
+                        -1,
+                    )
+                )
+                if delta_records == 0:
+                    break
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        'SELECT ii42_index_try_maintain(%s::regclass)',
+                        (index_name,),
+                    )
+                    row = cursor.fetchone()
+                cycle_results.append(
+                    str(row[0]) if row is not None else 'missing'
+                )
+            else:
+                raise AssertionError(
+                    'reader-fence fixture did not seal its linked L0'
+                )
+
+            status_value = fetch_json(
+                connection,
+                'SELECT ii42_index_status(%s::regclass)',
+                (index_name,),
+            )
+            primary = status_value.get('generation', {}).get(
+                'primary',
+                {},
+            )
+            retired_ranges = int(primary.get('retired_hint_ranges', -1))
+            history.append({
+                'cycle': cycle,
+                'retired_ranges': retired_ranges,
+                'results': cycle_results,
+            })
+            if retired_ranges >= 16:
+                break
+
+    if retired_ranges < 16:
+        raise AssertionError(
+            'reader-fence fixture did not reach reclamation pressure: '
+            f'{json.dumps(history, sort_keys=True)}'
+        )
+
+    maintenance_pid: list[int] = []
+    maintenance_ready = threading.Event()
+    reader_pid: list[int] = []
+    reader_ready = threading.Event()
+
+    def maintenance_actor() -> str:
+        with connect(socket_dir, port, autocommit=True) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SET ii42.test_reuse_reader_fence_pause_ms = '2000'"
+                )
+                cursor.execute('SELECT pg_backend_pid()')
+                maintenance_pid.append(int(cursor.fetchone()[0]))
+                maintenance_ready.set()
+                cursor.execute(
+                    'SELECT ii42_index_try_maintain(%s::regclass)',
+                    (index_name,),
+                )
+                row = cursor.fetchone()
+        return str(row[0]) if row is not None else 'missing'
+
+    def reader_actor() -> list[str]:
+        with connect(socket_dir, port, autocommit=True) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SET ii42.test_convergent_root_snapshot_pause_ms "
+                    "= '1000'"
+                )
+                cursor.execute('SELECT pg_backend_pid()')
+                reader_pid.append(int(cursor.fetchone()[0]))
+                reader_ready.set()
+            return query_ids(connection)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+        maintenance_future = executor.submit(maintenance_actor)
+        if not maintenance_ready.wait(timeout=15.0):
+            raise TimeoutError('reader-fence maintenance actor did not start')
+        with connect(socket_dir, port, autocommit=True) as observer:
+            wait_for_extension_pause(
+                observer,
+                maintenance_pid[0],
+                maintenance_future,
+                'retired-page reader fence',
+            )
+        reader_future = executor.submit(reader_actor)
+        if not reader_ready.wait(timeout=15.0):
+            raise TimeoutError('reader-fence query actor did not start')
+
+        relation_waited = False
+        wait_deadline = time.monotonic() + 15.0
+        while not relation_waited:
+            with connect(socket_dir, port, autocommit=True) as observer:
+                with observer.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        SELECT EXISTS (
+                            SELECT 1
+                            FROM pg_locks
+                            WHERE pid = %s
+                              AND locktype = 'relation'
+                              AND relation = %s::regclass
+                              AND mode = 'AccessShareLock'
+                              AND NOT granted
+                        )
+                        """,
+                        (reader_pid[0], index_name),
+                    )
+                    relation_waited = bool(cursor.fetchone()[0])
+            if relation_waited:
+                break
+            if reader_future.done():
+                break
+            if time.monotonic() >= wait_deadline:
+                raise TimeoutError(
+                    'query did not wait on the retired-page reader fence'
+                )
+            time.sleep(0.002)
+
+        maintenance_result = maintenance_future.result(timeout=15.0)
+        paused_reader_ids = reader_future.result(timeout=15.0)
+
+    with connect(socket_dir, port, autocommit=True) as connection:
+        convergence = maintain_index_until_clean(
+            connection,
+            index_name=index_name,
+        )
+        normal_ids = query_ids(connection)
+        oracle_ids = query_ids(connection, oracle=True)
+        final_status = fetch_json(
+            connection,
+            'SELECT ii42_index_status(%s::regclass)',
+            (index_name,),
+        )
+
+    passed = (
+        relation_waited
+        and 'reason=retired_pages_reclaimed' in maintenance_result
+        and paused_reader_ids == ['stable']
+        and normal_ids == oracle_ids == ['stable']
+        and final_status.get('query_ready') is True
+        and int(
+            final_status.get('details', {}).get('delta_records', -1)
+        ) == 0
+    )
+    evidence = {
+        'history': history,
+        'retired_ranges_before': retired_ranges,
+        'query_waited_for_relation_fence': relation_waited,
+        'maintenance_result': maintenance_result,
+        'paused_reader_ids': paused_reader_ids,
+        'convergence': convergence['results'],
+        'normal_query_ids': normal_ids,
+        'oracle_query_ids': oracle_ids,
+        'final_status': final_status,
+        'passed': passed,
+    }
+    if not passed:
+        raise AssertionError(
+            'retired-page reader fence failed: '
+            f'{json.dumps(evidence, sort_keys=True)}'
+        )
+    return evidence
+
+
 def exercise_linked_l0_logical_prefix(
     socket_dir: Path,
     port: int,
@@ -1646,6 +2001,16 @@ def exercise_model_eventual_concurrency(
         maintenance_result = maintenance_future.result()
         vacuum_result = vacuum_future.result()
 
+    actors = reader_results + writer_results + [
+        maintenance_result,
+        vacuum_result,
+    ]
+    if not all(bool(actor.get('ok')) for actor in actors):
+        raise AssertionError(
+            'model-backed eventual concurrency actor failed: '
+            f'{json.dumps(actors, sort_keys=True)}'
+        )
+
     with connect(socket_dir, port, autocommit=True) as connection:
         configure(connection, 'ii42-finalizer')
         with connection.cursor() as cursor:
@@ -1676,10 +2041,6 @@ def exercise_model_eventual_concurrency(
             oracle=True,
         )
 
-    actors = reader_results + writer_results + [
-        maintenance_result,
-        vacuum_result,
-    ]
     expected_operations = writers * cycles * 3
     observed_operations = sum(
         int(result.get('operations', 0))
@@ -1801,8 +2162,20 @@ def main() -> None:
                     port,
                     args.statement_timeout_ms,
                 )
+                evidence['shared_retirement_sequence_guard'] = (
+                    exercise_shared_retirement_sequence_guard(
+                        socket_dir,
+                        port,
+                    )
+                )
                 evidence['linked_l0_logical_prefix'] = (
                     exercise_linked_l0_logical_prefix(
+                        socket_dir,
+                        port,
+                    )
+                )
+                evidence['retired_page_reader_fence'] = (
+                    exercise_retired_page_reader_fence(
                         socket_dir,
                         port,
                     )
