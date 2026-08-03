@@ -134,7 +134,7 @@ backup, crash recovery, physical replication, `REINDEX`, and `DROP INDEX`.
 Install the same extension package, server configuration, and immutable model
 checkout on every node.
 
-The primary is the only writer and root publisher. A standby replays relation
+The primary is the only writer and root publication authority. A standby replays relation
 pages and warms derived shared residency locally; it does not run competing
 semantic maintenance while in recovery. After replay, require matching status,
 `query_ready = true`, and representative ordered search results before serving
@@ -159,7 +159,7 @@ SELECT ii42_index_drop('docs_search_idx'::regclass);
 ```
 
 The relation owns the complete durable lifecycle, so no separate cleanup job
-or sidecar removal follows the drop.
+or external-object removal follows the drop.
 
 See [Semantic Runtime](semantic-runtime.md),
 [Shared Runtime And Residency](../shared-runtime-and-residency.md), and

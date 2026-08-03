@@ -433,6 +433,13 @@ VERSIONED_PRODUCT_SCRIPT_RE = re.compile(
     re.IGNORECASE,
 )
 RETIRED_SOURCE_PATHS = {
+    Path('docs/reliable-maintenance-preload-generations.md'),
+    Path('docs/shared-generation-cache.md'),
+    Path('docs/examples/model-backed-index-quickstart.md'),
+    Path('docs/examples/model-backed-operations-guide.md'),
+    Path('docs/examples/model-backed-query-api-reference.md'),
+    Path('docs/examples/model-checkout-contract.md'),
+    Path('docs/examples/model-runtime-contract.md'),
     Path('scripts/collect_ii42_official_beir15_comparison.py'),
     Path('scripts/benchmark_hybrid_fusion.py'),
     Path('scripts/summarize_p2_beir15_native_matrix.py'),

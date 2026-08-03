@@ -2,7 +2,7 @@
 
 Every II-42 index has one relation-owned search and mutation authority. BM25
 and semantic-enabled indexes share the same page-native root, linked L0,
-maintenance selector, COW publisher, and reclamation rules.
+maintenance selector, COW publication, and reclamation rules.
 
 ## Durable Invariants
 

@@ -87,6 +87,10 @@ python3 scripts/test_generation_cache_smoke.py \
     --dbname postgres
 ```
 
+The command above is preserved as dated evidence. Its former product-document
+path is retired; the current contract is
+[Shared Runtime And Residency](../../shared-runtime-and-residency.md).
+
 The new lifecycle closure test specifically verifies:
 
 - oversized marked `auto_preload` indexes produce admission-miss diagnostics;

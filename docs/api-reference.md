@@ -178,7 +178,7 @@ ii42_runtime_service_status()
 The retained `generation_cache` SQL names are compatibility names. On the
 current page-native path they report or control checked-root markers, relation
 page warming, optional HOT_FOLD residency, bounded workspace, and shared
-runtime state. They do not expose a decoded durable index or a second mutation
+runtime state. They do not expose posting storage or a second mutation
 authority.
 
 `ii42_generation_cache_clear()` is revoked from `PUBLIC`. Clearing disposable

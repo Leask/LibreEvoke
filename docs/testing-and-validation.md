@@ -19,8 +19,8 @@ git diff --check
 ```
 
 The inventory gate enforces one search/status/maintenance/drop lifecycle,
-eventual-only SAE, current page-native documentation, and absence of retired
-sidecar or split application APIs.
+eventual-only SAE, current page-native documentation, and absence of split
+storage or application APIs.
 
 ## Build And Core Tests
 

@@ -62,11 +62,24 @@ semantic postings without creating a second index or mutation lifecycle.
 - [Engineering plan and issue ledger](convergent-segmented-index-implementation-plan.md):
   the sole active engineering plan.
 
+## Owner Diagnostics
+
+These surfaces are useful for regression and controlled comparisons. They are
+revoked from `PUBLIC` and are not alternate application APIs:
+
+- [Multi-field search](multi-field-search.md): fusion of separate exact-BM25
+  indexes.
+- [Hybrid search](hybrid-search.md): SQL composition of BM25 and external
+  vector candidates.
+- [Hybrid fusion engine](hybrid-fusion-engine.md): implementation contract for
+  owner-only candidate fusion.
+
 ## Evidence Archives
 
 - [SAE research archive](research-sae/README.md)
 - [Performance archive](performance/README.md)
 - [Technical report](technical-report.md)
+- [Project narrative](blog.md)
 
 These are evidence surfaces, not substitutes for the current API and
 operations documents. Performance and technical conclusions remain frozen

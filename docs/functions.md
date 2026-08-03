@@ -53,8 +53,8 @@ semantic-enabled indexes where exact-BM25 state would be required.
 - `ii42_onnxruntime_probe()` and `ii42_onnxruntime_build_info()`.
 
 The `generation_cache` name is retained SQL compatibility. These functions now
-describe page-native root/residency and shared-runtime state, not a durable
-decoded cache.
+describe page-native root/residency and shared-runtime state, not posting
+storage.
 
 All `_internal` functions are implementation boundaries and must remain
 unavailable to application roles.

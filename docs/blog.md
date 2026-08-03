@@ -1,5 +1,11 @@
 # Building `ii42` with an Engineering Harness
 
+> **Frozen project narrative.** This article records an earlier BM25-focused
+> phase and its dated performance evidence. Its APIs, architecture language,
+> and benchmark claims are not the current product contract. Start with the
+> [documentation map](README.md), [architecture](architecture-and-design.md),
+> and [testing contract](testing-and-validation.md).
+
 This is not the formal technical report. It is the project story:
 why `ii42` exists, how it evolved, and how we used an AI coding
 agent together with a performance-first engineering loop to push it

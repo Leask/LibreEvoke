@@ -2,6 +2,10 @@
 
 Date: 2026-05-07
 
+This report is frozen evidence. It is not the current product contract or a
+current semantic-performance claim. A revised report requires a deliberately
+rerun experiment matrix and current raw artifacts.
+
 Scope note (2026-07-26): this report is the lexical BM25 foundation and
 mutable-index design record. The current product additionally supports
 `sae = true` as one relation-owned unified posting index. For the current

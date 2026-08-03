@@ -13,13 +13,6 @@ here before it is fixed. An item closes only with reproducible evidence.
 
 ## Active Work Summary
 
-- `CSG-I134` (`P1`, in progress): converge ordinary product documentation on
-  the installed page-native v3 contract. Rewrite entry, architecture, API,
-  query, policy, quickstart, operations, migration, and contribution surfaces
-  around one `ii42` index lifecycle. Remove retired generation/v2/sidecar
-  architecture from current product guidance. Do not refresh research,
-  benchmark, or technical-report conclusions until their experiment design and
-  evidence are deliberately rerun.
 - `CSG-I114` (`P2`, in progress): continue only cohesive, behavior-preserving
   authority extraction from `ii42_am.c`; the qualified product path is not
   blocked by this post-beta maintainability work.
@@ -36,8 +29,8 @@ The 2026-08-03 tracked-file audit found 118 names containing `plan`, `todo`,
 `roadmap`, or `checklist`: 115 are research-archive evidence, one is the
 `test_query_planner_contract.py` filename, and two were engineering plans. The
 closed release-readiness ledger is now archived under `docs/archive/`; this is
-the sole active engineering plan. The only non-resolved items are `CSG-I134`
-(`In progress`), `CSG-I114` (`In progress`), and `CSG-I132` (`Deferred`).
+the sole active engineering plan. The only non-resolved items are `CSG-I114`
+(`In progress`) and `CSG-I132` (`Deferred`).
 
 ## Completion Rule
 
@@ -7607,7 +7600,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I131 | P3 | `ii42_am_vacuum_stats.needs_refresh` is written after convergent VACUUM retirement but never read. Correctness and eventual physical reclamation are preserved by periodic reconciliation, but successful VACUUM does not immediately wake the existing maintenance path. | The dead statistic is removed. A non-empty tracked retirement now marks the existing coalesced maintenance hint and uses the existing transaction callback for post-commit worker launch; abort remains harmless because workers recheck durable debt. Product inventory passes, the staged source builds, and `/tmp/ii42-vacuum-wakeup-smoke.json` passes all 80 page-native lifecycle gates including CRUD retirement and VACUUM convergence. | Resolved |
 | CSG-I132 | P2 | PostgreSQL parallel heap build, parallel VACUUM discovery, and parallel AM scan are not implemented. Large first builds and document-COW VACUUM discovery remain single-process even though ordinary incremental maintenance is bounded. | Preserve this as a post-beta scale investigation. Add parallelism only behind PostgreSQL AM contracts and the existing single-root publication authority; do not introduce another index lifecycle or weaken exact scoring. | Deferred |
 | CSG-I133 | P3 | SAE reports, machine-artifact metadata, and frozen source metadata are split across three sibling `docs/research-*` roots, obscuring that they form one historical research system and leaving multiple archive entrypoints. | `docs/research-sae/` is now the single archive entrypoint with `reports`, `artifacts`, and `source` authorities. All 1,433 report files, 1,401 artifact rows, and 1,595 source rows remain present. Tracked links and canonical paths are migrated; the one changed retained report path is bound by artifact-manifest digest `50eff315e36899bed4f96560486ab68a7ac5b505bd2d557d445d70a629eaa65e`. Static inventory rejects the three retired roots and passes all layout, stage-count, digest, and Markdown-link gates. | Resolved |
-| CSG-I134 | P1 | Ordinary product documentation duplicates responsibilities and mixes current page-native v3 behavior with retired generation/v2/sidecar terminology and historical performance conclusions. This obscures the single-index lifecycle and makes API, policy, and operations guidance harder to verify. | Establish one information architecture for current product docs; derive SQL and reloption claims from the installed extension; remove retired lifecycle explanations from current guidance; keep stable diagnostic names only with current root/residency meaning; and mark research, performance, and technical-report conclusions as frozen until a separately designed evidence refresh. Validate links, static product contracts, examples, and staged SQL before closure. | In progress |
+| CSG-I134 | P1 | Ordinary product documentation duplicated responsibilities and mixed current page-native behavior with retired generation/v2/sidecar terminology and historical performance conclusions. This obscured the single-index lifecycle and made API, policy, and operations guidance harder to verify. | The README, documentation map, architecture, API, query, policy, runtime, memory, maintenance, migration, contribution, testing, and semantic examples now describe one BM25/SAE access method, page-native root, linked L0, eventual-only lexical-first semantic completion, shared worker ownership, and one public lifecycle. Generation-era guide filenames are retired and inventory-blocked; retained `generation_cache` SQL/GUC names are documented only as current runtime/residency diagnostics. Every root document is classified, product Markdown links pass, `py_compile`, `test_product_convergence_inventory.py`, and `git diff --check` pass. Research, performance, blog, and technical-report evidence is explicitly frozen pending deliberate refresh. | Resolved |
 
 ### CSG-I119 closure slices
 

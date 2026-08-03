@@ -14,7 +14,7 @@ does not split those modes into separate services, indexes, or APIs.
 | Scoring input | Lexical terms | Lexical and semantic atoms |
 | Mutation policy | Realtime, eventual, manual | Eventual-only |
 | Model runtime | Not required | Shared workers required |
-| Maintenance | Common selector and publisher | Common selector and publisher |
+| Maintenance | Common selector and root publication | Common selector and root publication |
 | Drop | `ii42_index_drop(...)` | `ii42_index_drop(...)` |
 
 The stored index options select dispatch. Applications do not choose an

@@ -7,42 +7,40 @@ the extension version from `ii42.control` as its release version.
 
 - Converged the product surface on one `ii42_search(...)` entrypoint and one
   relation-owned lifecycle for BM25-only and `sae = true` indexes.
-- Removed retired research runtime, sidecar, corpus-publisher, and split
-  model/SAE API paths from the current installation.
+- Removed retired research runtime, corpus-publisher, split model/SAE APIs, and
+  intermediate experimental catalog paths from the current installation.
 - Retired historical catalog and semantic-payload upgrade paths. A current
   BM25-only II-42 index moves to `sae = true` through reloptions and an atomic
   `REINDEX`; an external `psql_bm25s` deployment migrates side by side.
-- Expanded package-bound maturity coverage for schema placement, source-table
-  migration, CRUD, restart and crash recovery, physical replication,
-  concurrent DDL, model-backed lifecycle, and resource stability.
-- Replaced whole-generation automatic rebuilds with one manifest-owned
-  convergent segmented index. Committed lexical events enter linked L0
+- Established one manifest-owned, page-native convergent segmented index.
+  Committed lexical changes enter linked L0
   immediately; workers perform bounded seal, selective compaction, term-local
   fold, semantic completion, and reader-safe reclamation without scanning or
   re-encoding unchanged corpus rows.
 - Added COW term, document, exact-lexicon, and ordered-prefix directories.
-  Ordinary publication rewrites only changed paths, and prefix expansion uses
+  Root publication rewrites only changed paths, and prefix expansion uses
   a bounded ordered range seek instead of scanning the vocabulary.
-- Required the shared runtime worker and a positive shared generation arena
-  for `sae = true`, eliminating per-backend model and mutable unified-cache
-  ownership. Foreground semantic queries attach an exact shared cache, use a
-  bounded targeted publisher when needed, and fail closed at the configured
-  timeout; they never accept a stale prefix, build privately, or scan the
-  corpus locally.
-- Added arena-pressure diagnostics and bounded structural convergence when a
-  mutable unified cache cannot be admitted. The PostgreSQL 18 image now
-  provisions a 64 MB starter arena.
+- Required the shared runtime and a positive shared runtime/residency arena for
+  `sae = true`. Runtime workers own tokenizers and bounded ONNX sessions;
+  application backends retain only query-bounded scratch and score durable
+  relation pages directly.
 - Made eventual SAE writes lexical-first: foreground transactions append an
   exact lexical-pending record without model inference, and bounded background
-  maintenance publishes semantic completion or quarantine state into the same
+  maintenance appends semantic completion or quarantine state to the same
   relation-owned linked L0 before sealing or compaction.
 - Serialized linked-L0 admission with the per-index append fence. Under
   concurrent writers, accepted debt can cross a configured limit by at most
   one bounded mutation batch; later writers fail closed until maintenance
   restores headroom.
 - Added exact major/minor posting folds, bounded raw tails, impact
-  specialization, and workload warming. Quiescent hot paths retain the static
-  performance matrix while mutations incur only bounded temporary fanout.
+  specialization, and workload warming. Folds preserve exact scores while
+  reducing fragmented hot-path fanout after bounded maintenance.
+- Added bounded batch document encoding for build, `REINDEX`, and background
+  completion while keeping application query encoding single-text.
+- Expanded package-bound qualification for schema placement, source-table
+  migration, CRUD, two-phase commit, `VACUUM`, restart/crash recovery,
+  physical replication, concurrent DDL, runtime ownership, storage plateau,
+  and backend-memory stability.
 
 ## [0.2.0] - 2026-07-23
 
