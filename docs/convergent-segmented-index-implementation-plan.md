@@ -5593,6 +5593,30 @@ Close CSG-I124 without introducing a persistent free-list or second lifecycle:
    range, unbounded manifest growth, relation-lock wait in foreground mutation,
    score/root-format change, or unexplained physical growth rejects the repair.
 
+Selected implementation boundary:
+
+1. Every non-reader-fenced COW path must determine whether its exact retirement
+   inventory fits the 64-range manifest before its first physical page write.
+   Append without vocabulary growth, replacement, and document patch use the
+   exact built COW trees. Vocabulary growth requires the reader fence. A
+   single-term fold may use the exact document patch plus the proven maximum
+   one-leaf/one-path term-tree retirement bound. No post-write retry is legal.
+2. An overflow returns `reader_fence_required`; it is not an ERROR and does not
+   publish or leave candidate pages. The caller may retry only after obtaining
+   the existing relation reader fence conditionally and revalidating the same
+   root. Failure to obtain that fence defers the bounded maintenance action;
+   foreground mutation must never wait for this repair.
+3. A reader-fenced transition writes no retirement inventory into the next
+   manifest. After descendant-root publication and WAL flush, it converts both
+   newly retired ranges and unconsumed ranges from the old reuse arena into
+   checked recyclable markers, then exposes those pages through the index FSM.
+   The handoff range vector is dynamically sized and has explicit result
+   ownership; replacing the manifest cap with another fixed handoff cap is not
+   lossless.
+4. All range combination uses the existing canonical block-range inventory.
+   The manifest, marker pages, and FSM remain the only authorities. No overflow
+   object, persistent side list, query fallback, or orphan scan is introduced.
+
 The CSG-I124 contract, implementation, and closure evidence are separate
 commits. CSG-I123 remains the corruption stop gate; neither issue may be closed
 using evidence from the other.
