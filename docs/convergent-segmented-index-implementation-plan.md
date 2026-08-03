@@ -5980,6 +5980,32 @@ fault injection, and successful-publication preload side effects still cross
 its boundary. Those authorities must be mapped or extracted independently
 before the VACUUM entry points can move without reverse dependencies.
 
+#### ARCH-4 Slice 5o: Unsigned Saturating-Addition Ownership
+
+Commit `b096df42` removes two byte-identical private helpers from
+`ii42_am.c` and `ii42_am_meta.c`. `ii42_u32_saturating_add` now has one typed
+core owner in `ii42_core.c/.h`; the two VACUUM accounting callers and four
+mutation-debt/metapage callers retain the same saturation behavior.
+
+- The deletion was accepted only after correlated source/header, caller,
+  installed SQL/API, build, package, test, and symbol inspection showed that
+  the helpers had no independent lifecycle or public contract. Product
+  inventory requires one core implementation and declaration, exactly two AM
+  callers, exactly four metapage callers, and rejects both retired names.
+- Focused core tests cover zero, ordinary addition, the exact `UINT32_MAX`
+  boundary, and overflow saturation. The CMake build and CTest pass `1/1`; the
+  Homebrew PostgreSQL 18 PGXS build is warning-clean under `-Werror`.
+- The DESTDIR-staged native matrix passes `80/80`. Product inventory,
+  private-symbol inspection, and `git diff --check` pass; the dylib contains
+  only the private core implementation symbol.
+- No score, root, lock, WAL, page, memory, API, or scheduler behavior changed.
+  No unrelated obsolete source or route met the deletion evidence threshold.
+
+Slice 5o is closed. `ii42_am.c` is now 42,759 lines and
+`ii42_am_meta.c` is 954 lines. The remaining reader-fence, shared-preload,
+work-hint, and fault-injection routes are active lifecycle authorities and must
+not be removed merely to reduce AM size.
+
 For every extraction:
 
 - [x] Move ownership, tests, and documentation together; do not copy logic.
