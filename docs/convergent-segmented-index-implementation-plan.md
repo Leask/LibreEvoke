@@ -19,6 +19,9 @@ here before it is fixed. An item closes only with reproducible evidence.
 - `CSG-I132` (`P2`, deferred): evaluate PostgreSQL parallel heap build,
   parallel VACUUM discovery, and parallel AM scan after beta. Their absence is
   an accepted scale boundary, not a correctness or release blocker.
+- `CSG-I133` (`P3`, pending): converge the three SAE research roots into one
+  structured archive without deleting evidence or changing product runtime
+  paths.
 
 All other engineering planning documents are closed historical evidence. This
 file is the only current TODO and decision authority.
@@ -7599,6 +7602,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I130 | P1 | The 50k production-model medium gate performed one UPDATE and one DELETE, ran plain `VACUUM`, then required the sealed unified posting count to equal the heap live count. PostgreSQL may skip index cleanup under `INDEX_CLEANUP AUTO` when only two versions are dead; the observed healthy zero-delta root therefore retained exactly 50,002 physical records while the heap had 50,000 live rows. | MVCC query visibility remains independent from physical retirement, and the retirement-specific gate now requests `VACUUM (INDEX_CLEANUP ON)`. The full 50k installed-package replay reaches 50,000 sealed and posting records, zero linked-L0 and semantic debt, exact query diagnostics, and REINDEX parity at `/tmp/ii42-arch4-final-product-maturity-v3.medium-lifecycle-fixed.json`. Build and REINDEX each take about 138 seconds; bounded maintenance takes 2.19 seconds. | Resolved |
 | CSG-I131 | P3 | `ii42_am_vacuum_stats.needs_refresh` is written after convergent VACUUM retirement but never read. Correctness and eventual physical reclamation are preserved by periodic reconciliation, but successful VACUUM does not immediately wake the existing maintenance path. | The dead statistic is removed. A non-empty tracked retirement now marks the existing coalesced maintenance hint and uses the existing transaction callback for post-commit worker launch; abort remains harmless because workers recheck durable debt. Product inventory passes, the staged source builds, and `/tmp/ii42-vacuum-wakeup-smoke.json` passes all 80 page-native lifecycle gates including CRUD retirement and VACUUM convergence. | Resolved |
 | CSG-I132 | P2 | PostgreSQL parallel heap build, parallel VACUUM discovery, and parallel AM scan are not implemented. Large first builds and document-COW VACUUM discovery remain single-process even though ordinary incremental maintenance is bounded. | Preserve this as a post-beta scale investigation. Add parallelism only behind PostgreSQL AM contracts and the existing single-root publication authority; do not introduce another index lifecycle or weaken exact scoring. | Deferred |
+| CSG-I133 | P3 | SAE reports, machine-artifact metadata, and frozen source metadata are split across three sibling `docs/research-*` roots, obscuring that they form one historical research system and leaving multiple archive entrypoints. | Move them under `docs/research-sae/{reports,artifacts,source}`, add one root ownership map, preserve report grouping and immutable manifests, update every tracked path, and make static inventory reject the retired sibling roots. | Pending |
 
 ### CSG-I119 closure slices
 
