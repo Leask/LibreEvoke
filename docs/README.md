@@ -46,9 +46,9 @@ semantic postings without creating a second index or mutation lifecycle.
 
 - [Semantic index operations](examples/model-backed-operations-guide.md): CRUD,
   completion, health, rebuild, backup, restart, and replication.
-- [Shared runtime and residency](shared-generation-cache.md): model-session,
+- [Shared runtime and residency](shared-runtime-and-residency.md): model-session,
   shared-memory, backend-memory, and warmup ownership.
-- [Maintenance lifecycle](reliable-maintenance-preload-generations.md): linked
+- [Maintenance lifecycle](maintenance-lifecycle.md): linked
   L0, COW publication, compaction, fold, and reclamation.
 - [Connection memory](connection-memory.md): build, query, worker, and backend
   memory controls.

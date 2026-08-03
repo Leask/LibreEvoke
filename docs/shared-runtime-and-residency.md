@@ -1,0 +1,149 @@
+# Shared Runtime And Residency
+
+II-42 keeps durable index authority in PostgreSQL relation pages. Shared memory
+owns bounded execution and acceleration state only.
+
+## Ownership
+
+| State | Owner | Durable |
+| --- | --- | --- |
+| Postings, document versions, root, linked L0 | Index relation | Yes, WAL-logged |
+| Relation page cache | PostgreSQL shared buffers / OS | Reconstructible |
+| Model sessions and tokenizers | Shared runtime workers | No |
+| Encode request/response queues | Postmaster-owned arena | No |
+| Exact-root markers and optional HOT_FOLD | Postmaster-owned arena | No |
+| Query scratch | Calling backend | No, bounded |
+
+No application backend loads a semantic model or retains an index-sized
+posting image.
+
+## BM25 Deployment
+
+BM25-only page-native indexes do not require the shared semantic runtime.
+Relation pages use PostgreSQL shared buffers. A small bounded backend workspace
+can be retained according to `ii42.workspace_cache_bytes` and
+`ii42.workspace_idle_timeout`.
+
+Shared preload remains useful for proactive page warming, but its absence does
+not change BM25 rows or scores.
+
+## Semantic Deployment
+
+Semantic-enabled indexes are eventual-only and require:
+
+```conf
+shared_preload_libraries = 'ii42'
+ii42.shared_generation_cache_size = '64MB'
+ii42.sae_model_path = '/opt/ii42/models/default'
+ii42.control_database = 'ii42_control'
+ii42.runtime_worker_count = 2
+```
+
+Create the control database before restart. Size the arena and worker pool from
+measured model/session RSS, queue pressure, and optional residency. Every
+runtime worker can retain its own bounded session cache.
+
+If preload, arena, model checkout, provider, or runtime contract is invalid,
+`ii42_index_status(...)` reports a blocker and `ii42_search(...)` fails closed.
+The product never falls back to backend-local inference or BM25-only scoring.
+
+## Query Execution
+
+A semantic query:
+
+1. submits one bounded text request to the shared runtime;
+2. receives query atoms and the runtime-contract signature;
+3. pins the index relation, snapshot, checked root, and linked-L0 frontier;
+4. verifies the root uses the same contract signature;
+5. scores relation-owned postings through page-native cursors;
+6. releases backend query scratch at completion or according to the configured
+   bounded workspace policy.
+
+Document encoding uses bounded batches in build/rebuild or semantic
+maintenance workers. Application queries remain single-text requests and have
+an admission lane under document-work saturation.
+
+## Runtime Workers
+
+- Each worker executes one ONNX request at a time.
+- Workers run in parallel and own independent bounded model-session LRUs.
+- Query requests are not queued behind an unbounded document backlog.
+- Cancellation requests cooperative ONNX termination.
+- The liveness timeout recycles only a worker whose provider does not return.
+- A worker crash fails its owned request; other workers continue.
+- Model identity includes the digest-validated checkout signature, so replacing
+  artifacts at the same path cannot reuse an incompatible session.
+
+`ii42.onnxruntime_intra_op_threads = 0` uses the product auto policy. With
+multiple workers, it limits nested ONNX CPU oversubscription. Explicit positive
+values cap each worker.
+
+## Warmup And HOT_FOLD
+
+`auto_preload > 0` marks an index for best-effort proactive warmup. The
+privileged diagnostic can warm one index explicitly:
+
+```sql
+SELECT ii42_generation_cache_preload('docs_search_idx'::regclass);
+```
+
+The retained SQL name is compatibility only. On page-native v3 the function:
+
+1. validates the checked root;
+2. reads manifest-reachable relation pages through PostgreSQL buffers;
+3. records a small exact-root marker;
+4. may prepare optional HOT_FOLD residency.
+
+It does not decode a durable index copy, scan source rows, run document
+inference, or publish mutations. Clearing or evicting warm state changes cold
+latency only.
+
+## Root Changes
+
+Root identity includes relation identity, root identity, storage version, and
+semantic contract where applicable. Publication invalidates stale markers.
+Existing readers keep their pinned root; new readers validate the current root.
+
+Restart and standby replay reconstruct all warm state from relation pages.
+Standbys may warm replayed pages but perform no primary-side durable
+maintenance while in recovery.
+
+Every node serving semantic queries must install the same II-42 binary, ONNX
+Runtime, model checkout, and server configuration.
+
+## Diagnostics
+
+Privileged runtime/residency diagnostics include:
+
+```sql
+SELECT ii42_generation_cache_state('docs_search_idx'::regclass);
+SELECT ii42_generation_cache_state_json('docs_search_idx'::regclass);
+SELECT ii42_runtime_service_status();
+SELECT ii42_generation_cache_clear();
+```
+
+The `generation_cache` label is retained SQL compatibility. Interpret its
+current fields as root health, linked-L0 debt, runtime capacity, worker state,
+and disposable residency. It is not a second storage or lifecycle authority.
+
+`ii42_generation_cache_clear()` clears bounded backend workspace, root
+markers, optional projections, and volatile runtime registry state. It does not
+modify relation pages, the checked root, pending semantic work, or query
+results.
+
+## Memory Acceptance
+
+Production qualification should measure proportional/shared memory rather than
+summing process RSS:
+
+- application backend private anonymous memory remains bounded as corpus size
+  and connection count grow;
+- model/session RSS belongs only to the configured runtime workers;
+- relation growth appears in relation pages, PostgreSQL shared buffers, and OS
+  page cache rather than copied backend heaps;
+- cache clear, eviction, restart, and cold fallback preserve exact results;
+- BM25-only behavior remains valid when the semantic runtime is disabled.
+
+See [Connection Memory](connection-memory.md),
+[Semantic Runtime Contract](examples/model-runtime-contract.md), and
+[Testing And Validation](testing-and-validation.md).

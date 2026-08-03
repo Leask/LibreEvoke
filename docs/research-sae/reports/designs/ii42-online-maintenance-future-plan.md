@@ -2,7 +2,7 @@
 
 > Historical note: the active implementation has moved to staged segmented
 > generation publish. See
-> [Reliable Maintenance, Preload, and Generation Publish Plan](../../../reliable-maintenance-preload-generations.md)
+> [Current Maintenance Lifecycle](../../../maintenance-lifecycle.md)
 > for the current design. This document remains as background for future
 > on-disk compaction and more advanced tail catch-up work.
 

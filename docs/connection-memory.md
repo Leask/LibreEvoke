@@ -157,7 +157,7 @@ optional exact-root/HOT_FOLD residency. Relation-owned postings and linked L0
 remain in PostgreSQL shared buffers and are not copied into a complete arena
 image.
 
-See [Shared Runtime and Residency](shared-generation-cache.md) for process
+See [Shared Runtime and Residency](shared-runtime-and-residency.md) for process
 ownership, exact-root markers, and derived-residency eviction.
 
 ## Active Prewarming

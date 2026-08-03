@@ -161,4 +161,4 @@ Semantic indexes require shared preload for model execution regardless of
 - Treat warm residency as acceleration, never as correctness evidence.
 
 For exact reloptions and GUCs see [Index Parameters](index-parameters.md). For
-storage mechanics see [Maintenance Lifecycle](reliable-maintenance-preload-generations.md).
+storage mechanics see [Maintenance Lifecycle](maintenance-lifecycle.md).

@@ -5,7 +5,7 @@ Status: closed
 This report closes the temporary shared generation cache lifecycle planning
 track. The canonical product documentation is now:
 
-- [Shared Generation Cache](../../shared-generation-cache.md)
+- [Shared Runtime And Residency](../../shared-runtime-and-residency.md)
 - [Index Policy](../../index-policy.md)
 - [Index Parameters](../../index-parameters.md)
 

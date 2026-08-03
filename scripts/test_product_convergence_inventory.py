@@ -167,7 +167,7 @@ CURRENT_LIFECYCLE_DOCS = (
     'docs/index-parameters.md',
     'docs/index-policy.md',
     'docs/query-semantics.md',
-    'docs/reliable-maintenance-preload-generations.md',
+    'docs/maintenance-lifecycle.md',
 )
 
 RETIRED_LIFECYCLE_DOC_PHRASES = (
@@ -201,7 +201,7 @@ PAGE_NATIVE_V3_DOCS = (
     'docs/index-parameters.md',
     'docs/index-policy.md',
     'docs/query-semantics.md',
-    'docs/shared-generation-cache.md',
+    'docs/shared-runtime-and-residency.md',
     'docs/testing-and-validation.md',
     'docs/examples/model-backed-operations-guide.md',
 )
@@ -5371,7 +5371,7 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
         REPO_ROOT / 'docs' / 'api-reference.md',
         REPO_ROOT / 'docs' / 'index-parameters.md',
         REPO_ROOT / 'docs' / 'index-policy.md',
-        REPO_ROOT / 'docs' / 'shared-generation-cache.md',
+        REPO_ROOT / 'docs' / 'shared-runtime-and-residency.md',
     )
     for path in paths:
         content = path.read_text(encoding='utf-8')
@@ -5480,7 +5480,7 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
     installed_contract_paths = (
         CURRENT_SQL_PATH,
         REPO_ROOT / 'docs' / 'api-reference.md',
-        REPO_ROOT / 'docs' / 'shared-generation-cache.md',
+        REPO_ROOT / 'docs' / 'shared-runtime-and-residency.md',
     )
     for path in installed_contract_paths:
         content = path.read_text(encoding='utf-8')
@@ -5521,7 +5521,7 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
         REPO_ROOT / 'docs' / 'connection-memory.md',
         REPO_ROOT / 'docs' / 'functions.md',
         REPO_ROOT / 'docs' / 'index-policy.md',
-        REPO_ROOT / 'docs' / 'shared-generation-cache.md',
+        REPO_ROOT / 'docs' / 'shared-runtime-and-residency.md',
         REPO_ROOT / 'docs' / 'testing-and-validation.md',
         REPO_ROOT / 'docs' / 'examples' /
         'model-backed-operations-guide.md',

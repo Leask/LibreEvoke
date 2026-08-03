@@ -186,8 +186,8 @@ storage or query authority.
 
 - [Detailed convergent index design](convergent-segmented-index-design.md)
 - [Index policy](index-policy.md)
-- [Maintenance lifecycle](reliable-maintenance-preload-generations.md)
-- [Shared runtime and residency](shared-generation-cache.md)
+- [Maintenance lifecycle](maintenance-lifecycle.md)
+- [Shared runtime and residency](shared-runtime-and-residency.md)
 - [API reference](api-reference.md)
 - [Testing and validation](testing-and-validation.md)
 
