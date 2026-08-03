@@ -124,6 +124,13 @@ def release_guard(
             'SELECT ii42_index_maintenance_unlock(%s::regclass)',
             (INDEX_NAME,),
         )
+        cursor.execute(
+            'SELECT ii42_index_maintenance_lock_held(%s::regclass)',
+            (INDEX_NAME,),
+        )
+        row = cursor.fetchone()
+    if row is None or bool(row[0]):
+        raise RuntimeError('maintenance guard remained held after release')
 
 
 def maintain(connection: psycopg.Connection[Any]) -> str:
@@ -561,7 +568,7 @@ def run_scenario(
                 f'UPDATE {SCHEMA}.docs SET body = %s WHERE id = %s',
                 (f'fixed_{prefix} semantic completion document', poison_id),
             )
-        vacuum_documents(writer)
+        vacuum_documents(maintenance)
         observation['recovery_actions'] = maintain_until(
             maintenance,
             lambda: convergence_reached(writer),
@@ -574,7 +581,7 @@ def run_scenario(
                 f'DELETE FROM {SCHEMA}.docs WHERE id = %s',
                 (poison_id,),
             )
-        vacuum_documents(writer)
+        vacuum_documents(maintenance)
         observation['delete_result'] = maintain_until(
             maintenance,
             lambda: convergence_reached(writer),
@@ -762,7 +769,7 @@ def main() -> None:
                 f'UPDATE {SCHEMA}.docs SET body = %s WHERE id = %s',
                 ('restart fixed semantic completion document', 'restart-1'),
             )
-        vacuum_documents(writer)
+        vacuum_documents(maintenance)
         recovery_actions = maintain_until(
             maintenance,
             lambda: convergence_reached(writer),
