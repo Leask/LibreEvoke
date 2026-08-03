@@ -4,8 +4,13 @@
 #include "postgres.h"
 
 #include "access/transam.h"
+#include "access/xlogdefs.h"
+#include "storage/bufpage.h"
+#include "utils/rel.h"
 
+#include "ii42_am_meta.h"
 #include "ii42_document_cow.h"
+#include "ii42_segments.h"
 
 #define II42_AM_ABORTED_DELTA_XID BootstrapTransactionId
 
@@ -26,6 +31,27 @@ bool ii42_am_l0_expected_source_matches(
     uint8 record_kind,
     const ii42_document_cow_record *expected,
     const ii42_document_cow_record *current
+);
+
+void ii42_am_l0_require_meta_root(
+    const ii42_am_meta_page *meta,
+    const ii42_am_meta_page *expected
+);
+void ii42_am_l0_store_root(
+    Page meta_page,
+    const ii42_segment_read_root *root
+);
+XLogRecPtr ii42_am_l0_rotate_active_locked(
+    Relation index_relation,
+    ii42_am_meta_page *expected_meta,
+    ii42_segment_read_root *root
+);
+bool ii42_am_mutation_append_l0_record(
+    Relation index_relation,
+    ii42_l0_record *record,
+    const ii42_document_cow_record *expected_source,
+    uint64 expected_l0_born_sequence,
+    bool *maintenance_due_out
 );
 
 #endif

@@ -1160,26 +1160,30 @@ def check_c_contract(errors: list[str]) -> None:
                     f'legacy work {forbidden!r}'
                 )
 
-    root_store_start = source.find(
-        '\nstatic void\nii42_am_l0_store_root('
+    root_store_start = mutation_source.find(
+        '\nvoid\nii42_am_l0_store_root('
     )
-    root_store_end = source.find(
-        '\nstatic XLogRecPtr\nii42_am_l0_rotate_active_locked(',
+    root_store_end = mutation_source.find(
+        '\nXLogRecPtr\nii42_am_l0_rotate_active_locked(',
         root_store_start,
     )
     if root_store_start < 0 or root_store_end < 0:
         errors.append(
-            f'{AM_SOURCE_PATH.name}: linked-L0 root writer not found'
+            f'{AM_MUTATION_SOURCE_PATH.name}: linked-L0 root writer not '
+            'found'
         )
     else:
-        root_store_block = source[root_store_start:root_store_end]
+        root_store_block = mutation_source[
+            root_store_start:root_store_end
+        ]
         for needle in (
             'meta->pending_write_tuples = 0;',
             'meta->pending_delete_tuples = 0;',
         ):
             if needle not in root_store_block:
                 errors.append(
-                    f'{AM_SOURCE_PATH.name}: page-native root writer does '
+                    f'{AM_MUTATION_SOURCE_PATH.name}: page-native root '
+                    'writer does '
                     f'not clear legacy debt counter {needle!r}'
                 )
 
@@ -1467,9 +1471,19 @@ def check_c_contract(errors: list[str]) -> None:
         'mode=semantic_completion',
     )
     for contract in eventual_completion_contracts:
-        if contract not in source:
+        owner_source = mutation_source if contract in (
+            'II42_ACTIVE_L0_MAX_RECORDS',
+            'II42_ACTIVE_L0_MAX_PAGES',
+            'ii42 active L0 hard frontier is exhausted',
+        ) else source
+        owner_path = (
+            AM_MUTATION_SOURCE_PATH
+            if owner_source is mutation_source
+            else AM_SOURCE_PATH
+        )
+        if contract not in owner_source:
             errors.append(
-                f'{AM_SOURCE_PATH.name}: asynchronous eventual contract is '
+                f'{owner_path.name}: asynchronous eventual contract is '
                 f'missing {contract!r}'
             )
     quarantine_projection_contracts = (
@@ -2038,6 +2052,11 @@ def check_c_contract(errors: list[str]) -> None:
         'ii42_am_pin_maintenance_xact': 1,
         'ii42_am_maintenance_tracking_enabled': 1,
     }
+    maintenance_mutation_callers = {
+        'ii42_am_lock_append': 1,
+        'ii42_am_unlock_append': 1,
+        'ii42_am_pin_maintenance_xact': 1,
+    }
     for authority, am_caller_count in maintenance_authorities.items():
         definition = re.compile(
             rf'\n(?:bool|void|LOCKMODE|LockAcquireResult)\n'
@@ -2060,7 +2079,13 @@ def check_c_contract(errors: list[str]) -> None:
                 'have one typed declaration'
             )
         meta_caller_count = maintenance_meta_callers.get(authority, 0)
-        expected_am_caller_count = am_caller_count - meta_caller_count
+        mutation_caller_count = maintenance_mutation_callers.get(
+            authority,
+            0,
+        )
+        expected_am_caller_count = (
+            am_caller_count - meta_caller_count - mutation_caller_count
+        )
         if source.count(f'{authority}(') != expected_am_caller_count:
             errors.append(
                 f'{AM_SOURCE_PATH.name}: {authority} caller count changed '
@@ -2070,6 +2095,11 @@ def check_c_contract(errors: list[str]) -> None:
             errors.append(
                 f'{AM_META_SOURCE_PATH.name}: {authority} caller count '
                 f'changed from {meta_caller_count}'
+            )
+        if mutation_source.count(f'{authority}(') != mutation_caller_count:
+            errors.append(
+                f'{AM_MUTATION_SOURCE_PATH.name}: {authority} caller count '
+                f'changed from {mutation_caller_count}'
             )
     for layout in (
         '#define II42_AM_APPEND_LOCK_TAG UINT32_C(0x32534241)',
@@ -2244,15 +2274,12 @@ def check_c_contract(errors: list[str]) -> None:
                 f'{SAME_INDEX_CONCURRENCY_PATH.name}: retired-page fence '
                 f'gate is missing {required!r}'
             )
-    retirement_append_start = source.find(
-        '\nii42_am_append_convergent_l0_record('
+    retirement_append_start = mutation_source.find(
+        '\nbool\nii42_am_mutation_append_l0_record('
     )
-    retirement_append_end = source.find(
-        '\nstatic void\nii42_am_append_convergent_l0_upsert(',
-        retirement_append_start,
-    )
+    retirement_append_end = len(mutation_source)
     retirement_append_body = (
-        source[retirement_append_start:retirement_append_end]
+        mutation_source[retirement_append_start:retirement_append_end]
         if (
             retirement_append_start >= 0 and
             retirement_append_end > retirement_append_start
@@ -2267,8 +2294,101 @@ def check_c_contract(errors: list[str]) -> None:
     ):
         if required not in retirement_append_body:
             errors.append(
-                f'{AM_SOURCE_PATH.name}: L0 retirement incarnation guard '
+                f'{AM_MUTATION_SOURCE_PATH.name}: L0 retirement '
+                'incarnation guard '
                 f'is missing {required!r}'
+            )
+    append_wrapper_start = source.find(
+        '\nstatic bool\nii42_am_append_convergent_l0_record('
+    )
+    append_wrapper_end = source.find(
+        '\nstatic int\nii42_am_cmp_l0_text_atom(',
+        append_wrapper_start,
+    )
+    append_wrapper_body = (
+        source[append_wrapper_start:append_wrapper_end]
+        if (
+            append_wrapper_start >= 0 and
+            append_wrapper_end > append_wrapper_start
+        )
+        else ''
+    )
+    for required in (
+        'volatile bool maintenance_due = false;',
+        'ii42_am_mutation_append_l0_record(',
+        'PG_FINALLY();',
+        'if (maintenance_due)',
+        'ii42_am_work_hint_mark(',
+        'II42_AM_WORK_HINT_MAINTENANCE',
+    ):
+        if required not in append_wrapper_body:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: linked-L0 scheduling adapter is '
+                f'missing {required!r}'
+            )
+    for required in (
+        'bool *maintenance_due_out',
+        '*maintenance_due_out = false;',
+        '*maintenance_due_out = true;',
+    ):
+        if required not in retirement_append_body:
+            errors.append(
+                f'{AM_MUTATION_SOURCE_PATH.name}: linked-L0 mutation '
+                f'outcome is missing {required!r}'
+            )
+    if retirement_append_body.count('*maintenance_due_out = true;') != 2:
+        errors.append(
+            f'{AM_MUTATION_SOURCE_PATH.name}: linked-L0 mutation does not '
+            'preserve both urgent-maintenance outcomes'
+        )
+    for forbidden in (
+        'ii42_am_work_hint_',
+        'II42_AM_WORK_HINT_',
+        'ii42_shared_preload',
+        'BackgroundWorker',
+        'SPI_',
+    ):
+        if forbidden in retirement_append_body:
+            errors.append(
+                f'{AM_MUTATION_SOURCE_PATH.name}: linked-L0 mutation '
+                f'acquired scheduling authority: {forbidden!r}'
+            )
+    for forbidden in (
+        'ReadBuffer',
+        'LockBuffer',
+        'GenericXLog',
+        'ii42_segment_pages_',
+        'ii42_am_lock_append',
+    ):
+        if forbidden in append_wrapper_body:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: linked-L0 scheduling adapter '
+                f'retains mutation authority: {forbidden!r}'
+            )
+    for function, return_type in (
+        ('ii42_am_l0_require_meta_root', 'void'),
+        ('ii42_am_l0_store_root', 'void'),
+        ('ii42_am_l0_rotate_active_locked', 'XLogRecPtr'),
+        ('ii42_am_mutation_append_l0_record', 'bool'),
+    ):
+        definition = re.compile(
+            rf'\n{return_type}\n{re.escape(function)}\('
+        )
+        owners = [
+            path
+            for path, implementation_source in all_c_sources.items()
+            if definition.search(implementation_source)
+        ]
+        if owners != [AM_MUTATION_SOURCE_PATH]:
+            owner_names = ', '.join(path.name for path in owners)
+            errors.append(
+                f'{function}: linked-L0 writer does not have one mutation '
+                f'owner: {owner_names or "<none>"}'
+            )
+        if mutation_header.count(f'{function}(') != 1:
+            errors.append(
+                f'{AM_MUTATION_HEADER_PATH.name}: linked-L0 writer '
+                f'{function} does not have one declaration'
             )
     for required in (
         'def exercise_shared_retirement_sequence_guard(',
@@ -2347,10 +2467,15 @@ def check_c_contract(errors: list[str]) -> None:
             f'{AM_MUTATION_HEADER_PATH.name}: L0 rotation policy does not '
             'have one declaration'
         )
-    if source.count(f'{rotation_limit}(') != 1:
+    if mutation_source.count(f'{rotation_limit}(') != 2:
         errors.append(
-            f'{AM_SOURCE_PATH.name}: L0 append does not have one rotation '
-            'policy caller'
+            f'{AM_MUTATION_SOURCE_PATH.name}: L0 append does not have one '
+            'rotation-policy caller beside its definition'
+        )
+    if f'{rotation_limit}(' in source:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: L0 rotation policy leaked back into '
+            'the AM entry module'
         )
     rotation_limit_start = mutation_source.find(
         f'\nuint32\n{rotation_limit}('
@@ -2388,7 +2513,13 @@ def check_c_contract(errors: list[str]) -> None:
             'closure not found'
         )
     else:
-        xid_classifier_block = mutation_source[xid_classifier_start:]
+        xid_classifier_end = mutation_source.find(
+            '\n\nbool\nii42_am_l0_expected_source_matches(',
+            xid_classifier_start,
+        )
+        xid_classifier_block = mutation_source[
+            xid_classifier_start:xid_classifier_end
+        ] if xid_classifier_end > xid_classifier_start else ''
         for required in (
             'record_count > 0',
             'TransactionIdIsNormal(record_xid)',
@@ -2430,10 +2561,15 @@ def check_c_contract(errors: list[str]) -> None:
             f'{AM_MUTATION_HEADER_PATH.name}: L0 source-incarnation guard '
             'does not have one declaration'
         )
-    if source.count(f'{source_guard}(') != 2:
+    if mutation_source.count(f'{source_guard}(') != 2:
+        errors.append(
+            f'{AM_MUTATION_SOURCE_PATH.name}: L0 source-incarnation guard '
+            'does not have its definition and append caller'
+        )
+    if source.count(f'{source_guard}(') != 1:
         errors.append(
             f'{AM_SOURCE_PATH.name}: L0 source-incarnation guard does not '
-            'have the append and VACUUM callers'
+            'have the sole VACUUM caller'
         )
     source_guard_start = mutation_source.find(
         f'\nbool\n{source_guard}('
@@ -2444,7 +2580,13 @@ def check_c_contract(errors: list[str]) -> None:
             'closure not found'
         )
     else:
-        source_guard_block = mutation_source[source_guard_start:]
+        source_guard_end = mutation_source.find(
+            '\n\nstatic void\nii42_am_set_generic_page_content_len(',
+            source_guard_start,
+        )
+        source_guard_block = mutation_source[
+            source_guard_start:source_guard_end
+        ] if source_guard_end > source_guard_start else ''
         for required in (
             'record_kind != II42_L0_RECORD_RETIRE',
             'ii42_document_cow_records_equal(expected, current)',
@@ -2493,22 +2635,21 @@ def check_c_contract(errors: list[str]) -> None:
                 f'missing {required!r}'
             )
     for forbidden in (
-        'Relation ',
-        'Buffer ',
-        'ii42_am_read_meta',
-        'ii42_am_append_convergent',
-        'ii42_am_publish',
-        'ii42_segment_',
+        'ii42_am_work_hint_',
+        'ii42_shared_preload',
+        'ii42_am_schedule_',
+        'ii42_am_rebuild_',
         'BackgroundWorker',
         'SPI_',
         'ii42_page_query',
         'ii42_semantic',
         'ii42_runtime',
+        'ii42_model',
     ):
         if forbidden in mutation_source:
             errors.append(
-                f'{AM_MUTATION_SOURCE_PATH.name}: XID-classification slice '
-                f'acquired forbidden authority: {forbidden!r}'
+                f'{AM_MUTATION_SOURCE_PATH.name}: mutation module acquired '
+                f'forbidden adjacent authority: {forbidden!r}'
             )
     makefile = MAKEFILE_PATH.read_text(encoding='utf-8')
     if 'src/ii42_am_mutation.o \\' not in makefile:
