@@ -237,7 +237,7 @@ def mutation_sql(docs: int) -> str:
     SET body = body || ' updated semantic replacement'
     WHERE id = 1;
     DELETE FROM medium.docs WHERE id = 2;
-    VACUUM medium.docs;
+    VACUUM (INDEX_CLEANUP ON) medium.docs;
     '''
 
 
