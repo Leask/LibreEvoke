@@ -6513,6 +6513,34 @@ lifecycle coverage; eventual semantic fairness; runtime-service restart; and
 activity state, action order, root, score, public status, or ABI change rejects
 the slice.
 
+#### ARCH-4 Slice 5y Closure Evidence
+
+Slice 5y is closed by implementation commit `3578a27d`. The scheduler module
+now owns the worker process's current phase, active-registration guard,
+inherited launch-reservation guard, exit-hook registration, and PostgreSQL
+activity reporting. The AM retains the worker and supervisor control flow,
+transactions, snapshots, SPI scans, per-index slots, action dispatch, and
+retry/sleep policy. Inventory checks pin the ownership and exact call counts so
+the removed process authority cannot silently return to the AM.
+
+- PostgreSQL 18 ONNX and no-ONNX PGXS builds pass under `-Werror`; the staged
+  dylib links ONNX Runtime 1.28.0. CMake/CTest passes `1/1`, product inventory,
+  modified-script `py_compile`, private-symbol inspection, and
+  `git diff --check` pass.
+- The DESTDIR-staged native mutable lifecycle passes all current `71/71` gates
+  on its first run at `/tmp/ii42-arch4-worker-native80.json`; no
+  `xid_horizon` retry was needed.
+- Shared-preload lifecycle closure passes with exact-root residency and all
+  active, phase, and pending-launch counters returning to zero. Runtime-service
+  restart preserves result rows while replacing worker PID `56552` with
+  `56729`.
+- Eventual semantic-maintenance fairness passes both single-worker and
+  four-worker sustained-ingress scenarios, restart reconciliation, native
+  oracle parity, and realtime-BM25 coexistence at
+  `/tmp/ii42-arch4-worker-fairness.json`. No scheduler failure or stranded
+  launch reservation is reported. `ii42_am.c` is 38,643 lines after this
+  slice.
+
 For every extraction:
 
 - [x] Move ownership, tests, and documentation together; do not copy logic.
