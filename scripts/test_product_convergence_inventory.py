@@ -2045,6 +2045,7 @@ def check_c_contract(errors: list[str]) -> None:
         'ii42_am_eventual_policy_enabled': 6,
         'ii42_am_automatic_policy_enabled': 1,
         'ii42_am_foreground_maintenance_enabled': 1,
+        'ii42_am_maintenance_codec_error': 12,
     }
     maintenance_meta_callers = {
         'ii42_am_lock_append': 2,
@@ -2141,11 +2142,52 @@ def check_c_contract(errors: list[str]) -> None:
         'II42_AM_CONSISTENCY_EVENTUAL',
         'II42_AM_CONSISTENCY_MANUAL',
         'II42_AM_CONSISTENCY_REALTIME',
+        'failed to %s during ii42 segment maintenance',
+        'Validation failed: %s.',
     ):
         if required not in maintenance_source:
             errors.append(
                 f'{AM_MAINTENANCE_SOURCE_PATH.name}: transaction-scoped '
                 f'maintenance authority is missing {required!r}'
+            )
+    for function in (
+        'ii42_segment_object_ref_equal',
+        'ii42_active_l0_frontier_equal',
+    ):
+        definition = re.compile(
+            rf'\nbool\n{re.escape(function)}\('
+        )
+        owners = [
+            path
+            for path, implementation_source in all_c_sources.items()
+            if definition.search(implementation_source)
+        ]
+        if owners != [SEGMENTS_SOURCE_PATH]:
+            owner_names = ', '.join(path.name for path in owners)
+            errors.append(
+                f'{function}: segment value comparison does not have one '
+                f'codec owner: {owner_names or "<none>"}'
+            )
+        if segments_header.count(f'{function}(') != 1:
+            errors.append(
+                f'{SEGMENTS_HEADER_PATH.name}: {function} does not have '
+                'one declaration'
+            )
+    for retired_name in (
+        'ii42_am_segment_object_ref_equal',
+        'ii42_am_l0_frontier_equal',
+        'ii42_am_segment_maintenance_codec_error',
+    ):
+        owners = [
+            path
+            for path in sorted((REPO_ROOT / 'src').glob('*.[ch]'))
+            if retired_name in path.read_text(encoding='utf-8')
+        ]
+        if owners:
+            owner_names = ', '.join(path.name for path in owners)
+            errors.append(
+                f'{retired_name}: retired AM-private helper remains in '
+                f'{owner_names}'
             )
     for required in (
         'bool modified_delta = '

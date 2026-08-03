@@ -94,6 +94,41 @@ _Static_assert(
     "segment posting values must remain exactly four bytes"
 );
 
+bool
+ii42_segment_object_ref_equal(
+    const ii42_segment_object_ref *left,
+    const ii42_segment_object_ref *right
+)
+{
+    return left != NULL &&
+        right != NULL &&
+        left->object_kind == right->object_kind &&
+        left->start_block == right->start_block &&
+        left->page_count == right->page_count &&
+        left->object_id == right->object_id &&
+        left->owner_manifest_id == right->owner_manifest_id &&
+        left->object_bytes == right->object_bytes &&
+        left->object_checksum == right->object_checksum;
+}
+
+bool
+ii42_active_l0_frontier_equal(
+    const ii42_active_l0_frontier *left,
+    const ii42_active_l0_frontier *right
+)
+{
+    return left != NULL &&
+        right != NULL &&
+        left->segment_id == right->segment_id &&
+        left->min_sequence == right->min_sequence &&
+        left->max_sequence == right->max_sequence &&
+        left->payload_bytes == right->payload_bytes &&
+        left->head_block == right->head_block &&
+        left->tail_block == right->tail_block &&
+        left->page_count == right->page_count &&
+        left->record_count == right->record_count;
+}
+
 static void
 ii42_write_u16_le(uint8_t *dst, uint16_t value)
 {

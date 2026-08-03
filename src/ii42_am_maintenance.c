@@ -356,3 +356,24 @@ ii42_am_foreground_maintenance_enabled(Relation index_relation)
     return ii42_am_get_consistency(index_relation) ==
         II42_AM_CONSISTENCY_REALTIME;
 }
+
+void
+ii42_am_maintenance_codec_error(
+    const char *operation,
+    ii42_status status
+)
+{
+    ereport(
+        ERROR,
+        (
+            errmsg(
+                "failed to %s during ii42 segment maintenance",
+                operation
+            ),
+            errdetail(
+                "Validation failed: %s.",
+                ii42_strerror(status)
+            )
+        )
+    );
+}

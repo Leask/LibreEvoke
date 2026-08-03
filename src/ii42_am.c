@@ -14195,41 +14195,6 @@ ii42_am_pending_seal_cleanup_free(
     memset(cleanup, 0, sizeof(*cleanup));
 }
 
-static bool
-ii42_am_l0_frontier_equal(
-    const ii42_active_l0_frontier *left,
-    const ii42_active_l0_frontier *right
-)
-{
-    return left != NULL &&
-        right != NULL &&
-        left->segment_id == right->segment_id &&
-        left->min_sequence == right->min_sequence &&
-        left->max_sequence == right->max_sequence &&
-        left->payload_bytes == right->payload_bytes &&
-        left->head_block == right->head_block &&
-        left->tail_block == right->tail_block &&
-        left->page_count == right->page_count &&
-        left->record_count == right->record_count;
-}
-
-static bool
-ii42_am_segment_object_ref_equal(
-    const ii42_segment_object_ref *left,
-    const ii42_segment_object_ref *right
-)
-{
-    return left != NULL &&
-        right != NULL &&
-        left->object_kind == right->object_kind &&
-        left->start_block == right->start_block &&
-        left->page_count == right->page_count &&
-        left->object_id == right->object_id &&
-        left->owner_manifest_id == right->owner_manifest_id &&
-        left->object_bytes == right->object_bytes &&
-        left->object_checksum == right->object_checksum;
-}
-
 static int
 ii42_am_cmp_document_retirement(const void *left, const void *right)
 {
@@ -14328,25 +14293,6 @@ ii42_am_pending_l0_xids_are_safe(
     return safe;
 }
 
-static void
-ii42_am_segment_maintenance_codec_error(
-    const char *operation,
-    ii42_status status
-)
-{
-    ereport(
-        ERROR,
-        (
-            errmsg("failed to %s during ii42 segment maintenance",
-                   operation),
-            errdetail(
-                "Validation failed: %s.",
-                ii42_strerror(status)
-            )
-        )
-    );
-}
-
 /*
  * Reuse is opportunistic and never part of publication correctness. Routine
  * maintenance consumes only bounded retirement evidence authenticated by the
@@ -14398,7 +14344,7 @@ ii42_am_acquire_convergent_reader_fence_internal(
                 latest_root.root_id == build_root->root_id &&
                 latest_root.next_segment_id ==
                     build_root->next_segment_id &&
-                ii42_am_segment_object_ref_equal(
+                ii42_segment_object_ref_equal(
                     &latest_root.manifest,
                     &build_root->manifest) &&
                 latest_root.published_block_high_watermark >=
@@ -14419,7 +14365,7 @@ ii42_am_acquire_convergent_reader_fence_internal(
                       );
                 if (status != II42_OK)
                 {
-                    ii42_am_segment_maintenance_codec_error(
+                    ii42_am_maintenance_codec_error(
                         "build the page-reuse arena",
                         status
                     );
@@ -14957,7 +14903,7 @@ ii42_am_pending_seal_build(
             );
             if (status != II42_OK)
             {
-                ii42_am_segment_maintenance_codec_error(
+                ii42_am_maintenance_codec_error(
                     "decode lexical atoms",
                     status
                 );
@@ -15023,7 +14969,7 @@ ii42_am_pending_seal_build(
                 );
                 if (status != II42_OK)
                 {
-                    ii42_am_segment_maintenance_codec_error(
+                    ii42_am_maintenance_codec_error(
                         "decode semantic atoms",
                         status
                     );
@@ -15193,7 +15139,7 @@ ii42_am_pending_seal_build(
         }
         if (status != II42_OK)
         {
-            ii42_am_segment_maintenance_codec_error(
+            ii42_am_maintenance_codec_error(
                 "build the segment payload",
                 status
             );
@@ -15217,7 +15163,7 @@ ii42_am_pending_seal_build(
     );
     if (status != II42_OK)
     {
-        ii42_am_segment_maintenance_codec_error(
+        ii42_am_maintenance_codec_error(
             "attach semantic transitions",
             status
         );
@@ -15386,18 +15332,18 @@ ii42_am_publish_cow_manifest(
         if (latest_root.root_id != build_root->root_id ||
             latest_root.next_segment_id !=
                 build_root->next_segment_id ||
-            !ii42_am_segment_object_ref_equal(
+            !ii42_segment_object_ref_equal(
                 &latest_root.manifest,
                 &build_root->manifest) ||
             (require_exact_frontiers &&
-             (!ii42_am_l0_frontier_equal(
+             (!ii42_active_l0_frontier_equal(
                   &latest_root.active_l0,
                   &build_root->active_l0) ||
-              !ii42_am_l0_frontier_equal(
+              !ii42_active_l0_frontier_equal(
                   &latest_root.pending_l0,
                   &build_root->pending_l0))) ||
             (seal_pending &&
-             !ii42_am_l0_frontier_equal(
+             !ii42_active_l0_frontier_equal(
                 &latest_root.pending_l0,
                 &build_root->pending_l0)))
         {
@@ -15420,7 +15366,7 @@ ii42_am_publish_cow_manifest(
             );
             if (status != II42_OK)
             {
-                ii42_am_segment_maintenance_codec_error(
+                ii42_am_maintenance_codec_error(
                     "validate the published manifest",
                     status
                 );
@@ -15439,7 +15385,7 @@ ii42_am_publish_cow_manifest(
                   );
             if (status != II42_OK)
             {
-                ii42_am_segment_maintenance_codec_error(
+                ii42_am_maintenance_codec_error(
                     "advance the segment root",
                     status
                 );
@@ -16279,7 +16225,7 @@ ii42_am_segment_compaction_select(
     status = ii42_segment_manifest_validate(manifest);
     if (status != II42_OK)
     {
-        ii42_am_segment_maintenance_codec_error(
+        ii42_am_maintenance_codec_error(
             "validate the compaction manifest",
             status
         );
@@ -17567,7 +17513,7 @@ ii42_am_try_term_fold(
             }
             if (status != II42_OK)
             {
-                ii42_am_segment_maintenance_codec_error(
+                ii42_am_maintenance_codec_error(
                     "compile the structural term fold",
                     status
                 );
@@ -17913,7 +17859,7 @@ ii42_am_try_term_impact_specialization(
                     );
                     if (status != II42_OK)
                     {
-                        ii42_am_segment_maintenance_codec_error(
+                        ii42_am_maintenance_codec_error(
                             "resolve impact live document frequency",
                             status
                         );
@@ -17963,7 +17909,7 @@ ii42_am_try_term_impact_specialization(
                         );
                         if (status != II42_OK)
                         {
-                            ii42_am_segment_maintenance_codec_error(
+                            ii42_am_maintenance_codec_error(
                                 "compile the impact specialization",
                                 status
                             );
@@ -18645,7 +18591,7 @@ ii42_am_try_compact_segments(
                 );
                 if (status != II42_OK)
                 {
-                    ii42_am_segment_maintenance_codec_error(
+                    ii42_am_maintenance_codec_error(
                         "merge selected segments",
                         status
                     );
@@ -35022,7 +34968,7 @@ ii42_test_term_cow_pages_write(PG_FUNCTION_ARGS)
                 &cleanup->lexical_catalog_refs[catalog_term_id];
 
             if (catalog_term_id == 0 ||
-                !ii42_am_segment_object_ref_equal(
+                !ii42_segment_object_ref_equal(
                     &latest_catalog,
                     catalog))
             {
@@ -35087,7 +35033,7 @@ ii42_test_term_cow_pages_write(PG_FUNCTION_ARGS)
             record.raw_document_frequency !=
                 cleanup->doc_frequencies[term_id] ||
             record.extent_count != expected_extent_count ||
-            !ii42_am_segment_object_ref_equal(
+            !ii42_segment_object_ref_equal(
                 &record.lexical_catalog,
                 &cleanup->lexical_catalog_refs[term_id]))
         {
@@ -37694,7 +37640,7 @@ ii42_test_term_fold_publish(PG_FUNCTION_ARGS)
                 &unchanged_meta,
                 &unchanged_root) != II42_OK ||
             unchanged_root.root_id != build_root.root_id ||
-            !ii42_am_segment_object_ref_equal(
+            !ii42_segment_object_ref_equal(
                 &unchanged_root.manifest,
                 &build_root.manifest))
         {
@@ -37740,10 +37686,10 @@ ii42_test_term_fold_publish(PG_FUNCTION_ARGS)
                 &published_root) != II42_OK ||
             published_root.root_id !=
                 cleanup->next_manifest.manifest_id ||
-            !ii42_am_l0_frontier_equal(
+            !ii42_active_l0_frontier_equal(
                 &published_root.pending_l0,
                 &build_root.pending_l0) ||
-            !ii42_am_l0_frontier_equal(
+            !ii42_active_l0_frontier_equal(
                 &published_root.active_l0,
                 &build_root.active_l0))
         {

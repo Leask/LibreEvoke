@@ -154,6 +154,15 @@ typedef struct ii42_active_l0_frontier
     uint32_t record_count;
 } ii42_active_l0_frontier;
 
+bool ii42_segment_object_ref_equal(
+    const ii42_segment_object_ref *left,
+    const ii42_segment_object_ref *right
+);
+bool ii42_active_l0_frontier_equal(
+    const ii42_active_l0_frontier *left,
+    const ii42_active_l0_frontier *right
+);
+
 typedef struct ii42_segment_read_root
 {
     uint64_t root_id;

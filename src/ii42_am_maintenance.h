@@ -7,6 +7,8 @@
 #include "storage/lock.h"
 #include "utils/rel.h"
 
+#include "ii42_core.h"
+
 bool ii42_am_try_maintenance_lock(Oid index_oid);
 void ii42_am_lock_maintenance_xact(Oid index_oid);
 bool ii42_am_try_session_maintenance_lock(Oid index_oid);
@@ -41,5 +43,9 @@ bool ii42_am_maintenance_tracking_enabled(Relation index_relation);
 bool ii42_am_eventual_policy_enabled(Relation index_relation);
 bool ii42_am_automatic_policy_enabled(Relation index_relation);
 bool ii42_am_foreground_maintenance_enabled(Relation index_relation);
+void ii42_am_maintenance_codec_error(
+    const char *operation,
+    ii42_status status
+);
 
 #endif
