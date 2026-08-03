@@ -6346,6 +6346,44 @@ owner.
   ABI version remain unchanged; only ownership moved. `ii42_am.c` is 39,150
   lines after this slice.
 
+#### ARCH-4 Slice 5w: Reader-Fence And Page-Reuse Authority Contract
+
+Move the complete retired-page reuse preparation boundary into
+`ii42_am_reclamation.c/.h`: conditional relation reader fencing, latest-root
+revalidation, physical high-watermark validation, bounded retired-range arena
+construction, and transfer of an acquired fence to the caller. The module
+owns no durable state; it prepares optional reuse evidence for an already
+authorized COW writer.
+
+The boundary is intentionally narrow:
+
+- callers must already hold transaction-scoped maintenance authority when
+  requesting opportunistic reuse; the explicit reader-fence form remains
+  available to VACUUM/COW paths that require a fence even without reusable
+  ranges;
+- a successful return transfers `AccessExclusiveLock` ownership to the
+  caller, which must retain it through reused-page writes and root publication
+  and release it with `UnlockRelation` on every normal and error path;
+- the module re-reads the current metapage under the relation fence and accepts
+  only the same root id, next-segment id, manifest ref, non-decreasing published
+  block watermark, and a physical relation at least that large;
+- failure to acquire the conditional fence or a root mismatch returns no
+  arena and changes only latency/reuse opportunity, never correctness;
+- the existing superuser-only fault-injection pause moves with this authority
+  through one private test-support helper. No test GUC, wait behavior, public
+  SQL hook, lock order, or timeout changes;
+- mutation, root publication, preload retirement, scheduler hints, VACUUM
+  discovery, segment codecs, and page writes remain with their current owners.
+
+This is a Gate A ownership relocation. Acceptance requires one implementation
+of the generic fault-injection parser and one implementation of the reader
+fence/reuse closure; no AM-private duplicate; warning-clean PG18 ONNX and
+no-ONNX builds; product inventory and private-symbol checks; CMake/CTest;
+staged native lifecycle `80/80`; deterministic reader-fence/reuse, concurrent
+VACUUM, restart/reclamation, and storage-plateau coverage; and
+`git diff --check`. Any root byte, page-reuse range, lock lifetime, WAL record,
+score, public ABI, or fault-injection behavior change rejects the slice.
+
 For every extraction:
 
 - [x] Move ownership, tests, and documentation together; do not copy logic.
