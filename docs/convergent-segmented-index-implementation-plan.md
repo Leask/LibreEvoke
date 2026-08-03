@@ -6098,6 +6098,40 @@ shared-preload restart/standby coverage, semantic telemetry coverage, symbol
 inspection, and `git diff --check`. Any changed score, status field, worker
 decision, cache residency, lock order, or restart behavior rejects the slice.
 
+Commit `38377453` implements and closes Slice 5r. The exact-root/HOT_FOLD
+registry now owns only cache identity, allocation, lookup, and eviction state;
+the independently versioned scheduler control owns worker admission, work
+hints, reconcile fairness, semantic telemetry, and posting heat. Both controls
+remain postmaster-owned and use the existing shared-preload LWLock, so lock
+order and generation-status snapshot atomicity are unchanged. The private
+shared-preload ABI advances from 27 to 28 and therefore retains the existing
+postmaster-restart deployment boundary.
+
+- Correlated source, caller, SQL/API, build, package, test, and symbol review
+  proved `last_preload_warning_time` had no reader, writer, public contract, or
+  test observation. It was removed with the private ABI change; inventory now
+  rejects its return and prevents cache/scheduler fields from crossing the new
+  authority boundary.
+- CMake/CTest pass `1/1`; normal ONNX-enabled and no-ONNX Homebrew PostgreSQL
+  18 PGXS builds are warning-clean under `-Werror`. Product inventory,
+  `py_compile`, private-symbol inspection, and `git diff --check` pass.
+- The DESTDIR-staged native lifecycle matrix passes `80/80` at
+  `/tmp/ii42-arch4-shared-split-native80.json`. Shared-preload lifecycle and
+  standby/auto-preload gates pass at
+  `/tmp/ii42-arch4-shared-split-preload-lifecycle.stdout` and
+  `/tmp/ii42-arch4-shared-split-standby.json`.
+- The formal semantic-maintenance fairness run passes at
+  `/tmp/ii42-arch4-shared-split-semantic-fairness-default.json`: all four
+  indexes progress with one worker, the four-worker scenario observes three
+  concurrent maintenance workers, sustained ingress makes structural
+  progress, work-hint overflow remains zero, restart reconciliation converges,
+  and normal/oracle parity is true for every SAE index.
+
+Slice 5r is closed. The next structural slice may extract the cohesive
+exact-root/HOT_FOLD cache authority, or move typed scheduler operations into
+their maintenance owners. Scan and VACUUM remain in the AM until those APIs are
+narrow; no callback table or raw shared-state accessor is permitted.
+
 For every extraction:
 
 - [x] Move ownership, tests, and documentation together; do not copy logic.
