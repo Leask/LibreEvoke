@@ -6006,6 +6006,39 @@ Slice 5o is closed. `ii42_am.c` is now 42,759 lines and
 work-hint, and fault-injection routes are active lifecycle authorities and must
 not be removed merely to reduce AM size.
 
+#### ARCH-4 Slice 5p: Unsigned 64-Bit Saturating Arithmetic
+
+Commit `a770b253` gives unsigned 64-bit saturating addition and multiplication
+one typed core owner. Four private arithmetic implementations are deleted from
+build estimation, posting-heat accounting, and page-native telemetry. The
+root object-byte API remains in the metapage module because its name and caller
+surface express accounting authority, but its arithmetic delegates to core.
+
+- Product inventory requires one core implementation and declaration for each
+  primitive, freezes caller counts in AM, build, and metapage owners, and
+  rejects every retired private helper name under `src/`. The rebuild-publisher
+  and root-accounting closure checks now use their real authority boundaries
+  rather than deleted helper positions.
+- Focused core tests cover ordinary add/multiply, zero multiplication, add
+  overflow, and multiply overflow. CMake/CTest pass `1/1`; the Homebrew
+  PostgreSQL 18 PGXS build is warning-clean under `-Werror`.
+- The DESTDIR-staged native matrix passes `80/80` at
+  `/tmp/ii42-arch4-u64-native.json`. Product inventory, private-symbol
+  inspection, and `git diff --check` pass; only the two private core symbols
+  remain in the dylib.
+- Correlated source and generated call-graph inspection confirms that direct
+  scan or VACUUM extraction is not yet a one-way move. Scan reaches the
+  exact-root/HOT_FOLD registry and work-hint/heat state; VACUUM reaches reader
+  fencing, reuse, work hints, fault injection, and successful-publication
+  preload retirement. Those active routes must first receive a cohesive
+  shared-runtime owner or remain in the AM; they are not dead code.
+
+Slice 5p is closed. `ii42_am.c` is now 42,723 lines,
+`ii42_am_build.c` is 638 lines, and `ii42_am_meta.c` is 950 lines. The next
+structural slice must define one narrow shared-runtime/preload boundary before
+moving scan or VACUUM orchestration; a callback table, public control struct,
+or temporary reverse dependency is not acceptable.
+
 For every extraction:
 
 - [x] Move ownership, tests, and documentation together; do not copy logic.
