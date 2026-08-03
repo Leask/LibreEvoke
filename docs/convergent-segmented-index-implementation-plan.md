@@ -1,6 +1,6 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 5c qualified
+Status: `CSG-BETA-ARCH-1` in progress; ARCH-0/1/2/3 closed, ARCH-4 slice 5d unblocked
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
@@ -5562,8 +5562,9 @@ CSG-I123 focused implementation evidence:
   artifacts still expose the independent retirement-accounting leak.
 
 The CSG-I123 contract, implementation, closure evidence, and restored 5d
-extraction remain separate commits. Slice 5d stays uncommitted until the
-repaired parent passes this stop gate.
+extraction remain separate commits. The post-CSG-I124 staged matrix now closes
+this stop gate at `d0d11e0f`; slice 5d resumes from that exact parent and may
+move only the previously frozen visibility-context authority.
 
 #### ARCH-4 Stop Gate: CSG-I124 Lossless Retirement Overflow
 
