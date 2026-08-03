@@ -153,7 +153,7 @@ The remaining work is bounded:
    testing.
 
 The exact gates and stop conditions are maintained in the
-[Public Release Readiness Plan](../../release-readiness-plan.md).
+[Eventual SAE Release Readiness History](../../archive/engineering/eventual-sae-release-readiness-history.md).
 
 ## Canonical Engineering Documents
 

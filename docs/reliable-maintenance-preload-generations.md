@@ -161,4 +161,4 @@ Release qualification requires:
 
 The current command matrix and evidence counts live in
 [Testing And Validation](testing-and-validation.md) and
-[Release Readiness Plan](release-readiness-plan.md).
+[Engineering Plan And Issue Ledger](convergent-segmented-index-implementation-plan.md).

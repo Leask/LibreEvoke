@@ -65,7 +65,14 @@ SEMANTIC_SOURCE_PATH = REPO_ROOT / 'src/ii42_semantic.c'
 SEMANTIC_HEADER_PATH = REPO_ROOT / 'src/ii42_semantic.h'
 P2_RUNTIME_SOURCE_PATH = REPO_ROOT / 'src/ii42_p2_runtime.c'
 RUNTIME_SERVICE_HEADER_PATH = REPO_ROOT / 'src/ii42_runtime_service.h'
-RELEASE_READINESS_PLAN_PATH = REPO_ROOT / 'docs/release-readiness-plan.md'
+ACTIVE_ENGINEERING_PLAN_PATH = (
+    REPO_ROOT / 'docs/convergent-segmented-index-implementation-plan.md'
+)
+ARCHIVED_RELEASE_READINESS_PATH = (
+    REPO_ROOT
+    / 'docs/archive/engineering/'
+    'eventual-sae-release-readiness-history.md'
+)
 CONVERGENT_DESIGN_PATH = (
     REPO_ROOT / 'docs/convergent-segmented-index-design.md'
 )
@@ -459,7 +466,6 @@ CURRENT_CONTRACT_DOCS = PRODUCT_DOCS + (
     'CHANGELOG.md',
     'SECURITY.md',
     'docs/performance/README.md',
-    'docs/release-readiness-plan.md',
 )
 HISTORICAL_QUALIFICATION_PATH = (
     REPO_ROOT
@@ -5796,7 +5802,9 @@ def check_product_docs(errors: list[str]) -> None:
         runtime_header,
         re.MULTILINE,
     )
-    release_plan = RELEASE_READINESS_PLAN_PATH.read_text(encoding='utf-8')
+    engineering_plan = ACTIVE_ENGINEERING_PLAN_PATH.read_text(
+        encoding='utf-8'
+    )
     if runtime_version is None:
         errors.append(
             f'{RUNTIME_SERVICE_HEADER_PATH.name}: runtime ABI version is '
@@ -5804,11 +5812,11 @@ def check_product_docs(errors: list[str]) -> None:
         )
     elif (
         f'runtime ABI version {runtime_version.group(1)}'
-        not in release_plan
+        not in engineering_plan
     ):
         errors.append(
-            f'{RELEASE_READINESS_PLAN_PATH.name}: runtime ABI contract does '
-            'not match the current header'
+            f'{ACTIVE_ENGINEERING_PLAN_PATH.name}: runtime ABI contract '
+            'does not match the current header'
         )
 
     historical_contracts = (
@@ -5998,6 +6006,64 @@ def check_research_report_layout(errors: list[str]) -> None:
             )
 
 
+def check_engineering_plan_authority(errors: list[str]) -> None:
+    retired_path = REPO_ROOT / 'docs/release-readiness-plan.md'
+    if retired_path.exists():
+        errors.append(
+            'docs/release-readiness-plan.md: closed ledger must remain '
+            'archived'
+        )
+
+    required_contracts = (
+        (
+            ACTIVE_ENGINEERING_PLAN_PATH,
+            'sole dynamic ledger',
+        ),
+        (
+            ARCHIVED_RELEASE_READINESS_PATH,
+            'closed historical ledger',
+        ),
+        (
+            RESEARCH_REPORT_ROOT / 'README.md',
+            'not active engineering TODO authorities',
+        ),
+    )
+    for path, contract in required_contracts:
+        if (
+            not path.is_file()
+            or contract not in path.read_text(encoding='utf-8')
+        ):
+            errors.append(
+                f'{path.relative_to(REPO_ROOT)}: missing planning authority '
+                f'boundary {contract!r}'
+            )
+
+    planning_name = re.compile(
+        r'(?:plan|todo|roadmap|checklist)',
+        re.IGNORECASE,
+    )
+    active = {
+        relative
+        for relative in repository_inventory_paths()
+        if relative.parts
+        and relative.parts[0] == 'docs'
+        and relative.suffix.lower() == '.md'
+        and planning_name.search(relative.name) is not None
+        and relative.parts[:2] not in {
+            ('docs', 'archive'),
+            ('docs', 'research-reports'),
+        }
+    }
+    expected = {
+        ACTIVE_ENGINEERING_PLAN_PATH.relative_to(REPO_ROOT),
+    }
+    if active != expected:
+        errors.append(
+            'docs: active engineering planning authority must be exactly '
+            f'{sorted(map(str, expected))}, found {sorted(map(str, active))}'
+        )
+
+
 def repository_inventory_paths() -> tuple[Path, ...]:
     result = subprocess.run(
         [
@@ -6170,6 +6236,7 @@ def main() -> int:
     check_product_docs(errors)
     check_markdown_links(errors)
     check_research_report_layout(errors)
+    check_engineering_plan_authority(errors)
     check_repository_layout(errors)
     if errors:
         for error in errors:

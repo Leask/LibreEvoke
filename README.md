@@ -530,7 +530,7 @@ Check these links for detailed documentation:
 - [Reliable Maintenance and Generation Lifecycle](docs/reliable-maintenance-preload-generations.md)
 - [Performance and Benchmarks](docs/performance/README.md)
 - [Testing and Validation](docs/testing-and-validation.md)
-- [Release Readiness Plan](docs/release-readiness-plan.md)
+- [Engineering Plan And Issue Ledger](docs/convergent-segmented-index-implementation-plan.md)
 - [Changelog](CHANGELOG.md)
 - [Security Policy](SECURITY.md)
 

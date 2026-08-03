@@ -34,7 +34,7 @@ semantic postings without introducing a second query or mutation lifecycle.
   implemented architecture for incremental segments, bounded fragmented reads,
   asynchronous semantic completion, and peak-performance fold.
 - [Convergent segmented implementation plan](convergent-segmented-index-implementation-plan.md):
-  completed phase, issue, decision, and evidence ledger for that redesign.
+  sole current engineering plan, issue, decision, and evidence ledger.
 - [Index policy](index-policy.md): BM25 consistency and eventual-only SAE.
 - [Model-backed operations](examples/model-backed-operations-guide.md):
   concurrent build, progress, CRUD, health, replication, and teardown.
@@ -48,8 +48,6 @@ semantic postings without introducing a second query or mutation lifecycle.
 ## Develop And Release
 
 - [Contribution](contribution.md): build and release workflow.
-- [Release readiness](release-readiness-plan.md): current release stop
-  conditions.
 - [Performance](performance/README.md): benchmark scope and evidence.
 - [Security policy](../SECURITY.md): private vulnerability reporting.
 - [Changelog](../CHANGELOG.md): user-visible release history.
@@ -59,6 +57,7 @@ semantic postings without introducing a second query or mutation lifecycle.
 Research reports are historical evidence, not additional product APIs:
 
 - [Research reports](research-reports/README.md);
+- [closed engineering plans](archive/engineering/README.md);
 - [machine artifact manifest](research-artifacts/README.md);
 - [historical source manifest](research-source/README.md).
 

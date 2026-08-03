@@ -16,15 +16,21 @@ here before it is fixed. An item closes only with reproducible evidence.
 - `CSG-I114` (`P2`, in progress): continue only cohesive, behavior-preserving
   authority extraction from `ii42_am.c`; the qualified product path is not
   blocked by this post-beta maintainability work.
-- `CSG-I131` (`P3`, pending): remove the write-only VACUUM refresh statistic
-  and wake the existing bounded maintenance scheduler immediately after
-  retirement work is committed.
 - `CSG-I132` (`P2`, deferred): evaluate PostgreSQL parallel heap build,
   parallel VACUUM discovery, and parallel AM scan after beta. Their absence is
   an accepted scale boundary, not a correctness or release blocker.
 
 All other engineering planning documents are closed historical evidence. This
 file is the only current TODO and decision authority.
+
+### Planning Authority Inventory
+
+The 2026-08-03 tracked-file audit found 118 names containing `plan`, `todo`,
+`roadmap`, or `checklist`: 115 are research-archive evidence, one is the
+`test_query_planner_contract.py` filename, and two were engineering plans. The
+closed release-readiness ledger is now archived under `docs/archive/`; this is
+the sole active engineering plan. The only non-resolved items are `CSG-I114`
+(`In progress`) and `CSG-I132` (`Deferred`).
 
 ## Completion Rule
 
@@ -46,6 +52,7 @@ The plan is complete when:
 - SAE never has that fallback. Model sessions, tokenizers, runtime queues,
   exact-root registries, and derived residency are owned by postmaster-started
   shared-runtime workers. If that service is unavailable, SAE fails closed.
+  The current runtime ABI version 15 is owned by the shared service.
   Relation pages and the checked root remain posting authority; the runtime
   does not own a complete mutable unified cache.
 - Ordinary BM25 and SAE queries retain only bounded query scratch. They must
@@ -7590,7 +7597,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I128 | P1 | The source-migration maturity smoke treated `generation.docs` as the current live row count immediately after one maintenance call. On v3 that field is explicitly scoped to the immutable `sealed_generation`, while committed CRUD is already query-visible through linked L0 and one bounded maintenance call may publish a derived view before a later call compacts it. The stale assertion rejected a healthy query-ready index with legal pending debt. | Readiness, immediate live-query parity, and sealed-generation convergence are now separate gates. The focused installed-package replay proves exact old/new CRUD scores before compaction, then records `active_l0_rotated` and `pending_l0_sealed` as two bounded phases before requiring four sealed documents and zero linked-L0/pending debt. The gate passes at `/tmp/ii42-arch4-final-product-maturity.source-migration-fixed.json` without changing product maintenance behavior. | Resolved |
 | CSG-I129 | P1 | The eventual semantic-quarantine smoke held the public session-level maintenance guard on one connection, then executed `VACUUM` on a second connection. Since CSG-I121 correctly placed convergent VACUUM under the same per-index maintenance authority, the second backend waited indefinitely on the guard held deliberately by the test. | The product lock boundary remains unchanged. Test-owned VACUUM now runs through the same maintenance session that owns the reentrant advisory guard, while mutations and diagnostics stay on the writer connection. `release_guard()` also proves that ownership is fully released. Two focused installed-package runs complete in about 17 seconds and pass row-local retry/delete, REINDEX, restart recovery, final zero debt, and guard release at `/tmp/ii42-arch4-final-product-maturity-v2.semantic-quarantine-fixed-v2.json`. | Resolved |
 | CSG-I130 | P1 | The 50k production-model medium gate performed one UPDATE and one DELETE, ran plain `VACUUM`, then required the sealed unified posting count to equal the heap live count. PostgreSQL may skip index cleanup under `INDEX_CLEANUP AUTO` when only two versions are dead; the observed healthy zero-delta root therefore retained exactly 50,002 physical records while the heap had 50,000 live rows. | MVCC query visibility remains independent from physical retirement, and the retirement-specific gate now requests `VACUUM (INDEX_CLEANUP ON)`. The full 50k installed-package replay reaches 50,000 sealed and posting records, zero linked-L0 and semantic debt, exact query diagnostics, and REINDEX parity at `/tmp/ii42-arch4-final-product-maturity-v3.medium-lifecycle-fixed.json`. Build and REINDEX each take about 138 seconds; bounded maintenance takes 2.19 seconds. | Resolved |
-| CSG-I131 | P3 | `ii42_am_vacuum_stats.needs_refresh` is written after convergent VACUUM retirement but never read. Correctness and eventual physical reclamation are preserved by periodic reconciliation, but successful VACUUM does not immediately wake the existing maintenance path. | Remove the dead statistic and use the existing transaction-safe background-maintenance hint after VACUUM records one or more retirements. The hint must remain coalesced, launch only after commit, and add no scheduler or lifecycle authority. Prove the source boundary and focused VACUUM lifecycle. | Pending |
+| CSG-I131 | P3 | `ii42_am_vacuum_stats.needs_refresh` is written after convergent VACUUM retirement but never read. Correctness and eventual physical reclamation are preserved by periodic reconciliation, but successful VACUUM does not immediately wake the existing maintenance path. | The dead statistic is removed. A non-empty tracked retirement now marks the existing coalesced maintenance hint and uses the existing transaction callback for post-commit worker launch; abort remains harmless because workers recheck durable debt. Product inventory passes, the staged source builds, and `/tmp/ii42-vacuum-wakeup-smoke.json` passes all 80 page-native lifecycle gates including CRUD retirement and VACUUM convergence. | Resolved |
 | CSG-I132 | P2 | PostgreSQL parallel heap build, parallel VACUUM discovery, and parallel AM scan are not implemented. Large first builds and document-COW VACUUM discovery remain single-process even though ordinary incremental maintenance is bounded. | Preserve this as a post-beta scale investigation. Add parallelism only behind PostgreSQL AM contracts and the existing single-root publication authority; do not introduce another index lifecycle or weaken exact scoring. | Deferred |
 
 ### CSG-I119 closure slices

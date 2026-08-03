@@ -4,7 +4,7 @@ Date: 2026-03-23
 
 > Historical benchmark. Its original follow-up scope was closed by the
 > 2026-07-27 unified-lifecycle qualification in
-> [II-42 Public Release Readiness Plan](../../release-readiness-plan.md).
+> [Eventual SAE Release Readiness History](../../archive/engineering/eventual-sae-release-readiness-history.md).
 > The section below records what remained at the time; it is not the current
 > product planning queue.
 

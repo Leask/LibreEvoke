@@ -137,8 +137,9 @@ Detailed benchmark evidence and release-readiness checks should link to
 [Testing and Validation](testing-and-validation.md) rather than duplicating
 their contents here.
 
-The complete public-release gates and stop conditions are maintained in the
-[Release Readiness Plan](release-readiness-plan.md).
+The complete public-release gates, stop conditions, and open issues are
+maintained in the
+[Engineering Plan And Issue Ledger](convergent-segmented-index-implementation-plan.md).
 
 Release and deployment changes must preserve the
 [BM25 migration contract](upgrading.md). The mutable lifecycle suite must
