@@ -2032,6 +2032,12 @@ def check_c_contract(errors: list[str]) -> None:
         'ii42_am_automatic_policy_enabled': 1,
         'ii42_am_foreground_maintenance_enabled': 1,
     }
+    maintenance_meta_callers = {
+        'ii42_am_lock_append': 2,
+        'ii42_am_unlock_append': 4,
+        'ii42_am_pin_maintenance_xact': 1,
+        'ii42_am_maintenance_tracking_enabled': 1,
+    }
     for authority, am_caller_count in maintenance_authorities.items():
         definition = re.compile(
             rf'\n(?:bool|void|LOCKMODE|LockAcquireResult)\n'
@@ -2053,10 +2059,17 @@ def check_c_contract(errors: list[str]) -> None:
                 f'{AM_MAINTENANCE_HEADER_PATH.name}: {authority} does not '
                 'have one typed declaration'
             )
-        if source.count(f'{authority}(') != am_caller_count:
+        meta_caller_count = maintenance_meta_callers.get(authority, 0)
+        expected_am_caller_count = am_caller_count - meta_caller_count
+        if source.count(f'{authority}(') != expected_am_caller_count:
             errors.append(
                 f'{AM_SOURCE_PATH.name}: {authority} caller count changed '
-                f'from {am_caller_count}'
+                f'from {expected_am_caller_count}'
+            )
+        if meta_source.count(f'{authority}(') != meta_caller_count:
+            errors.append(
+                f'{AM_META_SOURCE_PATH.name}: {authority} caller count '
+                f'changed from {meta_caller_count}'
             )
     for layout in (
         '#define II42_AM_APPEND_LOCK_TAG UINT32_C(0x32534241)',
@@ -3379,6 +3392,85 @@ def check_c_contract(errors: list[str]) -> None:
                     f'{AM_META_SOURCE_PATH.name}: rebuild metapage '
                     f'publication acquired forbidden authority: {forbidden!r}'
                 )
+    meta_mutation_functions = (
+        'ii42_am_note_maintenance_activity',
+        'ii42_am_mark_stale',
+        'ii42_am_get_stats',
+    )
+    for function in meta_mutation_functions:
+        definition = re.compile(
+            rf'\nvoid\n{re.escape(function)}\('
+        )
+        owners = [
+            path
+            for path, implementation_source in all_c_sources.items()
+            if definition.search(implementation_source)
+        ]
+        if owners != [AM_META_SOURCE_PATH]:
+            owner_names = ', '.join(path.name for path in owners)
+            errors.append(
+                f'{function}: metapage mutation/projection does not have '
+                f'one owner: {owner_names or "<none>"}'
+            )
+        if meta_header.count(f'{function}(') != 1:
+            errors.append(
+                f'{AM_META_HEADER_PATH.name}: metapage mutation/projection '
+                f'does not have one declaration: {function}'
+            )
+    meta_mutation_start = meta_source.find(
+        '\nstatic void\nii42_am_update_meta_flags('
+    )
+    meta_mutation_end = meta_source.find(
+        '\n\nuint64\nii42_am_next_rebuild_count(',
+        meta_mutation_start,
+    )
+    if meta_mutation_start < 0 or meta_mutation_end < 0:
+        errors.append(
+            f'{AM_META_SOURCE_PATH.name}: metapage mutation/projection '
+            'closure not found'
+        )
+    else:
+        meta_mutation_block = meta_source[
+            meta_mutation_start:meta_mutation_end
+        ]
+        for required in (
+            'ii42_am_lock_append(indexRelation);',
+            'LockBuffer(buffer, BUFFER_LOCK_EXCLUSIVE);',
+            'ii42_am_mark_buffer_dirty_with_wal(indexRelation, buffer);',
+            'ii42_am_maintenance_tracking_enabled(indexRelation)',
+            'ii42_am_pin_maintenance_xact(indexRelation);',
+            'ii42_am_meta_saturating_add_u32(',
+            'ii42_am_update_meta_flags(',
+            'II42_AM_FLAG_STALE',
+            'stats->num_index_tuples = meta.num_docs;',
+        ):
+            if required not in meta_mutation_block:
+                errors.append(
+                    f'{AM_META_SOURCE_PATH.name}: metapage mutation/'
+                    f'projection is missing {required!r}'
+                )
+        for forbidden in (
+            'ii42_am_schedule',
+            'ii42_am_try_maintain',
+            'ii42_am_work_hint',
+            'ii42_am_publish',
+            'ii42_runtime',
+            'ii42_model',
+            'table_index_build_scan',
+            'heap_beginscan',
+            'ii42_page_query',
+            'ii42_segment_pages_',
+            'ambulkdelete',
+        ):
+            if forbidden in meta_mutation_block:
+                errors.append(
+                    f'{AM_META_SOURCE_PATH.name}: metapage mutation/'
+                    f'projection acquired forbidden authority: {forbidden!r}'
+                )
+        meta_read_source = meta_read_source.replace(
+            meta_mutation_block,
+            '',
+        )
     if accounting_start >= 0 and accounting_end >= 0:
         meta_read_source = meta_read_source.replace(accounting_block, '')
     if debt_start >= 0 and debt_end >= 0:
@@ -3706,7 +3798,7 @@ def check_c_contract(errors: list[str]) -> None:
                     f'closure acquired forbidden authority: {forbidden!r}'
                 )
         expected_am_calls = {
-            'ii42_am_mark_buffer_dirty_with_wal': 2,
+            'ii42_am_mark_buffer_dirty_with_wal': 0,
             'ii42_am_write_page_at': 0,
             'ii42_am_write_init_page_at': 1,
             'ii42_am_write_new_page': 0,

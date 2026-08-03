@@ -3,6 +3,7 @@
 
 #include "postgres.h"
 
+#include "access/genam.h"
 #include "storage/buf.h"
 #include "utils/rel.h"
 
@@ -83,6 +84,16 @@ ii42_status ii42_am_segment_read_root_from_meta(
 void ii42_am_read_meta(
     Relation indexRelation,
     ii42_am_meta_page *meta_out
+);
+void ii42_am_note_maintenance_activity(
+    Relation indexRelation,
+    uint32 pending_write_add,
+    uint32 pending_delete_add
+);
+void ii42_am_mark_stale(Relation indexRelation);
+void ii42_am_get_stats(
+    Relation indexRelation,
+    IndexBulkDeleteResult *stats
 );
 void ii42_am_lock_generation_barrier(Relation indexRelation);
 void ii42_am_unlock_generation_barrier(Relation indexRelation);

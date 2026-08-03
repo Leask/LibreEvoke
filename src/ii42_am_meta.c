@@ -10,6 +10,7 @@
 #include "utils/rel.h"
 
 #include "ii42_am_meta.h"
+#include "ii42_am_maintenance.h"
 #include "ii42_am_options.h"
 #include "ii42_segment_pages.h"
 
@@ -666,6 +667,145 @@ ii42_am_read_meta(
         ii42_am_relation_nblocks(indexRelation)
     );
     UnlockReleaseBuffer(buffer);
+}
+
+static void
+ii42_am_update_meta_flags(
+    Relation indexRelation,
+    uint16 set_mask,
+    uint16 clear_mask
+)
+{
+    Buffer buffer;
+    Page page;
+    ii42_am_meta_page *meta;
+    uint16 next_flags;
+
+    ii42_am_lock_append(indexRelation);
+    buffer = ReadBufferExtended(indexRelation, MAIN_FORKNUM, 0, RBM_NORMAL, NULL);
+    LockBuffer(buffer, BUFFER_LOCK_EXCLUSIVE);
+    page = BufferGetPage(buffer);
+    meta = (ii42_am_meta_page *) PageGetContents(page);
+
+    if (meta->magic != II42_AM_MAGIC ||
+        meta->version != II42_AM_VERSION ||
+        meta->page_kind != II42_AM_PAGE_META)
+    {
+        UnlockReleaseBuffer(buffer);
+        ii42_am_unlock_append(indexRelation);
+        ereport(ERROR, (errmsg("invalid ii42 index metapage")));
+    }
+
+    next_flags = (uint16) ((meta->flags | set_mask) & ~clear_mask);
+    if (meta->flags != next_flags)
+    {
+        START_CRIT_SECTION();
+        meta->flags = next_flags;
+        ii42_am_mark_buffer_dirty_with_wal(indexRelation, buffer);
+        END_CRIT_SECTION();
+    }
+    UnlockReleaseBuffer(buffer);
+    ii42_am_unlock_append(indexRelation);
+}
+
+void
+ii42_am_note_maintenance_activity(
+    Relation indexRelation,
+    uint32 pending_write_add,
+    uint32 pending_delete_add
+)
+{
+    Buffer buffer;
+    Page page;
+    ii42_am_meta_page *meta;
+
+    if (RelationGetNumberOfBlocks(indexRelation) == 0)
+    {
+        return;
+    }
+
+    /*
+     * Automatic v3 maintenance derives exact debt from linked-L0. These
+     * metapage counters remain only for manual-consistency stale accounting,
+     * where no query-visible L0 record is published by foreground mutation.
+     */
+    if (ii42_am_maintenance_tracking_enabled(indexRelation))
+    {
+        return;
+    }
+
+    ii42_am_pin_maintenance_xact(indexRelation);
+    ii42_am_lock_append(indexRelation);
+    buffer = ReadBufferExtended(indexRelation, MAIN_FORKNUM, 0, RBM_NORMAL, NULL);
+    LockBuffer(buffer, BUFFER_LOCK_EXCLUSIVE);
+    page = BufferGetPage(buffer);
+    meta = (ii42_am_meta_page *) PageGetContents(page);
+
+    if (meta->magic != II42_AM_MAGIC ||
+        meta->version != II42_AM_VERSION ||
+        meta->page_kind != II42_AM_PAGE_META)
+    {
+        UnlockReleaseBuffer(buffer);
+        ii42_am_unlock_append(indexRelation);
+        ereport(ERROR, (errmsg("invalid ii42 index metapage")));
+    }
+
+    START_CRIT_SECTION();
+    meta->pending_write_tuples = ii42_am_meta_saturating_add_u32(
+        meta->pending_write_tuples,
+        pending_write_add
+    );
+    meta->pending_delete_tuples = ii42_am_meta_saturating_add_u32(
+        meta->pending_delete_tuples,
+        pending_delete_add
+    );
+    ii42_am_mark_buffer_dirty_with_wal(indexRelation, buffer);
+    END_CRIT_SECTION();
+    UnlockReleaseBuffer(buffer);
+    ii42_am_unlock_append(indexRelation);
+}
+
+void
+ii42_am_mark_stale(Relation indexRelation)
+{
+    ii42_am_meta_page meta;
+
+    if (RelationGetNumberOfBlocks(indexRelation) == 0)
+    {
+        return;
+    }
+
+    ii42_am_read_meta(indexRelation, &meta);
+    if ((meta.flags & II42_AM_FLAG_STALE) != 0)
+    {
+        return;
+    }
+
+    ii42_am_update_meta_flags(
+        indexRelation,
+        II42_AM_FLAG_STALE,
+        0
+    );
+}
+
+void
+ii42_am_get_stats(
+    Relation indexRelation,
+    IndexBulkDeleteResult *stats
+)
+{
+    ii42_am_meta_page meta;
+
+    if (RelationGetNumberOfBlocks(indexRelation) == 0)
+    {
+        memset(stats, 0, sizeof(*stats));
+        stats->num_pages = 0;
+        return;
+    }
+
+    ii42_am_read_meta(indexRelation, &meta);
+    stats->num_pages = RelationGetNumberOfBlocks(indexRelation);
+    stats->num_index_tuples = meta.num_docs;
 }
 
 uint64
