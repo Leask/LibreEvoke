@@ -8,6 +8,7 @@
 #include "port/atomics.h"
 #include "storage/ipc.h"
 #include "storage/shmem.h"
+#include "utils/backend_status.h"
 #include "utils/builtins.h"
 #include "utils/timestamp.h"
 
@@ -113,6 +114,12 @@ typedef struct ii42_am_scheduler_control
 
 static ii42_am_scheduler_control *ii42_scheduler = NULL;
 static LWLock *ii42_scheduler_lock = NULL;
+static bool ii42_scheduler_process_counted_active = false;
+static bool ii42_scheduler_process_launch_reserved = false;
+static bool ii42_scheduler_process_worker_exit_registered = false;
+static bool ii42_scheduler_process_launch_exit_registered = false;
+static ii42_am_scheduler_worker_phase ii42_scheduler_process_phase =
+    II42_AM_SCHEDULER_WORKER_IDLE;
 
 static bool
 ii42_am_scheduler_valid_work_class(uint8 flag)
@@ -1531,6 +1538,134 @@ ii42_am_scheduler_set_last_maintenance_db_oid(Oid database_oid)
     LWLockAcquire(ii42_scheduler_lock, LW_EXCLUSIVE);
     ii42_scheduler->last_maintenance_db_oid = database_oid;
     LWLockRelease(ii42_scheduler_lock);
+}
+
+static void
+ii42_am_scheduler_process_report_phase(
+    ii42_am_scheduler_worker_phase phase
+)
+{
+    const char *appname;
+    const char *activity;
+    BackendState state;
+
+    switch (phase)
+    {
+        case II42_AM_SCHEDULER_WORKER_PRELOAD:
+            appname = "ii42 preload";
+            activity = "auto-preload";
+            state = STATE_RUNNING;
+            break;
+        case II42_AM_SCHEDULER_WORKER_MAINTENANCE:
+            appname = "ii42 maintenance";
+            activity = "index maintenance";
+            state = STATE_RUNNING;
+            break;
+        case II42_AM_SCHEDULER_WORKER_IDLE:
+        default:
+            appname = "ii42 background";
+            activity = "idle";
+            state = STATE_IDLE;
+            break;
+    }
+
+    pgstat_report_appname(appname);
+    pgstat_report_activity(state, activity);
+}
+
+void
+ii42_am_scheduler_process_set_phase(
+    ii42_am_scheduler_worker_phase phase
+)
+{
+    if (ii42_scheduler_process_phase != phase)
+    {
+        ii42_am_scheduler_change_worker_phase(
+            ii42_scheduler_process_phase,
+            phase
+        );
+        ii42_scheduler_process_phase = phase;
+    }
+    ii42_am_scheduler_process_report_phase(phase);
+}
+
+void
+ii42_am_scheduler_process_note_started(void)
+{
+    if (!ii42_am_scheduler_available() ||
+        ii42_scheduler_process_counted_active)
+    {
+        return;
+    }
+    ii42_am_scheduler_note_worker_started();
+    ii42_scheduler_process_counted_active = true;
+}
+
+void
+ii42_am_scheduler_process_note_finished(void)
+{
+    ii42_am_scheduler_process_set_phase(
+        II42_AM_SCHEDULER_WORKER_IDLE
+    );
+    if (!ii42_scheduler_process_counted_active)
+    {
+        return;
+    }
+    ii42_am_scheduler_note_worker_finished();
+    ii42_scheduler_process_counted_active = false;
+}
+
+static void
+ii42_am_scheduler_process_worker_exit(int code, Datum arg)
+{
+    (void) code;
+    (void) arg;
+    ii42_am_scheduler_process_note_finished();
+}
+
+void
+ii42_am_scheduler_process_initialize(void)
+{
+    ii42_am_scheduler_process_set_phase(
+        II42_AM_SCHEDULER_WORKER_IDLE
+    );
+    if (ii42_scheduler_process_worker_exit_registered)
+    {
+        return;
+    }
+    before_shmem_exit(ii42_am_scheduler_process_worker_exit, 0);
+    ii42_scheduler_process_worker_exit_registered = true;
+}
+
+void
+ii42_am_scheduler_process_release_worker_launch(void)
+{
+    if (!ii42_scheduler_process_launch_reserved)
+    {
+        return;
+    }
+    ii42_am_scheduler_release_worker_launch();
+    ii42_scheduler_process_launch_reserved = false;
+}
+
+static void
+ii42_am_scheduler_process_launch_exit(int code, Datum arg)
+{
+    (void) code;
+    (void) arg;
+    ii42_am_scheduler_process_release_worker_launch();
+}
+
+void
+ii42_am_scheduler_process_adopt_worker_launch(void)
+{
+    ii42_scheduler_process_launch_reserved = true;
+    if (ii42_scheduler_process_launch_exit_registered)
+    {
+        return;
+    }
+    before_shmem_exit(ii42_am_scheduler_process_launch_exit, 0);
+    ii42_scheduler_process_launch_exit_registered = true;
 }
 
 void

@@ -385,13 +385,6 @@ typedef struct ii42_am_shared_delta_publish_result
     bool tombstone_delta_published;
 } ii42_am_shared_delta_publish_result;
 
-typedef enum ii42_am_background_worker_phase
-{
-    II42_AM_WORKER_PHASE_IDLE = 0,
-    II42_AM_WORKER_PHASE_PRELOAD,
-    II42_AM_WORKER_PHASE_INDEX_MAINTENANCE
-} ii42_am_background_worker_phase;
-
 typedef enum ii42_am_auto_preload_attempt
 {
     II42_AM_AUTO_PRELOAD_NONE = 0,
@@ -1180,16 +1173,9 @@ static void ii42_am_assign_maintenance_worker_limit(
 );
 static int ii42_am_maintenance_timer_interval(void);
 static int ii42_am_preload_timer_interval(void);
-static uint32 ii42_am_active_background_workers(void);
-static bool ii42_am_try_reserve_maintenance_worker_launch(void);
-static void ii42_am_release_maintenance_worker_launch(void);
 static bool ii42_am_try_maintenance_worker_slot(int *slot_out);
 static void ii42_am_release_maintenance_worker_slot(int slot);
-static void ii42_am_register_maintenance_worker_exit(void);
 static int ii42_am_maintenance_worker_due_indexes(void);
-static void ii42_am_note_background_worker_phase(
-    ii42_am_background_worker_phase phase
-);
 static bool ii42_am_maintenance_result_counts(text *result);
 static void ii42_am_append_convergent_l0_upsert(
     Relation indexRelation,
@@ -1214,19 +1200,12 @@ static bool ii42_am_maintenance_gucs_initialized = false;
 static bool ii42_am_runtime_gucs_initialized = false;
 static char *ii42_semantic_model_path = NULL;
 static ii42_am_sae_lexical_mapper *ii42_am_sae_lexical_mapper_cache = NULL;
-static bool ii42_am_maintenance_worker_counted_active = false;
-static bool ii42_am_maintenance_worker_launch_reserved = false;
-static bool ii42_am_maintenance_worker_exit_registered = false;
-static bool ii42_am_maintenance_launch_exit_registered = false;
 static bool ii42_am_cache_exit_registered = false;
 static ii42_am_local_posting_heat
     ii42_am_local_posting_heat_entries[
         II42_AM_POSTING_HEAT_LOCAL_CAPACITY
     ];
 static uint32 ii42_am_local_posting_heat_query_count = 0;
-static ii42_am_background_worker_phase
-    ii42_am_current_worker_phase =
-        II42_AM_WORKER_PHASE_IDLE;
 static int ii42_maintenance_worker_limit =
     II42_AM_DEFAULT_MAINTENANCE_WORKER_LIMIT;
 static int ii42_maintenance_timer_interval_ms =
@@ -3745,7 +3724,8 @@ ii42_am_launch_background_maintenance(
     {
         return false;
     }
-    if (!ii42_am_try_reserve_maintenance_worker_launch())
+    if (!ii42_am_scheduler_try_reserve_worker_launch(
+            ii42_am_effective_maintenance_worker_limit()))
     {
         return false;
     }
@@ -3790,7 +3770,7 @@ ii42_am_launch_background_maintenance(
 
     if (!RegisterDynamicBackgroundWorker(&worker, NULL))
     {
-        ii42_am_release_maintenance_worker_launch();
+        ii42_am_scheduler_release_worker_launch();
         ereport(
             DEBUG1,
             (errmsg("ii42 could not launch maintenance worker"))
@@ -36217,170 +36197,6 @@ ii42_am_maintenance_worker_due_indexes(void)
     return maintained;
 }
 
-static void
-ii42_am_report_background_worker_phase(
-    ii42_am_background_worker_phase phase
-)
-{
-    const char *appname;
-    const char *activity;
-    BackendState state;
-
-    switch (phase)
-    {
-        case II42_AM_WORKER_PHASE_PRELOAD:
-            appname = "ii42 preload";
-            activity = "auto-preload";
-            state = STATE_RUNNING;
-            break;
-        case II42_AM_WORKER_PHASE_INDEX_MAINTENANCE:
-            appname = "ii42 maintenance";
-            activity = "index maintenance";
-            state = STATE_RUNNING;
-            break;
-        case II42_AM_WORKER_PHASE_IDLE:
-        default:
-            appname = "ii42 background";
-            activity = "idle";
-            state = STATE_IDLE;
-            break;
-    }
-
-    pgstat_report_appname(appname);
-    pgstat_report_activity(state, activity);
-}
-
-static void
-ii42_am_note_background_worker_phase(
-    ii42_am_background_worker_phase phase
-)
-{
-    if (ii42_am_current_worker_phase != phase)
-    {
-        ii42_am_scheduler_change_worker_phase(
-            (ii42_am_scheduler_worker_phase)
-                ii42_am_current_worker_phase,
-            (ii42_am_scheduler_worker_phase) phase
-        );
-        ii42_am_current_worker_phase = phase;
-    }
-    ii42_am_report_background_worker_phase(phase);
-}
-
-static void
-ii42_am_note_maintenance_worker_started(void)
-{
-    if (!ii42_am_scheduler_available() ||
-        ii42_am_maintenance_worker_counted_active)
-    {
-        return;
-    }
-    ii42_am_scheduler_note_worker_started();
-    ii42_am_maintenance_worker_counted_active = true;
-}
-
-static void
-ii42_am_note_maintenance_worker_finished(void)
-{
-    ii42_am_note_background_worker_phase(II42_AM_WORKER_PHASE_IDLE);
-    if (!ii42_am_maintenance_worker_counted_active)
-    {
-        return;
-    }
-    ii42_am_scheduler_note_worker_finished();
-    ii42_am_maintenance_worker_counted_active = false;
-}
-
-static void
-ii42_am_maintenance_worker_shmem_exit(int code, Datum arg)
-{
-    (void) code;
-    (void) arg;
-    ii42_am_note_maintenance_worker_finished();
-}
-
-static void
-ii42_am_register_maintenance_worker_exit(void)
-{
-    if (ii42_am_maintenance_worker_exit_registered)
-    {
-        return;
-    }
-    before_shmem_exit(ii42_am_maintenance_worker_shmem_exit, 0);
-    ii42_am_maintenance_worker_exit_registered = true;
-}
-
-static uint32
-ii42_am_active_background_workers(void)
-{
-    return ii42_am_scheduler_active_workers();
-}
-
-static bool
-ii42_am_try_reserve_maintenance_worker_launch(void)
-{
-    return ii42_am_scheduler_try_reserve_worker_launch(
-        ii42_am_effective_maintenance_worker_limit()
-    );
-}
-
-static void
-ii42_am_release_maintenance_worker_launch(void)
-{
-    ii42_am_scheduler_release_worker_launch();
-}
-
-static void
-ii42_am_release_current_maintenance_worker_launch(void)
-{
-    if (!ii42_am_maintenance_worker_launch_reserved)
-    {
-        return;
-    }
-
-    ii42_am_release_maintenance_worker_launch();
-    ii42_am_maintenance_worker_launch_reserved = false;
-}
-
-static void
-ii42_am_maintenance_launch_shmem_exit(int code, Datum arg)
-{
-    (void) code;
-    (void) arg;
-
-    /*
-     * Dynamic worker registration increments the pending-launch reservation
-     * before PostgreSQL starts the worker process. Register this early so
-     * connection-init failures or other pre-transaction exits do not leave a
-     * slot reserved until the timeout-based prune path notices it.
-     */
-    ii42_am_release_current_maintenance_worker_launch();
-}
-
-static void
-ii42_am_register_maintenance_launch_exit(void)
-{
-    if (ii42_am_maintenance_launch_exit_registered)
-    {
-        return;
-    }
-
-    before_shmem_exit(ii42_am_maintenance_launch_shmem_exit, 0);
-    ii42_am_maintenance_launch_exit_registered = true;
-}
-
-static Oid
-ii42_am_last_maintenance_db_oid(void)
-{
-    return ii42_am_scheduler_last_maintenance_db_oid();
-}
-
-static void
-ii42_am_set_last_maintenance_db_oid(Oid db_oid)
-{
-    ii42_am_scheduler_set_last_maintenance_db_oid(db_oid);
-}
-
 PGDLLEXPORT void
 ii42_maintenance_worker_main(Datum main_arg)
 {
@@ -36407,18 +36223,14 @@ ii42_maintenance_worker_main(Datum main_arg)
     {
         return;
     }
-    ii42_am_maintenance_worker_launch_reserved = true;
-    ii42_am_register_maintenance_launch_exit();
+    ii42_am_scheduler_process_adopt_worker_launch();
 
     BackgroundWorkerInitializeConnectionByOid(
         args.db_oid,
         args.user_oid,
         0
     );
-    ii42_am_note_background_worker_phase(
-        II42_AM_WORKER_PHASE_IDLE
-    );
-    ii42_am_register_maintenance_worker_exit();
+    ii42_am_scheduler_process_initialize();
     cleanup = palloc0(sizeof(*cleanup));
     cleanup->worker_slot = -1;
 
@@ -36429,16 +36241,16 @@ ii42_maintenance_worker_main(Datum main_arg)
         if (!ii42_am_try_maintenance_worker_slot(
                 &cleanup->worker_slot))
         {
-            ii42_am_release_current_maintenance_worker_launch();
+            ii42_am_scheduler_process_release_worker_launch();
             CommitTransactionCommand();
             transaction_started = false;
         }
         else
         {
             slot_acquired = true;
-            ii42_am_note_maintenance_worker_started();
+            ii42_am_scheduler_process_note_started();
             counted_active = true;
-            ii42_am_release_current_maintenance_worker_launch();
+            ii42_am_scheduler_process_release_worker_launch();
             PushActiveSnapshot(GetTransactionSnapshot());
             pushed_snapshot = true;
             ii42_init_reloptions();
@@ -36454,23 +36266,23 @@ ii42_maintenance_worker_main(Datum main_arg)
             {
                 int preload_result;
 
-                ii42_am_note_background_worker_phase(
-                    II42_AM_WORKER_PHASE_PRELOAD
+                ii42_am_scheduler_process_set_phase(
+                    II42_AM_SCHEDULER_WORKER_PRELOAD
                 );
                 preload_result = ii42_am_auto_preload_due_indexes();
                 if (preload_result == 0 &&
                     args.allow_maintenance &&
                     !RecoveryInProgress())
                 {
-                    ii42_am_note_background_worker_phase(
-                        II42_AM_WORKER_PHASE_INDEX_MAINTENANCE
+                    ii42_am_scheduler_process_set_phase(
+                        II42_AM_SCHEDULER_WORKER_MAINTENANCE
                     );
                     (void) ii42_am_maintenance_worker_due_indexes();
                 }
             }
             PopActiveSnapshot();
             pushed_snapshot = false;
-            ii42_am_note_maintenance_worker_finished();
+            ii42_am_scheduler_process_note_finished();
             counted_active = false;
             ii42_am_release_maintenance_worker_slot(
                 cleanup->worker_slot
@@ -36490,7 +36302,7 @@ ii42_maintenance_worker_main(Datum main_arg)
         }
         if (counted_active)
         {
-            ii42_am_note_maintenance_worker_finished();
+            ii42_am_scheduler_process_note_finished();
         }
         if (slot_acquired)
         {
@@ -36498,7 +36310,7 @@ ii42_maintenance_worker_main(Datum main_arg)
                 cleanup->worker_slot
             );
         }
-        ii42_am_release_current_maintenance_worker_launch();
+        ii42_am_scheduler_process_release_worker_launch();
         if (transaction_started)
         {
             AbortCurrentTransaction();
@@ -36545,7 +36357,7 @@ ii42_maintenance_supervisor_main(Datum main_arg)
 
             allow_maintenance = !RecoveryInProgress();
             limit = ii42_am_effective_maintenance_worker_limit();
-            active = ii42_am_active_background_workers();
+            active = ii42_am_scheduler_active_workers();
             available = limit - (int) Min(active, (uint32) limit);
             if (available > 0)
             {
@@ -36595,7 +36407,8 @@ ii42_maintenance_supervisor_main(Datum main_arg)
                 SPI_finish();
                 spi_connected = false;
 
-                last_db_oid = ii42_am_last_maintenance_db_oid();
+                last_db_oid =
+                    ii42_am_scheduler_last_maintenance_db_oid();
                 for (i = 0; i < db_count; i++)
                 {
                     if (db_oids[i] > last_db_oid)
@@ -36618,7 +36431,9 @@ ii42_maintenance_supervisor_main(Datum main_arg)
                             BOOTSTRAP_SUPERUSERID,
                             allow_maintenance))
                     {
-                        ii42_am_set_last_maintenance_db_oid(db_oid);
+                        ii42_am_scheduler_set_last_maintenance_db_oid(
+                            db_oid
+                        );
                     }
                 }
 

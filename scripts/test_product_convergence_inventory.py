@@ -1995,6 +1995,96 @@ def check_c_contract(errors: list[str]) -> None:
                 f'{AM_SCHEDULER_HEADER_PATH.name}: scheduler typed boundary '
                 f'must declare one {required!r}'
             )
+    scheduler_process_retired = (
+        'ii42_am_background_worker_phase',
+        'II42_AM_WORKER_PHASE_',
+        'ii42_am_maintenance_worker_counted_active',
+        'ii42_am_maintenance_worker_launch_reserved',
+        'ii42_am_maintenance_worker_exit_registered',
+        'ii42_am_maintenance_launch_exit_registered',
+        'ii42_am_current_worker_phase',
+        'ii42_am_register_maintenance_launch_exit',
+        'ii42_am_note_background_worker_phase',
+        'ii42_am_register_maintenance_worker_exit',
+        'ii42_am_release_current_maintenance_worker_launch',
+        'ii42_am_note_maintenance_worker_started',
+        'ii42_am_note_maintenance_worker_finished',
+        'ii42_am_active_background_workers',
+        'ii42_am_last_maintenance_db_oid',
+        'ii42_am_set_last_maintenance_db_oid',
+    )
+    for retired in scheduler_process_retired:
+        if retired in source:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: scheduler process authority leaked '
+                f'into AM: {retired!r}'
+            )
+    for required in (
+        'static bool ii42_scheduler_process_counted_active = false;',
+        'static bool ii42_scheduler_process_launch_reserved = false;',
+        'static bool '
+        'ii42_scheduler_process_worker_exit_registered = false;',
+        'static bool '
+        'ii42_scheduler_process_launch_exit_registered = false;',
+        'static ii42_am_scheduler_worker_phase '
+        'ii42_scheduler_process_phase =',
+    ):
+        if scheduler_source.count(required) != 1:
+            errors.append(
+                f'{AM_SCHEDULER_SOURCE_PATH.name}: scheduler process state '
+                f'must own one {required!r}'
+            )
+    scheduler_process_apis = (
+        'ii42_am_scheduler_process_adopt_worker_launch',
+        'ii42_am_scheduler_process_release_worker_launch',
+        'ii42_am_scheduler_process_initialize',
+        'ii42_am_scheduler_process_note_started',
+        'ii42_am_scheduler_process_set_phase',
+        'ii42_am_scheduler_process_note_finished',
+    )
+    for function in scheduler_process_apis:
+        definition = re.compile(
+            rf'\nvoid\n{re.escape(function)}\('
+        )
+        if len(definition.findall(scheduler_source)) != 1:
+            errors.append(
+                f'{AM_SCHEDULER_SOURCE_PATH.name}: process lifecycle must '
+                f'own one definition of {function}'
+            )
+        if scheduler_header.count(f'{function}(') != 1:
+            errors.append(
+                f'{AM_SCHEDULER_HEADER_PATH.name}: process lifecycle must '
+                f'declare one {function}'
+            )
+    scheduler_process_calls = {
+        'ii42_am_scheduler_process_adopt_worker_launch(': 1,
+        'ii42_am_scheduler_process_release_worker_launch(': 3,
+        'ii42_am_scheduler_process_initialize(': 1,
+        'ii42_am_scheduler_process_note_started(': 1,
+        'ii42_am_scheduler_process_set_phase(': 2,
+        'ii42_am_scheduler_process_note_finished(': 2,
+    }
+    for function, expected in scheduler_process_calls.items():
+        if source.count(function) != expected:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: scheduler process call count for '
+                f'{function!r} changed from {expected}'
+            )
+    for required in (
+        'appname = "ii42 background";',
+        'appname = "ii42 preload";',
+        'appname = "ii42 maintenance";',
+        'activity = "idle";',
+        'activity = "auto-preload";',
+        'activity = "index maintenance";',
+        'before_shmem_exit(ii42_am_scheduler_process_worker_exit, 0);',
+        'before_shmem_exit(ii42_am_scheduler_process_launch_exit, 0);',
+    ):
+        if scheduler_source.count(required) != 1:
+            errors.append(
+                f'{AM_SCHEDULER_SOURCE_PATH.name}: process lifecycle '
+                f'contract must own one {required!r}'
+            )
     for path, implementation_source in (
         (AM_SOURCE_PATH, source),
         (AM_OPTIONS_SOURCE_PATH, options_source),

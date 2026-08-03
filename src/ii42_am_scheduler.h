@@ -192,6 +192,15 @@ void ii42_am_scheduler_release_worker_launch(void);
 Oid ii42_am_scheduler_last_maintenance_db_oid(void);
 void ii42_am_scheduler_set_last_maintenance_db_oid(Oid db_oid);
 
+void ii42_am_scheduler_process_adopt_worker_launch(void);
+void ii42_am_scheduler_process_release_worker_launch(void);
+void ii42_am_scheduler_process_initialize(void);
+void ii42_am_scheduler_process_note_started(void);
+void ii42_am_scheduler_process_set_phase(
+    ii42_am_scheduler_worker_phase phase
+);
+void ii42_am_scheduler_process_note_finished(void);
+
 void ii42_am_scheduler_status_snapshot(
     Oid database_oid,
     ii42_am_scheduler_status *status_out
