@@ -5597,10 +5597,14 @@ Selected implementation boundary:
 
 1. Every non-reader-fenced COW path must determine whether its exact retirement
    inventory fits the 64-range manifest before its first physical page write.
-   Append without vocabulary growth, replacement, and document patch use the
-   exact built COW trees. Vocabulary growth requires the reader fence. A
-   single-term fold may use the exact document patch plus the proven maximum
-   one-leaf/one-path term-tree retirement bound. No post-write retry is legal.
+   Append, replacement, and document patch use exact in-memory COW trees.
+   Vocabulary growth also builds its lexicon, prefix, and term patches before
+   writing pages. The term preflight uses a valid unpublished fixed-width
+   catalog ref; after fit is proven, the real catalog is written, the term patch
+   is rebuilt with its physical ref, and the retired ranges must remain exactly
+   equal. A single-term fold may use the exact document patch plus the proven
+   maximum one-leaf/one-path term-tree retirement bound. No post-write retry is
+   legal.
 2. An overflow returns `reader_fence_required`; it is not an ERROR and does not
    publish or leave candidate pages. The caller may retry only after obtaining
    the existing relation reader fence conditionally and revalidating the same
