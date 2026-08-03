@@ -149,7 +149,6 @@
 #define II42_AM_POSTING_HEAT_MIN_ROOT_HEAT UINT64_C(32)
 #define II42_AM_POSTING_HEAT_RETRY_COOLDOWN_MS UINT64_C(300000)
 #define II42_AM_POSTING_HEAT_BENEFIT_BYTES UINT64_C(65536)
-#define II42_AM_HOT_FOLD_MAX_TERMS UINT32_C(1024)
 #define II42_AM_ORDERED_PAGE_NATIVE_WINDOW 256
 #define II42_AM_PAGE_NATIVE_PREFIX_MAX_TERMS 4096
 #define II42_AM_PAGE_NATIVE_PREFIX_MAX_BYTES (4 * 1024 * 1024)
@@ -450,14 +449,6 @@ typedef struct ii42_am_vocab_item
     const char *token;
     uint32_t token_id;
 } ii42_am_vocab_item;
-
-typedef struct ii42_am_hot_fold_view
-{
-    const ii42_am_hot_fold_header *header;
-    const ii42_am_hot_fold_term *terms;
-    const ii42_am_hot_fold_entry *entries;
-    ii42_am_preload_lease lease;
-} ii42_am_hot_fold_view;
 
 typedef struct ii42_am_work_hint
 {
@@ -839,22 +830,6 @@ static void ii42_am_cache_build_sorted_vocab(
     ii42_am_cache_entry *entry
 );
 static bool ii42_am_scheduler_available(void);
-static void ii42_am_hot_fold_view_release(
-    ii42_am_hot_fold_view *view
-);
-static bool ii42_am_shared_hot_fold_attach(
-    Relation indexRelation,
-    const ii42_am_meta_page *meta,
-    ii42_am_hot_fold_view *view
-);
-static bool ii42_am_shared_hot_fold_publish(
-    Relation indexRelation,
-    const ii42_am_meta_page *meta,
-    ii42_am_hot_fold_view *prior_view,
-    uint32 term_id,
-    const ii42_term_fold_bundle *impact_fold,
-    const ii42_segment_storage_snapshot *snapshot
-);
 static bool ii42_am_semantic_signature_valid(const char *signature);
 static Datum ii42_am_generation_status_datum(
     Relation indexRelation,
@@ -1933,574 +1908,6 @@ ii42_index_maintenance_lock_held(PG_FUNCTION_ARGS)
 
 
 
-static uint64
-ii42_am_hot_fold_checksum(const void *block, Size size)
-{
-    const uint8 *bytes = block;
-    const Size checksum_offset = offsetof(
-        ii42_am_hot_fold_header,
-        checksum
-    );
-    uint64 checksum = UINT64_C(14695981039346656037);
-
-    for (Size index = 0; index < size; index++)
-    {
-        uint8 value = index >= checksum_offset &&
-            index < checksum_offset + sizeof(uint64)
-            ? 0
-            : bytes[index];
-
-        checksum ^= value;
-        checksum *= UINT64_C(1099511628211);
-    }
-    return checksum;
-}
-
-static int
-ii42_am_hot_fold_compare_terms(const void *left, const void *right)
-{
-    const ii42_am_hot_fold_term *left_term = left;
-    const ii42_am_hot_fold_term *right_term = right;
-
-    if (left_term->term_id < right_term->term_id)
-    {
-        return -1;
-    }
-    return left_term->term_id > right_term->term_id;
-}
-
-static int
-ii42_am_hot_fold_compare_entries(const void *left, const void *right)
-{
-    const ii42_am_hot_fold_entry *left_entry = left;
-    const ii42_am_hot_fold_entry *right_entry = right;
-
-    if (left_entry->score > right_entry->score)
-    {
-        return -1;
-    }
-    if (left_entry->score < right_entry->score)
-    {
-        return 1;
-    }
-    if (left_entry->tie_break_key < right_entry->tie_break_key)
-    {
-        return -1;
-    }
-    if (left_entry->tie_break_key > right_entry->tie_break_key)
-    {
-        return 1;
-    }
-    if (left_entry->document_slot < right_entry->document_slot)
-    {
-        return -1;
-    }
-    return left_entry->document_slot > right_entry->document_slot;
-}
-
-static bool
-ii42_am_hot_fold_block_header_validate(
-    const void *block,
-    Size mapped_size
-)
-{
-    const ii42_am_hot_fold_header *header = block;
-    size_t term_bytes;
-    size_t entry_bytes;
-    size_t expected_entries_offset;
-    size_t expected_total_size;
-
-    if (block == NULL || mapped_size < sizeof(*header) ||
-        header->magic != II42_AM_HOT_FOLD_MAGIC ||
-        header->version != II42_AM_HOT_FOLD_VERSION ||
-        header->total_size != mapped_size ||
-        header->term_count == 0 ||
-        header->term_count > II42_AM_HOT_FOLD_MAX_TERMS ||
-        header->entry_count == 0 ||
-        header->entry_count > SIZE_MAX ||
-        header->terms_offset != MAXALIGN(sizeof(*header)) ||
-        !ii42_am_checked_mul_size(
-            header->term_count,
-            sizeof(ii42_am_hot_fold_term),
-            &term_bytes) ||
-        !ii42_am_checked_add_size(
-            header->terms_offset,
-            term_bytes,
-            &expected_entries_offset))
-    {
-        return false;
-    }
-    expected_entries_offset = MAXALIGN(expected_entries_offset);
-    if (header->entries_offset != expected_entries_offset ||
-        !ii42_am_checked_mul_size(
-            (size_t) header->entry_count,
-            sizeof(ii42_am_hot_fold_entry),
-            &entry_bytes) ||
-        !ii42_am_checked_add_size(
-            header->entries_offset,
-            entry_bytes,
-            &expected_total_size) ||
-        expected_total_size != mapped_size)
-    {
-        return false;
-    }
-    return true;
-}
-
-static bool
-ii42_am_hot_fold_block_validate(const void *block, Size mapped_size)
-{
-    const ii42_am_hot_fold_header *header = block;
-    const ii42_am_hot_fold_term *terms;
-    const ii42_am_hot_fold_entry *entries;
-    uint64 entry_cursor = 0;
-
-    if (!ii42_am_hot_fold_block_header_validate(block, mapped_size) ||
-        header->checksum != ii42_am_hot_fold_checksum(block, mapped_size))
-    {
-        return false;
-    }
-    terms = (const ii42_am_hot_fold_term *) (
-        (const char *) block + header->terms_offset
-    );
-    entries = (const ii42_am_hot_fold_entry *) (
-        (const char *) block + header->entries_offset
-    );
-    for (uint32 term_index = 0;
-         term_index < header->term_count;
-         term_index++)
-    {
-        const ii42_am_hot_fold_term *term = &terms[term_index];
-
-        if (term->reserved != 0 || term->entry_count == 0 ||
-            term->first_entry != entry_cursor ||
-            term->entry_count > header->entry_count - entry_cursor ||
-            (term_index > 0 &&
-             terms[term_index - 1].term_id >= term->term_id))
-        {
-            return false;
-        }
-        for (uint64 entry_index = term->first_entry;
-             entry_index < term->first_entry + term->entry_count;
-             entry_index++)
-        {
-            const ii42_am_hot_fold_entry *entry = &entries[entry_index];
-
-            if (!isfinite(entry->score) || entry->score <= 0.0f ||
-                entry->tie_break_key == 0 || entry->reserved != 0 ||
-                !ItemPointerIsValid(&entry->tid) ||
-                (entry_index > term->first_entry &&
-                 ii42_am_hot_fold_compare_entries(
-                     &entries[entry_index - 1],
-                     entry) > 0))
-            {
-                return false;
-            }
-        }
-        entry_cursor += term->entry_count;
-    }
-    return entry_cursor == header->entry_count;
-}
-
-static void
-ii42_am_hot_fold_view_release(ii42_am_hot_fold_view *view)
-{
-    if (view == NULL)
-    {
-        return;
-    }
-    ii42_am_preload_lease_release(&view->lease);
-    memset(view, 0, sizeof(*view));
-}
-
-static bool
-ii42_am_shared_hot_fold_attach(
-    Relation indexRelation,
-    const ii42_am_meta_page *meta,
-    ii42_am_hot_fold_view *view
-)
-{
-    Size mapped_size;
-    const void *block;
-
-    if (view == NULL)
-    {
-        return false;
-    }
-    memset(view, 0, sizeof(*view));
-    if (indexRelation == NULL || meta == NULL ||
-        !ii42_am_preload_attach(
-            indexRelation,
-            meta,
-            II42_AM_PRELOAD_HOT_FOLD,
-            &view->lease))
-    {
-        return false;
-    }
-    block = ii42_am_preload_lease_payload(&view->lease);
-    mapped_size = ii42_am_preload_lease_payload_size(&view->lease);
-    /*
-     * The publishing worker validates the checksum and every ordered entry
-     * before setting ready. Readers hold an immutable shared-entry lease, so
-     * rehashing and rescanning the entire fold on every query would turn an
-     * O(k) hot path back into O(df). The exact-root registry identity plus
-     * this constant-time layout check is sufficient while the lease is held.
-     */
-    if (!ii42_am_hot_fold_block_header_validate(block, mapped_size))
-    {
-        ii42_am_preload_lease_release(&view->lease);
-        return false;
-    }
-    view->header = block;
-    view->terms = (const ii42_am_hot_fold_term *) (
-        (const char *) block + view->header->terms_offset
-    );
-    view->entries = (const ii42_am_hot_fold_entry *) (
-        (const char *) block + view->header->entries_offset
-    );
-    return true;
-}
-
-static const ii42_am_hot_fold_term *
-ii42_am_hot_fold_find_term(
-    const ii42_am_hot_fold_view *view,
-    uint32 term_id
-)
-{
-    uint32 low = 0;
-    uint32 high;
-
-    if (view == NULL || view->header == NULL)
-    {
-        return NULL;
-    }
-    high = view->header->term_count;
-    while (low < high)
-    {
-        uint32 middle = low + (high - low) / 2;
-        uint32 candidate = view->terms[middle].term_id;
-
-        if (candidate < term_id)
-        {
-            low = middle + 1;
-        }
-        else
-        {
-            high = middle;
-        }
-    }
-    if (low >= view->header->term_count ||
-        view->terms[low].term_id != term_id)
-    {
-        return NULL;
-    }
-    return &view->terms[low];
-}
-
-static bool
-ii42_am_hot_fold_build_block(
-    const ii42_am_hot_fold_view *prior_view,
-    uint32 term_id,
-    const ii42_term_fold_bundle *impact_fold,
-    const ii42_segment_storage_snapshot *snapshot,
-    void **block_out,
-    Size *size_out
-)
-{
-    const ii42_am_hot_fold_term *prior_term = NULL;
-    ii42_am_hot_fold_header *header;
-    ii42_am_hot_fold_term *terms;
-    ii42_am_hot_fold_entry *entries;
-    void *block;
-    size_t term_bytes;
-    size_t entry_bytes;
-    size_t cursor;
-    size_t entries_offset;
-    size_t total_size;
-    uint64 live_entry_count = 0;
-    uint64 output_entry_count;
-    uint32 output_term_count;
-    ii42_status status;
-
-    if (block_out == NULL || size_out == NULL)
-    {
-        return false;
-    }
-    *block_out = NULL;
-    *size_out = 0;
-    if (impact_fold == NULL || snapshot == NULL ||
-        impact_fold->run_count != 1 ||
-        impact_fold->runs[0].term_id != term_id ||
-        impact_fold->runs[0].kind !=
-            II42_POSTING_EXTENT_LEXICAL_IMPACT ||
-        impact_fold->runs[0].posting_offset != 0 ||
-        impact_fold->runs[0].posting_count !=
-            impact_fold->posting_count ||
-        ii42_method_requires_nonoccurrence(
-            snapshot->index_metadata.params.method))
-    {
-        return false;
-    }
-    status = ii42_term_fold_bundle_validate(impact_fold);
-    if (status != II42_OK)
-    {
-        return false;
-    }
-    for (uint64 entry_index = 0;
-         entry_index < impact_fold->posting_count;
-         entry_index++)
-    {
-        uint32 document_slot = impact_fold->document_slots[entry_index];
-        float score = impact_fold->values[entry_index].impact;
-
-        if (document_slot >= snapshot->index_metadata.num_docs ||
-            !isfinite(score) || score <= 0.0f)
-        {
-            return false;
-        }
-        if (ItemPointerIsValid(&snapshot->doc_tids[document_slot]))
-        {
-            if (snapshot->document_tie_break_keys[document_slot] == 0)
-            {
-                return false;
-            }
-            live_entry_count++;
-        }
-    }
-    if (live_entry_count == 0)
-    {
-        return false;
-    }
-    if (prior_view != NULL && prior_view->header != NULL)
-    {
-        prior_term = ii42_am_hot_fold_find_term(prior_view, term_id);
-    }
-    output_term_count = prior_view == NULL || prior_view->header == NULL
-        ? 1
-        : prior_view->header->term_count + (prior_term == NULL ? 1 : 0);
-    if (output_term_count > II42_AM_HOT_FOLD_MAX_TERMS)
-    {
-        return false;
-    }
-    output_entry_count = live_entry_count;
-    if (prior_view != NULL && prior_view->header != NULL)
-    {
-        if (prior_view->header->entry_count >
-            UINT64_MAX - output_entry_count)
-        {
-            return false;
-        }
-        output_entry_count += prior_view->header->entry_count;
-        if (prior_term != NULL)
-        {
-            if (prior_term->entry_count > output_entry_count)
-            {
-                return false;
-            }
-            output_entry_count -= prior_term->entry_count;
-        }
-    }
-    if (output_entry_count == 0 || output_entry_count > SIZE_MAX ||
-        !ii42_am_checked_mul_size(
-            output_term_count,
-            sizeof(*terms),
-            &term_bytes) ||
-        !ii42_am_checked_mul_size(
-            (size_t) output_entry_count,
-            sizeof(*entries),
-            &entry_bytes))
-    {
-        return false;
-    }
-    cursor = MAXALIGN(sizeof(*header));
-    if (!ii42_am_checked_add_size(cursor, term_bytes, &entries_offset))
-    {
-        return false;
-    }
-    entries_offset = MAXALIGN(entries_offset);
-    if (!ii42_am_checked_add_size(
-            entries_offset,
-            entry_bytes,
-            &total_size) ||
-        total_size > MaxAllocSize)
-    {
-        return false;
-    }
-    block = palloc0(total_size);
-    header = block;
-    terms = (ii42_am_hot_fold_term *) (
-        (char *) block + cursor
-    );
-    entries = (ii42_am_hot_fold_entry *) (
-        (char *) block + entries_offset
-    );
-    header->magic = II42_AM_HOT_FOLD_MAGIC;
-    header->version = II42_AM_HOT_FOLD_VERSION;
-    header->total_size = total_size;
-    header->term_count = output_term_count;
-    header->entry_count = output_entry_count;
-    header->terms_offset = cursor;
-    header->entries_offset = entries_offset;
-    if (prior_view != NULL && prior_view->header != NULL)
-    {
-        memcpy(
-            terms,
-            prior_view->terms,
-            prior_view->header->term_count * sizeof(*terms)
-        );
-    }
-    if (prior_term == NULL)
-    {
-        terms[output_term_count - 1].term_id = term_id;
-    }
-    qsort(
-        terms,
-        output_term_count,
-        sizeof(*terms),
-        ii42_am_hot_fold_compare_terms
-    );
-    cursor = 0;
-    for (uint32 output_term_index = 0;
-         output_term_index < output_term_count;
-         output_term_index++)
-    {
-        ii42_am_hot_fold_term *term = &terms[output_term_index];
-        uint64 source_first = term->first_entry;
-        uint64 source_count = term->entry_count;
-
-        term->first_entry = cursor;
-        if (term->term_id == term_id)
-        {
-            term->entry_count = live_entry_count;
-            for (uint64 input_index = 0;
-                 input_index < impact_fold->posting_count;
-                 input_index++)
-            {
-                uint32 document_slot =
-                    impact_fold->document_slots[input_index];
-                ii42_am_hot_fold_entry *entry;
-
-                if (!ItemPointerIsValid(
-                        &snapshot->doc_tids[document_slot]))
-                {
-                    continue;
-                }
-                entry = &entries[cursor++];
-                entry->tie_break_key =
-                    snapshot->document_tie_break_keys[document_slot];
-                entry->document_slot = document_slot;
-                entry->score = impact_fold->values[input_index].impact;
-                entry->tid = snapshot->doc_tids[document_slot];
-            }
-            qsort(
-                &entries[term->first_entry],
-                (size_t) term->entry_count,
-                sizeof(*entries),
-                ii42_am_hot_fold_compare_entries
-            );
-        }
-        else
-        {
-            if (prior_view == NULL || prior_view->header == NULL ||
-                source_count == 0 ||
-                source_first > prior_view->header->entry_count ||
-                source_count >
-                    prior_view->header->entry_count - source_first)
-            {
-                pfree(block);
-                return false;
-            }
-            memcpy(
-                &entries[cursor],
-                &prior_view->entries[source_first],
-                (size_t) source_count * sizeof(*entries)
-            );
-            cursor += source_count;
-        }
-    }
-    if (cursor != output_entry_count)
-    {
-        pfree(block);
-        return false;
-    }
-    header->checksum = ii42_am_hot_fold_checksum(block, total_size);
-    if (!ii42_am_hot_fold_block_validate(block, total_size))
-    {
-        pfree(block);
-        return false;
-    }
-    *block_out = block;
-    *size_out = total_size;
-    return true;
-}
-
-static bool
-ii42_am_shared_hot_fold_publish(
-    Relation indexRelation,
-    const ii42_am_meta_page *meta,
-    ii42_am_hot_fold_view *prior_view,
-    uint32 term_id,
-    const ii42_term_fold_bundle *impact_fold,
-    const ii42_segment_storage_snapshot *snapshot
-)
-{
-    ii42_am_preload_reservation reservation = {0};
-    ii42_am_preload_reserve_result reserve_result;
-    void *payload = NULL;
-    Size payload_size = 0;
-    bool published = false;
-
-    if (indexRelation == NULL || meta == NULL || prior_view == NULL ||
-        !ii42_am_preload_cache_available() ||
-        !ii42_am_hot_fold_build_block(
-            prior_view,
-            term_id,
-            impact_fold,
-            snapshot,
-            &payload,
-            &payload_size))
-    {
-        ii42_am_hot_fold_view_release(prior_view);
-        return false;
-    }
-    ii42_am_hot_fold_view_release(prior_view);
-    ii42_am_preload_retire_exact(
-        indexRelation,
-        meta,
-        II42_AM_PRELOAD_HOT_FOLD
-    );
-    reserve_result = ii42_am_preload_reserve(
-        indexRelation,
-        meta,
-        II42_AM_PRELOAD_HOT_FOLD,
-        payload_size,
-        &reservation
-    );
-    if (reserve_result != II42_AM_PRELOAD_RESERVE_NEW)
-    {
-        pfree(payload);
-        return reserve_result == II42_AM_PRELOAD_RESERVE_READY;
-    }
-    PG_TRY();
-    {
-        memcpy(
-            ii42_am_preload_reservation_payload(&reservation),
-            payload,
-            payload_size
-        );
-        ii42_am_preload_reservation_commit(&reservation);
-        published = true;
-    }
-    PG_CATCH();
-    {
-        ii42_am_preload_reservation_abort(&reservation);
-        pfree(payload);
-        PG_RE_THROW();
-    }
-    PG_END_TRY();
-    pfree(payload);
-    return published;
-}
 
 static ii42_am_auto_preload_attempt
 ii42_am_prewarm_unified_generation(
@@ -4227,12 +3634,12 @@ ii42_am_posting_heat_observe_page_native(
     {
         return;
     }
-    memset(&hot_fold, 0, sizeof(hot_fold));
+    ii42_am_hot_fold_view_init(&hot_fold);
     if (meta != NULL &&
         context->root.active_l0.record_count == 0 &&
         context->root.pending_l0.record_count == 0)
     {
-        hot_fold_attached = ii42_am_shared_hot_fold_attach(
+        hot_fold_attached = ii42_am_hot_fold_attach(
             index_relation,
             meta,
             &hot_fold
@@ -15776,7 +15183,7 @@ ii42_am_try_term_impact_specialization(
     *reason_out = "impact_specialization_unavailable";
     memset(published_plan_out, 0, sizeof(*published_plan_out));
     ii42_segment_cow_result_init(&cow_result);
-    memset(&prior_hot_fold, 0, sizeof(prior_hot_fold));
+    ii42_am_hot_fold_view_init(&prior_hot_fold);
     ii42_segment_page_reuse_arena_init(&reuse_arena);
     cleanup = palloc0(sizeof(*cleanup));
     ii42_am_term_impact_fold_cleanup_init(cleanup);
@@ -15860,7 +15267,7 @@ ii42_am_try_term_impact_specialization(
                 {
                     bool hot_term_resident = false;
 
-                    if (ii42_am_shared_hot_fold_attach(
+                    if (ii42_am_hot_fold_attach(
                             index_relation,
                             &build_meta,
                             &prior_hot_fold))
@@ -15902,7 +15309,7 @@ ii42_am_try_term_impact_specialization(
                                 cleanup->impact_fold.posting_count
                             );
                         plan.impact_specialization = true;
-                        if (ii42_am_shared_hot_fold_publish(
+                        if (ii42_am_hot_fold_publish(
                                 index_relation,
                                 &build_meta,
                                 &prior_hot_fold,
@@ -16079,7 +15486,7 @@ ii42_am_try_term_impact_specialization(
                         {
                             plan.reused_block_count =
                                 cow_result.reused_block_count;
-                            (void) ii42_am_shared_hot_fold_attach(
+                            (void) ii42_am_hot_fold_attach(
                                 index_relation,
                                 &build_meta,
                                 &prior_hot_fold
@@ -16101,7 +15508,7 @@ ii42_am_try_term_impact_specialization(
                                     index_relation,
                                     &current_meta
                                 );
-                                (void) ii42_am_shared_hot_fold_publish(
+                                (void) ii42_am_hot_fold_publish(
                                     index_relation,
                                     &current_meta,
                                     &prior_hot_fold,
@@ -39392,6 +38799,7 @@ ii42_am_try_shared_hot_fold_search(
 {
     ii42_am_hot_fold_view view;
     const ii42_am_hot_fold_term *term;
+    const ii42_am_hot_fold_entry *term_entries;
     ii42_am_visibility_ctx visibility;
     size_t wanted_k;
     size_t visible = 0;
@@ -39400,19 +38808,21 @@ ii42_am_try_shared_hot_fold_search(
     bool visibility_started = false;
     bool success = false;
 
-    memset(&view, 0, sizeof(view));
+    ii42_am_hot_fold_view_init(&view);
     memset(&visibility, 0, sizeof(visibility));
     if (indexRelation == NULL || heapRelation == NULL || meta == NULL ||
         root == NULL || state_out == NULL || trace_out == NULL ||
         root->active_l0.record_count != 0 ||
         root->pending_l0.record_count != 0 ||
-        !ii42_am_shared_hot_fold_attach(indexRelation, meta, &view))
+        !ii42_am_hot_fold_attach(indexRelation, meta, &view))
     {
         return false;
     }
     term = ii42_am_hot_fold_find_term(&view, term_id);
+    term_entries = ii42_am_hot_fold_term_entries(&view, term);
     wanted_k = Min(requested_k, (size_t) meta->num_docs);
-    if (term == NULL || term->entry_count < wanted_k)
+    if (term == NULL || term_entries == NULL ||
+        term->entry_count < wanted_k)
     {
         ii42_am_hot_fold_view_release(&view);
         return false;
@@ -39432,13 +38842,13 @@ ii42_am_try_shared_hot_fold_search(
                 &visibility
             );
             visibility_started = true;
-            for (uint64 entry_index = term->first_entry;
-                 entry_index < term->first_entry + term->entry_count &&
+            for (uint64 entry_index = 0;
+                 entry_index < term->entry_count &&
                      visible < wanted_k;
                  entry_index++)
             {
                 const ii42_am_hot_fold_entry *entry =
-                    &view.entries[entry_index];
+                    &term_entries[entry_index];
                 ItemPointerData visible_tid;
 
                 examined++;

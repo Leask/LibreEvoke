@@ -38,6 +38,8 @@ POSTGRES_APT_INSTALLER_PATH = REPO_ROOT / 'scripts/install_postgres_apt.sh'
 AM_SOURCE_PATH = REPO_ROOT / 'src/ii42_am.c'
 AM_BUILD_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_build.c'
 AM_BUILD_HEADER_PATH = REPO_ROOT / 'src/ii42_am_build.h'
+AM_HOT_FOLD_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_hot_fold.c'
+AM_HOT_FOLD_HEADER_PATH = REPO_ROOT / 'src/ii42_am_hot_fold.h'
 AM_MAINTENANCE_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_maintenance.c'
 AM_MAINTENANCE_HEADER_PATH = REPO_ROOT / 'src/ii42_am_maintenance.h'
 AM_META_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_meta.c'
@@ -888,6 +890,8 @@ def check_c_contract(errors: list[str]) -> None:
     )
     build_source = AM_BUILD_SOURCE_PATH.read_text(encoding='utf-8')
     build_header = AM_BUILD_HEADER_PATH.read_text(encoding='utf-8')
+    hot_fold_source = AM_HOT_FOLD_SOURCE_PATH.read_text(encoding='utf-8')
+    hot_fold_header = AM_HOT_FOLD_HEADER_PATH.read_text(encoding='utf-8')
     maintenance_source = AM_MAINTENANCE_SOURCE_PATH.read_text(
         encoding='utf-8'
     )
@@ -1761,6 +1765,8 @@ def check_c_contract(errors: list[str]) -> None:
         errors.append('Makefile: retired SAE implementation module remains')
     if makefile.count('src/ii42_am_build.o') != 1:
         errors.append('Makefile: build authority does not have one owner')
+    if makefile.count('src/ii42_am_hot_fold.o') != 1:
+        errors.append('Makefile: HOT_FOLD authority does not have one owner')
     if 'src/ii42_am_options.o' not in makefile:
         errors.append('Makefile: reloption authority module is missing')
     if makefile.count('src/ii42_am_meta.o') != 1:
@@ -1772,6 +1778,56 @@ def check_c_contract(errors: list[str]) -> None:
 
     if '#include "ii42_am_preload.h"' not in source:
         errors.append(f'{AM_SOURCE_PATH.name}: preload API is not included')
+    if '#include "ii42_am_hot_fold.h"' not in source:
+        errors.append(f'{AM_SOURCE_PATH.name}: HOT_FOLD API is not included')
+    for forbidden in (
+        'ii42_am_hot_fold_checksum(',
+        'ii42_am_hot_fold_block_header_validate(',
+        'ii42_am_hot_fold_block_validate(',
+        'ii42_am_hot_fold_build_block(',
+        'ii42_am_shared_hot_fold_attach(',
+        'ii42_am_shared_hot_fold_publish(',
+        '.private_header',
+        '.private_terms',
+        '.private_entries',
+        '.private_lease',
+        '->private_header',
+        '->private_terms',
+        '->private_entries',
+        '->private_lease',
+    ):
+        if forbidden in source:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: HOT_FOLD authority leaked into AM: '
+                f'{forbidden!r}'
+            )
+    for required in (
+        '\nstatic uint64\nii42_am_hot_fold_checksum(',
+        '\nstatic bool\nii42_am_hot_fold_block_header_validate(',
+        '\nstatic bool\nii42_am_hot_fold_block_validate(',
+        '\nstatic bool\nii42_am_hot_fold_build_block(',
+        '\nbool\nii42_am_hot_fold_attach(',
+        '\nbool\nii42_am_hot_fold_publish(',
+        '\nvoid\nii42_am_hot_fold_view_release(',
+    ):
+        if hot_fold_source.count(required) != 1:
+            errors.append(
+                f'{AM_HOT_FOLD_SOURCE_PATH.name}: HOT_FOLD authority must '
+                f'own one {required!r}'
+            )
+    for required in (
+        'typedef struct ii42_am_hot_fold_header',
+        'typedef struct ii42_am_hot_fold_term',
+        'typedef struct ii42_am_hot_fold_entry',
+        'typedef struct ii42_am_hot_fold_view',
+        'ii42_am_hot_fold_attach(',
+        'ii42_am_hot_fold_publish(',
+    ):
+        if hot_fold_header.count(required) != 1:
+            errors.append(
+                f'{AM_HOT_FOLD_HEADER_PATH.name}: HOT_FOLD typed boundary '
+                f'must declare one {required!r}'
+            )
     for forbidden in (
         'typedef struct ii42_am_preload_entry',
         'typedef struct ii42_am_preload_control',

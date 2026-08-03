@@ -76,6 +76,7 @@ endif
 OBJS = \
     src/ii42_am.o \
     src/ii42_am_build.o \
+    src/ii42_am_hot_fold.o \
     src/ii42_am_maintenance.o \
     src/ii42_am_meta.o \
     src/ii42_am_mutation.o \
