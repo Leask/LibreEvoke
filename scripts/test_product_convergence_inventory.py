@@ -50,11 +50,15 @@ AM_OPTIONS_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_options.c'
 AM_OPTIONS_HEADER_PATH = REPO_ROOT / 'src/ii42_am_options.h'
 AM_PRELOAD_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_preload.c'
 AM_PRELOAD_HEADER_PATH = REPO_ROOT / 'src/ii42_am_preload.h'
+AM_RECLAMATION_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_reclamation.c'
+AM_RECLAMATION_HEADER_PATH = REPO_ROOT / 'src/ii42_am_reclamation.h'
 AM_SCHEDULER_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_scheduler.c'
 AM_SCHEDULER_HEADER_PATH = REPO_ROOT / 'src/ii42_am_scheduler.h'
 AM_SCAN_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_scan.c'
 AM_SCAN_HEADER_PATH = REPO_ROOT / 'src/ii42_am_scan.h'
 AM_SQL_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_sql.c'
+AM_TEST_SUPPORT_SOURCE_PATH = REPO_ROOT / 'src/ii42_am_test_support.c'
+AM_TEST_SUPPORT_HEADER_PATH = REPO_ROOT / 'src/ii42_am_test_support.h'
 PG_COMMON_SOURCE_PATH = REPO_ROOT / 'src/ii42_pg_common.c'
 PG_COMMON_HEADER_PATH = REPO_ROOT / 'src/ii42_pg_common.h'
 SEMANTIC_SOURCE_PATH = REPO_ROOT / 'src/ii42_semantic.c'
@@ -908,11 +912,23 @@ def check_c_contract(errors: list[str]) -> None:
     options_header = AM_OPTIONS_HEADER_PATH.read_text(encoding='utf-8')
     preload_source = AM_PRELOAD_SOURCE_PATH.read_text(encoding='utf-8')
     preload_header = AM_PRELOAD_HEADER_PATH.read_text(encoding='utf-8')
+    reclamation_source = AM_RECLAMATION_SOURCE_PATH.read_text(
+        encoding='utf-8'
+    )
+    reclamation_header = AM_RECLAMATION_HEADER_PATH.read_text(
+        encoding='utf-8'
+    )
     scheduler_source = AM_SCHEDULER_SOURCE_PATH.read_text(encoding='utf-8')
     scheduler_header = AM_SCHEDULER_HEADER_PATH.read_text(encoding='utf-8')
     scan_source = AM_SCAN_SOURCE_PATH.read_text(encoding='utf-8')
     scan_header = AM_SCAN_HEADER_PATH.read_text(encoding='utf-8')
     sql_source = AM_SQL_SOURCE_PATH.read_text(encoding='utf-8')
+    test_support_source = AM_TEST_SUPPORT_SOURCE_PATH.read_text(
+        encoding='utf-8'
+    )
+    test_support_header = AM_TEST_SUPPORT_HEADER_PATH.read_text(
+        encoding='utf-8'
+    )
     pg_common_source = PG_COMMON_SOURCE_PATH.read_text(encoding='utf-8')
     pg_common_header = PG_COMMON_HEADER_PATH.read_text(encoding='utf-8')
     semantic_source = SEMANTIC_SOURCE_PATH.read_text(encoding='utf-8')
@@ -1782,10 +1798,14 @@ def check_c_contract(errors: list[str]) -> None:
         errors.append('Makefile: metapage authority does not have one owner')
     if makefile.count('src/ii42_am_preload.o') != 1:
         errors.append('Makefile: preload authority does not have one owner')
+    if makefile.count('src/ii42_am_reclamation.o') != 1:
+        errors.append('Makefile: reclamation authority has no sole owner')
     if makefile.count('src/ii42_am_scheduler.o') != 1:
         errors.append('Makefile: scheduler authority does not have one owner')
     if makefile.count('src/ii42_am_sql.o') != 1:
         errors.append('Makefile: SQL authority module does not have one owner')
+    if makefile.count('src/ii42_am_test_support.o') != 1:
+        errors.append('Makefile: test-support authority has no sole owner')
 
     if '#include "ii42_am_preload.h"' not in source:
         errors.append(f'{AM_SOURCE_PATH.name}: preload API is not included')
@@ -2339,6 +2359,10 @@ def check_c_contract(errors: list[str]) -> None:
         'ii42_am_pin_maintenance_xact': 1,
         'ii42_am_maintenance_codec_error': 2,
     }
+    maintenance_reclamation_callers = {
+        'ii42_am_maintenance_lock_held': 1,
+        'ii42_am_maintenance_codec_error': 1,
+    }
     for authority, am_caller_count in maintenance_authorities.items():
         definition = re.compile(
             rf'\n(?:bool|void|LOCKMODE|LockAcquireResult)\n'
@@ -2365,8 +2389,13 @@ def check_c_contract(errors: list[str]) -> None:
             authority,
             0,
         )
+        reclamation_caller_count = maintenance_reclamation_callers.get(
+            authority,
+            0,
+        )
         expected_am_caller_count = (
-            am_caller_count - meta_caller_count - mutation_caller_count
+            am_caller_count - meta_caller_count - mutation_caller_count -
+            reclamation_caller_count
         )
         if source.count(f'{authority}(') != expected_am_caller_count:
             errors.append(
@@ -2382,6 +2411,12 @@ def check_c_contract(errors: list[str]) -> None:
             errors.append(
                 f'{AM_MUTATION_SOURCE_PATH.name}: {authority} caller count '
                 f'changed from {mutation_caller_count}'
+            )
+        if reclamation_source.count(
+                f'{authority}(') != reclamation_caller_count:
+            errors.append(
+                f'{AM_RECLAMATION_SOURCE_PATH.name}: {authority} caller '
+                f'count changed from {reclamation_caller_count}'
             )
     for layout in (
         '#define II42_AM_APPEND_LOCK_TAG UINT32_C(0x32534241)',
@@ -2636,20 +2671,27 @@ def check_c_contract(errors: list[str]) -> None:
             f'{AM_SOURCE_PATH.name}: retired-page reuse keeps the old '
             'non-owning helper contract'
         )
-    if source.count(f'{fence_authority}(') != 3:
+    if source.count(f'{fence_authority}(') != 0:
         errors.append(
-            f'{AM_SOURCE_PATH.name}: reader-fence authority must have one '
-            'definition and two narrow wrappers'
+            f'{AM_SOURCE_PATH.name}: reader-fence implementation remains '
+            'in the entry module'
         )
-    if source.count(f'{reuse_authority}(') != 3:
+    if reclamation_source.count(f'{fence_authority}(') != 3:
         errors.append(
-            f'{AM_SOURCE_PATH.name}: opportunistic reuse must have one '
-            'definition and two callers'
+            f'{AM_RECLAMATION_SOURCE_PATH.name}: reader-fence authority '
+            'must have one definition and two narrow wrappers'
         )
-    if source.count(f'{required_fence}(') != 7:
+    if source.count(f'{reuse_authority}(') != 2 or \
+            reclamation_source.count(f'{reuse_authority}(') != 1:
         errors.append(
-            f'{AM_SOURCE_PATH.name}: required reader fence must have one '
-            'definition and six callers'
+            'opportunistic reuse must have one reclamation definition and '
+            'two AM callers'
+        )
+    if source.count(f'{required_fence}(') != 6 or \
+            reclamation_source.count(f'{required_fence}(') != 1:
+        errors.append(
+            'required reader fence must have one reclamation definition and '
+            'six AM callers'
         )
     if source.count(
         'volatile bool reuse_reader_fence_locked = false;'
@@ -2658,6 +2700,57 @@ def check_c_contract(errors: list[str]) -> None:
             f'{AM_SOURCE_PATH.name}: reuse callers do not retain four '
             'explicit reader-fence owners'
         )
+    for function, return_type in (
+        (reuse_authority, 'bool'),
+        (required_fence, 'bool'),
+        ('ii42_am_test_setting_enabled', 'bool'),
+        ('ii42_am_test_pause_ms', 'void'),
+        ('ii42_am_test_error_if_enabled', 'void'),
+    ):
+        definition = re.compile(
+            rf'\n{return_type}\n{re.escape(function)}\('
+        )
+        expected_owner = (
+            AM_RECLAMATION_SOURCE_PATH
+            if function in (reuse_authority, required_fence)
+            else AM_TEST_SUPPORT_SOURCE_PATH
+        )
+        owners = [
+            path
+            for path, implementation_source in all_c_sources.items()
+            if definition.search(implementation_source)
+        ]
+        if owners != [expected_owner]:
+            owner_names = ', '.join(path.name for path in owners)
+            errors.append(
+                f'{function}: private authority owner mismatch: '
+                f'{owner_names or "<none>"}'
+            )
+    for function, header in (
+        (reuse_authority, reclamation_header),
+        (required_fence, reclamation_header),
+        ('ii42_am_test_setting_enabled', test_support_header),
+        ('ii42_am_test_pause_ms', test_support_header),
+        ('ii42_am_test_error_if_enabled', test_support_header),
+    ):
+        if header.count(f'{function}(') != 1:
+            errors.append(f'{function}: private declaration mismatch')
+    for forbidden in (
+        'ii42_am_mutation_publish',
+        'ii42_am_preload_',
+        'ii42_am_scheduler_',
+        'ii42_am_work_hint_',
+        'ii42_segment_pages_write_',
+        'GenericXLog',
+        'XLog',
+        'BackgroundWorker',
+        'SPI_',
+    ):
+        if forbidden in reclamation_source:
+            errors.append(
+                f'{AM_RECLAMATION_SOURCE_PATH.name}: reader-fence module '
+                f'acquired forbidden authority {forbidden!r}'
+            )
     reuse_cleanup = re.compile(
         r'if \(reuse_reader_fence_locked\)\s*\{\s*'
         r'UnlockRelation\(index_relation, AccessExclusiveLock\);\s*\}'
@@ -2667,13 +2760,15 @@ def check_c_contract(errors: list[str]) -> None:
             f'{AM_SOURCE_PATH.name}: reuse callers do not release all four '
             'reader fences in cleanup'
         )
-    reuse_start = source.find(f'\n{fence_authority}(')
-    reuse_end = source.find(
-        f'\nstatic bool\n{reuse_authority}(',
+    reuse_start = reclamation_source.find(
+        f'\n{fence_authority}('
+    )
+    reuse_end = reclamation_source.find(
+        f'\nbool\n{reuse_authority}(',
         reuse_start,
     )
     reuse_body = (
-        source[reuse_start:reuse_end]
+        reclamation_source[reuse_start:reuse_end]
         if reuse_start >= 0 and reuse_end > reuse_start
         else ''
     )
@@ -2687,8 +2782,8 @@ def check_c_contract(errors: list[str]) -> None:
     ):
         if required not in reuse_body:
             errors.append(
-                f'{AM_SOURCE_PATH.name}: reuse lock-transfer authority is '
-                f'missing {required!r}'
+                f'{AM_RECLAMATION_SOURCE_PATH.name}: reuse lock-transfer '
+                f'authority is missing {required!r}'
             )
     for required in (
         'def exercise_retired_page_reader_fence(',

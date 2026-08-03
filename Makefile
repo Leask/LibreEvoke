@@ -82,9 +82,11 @@ OBJS = \
     src/ii42_am_mutation.o \
     src/ii42_am_options.o \
     src/ii42_am_preload.o \
+    src/ii42_am_reclamation.o \
     src/ii42_am_scheduler.o \
     src/ii42_am_scan.o \
     src/ii42_am_sql.o \
+    src/ii42_am_test_support.o \
     src/ii42_pg.o \
     src/ii42_pg_common.o \
     src/ii42_semantic.o \
