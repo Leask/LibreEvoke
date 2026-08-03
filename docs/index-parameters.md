@@ -46,7 +46,7 @@ application-owned integer token stream. See [Supported Input Types](input-types.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `model_path` | `ii42.sae_model_path` | Server-local checkout path override. |
+| `model_path` | unset; server override, then bundled milestone | Server-local checkout path override. |
 | `model` | Manifest value | Optional model-id assertion. |
 | `atom_space` | Manifest value | Optional atom-space assertion. |
 | `scoring_profile` | Manifest value | Optional scoring-profile assertion. |
@@ -100,7 +100,7 @@ These settings are meaningful only when `ii42` is loaded through
 | --- | ---: | --- | --- |
 | `ii42.shared_generation_cache_size` | `0` | Postmaster | Shared runtime/residency arena. A positive value is mandatory for SAE. |
 | `ii42.control_database` | `postgres` | Postmaster | Stable database used by cluster-level II-42 workers. |
-| `ii42.sae_model_path` | environment fallback or empty | SIGHUP | Default semantic checkout. |
+| `ii42.sae_model_path` | empty | SIGHUP | Optional server-wide override for the bundled milestone checkout. |
 | `ii42.runtime_worker_count` | `2` | Postmaster | Shared inference worker count. |
 | `ii42.onnxruntime_session_cache_size` | `1` | Postmaster | Per-worker bounded model-session LRU, from `0` through `16`. |
 | `ii42.runtime_liveness_timeout` | `5min` | Postmaster | ONNX execution liveness guard; `0` disables it. |
@@ -115,10 +115,15 @@ Minimal semantic deployment:
 ```conf
 shared_preload_libraries = 'ii42'
 ii42.shared_generation_cache_size = '64MB'
-ii42.sae_model_path = '/opt/ii42/models/default'
 ii42.control_database = 'ii42_control'
 ii42.runtime_worker_count = 2
 ```
+
+Release packages install their digest-locked milestone checkout under the
+target PostgreSQL shared-data directory. Resolution order is per-index
+`model_path`, `ii42.sae_model_path` (or `II42_SAE_MODEL_PATH` at process
+startup), then the package checkout. Source builds must provide one of these
+paths before creating an SAE index.
 
 Capacity-test worker count and session cache against the selected model. Each
 runtime worker can own its own model session; application backends cannot.

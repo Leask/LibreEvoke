@@ -4,6 +4,8 @@ MODULE_big = ii42
 
 PG_CONFIG ?= pg_config
 PGXS := $(shell $(PG_CONFIG) --pgxs)
+II42_PACKAGED_MODEL_PATH := \
+    $(shell $(PG_CONFIG) --sharedir)/ii42/models/default
 
 ICU_CPPFLAGS := $(shell \
     if pkg-config --exists icu-i18n icu-uc 2>/dev/null; then \
@@ -139,7 +141,10 @@ DATA = \
     sql/ii42--$(II42_EXTENSION_VERSION).sql
 REGRESS = ii42_integration
 
-PG_CPPFLAGS += -I$(CURDIR)/src $(ICU_CPPFLAGS)
+PG_CPPFLAGS += \
+    -I$(CURDIR)/src \
+    $(ICU_CPPFLAGS) \
+    -DII42_PACKAGED_MODEL_PATH='"$(II42_PACKAGED_MODEL_PATH)"'
 SHLIB_LINK += $(ICU_LIBS) $(DL_LIBS)
 
 II42_ENABLE_ONNXRUNTIME ?= auto

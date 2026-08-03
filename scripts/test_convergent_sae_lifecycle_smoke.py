@@ -260,6 +260,17 @@ def fetch_status(
     return row[0]
 
 
+def fetch_runtime_status(
+    connection: psycopg.Connection[Any],
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute('SELECT ii42_runtime_service_status()')
+        row = cursor.fetchone()
+    if row is None or not isinstance(row[0], dict):
+        raise AssertionError('invalid runtime service status')
+    return row[0]
+
+
 def fetch_hits(
     connection: psycopg.Connection[Any],
     query: str,
@@ -1194,6 +1205,47 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             )
         gates['vacuum_retirements_converge_without_rebuild'] = True
 
+        completion_before_idle = semantic_completion(delete_status)
+        telemetry_before_idle = completion_before_idle['telemetry']
+        runtime_before_idle = fetch_runtime_status(connection)
+        idle_maintenance = [maintain_once(connection) for _ in range(4)]
+        idle_status = fetch_status(connection)
+        telemetry_after_idle = semantic_completion(idle_status)['telemetry']
+        runtime_after_idle = fetch_runtime_status(connection)
+        if int(telemetry_after_idle['completed']) != int(
+            telemetry_before_idle['completed']
+        ):
+            raise AssertionError(
+                'ordinary maintenance published another semantic completion: '
+                f"before={telemetry_before_idle['completed']}, "
+                f"after={telemetry_after_idle['completed']}, "
+                f'maintenance={idle_maintenance}'
+            )
+        for counter in ('requests', 'document_dispatches'):
+            after_value = int(runtime_after_idle[counter])
+            before_value = int(runtime_before_idle[counter])
+            if after_value != before_value:
+                raise AssertionError(
+                    'ordinary maintenance re-encoded completed semantic '
+                    f'documents: counter={counter}, '
+                    f'before={before_value}, after={after_value}, '
+                    f'maintenance={idle_maintenance}'
+                )
+        idle_maintenance_evidence = {
+            'results': idle_maintenance,
+            'semantic_attempts_before': telemetry_before_idle['attempts'],
+            'semantic_attempts_after': telemetry_after_idle['attempts'],
+            'runtime_requests_before': runtime_before_idle['requests'],
+            'runtime_requests_after': runtime_after_idle['requests'],
+            'document_dispatches_before': (
+                runtime_before_idle['document_dispatches']
+            ),
+            'document_dispatches_after': (
+                runtime_after_idle['document_dispatches']
+            ),
+        }
+        gates['ordinary_maintenance_reuses_completed_semantic_postings'] = True
+
         before_restart_hits = fetch_hits(connection, UPDATE_TEXT)
         connection.close()
         connection = None
@@ -1286,6 +1338,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             'delete_pending_status': delete_pending_status,
             'delete_maintenance': delete_phases,
             'delete_status': delete_status,
+            'idle_maintenance': idle_maintenance_evidence,
             'restarted_status': restarted_status,
             'restarted_hits': restarted_hits,
             'same_transaction': same_transaction,

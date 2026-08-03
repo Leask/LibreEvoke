@@ -3,6 +3,9 @@
 A checkout is trusted, server-local, digest-validated executable configuration
 for `text -> sparse atoms`.
 
+Official packages ship one frozen milestone checkout. Custom checkouts use the
+same contract and can be selected per index without replacing package files.
+
 ```text
 search_model/
   manifest.json
@@ -48,6 +51,10 @@ WITH (
 
 `model`, `atom_space`, and `scoring_profile` reloptions are optional assertions
 against the manifest. They do not register independent components.
+
+Resolution order is per-index `model_path`, server-wide
+`ii42.sae_model_path`, then the package checkout. Because the path is
+server-local, install an identical checkout on every primary and standby.
 
 ## Validate
 

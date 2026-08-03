@@ -4,6 +4,7 @@ set -euo pipefail
 
 version=''
 pg_config=''
+model_checkout=''
 allow_dirty=false
 
 while [ "$#" -gt 0 ]; do
@@ -14,6 +15,10 @@ while [ "$#" -gt 0 ]; do
             ;;
         --pg-config)
             pg_config="$2"
+            shift 2
+            ;;
+        --model-checkout)
+            model_checkout="$2"
             shift 2
             ;;
         --allow-dirty)
@@ -47,6 +52,27 @@ if ! pkg-config --exists libonnxruntime; then
 fi
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [ -z "$model_checkout" ]; then
+    model_checkout="${II42_MILESTONE_MODEL_CHECKOUT:-}"
+fi
+if [ -z "$model_checkout" ]; then
+    model_checkout="${repo_root}/.artifacts/ii42-milestone-model"
+fi
+if [ ! -d "$model_checkout" ]; then
+    echo "milestone model checkout not found: ${model_checkout}" >&2
+    echo 'pass --model-checkout or set II42_MILESTONE_MODEL_CHECKOUT' >&2
+    exit 1
+fi
+model_checkout="$(cd "$model_checkout" && pwd)"
+python3 "${repo_root}/scripts/validate_milestone_model_checkout.py" \
+    --checkout "$model_checkout" \
+    --quiet
+model_id="$(python3 -c \
+    'import json,sys; print(json.load(open(sys.argv[1]))["model_id"])' \
+    "${model_checkout}/manifest.json")"
+model_manifest_sha256="$(python3 -c \
+    'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' \
+    "${model_checkout}/manifest.json")"
 if git -C "$repo_root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     git_commit="$(git -C "$repo_root" rev-parse HEAD)"
     git_tree_state='clean'
@@ -145,6 +171,10 @@ fi
 
 mkdir -p "$runtime_stage_dir" "${stage_dir}/LICENSES"
 cp -P "${runtime_libraries[@]}" "$runtime_stage_dir/"
+model_stage_dir="${stage_dir}${pg_sharedir}/ii42/models/default"
+mkdir -p "$model_stage_dir"
+cp -R "${model_checkout}/." "$model_stage_dir/"
+chmod -R a+rX "$model_stage_dir"
 runtime_prefix="$(pkg-config --variable=prefix libonnxruntime)"
 runtime_license="${runtime_prefix}/share/licenses/onnxruntime/LICENSE"
 if [ ! -f "$runtime_license" ]; then
@@ -153,6 +183,9 @@ if [ ! -f "$runtime_license" ]; then
 fi
 cp "$runtime_license" "${stage_dir}/LICENSES/ONNXRUNTIME-LICENSE"
 cp "$project_license" "${stage_dir}/LICENSES/II42-LICENSE"
+cp "$project_license" "${stage_dir}/LICENSES/MODEL-LICENSE"
+cp "${repo_root}/packaging/MILESTONE-MODEL-NOTICE" \
+    "${stage_dir}/LICENSES/MILESTONE-MODEL-NOTICE"
 
 cat >"${stage_dir}/BUILD-INFO.txt" <<EOF
 Package: ${package_name}
@@ -169,6 +202,9 @@ Git tree: ${git_tree_state}
 Built at: $(date -u +%Y-%m-%dT%H:%M:%SZ)
 ONNX Runtime: ${actual_ort_version}
 ONNX Runtime linkage: bundled in PostgreSQL pkglibdir
+Milestone model: ${model_id}
+Milestone model manifest SHA-256: ${model_manifest_sha256}
+Milestone model location: ${pg_sharedir}/ii42/models/default
 EOF
 
 cp "${repo_root}/README.md" "${stage_dir}/README.md"

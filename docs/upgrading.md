@@ -17,9 +17,11 @@ any explicitly stored BM25 realtime/manual policy together with `sae=true`.
 
 ## Convert A Current II-42 BM25 Index
 
-Install the same current II-42 package, pinned ONNX Runtime, and immutable
-model checkout on every PostgreSQL node. Back up the database and record
-current status and representative results before changing reloptions.
+Install the same current II-42 package, pinned ONNX Runtime, and effective
+model checkout on every PostgreSQL node. The package milestone needs no
+explicit path; custom checkouts must be provisioned identically. Back up the
+database and record current status and representative results before changing
+reloptions.
 
 Reset explicitly stored BM25-only options, enable the model contract, and
 rebuild the same index relation:
@@ -28,8 +30,7 @@ rebuild the same index relation:
 ALTER INDEX docs_search_idx RESET (k1, text_lowercase);
 ALTER INDEX docs_search_idx SET (
     sae = true,
-    consistency = eventual,
-    model_path = '/srv/ii42/models/current'
+    consistency = eventual
 );
 
 SELECT ii42_index_status('docs_search_idx'::regclass);

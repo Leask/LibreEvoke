@@ -34,10 +34,13 @@ Semantic-enabled indexes are eventual-only and require:
 ```conf
 shared_preload_libraries = 'ii42'
 ii42.shared_generation_cache_size = '64MB'
-ii42.sae_model_path = '/opt/ii42/models/default'
 ii42.control_database = 'ii42_control'
 ii42.runtime_worker_count = 2
 ```
+
+Release packages include the digest-locked milestone checkout. A per-index
+`model_path` or server-wide `ii42.sae_model_path` selects a different qualified
+checkout. Source installs must provision a checkout separately.
 
 Create the control database before restart. Size the arena and worker pool from
 measured model/session RSS, queue pressure, and optional residency. Every
@@ -109,7 +112,8 @@ Standbys may warm replayed pages but perform no primary-side durable
 maintenance while in recovery.
 
 Every node serving semantic queries must install the same II-42 binary, ONNX
-Runtime, model checkout, and server configuration.
+Runtime, effective model checkout, and server configuration. Physical replicas
+receive relation WAL, not server-local model files.
 
 ## Diagnostics
 

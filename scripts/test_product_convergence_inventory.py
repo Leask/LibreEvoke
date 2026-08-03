@@ -29,6 +29,19 @@ DOCKERFILE_PATH = (
 )
 RELEASE_ZIP_PATH = REPO_ROOT / 'scripts/build_release_zip.sh'
 RELEASE_DOCKER_PATH = REPO_ROOT / 'scripts/build_release_docker_image.sh'
+MILESTONE_MODEL_LOCK_PATH = REPO_ROOT / 'packaging/milestone-model.json'
+MILESTONE_MODEL_NOTICE_PATH = (
+    REPO_ROOT / 'packaging/MILESTONE-MODEL-NOTICE'
+)
+MILESTONE_MODEL_VALIDATOR_PATH = (
+    REPO_ROOT / 'scripts/validate_milestone_model_checkout.py'
+)
+MILESTONE_MODEL_ARCHIVER_PATH = (
+    REPO_ROOT / 'scripts/build_milestone_model_archive.py'
+)
+MILESTONE_MODEL_FETCHER_PATH = (
+    REPO_ROOT / 'scripts/fetch_milestone_model.py'
+)
 PROJECT_LICENSE_PATH = REPO_ROOT / 'LICENSE'
 SYNC_PUBLIC_WORKFLOW_PATH = REPO_ROOT / '.github/workflows/sync-public.yml'
 ONNXRUNTIME_VERSION_PATH = REPO_ROOT / 'packaging/onnxruntime.version'
@@ -815,6 +828,9 @@ def check_install_contract(errors: list[str]) -> None:
         'runtime_stage_dir',
         'II42-LICENSE',
         'ONNXRUNTIME-LICENSE',
+        'validate_milestone_model_checkout.py',
+        'ii42/models/default',
+        'MILESTONE-MODEL-NOTICE',
         'Git tree: ${git_tree_state}',
         '--allow-dirty',
         'refusing to build a release from a dirty Git worktree',
@@ -831,6 +847,8 @@ def check_install_contract(errors: list[str]) -> None:
         'refusing to build a release from a dirty Git worktree',
         'II42_GIT_COMMIT=${git_commit}',
         'II42_GIT_TREE_STATE=${git_tree_state}',
+        'ii42_milestone_model=${model_checkout}',
+        'II42_MODEL_MANIFEST_SHA256=${model_manifest_sha256}',
     ):
         if required_release_item not in release_docker:
             errors.append(
@@ -840,11 +858,66 @@ def check_install_contract(errors: list[str]) -> None:
     for required_label in (
         'org.opencontainers.image.revision="${II42_GIT_COMMIT}"',
         'io.ii42.git-tree-state="${II42_GIT_TREE_STATE}"',
+        'io.ii42.milestone-model.id="${II42_MODEL_ID}"',
     ):
         if required_label not in dockerfile:
             errors.append(
                 f'Docker image lacks provenance label: {required_label}'
             )
+
+    milestone_paths = (
+        MILESTONE_MODEL_LOCK_PATH,
+        MILESTONE_MODEL_NOTICE_PATH,
+        MILESTONE_MODEL_VALIDATOR_PATH,
+        MILESTONE_MODEL_ARCHIVER_PATH,
+        MILESTONE_MODEL_FETCHER_PATH,
+    )
+    for milestone_path in milestone_paths:
+        if not milestone_path.is_file():
+            errors.append(
+                f'{milestone_path.relative_to(REPO_ROOT)}: missing '
+                'milestone model packaging contract'
+            )
+        elif (
+            milestone_path.parent.name == 'scripts'
+            and milestone_path.stat().st_mode & 0o111 == 0
+        ):
+            errors.append(
+                f'{milestone_path.relative_to(REPO_ROOT)}: packaging '
+                'entrypoint is not executable'
+            )
+    if 'II42_PACKAGED_MODEL_PATH' not in makefile:
+        errors.append(
+            f'{MAKEFILE_PATH.name}: bundled model location is not compiled '
+            'into the extension'
+        )
+    model_lock = MILESTONE_MODEL_LOCK_PATH.read_text(encoding='utf-8')
+    for contract in (
+        '"manifest_sha256"',
+        '"manifest_contract"',
+        '"runtime_abi"',
+        '"artifacts"',
+    ):
+        if contract not in model_lock:
+            errors.append(
+                'packaging/milestone-model.json lacks frozen contract '
+                f'{contract}'
+            )
+
+    sql = CURRENT_SQL_PATH.read_text(encoding='utf-8')
+    resolver_contract = (
+        'configured_model_path',
+        'environment_model_path',
+        'packaged_model_path',
+        "WHEN configured_model_path IS NOT NULL THEN 'index'",
+        "WHEN environment_model_path IS NOT NULL THEN 'environment'",
+        "WHEN packaged_model_path IS NOT NULL THEN 'package'",
+    )
+    if not all(contract in sql for contract in resolver_contract):
+        errors.append(
+            f'{CURRENT_SQL_PATH.name}: model checkout precedence is '
+            'incomplete'
+        )
 
     readme = (REPO_ROOT / 'README.md').read_text(encoding='utf-8')
     if f'--version {CURRENT_VERSION}' not in readme:
@@ -5452,6 +5525,7 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
         'preserving exact v2/v3 rows and scores',
         'The v2 gate interleaves the convergent index',
         'Legacy v2\nroots',
+        'The first implementation checkpoint for this contract',
     ):
         if stale_claim in design:
             errors.append(
@@ -6091,7 +6165,7 @@ def check_engineering_plan_authority(errors: list[str]) -> None:
         and relative.parts[:2] != ('docs', 'archive')
         and relative.parts[:3] != ('docs', 'research-sae', 'reports')
     }
-    expected: set[Path] = set()
+    expected = {Path('docs/product-roadmap.md')}
     if active != expected:
         errors.append(
             'docs: active engineering planning authority must be exactly '

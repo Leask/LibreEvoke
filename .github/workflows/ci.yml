@@ -10,6 +10,8 @@ on:
 
 env:
     FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    II42_MILESTONE_MODEL_URL: ${{ vars.II42_MILESTONE_MODEL_URL }}
+    II42_MILESTONE_MODEL_ARCHIVE_SHA256: ${{ vars.II42_MILESTONE_MODEL_ARCHIVE_SHA256 }}
 
 permissions:
     contents: read
@@ -148,8 +150,18 @@ jobs:
                     --pg-bin \
                     /usr/lib/postgresql/${{ matrix.pg_major }}/bin
 
+            - name: Fetch frozen milestone model
+              if: >-
+                  matrix.pg_major == 18 &&
+                  env.II42_MILESTONE_MODEL_URL != ''
+              run: |
+                  ./scripts/fetch_milestone_model_for_ci.sh \
+                    "${RUNNER_TEMP}/ii42-milestone-model"
+
             - name: Build and verify release archive
-              if: matrix.pg_major == 18
+              if: >-
+                  matrix.pg_major == 18 &&
+                  env.II42_MILESTONE_MODEL_URL != ''
               run: |
                   ./scripts/build_release_zip.sh \
                     --version "${{ steps.version.outputs.version }}" \
@@ -173,6 +185,9 @@ jobs:
                     "${extract_root}"/*/BUILD-INFO.txt
                   grep -F 'Git tree: clean' \
                     "${extract_root}"/*/BUILD-INFO.txt
+                  find "${extract_root}" -path \
+                    '*/ii42/models/default/manifest.json' -print -quit \
+                    | grep -q .
 
             - name: Stop temporary PostgreSQL
               if: always()
@@ -183,6 +198,7 @@ jobs:
                   fi
 
     docker-pg18:
+        if: vars.II42_MILESTONE_MODEL_URL != ''
         runs-on: ubuntu-24.04
 
         steps:
@@ -197,6 +213,11 @@ jobs:
                   version="$(sed -n "s/^default_version = '\\(.*\\)'$/\\1/p" \
                     ii42.control)"
                   echo "version=${version}" >> "${GITHUB_OUTPUT}"
+
+            - name: Fetch frozen milestone model
+              run: |
+                  ./scripts/fetch_milestone_model_for_ci.sh \
+                    "${RUNNER_TEMP}/ii42-milestone-model"
 
             - name: Build PostgreSQL 18 Docker image
               run: |
@@ -233,6 +254,9 @@ jobs:
                     psql -U postgres -d postgres -Atqc \
                     "SELECT ii42_onnxruntime_probe();" \
                     | grep -q '^available:'
+                  docker exec "${container_name}" \
+                    test -s \
+                    /usr/share/postgresql/18/ii42/models/default/manifest.json
                   docker exec "${container_name}" \
                     psql -U postgres -d postgres -Atqc \
                     "SELECT ii42_runtime_service_status()->>'shared_memory_available';" \

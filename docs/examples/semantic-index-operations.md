@@ -22,8 +22,9 @@ is revoked from `PUBLIC` and belongs only to a trusted maintenance role.
 
 ## Build
 
-Configure the shared runtime and a digest-valid model checkout before creating
-the index:
+Configure the shared runtime before creating the index. Release packages use
+their digest-locked milestone checkout unless the index or server selects a
+different qualified checkout:
 
 ```sql
 CREATE INDEX docs_search_idx

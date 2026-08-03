@@ -60,6 +60,8 @@ semantic postings without creating a second index or mutation lifecycle.
 - [Contribution](contribution.md): build, test, and release workflow.
 - [Testing and validation](testing-and-validation.md): qualification layers and
   exactness boundaries.
+- [Product roadmap](product-roadmap.md): the single active release-closure and
+  post-beta engineering plan.
 
 ## Owner Diagnostics
 

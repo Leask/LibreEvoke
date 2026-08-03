@@ -2,7 +2,7 @@
 
 Status: implemented and beta-qualified product architecture
 
-Design version: 1.53
+Design version: 1.55
 
 Baseline tag: `ii42-pre-convergent-segments-20260730`
 
@@ -36,6 +36,75 @@ checked root -> COW identity/catalog -> immutable segments and folds
                                                         v
                                   one page-native scorer and top-k
 ```
+
+### Converged Architecture
+
+```mermaid
+flowchart LR
+    subgraph foreground["Foreground transaction"]
+        CRUD["CRUD commit"]
+        L0["Durable linked L0<br/>active and pending frontiers<br/>lexical postings immediately visible"]
+        CRUD --> L0
+    end
+
+    subgraph maintenance["One shared maintenance scheduler"]
+        SCHED["Policy authority"]
+        SEM["Semantic completion<br/>changed document version only"]
+        SEAL["Rotate and seal"]
+        COMPACT["Bounded compaction and<br/>retirement materialization"]
+        FOLD["Term-local neutral folds<br/>major and minor prefixes"]
+        HOT["Optional epoch-bound impact image<br/>and disposable page warming"]
+
+        SCHED -.-> SEM
+        SCHED -.-> SEAL
+        SCHED -.-> COMPACT
+        SCHED -.-> FOLD
+        SCHED -.-> HOT
+    end
+
+    SEALED["Sealed immutable extents"]
+    MERGED["Compacted immutable extents"]
+    ROOT["Checked metapage and immutable manifest<br/>COW term and document directories"]
+    STREAM["One logical unified posting stream<br/>folded prefix + immutable extents + exact L0 tail"]
+    QUERY["One page-native query path<br/>global pruning + single accumulator + one top-k"]
+    ADMIN["Explicit REINDEX or full fold<br/>administrator-only, not required for convergence"]
+
+    L0 -. "pending identity" .-> SEM
+    SEM -->|"append exact completion event"| L0
+    L0 --> SEAL
+    SEAL --> SEALED
+    SEALED --> COMPACT
+    COMPACT --> MERGED
+    SEALED --> FOLD
+    MERGED --> FOLD
+    FOLD --> HOT
+
+    L0 --> ROOT
+    SEALED --> ROOT
+    MERGED --> ROOT
+    FOLD --> ROOT
+    HOT --> ROOT
+    ADMIN -.-> ROOT
+
+    ROOT --> STREAM
+    STREAM --> QUERY
+```
+
+This diagram refines the earlier picture, whose lexical, semantic, compaction,
+and fold boxes could be read as independently published query surfaces. Those
+labels now describe work or physical read shapes inside one relation:
+
+- semantic completion appends an exact event for the still-live document
+  version to the same linked mutation stream;
+- sealing, bounded compaction, neutral fold, and optional impact
+  specialization are selected by one maintenance scheduler and published
+  through one checked manifest lineage;
+- readers pin that root and compile its folds, immutable extents, and active
+  tail into one logical posting stream consumed by one accumulator and one
+  top-k;
+- workload convergence requires only selected hot term-local folds. A full
+  folded image is an explicit administrative operation, not a normal worker
+  stage or a prerequisite for peak performance on the observed working set.
 
 The relation is always queryable from its checked root. Fresh lexical changes
 are visible immediately through linked L0. Shared workers complete semantic
@@ -178,6 +247,15 @@ delayed. Before that retirement boundary, heap MVCC still makes returned rows
 exact, but a superseded or deleted version can temporarily contribute to BM25
 corpus statistics and therefore to scores and rank. The v3 operator contract
 reports this as `retirement_statistics = vacuum_convergent`.
+
+This is gradual convergence through the existing lifecycle, not another
+statistics tier. `ambulkdelete` publishes exact retirement records and marks
+the same coalesced maintenance hint after commit. The existing database-local
+worker then seals, compacts, and reclaims those records through the normal
+manifest lineage. Periodic catalog reconciliation recovers a missed hint after
+restart or hint overflow. Short-lived score drift before VACUUM is therefore
+allowed; after retirement publication, correctness and later physical cleanup
+converge without a full rebuild or a second worker authority.
 
 This boundary follows PostgreSQL's
 [index access-method API](https://www.postgresql.org/docs/18/index-api.html):
@@ -1229,6 +1307,15 @@ This keeps semantic completion proportional to changed documents and avoids
 rewriting an old, potentially large lexical segment merely to change one
 document's semantic state.
 
+Successful semantic completion is never re-inferred by sealing, compaction,
+structural fold, workload fold, impact specialization, VACUUM, or page warming.
+Those operations consume existing posting records and immutable index pages.
+Only a new or changed document fingerprint enters `SEMANTIC_PENDING`; a
+quarantined row may be retried according to its bounded retry policy. A full
+`CREATE INDEX` or explicit `REINDEX` intentionally derives the complete corpus,
+including semantic postings, because it publishes a new physical root and
+model contract.
+
 ### Sealing
 
 An active L0 rotates when it reaches a byte, record, page, or age threshold.
@@ -1259,15 +1346,14 @@ sparse document map; they do not duplicate tuple-version metadata. Thus model
 throughput can affect semantic freshness but cannot prevent structural L0
 sealing or force foreground writers to wait for inference.
 
-The first implementation checkpoint for this contract is intentionally
-one-way. A convergent eventual-SAE foreground UPSERT now persists its semantic
-input fingerprint, and pending seal publishes the committed lexical version
-plus `SEMANTIC_PENDING` state into the manifest-owned document COW tree.
-Realtime convergent-SAE writes fail closed. The initial semantic v3 build,
-bounded worker completion, semantic transition sealing, and migration from
-the previous generation format remain separate acceptance gates; this
-checkpoint does not claim that discarding or translating the old semantic
-payload is safe.
+The implemented beta contract is deliberately one-way. A convergent
+eventual-SAE foreground UPSERT persists its semantic input fingerprint, and
+pending seal publishes the committed lexical version plus `SEMANTIC_PENDING`
+state into the manifest-owned document COW tree. Realtime convergent-SAE writes
+fail closed. Initial semantic v3 build, bounded worker completion, transition
+sealing, crash recovery, VACUUM, restart, replication, and explicit `REINDEX`
+are qualification gates for the one native format. Experimental intermediate
+semantic payloads are not translated or accepted as runtime fallbacks.
 
 Each L0 and immutable RETIRE record carries the retired version's exact
 document length. The worker can therefore update live document count and total

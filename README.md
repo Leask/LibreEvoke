@@ -84,10 +84,13 @@ namespace and are accumulated by one page-native scorer. Foreground writes
 remain fast because lexical evidence is published first; shared workers encode
 only changed document versions and complete semantic evidence later.
 
-The frozen P2.1 report describes the first fully evaluated candidate for this
-product shape, including its 30.3M-parameter encoder and BEIR15/MTEB10 native
-single-index matrices. It is research evidence and an initial candidate, not a
-claim about the current release default: [English technical report](docs/research-sae/reports/m1900-m1999/ii42-p2.1-initial-product-technical-report-en.md) and
+Release packages ship the digest-locked P2.2 ABI-v2 successor to the P2.1
+milestone as their default checkout. It uses the same 30.3M-parameter Granite
+sparse route and is lifecycle-qualified for full-text document and query
+encoding. Its lexical vocabulary and calibration are frozen from NFCorpus, so
+deployments may override it with their own qualified checkout. The P2.1 report
+provides the BEIR15/MTEB10 single-index evidence behind this default:
+[English technical report](docs/research-sae/reports/m1900-m1999/ii42-p2.1-initial-product-technical-report-en.md) and
 [Traditional Chinese original](docs/research-sae/reports/m1900-m1999/ii42-p2.1-initial-product-technical-report.md).
 
 ## Install
@@ -146,6 +149,8 @@ make PG_CONFIG=/path/to/pg_config installcheck
 
 ONNX Runtime is required only for `sae = true`. See
 [Contribution](docs/contribution.md) for build and validation details.
+Source installs do not download a model implicitly; install a checkout at the
+compiled shared-data path or configure an override before using SAE.
 
 ## BM25 Quickstart
 
@@ -180,13 +185,12 @@ The default index uses Lucene-style BM25 and `realtime` consistency.
 
 ## Semantic Quickstart
 
-Semantic-enabled indexes require a digest-valid model checkout and the shared
-runtime. Configure these settings before starting PostgreSQL:
+Release packages include the locked milestone checkout. Configure the shared
+runtime before starting PostgreSQL:
 
 ```conf
 shared_preload_libraries = 'ii42'
 ii42.shared_generation_cache_size = '64MB'
-ii42.sae_model_path = '/opt/ii42/models/default'
 ii42.control_database = 'ii42_control'
 ```
 
@@ -213,6 +217,9 @@ SAE is eventual-only. A foreground write publishes lexical evidence and a
 semantic-pending document version without running model inference. Shared
 workers later add semantic atoms in bounded batches. Both states are read by
 the same page-native scorer.
+
+`model_path` on `CREATE INDEX` selects a custom checkout. The server-level
+`ii42.sae_model_path` setting can override the package default for all indexes.
 
 See the [semantic index quickstart](docs/examples/semantic-index-quickstart.md)
 and [operations guide](docs/examples/semantic-index-operations.md).

@@ -128,6 +128,10 @@
 #define II42_AM_GENERATION_CONTRACT_LEXICAL_VERSION 1U
 #define II42_AM_GENERATION_CONTRACT_UNIFIED_VERSION 2U
 #define II42_STORAGE_MAGIC UINT32_C(0x424D3235)
+
+#ifndef II42_PACKAGED_MODEL_PATH
+#define II42_PACKAGED_MODEL_PATH ""
+#endif
 #define II42_STORAGE_FLAG_HAS_NONOCCURRENCE UINT16_C(0x0001)
 #define II42_STORAGE_FLAG_HAS_VOCAB UINT16_C(0x0002)
 #define II42_STORAGE_FLAG_HAS_EMPTY_TOKEN UINT16_C(0x0004)
@@ -1184,6 +1188,7 @@ static void ii42_am_append_convergent_l0_upsert(
 );
 static void ii42_am_cache_reset_all(void);
 static void ii42_am_cache_shmem_exit(int code, Datum arg);
+static const char *ii42_am_resolve_model_path(Relation index_relation);
 
 PGDLLEXPORT void ii42_maintenance_worker_main(Datum main_arg);
 PGDLLEXPORT void ii42_maintenance_supervisor_main(Datum main_arg);
@@ -1219,6 +1224,28 @@ static int ii42_workspace_idle_timeout_ms =
     II42_AM_DEFAULT_WORKSPACE_IDLE_TIMEOUT_MS;
 static int ii42_transaction_mutation_max_bytes =
     II42_AM_DEFAULT_TRANSACTION_MUTATION_MAX_BYTES;
+
+static const char *
+ii42_am_resolve_model_path(Relation index_relation)
+{
+    const char *model_path;
+
+    model_path = ii42_am_relation_model_path(index_relation);
+    if (model_path != NULL && model_path[0] != '\0')
+    {
+        return model_path;
+    }
+    if (ii42_semantic_model_path != NULL &&
+        ii42_semantic_model_path[0] != '\0')
+    {
+        return ii42_semantic_model_path;
+    }
+    if (II42_PACKAGED_MODEL_PATH[0] != '\0')
+    {
+        return II42_PACKAGED_MODEL_PATH;
+    }
+    return NULL;
+}
 extern int ii42_onnxruntime_session_cache_size;
 extern int ii42_onnxruntime_intra_op_threads;
 static shmem_request_hook_type ii42_prev_shmem_request_hook = NULL;
@@ -3991,9 +4018,10 @@ ii42_am_init_gucs(void)
         DefineCustomStringVariable(
             "ii42.sae_model_path",
             "Sets the deployment default SAE model checkout path.",
-            "Indexes created with sae=true use this checkout when model_path "
-            "is not specified. The checkout manifest supplies the model id, "
-            "atom space, runtime, and scoring profile. An index-level "
+            "When set, indexes created with sae=true use this checkout when "
+            "model_path is not specified. An empty value uses the bundled "
+            "milestone checkout. The checkout manifest supplies the model "
+            "id, atom space, runtime, and scoring profile. An index-level "
             "model_path always takes precedence.",
             &ii42_semantic_model_path,
             semantic_model_path_default == NULL
@@ -4327,11 +4355,7 @@ ii42_am_runtime_signature_for_contract(
 
     if (sae_enabled)
     {
-        model_path = ii42_am_relation_model_path(indexRelation);
-    }
-    if (sae_enabled && (model_path == NULL || model_path[0] == '\0'))
-    {
-        model_path = ii42_semantic_model_path;
+        model_path = ii42_am_resolve_model_path(indexRelation);
     }
     if (sae_enabled && (model_path == NULL || model_path[0] == '\0'))
     {
@@ -4340,8 +4364,8 @@ ii42_am_runtime_signature_for_contract(
             (
                 errmsg("ii42 SAE model checkout is not configured"),
                 errhint(
-                    "Set model_path on the index or configure "
-                    "ii42.sae_model_path before building it."
+                    "Install the bundled milestone checkout, set model_path "
+                    "on the index, or configure ii42.sae_model_path."
                 )
             )
         );
@@ -15913,11 +15937,7 @@ ii42_ambuildempty(Relation indexRelation)
     {
         if (sae_enabled)
         {
-            model_path = ii42_am_relation_model_path(indexRelation);
-            if (model_path == NULL || model_path[0] == '\0')
-            {
-                model_path = ii42_semantic_model_path;
-            }
+            model_path = ii42_am_resolve_model_path(indexRelation);
             ii42_checkout_unified_contract(
                 model_path,
                 &lexical_dims,
@@ -33980,6 +34000,17 @@ ii42_index_semantic_quarantine_internal_c(PG_FUNCTION_ARGS)
     PG_END_TRY();
 
     PG_RETURN_DATUM(result);
+}
+
+PG_FUNCTION_INFO_V1(ii42_packaged_model_path_internal_c);
+Datum
+ii42_packaged_model_path_internal_c(PG_FUNCTION_ARGS)
+{
+    if (II42_PACKAGED_MODEL_PATH[0] == '\0')
+    {
+        PG_RETURN_NULL();
+    }
+    PG_RETURN_TEXT_P(cstring_to_text(II42_PACKAGED_MODEL_PATH));
 }
 
 PG_FUNCTION_INFO_V1(ii42_index_runtime_signature_internal_c);

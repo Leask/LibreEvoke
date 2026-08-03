@@ -6,13 +6,12 @@ drop APIs as BM25.
 
 ## 1. Configure The Shared Runtime
 
-Install a digest-valid model checkout on every PostgreSQL node. Configure the
-server before restart:
+Official release packages already install the digest-locked milestone checkout
+on every node. Configure the server before restart:
 
 ```conf
 shared_preload_libraries = 'ii42'
 ii42.shared_generation_cache_size = '64MB'
-ii42.sae_model_path = '/opt/ii42/models/default'
 ii42.control_database = 'ii42_control'
 ii42.runtime_worker_count = 2
 ```
@@ -25,8 +24,10 @@ CREATE DATABASE ii42_control;
 CREATE EXTENSION ii42;
 ```
 
-`II42_SAE_MODEL_PATH` is the process-startup fallback for
-`ii42.sae_model_path`. A per-index `model_path` takes precedence.
+The effective checkout resolves in this order: per-index `model_path`,
+`ii42.sae_model_path` (including its `II42_SAE_MODEL_PATH` process-startup
+fallback), then the package milestone. Source installs must provision a
+checkout separately.
 
 ## 2. Build The Index
 

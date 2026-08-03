@@ -9,6 +9,7 @@
 /upstream_bm25s/
 /dist/
 /.local/
+/.artifacts/
 /data/
 /outputs/
 /runs/

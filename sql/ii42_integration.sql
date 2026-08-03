@@ -4,6 +4,11 @@ CREATE SCHEMA bm25_it;
 SET search_path = bm25_it, public;
 
 COPY (
+    SELECT ii42_packaged_model_path_internal()
+        LIKE '%/ii42/models/default'
+) TO STDOUT;
+
+COPY (
     SELECT count(*)::text
     FROM pg_proc p
     JOIN pg_namespace n

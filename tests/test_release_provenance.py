@@ -26,6 +26,28 @@ def test_release_zip_carries_project_and_runtime_licenses() -> None:
     assert (REPO_ROOT / 'LICENSE').is_file()
     assert 'II42-LICENSE' in script
     assert 'ONNXRUNTIME-LICENSE' in script
+    assert 'MODEL-LICENSE' in script
+    assert 'MILESTONE-MODEL-NOTICE' in script
+
+
+def test_release_builders_require_locked_milestone_model() -> None:
+    zip_script = (
+        REPO_ROOT / 'scripts/build_release_zip.sh'
+    ).read_text(encoding='utf-8')
+    docker_script = (
+        REPO_ROOT / 'scripts/build_release_docker_image.sh'
+    ).read_text(encoding='utf-8')
+    dockerfile = (
+        REPO_ROOT / 'packaging/docker/postgres18/Dockerfile'
+    ).read_text(encoding='utf-8')
+
+    for script in (zip_script, docker_script):
+        assert '--model-checkout' in script
+        assert 'II42_MILESTONE_MODEL_CHECKOUT' in script
+        assert 'validate_milestone_model_checkout.py' in script
+    assert 'ii42/models/default' in zip_script
+    assert 'ii42_milestone_model' in docker_script
+    assert 'ii42/models/default' in dockerfile
 
 
 def test_release_zip_checksum_is_portable() -> None:

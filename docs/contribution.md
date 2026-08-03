@@ -77,6 +77,34 @@ coverage, and benchmark validation gates, see
 
 ## Release Automation
 
+Release ZIPs and Docker images always carry the frozen milestone checkout.
+Provide it with `--model-checkout`, `II42_MILESTONE_MODEL_CHECKOUT`, or the
+ignored local path `.artifacts/ii42-milestone-model`. The builder validates
+`packaging/milestone-model.json`, every artifact digest, runtime ABI, provider,
+and exact file inventory before staging it under PostgreSQL's shared-data
+directory. GitHub release workflows fetch the same archive from the protected
+`II42_MILESTONE_MODEL_URL` repository variable and optionally verify
+`II42_MILESTONE_MODEL_ARCHIVE_SHA256` before the content-level validation.
+
+The 382 MiB checkout is deliberately not stored in ordinary Git history.
+Changing the milestone requires a reviewed lock update, full native lifecycle
+qualification, and a new immutable release artifact.
+
+Validate the qualified checkout and build that deterministic release asset
+with:
+
+```bash
+python3 scripts/validate_milestone_model_checkout.py \
+  --checkout /path/to/milestone-checkout
+python3 scripts/build_milestone_model_archive.py \
+  --checkout /path/to/milestone-checkout \
+  --output dist/ii42-p2.2-nfcorpus-v2.zip
+```
+
+Publish the immutable ZIP, then set `II42_MILESTONE_MODEL_URL` and
+`II42_MILESTONE_MODEL_ARCHIVE_SHA256` as repository variables. Release jobs
+fail closed if the archive digest or its content-level lock does not match.
+
 Current release line:
 
 - extension version: read `default_version` from `ii42.control`

@@ -14,6 +14,8 @@ on:
 
 env:
     FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    II42_MILESTONE_MODEL_URL: ${{ vars.II42_MILESTONE_MODEL_URL }}
+    II42_MILESTONE_MODEL_ARCHIVE_SHA256: ${{ vars.II42_MILESTONE_MODEL_ARCHIVE_SHA256 }}
 
 permissions:
     contents: read
@@ -67,6 +69,11 @@ jobs:
                   echo "LD_LIBRARY_PATH=${prefix}/lib" \
                     >> "${GITHUB_ENV}"
 
+            - name: Fetch frozen milestone model
+              run: |
+                  ./scripts/fetch_milestone_model_for_ci.sh \
+                    "${RUNNER_TEMP}/ii42-milestone-model"
+
             - name: Build release zip dry run
               run: |
                   ./scripts/build_release_zip.sh \
@@ -92,6 +99,10 @@ jobs:
                     | grep -q 'LICENSES/ONNXRUNTIME-LICENSE'
                   unzip -l "${files[0]}" \
                     | grep -q 'LICENSES/II42-LICENSE'
+                  unzip -l "${files[0]}" \
+                    | grep -q 'ii42/models/default/manifest\.json'
+                  unzip -l "${files[0]}" \
+                    | grep -q 'LICENSES/MILESTONE-MODEL-NOTICE'
                   sha256sum -c "${checksum}"
 
     docker-dry-run:
@@ -111,6 +122,11 @@ jobs:
                     "s/^default_version = '\\(.*\\)'$/\\1/p" \
                     ii42.control)"
                   echo "version=${control_version}" >> "${GITHUB_OUTPUT}"
+
+            - name: Fetch frozen milestone model
+              run: |
+                  ./scripts/fetch_milestone_model_for_ci.sh \
+                    "${RUNNER_TEMP}/ii42-milestone-model"
 
             - name: Build PostgreSQL 18 Docker image dry run
               run: |
@@ -151,3 +167,6 @@ jobs:
                     psql -U postgres -d postgres -Atqc \
                     "SELECT ii42_runtime_service_status()->>'shared_memory_available';" \
                     | grep -x 'true'
+                  docker exec "${container_name}" \
+                    test -s \
+                    /usr/share/postgresql/18/ii42/models/default/manifest.json

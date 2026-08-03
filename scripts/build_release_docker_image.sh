@@ -4,6 +4,7 @@ set -euo pipefail
 
 version=''
 image_tag=''
+model_checkout=''
 allow_dirty=false
 
 while [ "$#" -gt 0 ]; do
@@ -14,6 +15,10 @@ while [ "$#" -gt 0 ]; do
             ;;
         --image-tag)
             image_tag="$2"
+            shift 2
+            ;;
+        --model-checkout)
+            model_checkout="$2"
             shift 2
             ;;
         --allow-dirty)
@@ -33,6 +38,27 @@ if [ -z "$version" ]; then
 fi
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [ -z "$model_checkout" ]; then
+    model_checkout="${II42_MILESTONE_MODEL_CHECKOUT:-}"
+fi
+if [ -z "$model_checkout" ]; then
+    model_checkout="${repo_root}/.artifacts/ii42-milestone-model"
+fi
+if [ ! -d "$model_checkout" ]; then
+    echo "milestone model checkout not found: ${model_checkout}" >&2
+    echo 'pass --model-checkout or set II42_MILESTONE_MODEL_CHECKOUT' >&2
+    exit 1
+fi
+model_checkout="$(cd "$model_checkout" && pwd)"
+python3 "${repo_root}/scripts/validate_milestone_model_checkout.py" \
+    --checkout "$model_checkout" \
+    --quiet
+model_id="$(python3 -c \
+    'import json,sys; print(json.load(open(sys.argv[1]))["model_id"])' \
+    "${model_checkout}/manifest.json")"
+model_manifest_sha256="$(python3 -c \
+    'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' \
+    "${model_checkout}/manifest.json")"
 if git -C "$repo_root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     git_commit="$(git -C "$repo_root" rev-parse HEAD)"
     git_tree_state='clean'
@@ -80,10 +106,13 @@ mkdir -p "$dist_dir"
 
 docker build \
     --pull \
+    --build-context "ii42_milestone_model=${model_checkout}" \
     --build-arg "II42_VERSION=${version}" \
     --build-arg "ONNXRUNTIME_VERSION=${onnxruntime_version}" \
     --build-arg "II42_GIT_COMMIT=${git_commit}" \
     --build-arg "II42_GIT_TREE_STATE=${git_tree_state}" \
+    --build-arg "II42_MODEL_ID=${model_id}" \
+    --build-arg "II42_MODEL_MANIFEST_SHA256=${model_manifest_sha256}" \
     --file "${repo_root}/packaging/docker/postgres18/Dockerfile" \
     --tag "${image_tag}" \
     "${repo_root}"

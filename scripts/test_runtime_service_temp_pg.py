@@ -97,6 +97,14 @@ def parse_args() -> argparse.Namespace:
         metavar='2..8',
         help='Restart-only runtime worker count for this isolated cluster.',
     )
+    parser.add_argument(
+        '--use-packaged-model',
+        action='store_true',
+        help=(
+            'Do not configure ii42.sae_model_path; require the extension '
+            'binary to resolve --model-path as its packaged checkout.'
+        ),
+    )
     return parser.parse_args()
 
 
@@ -186,8 +194,13 @@ def runtime_identity(model_path: Path) -> tuple[str, str, str]:
     return str(model_id), str(atom_space), str(scoring_profile)
 
 
-def runtime_service_sql(model_path: Path, worker_count: int) -> str:
+def runtime_service_sql(
+    model_path: Path,
+    worker_count: int,
+    model_path_source: str = 'environment',
+) -> str:
     escaped_path = str(model_path).replace("'", "''")
+    escaped_model_path_source = model_path_source.replace("'", "''")
     model_id, atom_space, scoring_profile = runtime_identity(model_path)
     escaped_model_id = model_id.replace("'", "''")
     escaped_atom_space = atom_space.replace("'", "''")
@@ -311,7 +324,8 @@ def runtime_service_sql(model_path: Path, worker_count: int) -> str:
 
         options := ii42_index_options('docs_body_idx'::regclass);
         IF options->>'index_type' <> 'bm25s_sae'
-            OR options->>'model_path_source' <> 'environment'
+            OR options->>'model_path_source'
+                <> '{escaped_model_path_source}'
             OR options->>'model_path' <> '{escaped_path}'
             OR options->>'model' <> '{escaped_model_id}'
             OR options->>'atom_space' <> '{escaped_atom_space}'
@@ -319,6 +333,26 @@ def runtime_service_sql(model_path: Path, worker_count: int) -> str:
             OR options->>'payload_owner' <> 'index_relation'
             OR options->>'lifecycle' <> 'postgresql_index' THEN
             RAISE EXCEPTION 'unified SAE options mismatch: %', options;
+        END IF;
+
+        EXECUTE format(
+            'ALTER INDEX docs_body_idx SET (model_path = %L)',
+            '{escaped_path}'
+        );
+        options := ii42_index_options('docs_body_idx'::regclass);
+        IF options->>'model_path_source' <> 'index'
+            OR options->>'model_path' <> '{escaped_path}' THEN
+            RAISE EXCEPTION
+                'index model checkout did not override the default: %',
+                options;
+        END IF;
+        EXECUTE 'ALTER INDEX docs_body_idx RESET (model_path)';
+        options := ii42_index_options('docs_body_idx'::regclass);
+        IF options->>'model_path_source'
+                <> '{escaped_model_path_source}'
+            OR options->>'model_path' <> '{escaped_path}' THEN
+            RAISE EXCEPTION
+                'default model checkout was not restored: %', options;
         END IF;
 
         status := ii42_index_status('docs_body_idx'::regclass);
@@ -3044,7 +3078,8 @@ def main() -> None:
                     "'\n"
                 )
             f.write("ii42.shared_generation_cache_size = '64MB'\n")
-            f.write(f"ii42.sae_model_path = '{escaped_model_path}'\n")
+            if not args.use_packaged_model:
+                f.write(f"ii42.sae_model_path = '{escaped_model_path}'\n")
             f.write("ii42.control_database = 'template1'\n")
             f.write(
                 f'ii42.runtime_worker_count = {args.worker_count}\n'
@@ -3077,7 +3112,13 @@ def main() -> None:
                     psql_bin,
                     socket_dir,
                     port,
-                    runtime_service_sql(model_path, args.worker_count),
+                    runtime_service_sql(
+                        model_path,
+                        args.worker_count,
+                        'package'
+                        if args.use_packaged_model
+                        else 'environment',
+                    ),
                 )
                 run_batch_request_validation_probe(
                     socket_dir,

@@ -185,6 +185,11 @@ RETURNS text
 AS 'MODULE_PATHNAME', 'ii42_index_generation_signature_internal_c'
 LANGUAGE C STABLE PARALLEL SAFE STRICT;
 
+CREATE FUNCTION ii42_packaged_model_path_internal()
+RETURNS text
+AS 'MODULE_PATHNAME', 'ii42_packaged_model_path_internal_c'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
 COMMENT ON FUNCTION ii42_index_generation_status_internal(regclass) IS
 $ii42_comment$
 Inspect the complete generation manifest owned by an ii42 index. The primary
@@ -1554,8 +1559,8 @@ BEGIN
                     'default SAE model configuration is unavailable'
                 ),
                 HINT =
-                    'Configure ii42.sae_model_path or set model_path on '
-                    || 'the index, then inspect ii42_index_status.';
+                    'Install the bundled milestone checkout or set model_path '
+                    || 'on the index, then inspect ii42_index_status.';
         END IF;
 
         RETURN QUERY
@@ -3116,6 +3121,7 @@ DECLARE
     sae_enabled boolean := false;
     configured_model_path text;
     environment_model_path text;
+    packaged_model_path text;
     effective_model_path text;
     model_path_source text := 'none';
     import_plan jsonb;
@@ -3166,20 +3172,23 @@ BEGIN
         pg_catalog.current_setting('ii42.sae_model_path', true),
         ''
     );
+    packaged_model_path := ii42_packaged_model_path_internal();
     IF sae_enabled THEN
         effective_model_path := COALESCE(
             configured_model_path,
-            environment_model_path
+            environment_model_path,
+            packaged_model_path
         );
         model_path_source := CASE
             WHEN configured_model_path IS NOT NULL THEN 'index'
             WHEN environment_model_path IS NOT NULL THEN 'environment'
+            WHEN packaged_model_path IS NOT NULL THEN 'package'
             ELSE 'none'
         END;
 
         IF effective_model_path IS NULL THEN
             semantic_configuration_error :=
-                'default SAE model path is not configured';
+                'no bundled or configured SAE model checkout is available';
         ELSIF index_owner_is_superuser IS DISTINCT FROM true THEN
             semantic_configuration_error :=
                 'SAE indexes using server-local models must be owned by '
@@ -3381,9 +3390,10 @@ $ii42_comment$
 Describe the unified ii42 index contract. index_type is bm25s or bm25s_sae,
 sae_enabled is the authoritative query and lifecycle route, and
 sae_route_source records explicit or default selection. For sae=true,
-model_path overrides ii42.sae_model_path; remaining model identities are read
-from the checkout manifest. The identity map and unified posting payload are
-owned by one index relation and share one PostgreSQL index lifecycle.
+model_path overrides ii42.sae_model_path, which overrides the bundled milestone
+checkout. Remaining model identities are read from the checkout manifest. The
+identity map and unified posting payload are owned by one index relation and
+share one PostgreSQL index lifecycle.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_index_runtime_options_internal(
@@ -4499,6 +4509,8 @@ FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_index_runtime_signature_internal(regclass)
 FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_index_generation_signature_internal(regclass)
+FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_packaged_model_path_internal()
 FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_index_generation_status_internal(regclass)
 FROM PUBLIC;

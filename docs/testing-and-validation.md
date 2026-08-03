@@ -67,7 +67,8 @@ The lifecycle gate must prove:
 4. Commit, abort, savepoint, two-phase commit, old snapshots, HOT/non-HOT
    updates, delete, and TID reuse obey heap MVCC.
 5. Maintenance consumes bounded linked-L0 intervals and never rescans or
-   re-encodes unchanged source rows.
+   re-encodes unchanged or already completed semantic source rows. Sealing,
+   compaction, fold, specialization, and reclamation reuse persisted postings.
 6. `VACUUM` supplies exact dead-TID retirement and reader-safe reclamation.
 7. Concurrent reader, writer, maintenance, fold, and root publication cannot
    expose mixed-root results.
