@@ -5789,6 +5789,28 @@ segment-identity, work-hint, and test-fault authorities. It must not move until
 those dependencies have proper one-way owners; a catch-all service table or
 reverse dependency on the AM entry module is forbidden.
 
+#### ARCH-4 Slice 5i: L0 Source-Incarnation Guard Authority
+
+Commit `e7b1c736` moves the unchanged L0 expected-source predicate into
+`ii42_am_mutation.c/.h`. The guard compares complete source state for ordinary
+L0 actions and the immutable slot incarnation for RETIRE, preventing semantic
+completion or quarantine state from defeating a valid VACUUM retirement while
+also preventing a reused slot from inheriting it.
+
+- Inventory requires one mutation-module owner, one typed declaration, and the
+  exact append/VACUUM caller pair. It rejects relation, buffer, WAL, root,
+  publication, segment-page, model, runtime, and query authority in the leaf.
+- A warning-clean PG18 build, symbol ownership, private dylib inspection,
+  `py_compile`, product inventory, and `git diff --check` pass.
+- The staged same-index concurrency gate exits successfully. Its shared
+  retirement-sequence guard and VACUUM maintenance-authority checks both pass,
+  including slot reuse, duplicate-retirement prevention, query/oracle parity,
+  L0 convergence, and maintenance-lock waiting.
+
+Slice 5i is closed. `ii42_am.c` is now 44,045 lines. This removes one VACUUM
+reverse dependency without introducing a generic service interface. The full
+Gate D matrix remains deferred until the accepted module set settles.
+
 For every extraction:
 
 - [x] Move ownership, tests, and documentation together; do not copy logic.
