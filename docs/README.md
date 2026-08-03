@@ -56,10 +56,9 @@ semantic postings without introducing a second query or mutation lifecycle.
 
 Research reports are historical evidence, not additional product APIs:
 
-- [Research reports](research-reports/README.md);
+- [SAE research archive](research-sae/README.md): reports, model artifacts,
+  and frozen research source metadata;
 - [closed engineering plans](archive/engineering/README.md);
-- [machine artifact manifest](research-artifacts/README.md);
-- [historical source manifest](research-source/README.md).
 
 The current product contract is authoritative when an older report mentions a
 retired publisher, sidecar, model-prefixed function, or split lifecycle.

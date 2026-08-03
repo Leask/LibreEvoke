@@ -100,7 +100,7 @@ after measuring whether a specific normalization improves result quality.
 
 For the historical SQL-first dual-engine design that motivated this diagnostic
 surface, see the archived
-[Hybrid Vector/BM25 Search Use-Case Design](research-reports/designs/ii42-hybrid-vector-bm25-use-case-design.md).
+[Hybrid Vector/BM25 Search Use-Case Design](research-sae/reports/designs/ii42-hybrid-vector-bm25-use-case-design.md).
 
 ## BM25 Sources
 

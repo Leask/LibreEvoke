@@ -136,19 +136,15 @@ MODEL_MANIFEST_ENTRYPOINTS = (
     REPO_ROOT / 'scripts/test_runtime_service_temp_pg.py',
     REPO_ROOT / 'scripts/validate_p2_native_runtime_parity.py',
 )
-RESEARCH_ARTIFACT_README_PATH = (
-    REPO_ROOT / 'docs/research-artifacts/README.md'
-)
+RESEARCH_SAE_ROOT = REPO_ROOT / 'docs/research-sae'
+RESEARCH_SAE_README_PATH = RESEARCH_SAE_ROOT / 'README.md'
+RESEARCH_ARTIFACT_README_PATH = RESEARCH_SAE_ROOT / 'artifacts/README.md'
 RESEARCH_ARTIFACT_MANIFEST_PATH = (
-    REPO_ROOT / 'docs/research-artifacts/manifest.jsonl'
+    RESEARCH_SAE_ROOT / 'artifacts/manifest.jsonl'
 )
-RESEARCH_SOURCE_README_PATH = (
-    REPO_ROOT / 'docs/research-source/README.md'
-)
-RESEARCH_SOURCE_MANIFEST_PATH = (
-    REPO_ROOT / 'docs/research-source/manifest.jsonl'
-)
-RESEARCH_REPORT_ROOT = REPO_ROOT / 'docs/research-reports'
+RESEARCH_SOURCE_README_PATH = RESEARCH_SAE_ROOT / 'source/README.md'
+RESEARCH_SOURCE_MANIFEST_PATH = RESEARCH_SAE_ROOT / 'source/manifest.jsonl'
+RESEARCH_REPORT_ROOT = RESEARCH_SAE_ROOT / 'reports'
 
 PRODUCT_DOCS = (
     'README.md',
@@ -423,7 +419,7 @@ ROOT_RESEARCH_ARTIFACT_RE = re.compile(
     r'(?:ii42-m.*\.(?:json|jsonl|md|sha256|txt)|m[0-9].*\.json)'
 )
 RESEARCH_ARTIFACT_MANIFEST_SHA256 = (
-    '8ec1fa4dfe4fbdd1ca79a024ad0669a0b8ac15feaf282dd1c711819dd54051dd'
+    '50eff315e36899bed4f96560486ab68a7ac5b505bd2d557d445d70a629eaa65e'
 )
 RESEARCH_SOURCE_MANIFEST_SHA256 = (
     '70e0904f86b1cf15c753857e751f25b8df14151d5439a793036b580639c921cd'
@@ -5949,6 +5945,36 @@ def check_markdown_links(errors: list[str]) -> None:
 
 
 def check_research_report_layout(errors: list[str]) -> None:
+    for retired_name in (
+        'research-artifacts',
+        'research-reports',
+        'research-source',
+    ):
+        retired_path = REPO_ROOT / 'docs' / retired_name
+        if retired_path.exists():
+            errors.append(
+                f'{retired_path.relative_to(REPO_ROOT)}: retired SAE '
+                'research root must remain absent'
+            )
+
+    root_contracts = (
+        'single repository entrypoint',
+        '[Reports](reports/README.md)',
+        '[Artifacts](artifacts/README.md)',
+        '[Source](source/README.md)',
+        'Do not add another `docs/research-*` root.',
+    )
+    if not RESEARCH_SAE_README_PATH.is_file():
+        errors.append('docs/research-sae/README.md: missing SAE research map')
+    else:
+        root_readme = RESEARCH_SAE_README_PATH.read_text(encoding='utf-8')
+        for contract in root_contracts:
+            if contract not in root_readme:
+                errors.append(
+                    'docs/research-sae/README.md: missing archive contract '
+                    f'{contract!r}'
+                )
+
     readme_path = RESEARCH_REPORT_ROOT / 'README.md'
     readme = readme_path.read_text(encoding='utf-8')
     allowed_collections = {'designs', 'milestones'}
@@ -6049,10 +6075,8 @@ def check_engineering_plan_authority(errors: list[str]) -> None:
         and relative.parts[0] == 'docs'
         and relative.suffix.lower() == '.md'
         and planning_name.search(relative.name) is not None
-        and relative.parts[:2] not in {
-            ('docs', 'archive'),
-            ('docs', 'research-reports'),
-        }
+        and relative.parts[:2] != ('docs', 'archive')
+        and relative.parts[:3] != ('docs', 'research-sae', 'reports')
     }
     expected = {
         ACTIVE_ENGINEERING_PLAN_PATH.relative_to(REPO_ROOT),
@@ -6095,6 +6119,7 @@ def repository_inventory_paths() -> tuple[Path, ...]:
 
 def check_repository_layout(errors: list[str]) -> None:
     for path in (
+        RESEARCH_SAE_README_PATH,
         RESEARCH_ARTIFACT_README_PATH,
         RESEARCH_ARTIFACT_MANIFEST_PATH,
         RESEARCH_SOURCE_README_PATH,
@@ -6111,13 +6136,13 @@ def check_repository_layout(errors: list[str]) -> None:
         digest = hashlib.sha256(content).hexdigest()
         if digest != RESEARCH_ARTIFACT_MANIFEST_SHA256:
             errors.append(
-                'docs/research-artifacts/manifest.jsonl: digest does not '
+                'docs/research-sae/artifacts/manifest.jsonl: digest does not '
                 'match the frozen archive'
             )
         line_count = len(content.splitlines())
         if line_count != 1401:
             errors.append(
-                'docs/research-artifacts/manifest.jsonl: expected 1401 '
+                'docs/research-sae/artifacts/manifest.jsonl: expected 1401 '
                 f'artifacts, found {line_count}'
             )
 
@@ -6126,13 +6151,13 @@ def check_repository_layout(errors: list[str]) -> None:
         digest = hashlib.sha256(content).hexdigest()
         if digest != RESEARCH_SOURCE_MANIFEST_SHA256:
             errors.append(
-                'docs/research-source/manifest.jsonl: digest does not match '
+                'docs/research-sae/source/manifest.jsonl: digest does not match '
                 'the frozen archive'
             )
         line_count = len(content.splitlines())
         if line_count != 1595:
             errors.append(
-                'docs/research-source/manifest.jsonl: expected 1595 source '
+                'docs/research-sae/source/manifest.jsonl: expected 1595 source '
                 f'files, found {line_count}'
             )
 
@@ -6175,11 +6200,7 @@ def check_repository_layout(errors: list[str]) -> None:
             )
         if relative.suffix.lower() not in ACTIVE_TEXT_SUFFIXES:
             continue
-        if relative.parts[:2] in {
-            ('docs', 'research-artifacts'),
-            ('docs', 'research-reports'),
-            ('docs', 'research-source'),
-        }:
+        if relative.parts[:2] == ('docs', 'research-sae'):
             continue
         text = (REPO_ROOT / relative).read_text(
             encoding='utf-8',
