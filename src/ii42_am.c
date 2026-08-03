@@ -242,15 +242,6 @@ typedef struct ii42_am_vocab_map
     size_t capacity;
 } ii42_am_vocab_map;
 
-typedef enum ii42_am_build_mode
-{
-    II42_AM_BUILD_MODE_IDS = 0,
-    II42_AM_BUILD_MODE_TEXT_ARRAY_SINGLE,
-    II42_AM_BUILD_MODE_TEXT_ARRAY_MULTI,
-    II42_AM_BUILD_MODE_SCALAR_SINGLE,
-    II42_AM_BUILD_MODE_SCALAR_MULTI
-} ii42_am_build_mode;
-
 typedef struct ii42_am_build_state
 {
     Oid source_type;
@@ -7932,42 +7923,6 @@ ii42_am_all_index_values_null(const bool *isnull, int natts)
     }
 
     return true;
-}
-
-static ii42_am_build_mode
-ii42_am_build_mode_from_source_type(Oid source_type, int natts)
-{
-    if (source_type == INT4ARRAYOID)
-    {
-        if (natts != 1)
-        {
-            ereport(
-                ERROR,
-                (
-                    errmsg(
-                        "ii42 multicolumn fusion does not support int4[] columns"
-                    )
-                )
-            );
-        }
-        return II42_AM_BUILD_MODE_IDS;
-    }
-
-    if (ii42_am_source_type_is_text_array(source_type))
-    {
-        if (natts == 1)
-        {
-            return II42_AM_BUILD_MODE_TEXT_ARRAY_SINGLE;
-        }
-        return II42_AM_BUILD_MODE_TEXT_ARRAY_MULTI;
-    }
-
-    if (natts == 1)
-    {
-        return II42_AM_BUILD_MODE_SCALAR_SINGLE;
-    }
-
-    return II42_AM_BUILD_MODE_SCALAR_MULTI;
 }
 
 static void

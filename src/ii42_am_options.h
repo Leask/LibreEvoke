@@ -13,6 +13,15 @@ typedef enum ii42_am_consistency
     II42_AM_CONSISTENCY_MANUAL
 } ii42_am_consistency;
 
+typedef enum ii42_am_build_mode
+{
+    II42_AM_BUILD_MODE_IDS = 0,
+    II42_AM_BUILD_MODE_TEXT_ARRAY_SINGLE,
+    II42_AM_BUILD_MODE_TEXT_ARRAY_MULTI,
+    II42_AM_BUILD_MODE_SCALAR_SINGLE,
+    II42_AM_BUILD_MODE_SCALAR_MULTI
+} ii42_am_build_mode;
+
 typedef struct ii42_am_text_policy
 {
     bool lowercase;
@@ -46,6 +55,10 @@ bool ii42_am_source_type_is_textlike(Oid source_type);
 Oid ii42_am_require_textlike_source_type(
     Relation index_relation,
     const char *context
+);
+ii42_am_build_mode ii42_am_build_mode_from_source_type(
+    Oid source_type,
+    int natts
 );
 const char *ii42_am_consistency_name(int consistency);
 void ii42_am_get_policy_recommendation(
