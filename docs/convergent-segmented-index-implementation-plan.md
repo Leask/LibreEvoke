@@ -1,9 +1,11 @@
 # Convergent Segmented Index Implementation Plan
 
-Status: `CSG-BETA-ARCH-1` complete; ARCH-0 through ARCH-5 closed
+Status: functional `CSG-BETA-ARCH-1` milestone qualified; final ARCH-4
+modularization and the external release package gate are in progress
 Design authority:
 [Convergent Segmented Index Design](convergent-segmented-index-design.md)  
 Baseline tag: `ii42-pre-convergent-segments-20260730`
+Qualified functional milestone tag: `csg-beta-arch-1-qualified`
 
 This is the sole dynamic ledger for the storage redesign. Every discovered
 correctness, performance, lifecycle, or documentation issue must be recorded
@@ -5672,8 +5674,11 @@ that ownership moved rather than being copied.
 
 No snapshot ownership, HOT-chain behavior, result, score, root byte, lock/WAL
 order, lifecycle, RSS, storage, package, or BM25 regression was observed.
-Slice 5d and CSG-I114 are closed; `ii42_am_scan` is the sole narrow visibility
-authority and no second query path exists.
+Slice 5d is closed; `ii42_am_scan` is the sole narrow visibility authority and
+no second query path exists. This qualifies the functional milestone but does
+not close CSG-I114: major callback implementations and shared-preload,
+semantic-maintenance, VACUUM, and scan orchestration still reside in
+`ii42_am.c`.
 
 For every extraction:
 
@@ -5730,6 +5735,38 @@ cohesion, one-way dependencies, and single authority are the acceptance test.
   that slice and diagnose before proceeding.
 - Update this ledger before fixing every newly discovered issue. Do not create
   a second planning file.
+
+### Tiered Refactor Validation
+
+ARCH-4 validation is proportional to the authority changed. Running the full
+release matrix after every source relocation wastes qualification time without
+adding evidence. Conversely, describing a change as mechanical never permits
+an authority change to bypass its focused lifecycle gate.
+
+1. **Gate A: mechanical relocation.** A slice that only moves unchanged
+   declarations and function bodies runs a clean PGXS build, strict compiler
+   warnings, dependency and exported-symbol inspection, `git diff --check`,
+   product inventory, and the smallest smoke that calls the relocated entry
+   points. Review must show unchanged control flow, constants, error text,
+   lock/WAL calls, and memory-context ownership. It does not run the full
+   lifecycle or performance matrix.
+2. **Gate B: interface or private-state boundary.** A slice that introduces a
+   typed header, changes static linkage, or transfers module-owned state also
+   runs the focused CRUD, restart, scan, maintenance, preload, or VACUUM gate
+   for that authority.
+3. **Gate C: completed authority module.** Once all mechanical slices for one
+   module are assembled, run its medium cross-boundary matrix, including the
+   neighboring callback and failure path. Commit the module checkpoint before
+   starting another authority.
+4. **Gate D: final architecture and release.** After all planned modules are
+   complete, run the full staged lifecycle, transaction/2PC, VACUUM,
+   concurrency, restart, replication, RSS, storage plateau, exactness,
+   BM25/SAE performance, package, and PostgreSQL-version matrices once against
+   the same authorized clean artifact.
+
+Any Gate A diff that changes behavior is reclassified before testing. It must
+be split into a contract commit plus a Gate B or Gate C implementation commit;
+it cannot remain a mechanical relocation.
 
 ### Completion Criteria
 
@@ -6490,7 +6527,7 @@ or fairness failure.
   path. The superuser-only `ii42.test_legacy_v2_build` route remains solely as
   the independent full-rebuild differential oracle; it is not a supported
   storage format, migration path, or maintenance fallback.
-- [x] Clear every issue below and perform a final line-level review.
+- [ ] Clear every issue below and perform a final line-level review.
 
 Acceptance: all completion rules at the top of this document pass.
 
@@ -6611,7 +6648,7 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I111 | P1 | Public architecture, parameter, policy, and shared-cache documentation still describe a complete unified-delta cache as mandatory v3 query state. Current v3 public routes instead use bounded page-native context, posting cursors, query-specific L0 projection, PostgreSQL shared buffers, and exact-root markers. | Current product docs define relation pages, checked roots, page-native cursors, matching-L0 scratch, shared buffers, exact-root markers, and optional HOT_FOLD residency as the v3 memory model. Legacy complete snapshots/caches are labeled oracle-only, and static inventory rejects stale authority claims. | Resolved |
 | CSG-I112 | P1 | `auto_rebuild_threshold`, `auto_rebuild_delta_bytes`, and policy sizing still inherit cache-centric v2 semantics, while v3 maintenance is primarily driven by linked-L0 frontier, semantic debt, structural pressure, and fair worker rounds. The advertised knobs may not control the behavior users infer from their names. | The inert public thresholds, decoded-overlay limits, and decoded-cache GUCs are removed. V3 exposes physical linked-L0, semantic-debt, worker-progress, and root-residency state; immediate low-rate convergence remains driven by one coalesced hint/reconciliation scheduler and one bounded action. Current staged exactness, lifecycle, concurrency, replication, and static gates pass. | Resolved |
 | CSG-I113 | P1 | The hidden legacy-v2 differential oracle still participates in installed SQL dispatch and a large runtime implementation, allowing test-only architecture to influence product documentation and policy. | Independent checked golden artifacts cover numeric/text BM25, semantic scoring, MVCC, zero-score ordering, predicates, and linked-L0 overlays. Installed SQL enters one native v3 scorer; product source, symbols, strings, GUCs, status, preload, tests, and current docs contain no v2 runtime fallback. Non-v3 roots fail closed and migrate only by explicit `REINDEX`; the isolated corruption fixture remains negative evidence. | Resolved |
-| CSG-I114 | P2 | `ii42_am.c` combined reloptions, shared memory, build, linked-L0 publication, maintenance scheduling, VACUUM, query execution, SQL functions, and folds in one oversized authority surface. The public design was compact, but implementation review and change isolation were not. | Behavior-preserving slices now give options, immutable option projections, SQL values, checked meta/root projections, rebuild/build primitives, mutation and maintenance lock helpers, transaction-scoped maintenance ownership, and scan visibility their own narrow typed authorities. The final scan extraction passes the complete staged lifecycle, recovery, replication, RSS, storage, and 40k/250k exact performance matrix. No alternate root, scorer, lifecycle, API, dispatch framework, cyclic authority, or index-sized backend state was introduced. | Resolved |
+| CSG-I114 | P2 | `ii42_am.c` combined reloptions, shared memory, build, linked-L0 publication, maintenance scheduling, VACUUM, query execution, SQL functions, and folds in one oversized authority surface. The public design was compact, but implementation review and change isolation were not. | The qualified functional milestone extracted narrow options, SQL, checked meta/root, build, mutation, maintenance-lock, and scan-visibility authorities without changing behavior. The monolith still owns major build, VACUUM, scan, preload, and semantic-maintenance implementations, so modularization is not complete. Finish only behavior-preserving authority slices under the tiered validation policy, then run one final Gate D matrix. | In progress |
 | CSG-I115 | P0 | The current-source 8-writer/8-reader real-model concurrency gate completed every foreground mutation and query, but concurrent VACUUM rejected a document-COW transition. The 4x4 replay proved that L0 closure rebuilt an already materialized same-sequence COW version as `L0_OWNED`; this changed ownership instead of adding retirement to the current record. Page refs, decoding, query parity, and bounded frontier replay remained valid. | L0 closure now classifies the current slot incarnation: same-version materialized records retain ownership/residency and receive retirement in place; same-version aborted placeholders become retired L0 records; stale incarnations are ignored; only unmaterialized/reusable versions become `L0_OWNED`. Final staged evidence passes 8x8 concurrency, 80 native, 11 SAE, 21 transactional, and 10 large-frontier gates. | Resolved |
 | CSG-I116 | P0 | The v3 fast path in the owner-only `ii42_query(...)` exact-BM25 diagnostic entered page-native lexical preparation before checking whether an SAE index actually owns an exact-BM25 payload. A unified SAE index therefore reached an unrelated COW lexical-lookup error instead of the frozen capability rejection. | Apply the exact-BM25 capability gate before every raw diagnostic preparation path. Keep `ii42_search(...)` as the unified product route and prove BM25 exact diagnostics remain unchanged while SAE fails with the documented `feature_not_supported` error. | Resolved |
 | CSG-I117 | P1 | The installed mutable-lifecycle gate still synchronized on the retired v2 `lightweight_delta_fold` and required a concurrent writer to invalidate a whole-generation swap. V3 seals one frozen pending L0 while writers append to an independent active L0, so the test neither exercised nor proved the current publication boundary. | Add a test-only pause after the checked pending-seal snapshot, append concurrently to active L0, require the frozen prefix to publish without rejecting or absorbing the new tail, then complete the tail through normal bounded maintenance. Remove the old `meta_changed`, decoded-delta, and generation-swap assertions. | Resolved |
@@ -6622,6 +6659,9 @@ Acceptance: all completion rules at the top of this document pass.
 | CSG-I122 | P1 | The orphaned May storage-bloat smoke races `auto_preload`, then requires retired generation-page diagnostics and pre-v3 reuse result strings. Bounded waiting proves the first race, but translating the remaining assertions would restore an obsolete lifecycle. | Preserve the non-blocking single-publisher runtime contract, retire the unreferenced smoke, and qualify storage through the current same-index fixed-live native/oracle, zero-debt, 24-cycle page/byte plateau gate. The 8x8 run completes 288/288 mutations and all 24 fixed-live cycles plateau at 1,778 pages. | Resolved |
 | CSG-I123 | P0 | Retired-page reuse originally released its reader fence before reused-page writes and root publication. After retaining that fence, mixed pressure exposed a second defect: one shared COW retirement sequence retired several dead L0 upserts, but only one physical `RETIRE` named the reservation slot, so later `VACUUM` could retire another already-retired same-born slot again. | Commit `f649b60d` retains reader-fence ownership and validates the expected L0 born sequence under the append lock. The post-CSG-I124 staged artifact passes deterministic double-`VACUUM`, exact 8x8x24 normal/oracle concurrency with zero debt, native 80/80, mutable 71/71, transaction 21/21, 140k VACUUM frontier 10/10, physical replication, fixed-live storage plateau, restart/reuse, and the 40k exact performance matrix. | Resolved |
 | CSG-I124 | P1 | Retirement metadata was capped at 64 ranges by silently deleting the smallest excess ranges before root publication. Mixed 8x8x24 runs completed correctly but left interior-unreachable pages that were neither manifest retirement hints nor WAL-logged recyclable markers, so those pages could not return through ordinary maintenance. | Commits `b0aa6ffd` and `1d21a0e7` add side-effect-free exact retirement preflight, a conditional reader-fence retry, and dynamically sized post-publication FSM handoff of all new plus unused prior ranges. No new persistent authority or free-list lifecycle was added. Greater-than-64 accounting, restart/reuse, native 80/80, exact 8x8x24 pressure, mutable 71/71, transaction 21/21, 140k frontier 10/10, physical replication, storage plateau, and 40k performance gates pass. | Resolved |
+| CSG-I125 | P1 | The final qualified lifecycle artifact predates the documentation-only milestone HEAD, so current evidence does not yet bind one authorized commit, source archive, staged package, runtime library, and checksum set. | Complete ARCH-4, authorize one clean HEAD, then run the external release execution gate without `allow-dirty`. Record matching source, package, runtime, PostgreSQL 17/18, migration, container, and checksum evidence. | Pending |
+| CSG-I126 | P2 | The production shared library exports internal `ii42_test_*` C entry points used by superuser-created white-box smoke functions, although installed SQL exposes none of them. | Audit whether each hook can be replaced by public/native behavior. Remove obsolete hooks. Keep any indispensable white-box hook out of installed SQL and document its superuser-only test boundary; do not add a second test runtime or duplicate storage implementation merely to hide symbols. | In progress |
+| CSG-I127 | P3 | Diagnostic names such as `generation_cache` and `mutable_delta` can be mistaken for retired storage authorities even when they now describe shared derived residency and the linked-L0 read view. | Prefer current page-native/linked-L0 terminology in new code and documentation. Rename only private diagnostics when compatibility cost is negligible; do not churn stable SQL or JSON solely for cosmetic purity. | In progress |
 
 ### CSG-I119 closure slices
 
