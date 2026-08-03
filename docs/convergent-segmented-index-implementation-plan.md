@@ -6313,6 +6313,39 @@ and `git diff --check`. Any worker decision, fairness order, status field,
 telemetry value, heat candidate, lock order, score, root, or public ABI change
 rejects the slice.
 
+#### ARCH-4 Slice 5v Closure Evidence
+
+Slice 5v is closed by implementation commit `33467ba1`. The scheduler module
+now exclusively owns its shared-memory layout and lock, worker accounting,
+launch reservations, work hints, database reconcile leases and fairness,
+semantic telemetry, and posting-heat state. The AM retains worker loops,
+catalog discovery, maintenance policy/action dispatch, local heat batching,
+status formatting, and every query/build/VACUUM authority. Product inventory
+rejects raw scheduler layout, slot-array, or shared-lock access outside the
+owner.
+
+- PostgreSQL 18 ONNX and no-ONNX PGXS builds pass under `-Werror`;
+  CMake/CTest passes `1/1`. Product inventory, modified-script `py_compile`,
+  private-symbol inspection, staged dependency inspection, line-length audit,
+  and `git diff --check` pass.
+- The staged artifact passes native lifecycle `80/80` at
+  `/tmp/ii42-arch4-scheduler-native80.json`. This includes work-hint and
+  scheduler-priority coverage, posting-heat batching, HOT_FOLD restart,
+  cache-clear/reload, CRUD, MVCC, reclamation, and exact root/score behavior.
+- Shared-preload admission, exact-root residency, eviction, registry reuse,
+  and lifecycle closure pass with the staged artifact. Primary/standby root
+  replacement and automatic preload pass at
+  `/tmp/ii42-arch4-scheduler-standby.json`; recovery maintenance remains a
+  no-op while preload reconciliation converges.
+- Eventual semantic fairness passes at
+  `/tmp/ii42-arch4-scheduler-semantic-fairness.json`: one- and four-worker
+  sustained-ingress scenarios converge, four SAE indexes retain oracle parity,
+  restart reconciliation completes, and realtime BM25 remains live.
+- The database-scoped status snapshot preserves the existing field set and
+  exact-entry semantics. The shared-memory wire layout and private scheduler
+  ABI version remain unchanged; only ownership moved. `ii42_am.c` is 39,150
+  lines after this slice.
+
 For every extraction:
 
 - [x] Move ownership, tests, and documentation together; do not copy logic.
