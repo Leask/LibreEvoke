@@ -1,64 +1,73 @@
 # II-42 Documentation
 
-II-42 is one PostgreSQL access method with two index contracts:
+II-42 exposes one PostgreSQL access method and one product lifecycle. The index
+contract is selected at `CREATE INDEX` time:
 
-- exact BM25 with `sae = false`, the default;
-- a model-backed unified posting index with `sae = true`.
+- `sae = false` (default): exact BM25;
+- `sae = true`: lexical and semantic atoms in one unified posting index.
 
-Both use `CREATE INDEX ... USING ii42`, `ii42_search(...)`,
-`ii42_index_status(...)`, the common maintenance functions, and
-`ii42_index_drop(...)`. Applications do not publish a separate corpus,
-semantic sidecar, or model generation.
+Both modes use `ii42_search(...)`, `ii42_index_status(...)`, common maintenance
+functions, and `ii42_index_drop(...)`. The current implementation is
+page-native v3. SAE is eventual-only and lexical-first; shared workers complete
+semantic postings without creating a second index or mutation lifecycle.
 
-The current product path is page-native v3. SAE is eventual-only: foreground
-writes publish exact lexical state first and shared-runtime workers complete
-semantic postings without introducing a second query or mutation lifecycle.
+## Start
 
-## Start Here
+- [Main README](../README.md): installation and minimal BM25/semantic examples.
+- [Semantic index quickstart](examples/model-backed-index-quickstart.md): model
+  runtime setup, index creation, search, health, maintenance, and drop.
+- [Supported input types](input-types.md): scalar, token-array, and multicolumn
+  choices.
 
-- [Main README](../README.md): installation and minimal BM25 example.
-- [Model-backed quickstart](examples/model-backed-index-quickstart.md):
-  configure a checkout, build with `sae = true`, query, maintain, and drop.
-- [API reference](api-reference.md): public versus owner-only SQL surfaces.
-- [Functions](functions.md): signatures and result contracts.
-- [Index parameters](index-parameters.md): complete reloption and GUC
-  reference.
-- [Query semantics](query-semantics.md): predicates, ordering, prepared
-  queries, and exact-BM25 diagnostics.
+## Understand
 
-## Operate II-42
-
-- [Architecture and design](architecture-and-design.md): one manifest-owned
-  segmented relation and unified query/build/mutation lifecycle.
+- [Architecture](architecture-and-design.md): product boundaries, storage,
+  query, mutation, maintenance, and process ownership.
 - [Convergent segmented index design](convergent-segmented-index-design.md):
-  implemented architecture for incremental segments, bounded fragmented reads,
-  asynchronous semantic completion, and peak-performance fold.
-- [Convergent segmented implementation plan](convergent-segmented-index-implementation-plan.md):
-  sole current engineering plan, issue, decision, and evidence ledger.
+  detailed page and algorithm design.
+- [Query semantics](query-semantics.md): ranking, operators, result identity,
+  and filtering boundaries.
+- [Field-aware indexes](field-aware-indexes.md): one-index multicolumn field
+  identity and weighting.
+- [Multicolumn indexes](multicolumn-fusion-indexes.md): supported combined
+  column shapes.
+
+## Use
+
+- [API reference](api-reference.md): authoritative public, owner, and
+  diagnostic SQL surfaces.
+- [Function index](functions.md): compact function lookup.
+- [Index parameters](index-parameters.md): reloptions and server settings.
 - [Index policy](index-policy.md): BM25 consistency and eventual-only SAE.
-- [Model-backed operations](examples/model-backed-operations-guide.md):
-  concurrent build, progress, CRUD, health, replication, and teardown.
-- [Shared runtime and residency](shared-generation-cache.md): process-owned
-  model execution, exact-root markers, and shared-buffer residency.
-- [Migration guide](upgrading.md): BM25-to-model index conversion,
-  side-by-side `psql_bm25s` migration, verification, and rollback boundary.
-- [Testing and validation](testing-and-validation.md): local, lifecycle,
-  replication, package, and quality gates.
+- [Semantic query API](examples/model-backed-query-api-reference.md): how the
+  unified application route dispatches.
 
-## Develop And Release
+## Operate
 
-- [Contribution](contribution.md): build and release workflow.
-- [Performance](performance/README.md): benchmark scope and evidence.
-- [Security policy](../SECURITY.md): private vulnerability reporting.
-- [Changelog](../CHANGELOG.md): user-visible release history.
+- [Semantic index operations](examples/model-backed-operations-guide.md): CRUD,
+  completion, health, rebuild, backup, restart, and replication.
+- [Shared runtime and residency](shared-generation-cache.md): model-session,
+  shared-memory, backend-memory, and warmup ownership.
+- [Maintenance lifecycle](reliable-maintenance-preload-generations.md): linked
+  L0, COW publication, compaction, fold, and reclamation.
+- [Connection memory](connection-memory.md): build, query, worker, and backend
+  memory controls.
+- [Migration](upgrading.md): `psql_bm25s` to II-42 and BM25 to semantic mode.
 
-## Research Archive
+## Develop
 
-Research reports are historical evidence, not additional product APIs:
+- [Contribution](contribution.md): build, test, and release workflow.
+- [Testing and validation](testing-and-validation.md): qualification layers and
+  exactness boundaries.
+- [Engineering plan and issue ledger](convergent-segmented-index-implementation-plan.md):
+  the sole active engineering plan.
 
-- [SAE research archive](research-sae/README.md): reports, model artifacts,
-  and frozen research source metadata;
-- [closed engineering plans](archive/engineering/README.md);
+## Evidence Archives
 
-The current product contract is authoritative when an older report mentions a
-retired publisher, sidecar, model-prefixed function, or split lifecycle.
+- [SAE research archive](research-sae/README.md)
+- [Performance archive](performance/README.md)
+- [Technical report](technical-report.md)
+
+These are evidence surfaces, not substitutes for the current API and
+operations documents. Performance and technical conclusions remain frozen
+until a new experiment design and current datasets are deliberately validated.
