@@ -450,17 +450,6 @@ ii42_am_convergent_object_bytes(
     return object_bytes;
 }
 
-static uint32
-ii42_am_meta_saturating_add_u32(uint32 left, uint32 right)
-{
-    if (UINT32_MAX - left < right)
-    {
-        return UINT32_MAX;
-    }
-
-    return left + right;
-}
-
 void
 ii42_am_convergent_mutation_debt_read(
     Relation index_relation,
@@ -514,14 +503,14 @@ ii42_am_convergent_mutation_debt_read(
             switch (snapshot.records[record_index].view.kind)
             {
                 case II42_L0_RECORD_UPSERT:
-                    debt_out->upserts = ii42_am_meta_saturating_add_u32(
+                    debt_out->upserts = ii42_u32_saturating_add(
                         debt_out->upserts,
                         1
                     );
                     break;
                 case II42_L0_RECORD_RETIRE:
                     debt_out->retirements =
-                        ii42_am_meta_saturating_add_u32(
+                        ii42_u32_saturating_add(
                             debt_out->retirements,
                             1
                         );
@@ -751,11 +740,11 @@ ii42_am_note_maintenance_activity(
     }
 
     START_CRIT_SECTION();
-    meta->pending_write_tuples = ii42_am_meta_saturating_add_u32(
+    meta->pending_write_tuples = ii42_u32_saturating_add(
         meta->pending_write_tuples,
         pending_write_add
     );
-    meta->pending_delete_tuples = ii42_am_meta_saturating_add_u32(
+    meta->pending_delete_tuples = ii42_u32_saturating_add(
         meta->pending_delete_tuples,
         pending_delete_add
     );

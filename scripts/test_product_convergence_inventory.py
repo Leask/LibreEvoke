@@ -63,6 +63,8 @@ STORAGE_SOURCE_PATH = REPO_ROOT / 'src/ii42_storage.c'
 STORAGE_HEADER_PATH = REPO_ROOT / 'src/ii42_storage.h'
 QUERY_SOURCE_PATH = REPO_ROOT / 'src/ii42_query.c'
 QUERY_HEADER_PATH = REPO_ROOT / 'src/ii42_query.h'
+CORE_SOURCE_PATH = REPO_ROOT / 'src/ii42_core.c'
+CORE_HEADER_PATH = REPO_ROOT / 'src/ii42_core.h'
 SEGMENTS_SOURCE_PATH = REPO_ROOT / 'src/ii42_segments.c'
 SEGMENTS_HEADER_PATH = REPO_ROOT / 'src/ii42_segments.h'
 DOCUMENT_COW_SOURCE_PATH = REPO_ROOT / 'src/ii42_document_cow.c'
@@ -911,6 +913,8 @@ def check_c_contract(errors: list[str]) -> None:
     storage_header = STORAGE_HEADER_PATH.read_text(encoding='utf-8')
     query_source = QUERY_SOURCE_PATH.read_text(encoding='utf-8')
     query_header = QUERY_HEADER_PATH.read_text(encoding='utf-8')
+    core_source = CORE_SOURCE_PATH.read_text(encoding='utf-8')
+    core_header = CORE_HEADER_PATH.read_text(encoding='utf-8')
     segments_source = SEGMENTS_SOURCE_PATH.read_text(encoding='utf-8')
     segments_header = SEGMENTS_HEADER_PATH.read_text(encoding='utf-8')
     document_cow_source = DOCUMENT_COW_SOURCE_PATH.read_text(
@@ -2199,11 +2203,43 @@ def check_c_contract(errors: list[str]) -> None:
             f'{AM_SOURCE_PATH.name}: identity-manifest caller count changed '
             'from 4'
         )
+    saturating_add = 'ii42_u32_saturating_add'
+    saturating_definition = re.compile(
+        rf'\nuint32_t\n{saturating_add}\('
+    )
+    saturating_owners = [
+        path
+        for path, implementation_source in all_c_sources.items()
+        if saturating_definition.search(implementation_source)
+    ]
+    if saturating_owners != [CORE_SOURCE_PATH]:
+        owner_names = ', '.join(path.name for path in saturating_owners)
+        errors.append(
+            f'{saturating_add}: u32 saturation does not have one core '
+            f'owner: {owner_names or "<none>"}'
+        )
+    if core_header.count(f'{saturating_add}(') != 1:
+        errors.append(
+            f'{CORE_HEADER_PATH.name}: u32 saturation does not have one '
+            'declaration'
+        )
+    if source.count(f'{saturating_add}(') != 2:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: u32 saturation caller count changed '
+            'from 2'
+        )
+    if meta_source.count(f'{saturating_add}(') != 4:
+        errors.append(
+            f'{AM_META_SOURCE_PATH.name}: u32 saturation caller count '
+            'changed from 4'
+        )
     for retired_name in (
         'ii42_am_segment_object_ref_equal',
         'ii42_am_l0_frontier_equal',
         'ii42_am_segment_maintenance_codec_error',
         'ii42_am_segment_identity_build_manifest',
+        'ii42_am_saturating_add_u32',
+        'ii42_am_meta_saturating_add_u32',
     ):
         owners = [
             path
@@ -3608,7 +3644,7 @@ def check_c_contract(errors: list[str]) -> None:
         '\nuint64\nii42_am_segment_object_bytes_add('
     )
     accounting_end = meta_source.find(
-        '\n\nstatic uint32\nii42_am_meta_saturating_add_u32(',
+        '\n\nvoid\nii42_am_convergent_mutation_debt_read(',
         accounting_start,
     )
     if accounting_start < 0 or accounting_end < 0:
@@ -3688,7 +3724,7 @@ def check_c_contract(errors: list[str]) -> None:
             f'not have one declaration: {debt_function}'
         )
     debt_start = meta_source.find(
-        '\nstatic uint32\nii42_am_meta_saturating_add_u32('
+        '\nvoid\nii42_am_convergent_mutation_debt_read('
     )
     debt_end = meta_source.find(
         '\n\nstatic void\nii42_am_normalize_meta_storage(',
@@ -3702,9 +3738,7 @@ def check_c_contract(errors: list[str]) -> None:
     else:
         debt_block = meta_source[debt_start:debt_end]
         for required in (
-            'UINT32_MAX - left < right',
-            'return UINT32_MAX;',
-            'return left + right;',
+            'ii42_u32_saturating_add(',
             'ii42_am_get_consistency(index_relation)',
             'II42_AM_CONSISTENCY_MANUAL',
             'meta->pending_write_tuples',
@@ -3889,7 +3923,7 @@ def check_c_contract(errors: list[str]) -> None:
             'ii42_am_mark_buffer_dirty_with_wal(indexRelation, buffer);',
             'ii42_am_maintenance_tracking_enabled(indexRelation)',
             'ii42_am_pin_maintenance_xact(indexRelation);',
-            'ii42_am_meta_saturating_add_u32(',
+            'ii42_u32_saturating_add(',
             'ii42_am_update_meta_flags(',
             'II42_AM_FLAG_STALE',
             'stats->num_index_tuples = meta.num_docs;',

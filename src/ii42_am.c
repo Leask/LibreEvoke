@@ -4549,17 +4549,6 @@ ii42_am_spill_term_entry_rewind(void *ctx)
     return II42_OK;
 }
 
-static uint32
-ii42_am_saturating_add_u32(uint32 lhs, uint32 rhs)
-{
-    if (UINT32_MAX - lhs < rhs)
-    {
-        return UINT32_MAX;
-    }
-
-    return lhs + rhs;
-}
-
 static void
 ii42_am_clear_pending_background_maintenance(void)
 {
@@ -22504,7 +22493,7 @@ ii42_am_convergent_vacuum_publish_batch(
             }
             else
             {
-                context->recorded = ii42_am_saturating_add_u32(
+                context->recorded = ii42_u32_saturating_add(
                     context->recorded,
                     update_count
                 );
@@ -23110,7 +23099,7 @@ ii42_am_convergent_vacuum_publish_l0(
             }
             else
             {
-                context->recorded = ii42_am_saturating_add_u32(
+                context->recorded = ii42_u32_saturating_add(
                     context->recorded,
                     dead_update_count
                 );

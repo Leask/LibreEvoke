@@ -14,6 +14,8 @@ typedef enum ii42_status
     II42_ERR_FORMAT = 4
 } ii42_status;
 
+uint32_t ii42_u32_saturating_add(uint32_t left, uint32_t right);
+
 typedef enum ii42_method
 {
     II42_METHOD_ROBERTSON = 0,

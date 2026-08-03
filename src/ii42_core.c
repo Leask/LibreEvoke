@@ -87,6 +87,16 @@ ii42_simd_override_from_env(void)
 }
 #endif
 
+uint32_t
+ii42_u32_saturating_add(uint32_t left, uint32_t right)
+{
+    if (UINT32_MAX - left < right)
+    {
+        return UINT32_MAX;
+    }
+    return left + right;
+}
+
 static void
 ii42_apply_weight_mask_scalar(
     float *scores,

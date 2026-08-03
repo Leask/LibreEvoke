@@ -14311,9 +14311,23 @@ test_text_tokenize_text_with_diacritic_folding(void)
     ii42_text_tokens_free(tokens, len);
 }
 
+static void
+test_u32_saturating_add(void)
+{
+    ASSERT_TRUE(ii42_u32_saturating_add(0, 0) == 0);
+    ASSERT_TRUE(ii42_u32_saturating_add(40, 2) == 42);
+    ASSERT_TRUE(
+        ii42_u32_saturating_add(UINT32_MAX - 1, 1) == UINT32_MAX
+    );
+    ASSERT_TRUE(
+        ii42_u32_saturating_add(UINT32_MAX - 1, 2) == UINT32_MAX
+    );
+}
+
 int
 main(void)
 {
+    test_u32_saturating_add();
     test_block_range_inventory_classifies_physical_debt();
     test_segment_page_header_roundtrip_and_validation();
     test_active_l0_header_and_frontier_validation();
