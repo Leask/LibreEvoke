@@ -5762,6 +5762,33 @@ Slice 5g is closed. `ii42_am.c` is now 44,228 lines. No score, root, lock,
 WAL, memory, lifecycle, or public API behavior changed, so the full Gate D
 matrix remains deferred until all accepted ARCH-4 slices settle.
 
+#### ARCH-4 Slice 5h: Mutable Metapage Projection Authority
+
+Commit `d4bd8949` moves the unchanged stale-flag update, manual-policy debt
+accounting, and VACUUM statistics projection into `ii42_am_meta.c/.h`. These
+operations mutate or project only the checked metapage. They retain the exact
+append-lock, transaction pin, buffer-lock, critical-section, and WAL order;
+VACUUM callbacks and maintenance scheduling remain outside the meta module.
+
+- The inventory requires one implementation and declaration for each public
+  projection, keeps the flag updater private, checks the exact maintenance-lock
+  call split, and rejects scheduling, worker, model, query, segment-publication,
+  build-scan, and `ambulkdelete` authority in the closure.
+- A warning-clean PG18 PGXS build links the three former AM-private callers to
+  `ii42_am_meta.o`; no helper is exported by the public dylib.
+- The DESTDIR-staged mutable lifecycle passes all `71/71` gates, including
+  BM25 realtime, SAE eventual, linked-L0 MVCC, manual debt, VACUUM tombstones,
+  REINDEX, restart, semantic completion, and bounded backend state.
+- `py_compile`, product inventory, symbol inspection, and `git diff --check`
+  pass. The full replication, package, RSS soak, and performance matrix remains
+  deferred to Gate D.
+
+Slice 5h is closed. `ii42_am.c` is now 44,079 lines. The complete VACUUM
+cluster still has dependencies on L0 append, COW publication, reader-fence,
+segment-identity, work-hint, and test-fault authorities. It must not move until
+those dependencies have proper one-way owners; a catch-all service table or
+reverse dependency on the AM entry module is forbidden.
+
 For every extraction:
 
 - [x] Move ownership, tests, and documentation together; do not copy logic.
