@@ -6156,6 +6156,37 @@ API before moving state: shared-memory sizing/startup, exact-root and HOT_FOLD
 residency, unified-warm transitions, and status snapshots must leave no direct
 AM access to preload entries or control storage.
 
+Slice 5t freezes that preload boundary before implementation:
+
+- `ii42_am_preload.c` exclusively owns the registry/hash/control layout, arena
+  allocator, exact-root identity lookup, lease refcounts, eviction, retirement,
+  hugepage advice, preload GUC storage, and its private shared-memory pointer.
+- Callers attach immutable bytes through a typed lease and publish through a
+  typed reservation. A lease may expose only its validated payload pointer and
+  length; a reservation may expose only its writable payload pointer and must
+  be explicitly committed or aborted. Neither type exposes an entry pointer,
+  arena offset, registry slot, control pointer, or lock.
+- Unified-warm and HOT_FOLD are the only accepted generation kinds. Their
+  mapped-size invariants remain `1` and at least one HOT_FOLD header,
+  respectively. Payload codec validation stays with the HOT_FOLD owner; the
+  preload module owns residency and immutable lease lifetime.
+- Status and admission diagnostics cross the boundary through one value
+  snapshot captured under the preload lock. Cache clear and obsolete-root
+  retirement are typed operations. The AM must not iterate registry entries.
+- The existing postmaster shmem hook remains the sole startup coordinator. It
+  supplies the existing named LWLock to both preload and scheduler owners; the
+  modules do not reference each other's control storage.
+- Backend-local publication cleanup retains one reservation handle registered
+  with the existing process-exit path. Error cleanup aborts before releasing
+  the lease, preserving the current no-partial-publication guarantee.
+
+This is a Gate B ownership move. Acceptance requires warning-clean ONNX and
+no-ONNX PG18 builds, product inventory and symbol checks, staged native
+lifecycle, shared-preload restart/eviction and standby/auto-preload gates,
+status-shape equality, HOT_FOLD exactness, semantic fairness, and
+`git diff --check`. The slice is rejected if AM still names preload control,
+entry, hash-slot, arena-offset, or preload-lock storage after the move.
+
 For every extraction:
 
 - [x] Move ownership, tests, and documentation together; do not copy logic.
