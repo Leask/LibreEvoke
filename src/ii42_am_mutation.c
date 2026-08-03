@@ -6,6 +6,7 @@
 #include "access/generic_xlog.h"
 #include "access/transam.h"
 #include "access/xact.h"
+#include "access/xlog.h"
 #include "miscadmin.h"
 #include "storage/bufmgr.h"
 #include "storage/bufpage.h"
@@ -504,6 +505,170 @@ ii42_am_l0_store_root(
     meta->pending_write_tuples = 0;
     meta->pending_delete_tuples = 0;
     ii42_am_set_generic_page_content_len(meta_page, sizeof(*meta));
+}
+
+bool
+ii42_am_mutation_publish_cow_manifest(
+    Relation index_relation,
+    const ii42_segment_read_root *build_root,
+    const ii42_segment_manifest *next_manifest,
+    const ii42_segment_cow_result *cow_result,
+    bool seal_pending,
+    bool require_exact_frontiers
+)
+{
+    ii42_am_meta_page latest_meta;
+    ii42_segment_read_root latest_root;
+    ii42_segment_read_root next_root;
+    Buffer meta_buffer;
+    BlockNumber nblocks;
+    volatile bool append_locked = false;
+    bool published = false;
+    ii42_status status;
+    XLogRecPtr publish_lsn = InvalidXLogRecPtr;
+
+    if (index_relation == NULL || build_root == NULL ||
+        next_manifest == NULL || cow_result == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 COW manifest publication")));
+    }
+
+    ii42_am_lock_append(index_relation);
+    append_locked = true;
+    PG_TRY();
+    {
+        ii42_am_read_meta(index_relation, &latest_meta);
+        status = ii42_am_segment_read_root_from_meta(
+            &latest_meta,
+            &latest_root
+        );
+        if (!ii42_am_meta_uses_convergent_segment_storage(
+                &latest_meta) ||
+            status != II42_OK)
+        {
+            ereport(ERROR, (errmsg("invalid ii42 latest segment root")));
+        }
+        if (latest_root.root_id != build_root->root_id ||
+            latest_root.next_segment_id !=
+                build_root->next_segment_id ||
+            !ii42_segment_object_ref_equal(
+                &latest_root.manifest,
+                &build_root->manifest) ||
+            (require_exact_frontiers &&
+             (!ii42_active_l0_frontier_equal(
+                  &latest_root.active_l0,
+                  &build_root->active_l0) ||
+              !ii42_active_l0_frontier_equal(
+                  &latest_root.pending_l0,
+                  &build_root->pending_l0))) ||
+            (seal_pending &&
+             !ii42_active_l0_frontier_equal(
+                &latest_root.pending_l0,
+                &build_root->pending_l0)))
+        {
+            published = false;
+        }
+        else
+        {
+            nblocks = RelationGetNumberOfBlocks(index_relation);
+            if (nblocks > UINT32_MAX)
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("ii42 relation block range is exhausted"))
+                );
+            }
+            status = ii42_segment_manifest_validate_published(
+                next_manifest,
+                &cow_result->manifest,
+                (uint32) nblocks
+            );
+            if (status != II42_OK)
+            {
+                ii42_am_maintenance_codec_error(
+                    "validate the published manifest",
+                    status
+                );
+            }
+            next_root = latest_root;
+            status = seal_pending
+                ? ii42_segment_read_root_seal_pending(
+                      &next_root,
+                      &cow_result->manifest,
+                      (uint32) nblocks
+                  )
+                : ii42_segment_read_root_replace_manifest(
+                      &next_root,
+                      &cow_result->manifest,
+                      (uint32) nblocks
+                  );
+            if (status != II42_OK)
+            {
+                ii42_am_maintenance_codec_error(
+                    "advance the segment root",
+                    status
+                );
+            }
+            meta_buffer = ReadBufferExtended(
+                index_relation,
+                MAIN_FORKNUM,
+                0,
+                RBM_NORMAL,
+                NULL
+            );
+            LockBuffer(meta_buffer, BUFFER_LOCK_EXCLUSIVE);
+            ii42_am_l0_require_meta_root(
+                (const ii42_am_meta_page *) PageGetContents(
+                    BufferGetPage(meta_buffer)
+                ),
+                &latest_meta
+            );
+            {
+                GenericXLogState *xlog_state =
+                    GenericXLogStart(index_relation);
+                Page next_meta_page = GenericXLogRegisterBuffer(
+                    xlog_state,
+                    meta_buffer,
+                    0
+                );
+                ii42_am_meta_page *next_meta =
+                    (ii42_am_meta_page *) PageGetContents(
+                        next_meta_page
+                    );
+
+                next_meta->num_docs =
+                    (uint32) next_manifest->visible_document_count;
+                ii42_am_l0_store_root(next_meta_page, &next_root);
+                publish_lsn = GenericXLogFinish(xlog_state);
+            }
+            UnlockReleaseBuffer(meta_buffer);
+            if (RelationNeedsWAL(index_relation) &&
+                publish_lsn != InvalidXLogRecPtr)
+            {
+                /*
+                 * The root is the commit point for every earlier immutable
+                 * object. Make successful maintenance durable before exposing
+                 * its result or handing unreachable pages to the FSM.
+                 */
+                XLogFlush(publish_lsn);
+            }
+            ii42_segment_pages_publish_fsm_handoff(
+                index_relation,
+                next_manifest->manifest_id,
+                cow_result
+            );
+            published = true;
+        }
+    }
+    PG_FINALLY();
+    {
+        if (append_locked)
+        {
+            ii42_am_unlock_append(index_relation);
+        }
+    }
+    PG_END_TRY();
+    return published;
 }
 
 XLogRecPtr

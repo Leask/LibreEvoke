@@ -9,8 +9,7 @@
 #include "utils/rel.h"
 
 #include "ii42_am_meta.h"
-#include "ii42_document_cow.h"
-#include "ii42_segments.h"
+#include "ii42_segment_pages.h"
 
 #define II42_AM_ABORTED_DELTA_XID BootstrapTransactionId
 
@@ -40,6 +39,14 @@ void ii42_am_l0_require_meta_root(
 void ii42_am_l0_store_root(
     Page meta_page,
     const ii42_segment_read_root *root
+);
+bool ii42_am_mutation_publish_cow_manifest(
+    Relation index_relation,
+    const ii42_segment_read_root *build_root,
+    const ii42_segment_manifest *next_manifest,
+    const ii42_segment_cow_result *cow_result,
+    bool seal_pending,
+    bool require_exact_frontiers
 );
 XLogRecPtr ii42_am_l0_rotate_active_locked(
     Relation index_relation,

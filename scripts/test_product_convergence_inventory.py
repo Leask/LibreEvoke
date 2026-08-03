@@ -2054,9 +2054,10 @@ def check_c_contract(errors: list[str]) -> None:
         'ii42_am_maintenance_tracking_enabled': 1,
     }
     maintenance_mutation_callers = {
-        'ii42_am_lock_append': 1,
-        'ii42_am_unlock_append': 1,
+        'ii42_am_lock_append': 2,
+        'ii42_am_unlock_append': 2,
         'ii42_am_pin_maintenance_xact': 1,
+        'ii42_am_maintenance_codec_error': 2,
     }
     for authority, am_caller_count in maintenance_authorities.items():
         definition = re.compile(
@@ -2406,6 +2407,120 @@ def check_c_contract(errors: list[str]) -> None:
             errors.append(
                 f'{AM_SOURCE_PATH.name}: linked-L0 scheduling adapter '
                 f'retains mutation authority: {forbidden!r}'
+            )
+    cow_mutation = 'ii42_am_mutation_publish_cow_manifest'
+    cow_mutation_start = mutation_source.find(
+        f'\nbool\n{cow_mutation}('
+    )
+    cow_mutation_end = mutation_source.find(
+        '\n\nXLogRecPtr\nii42_am_l0_rotate_active_locked(',
+        cow_mutation_start,
+    )
+    cow_mutation_body = (
+        mutation_source[cow_mutation_start:cow_mutation_end]
+        if (
+            cow_mutation_start >= 0 and
+            cow_mutation_end > cow_mutation_start
+        )
+        else ''
+    )
+    cow_wrapper_start = source.find(
+        '\nstatic bool\nii42_am_publish_cow_manifest('
+    )
+    cow_wrapper_end = source.find(
+        '\nstatic ii42_am_pending_seal_outcome',
+        cow_wrapper_start,
+    )
+    cow_wrapper_body = (
+        source[cow_wrapper_start:cow_wrapper_end]
+        if (
+            cow_wrapper_start >= 0 and
+            cow_wrapper_end > cow_wrapper_start
+        )
+        else ''
+    )
+    cow_definition = re.compile(
+        rf'\nbool\n{re.escape(cow_mutation)}\('
+    )
+    cow_owners = [
+        path
+        for path, implementation_source in all_c_sources.items()
+        if cow_definition.search(implementation_source)
+    ]
+    if cow_owners != [AM_MUTATION_SOURCE_PATH]:
+        owner_names = ', '.join(path.name for path in cow_owners)
+        errors.append(
+            f'{cow_mutation}: COW root publication does not have one '
+            f'mutation owner: {owner_names or "<none>"}'
+        )
+    if mutation_header.count(f'{cow_mutation}(') != 1:
+        errors.append(
+            f'{AM_MUTATION_HEADER_PATH.name}: COW root publication does '
+            'not have one declaration'
+        )
+    if source.count(f'{cow_mutation}(') != 1:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: COW root publication does not have '
+            'one scheduling-adapter caller'
+        )
+    for required in (
+        'ii42_am_lock_append(index_relation);',
+        'ii42_am_read_meta(index_relation, &latest_meta);',
+        'ii42_am_segment_read_root_from_meta(',
+        'ii42_segment_object_ref_equal(',
+        'ii42_active_l0_frontier_equal(',
+        'ii42_segment_manifest_validate_published(',
+        'ii42_segment_read_root_seal_pending(',
+        'ii42_segment_read_root_replace_manifest(',
+        'ReadBufferExtended(',
+        'GenericXLogStart(index_relation)',
+        'ii42_am_l0_store_root(next_meta_page, &next_root);',
+        'XLogFlush(publish_lsn);',
+        'ii42_segment_pages_publish_fsm_handoff(',
+        'PG_FINALLY();',
+        'ii42_am_unlock_append(index_relation);',
+    ):
+        if required not in cow_mutation_body:
+            errors.append(
+                f'{AM_MUTATION_SOURCE_PATH.name}: COW root publication '
+                f'is missing {required!r}'
+            )
+    for forbidden in (
+        'ii42_am_shared_preload_',
+        'ii42_am_schedule_',
+        'ii42_am_work_hint_',
+        'BackgroundWorker',
+        'SPI_',
+    ):
+        if forbidden in cow_mutation_body:
+            errors.append(
+                f'{AM_MUTATION_SOURCE_PATH.name}: COW root publication '
+                f'acquired adjacent authority: {forbidden!r}'
+            )
+    for required in (
+        'ii42_am_mutation_publish_cow_manifest(',
+        'ii42_am_read_meta(index_relation, &current_meta);',
+        'ii42_am_shared_preload_retire_obsolete(',
+        'ii42_am_schedule_auto_preload(index_relation);',
+    ):
+        if required not in cow_wrapper_body:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: COW publication adapter is '
+                f'missing {required!r}'
+            )
+    for forbidden in (
+        'ReadBuffer',
+        'LockBuffer',
+        'GenericXLog',
+        'XLogFlush',
+        'ii42_segment_pages_publish_fsm_handoff',
+        'ii42_am_lock_append',
+        'ii42_am_unlock_append',
+    ):
+        if forbidden in cow_wrapper_body:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: COW publication adapter retains '
+                f'mutation authority: {forbidden!r}'
             )
     for function, return_type in (
         ('ii42_am_l0_require_meta_root', 'void'),
