@@ -421,16 +421,6 @@ ii42_am_publish_replacement_segments(
 }
 
 static uint64
-ii42_am_rebuild_estimate_add(uint64 left, uint64 right)
-{
-    if (left > UINT64_MAX - right)
-    {
-        return UINT64_MAX;
-    }
-    return left + right;
-}
-
-static uint64
 ii42_am_budget_headroom_limit(
     uint64 budget_bytes,
     uint64 numerator,
@@ -544,15 +534,15 @@ ii42_am_rebuild_memory_budget_choose(
          * payload; reserve four times raw mutation bytes for atoms, weights,
          * and maps.
          */
-        spill_estimated_bytes = ii42_am_rebuild_estimate_add(
+        spill_estimated_bytes = ii42_u64_saturating_add(
             identity_workspace,
             delta_workspace
         );
-        spill_estimated_bytes = ii42_am_rebuild_estimate_add(
+        spill_estimated_bytes = ii42_u64_saturating_add(
             spill_estimated_bytes,
             sort_workspace
         );
-        spill_estimated_bytes = ii42_am_rebuild_estimate_add(
+        spill_estimated_bytes = ii42_u64_saturating_add(
             spill_estimated_bytes,
             II42_AM_SEMANTIC_BUILD_FIXED_WORKSPACE_BYTES
         );

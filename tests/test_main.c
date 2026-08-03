@@ -14324,10 +14324,25 @@ test_u32_saturating_add(void)
     );
 }
 
+static void
+test_u64_saturating_arithmetic(void)
+{
+    ASSERT_TRUE(ii42_u64_saturating_add(40, 2) == 42);
+    ASSERT_TRUE(
+        ii42_u64_saturating_add(UINT64_MAX - 1, 2) == UINT64_MAX
+    );
+    ASSERT_TRUE(ii42_u64_saturating_mul(0, UINT64_MAX) == 0);
+    ASSERT_TRUE(ii42_u64_saturating_mul(6, 7) == 42);
+    ASSERT_TRUE(
+        ii42_u64_saturating_mul(UINT64_MAX, 2) == UINT64_MAX
+    );
+}
+
 int
 main(void)
 {
     test_u32_saturating_add();
+    test_u64_saturating_arithmetic();
     test_block_range_inventory_classifies_physical_debt();
     test_segment_page_header_roundtrip_and_validation();
     test_active_l0_header_and_frontier_validation();

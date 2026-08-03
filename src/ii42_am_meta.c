@@ -349,11 +349,7 @@ ii42_am_payload_health(
 uint64
 ii42_am_segment_object_bytes_add(uint64 left, uint64 right)
 {
-    if (left > UINT64_MAX - right)
-    {
-        return UINT64_MAX;
-    }
-    return left + right;
+    return ii42_u64_saturating_add(left, right);
 }
 
 uint64

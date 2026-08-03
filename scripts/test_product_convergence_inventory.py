@@ -2233,6 +2233,43 @@ def check_c_contract(errors: list[str]) -> None:
             f'{AM_META_SOURCE_PATH.name}: u32 saturation caller count '
             'changed from 4'
         )
+    saturating_u64_functions = (
+        ('ii42_u64_saturating_add', 32, 3, 1),
+        ('ii42_u64_saturating_mul', 4, 0, 0),
+    )
+    for function, am_callers, build_callers, meta_callers in (
+        saturating_u64_functions
+    ):
+        definition = re.compile(
+            rf'\nuint64_t\n{re.escape(function)}\('
+        )
+        owners = [
+            path
+            for path, implementation_source in all_c_sources.items()
+            if definition.search(implementation_source)
+        ]
+        if owners != [CORE_SOURCE_PATH]:
+            owner_names = ', '.join(path.name for path in owners)
+            errors.append(
+                f'{function}: u64 saturation does not have one core '
+                f'owner: {owner_names or "<none>"}'
+            )
+        if core_header.count(f'{function}(') != 1:
+            errors.append(
+                f'{CORE_HEADER_PATH.name}: u64 saturation does not have '
+                f'one declaration: {function}'
+            )
+        caller_counts = (
+            (AM_SOURCE_PATH, source, am_callers),
+            (AM_BUILD_SOURCE_PATH, build_source, build_callers),
+            (AM_META_SOURCE_PATH, meta_source, meta_callers),
+        )
+        for path, implementation_source, expected in caller_counts:
+            if implementation_source.count(f'{function}(') != expected:
+                errors.append(
+                    f'{path.name}: {function} caller count changed from '
+                    f'{expected}'
+                )
     for retired_name in (
         'ii42_am_segment_object_ref_equal',
         'ii42_am_l0_frontier_equal',
@@ -2240,6 +2277,11 @@ def check_c_contract(errors: list[str]) -> None:
         'ii42_am_segment_identity_build_manifest',
         'ii42_am_saturating_add_u32',
         'ii42_am_meta_saturating_add_u32',
+        'ii42_am_rebuild_estimate_add',
+        'ii42_am_posting_heat_add_saturating',
+        'ii42_am_posting_heat_multiply_saturating',
+        'ii42_am_u64_saturating_add',
+        'ii42_am_u64_saturating_mul',
     ):
         owners = [
             path
@@ -3120,7 +3162,7 @@ def check_c_contract(errors: list[str]) -> None:
         f'\nvoid\n{rebuild_publisher}('
     )
     rebuild_publisher_end = build_source.find(
-        '\n\nstatic uint64\nii42_am_rebuild_estimate_add(',
+        '\n\nstatic uint64\nii42_am_budget_headroom_limit(',
         rebuild_publisher_start,
     )
     rebuild_publisher_block = ''
@@ -3655,9 +3697,7 @@ def check_c_contract(errors: list[str]) -> None:
     else:
         accounting_block = meta_source[accounting_start:accounting_end]
         for required in (
-            'left > UINT64_MAX - right',
-            'return UINT64_MAX;',
-            'return left + right;',
+            'return ii42_u64_saturating_add(left, right);',
             'root->manifest.object_bytes',
             'manifest->query_contract.object_bytes',
             'manifest->term_directory.object_bytes',

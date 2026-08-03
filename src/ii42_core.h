@@ -15,6 +15,8 @@ typedef enum ii42_status
 } ii42_status;
 
 uint32_t ii42_u32_saturating_add(uint32_t left, uint32_t right);
+uint64_t ii42_u64_saturating_add(uint64_t left, uint64_t right);
+uint64_t ii42_u64_saturating_mul(uint64_t left, uint64_t right);
 
 typedef enum ii42_method
 {

@@ -5027,22 +5027,6 @@ ii42_am_posting_heat_now_ms(void)
 }
 
 static uint64
-ii42_am_posting_heat_add_saturating(uint64 left, uint64 right)
-{
-    return UINT64_MAX - left < right ? UINT64_MAX : left + right;
-}
-
-static uint64
-ii42_am_posting_heat_multiply_saturating(uint64 left, uint64 right)
-{
-    if (left == 0 || right == 0)
-    {
-        return 0;
-    }
-    return left > UINT64_MAX / right ? UINT64_MAX : left * right;
-}
-
-static uint64
 ii42_am_posting_heat_rewrite_benefit_bytes(
     const ii42_posting_heat_entry *heat,
     uint32 surface_reduction,
@@ -5055,11 +5039,11 @@ ii42_am_posting_heat_rewrite_benefit_bytes(
     {
         return 0;
     }
-    benefit_bytes = ii42_am_posting_heat_multiply_saturating(
+    benefit_bytes = ii42_u64_saturating_mul(
         heat->root_heat,
         surface_reduction
     );
-    benefit_bytes = ii42_am_posting_heat_multiply_saturating(
+    benefit_bytes = ii42_u64_saturating_mul(
         benefit_bytes,
         II42_AM_POSTING_HEAT_BENEFIT_BYTES
     );
@@ -5077,7 +5061,7 @@ ii42_am_posting_heat_rewrite_benefit_bytes(
                 ? heat->blocks_considered - heat->blocks_skipped
                 : 0;
         uint64 observed_page_bytes =
-            ii42_am_posting_heat_multiply_saturating(
+            ii42_u64_saturating_mul(
                 unpruned_blocks,
                 BLCKSZ
             );
@@ -5171,7 +5155,7 @@ ii42_am_posting_heat_flush_local(void)
         {
             continue;
         }
-        query_observations = ii42_am_posting_heat_add_saturating(
+        query_observations = ii42_u64_saturating_add(
             query_observations,
             local->observation.query_count
         );
@@ -5203,17 +5187,17 @@ ii42_am_posting_heat_flush_local(void)
         }
     }
     ii42_shared_preload->posting_heat_flushes =
-        ii42_am_posting_heat_add_saturating(
+        ii42_u64_saturating_add(
             ii42_shared_preload->posting_heat_flushes,
             1
         );
     ii42_shared_preload->posting_heat_query_observations =
-        ii42_am_posting_heat_add_saturating(
+        ii42_u64_saturating_add(
             ii42_shared_preload->posting_heat_query_observations,
             query_observations
         );
     ii42_shared_preload->posting_heat_evictions =
-        ii42_am_posting_heat_add_saturating(
+        ii42_u64_saturating_add(
             ii42_shared_preload->posting_heat_evictions,
             evictions
         );
@@ -5265,11 +5249,11 @@ ii42_am_posting_heat_add_fold_range(
         const ii42_term_fold_run *run =
             &bundle->runs[first_run + run_offset];
 
-        *posting_count = ii42_am_posting_heat_add_saturating(
+        *posting_count = ii42_u64_saturating_add(
             *posting_count,
             run->posting_count
         );
-        *block_count = ii42_am_posting_heat_add_saturating(
+        *block_count = ii42_u64_saturating_add(
             *block_count,
             run->block_count
         );
@@ -5305,7 +5289,7 @@ ii42_am_posting_heat_observe_term(
         return false;
     }
     local->observation.query_count =
-        ii42_am_posting_heat_add_saturating(
+        ii42_u64_saturating_add(
             local->observation.query_count,
             1
         );
@@ -5324,7 +5308,7 @@ ii42_am_posting_heat_observe_term(
     else if (root_id == local->observation.root_id)
     {
         local->observation.root_query_count =
-            ii42_am_posting_heat_add_saturating(
+            ii42_u64_saturating_add(
                 local->observation.root_query_count,
                 1
             );
@@ -5332,37 +5316,37 @@ ii42_am_posting_heat_observe_term(
     if (root_id == local->observation.root_id)
     {
         local->observation.extent_transition_work =
-            ii42_am_posting_heat_add_saturating(
+            ii42_u64_saturating_add(
                 local->observation.extent_transition_work,
                 extent_count > 0 ? extent_count - 1 : 0
             );
         local->observation.posting_work =
-            ii42_am_posting_heat_add_saturating(
+            ii42_u64_saturating_add(
                 local->observation.posting_work,
                 posting_count
             );
         local->observation.block_work =
-            ii42_am_posting_heat_add_saturating(
+            ii42_u64_saturating_add(
                 local->observation.block_work,
                 block_count
             );
         local->observation.blocks_considered =
-            ii42_am_posting_heat_add_saturating(
+            ii42_u64_saturating_add(
                 local->observation.blocks_considered,
                 blocks_considered
             );
         local->observation.blocks_scored =
-            ii42_am_posting_heat_add_saturating(
+            ii42_u64_saturating_add(
                 local->observation.blocks_scored,
                 blocks_scored
             );
         local->observation.blocks_skipped =
-            ii42_am_posting_heat_add_saturating(
+            ii42_u64_saturating_add(
                 local->observation.blocks_skipped,
                 blocks_skipped
             );
         local->observation.postings_scored =
-            ii42_am_posting_heat_add_saturating(
+            ii42_u64_saturating_add(
                 local->observation.postings_scored,
                 postings_scored
             );
@@ -5443,11 +5427,11 @@ ii42_am_posting_heat_observe(
              extent_index < term->len;
              extent_index++)
         {
-            posting_count = ii42_am_posting_heat_add_saturating(
+            posting_count = ii42_u64_saturating_add(
                 posting_count,
                 term->extents[extent_index].len
             );
-            block_count = ii42_am_posting_heat_add_saturating(
+            block_count = ii42_u64_saturating_add(
                 block_count,
                 term->extents[extent_index].block_count
             );
@@ -5620,11 +5604,11 @@ ii42_am_posting_heat_observe_page_native(
             {
                 const ii42_segment_query_run *run = &plan.runs[run_index];
 
-                posting_count = ii42_am_posting_heat_add_saturating(
+                posting_count = ii42_u64_saturating_add(
                     posting_count,
                     run->posting_count
                 );
-                block_count = ii42_am_posting_heat_add_saturating(
+                block_count = ii42_u64_saturating_add(
                     block_count,
                     run->block_count
                 );
@@ -26214,22 +26198,22 @@ ii42_am_prepare_segment_blockmax_search_state(
                 if (status == II42_OK)
                 {
                     observed_blockmax.blocks_considered =
-                        ii42_am_posting_heat_add_saturating(
+                        ii42_u64_saturating_add(
                             observed_blockmax.blocks_considered,
                             blockmax_stats.blocks_considered
                         );
                     observed_blockmax.blocks_scored =
-                        ii42_am_posting_heat_add_saturating(
+                        ii42_u64_saturating_add(
                             observed_blockmax.blocks_scored,
                             blockmax_stats.blocks_scored
                         );
                     observed_blockmax.blocks_skipped =
-                        ii42_am_posting_heat_add_saturating(
+                        ii42_u64_saturating_add(
                             observed_blockmax.blocks_skipped,
                             blockmax_stats.blocks_skipped
                         );
                     observed_blockmax.postings_scored =
-                        ii42_am_posting_heat_add_saturating(
+                        ii42_u64_saturating_add(
                             observed_blockmax.postings_scored,
                             blockmax_stats.postings_scored
                         );
@@ -40922,16 +40906,6 @@ ii42_am_read_weighted_query_arrays(
     *query_len_out = (size_t) id_count;
 }
 
-static uint64
-ii42_am_u64_saturating_add(uint64 left, uint64 right)
-{
-    if (UINT64_MAX - left < right)
-    {
-        return UINT64_MAX;
-    }
-    return left + right;
-}
-
 static int64
 ii42_am_trace_i64(uint64 value)
 {
@@ -41021,51 +40995,41 @@ ii42_am_page_native_document_tid(
     return true;
 }
 
-static uint64
-ii42_am_u64_saturating_mul(uint64 left, uint64 right)
-{
-    if (left != 0 && right > UINT64_MAX / left)
-    {
-        return UINT64_MAX;
-    }
-    return left * right;
-}
-
 static void
 ii42_am_page_native_stats_accumulate(
     ii42_page_query_stats *total,
     const ii42_page_query_stats *attempt
 )
 {
-    total->posting_block_reads = ii42_am_u64_saturating_add(
+    total->posting_block_reads = ii42_u64_saturating_add(
         total->posting_block_reads,
         attempt->posting_block_reads
     );
-    total->document_block_reads = ii42_am_u64_saturating_add(
+    total->document_block_reads = ii42_u64_saturating_add(
         total->document_block_reads,
         attempt->document_block_reads
     );
-    total->postings_examined = ii42_am_u64_saturating_add(
+    total->postings_examined = ii42_u64_saturating_add(
         total->postings_examined,
         attempt->postings_examined
     );
-    total->documents_examined = ii42_am_u64_saturating_add(
+    total->documents_examined = ii42_u64_saturating_add(
         total->documents_examined,
         attempt->documents_examined
     );
-    total->positive_document_count = ii42_am_u64_saturating_add(
+    total->positive_document_count = ii42_u64_saturating_add(
         total->positive_document_count,
         attempt->positive_document_count
     );
-    total->zero_score_documents_added = ii42_am_u64_saturating_add(
+    total->zero_score_documents_added = ii42_u64_saturating_add(
         total->zero_score_documents_added,
         attempt->zero_score_documents_added
     );
-    total->zero_score_cow_objects_loaded = ii42_am_u64_saturating_add(
+    total->zero_score_cow_objects_loaded = ii42_u64_saturating_add(
         total->zero_score_cow_objects_loaded,
         attempt->zero_score_cow_objects_loaded
     );
-    total->zero_score_cow_records_examined = ii42_am_u64_saturating_add(
+    total->zero_score_cow_records_examined = ii42_u64_saturating_add(
         total->zero_score_cow_records_examined,
         attempt->zero_score_cow_records_examined
     );
@@ -41096,9 +41060,9 @@ ii42_am_page_native_memory_estimate(
     uint64 bytes = sizeof(*cleanup);
 
 #define II42_PAGE_QUERY_ADD_ARRAY(count, type) \
-    bytes = ii42_am_u64_saturating_add( \
+    bytes = ii42_u64_saturating_add( \
         bytes, \
-        ii42_am_u64_saturating_mul((uint64) (count), sizeof(type)) \
+        ii42_u64_saturating_mul((uint64) (count), sizeof(type)) \
     )
 
     II42_PAGE_QUERY_ADD_ARRAY(

@@ -97,6 +97,26 @@ ii42_u32_saturating_add(uint32_t left, uint32_t right)
     return left + right;
 }
 
+uint64_t
+ii42_u64_saturating_add(uint64_t left, uint64_t right)
+{
+    if (UINT64_MAX - left < right)
+    {
+        return UINT64_MAX;
+    }
+    return left + right;
+}
+
+uint64_t
+ii42_u64_saturating_mul(uint64_t left, uint64_t right)
+{
+    if (left != 0 && right > UINT64_MAX / left)
+    {
+        return UINT64_MAX;
+    }
+    return left * right;
+}
+
 static void
 ii42_apply_weight_mask_scalar(
     float *scores,
