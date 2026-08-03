@@ -1245,8 +1245,6 @@ extern int ii42_onnxruntime_session_cache_size;
 extern int ii42_onnxruntime_intra_op_threads;
 static shmem_request_hook_type ii42_prev_shmem_request_hook = NULL;
 static shmem_startup_hook_type ii42_prev_shmem_startup_hook = NULL;
-ii42_runtime_service_control *ii42_runtime_service = NULL;
-LWLock *ii42_runtime_service_lock = NULL;
 
 static int
 ii42_am_cmp_vocab_item(const void *lhs, const void *rhs)
@@ -3887,12 +3885,6 @@ ii42_am_get_vacuum_stats(IndexBulkDeleteResult *stats)
     return (ii42_am_vacuum_stats *) stats;
 }
 
-static Size
-ii42_am_runtime_service_shmem_size(void)
-{
-    return MAXALIGN(sizeof(ii42_runtime_service_control));
-}
-
 static void
 ii42_am_shmem_request(void)
 {
@@ -3909,7 +3901,7 @@ ii42_am_shmem_request(void)
         RequestAddinShmemSpace(shmem_size);
     }
     RequestAddinShmemSpace(ii42_am_scheduler_shmem_size());
-    RequestAddinShmemSpace(ii42_am_runtime_service_shmem_size());
+    RequestAddinShmemSpace(ii42_runtime_service_shmem_size());
     RequestNamedLWLockTranche(
         II42_LWLOCK_TRANCHE_NAME,
         II42_LWLOCK_TRANCHE_COUNT
@@ -3920,9 +3912,9 @@ static void
 ii42_am_shmem_startup(void)
 {
     Size shmem_size;
+    LWLock *runtime_service_lock;
     LWLock *shared_state_lock;
     LWLockPadded *locks;
-    bool found;
 
     if (ii42_prev_shmem_startup_hook != NULL)
     {
@@ -3936,45 +3928,13 @@ ii42_am_shmem_startup(void)
     }
 
     locks = GetNamedLWLockTranche(II42_LWLOCK_TRANCHE_NAME);
-    ii42_runtime_service_lock =
+    runtime_service_lock =
         &locks[II42_RUNTIME_SERVICE_LOCK_INDEX].lock;
     shared_state_lock =
         &locks[II42_SHARED_PRELOAD_LOCK_INDEX].lock;
 
     LWLockAcquire(AddinShmemInitLock, LW_EXCLUSIVE);
-    ii42_runtime_service = ShmemInitStruct(
-        "ii42 runtime service",
-        ii42_am_runtime_service_shmem_size(),
-        &found
-    );
-    if (!found)
-    {
-        ii42_runtime_service_initialize_control(ii42_runtime_service);
-    }
-    else if (
-        ii42_runtime_service->magic != II42_RUNTIME_SERVICE_MAGIC ||
-        ii42_runtime_service->version != II42_RUNTIME_SERVICE_VERSION
-    )
-    {
-        ereport(
-            FATAL,
-            (
-                errmsg("ii42 shared runtime ABI does not match this binary"),
-                errdetail(
-                    "found magic=%08x version=%u, expected magic=%08x "
-                    "version=%u",
-                    ii42_runtime_service->magic,
-                    ii42_runtime_service->version,
-                    II42_RUNTIME_SERVICE_MAGIC,
-                    II42_RUNTIME_SERVICE_VERSION
-                ),
-                errhint(
-                    "Restart PostgreSQL with one consistent ii42 binary."
-                )
-            )
-        );
-    }
-
+    ii42_runtime_service_shmem_startup(runtime_service_lock);
     ii42_am_scheduler_shmem_startup(
         shared_state_lock,
         (uint32) Max(ii42_maintenance_worker_limit, 1)

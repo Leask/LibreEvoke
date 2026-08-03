@@ -74,6 +74,8 @@ int ii42_onnxruntime_intra_op_threads = 0;
 int ii42_runtime_worker_count = 2;
 int ii42_runtime_liveness_timeout_ms = 300000;
 char *ii42_control_database = NULL;
+ii42_runtime_service_control *ii42_runtime_service = NULL;
+LWLock *ii42_runtime_service_lock = NULL;
 
 static uint32 ii42_runtime_service_configured_workers(void);
 #ifdef II42_ENABLE_ONNXRUNTIME
@@ -4872,6 +4874,52 @@ ii42_runtime_service_initialize_control(ii42_runtime_service_control *control)
     snprintf(control->active_provider, sizeof(control->active_provider), "cpu");
 }
 
+Size
+ii42_runtime_service_shmem_size(void)
+{
+    return MAXALIGN(sizeof(ii42_runtime_service_control));
+}
+
+void
+ii42_runtime_service_shmem_startup(LWLock *lock)
+{
+    bool found;
+
+    ii42_runtime_service_lock = lock;
+    ii42_runtime_service = ShmemInitStruct(
+        "ii42 runtime service",
+        ii42_runtime_service_shmem_size(),
+        &found
+    );
+    if (!found)
+    {
+        ii42_runtime_service_initialize_control(ii42_runtime_service);
+    }
+    else if (
+        ii42_runtime_service->magic != II42_RUNTIME_SERVICE_MAGIC ||
+        ii42_runtime_service->version != II42_RUNTIME_SERVICE_VERSION
+    )
+    {
+        ereport(
+            FATAL,
+            (
+                errmsg("ii42 shared runtime ABI does not match this binary"),
+                errdetail(
+                    "found magic=%08x version=%u, expected magic=%08x "
+                    "version=%u",
+                    ii42_runtime_service->magic,
+                    ii42_runtime_service->version,
+                    II42_RUNTIME_SERVICE_MAGIC,
+                    II42_RUNTIME_SERVICE_VERSION
+                ),
+                errhint(
+                    "Restart PostgreSQL with one consistent ii42 binary."
+                )
+            )
+        );
+    }
+}
+
 static uint32
 ii42_runtime_service_configured_workers(void)
 {
@@ -4912,7 +4960,7 @@ ii42_runtime_service_attach_if_possible(void)
     LWLockAcquire(AddinShmemInitLock, LW_EXCLUSIVE);
     ii42_runtime_service = ShmemInitStruct(
         "ii42 runtime service",
-        MAXALIGN(sizeof(ii42_runtime_service_control)),
+        ii42_runtime_service_shmem_size(),
         &found
     );
     if (!found)

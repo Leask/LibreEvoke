@@ -172,6 +172,8 @@ extern int ii42_runtime_worker_count;
 extern int ii42_runtime_liveness_timeout_ms;
 extern char *ii42_control_database;
 
+extern Size ii42_runtime_service_shmem_size(void);
+extern void ii42_runtime_service_shmem_startup(LWLock *lock);
 extern void ii42_runtime_service_initialize_control(
     ii42_runtime_service_control *control
 );

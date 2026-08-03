@@ -1531,11 +1531,56 @@ def check_c_contract(errors: list[str]) -> None:
         '#define II42_LWLOCK_TRANCHE_NAME "ii42"',
         '#define II42_LWLOCK_TRANCHE_COUNT 2',
         'extern LWLock *ii42_runtime_service_lock;',
+        'extern Size ii42_runtime_service_shmem_size(void);',
+        'extern void ii42_runtime_service_shmem_startup(LWLock *lock);',
     ):
         if lock_contract not in runtime_header:
             errors.append(
                 f'{RUNTIME_SERVICE_HEADER_PATH.name}: missing shared-control '
                 f'lock contract {lock_contract!r}'
+            )
+    for definition in (
+        'ii42_runtime_service_control *ii42_runtime_service = NULL;',
+        'LWLock *ii42_runtime_service_lock = NULL;',
+    ):
+        if definition in source:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: runtime shared state returned to AM'
+            )
+        if semantic_source.count(definition) != 1:
+            errors.append(
+                f'{SEMANTIC_SOURCE_PATH.name}: runtime shared-state owner '
+                f'mismatch for {definition!r}'
+            )
+    for function, return_type in (
+        ('ii42_runtime_service_shmem_size', 'Size'),
+        ('ii42_runtime_service_shmem_startup', 'void'),
+    ):
+        definition = f'\n{return_type}\n{function}('
+        if definition in source:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: runtime shmem authority returned '
+                f'to AM: {function}'
+            )
+        if semantic_source.count(definition) != 1:
+            errors.append(
+                f'{SEMANTIC_SOURCE_PATH.name}: runtime shmem authority '
+                f'mismatch for {function}'
+            )
+    if 'ii42_runtime_service->' in source or \
+            'ii42_runtime_service_lock' in source:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: runtime shared layout remains visible '
+            'to the AM entry module'
+        )
+    for startup_contract in (
+        'RequestAddinShmemSpace(ii42_runtime_service_shmem_size());',
+        'ii42_runtime_service_shmem_startup(runtime_service_lock);',
+    ):
+        if source.count(startup_contract) != 1:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: runtime startup orchestration '
+                f'mismatch for {startup_contract!r}'
             )
     if 'RequestNamedLWLockTranche(' not in source:
         errors.append(
