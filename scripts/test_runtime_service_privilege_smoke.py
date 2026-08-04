@@ -227,6 +227,22 @@ def privilege_sql(model_path: Path) -> str:
 
     DO $$
     BEGIN
+        PERFORM *
+        FROM ii42_fusion_query(
+            ARRAY['docs_body_idx'::regclass],
+            'fusion without source table access',
+            ARRAY[1.0]::real[],
+            3
+        );
+        RAISE EXCEPTION
+            'fusion query should require source table SELECT privilege';
+    EXCEPTION WHEN insufficient_privilege THEN
+        NULL;
+    END;
+    $$;
+
+    DO $$
+    BEGIN
         PERFORM ii42_index_options('partitioned_docs_idx'::regclass);
         RAISE EXCEPTION
             'partition options should require source table SELECT privilege';
@@ -355,6 +371,8 @@ def privilege_sql(model_path: Path) -> str:
             'docs_body_idx'::regclass,
             ARRAY[0]::int4[],
             ARRAY[1.0]::real[],
+            NULL::text[],
+            NULL::real[],
             1,
             repeat('0', 32)
         );
@@ -448,13 +466,15 @@ def privilege_sql(model_path: Path) -> str:
             'ii42_encode_text_internal(regclass,text)',
             'ii42_encode_document_batch_internal(regclass,text[])',
             'ii42_index_semantic_query_native_internal('
-                || 'regclass,integer[],real[],integer,text)',
-            'ii42_search_semantic_internal(regclass,text,integer)',
+                || 'regclass,integer[],real[],text[],real[],integer,text)',
+            'ii42_search_semantic_internal('
+                || 'regclass,text,integer,text[],real[])',
+            'ii42_search_internal('
+                || 'regclass,text,text[],real[],integer,real[],boolean,'
+                || 'text[],boolean,boolean)',
             'ii42_query(regclass,text,integer,real[],boolean,text[],boolean,boolean)',
             'ii42_query_ids(regclass,integer[],integer,real[])',
-            'ii42_prepared_query(regclass,text,boolean,text[],boolean,boolean)',
-            'ii42_fusion(ii42_result_hit[],integer)',
-            'ii42_hybrid_candidate(text,tid,real,integer,real,text,text)'
+            'ii42_prepared_query(regclass,text,boolean,text[],boolean,boolean)'
         ];
     BEGIN
         IF NOT has_function_privilege(
@@ -463,6 +483,14 @@ def privilege_sql(model_path: Path) -> str:
             'EXECUTE'
         ) THEN
             RAISE EXCEPTION 'application role cannot execute ii42_search';
+        END IF;
+        IF NOT has_function_privilege(
+            current_user,
+            'ii42_search(regclass,text,text[],real[],integer)',
+            'EXECUTE'
+        ) THEN
+            RAISE EXCEPTION
+                'application role cannot execute weighted ii42_search';
         END IF;
         FOREACH function_signature IN ARRAY restricted_functions
         LOOP
@@ -501,10 +529,6 @@ def privilege_sql(model_path: Path) -> str:
               'ii42_query',
               'ii42_prepared_query',
               'ii42_ranked_query',
-              'ii42_fusion_weighted_query',
-              'ii42_fusion_weighted_queries',
-              'ii42_fusion_field_query',
-              'ii42_fusion_field_queries',
               'ii42_query_prepared',
               'ii42_filter_query',
               'ii42_order_tokens',
@@ -513,16 +537,7 @@ def privilege_sql(model_path: Path) -> str:
               'ii42_match_prepared_query',
               'ii42_match_query',
               'ii42_score_prepared_query',
-              'ii42_score_query',
-              'ii42_fusion',
-              'ii42_fusion_query',
-              'ii42_fusion_query_fields',
-              'ii42_fusion_query_weighted',
-              'ii42_hybrid_candidate',
-              'ii42_hybrid_bm25_candidate',
-              'ii42_hybrid_vector_candidate',
-              'ii42_hybrid_bm25_candidates',
-              'ii42_hybrid_fuse_candidates'
+              'ii42_score_query'
           ])
           AND pg_catalog.has_function_privilege(
               current_user,
@@ -553,7 +568,15 @@ def privilege_sql(model_path: Path) -> str:
               'ii42_result_hybrid_candidate',
               'ii42_result_hybrid_hit'
           ])
-          AND procedure.proname <> 'ii42_search'
+          AND procedure.proname <> ALL (ARRAY[
+              'ii42_search',
+              'ii42_fusion',
+              'ii42_fusion_query',
+              'ii42_fusion_query_fields',
+              'ii42_fusion_query_weighted',
+              'ii42_hybrid_bm25_candidates',
+              'ii42_hybrid_fuse_candidates'
+          ])
           AND pg_catalog.has_function_privilege(
               current_user,
               procedure.oid,
@@ -563,6 +586,47 @@ def privilege_sql(model_path: Path) -> str:
             RAISE EXCEPTION
                 'application role can execute alternate top-k routes: %',
                 exposed_result_routes;
+        END IF;
+    END;
+    $$;
+
+    DO $$
+    DECLARE
+        unavailable_product_functions text[];
+    BEGIN
+        SELECT array_agg(
+            procedure.oid::regprocedure::text
+            ORDER BY procedure.oid::regprocedure::text
+        )
+        INTO unavailable_product_functions
+        FROM pg_catalog.pg_proc AS procedure
+        JOIN pg_catalog.pg_extension AS extension
+          ON extension.extnamespace = procedure.pronamespace
+        WHERE extension.extname = 'ii42'
+          AND procedure.proname = ANY (ARRAY[
+              'ii42_fusion_weighted_query',
+              'ii42_fusion_weighted_queries',
+              'ii42_fusion_field_query',
+              'ii42_fusion_field_queries',
+              'ii42_fusion',
+              'ii42_fusion_query',
+              'ii42_fusion_query_fields',
+              'ii42_fusion_query_weighted',
+              'ii42_hybrid_candidate',
+              'ii42_hybrid_bm25_candidate',
+              'ii42_hybrid_vector_candidate',
+              'ii42_hybrid_bm25_candidates',
+              'ii42_hybrid_fuse_candidates'
+          ])
+          AND NOT pg_catalog.has_function_privilege(
+              current_user,
+              procedure.oid,
+              'EXECUTE'
+          );
+        IF unavailable_product_functions IS NOT NULL THEN
+            RAISE EXCEPTION
+                'application role cannot execute product composition APIs: %',
+                unavailable_product_functions;
         END IF;
     END;
     $$;
@@ -594,6 +658,8 @@ def privilege_sql(model_path: Path) -> str:
     DO $$
     DECLARE
         hit_count int;
+        fusion_hit_count int;
+        hybrid_hit_count int;
         index_options jsonb;
         index_status jsonb;
     BEGIN
@@ -623,6 +689,44 @@ def privilege_sql(model_path: Path) -> str:
         IF hit_count = 0 THEN
             RAISE EXCEPTION
                 'authorized unified product query returned no rows';
+        END IF;
+
+        SELECT count(*)
+        INTO fusion_hit_count
+        FROM ii42_fusion_query(
+            ARRAY[
+                'docs_body_idx'::regclass,
+                'docs_body_idx'::regclass
+            ],
+            'ordinary product fusion query',
+            ARRAY[1.0, 0.5]::real[],
+            3
+        );
+        IF fusion_hit_count = 0 THEN
+            RAISE EXCEPTION
+                'authorized product fusion query returned no rows';
+        END IF;
+
+        WITH candidates AS (
+            SELECT array_agg(candidate) AS items
+            FROM ii42_hybrid_bm25_candidates(
+                'unified',
+                'docs_body_idx'::regclass,
+                'ordinary product hybrid query',
+                1.0,
+                3
+            ) AS candidate
+        )
+        SELECT count(*)
+        INTO hybrid_hit_count
+        FROM candidates
+        CROSS JOIN LATERAL ii42_hybrid_fuse_candidates(
+            candidates.items,
+            3
+        );
+        IF hybrid_hit_count = 0 THEN
+            RAISE EXCEPTION
+                'authorized product hybrid query returned no rows';
         END IF;
     END;
     $$;
@@ -723,6 +827,8 @@ def privilege_sql(model_path: Path) -> str:
             'rls_model_docs_idx'::regclass,
             ARRAY[0]::int4[],
             ARRAY[1.0]::real[],
+            NULL::text[],
+            NULL::real[],
             10,
             repeat('0', 32)
         );

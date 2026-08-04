@@ -1,8 +1,9 @@
-# Hybrid Vector/BM25 Search
+# Hybrid Vector/II-42 Search
 
-> **Owner-only diagnostic surface.** These functions are not granted to
-> `PUBLIC`. They remain useful for regression and benchmark comparisons, but
-> applications use `ii42_search(...)`.
+The public `ii42_hybrid_*` APIs combine candidates from II-42 and external
+retrieval engines such as pgvector or VectorChord. This composition layer is a
+product capability above the unified single-index design; it does not split or
+modify an II-42 index internally.
 
 Hybrid search combines lexical BM25 candidates with semantic vector
 candidates inside PostgreSQL. The implementation is intentionally a late
@@ -16,7 +17,7 @@ metadata.
 
 ## When To Use It
 
-Use this diagnostic when an owner-run experiment needs both:
+Use hybrid composition when an application needs both:
 
 - lexical precision from exact BM25 fields such as title, abstract, or body
 - semantic recall from vector embeddings
@@ -49,13 +50,14 @@ The output is a set of `ii42_result_hybrid_hit` rows with:
 - weighted scores
 - source ranks
 
-The debug fields are part of the diagnostic contract because hybrid ranking is
-only useful
+The per-source fields are part of the product contract because hybrid ranking
+is only useful
 when the final order can be inspected and tuned.
 
-`ii42_hybrid_fuse_candidates(...)` uses a C fast path for the actual
-normalization, de-duplication, grouping, and final ordering. It remains
-owner-only and must not replace `ii42_search(...)` in application queries.
+`ii42_hybrid_fuse_candidates(...)` uses a C fast path for normalization,
+de-duplication, grouping, and final ordering. Use `ii42_search(...)` for each
+II-42 source and hybrid fusion only when independent retrieval engines are
+intentionally combined.
 
 For implementation boundaries, performance expectations, and validation
 coverage, see [Hybrid Fusion Engine](hybrid-fusion-engine.md).
@@ -98,7 +100,7 @@ Degenerate cases are handled deliberately:
 For mixed BM25/vector workloads, prefer `rrf` first. Use score fusion only
 after measuring whether a specific normalization improves result quality.
 
-For the historical SQL-first dual-engine design that motivated this diagnostic
+For the historical SQL-first dual-engine design that motivated this API
 surface, see the archived
 [Hybrid Vector/BM25 Search Use-Case Design](research-sae/reports/designs/ii42-hybrid-vector-bm25-use-case-design.md).
 

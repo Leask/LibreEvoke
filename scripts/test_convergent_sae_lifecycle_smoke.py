@@ -361,11 +361,12 @@ def maintain_until_converged(
     connection: psycopg.Connection[Any],
     *,
     expected_docs: int | None,
+    index_name: str = 'convergent_sae.docs_idx',
     max_rounds: int = 24,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     phases: list[dict[str, Any]] = []
     for _ in range(max_rounds):
-        status = fetch_status(connection)
+        status = fetch_status(connection, index_name)
         if (
             is_converged(status)
             and (
@@ -377,8 +378,8 @@ def maintain_until_converged(
 
         with connection.cursor() as cursor:
             cursor.execute(
-                "SELECT ii42_index_maintain("
-                "'convergent_sae.docs_idx'::regclass)"
+                'SELECT ii42_index_maintain(%s::regclass)',
+                (index_name,),
             )
             row = cursor.fetchone()
         if row is None:
@@ -386,7 +387,7 @@ def maintain_until_converged(
         phases.append(
             {
                 'result': str(row[0]),
-                'status': fetch_status(connection),
+                'status': fetch_status(connection, index_name),
             }
         )
         time.sleep(0.01)
@@ -732,6 +733,504 @@ def run_consistency_contract_audit(
     }
 
 
+def run_multicolumn_sae_contract_audit(
+    connection: psycopg.Connection[Any],
+    model_path: Path,
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'CREATE SCHEMA convergent_multicol; '
+            'CREATE TABLE convergent_multicol.docs ('
+            'id int PRIMARY KEY, '
+            'title text NOT NULL, '
+            'body text NOT NULL)'
+        )
+        cursor.executemany(
+            'INSERT INTO convergent_multicol.docs '
+            '(id, title, body) VALUES (%s, %s, %s)',
+            (
+                (1, 'database search', 'reliable index maintenance'),
+                (2, 'semantic retrieval', 'unified sparse postings'),
+            ),
+        )
+        cursor.execute(
+            'CREATE INDEX docs_idx ON convergent_multicol.docs '
+            'USING ii42 (title, body) WITH ('
+            'sae = true, '
+            f'model_path = {sql_literal(str(model_path))}'
+            ')'
+        )
+
+    status = fetch_status(
+        connection,
+        'convergent_multicol.docs_idx',
+    )
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT source.id, hit.score::float8
+            FROM ii42_search(
+                'convergent_multicol.docs_idx'::regclass,
+                'database maintenance',
+                10
+            ) AS hit
+            JOIN convergent_multicol.docs AS source
+              ON source.ctid = hit.ctid
+            ORDER BY hit.score DESC, source.id
+            """
+        )
+        hits = [
+            (int(row[0]), float(row[1]))
+            for row in cursor.fetchall()
+        ]
+
+    score_for_id(hits, 1)
+    if not (
+        status['index_type'] == 'semantic'
+        and status['sae_enabled'] is True
+        and status['options']['consistency'] == 'eventual'
+        and status['query_ready'] is True
+    ):
+        raise AssertionError(
+            f'invalid multicolumn SAE status: {status}'
+        )
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'CREATE INDEX docs_field_idx '
+            'ON convergent_multicol.docs USING ii42 (title, body) '
+            'WITH ('
+            'sae = true, '
+            'field_aware = true, '
+            f'model_path = {sql_literal(str(model_path))}'
+            ')'
+        )
+    field_status = fetch_status(
+        connection,
+        'convergent_multicol.docs_field_idx',
+    )
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT source.id, hit.score::float8
+            FROM ii42_search(
+                'convergent_multicol.docs_field_idx'::regclass,
+                'database maintenance',
+                10
+            ) AS hit
+            JOIN convergent_multicol.docs AS source
+              ON source.ctid = hit.ctid
+            ORDER BY hit.score DESC, source.id
+            """
+        )
+        field_hits = [
+            (int(row[0]), float(row[1]))
+            for row in cursor.fetchall()
+        ]
+    score_for_id(field_hits, 1)
+    weighted_field_hits: dict[str, list[tuple[int, float]]] = {}
+    field_cases = {
+        'equal': (['title', 'body'], [1.0, 1.0]),
+        'title': (['title'], [1.0]),
+        'body': (['body'], [1.0]),
+        'weighted': (['title', 'body'], [2.0, 3.0]),
+    }
+    with connection.cursor() as cursor:
+        for case_name, (field_names, field_weights) in field_cases.items():
+            cursor.execute(
+                """
+                SELECT source.id, hit.score::float8
+                FROM ii42_search(
+                    'convergent_multicol.docs_field_idx'::regclass,
+                    'database maintenance',
+                    %s::text[],
+                    %s::real[],
+                    10
+                ) AS hit
+                JOIN convergent_multicol.docs AS source
+                  ON source.ctid = hit.ctid
+                ORDER BY hit.score DESC, source.id
+                """,
+                (field_names, field_weights),
+            )
+            weighted_field_hits[case_name] = [
+                (int(row[0]), float(row[1]))
+                for row in cursor.fetchall()
+            ]
+    if not same_hits(field_hits, weighted_field_hits['equal']):
+        raise AssertionError(
+            'default field-aware SAE scores differ from explicit equal '
+            f'weights: {field_hits} != {weighted_field_hits["equal"]}'
+        )
+    score_maps = {
+        case_name: dict(rows)
+        for case_name, rows in weighted_field_hits.items()
+    }
+    for document_id in set(score_maps['weighted']):
+        expected_score = (
+            2.0 * score_maps['title'].get(document_id, 0.0)
+            + 3.0 * score_maps['body'].get(document_id, 0.0)
+        )
+        if not math.isclose(
+            score_maps['weighted'][document_id],
+            expected_score,
+            rel_tol=1e-5,
+            abs_tol=1e-5,
+        ):
+            raise AssertionError(
+                'field-aware SAE score is not linearly field weighted: '
+                f'doc={document_id} actual='
+                f'{score_maps["weighted"][document_id]} '
+                f'expected={expected_score}'
+            )
+    with connection.cursor() as cursor:
+        for field_names, field_weights, expected_error in (
+            (['title'], [-1.0], 'finite and non-negative'),
+            (['title', 'title'], [1.0, 1.0], 'duplicates'),
+        ):
+            try:
+                cursor.execute(
+                    """
+                    SELECT *
+                    FROM ii42_search(
+                        'convergent_multicol.docs_field_idx'::regclass,
+                        'database maintenance',
+                        %s::text[],
+                        %s::real[],
+                        10
+                    )
+                    """,
+                    (field_names, field_weights),
+                )
+            except psycopg.Error as error:
+                if expected_error not in str(error):
+                    raise AssertionError(
+                        f'unexpected field validation error: {error}'
+                    ) from error
+            else:
+                raise AssertionError(
+                    f'invalid field specification was accepted: '
+                    f'{field_names}, {field_weights}'
+                )
+    with connection.cursor() as cursor:
+        cursor.execute('REINDEX INDEX convergent_multicol.docs_field_idx')
+        cursor.execute(
+            """
+            SELECT source.id, hit.score::float8
+            FROM ii42_search(
+                'convergent_multicol.docs_field_idx'::regclass,
+                'database maintenance',
+                10
+            ) AS hit
+            JOIN convergent_multicol.docs AS source
+              ON source.ctid = hit.ctid
+            ORDER BY hit.score DESC, source.id
+            """
+        )
+        field_reindexed_hits = [
+            (int(row[0]), float(row[1]))
+            for row in cursor.fetchall()
+        ]
+        cursor.execute(
+            'INSERT INTO convergent_multicol.docs '
+            '(id, title, body) VALUES '
+            "(3, 'transaction visibility', 'semantic maintenance')"
+        )
+        cursor.execute(
+            """
+            SELECT source.id, hit.score::float8
+            FROM ii42_search(
+                'convergent_multicol.docs_field_idx'::regclass,
+                'transaction visibility',
+                10
+            ) AS hit
+            JOIN convergent_multicol.docs AS source
+              ON source.ctid = hit.ctid
+            ORDER BY hit.score DESC, source.id
+            """
+        )
+        field_insert_hits = [
+            (int(row[0]), float(row[1]))
+            for row in cursor.fetchall()
+        ]
+    field_insert_phases, field_insert_status = maintain_until_converged(
+        connection,
+        expected_docs=3,
+        index_name='convergent_multicol.docs_field_idx',
+    )
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT source.id, hit.score::float8
+            FROM ii42_search(
+                'convergent_multicol.docs_field_idx'::regclass,
+                'transaction visibility',
+                ARRAY['title', 'body']::text[],
+                ARRAY[4.0, 0.5]::real[],
+                10
+            ) AS hit
+            JOIN convergent_multicol.docs AS source
+              ON source.ctid = hit.ctid
+            ORDER BY hit.score DESC, source.id
+            """
+        )
+        field_completed_hits = [
+            (int(row[0]), float(row[1]))
+            for row in cursor.fetchall()
+        ]
+        cursor.execute(
+            'UPDATE convergent_multicol.docs '
+            "SET title = '', "
+            "body = 'transaction visibility semantic maintenance' "
+            'WHERE id = 3'
+        )
+        cursor.execute(
+            """
+            SELECT source.id, hit.score::float8
+            FROM ii42_search(
+                'convergent_multicol.docs_field_idx'::regclass,
+                'transaction visibility',
+                ARRAY['body']::text[],
+                ARRAY[1.0]::real[],
+                10
+            ) AS hit
+            JOIN convergent_multicol.docs AS source
+              ON source.ctid = hit.ctid
+            ORDER BY hit.score DESC, source.id
+            """
+        )
+        field_update_hits = [
+            (int(row[0]), float(row[1]))
+            for row in cursor.fetchall()
+        ]
+    field_update_phases, field_update_status = maintain_until_converged(
+        connection,
+        expected_docs=None,
+        index_name='convergent_multicol.docs_field_idx',
+    )
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT source.id, hit.score::float8
+            FROM ii42_search(
+                'convergent_multicol.docs_field_idx'::regclass,
+                'transaction visibility',
+                ARRAY['title', 'body']::text[],
+                ARRAY[4.0, 0.5]::real[],
+                10
+            ) AS hit
+            JOIN convergent_multicol.docs AS source
+              ON source.ctid = hit.ctid
+            ORDER BY hit.score DESC, source.id
+            """
+        )
+        field_updated_completed_hits = [
+            (int(row[0]), float(row[1]))
+            for row in cursor.fetchall()
+        ]
+        field_updated_completed_components = {}
+        for field_name in ('title', 'body'):
+            cursor.execute(
+                """
+                SELECT source.id, hit.score::float8
+                FROM ii42_search(
+                    'convergent_multicol.docs_field_idx'::regclass,
+                    'transaction visibility',
+                    ARRAY[%s]::text[],
+                    ARRAY[1.0]::real[],
+                    10
+                ) AS hit
+                JOIN convergent_multicol.docs AS source
+                  ON source.ctid = hit.ctid
+                ORDER BY hit.score DESC, source.id
+                """,
+                (field_name,),
+            )
+            field_updated_completed_components[field_name] = [
+                (int(row[0]), float(row[1]))
+                for row in cursor.fetchall()
+            ]
+        cursor.execute('VACUUM convergent_multicol.docs')
+    field_update_vacuum_phases, field_update_vacuum_status = (
+        maintain_until_converged(
+            connection,
+            expected_docs=3,
+            index_name='convergent_multicol.docs_field_idx',
+        )
+    )
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT source.id, hit.score::float8
+            FROM ii42_search(
+                'convergent_multicol.docs_field_idx'::regclass,
+                'transaction visibility',
+                ARRAY['title', 'body']::text[],
+                ARRAY[4.0, 0.5]::real[],
+                10
+            ) AS hit
+            JOIN convergent_multicol.docs AS source
+              ON source.ctid = hit.ctid
+            ORDER BY hit.score DESC, source.id
+            """
+        )
+        field_updated_settled_hits = [
+            (int(row[0]), float(row[1]))
+            for row in cursor.fetchall()
+        ]
+        field_updated_settled_components = {}
+        for field_name in ('title', 'body'):
+            cursor.execute(
+                """
+                SELECT source.id, hit.score::float8
+                FROM ii42_search(
+                    'convergent_multicol.docs_field_idx'::regclass,
+                    'transaction visibility',
+                    ARRAY[%s]::text[],
+                    ARRAY[1.0]::real[],
+                    10
+                ) AS hit
+                JOIN convergent_multicol.docs AS source
+                  ON source.ctid = hit.ctid
+                ORDER BY hit.score DESC, source.id
+                """,
+                (field_name,),
+            )
+            field_updated_settled_components[field_name] = [
+                (int(row[0]), float(row[1]))
+                for row in cursor.fetchall()
+            ]
+        cursor.execute('REINDEX INDEX convergent_multicol.docs_field_idx')
+        cursor.execute(
+            """
+            SELECT source.id, hit.score::float8
+            FROM ii42_search(
+                'convergent_multicol.docs_field_idx'::regclass,
+                'transaction visibility',
+                ARRAY['title', 'body']::text[],
+                ARRAY[4.0, 0.5]::real[],
+                10
+            ) AS hit
+            JOIN convergent_multicol.docs AS source
+              ON source.ctid = hit.ctid
+            ORDER BY hit.score DESC, source.id
+            """
+        )
+        field_updated_reindexed_hits = [
+            (int(row[0]), float(row[1]))
+            for row in cursor.fetchall()
+        ]
+        field_updated_reindexed_components = {}
+        for field_name in ('title', 'body'):
+            cursor.execute(
+                """
+                SELECT source.id, hit.score::float8
+                FROM ii42_search(
+                    'convergent_multicol.docs_field_idx'::regclass,
+                    'transaction visibility',
+                    ARRAY[%s]::text[],
+                    ARRAY[1.0]::real[],
+                    10
+                ) AS hit
+                JOIN convergent_multicol.docs AS source
+                  ON source.ctid = hit.ctid
+                ORDER BY hit.score DESC, source.id
+                """,
+                (field_name,),
+            )
+            field_updated_reindexed_components[field_name] = [
+                (int(row[0]), float(row[1]))
+                for row in cursor.fetchall()
+            ]
+        cursor.execute(
+            'DELETE FROM convergent_multicol.docs WHERE id = 3'
+        )
+        cursor.execute(
+            """
+            SELECT source.id, hit.score::float8
+            FROM ii42_search(
+                'convergent_multicol.docs_field_idx'::regclass,
+                'transaction visibility',
+                10
+            ) AS hit
+            JOIN convergent_multicol.docs AS source
+              ON source.ctid = hit.ctid
+            ORDER BY hit.score DESC, source.id
+            """
+        )
+        field_deleted_hits = [
+            (int(row[0]), float(row[1]))
+            for row in cursor.fetchall()
+        ]
+    if not same_hits(field_hits, field_reindexed_hits):
+        raise AssertionError(
+            'field-aware SAE REINDEX changed rows or scores: '
+            f'{field_hits} != {field_reindexed_hits}'
+        )
+    score_for_id(field_insert_hits, 3)
+    score_for_id(field_completed_hits, 3)
+    score_for_id(field_update_hits, 3)
+    score_for_id(field_updated_completed_hits, 3)
+    if not same_hits(
+        field_updated_settled_hits,
+        field_updated_reindexed_hits,
+    ):
+        raise AssertionError(
+            'field-aware SAE settled UPDATE and REINDEX diverged: '
+            f'{field_updated_settled_hits} != '
+            f'{field_updated_reindexed_hits}; components '
+            f'{field_updated_settled_components} != '
+            f'{field_updated_reindexed_components}'
+        )
+    if any(row_id == 3 for row_id, _score in field_deleted_hits):
+        raise AssertionError(
+            'deleted field-aware SAE row remained query-visible'
+        )
+    if not (
+        field_status['index_type'] == 'semantic'
+        and field_status['sae_enabled'] is True
+        and field_status['options']['field_aware'] is True
+        and field_status['query_ready'] is True
+    ):
+        raise AssertionError(
+            f'invalid field-aware SAE status: {field_status}'
+        )
+
+    with connection.cursor() as cursor:
+        cursor.execute('DROP SCHEMA convergent_multicol CASCADE')
+
+    return {
+        'status': status,
+        'hits': hits,
+        'field_status': field_status,
+        'field_hits': field_hits,
+        'weighted_field_hits': weighted_field_hits,
+        'field_reindexed_hits': field_reindexed_hits,
+        'field_insert_hits': field_insert_hits,
+        'field_insert_phases': field_insert_phases,
+        'field_insert_status': field_insert_status,
+        'field_completed_hits': field_completed_hits,
+        'field_update_hits': field_update_hits,
+        'field_update_phases': field_update_phases,
+        'field_update_status': field_update_status,
+        'field_updated_completed_hits': field_updated_completed_hits,
+        'field_updated_completed_components': (
+            field_updated_completed_components
+        ),
+        'field_update_vacuum_phases': field_update_vacuum_phases,
+        'field_update_vacuum_status': field_update_vacuum_status,
+        'field_updated_settled_hits': field_updated_settled_hits,
+        'field_updated_settled_components': (
+            field_updated_settled_components
+        ),
+        'field_updated_reindexed_hits': field_updated_reindexed_hits,
+        'field_updated_reindexed_components': (
+            field_updated_reindexed_components
+        ),
+        'field_deleted_hits': field_deleted_hits,
+    }
+
+
 def run_same_transaction_audit(
     connection: psycopg.Connection[Any],
 ) -> dict[str, Any]:
@@ -829,6 +1328,14 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             model_path,
         )
         gates['sae_and_bm25_consistency_contract_is_exact'] = True
+
+        multicolumn_contract = run_multicolumn_sae_contract_audit(
+            connection,
+            model_path,
+        )
+        gates[
+            'multicolumn_sae_supports_fused_and_field_aware_modes'
+        ] = True
 
         pre_reindex_hits = fetch_hits(connection, INITIAL_ROWS[0][1])
         with connection.cursor() as cursor:
@@ -1292,6 +1799,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         evidence = {
             'initial_status': initial_status,
             'consistency_contract': consistency_contract,
+            'multicolumn_contract': multicolumn_contract,
             'reindexed_status': reindexed_status,
             'reindexed_hits': reindexed_hits,
             'insert_pending_status': insert_pending_status,

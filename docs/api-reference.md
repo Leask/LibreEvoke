@@ -9,12 +9,22 @@ options select exact BM25 or semantic-enabled unified posting internally.
 
 ```sql
 CREATE INDEX index_name
-ON table_name USING ii42 (column_name)
+ON table_name USING ii42 (column_name [, ...])
 WITH (...);
 ```
 
 `sae = false` is the default. `sae = true` selects the semantic-enabled
 contract and is eventual-only. See [Index Parameters](index-parameters.md).
+
+Single-column indexes support `int4[]`, `text[]`, `varchar[]`, `text`, or
+`varchar`. Multicolumn indexes require homogeneous `text[]`, `varchar[]`,
+`text`, or `varchar` columns. The default multicolumn shape fuses columns into
+one logical document. `field_aware = true` preserves field identity for BM25;
+it can also be combined with `sae = true` to preserve both lexical and semantic
+field identity in one unified posting index.
+
+See [Getting Started](getting-started.md) for executable examples of every
+supported product shape.
 
 ### Search
 
@@ -31,6 +41,24 @@ ii42_search(
 )
 RETURNS SETOF ii42_result_hit
 ```
+
+Field-aware indexes also expose an overload through the same product name:
+
+```sql
+ii42_search(
+    index_name regclass,
+    query_text text,
+    field_names text[],
+    field_weights real[] DEFAULT NULL,
+    k int4 DEFAULT 10
+)
+RETURNS SETOF ii42_result_hit
+```
+
+The default overload searches all fields with weight `1.0`. The field-aware
+overload searches the selected unique fields and applies each weight to the
+field's complete unified contribution:
+`sum(weight * (BM25 + SAE))`. Weights must be finite and non-negative.
 
 `ii42_result_hit` contains:
 
@@ -55,7 +83,9 @@ ORDER BY hit.score DESC, source.id;
 
 For BM25, omitted normalization arguments inherit the named index options.
 For `sae = true`, all BM25-only overrides and `weight_mask` are rejected;
-normalization and weighting belong to the model checkout.
+normalization belongs to the model checkout. Field weights remain valid on a
+semantic-enabled field-aware index because they scale complete field-local
+lexical and semantic evidence after model encoding.
 
 The caller needs `SELECT` on the indexed table. `ii42_search(...)` rejects
 row-level-security tables and partitioned parent indexes because post-filtered
@@ -148,20 +178,24 @@ and implementation diagnostics:
 - `ii42_prepared_query(...)` and `ii42_query_prepared(...)`;
 - `ii42_ranked_query(...)`, `ii42_order_tokens(...)`, and local match/score
   helpers;
-- field-aware and multi-index composition helpers.
+- single-index token-level field-weight helpers.
 
 These functions are revoked from `PUBLIC` and reject `sae = true` indexes. They
 must not become an alternate application API.
 
-## Owner-Only Fusion Diagnostics
+## Public Composition APIs
 
-The `ii42_fusion_*` and `ii42_hybrid_*` families are retained for controlled
-regression and migration comparisons. They combine already produced candidate
-rows and are revoked from `PUBLIC`.
+The `ii42_fusion_*` family combines top-k results from multiple independently
+maintained `ii42` indexes. The `ii42_hybrid_*` family combines II-42 candidates
+with externally retrieved candidates such as vector-index distances. These
+families are granted to `PUBLIC`; each II-42 source still enforces source-table
+`SELECT` through `ii42_search(...)`.
 
-They are not part of semantic-enabled retrieval. A semantic II-42 index stores
-lexical and model atoms in one posting relation and scores them in one pass;
-it does not execute BM25 plus ANN late fusion.
+Composition is a product layer above single-index retrieval. It does not alter
+an index's unified posting layout, mutation lifecycle, maintenance policy, or
+native scorer. Use `ii42_search(...)` when one index is sufficient; use fusion
+or hybrid APIs only when the product intentionally combines independent
+indexes or retrieval engines.
 
 ## Runtime And Residency Diagnostics
 
@@ -187,11 +221,12 @@ residency may change cold latency but cannot change results.
 | Surface | Intended caller |
 | --- | --- |
 | `ii42_search` | Application role with source-table `SELECT`. |
+| `ii42_fusion_*`, `ii42_hybrid_*` | Application role; source queries retain their own authorization. |
 | Options/status/details | Role allowed to inspect the source relation. |
 | Per-index maintenance/drop | Index owner. |
 | `ii42_index_maintain_due` | Trusted maintenance role. |
 | Text utilities | Application role. |
-| Exact BM25, fusion, model, and runtime internals | Extension owner/diagnostics. |
+| Exact BM25, model, and runtime internals | Extension owner/diagnostics. |
 
 Internal functions ending in `_internal` are implementation boundaries. Do not
 grant them to application roles.

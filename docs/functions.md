@@ -7,7 +7,7 @@ for contracts, privileges, and examples.
 
 | Function | Purpose |
 | --- | --- |
-| `ii42_search(...)` | Search either BM25 or semantic-enabled II-42 index. |
+| `ii42_search(...)` | Search either index mode; its field-aware overload selects and weights whole fields. |
 | `ii42_index_options(regclass)` | Report effective index configuration. |
 | `ii42_index_status(regclass)` | Report query readiness and blocker state. |
 | `ii42_index_details(regclass)` | Report operator-level physical and maintenance state. |
@@ -17,6 +17,10 @@ for contracts, privileges, and examples.
 | `ii42_index_try_maintain(regclass)` | Perform one non-blocking maintenance attempt. |
 | `ii42_index_maintain_due(integer)` | Maintain a bounded set of due owned indexes. |
 | `ii42_index_drop(regclass)` | Drop either index mode through one lifecycle. |
+| `ii42_fusion_query(...)` | Search and weight multiple independent II-42 indexes. |
+| `ii42_fusion_query_fields(...)` | Compose named, weighted II-42 sources. |
+| `ii42_hybrid_bm25_candidates(...)` | Adapt an II-42 source to hybrid candidates. |
+| `ii42_hybrid_fuse_candidates(...)` | Fuse II-42 and external candidate sets. |
 
 SAE is eventual-only. Every function above acts on the same page-native v3
 index relation; there is no model-specific search, maintain, or drop API.
@@ -28,20 +32,25 @@ index relation; there is no model-specific search, maintain, or drop API.
 - `ii42_highlight(...)`;
 - `ii42_snippet(...)`.
 
-## BM25 Support Functions
+## Public Composition Functions
 
-The exact rowset, prepared-query, field-aware, local match/score, composition,
-and hybrid function families are owner-only diagnostics. Principal names are:
+The `ii42_fusion_*` and `ii42_hybrid_*` families are public product APIs. They
+compose independently retrieved candidate sets above the single-index layer;
+they do not add another lifecycle or change any source index.
+
+## Owner Diagnostic Functions
+
+The exact rowset, prepared-query, token-level field-weight, and local match/score
+families are owner-only diagnostics. Principal names are:
 
 - `ii42_query_ids(...)`, `ii42_query_tokens(...)`, `ii42_query(...)`;
 - `ii42_prepared_query(...)`, `ii42_ranked_query(...)`,
   `ii42_query_prepared(...)`, `ii42_order_tokens(...)`;
 - `ii42_field_aware_query(...)` and
-  `ii42_field_aware_query_tokens(...)`;
-- `ii42_fusion_*` and `ii42_hybrid_*`.
+  `ii42_field_aware_query_tokens(...)`.
 
 They are revoked from `PUBLIC`, do not replace `ii42_search(...)`, and reject
-semantic-enabled indexes where exact-BM25 state would be required.
+semantic-enabled indexes where an exact-BM25 diagnostic state is required.
 
 ## Runtime Diagnostics
 

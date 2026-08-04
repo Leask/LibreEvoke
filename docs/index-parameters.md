@@ -12,9 +12,9 @@ Changing an option that affects physical postings requires `REINDEX` before
 | `consistency` | `realtime` for BM25; `eventual` for SAE | BM25 accepts `realtime`, `eventual`, or `manual`. SAE is eventual-only. |
 | `auto_preload` | `0` | Best-effort warmup priority. `0` disables proactive warmup; it does not disable maintenance. |
 
-Semantic options require explicit `sae = true`. BM25 scoring, tokenizer, and
-field options are rejected with `sae = true`; the model checkout owns those
-semantics.
+Semantic options require explicit `sae = true`. BM25 scoring and tokenizer
+options are rejected with `sae = true`; the model checkout owns those
+semantics. `field_aware` is a shared index-layout option.
 
 ## BM25 Scoring
 
@@ -37,10 +37,15 @@ These options apply only to `sae = false`.
 | `text_stopwords` | unset | Comma-separated stopword list. |
 | `text_stem_english` | `false` | Apply English Porter stemming. |
 | `text_fold_diacritics` | `false` | Fold Latin diacritics. |
-| `field_aware` | `false` | Preserve column identity in a supported multicolumn text-like index. |
+| `field_aware` | `false` | Preserve lexical column identity in a supported multicolumn text-like BM25 or SAE index. |
 
 `text[]` and `varchar[]` are already tokenized inputs. `int4[]` is an
 application-owned integer token stream. See [Supported Input Types](input-types.md).
+
+`field_aware = true` requires more than one homogeneous text-like column. In
+SAE mode it expands both lexical and semantic namespaces per field. The query
+weight for a field scales both contributions in the one native scorer. Model
+normalization and atom generation still come from the checkout.
 
 ## Semantic Checkout
 

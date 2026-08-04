@@ -804,13 +804,14 @@ AS $$
                 'supports_ordering', false,
                 'supports_filtered_ranked', false,
                 'canonical_api',
-                    'ii42_field_aware_query_tokens(index_name, query_tokens, field_names, weights, ...)',
+                    'ii42_search(index_name, query_text, ...)',
                 'recommended_filter', NULL,
                 'recommended_order', NULL,
                 'notes', to_jsonb(ARRAY[
                     'Field-aware indexes use field-scoped internal tokens.',
                     'Generic token and simple raw-query APIs search all fields with equal weight.',
-                    'Use ii42_field_aware_query_tokens(...) or ii42_field_aware_query(...) for custom field weights.'
+                    'ii42_search(...) is the public product query route.',
+                    'The field-aware ii42_search(...) overload accepts public custom field weights.'
                 ]::text[])
             )
         WHEN indnatts > 1
@@ -1434,9 +1435,11 @@ AS 'MODULE_PATHNAME', 'ii42_search_query_cfg'
 LANGUAGE C STABLE PARALLEL SAFE
 ROWS 100;
 
-CREATE FUNCTION ii42_search(
+CREATE FUNCTION ii42_search_internal(
     index_name regclass,
     query_text text,
+    field_names text[],
+    field_weights real[],
     k int4 DEFAULT 10,
     weight_mask real[] DEFAULT NULL,
     lowercase boolean DEFAULT NULL,
@@ -1457,6 +1460,7 @@ DECLARE
     relation_kind "char";
     access_method name;
     sae_enabled boolean := false;
+    field_aware boolean := false;
 BEGIN
     SELECT
         relation.relkind,
@@ -1535,6 +1539,32 @@ BEGIN
         (index_options->>'sae_enabled')::boolean,
         false
     );
+    field_aware := COALESCE(
+        (index_options->>'field_aware')::boolean,
+        false
+    );
+
+    IF field_names IS NULL AND field_weights IS NOT NULL THEN
+        RAISE EXCEPTION 'field weights require field names';
+    END IF;
+    IF field_names IS NOT NULL AND NOT field_aware THEN
+        RAISE EXCEPTION
+            'field-aware search requires field_aware=true on index %',
+            index_name;
+    END IF;
+    IF field_names IS NOT NULL AND (
+        weight_mask IS NOT NULL
+        OR lowercase IS NOT NULL
+        OR stopwords IS NOT NULL
+        OR stem_english IS NOT NULL
+        OR fold_diacritics IS NOT NULL
+    ) THEN
+        RAISE EXCEPTION
+            'field-aware ii42_search does not accept query overrides'
+            USING HINT =
+                'Configure text normalization on the index; field weights '
+                || 'apply to the complete lexical and semantic field score.';
+    END IF;
 
     IF sae_enabled THEN
         IF weight_mask IS NOT NULL
@@ -1571,9 +1601,24 @@ BEGIN
         FROM ii42_search_semantic_internal(
             index_name,
             query_text,
-            k
+            k,
+            field_names,
+            field_weights
         ) AS model_hit
         ORDER BY model_hit.rank;
+        RETURN;
+    END IF;
+
+    IF field_names IS NOT NULL THEN
+        RETURN QUERY
+        SELECT *
+        FROM ii42_field_aware_query(
+            index_name,
+            query_text,
+            field_names,
+            field_weights,
+            k
+        );
         RETURN;
     END IF;
 
@@ -1590,6 +1635,63 @@ BEGIN
         fold_diacritics
     );
 END;
+$$;
+
+CREATE FUNCTION ii42_search(
+    index_name regclass,
+    query_text text,
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS SETOF ii42_result_hit
+LANGUAGE SQL SECURITY DEFINER VOLATILE PARALLEL UNSAFE
+ROWS 100
+SET search_path FROM CURRENT
+AS $$
+    SELECT *
+    FROM ii42_search_internal(
+        $1,
+        $2,
+        NULL,
+        NULL,
+        $3,
+        $4,
+        $5,
+        $6,
+        $7,
+        $8
+    )
+$$;
+
+CREATE FUNCTION ii42_search(
+    index_name regclass,
+    query_text text,
+    field_names text[],
+    field_weights real[] DEFAULT NULL,
+    k int4 DEFAULT 10
+)
+RETURNS SETOF ii42_result_hit
+LANGUAGE SQL SECURITY DEFINER VOLATILE PARALLEL UNSAFE
+ROWS 100
+SET search_path FROM CURRENT
+AS $$
+    SELECT *
+    FROM ii42_search_internal(
+        $1,
+        $2,
+        $3,
+        $4,
+        $5,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL
+    )
 $$;
 
 COMMENT ON FUNCTION ii42_search(
@@ -1609,6 +1711,20 @@ unified-posting route, whose detailed result is projected to ii42_result_hit.
 SAE normalization and weighting belong to the model manifest and scoring
 profile; BM25-only query overrides are rejected instead of ignored. SAE
 options never implicitly change an index type: sae=true is required.
+$ii42_comment$;
+
+COMMENT ON FUNCTION ii42_search(
+    regclass,
+    text,
+    text[],
+    real[],
+    int4
+) IS
+$ii42_comment$
+Search selected fields through the same ii42 product API. For field-aware
+indexes each weight multiplies the complete field contribution after lexical
+BM25 and semantic SAE postings are accumulated. BM25-only and SAE-enabled
+indexes therefore share the same field selection and weighting semantics.
 $ii42_comment$;
 
 
@@ -1688,7 +1804,14 @@ LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
     SELECT ii42_fusion_weighted_query(
-        ii42_prepared_query($1, $2, $4, $5, $6, $7),
+        ROW(
+            $1,
+            $2,
+            $4,
+            $5,
+            $6,
+            $7
+        )::ii42_result_prepared_query,
         $3
     )
 $$;
@@ -2067,10 +2190,15 @@ AS $$
             h.doc_id,
             h.score::float8 * q.weight AS score
         FROM queries q
-        CROSS JOIN LATERAL ii42_query_prepared(
-            q.prepared_query,
+        CROSS JOIN LATERAL ii42_search(
+            (q.prepared_query).index_name,
+            (q.prepared_query).query_text,
             COALESCE($3, $2),
-            $4
+            $4,
+            (q.prepared_query).lowercase,
+            (q.prepared_query).stopwords,
+            (q.prepared_query).stem_english,
+            (q.prepared_query).fold_diacritics
         ) AS h
     ),
     fused AS (
@@ -2236,10 +2364,15 @@ AS $$
         $4,
         $6
     )
-    FROM ii42_query_prepared(
-        ii42_prepared_query($2, $3, $7, $8, $9, $10),
+    FROM ii42_search(
+        $2,
+        $3,
         GREATEST(COALESCE($5, 100), 0),
-        NULL
+        NULL,
+        $7,
+        $8,
+        $9,
+        $10
     ) AS h
     ORDER BY h.score DESC, h.ctid::text
 $$;
@@ -3271,6 +3404,10 @@ BEGIN
             ELSE 'default'
         END,
         'consistency', consistency,
+        'field_aware', COALESCE(
+            (option_map->>'field_aware')::boolean,
+            false
+        ),
         'model', model_id,
         'model_path', effective_model_path,
         'model_path_source', model_path_source,
@@ -3794,6 +3931,8 @@ CREATE FUNCTION ii42_index_semantic_query_native_internal(
     index_name regclass,
     query_atoms int4[],
     query_weights real[],
+    field_names text[],
+    field_weights real[],
     k int4,
     expected_generation_signature text
 )
@@ -3821,6 +3960,8 @@ COMMENT ON FUNCTION ii42_index_semantic_query_native_internal(
     regclass,
     int4[],
     real[],
+    text[],
+    real[],
     int4,
     text
 ) IS
@@ -3829,7 +3970,9 @@ COMMENT ON FUNCTION ii42_index_semantic_query_native_internal(
 CREATE FUNCTION ii42_search_semantic_internal(
     index_name regclass,
     query_text text,
-    k int4 DEFAULT 20
+    k int4 DEFAULT 20,
+    field_names text[] DEFAULT NULL,
+    field_weights real[] DEFAULT NULL
 )
 RETURNS TABLE(
     rank int4,
@@ -3896,7 +4039,7 @@ BEGIN
         || 'q.rerank_slice_hits, q.rerank_score_terms, '
         || 'q.rerank_doc_terms, q.memory_bytes '
         || 'FROM ii42_index_semantic_query_native_internal('
-        || '$1, $2, $3, $4, $5) AS q '
+        || '$1, $2, $3, $4, $5, $6, $7) AS q '
         || 'JOIN %s AS source ON source.ctid = q.ctid '
         || 'ORDER BY q.rank',
         source_table
@@ -3904,6 +4047,8 @@ BEGIN
         index_name,
         query_atoms,
         query_weights,
+        field_names,
+        field_weights,
         k,
         expected_generation_signature;
 END;
@@ -3912,7 +4057,9 @@ $$;
 COMMENT ON FUNCTION ii42_search_semantic_internal(
     regclass,
     text,
-    int4
+    int4,
+    text[],
+    real[]
 ) IS
 $ii42_comment$
 Internal model-backed executor for ii42_search. Encoding, unified posting payload,
@@ -4095,6 +4242,8 @@ BEGIN
             (generation->>'diagnostics_complete')::boolean,
             true
         ) THEN
+        -- Delta counters remain owned by this page-native generation snapshot.
+        -- The separately collected details row may straddle worker publication.
         generation := generation || jsonb_build_object(
             'sealed_docs',
                 COALESCE((generation->>'docs')::int8, 0),
@@ -4103,22 +4252,16 @@ BEGIN
             'retirement_statistics',
                 'vacuum_convergent'
         );
-        generation := jsonb_set(
-            generation,
-            '{delta}',
-            COALESCE(generation->'delta', '{}'::jsonb)
-                || jsonb_build_object(
-                    'upserts',
-                        COALESCE(
-                            (details->>'pending_writes')::int8,
-                            0
-                        ),
-                    'retirements',
-                        COALESCE(
-                            (details->>'pending_deletes')::int8,
-                            0
-                        )
-                )
+        details := details || jsonb_build_object(
+            'docs', COALESCE((generation->>'docs')::int8, 0),
+            'pending_writes',
+                COALESCE((generation#>>'{delta,upserts}')::int8, 0),
+            'pending_deletes',
+                COALESCE((generation#>>'{delta,retirements}')::int8, 0),
+            'delta_records',
+                COALESCE((generation#>>'{delta,records}')::int8, 0),
+            'delta_bytes',
+                COALESCE((generation#>>'{delta,bytes}')::int8, 0)
         );
     END IF;
     runtime_signature := options->>'runtime_signature';
@@ -4315,9 +4458,10 @@ owned by the physical index relation, so PostgreSQL DROP INDEX performs the
 complete teardown without sidecar cleanup.
 $ii42_comment$;
 
--- Keep direct runtime, exact rowset, fusion, and internal diagnostics outside
--- the application top-k privilege surface. The extension owner and superusers
--- retain access for diagnostics; application retrieval uses ii42_search.
+-- Keep direct runtime, exact rowset, and internal diagnostics outside the
+-- application top-k privilege surface. Fusion and hybrid composition are
+-- public product APIs layered above one or more independently authorized
+-- ii42/vector query sources.
 REVOKE EXECUTE ON FUNCTION ii42_query_ids(
     regclass, int4[], int4, real[]
 ) FROM PUBLIC;
@@ -4341,27 +4485,6 @@ REVOKE EXECUTE ON FUNCTION ii42_ranked_query(
 ) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_ranked_query(
     regclass, text, int4, real[], boolean, text[], boolean, boolean
-) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_fusion_weighted_query(
-    ii42_result_prepared_query, real
-) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_fusion_weighted_query(
-    regclass, text, real, boolean, text[], boolean, boolean
-) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_fusion_weighted_queries(
-    regclass[], text, real[], boolean, text[], boolean, boolean
-) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_fusion_field_query(
-    text, ii42_result_fusion_weighted_query
-) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_fusion_field_query(
-    text, ii42_result_prepared_query, real
-) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_fusion_field_query(
-    text, regclass, text, real, boolean, text[], boolean, boolean
-) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_fusion_field_queries(
-    text[], regclass[], text, real[], boolean, text[], boolean, boolean
 ) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_query_prepared(
     ii42_result_prepared_query, int4, real[]
@@ -4438,44 +4561,6 @@ REVOKE EXECUTE ON FUNCTION ii42_score_query(
 REVOKE EXECUTE ON FUNCTION ii42_score_query(
     varchar, regclass, text, boolean, text[], boolean, boolean
 ) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_fusion(
-    ii42_result_hit[], real, ii42_result_hit[], real, int4
-) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_fusion(
-    ii42_result_hit[], int4
-) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_fusion_query(
-    text[], regclass[], text, real[], int4, int4, real[], boolean, text[],
-    boolean, boolean
-) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_fusion_query(
-    regclass[], text, real[], int4, int4, real[], boolean, text[], boolean,
-    boolean
-) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_fusion_query_fields(
-    ii42_result_fusion_field_query[], int4, int4, real[]
-) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_fusion_query_weighted(
-    ii42_result_fusion_weighted_query[], int4, int4, real[]
-) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_fusion_query_weighted(
-    ii42_result_fusion_weighted_query[], text, int4, int4, real[]
-) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_hybrid_candidate(
-    text, tid, real, int4, real, text, text
-) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_hybrid_bm25_candidate(
-    text, tid, real, int4, real, text
-) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_hybrid_vector_candidate(
-    text, tid, real, int4, real, text
-) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_hybrid_bm25_candidates(
-    text, regclass, text, real, int4, text, boolean, text[], boolean, boolean
-) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_hybrid_fuse_candidates(
-    ii42_result_hybrid_candidate[], int4, text, real, real
-) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_runtime_cache_clear() FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_index_touch_maintenance() FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_index_maintain_due(integer) FROM PUBLIC;
@@ -4522,8 +4607,12 @@ REVOKE EXECUTE ON FUNCTION ii42_encode_document_batch_internal(
     regclass, text[]
 ) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_index_semantic_query_native_internal(
-    regclass, int4[], real[], int4, text
+    regclass, int4[], real[], text[], real[], int4, text
 ) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_search_semantic_internal(
-    regclass, text, int4
+    regclass, text, int4, text[], real[]
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_search_internal(
+    regclass, text, text[], real[], int4, real[], boolean, text[],
+    boolean, boolean
 ) FROM PUBLIC;

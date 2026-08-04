@@ -202,6 +202,8 @@ def query_diagnostics_sql(
                  'medium.docs_body_idx'::regclass,
                  atoms.dims,
                  atoms.weights,
+                 NULL::text[],
+                 NULL::real[],
                  20,
                  atoms.runtime_signature
              ) AS candidate

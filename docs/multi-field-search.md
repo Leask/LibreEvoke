@@ -1,27 +1,24 @@
-# Multi-Field Search
+# Multi-Index Fusion
 
-> **Owner-only diagnostic surface.** The fusion helpers on this page are not
-> granted to `PUBLIC`. Applications use one `ii42` index and
-> `ii42_search(...)`; these examples remain for exact-BM25 regression and
-> benchmark comparison.
-
-This page shows advanced SQL diagnostic patterns for multi-field search on top
-of the owner-only helper surface.
+The public `ii42_fusion_*` APIs combine candidates from multiple independent
+II-42 indexes. This is a product composition layer above single-index search;
+it does not change the storage, mutation, maintenance, or scorer of any source
+index.
 
 If you want one BM25 index over several `text[]` columns instead, see
 [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md).
 
-The goal is not drop-in compatibility with another extension. The goal is to
-keep historical multi-index comparisons reproducible while making the exact
-retrieval path explicit.
+Use one multicolumn field-aware index when one lifecycle is preferable. Use
+this composition layer when sources need independent indexes, weights, or
+maintenance policies.
 
 ## When To Use This
 
-Use this diagnostic pattern when:
+Use this pattern when:
 
 - one logical document has multiple indexed fields
 - fields should contribute with different weights
-- an owner-run comparison needs one final ranked result set
+- an application needs one final ranked result set
 - the query-time score should stay attached to the current search
 
 Typical examples:
@@ -34,15 +31,15 @@ Typical examples:
 
 The stable contract is:
 
-1. each field has its own `ii42` index
-2. each field runs its own exact top-k retrieval
+1. each source has its own BM25 or semantic-enabled `ii42` index
+2. each source runs its own native top-k retrieval
 3. scores are fused only after those top-k result sets exist
 
 That means:
 
 - there is no hidden cross-field scoring engine
 - field names are metadata, not implicit scoring signals
-- the canonical exact retrieval path is still the foundation
+- public `ii42_search(...)` remains each source's retrieval foundation
 - one single-index fusion mode is a different feature with different
   semantics; see [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md)
 
@@ -73,8 +70,7 @@ retrieval contract simple and makes weighting explicit at query time.
 
 ## Level 1: Explicit Baseline Fusion
 
-This is the most explicit advanced shape. It is also the easiest one to
-reason about.
+This is the most explicit shape. It is also the easiest one to reason about.
 
 ```sql
 WITH fused AS (
@@ -82,21 +78,19 @@ WITH fused AS (
     FROM ii42_fusion(
         ARRAY(
             SELECT h
-            FROM ii42_query(
+            FROM ii42_search(
                 'docs_title_bm25_idx'::regclass,
                 'cancer therapy',
-                20,
-                NULL
+                20
             ) AS h
         ),
         3.0,
         ARRAY(
             SELECT h
-            FROM ii42_query(
+            FROM ii42_search(
                 'docs_abstract_bm25_idx'::regclass,
                 'cancer therapy',
-                20,
-                NULL
+                20
             ) AS h
         ),
         1.5,
@@ -111,8 +105,8 @@ ORDER BY h.score DESC, d.id;
 
 Logic:
 
-- retrieve exact top-k from one field
-- retrieve exact top-k from another field
+- retrieve native top-k from one index
+- retrieve native top-k from another index
 - weight the scores explicitly
 - fuse the result sets
 - join back to rows through `ctid`
@@ -121,8 +115,7 @@ This is the reference mental model for the higher-level helpers below.
 
 ## Level 2: Structured Field Queries
 
-When an owner-run diagnostic has several weighted fields, the more structured
-surface is:
+When an application has several weighted fields, the structured surface is:
 
 - `ii42_fusion_field_query(...)`
 - `ii42_fusion_query_fields(...)`
@@ -166,7 +159,7 @@ What this buys you:
 
 What it does not change:
 
-- exact retrieval still happens per field/index
+- native retrieval still happens per field/index
 - fusion still happens after retrieval
 - the returned score is still query-scoped
 
@@ -222,9 +215,9 @@ JOIN docs AS d ON d.ctid = h.ctid
 ORDER BY h.score DESC, d.id;
 ```
 
-Diagnostic recommendation:
+Recommendation:
 
-- use the named form in long-lived regression fixtures
+- use the named form in long-lived application SQL
 - keep the short form for smaller SQL snippets or quick experiments
 
 ## Understanding `k` And `candidate_k`
@@ -247,7 +240,7 @@ scored well after combining fields.
 
 ## Getting Back Rows And Scores
 
-The intended diagnostic pattern is:
+The intended product pattern is:
 
 1. get query-scoped hit rows
 2. join hits back to rows
@@ -289,5 +282,5 @@ The important design boundaries are:
 - no requirement that field-aware helpers behave like another
   extension's API
 
-This is an advanced convenience layer built on top of the exact
-retrieval core, not a second search engine inside the extension.
+This is an application composition layer built on top of public
+`ii42_search(...)`, not a second search engine inside the extension.

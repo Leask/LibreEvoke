@@ -2,9 +2,9 @@
 
 This page describes the current multicolumn `ii42` index feature.
 
-The goal is to support one BM25 index over several homogeneous
-text-like columns without turning the feature into a hidden tax on the
-existing single-column hot path.
+The goal is to support one index over several homogeneous text-like columns
+without turning the feature into a hidden tax on the existing single-column
+hot path. The fused-document shape is available for BM25 and `sae = true`.
 
 ## What This Feature Is
 
@@ -42,6 +42,36 @@ In the current implementation:
 This means the feature behaves like a single BM25 document assembled
 from multiple tokenized sources.
 
+## Semantic-Enabled Fusion
+
+Use the same column list with `sae = true`:
+
+```sql
+CREATE TABLE docs_text (
+    id bigint PRIMARY KEY,
+    title text,
+    body text
+);
+
+CREATE INDEX docs_text_semantic_idx
+    ON docs_text USING ii42 (title, body)
+    WITH (sae = true);
+```
+
+This remains one relation-owned unified posting index. Lexical processing
+fuses columns in definition order. The semantic compiler receives one model
+input: scalar text columns are joined in definition order, while token arrays
+are joined into one token stream. `NULL` columns are skipped.
+
+Applications search with the same `ii42_search(...)` call used by a
+single-column SAE index. SAE is eventual-only, and foreground writes remain
+lexical-first while shared workers complete the changed document version.
+
+By default, semantic-enabled multicolumn indexes do not preserve lexical field
+identity. Add `field_aware = true` to place each field's lexical and semantic
+atoms in separate namespaces while retaining one native scorer and lifecycle.
+Public `ii42_search(...)` supports equal or explicit whole-field weights.
+
 ## What This Feature Is Not
 
 The default multicolumn index is not a full field-aware BM25F design.
@@ -53,10 +83,10 @@ It does not keep separate:
 - per-field explain output
 - per-field query masks inside one index
 
-If you need per-field weighting or per-field retrieval semantics, use
+If you need field identity inside one index, use
 the single-index field-aware mode enabled by `field_aware = true` and
-documented in [Field-Aware Indexes](field-aware-indexes.md). Historical
-multi-index fusion helpers remain owner-only diagnostics documented in
+documented in [Field-Aware Indexes](field-aware-indexes.md). To combine
+independent indexes with custom weights, use the public composition APIs in
 [Multi-Field Search](multi-field-search.md).
 
 ## Field-Aware Index
@@ -70,16 +100,28 @@ CREATE INDEX docs_field_bm25_idx
     WITH (field_aware = true);
 ```
 
+The same shape supports the unified semantic index:
+
+```sql
+CREATE INDEX docs_field_semantic_idx
+    ON docs_text USING ii42 (title, body)
+    WITH (sae = true, field_aware = true);
+```
+
+Its lexical and semantic namespaces remain field-scoped. The shared runtime
+batch-encodes nonempty fields and publishes one completion for each changed
+document version.
+
 This mode stores field-scoped internal tokens. Applications query it through
-`ii42_search(...)`, which uses equal field weights. Extension owners can use
-the following diagnostic when validating custom query-time field weights:
+`ii42_search(...)`, which uses equal field weights by default. Applications
+can select a subset and set whole-field weights with its public overload:
 
 ```sql
 SELECT d.id, h.score
-FROM ii42_field_aware_query_tokens(
-    'docs_field_bm25_idx'::regclass,
-    ARRAY['bird'],
-    ARRAY['title_tokens', 'body_tokens'],
+FROM ii42_search(
+    'docs_field_semantic_idx'::regclass,
+    'bird migration',
+    ARRAY['title', 'body'],
     ARRAY[3.0, 1.0]::real[],
     10
 ) AS h
@@ -87,13 +129,13 @@ JOIN docs AS d ON d.ctid = h.ctid
 ORDER BY h.score DESC, d.id;
 ```
 
-For scalar text columns, `ii42_field_aware_query(...)`
-tokenizes the query text with the index text options before the
-field-aware search.
+The score is `sum(weight * (field_BM25 + field_SAE))`. Owner-only
+`ii42_field_aware_query(...)` and `ii42_field_aware_query_tokens(...)` remain
+exact-BM25 diagnostic surfaces.
 
 `ii42_search(...)` searches all indexed fields with equal weight on
-`field_aware = true` indexes for token and simple raw term queries. Owner-only
-field-aware diagnostics can select a field subset or custom per-field weights.
+`field_aware = true` indexes for token and simple raw term queries. Its public
+field-aware overload can select a field subset or custom per-field weights.
 Complex raw-query semantics such as phrases and boolean filters remain
 available on non-field-aware fused indexes.
 
@@ -160,9 +202,8 @@ So the practical rule is:
 - use operator scans on single-column indexes
 - on `field_aware = true` multicolumn indexes, `ii42_search(...)` searches all
   fields with equal weight for token and simple raw term queries
-- extension owners may use `ii42_field_aware_query_tokens(...)` or
-  `ii42_field_aware_query(...)` when a `field_aware = true`
-  diagnostic needs custom field weights or a field subset
+- use the public field-aware `ii42_search(...)` overload for custom whole-field
+  weights or a field subset
 
 ## Build And Refresh Semantics
 
@@ -225,15 +266,15 @@ Do not use the default fused-document multicolumn index when:
 - you need field-isolated phrase semantics
 - you want SQL operator scans over the same index
 
-For owner-only exact reference comparisons, keep separate single-column
-indexes and use:
+To compose separate single-column indexes, use the public product APIs:
 
 - `ii42_fusion_query_weighted(...)`
 - `ii42_fusion_query_fields(...)`
 - `ii42_fusion_query(...)`
 
-For the product route, use one multicolumn index and `ii42_search(...)`. If
-field identity is more important than BM25F-style field normalization, use
-`field_aware = true`; custom-weight helpers remain owner-only diagnostics.
+For the lowest-overhead route, use one multicolumn index and
+`ii42_search(...)`. If field identity is more important than BM25F-style field
+normalization, use `field_aware = true`; the public field-aware overload can
+select fields and apply custom whole-field weights.
 See [Multi-Field Search](multi-field-search.md) and
 [Field-Aware Indexes](field-aware-indexes.md).

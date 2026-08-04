@@ -51,6 +51,47 @@ SAE is eventual-only; omitting `consistency` selects `eventual`. Explicit
 `realtime` and `manual` are rejected. The initial build encodes the complete
 MVCC snapshot, validates the relation closure, and publishes one checked root.
 
+To encode several homogeneous text-like columns as one document, list them in
+index order:
+
+```sql
+CREATE TABLE articles (
+    id bigint PRIMARY KEY,
+    title text NOT NULL,
+    body text NOT NULL
+);
+
+CREATE INDEX articles_search_idx
+ON articles USING ii42 (title, body)
+WITH (sae = true);
+```
+
+The columns form one lexical document and one semantic model input. To preserve
+lexical and semantic field identity inside the same unified index, add
+`field_aware = true`. The shared runtime batch-encodes each nonempty field and
+one `ii42_search(...)` traversal accumulates all selected field-local atoms.
+The complete shape matrix is in
+[Getting Started](../getting-started.md).
+
+```sql
+CREATE INDEX articles_field_search_idx
+ON articles USING ii42 (title, body)
+WITH (sae = true, field_aware = true);
+
+SELECT *
+FROM ii42_search(
+    'articles_field_search_idx'::regclass,
+    'reliable database search',
+    ARRAY['title', 'body'],
+    ARRAY[3.0, 1.0]::real[],
+    10
+);
+```
+
+The weight applies to each field's combined lexical and semantic score. Field
+encoding is still one bounded worker workflow and publishes one atomic
+completion per changed document version.
+
 ## 3. Verify Readiness
 
 ```sql

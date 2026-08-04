@@ -1610,12 +1610,7 @@ COPY (
     JOIN bm25_it.docs_tokens_multi d ON d.ctid = h.ctid
     ORDER BY h.score DESC, d.id
 ) TO STDOUT;
-3	0.488445
-5	0.395662
-1	0.000000
-4	0.000000
-2	-0.395662
-6	-0.517751
+ERROR:  field weights must be finite and non-negative
 COPY (
     SELECT d.id, round(h.score::numeric, 6)::text
     FROM public.ii42_field_aware_query(
@@ -1703,7 +1698,7 @@ COPY (
         'bm25_it.docs_tokens_multi_field_bm25_idx'::regclass
     )->>'canonical_api'
 ) TO STDOUT;
-ii42_field_aware_query_tokens(index_name, query_tokens, field_names, weights, ...)
+ii42_search(index_name, query_text, ...)
 CREATE TABLE docs_tokens_multi_field_delta (
     id int primary key,
     title_tokens text[],
@@ -3701,7 +3696,8 @@ FROM public.ii42_search(
 ERROR:  ii42 partitioned parent index bm25_it.docs_partitioned_bm25_idx is not queryable
 DETAIL:  Child indexes have independent corpus statistics, document ordinals, and physical TID spaces.
 HINT:  Use one unpartitioned search table for globally ranked results. Child indexes remain independently queryable.
-CONTEXT:  PL/pgSQL function ii42_search(regclass,text,integer,real[],boolean,text[],boolean,boolean) line 72 at RAISE
+CONTEXT:  PL/pgSQL function ii42_search_internal(regclass,text,text[],real[],integer,real[],boolean,text[],boolean,boolean) line 73 at RAISE
+SQL function "ii42_search" statement 1
 COPY (
     SELECT count(*)
     FROM public.ii42_search(

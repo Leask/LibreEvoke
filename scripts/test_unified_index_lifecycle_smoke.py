@@ -908,6 +908,8 @@ def stale_query_encoding_audit(
                     'p2_mutable.docs_idx'::regclass,
                     %s::int4[],
                     %s::real[],
+                    NULL::text[],
+                    NULL::real[],
                     20,
                     %s
                 )

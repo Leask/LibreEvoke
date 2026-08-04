@@ -126,7 +126,7 @@
 #define II42_AM_MAX_WORKSPACE_CACHE_BYTES INT_MAX
 #define II42_AM_MAX_WORKSPACE_IDLE_TIMEOUT_MS INT_MAX
 #define II42_AM_GENERATION_CONTRACT_LEXICAL_VERSION 1U
-#define II42_AM_GENERATION_CONTRACT_UNIFIED_VERSION 2U
+#define II42_AM_GENERATION_CONTRACT_UNIFIED_VERSION 3U
 #define II42_STORAGE_MAGIC UINT32_C(0x424D3235)
 
 #ifndef II42_PACKAGED_MODEL_PATH
@@ -280,6 +280,8 @@ typedef struct ii42_am_semantic_inflight
 {
     Ii42RuntimeRequestHandle handle;
     uint32 expected_count;
+    uint16 field_indexes[II42_RUNTIME_SERVICE_MAX_BATCH_SIZE];
+    bool document_ends[II42_RUNTIME_SERVICE_MAX_BATCH_SIZE];
 } ii42_am_semantic_inflight;
 
 typedef struct ii42_am_semantic_builder
@@ -290,6 +292,8 @@ typedef struct ii42_am_semantic_builder
     Oid index_oid;
     char *model_path;
     char *pending_texts[II42_RUNTIME_SERVICE_MAX_BATCH_SIZE];
+    uint16 pending_field_indexes[II42_RUNTIME_SERVICE_MAX_BATCH_SIZE];
+    bool pending_document_ends[II42_RUNTIME_SERVICE_MAX_BATCH_SIZE];
     size_t pending_count;
     size_t pending_bytes;
     ii42_am_semantic_inflight inflight[II42_AM_SEMANTIC_MAX_INFLIGHT];
@@ -314,6 +318,10 @@ typedef struct ii42_am_semantic_builder
     int32 lexical_dims;
     int32 semantic_dims;
     int32 total_dims;
+    int32 index_lexical_dims;
+    int32 index_total_dims;
+    int field_count;
+    bool field_aware;
     int32 max_batch_size;
     double semantic_budget_ratio;
     bool lexical_atoms_premapped;
@@ -550,6 +558,9 @@ typedef struct ii42_am_convergent_semantic_row
 {
     ii42_document_cow_record source;
     char *input_text;
+    char **field_inputs;
+    uint32 field_input_count;
+    uint32 lexical_field_atom_counts[INDEX_MAX_KEYS];
     ii42_l0_semantic_atom *semantic_atoms;
     uint32 lexical_atom_count;
     uint32 semantic_atom_count;
@@ -984,6 +995,17 @@ static char *ii42_am_semantic_input_text_from_values(
     Relation indexRelation,
     Datum *values,
     bool *isnull
+);
+static void ii42_am_semantic_field_inputs_from_values(
+    Relation indexRelation,
+    Datum *values,
+    bool *isnull,
+    char ***field_inputs_out,
+    uint32 *field_input_count_out
+);
+static void ii42_am_free_semantic_field_inputs(
+    char **field_inputs,
+    uint32 field_input_count
 );
 static void ii42_am_semantic_input_fingerprint(
     const char *input_text,
@@ -5239,6 +5261,206 @@ ii42_am_collect_field_token_doc_from_values(
     }
 }
 
+static void
+ii42_am_semantic_configure_index_dimensions(
+    ii42_am_semantic_builder *contract
+)
+{
+    int64 index_lexical_dims;
+    int64 index_total_dims;
+
+    if (contract == NULL || contract->index_relation == NULL ||
+        contract->lexical_dims <= 0 || contract->semantic_dims <= 0 ||
+        contract->total_dims !=
+            contract->lexical_dims + contract->semantic_dims)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 semantic atom contract")));
+    }
+    contract->field_aware = ii42_am_field_aware_enabled(
+        contract->index_relation
+    );
+    contract->field_count = contract->field_aware
+        ? ii42_am_index_natts(contract->index_relation)
+        : 1;
+    if (contract->field_count <= 0 ||
+        (contract->field_aware && contract->field_count <= 1))
+    {
+        ereport(ERROR, (errmsg("invalid ii42 field-aware atom contract")));
+    }
+    index_lexical_dims =
+        (int64) contract->lexical_dims * contract->field_count;
+    index_total_dims = index_lexical_dims +
+        (int64) contract->semantic_dims * contract->field_count;
+    if (index_lexical_dims <= 0 || index_lexical_dims > PG_INT32_MAX ||
+        index_total_dims <= index_lexical_dims ||
+        index_total_dims > PG_INT32_MAX)
+    {
+        ereport(ERROR, (errmsg("ii42 field-aware atom space is too large")));
+    }
+    contract->index_lexical_dims = (int32) index_lexical_dims;
+    contract->index_total_dims = (int32) index_total_dims;
+}
+
+static bool
+ii42_am_parse_field_token(
+    const ii42_am_semantic_builder *contract,
+    const char *field_token,
+    int *field_index_out,
+    const char **token_out
+)
+{
+    char *end = NULL;
+    long field_index;
+
+    if (contract == NULL || field_token == NULL ||
+        field_index_out == NULL || token_out == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 field token request")));
+    }
+    if (!contract->field_aware)
+    {
+        *field_index_out = 0;
+        *token_out = field_token;
+        return true;
+    }
+    if (field_token[0] != '\x1F' || field_token[1] != 'f')
+    {
+        ereport(ERROR, (errmsg("ii42 field-aware token is not scoped")));
+    }
+    errno = 0;
+    field_index = strtol(field_token + 2, &end, 10);
+    if (errno != 0 || end == field_token + 2 || end == NULL ||
+        *end != '\x1F' || field_index < 0 ||
+        field_index >= contract->field_count)
+    {
+        ereport(ERROR, (errmsg("ii42 field-aware token scope is invalid")));
+    }
+    *field_index_out = (int) field_index;
+    *token_out = end + 1;
+    return true;
+}
+
+static bool
+ii42_am_lookup_index_lexical_atom_id(
+    const ii42_am_semantic_builder *contract,
+    const char *field_token,
+    uint32 *atom_id_out
+)
+{
+    const char *token;
+    uint32 base_atom_id;
+    int field_index;
+
+    if (contract == NULL || atom_id_out == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 lexical atom request")));
+    }
+    ii42_am_parse_field_token(
+        contract,
+        field_token,
+        &field_index,
+        &token
+    );
+    if (!ii42_p2_lookup_lexical_atom_id(
+            contract->lexical_vocabulary_path,
+            contract->calibration_path,
+            contract->checkout_signature,
+            contract->lexical_dims,
+            contract->total_dims,
+            token,
+            &base_atom_id))
+    {
+        return false;
+    }
+    if (base_atom_id >= (uint32) contract->lexical_dims)
+    {
+        ereport(ERROR, (errmsg("ii42 lexical atom id is out of range")));
+    }
+    *atom_id_out =
+        (uint32) field_index * (uint32) contract->lexical_dims +
+        base_atom_id;
+    if (*atom_id_out >= (uint32) contract->index_lexical_dims)
+    {
+        ereport(ERROR, (errmsg("ii42 field-aware atom id is out of range")));
+    }
+    return true;
+}
+
+static uint32
+ii42_am_map_index_semantic_atom_id(
+    const ii42_am_semantic_builder *contract,
+    int field_index,
+    int32 base_atom_id
+)
+{
+    uint32 semantic_offset;
+    uint32 atom_id;
+
+    if (contract == NULL || field_index < 0 ||
+        field_index >= contract->field_count ||
+        base_atom_id < contract->lexical_dims ||
+        base_atom_id >= contract->total_dims)
+    {
+        ereport(ERROR, (errmsg("ii42 semantic atom id is out of range")));
+    }
+    semantic_offset = (uint32) (
+        base_atom_id - contract->lexical_dims
+    );
+    atom_id = (uint32) contract->index_lexical_dims +
+        (uint32) field_index * (uint32) contract->semantic_dims +
+        semantic_offset;
+    if (atom_id >= (uint32) contract->index_total_dims)
+    {
+        ereport(ERROR, (errmsg("ii42 mapped semantic atom is out of range")));
+    }
+    return atom_id;
+}
+
+static uint32
+ii42_am_index_lexical_atom_field(
+    const ii42_am_semantic_builder *contract,
+    uint32 atom_id
+)
+{
+    uint32 field_index;
+
+    if (contract == NULL || contract->lexical_dims <= 0 ||
+        atom_id >= (uint32) contract->index_lexical_dims)
+    {
+        ereport(ERROR, (errmsg("ii42 lexical atom id is out of range")));
+    }
+    field_index = atom_id / (uint32) contract->lexical_dims;
+    if (field_index >= (uint32) contract->field_count)
+    {
+        ereport(ERROR, (errmsg("ii42 lexical atom field is out of range")));
+    }
+    return field_index;
+}
+
+static uint32
+ii42_am_index_semantic_atom_field(
+    const ii42_am_semantic_builder *contract,
+    uint32 atom_id
+)
+{
+    uint32 semantic_offset;
+    uint32 field_index;
+
+    if (contract == NULL || contract->semantic_dims <= 0 ||
+        atom_id < (uint32) contract->index_lexical_dims ||
+        atom_id >= (uint32) contract->index_total_dims)
+    {
+        ereport(ERROR, (errmsg("ii42 semantic atom id is out of range")));
+    }
+    semantic_offset = atom_id - (uint32) contract->index_lexical_dims;
+    field_index = semantic_offset / (uint32) contract->semantic_dims;
+    if (field_index >= (uint32) contract->field_count)
+    {
+        ereport(ERROR, (errmsg("ii42 semantic atom field is out of range")));
+    }
+    return field_index;
+}
+
 static int
 ii42_am_semantic_pair_cmp(const void *left, const void *right)
 {
@@ -5555,6 +5777,7 @@ ii42_am_semantic_builder_load_contract(
         ereport(ERROR, (errmsg("P2 document contract is invalid")));
     }
     builder->total_dims = builder->lexical_dims + builder->semantic_dims;
+    ii42_am_semantic_configure_index_dimensions(builder);
     old_context = MemoryContextSwitchTo(
         builder->memory_context
     );
@@ -5737,7 +5960,7 @@ ii42_am_get_sae_lexical_mapper(Relation indexRelation)
             candidate->contract.total_dims <=
                 candidate->contract.lexical_dims ||
             manifest.vocab_size !=
-                (uint32) candidate->contract.total_dims)
+                (uint32) candidate->contract.index_total_dims)
         {
             ereport(
                 ERROR,
@@ -5888,7 +6111,8 @@ static void
 ii42_am_semantic_builder_append_pair_row(
     ii42_am_semantic_builder *builder,
     ii42_am_semantic_pair *pairs,
-    size_t pair_count
+    size_t pair_count,
+    bool document_end
 )
 {
     size_t unique_count = 0;
@@ -5935,19 +6159,24 @@ ii42_am_semantic_builder_append_pair_row(
         builder->has_atoms = true;
         builder->max_atom_id = Max(builder->max_atom_id, pairs[i].atom_id);
     }
-    ii42_am_semantic_reserve_doc_starts(
-        builder,
-        builder->doc_starts_len + 1
-    );
-    builder->doc_starts[builder->doc_starts_len++] =
-        (uint32) builder->pair_len;
+    if (document_end)
+    {
+        ii42_am_semantic_reserve_doc_starts(
+            builder,
+            builder->doc_starts_len + 1
+        );
+        builder->doc_starts[builder->doc_starts_len++] =
+            (uint32) builder->pair_len;
+    }
 }
 
 static void
 ii42_am_semantic_builder_append_arrays(
     ii42_am_semantic_builder *builder,
     ArrayType *atoms_array,
-    ArrayType *impacts_array
+    ArrayType *impacts_array,
+    int field_index,
+    bool document_end
 )
 {
     Datum *atom_datums = NULL;
@@ -6009,11 +6238,20 @@ ii42_am_semantic_builder_append_arrays(
         {
             continue;
         }
-        pairs[kept].atom_id = (uint32) atom_id;
+        pairs[kept].atom_id = ii42_am_map_index_semantic_atom_id(
+            builder,
+            field_index,
+            atom_id
+        );
         pairs[kept].impact = impact;
         kept++;
     }
-    ii42_am_semantic_builder_append_pair_row(builder, pairs, kept);
+    ii42_am_semantic_builder_append_pair_row(
+        builder,
+        pairs,
+        kept,
+        document_end
+    );
 
     if (pairs != NULL)
     {
@@ -6179,7 +6417,9 @@ ii42_am_semantic_builder_drain_one(ii42_am_semantic_builder *builder)
         ii42_am_semantic_builder_append_arrays(
             builder,
             atoms_array,
-            impacts_array
+            impacts_array,
+            inflight->field_indexes[i],
+            inflight->document_ends[i]
         );
     }
     SPI_freetuptable(tuple_table);
@@ -6234,6 +6474,16 @@ ii42_am_semantic_builder_submit_pending(
         &inflight->handle
     );
     inflight->expected_count = (uint32) builder->pending_count;
+    memcpy(
+        inflight->field_indexes,
+        builder->pending_field_indexes,
+        builder->pending_count * sizeof(*inflight->field_indexes)
+    );
+    memcpy(
+        inflight->document_ends,
+        builder->pending_document_ends,
+        builder->pending_count * sizeof(*inflight->document_ends)
+    );
     builder->inflight_count++;
 
     for (size_t i = 0; i < builder->pending_count; i++)
@@ -6246,51 +6496,21 @@ ii42_am_semantic_builder_submit_pending(
 }
 
 static void
-ii42_am_semantic_builder_append(
-    Relation indexRelation,
-    ii42_am_build_state *build_state,
-    Datum *values,
-    bool *isnull
+ii42_am_semantic_builder_queue_input(
+    ii42_am_semantic_builder *builder,
+    char *input,
+    uint32 field_index,
+    bool document_end
 )
 {
-    ii42_am_semantic_builder *builder = build_state->semantic_builder;
-    char *input;
     size_t input_bytes;
 
-    if (builder == NULL)
+    if (builder == NULL || input == NULL || input[0] == '\0' ||
+        field_index >= (uint32) builder->field_count ||
+        field_index > UINT16_MAX)
     {
-        return;
+        ereport(ERROR, (errmsg("invalid ii42 semantic field input")));
     }
-    input = ii42_am_semantic_input_text_from_values(
-        indexRelation,
-        values,
-        isnull
-    );
-    ii42_am_semantic_reserve_input_fingerprints(
-        builder,
-        builder->semantic_input_fingerprint_len + 1
-    );
-    ii42_am_semantic_input_fingerprint(
-        input,
-        &builder->semantic_input_fingerprints[
-            builder->semantic_input_fingerprint_len *
-            II42_DOCUMENT_FINGERPRINT_BYTES
-        ]
-    );
-    builder->semantic_input_fingerprint_len++;
-    if (input == NULL)
-    {
-        ii42_am_semantic_builder_submit_pending(builder);
-        ii42_am_semantic_builder_drain_all(builder);
-        ii42_am_semantic_reserve_doc_starts(
-            builder,
-            builder->doc_starts_len + 1
-        );
-        builder->doc_starts[builder->doc_starts_len++] =
-            (uint32) builder->pair_len;
-        return;
-    }
-
     input_bytes = strlen(input) + 1;
     if (input_bytes > II42_RUNTIME_SERVICE_TEXT_MAX_BYTES)
     {
@@ -6312,11 +6532,133 @@ ii42_am_semantic_builder_append(
     {
         ii42_am_semantic_builder_submit_pending(builder);
     }
-    builder->pending_texts[builder->pending_count++] = input;
+    builder->pending_texts[builder->pending_count] = input;
+    builder->pending_field_indexes[builder->pending_count] =
+        (uint16) field_index;
+    builder->pending_document_ends[builder->pending_count] = document_end;
+    builder->pending_count++;
     builder->pending_bytes += input_bytes;
     if (builder->pending_count == (size_t) builder->max_batch_size)
     {
         ii42_am_semantic_builder_submit_pending(builder);
+    }
+}
+
+static void
+ii42_am_semantic_builder_append(
+    Relation indexRelation,
+    ii42_am_build_state *build_state,
+    Datum *values,
+    bool *isnull
+)
+{
+    ii42_am_semantic_builder *builder = build_state->semantic_builder;
+    char *fused_input;
+    char **field_inputs = NULL;
+    uint32 field_input_count = 0;
+    uint32 nonempty_count = 0;
+
+    if (builder == NULL)
+    {
+        return;
+    }
+    fused_input = ii42_am_semantic_input_text_from_values(
+        indexRelation,
+        values,
+        isnull
+    );
+    ii42_am_semantic_reserve_input_fingerprints(
+        builder,
+        builder->semantic_input_fingerprint_len + 1
+    );
+    ii42_am_semantic_input_fingerprint(
+        fused_input,
+        &builder->semantic_input_fingerprints[
+            builder->semantic_input_fingerprint_len *
+            II42_DOCUMENT_FINGERPRINT_BYTES
+        ]
+    );
+    builder->semantic_input_fingerprint_len++;
+
+    if (builder->field_aware)
+    {
+        ii42_am_semantic_field_inputs_from_values(
+            indexRelation,
+            values,
+            isnull,
+            &field_inputs,
+            &field_input_count
+        );
+    }
+    else
+    {
+        field_inputs = palloc0(sizeof(*field_inputs));
+        field_inputs[0] = fused_input;
+        fused_input = NULL;
+        field_input_count = 1;
+    }
+    if (field_input_count != (uint32) builder->field_count)
+    {
+        ii42_am_free_semantic_field_inputs(
+            field_inputs,
+            field_input_count
+        );
+        if (fused_input != NULL)
+        {
+            pfree(fused_input);
+        }
+        ereport(ERROR, (errmsg("ii42 semantic field count changed")));
+    }
+    for (uint32 field_index = 0;
+         field_index < field_input_count;
+         field_index++)
+    {
+        if (field_inputs[field_index] != NULL)
+        {
+            nonempty_count++;
+        }
+    }
+    if (nonempty_count == 0)
+    {
+        ii42_am_semantic_builder_submit_pending(builder);
+        ii42_am_semantic_builder_drain_all(builder);
+        ii42_am_semantic_reserve_doc_starts(
+            builder,
+            builder->doc_starts_len + 1
+        );
+        builder->doc_starts[builder->doc_starts_len++] =
+            (uint32) builder->pair_len;
+        ii42_am_free_semantic_field_inputs(
+            field_inputs,
+            field_input_count
+        );
+        if (fused_input != NULL)
+        {
+            pfree(fused_input);
+        }
+        return;
+    }
+    for (uint32 field_index = 0;
+         field_index < field_input_count;
+         field_index++)
+    {
+        if (field_inputs[field_index] == NULL)
+        {
+            continue;
+        }
+        nonempty_count--;
+        ii42_am_semantic_builder_queue_input(
+            builder,
+            field_inputs[field_index],
+            field_index,
+            nonempty_count == 0
+        );
+        field_inputs[field_index] = NULL;
+    }
+    ii42_am_free_semantic_field_inputs(field_inputs, field_input_count);
+    if (fused_input != NULL)
+    {
+        pfree(fused_input);
     }
 }
 
@@ -6509,12 +6851,8 @@ ii42_am_semantic_build_lexical_rows(
         else
         {
             token = index->vocab == NULL ? NULL : index->vocab[term_id];
-            if (!ii42_p2_lookup_lexical_atom_id(
-                    builder->lexical_vocabulary_path,
-                    builder->calibration_path,
-                    builder->checkout_signature,
-                    builder->lexical_dims,
-                    builder->total_dims,
+            if (!ii42_am_lookup_index_lexical_atom_id(
+                    builder,
                     token,
                     &atom_id))
             {
@@ -6522,7 +6860,7 @@ ii42_am_semantic_build_lexical_rows(
                 continue;
             }
         }
-        if (atom_id >= (uint32) builder->lexical_dims)
+        if (atom_id >= (uint32) builder->index_lexical_dims)
         {
             ereport(ERROR, (errmsg("P2 lexical atom id is out of range")));
         }
@@ -6585,7 +6923,7 @@ ii42_am_semantic_build_lexical_rows(
         datum = slot_getattr(output_slot, 4, &term_frequency_isnull);
         term_frequency = term_frequency_isnull ? 0 : DatumGetInt64(datum);
         if (doc_ord < 0 || (uint32) doc_ord >= doc_count || atom_id < 0 ||
-            atom_id >= builder->lexical_dims || !isfinite(impact) ||
+            atom_id >= builder->index_lexical_dims || !isfinite(impact) ||
             impact <= 0.0f || term_frequency <= 0 ||
             (uint64) term_frequency > UINT32_MAX)
         {
@@ -6722,6 +7060,7 @@ ii42_am_semantic_merge_unified_rows(
     ii42_am_doc_pair_file lexical;
     uint32 max_semantic_row = 0;
     ii42_am_semantic_pair *semantic_pairs = NULL;
+    uint32 *lexical_field_counts;
     BufFile *semantic_source_file = builder->doc_pairs;
     uint32 *semantic_source_starts = builder->doc_starts;
     BufFile *unified_file;
@@ -6737,6 +7076,9 @@ ii42_am_semantic_merge_unified_rows(
         builder,
         lexical_index,
         doc_count
+    );
+    lexical_field_counts = palloc0(
+        sizeof(*lexical_field_counts) * (Size) builder->field_count
     );
     for (uint32 doc_ord = 0; doc_ord < doc_count; doc_ord++)
     {
@@ -6774,14 +7116,15 @@ ii42_am_semantic_merge_unified_rows(
             lexical.starts[doc_ord];
         uint32 semantic_length = semantic_source_starts[doc_ord + 1] -
             semantic_source_starts[doc_ord];
-        uint32 keep = ii42_am_semantic_document_keep_count(
-            lexical_length,
-            semantic_length,
-            builder->semantic_budget_ratio
-        );
+        uint32 semantic_cursor = 0;
+        uint32 semantic_kept = 0;
 
+        memset(
+            lexical_field_counts,
+            0,
+            sizeof(*lexical_field_counts) * (Size) builder->field_count
+        );
         if (semantic_length > max_semantic_row ||
-            keep > semantic_length ||
             (semantic_length > 0 && semantic_pairs == NULL))
         {
             ereport(ERROR, (errmsg("P2 semantic row budget is invalid")));
@@ -6799,6 +7142,12 @@ ii42_am_semantic_merge_unified_rows(
             );
             pair.atom_id = lexical_pair.atom_id;
             pair.impact = lexical_pair.impact;
+            lexical_field_counts[
+                ii42_am_index_lexical_atom_field(
+                    builder,
+                    lexical_pair.atom_id
+                )
+            ]++;
             if (unified_count == UINT32_MAX)
             {
                 ereport(ERROR, (errmsg("P2 unified posting count overflow")));
@@ -6822,19 +7171,68 @@ ii42_am_semantic_merge_unified_rows(
                 semantic_pairs,
                 semantic_length,
                 sizeof(*semantic_pairs),
-                ii42_am_semantic_pair_weight_cmp
-            );
-        }
-        if (keep > 1)
-        {
-            qsort(
-                semantic_pairs,
-                keep,
-                sizeof(*semantic_pairs),
                 ii42_am_semantic_pair_cmp
             );
         }
-        for (uint32 offset = 0; offset < keep; offset++)
+        for (uint32 field_index = 0;
+             field_index < (uint32) builder->field_count;
+             field_index++)
+        {
+            uint32 field_start = semantic_cursor;
+            uint32 field_length;
+            uint32 keep;
+
+            while (semantic_cursor < semantic_length &&
+                   ii42_am_index_semantic_atom_field(
+                       builder,
+                       semantic_pairs[semantic_cursor].atom_id
+                   ) == field_index)
+            {
+                semantic_cursor++;
+            }
+            field_length = semantic_cursor - field_start;
+            keep = ii42_am_semantic_document_keep_count(
+                lexical_field_counts[field_index],
+                field_length,
+                builder->semantic_budget_ratio
+            );
+            if (keep > field_length)
+            {
+                ereport(ERROR, (errmsg("P2 semantic field budget is invalid")));
+            }
+            if (field_length > 1)
+            {
+                qsort(
+                    semantic_pairs + field_start,
+                    field_length,
+                    sizeof(*semantic_pairs),
+                    ii42_am_semantic_pair_weight_cmp
+                );
+            }
+            if (keep > 1)
+            {
+                qsort(
+                    semantic_pairs + field_start,
+                    keep,
+                    sizeof(*semantic_pairs),
+                    ii42_am_semantic_pair_cmp
+                );
+            }
+            if (keep > 0 && semantic_kept != field_start)
+            {
+                memmove(
+                    semantic_pairs + semantic_kept,
+                    semantic_pairs + field_start,
+                    sizeof(*semantic_pairs) * (Size) keep
+                );
+            }
+            semantic_kept += keep;
+        }
+        if (semantic_cursor != semantic_length)
+        {
+            ereport(ERROR, (errmsg("P2 semantic field ordering is invalid")));
+        }
+        for (uint32 offset = 0; offset < semantic_kept; offset++)
         {
             const ii42_am_semantic_pair *pair = &semantic_pairs[offset];
 
@@ -6847,7 +7245,7 @@ ii42_am_semantic_merge_unified_rows(
             builder->max_atom_id = Max(builder->max_atom_id, pair->atom_id);
             unified_count++;
         }
-        semantic_kept_count += keep;
+        semantic_kept_count += semantic_kept;
         unified_starts[doc_ord + 1] = unified_count;
     }
     if (semantic_kept_count > UINT32_MAX ||
@@ -6874,6 +7272,7 @@ ii42_am_semantic_merge_unified_rows(
     {
         pfree(semantic_pairs);
     }
+    pfree(lexical_field_counts);
 }
 
 static void
@@ -6920,7 +7319,7 @@ ii42_am_semantic_build_segment_source(
             &reader,
             source_lexical_index->doc_lengths,
             doc_count,
-            (uint32) builder->total_dims,
+            (uint32) builder->index_total_dims,
             &source_lexical_index->params,
             false,
             false,
@@ -7007,7 +7406,8 @@ ii42_am_semantic_build_segment_source(
             );
             if (offset < lexical_length)
             {
-                if (pair.atom_id >= (uint32) builder->lexical_dims)
+                if (pair.atom_id >=
+                    (uint32) builder->index_lexical_dims)
                 {
                     ii42_index_free(&source.lexical_index);
                     ereport(
@@ -7017,8 +7417,9 @@ ii42_am_semantic_build_segment_source(
                 }
                 continue;
             }
-            if (pair.atom_id < (uint32) builder->lexical_dims ||
-                pair.atom_id >= (uint32) builder->total_dims ||
+            if (pair.atom_id <
+                    (uint32) builder->index_lexical_dims ||
+                pair.atom_id >= (uint32) builder->index_total_dims ||
                 !isfinite(pair.impact) || pair.impact <= 0.0f ||
                 semantic_cursor >= semantic_count)
             {
@@ -7664,19 +8065,15 @@ ii42_am_append_convergent_l0_upsert(
                 {
                     uint32 atom_id;
 
-                    if (!ii42_p2_lookup_lexical_atom_id(
-                            mapper->contract.lexical_vocabulary_path,
-                            mapper->contract.calibration_path,
-                            mapper->contract.checkout_signature,
-                            mapper->contract.lexical_dims,
-                            mapper->contract.total_dims,
+                    if (!ii42_am_lookup_index_lexical_atom_id(
+                            &mapper->contract,
                             text_doc.tokens[index],
                             &atom_id))
                     {
                         continue;
                     }
                     if (atom_id >=
-                        (uint32) mapper->contract.lexical_dims)
+                        (uint32) mapper->contract.index_lexical_dims)
                     {
                         ereport(
                             ERROR,
@@ -15905,6 +16302,7 @@ ii42_ambuildempty(Relation indexRelation)
     const char *model_path = NULL;
     uint32 lexical_dims = 0;
     uint32 total_dims = 0;
+    uint32 index_total_dims = 0;
     float4 semantic_budget_ratio = 0.0f;
     char semantic_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1] = {0};
     uint8 contract_hash[II42_SEGMENT_CONTRACT_HASH_BYTES];
@@ -15936,6 +16334,8 @@ ii42_ambuildempty(Relation indexRelation)
     {
         if (sae_enabled)
         {
+            ii42_am_semantic_builder contract = {0};
+
             model_path = ii42_am_resolve_model_path(indexRelation);
             ii42_checkout_unified_contract(
                 model_path,
@@ -15943,6 +16343,19 @@ ii42_ambuildempty(Relation indexRelation)
                 &total_dims,
                 &semantic_budget_ratio
             );
+            if (lexical_dims > PG_INT32_MAX ||
+                total_dims > PG_INT32_MAX || total_dims <= lexical_dims)
+            {
+                ereport(ERROR, (errmsg("invalid ii42 semantic dimensions")));
+            }
+            contract.index_relation = indexRelation;
+            contract.lexical_dims = (int32) lexical_dims;
+            contract.semantic_dims = (int32) (
+                total_dims - lexical_dims
+            );
+            contract.total_dims = (int32) total_dims;
+            ii42_am_semantic_configure_index_dimensions(&contract);
+            index_total_dims = (uint32) contract.index_total_dims;
         }
 
         if (sae_enabled)
@@ -15952,7 +16365,7 @@ ii42_ambuildempty(Relation indexRelation)
                 0,
                 NULL,
                 0,
-                total_dims,
+                index_total_dims,
                 &params,
                 false,
                 false,
@@ -16166,12 +16579,8 @@ ii42_am_collect_lexical_atom_parts(
     {
         uint32 atom_id;
 
-        if (!ii42_p2_lookup_lexical_atom_id(
-                contract->lexical_vocabulary_path,
-                contract->calibration_path,
-                contract->checkout_signature,
-                contract->lexical_dims,
-                contract->total_dims,
+        if (!ii42_am_lookup_index_lexical_atom_id(
+                contract,
                 lexical_doc.tokens[i],
                 &atom_id))
         {
@@ -16436,6 +16845,149 @@ ii42_am_semantic_quarantine_retry_ms(uint16 failure_count)
 }
 
 static char *
+ii42_am_semantic_input_text_from_field_value(
+    Oid source_type,
+    Datum value,
+    bool isnull
+)
+{
+    StringInfoData input;
+    bool has_text = false;
+
+    if (isnull)
+    {
+        return NULL;
+    }
+    if (ii42_am_source_type_is_scalar_text(source_type))
+    {
+        char *raw_text = TextDatumGetCString(value);
+
+        if (raw_text[0] == '\0')
+        {
+            pfree(raw_text);
+            return NULL;
+        }
+        return raw_text;
+    }
+    if (!ii42_am_source_type_is_textlike(source_type))
+    {
+        return NULL;
+    }
+
+    initStringInfo(&input);
+    {
+        ArrayType *array = DatumGetArrayTypeP(value);
+        char **tokens = NULL;
+        size_t token_len = 0;
+
+        tokens = ii42_array_read_doc_tokens(array, &token_len);
+        for (size_t token_index = 0;
+             token_index < token_len;
+             token_index++)
+        {
+            if (tokens[token_index] == NULL ||
+                tokens[token_index][0] == '\0')
+            {
+                continue;
+            }
+            if (has_text)
+            {
+                appendStringInfoChar(&input, ' ');
+            }
+            appendStringInfoString(&input, tokens[token_index]);
+            has_text = true;
+        }
+        ii42_am_free_query_tokens(tokens, token_len);
+    }
+    if (!has_text)
+    {
+        pfree(input.data);
+        return NULL;
+    }
+    return input.data;
+}
+
+static void
+ii42_am_semantic_field_inputs_from_values(
+    Relation indexRelation,
+    Datum *values,
+    bool *isnull,
+    char ***field_inputs_out,
+    uint32 *field_input_count_out
+)
+{
+    char **field_inputs;
+    int field_count;
+    Oid source_type;
+
+    if (field_inputs_out == NULL || field_input_count_out == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 semantic field input request")));
+    }
+    *field_inputs_out = NULL;
+    *field_input_count_out = 0;
+    source_type = ii42_am_source_type(indexRelation);
+    if (!ii42_am_source_type_is_textlike(source_type))
+    {
+        return;
+    }
+    field_count = ii42_am_field_aware_enabled(indexRelation)
+        ? ii42_am_index_natts(indexRelation)
+        : 1;
+    if (field_count <= 0)
+    {
+        ereport(ERROR, (errmsg("ii42 semantic index has no fields")));
+    }
+    field_inputs = palloc0(sizeof(*field_inputs) * (Size) field_count);
+    if (field_count == 1 && !ii42_am_field_aware_enabled(indexRelation))
+    {
+        field_inputs[0] = ii42_am_semantic_input_text_from_values(
+            indexRelation,
+            values,
+            isnull
+        );
+    }
+    else
+    {
+        for (int field_index = 0;
+             field_index < field_count;
+             field_index++)
+        {
+            field_inputs[field_index] =
+                ii42_am_semantic_input_text_from_field_value(
+                    source_type,
+                    values[field_index],
+                    isnull[field_index]
+                );
+        }
+    }
+    *field_inputs_out = field_inputs;
+    *field_input_count_out = (uint32) field_count;
+}
+
+static void
+ii42_am_free_semantic_field_inputs(
+    char **field_inputs,
+    uint32 field_input_count
+)
+{
+    if (field_inputs == NULL)
+    {
+        return;
+    }
+    for (uint32 field_index = 0;
+         field_index < field_input_count;
+         field_index++)
+    {
+        if (field_inputs[field_index] != NULL)
+        {
+            pfree(field_inputs[field_index]);
+        }
+    }
+    pfree(field_inputs);
+}
+
+static char *
 ii42_am_semantic_input_text_from_values(
     Relation indexRelation,
     Datum *values,
@@ -16560,8 +17112,8 @@ static void
 ii42_am_convergent_semantic_atoms_from_arrays(
     ArrayType *atom_array,
     ArrayType *weight_array,
-    int32 lexical_dims,
-    int32 total_dims,
+    const ii42_am_semantic_builder *contract,
+    int field_index,
     ii42_l0_semantic_atom **atoms_out,
     uint32 *atom_count_out
 )
@@ -16579,7 +17131,10 @@ ii42_am_convergent_semantic_atoms_from_arrays(
 
     if (atom_array == NULL || weight_array == NULL ||
         atoms_out == NULL || atom_count_out == NULL ||
-        lexical_dims < 0 || total_dims <= lexical_dims)
+        contract == NULL || field_index < 0 ||
+        field_index >= contract->field_count ||
+        contract->lexical_dims < 0 ||
+        contract->total_dims <= contract->lexical_dims)
     {
         ereport(ERROR, (errmsg("invalid ii42 semantic encoder output")));
     }
@@ -16628,7 +17183,8 @@ ii42_am_convergent_semantic_atoms_from_arrays(
         }
         atom_id = DatumGetInt32(atom_datums[index]);
         impact = DatumGetFloat4(weight_datums[index]);
-        if (atom_id < lexical_dims || atom_id >= total_dims ||
+        if (atom_id < contract->lexical_dims ||
+            atom_id >= contract->total_dims ||
             !isfinite((double) impact) || impact < 0.0f)
         {
             ereport(ERROR, (errmsg("ii42 semantic posting output is invalid")));
@@ -16637,7 +17193,11 @@ ii42_am_convergent_semantic_atoms_from_arrays(
         {
             continue;
         }
-        pairs[kept].atom_id = (uint32) atom_id;
+        pairs[kept].atom_id = ii42_am_map_index_semantic_atom_id(
+            contract,
+            field_index,
+            atom_id
+        );
         pairs[kept].impact = impact;
         kept++;
     }
@@ -16875,6 +17435,7 @@ ii42_am_compile_convergent_semantic_subset(
         uint32 *atom_counts;
         Datum *input_datums;
         uint32 *input_to_row;
+        uint16 *input_field_indexes;
         ArrayType *input_array;
         char *schema_name;
         char *query;
@@ -16900,12 +17461,19 @@ ii42_am_compile_convergent_semantic_subset(
         sizeof(*cleanup->atom_counts) * (Size) row_count
     );
     cleanup->input_datums = palloc(
-        sizeof(*cleanup->input_datums) * (Size) row_count
+        sizeof(*cleanup->input_datums) *
+            (Size) row_count * INDEX_MAX_KEYS
     );
     cleanup->input_to_row = palloc(
-        sizeof(*cleanup->input_to_row) * (Size) row_count
+        sizeof(*cleanup->input_to_row) *
+            (Size) row_count * INDEX_MAX_KEYS
+    );
+    cleanup->input_field_indexes = palloc(
+        sizeof(*cleanup->input_field_indexes) *
+            (Size) row_count * INDEX_MAX_KEYS
     );
     cleanup->contract.memory_context = caller_context;
+    cleanup->contract.index_relation = indexRelation;
     cleanup->contract.index_oid = RelationGetRelid(indexRelation);
 
     PG_TRY();
@@ -16957,7 +17525,7 @@ ii42_am_compile_convergent_semantic_subset(
         MemoryContextSwitchTo(caller_context);
         if (cleanup->contract.total_dims <=
                 cleanup->contract.lexical_dims ||
-            cleanup->contract.total_dims >
+            cleanup->contract.index_total_dims !=
                 (int64) manifest_vocab_size)
         {
             ereport(
@@ -16969,17 +17537,33 @@ ii42_am_compile_convergent_semantic_subset(
              row_index < row_count;
              row_index++)
         {
-            if (rows[row_index].input_text == NULL ||
-                rows[row_index].input_text[0] == '\0')
+            if (rows[row_index].field_input_count !=
+                    (uint32) cleanup->contract.field_count ||
+                rows[row_index].field_input_count > INDEX_MAX_KEYS)
             {
-                continue;
-            }
-            cleanup->input_datums[cleanup->input_count] =
-                PointerGetDatum(
-                    cstring_to_text(rows[row_index].input_text)
+                ereport(
+                    ERROR,
+                    (errmsg("ii42 semantic field input count changed"))
                 );
-            cleanup->input_to_row[cleanup->input_count] = row_index;
-            cleanup->input_count++;
+            }
+            for (uint32 field_index = 0;
+                 field_index < rows[row_index].field_input_count;
+                 field_index++)
+            {
+                char *field_input =
+                    rows[row_index].field_inputs[field_index];
+
+                if (field_input == NULL || field_input[0] == '\0')
+                {
+                    continue;
+                }
+                cleanup->input_datums[cleanup->input_count] =
+                    PointerGetDatum(cstring_to_text(field_input));
+                cleanup->input_to_row[cleanup->input_count] = row_index;
+                cleanup->input_field_indexes[cleanup->input_count] =
+                    (uint16) field_index;
+                cleanup->input_count++;
+            }
         }
         if (cleanup->input_count > 0)
         {
@@ -17034,6 +17618,10 @@ ii42_am_compile_convergent_semantic_subset(
                 Datum weights_datum;
                 int32 ordinal;
                 uint32 row_index;
+                uint32 field_index;
+                ii42_l0_semantic_atom *field_atoms = NULL;
+                uint32 field_atom_count = 0;
+                uint32 prior_atom_count;
 
                 ordinal_datum = SPI_getbinval(
                     SPI_tuptable->vals[input_index],
@@ -17074,21 +17662,51 @@ ii42_am_compile_convergent_semantic_subset(
                     );
                 }
                 row_index = cleanup->input_to_row[input_index];
+                field_index =
+                    cleanup->input_field_indexes[input_index];
                 MemoryContextSwitchTo(caller_context);
                 ii42_am_convergent_semantic_atoms_from_arrays(
                     DatumGetArrayTypeP(atoms_datum),
                     DatumGetArrayTypeP(weights_datum),
-                    cleanup->contract.lexical_dims,
-                    cleanup->contract.total_dims,
-                    &cleanup->atoms[row_index],
-                    &cleanup->atom_counts[row_index]
+                    &cleanup->contract,
+                    (int) field_index,
+                    &field_atoms,
+                    &field_atom_count
                 );
                 ii42_am_prune_convergent_semantic_atoms(
-                    cleanup->atoms[row_index],
-                    &cleanup->atom_counts[row_index],
-                    rows[row_index].lexical_atom_count,
+                    field_atoms,
+                    &field_atom_count,
+                    rows[row_index].lexical_field_atom_counts[field_index],
                     cleanup->contract.semantic_budget_ratio
                 );
+                prior_atom_count = cleanup->atom_counts[row_index];
+                if ((uint64) prior_atom_count + field_atom_count >
+                    UINT32_MAX)
+                {
+                    ereport(
+                        ERROR,
+                        (errmsg("ii42 semantic field atom count overflow"))
+                    );
+                }
+                if (field_atom_count > 0)
+                {
+                    Size new_size = sizeof(*field_atoms) *
+                        (Size) (prior_atom_count + field_atom_count);
+
+                    cleanup->atoms[row_index] = prior_atom_count == 0
+                        ? palloc(new_size)
+                        : repalloc(cleanup->atoms[row_index], new_size);
+                    memcpy(
+                        cleanup->atoms[row_index] + prior_atom_count,
+                        field_atoms,
+                        sizeof(*field_atoms) * (Size) field_atom_count
+                    );
+                    cleanup->atom_counts[row_index] += field_atom_count;
+                }
+                if (field_atoms != NULL)
+                {
+                    pfree(field_atoms);
+                }
             }
         }
         SPI_finish();
@@ -17156,6 +17774,7 @@ ii42_am_compile_convergent_semantic_subset(
             pfree(cleanup->contract.calibration_path);
         }
         pfree(cleanup->input_to_row);
+        pfree(cleanup->input_field_indexes);
         pfree(cleanup->input_datums);
         pfree(cleanup->atom_counts);
         pfree(cleanup->atoms);
@@ -17832,6 +18451,9 @@ ii42_am_convergent_semantic_live_input(
     int natts,
     const ii42_document_cow_record *document,
     char **input_text_out,
+    char ***field_inputs_out,
+    uint32 *field_input_count_out,
+    uint32 *lexical_field_atom_counts_out,
     uint32 *lexical_atom_count_out
 )
 {
@@ -17842,17 +18464,29 @@ ii42_am_convergent_semantic_live_input(
     ItemPointerData fetch_tid;
     ExprContext *expr_context;
     char *input_text;
+    char **field_inputs = NULL;
+    uint32 field_input_count = 0;
     uint8 fingerprint[II42_DOCUMENT_FINGERPRINT_BYTES];
     bool all_dead = false;
     bool call_again = false;
     bool found;
 
-    if (input_text_out == NULL || lexical_atom_count_out == NULL)
+    if (input_text_out == NULL || field_inputs_out == NULL ||
+        field_input_count_out == NULL ||
+        lexical_field_atom_counts_out == NULL ||
+        lexical_atom_count_out == NULL)
     {
         ereport(ERROR, (errmsg("invalid ii42 semantic input request")));
     }
     *input_text_out = NULL;
+    *field_inputs_out = NULL;
+    *field_input_count_out = 0;
     *lexical_atom_count_out = 0;
+    memset(
+        lexical_field_atom_counts_out,
+        0,
+        sizeof(*lexical_field_atom_counts_out) * INDEX_MAX_KEYS
+    );
     ExecClearTuple(slot);
     ItemPointerSet(
         &fetch_tid,
@@ -17898,6 +18532,13 @@ ii42_am_convergent_semantic_live_input(
         }
         return false;
     }
+    ii42_am_semantic_field_inputs_from_values(
+        indexRelation,
+        values,
+        isnull,
+        &field_inputs,
+        &field_input_count
+    );
     mapper = ii42_am_get_sae_lexical_mapper(indexRelation);
     ii42_am_collect_lexical_atom_parts(
         indexRelation,
@@ -17916,10 +18557,29 @@ ii42_am_convergent_semantic_live_input(
         {
             pfree(input_text);
         }
+        ii42_am_free_semantic_field_inputs(
+            field_inputs,
+            field_input_count
+        );
         ereport(
             ERROR,
             (errmsg("ii42 semantic lexical document length changed"))
         );
+    }
+    for (uint32 atom_index = 0;
+         atom_index < lexical_parts.pair_count;
+         atom_index++)
+    {
+        uint32 field_index = ii42_am_index_lexical_atom_field(
+            &mapper->contract,
+            lexical_parts.pairs[atom_index].atom_id
+        );
+
+        if (field_index >= INDEX_MAX_KEYS)
+        {
+            ereport(ERROR, (errmsg("ii42 lexical atom field is too large")));
+        }
+        lexical_field_atom_counts_out[field_index]++;
     }
     *lexical_atom_count_out = lexical_parts.pair_count;
     if (lexical_parts.pairs != NULL)
@@ -17927,6 +18587,8 @@ ii42_am_convergent_semantic_live_input(
         pfree(lexical_parts.pairs);
     }
     *input_text_out = input_text;
+    *field_inputs_out = field_inputs;
+    *field_input_count_out = field_input_count;
     return true;
 }
 
@@ -18236,6 +18898,15 @@ ii42_am_complete_convergent_semantic(
                     &input_text,
                     &cleanup->rows[
                         cleanup->row_count
+                    ].field_inputs,
+                    &cleanup->rows[
+                        cleanup->row_count
+                    ].field_input_count,
+                    cleanup->rows[
+                        cleanup->row_count
+                    ].lexical_field_atom_counts,
+                    &cleanup->rows[
+                        cleanup->row_count
                     ].lexical_atom_count))
             {
                 /*
@@ -18297,6 +18968,11 @@ ii42_am_complete_convergent_semantic(
                 ii42_am_semantic_completion_outcome outcome =
                     cleanup->isolation.outcomes[row_index];
                 char *current_input = NULL;
+                char **current_field_inputs = NULL;
+                uint32 current_field_input_count = 0;
+                uint32 current_lexical_field_atom_counts[
+                    INDEX_MAX_KEYS
+                ];
                 uint32 current_lexical_atom_count = 0;
 
                 if (!ii42_am_convergent_semantic_live_input(
@@ -18308,6 +18984,9 @@ ii42_am_complete_convergent_semantic(
                         natts,
                         &cleanup->rows[row_index].source,
                         &current_input,
+                        &current_field_inputs,
+                        &current_field_input_count,
+                        current_lexical_field_atom_counts,
                         &current_lexical_atom_count))
                 {
                     bool appended =
@@ -18328,12 +19007,23 @@ ii42_am_complete_convergent_semantic(
                     continue;
                 }
                 if (current_lexical_atom_count !=
-                    cleanup->rows[row_index].lexical_atom_count)
+                        cleanup->rows[row_index].lexical_atom_count ||
+                    memcmp(
+                        current_lexical_field_atom_counts,
+                        cleanup->rows[
+                            row_index
+                        ].lexical_field_atom_counts,
+                        sizeof(current_lexical_field_atom_counts)
+                    ) != 0)
                 {
                     if (current_input != NULL)
                     {
                         pfree(current_input);
                     }
+                    ii42_am_free_semantic_field_inputs(
+                        current_field_inputs,
+                        current_field_input_count
+                    );
                     ereport(
                         ERROR,
                         (errmsg(
@@ -18346,6 +19036,10 @@ ii42_am_complete_convergent_semantic(
                 {
                     pfree(current_input);
                 }
+                ii42_am_free_semantic_field_inputs(
+                    current_field_inputs,
+                    current_field_input_count
+                );
 
                 if (outcome == II42_AM_SEMANTIC_OUTCOME_COMPLETED)
                 {
@@ -18485,6 +19179,10 @@ convergent_completion_done:
             {
                 pfree(cleanup->rows[row_index].input_text);
             }
+            ii42_am_free_semantic_field_inputs(
+                cleanup->rows[row_index].field_inputs,
+                cleanup->rows[row_index].field_input_count
+            );
             if (cleanup->rows[row_index].semantic_atoms != NULL)
             {
                 pfree(cleanup->rows[row_index].semantic_atoms);
@@ -36610,6 +37308,16 @@ ii42_am_read_field_specs(
             field_name
         );
         pfree(field_name);
+        for (int prior = 0; prior < i; prior++)
+        {
+            if (field_indexes[prior] == field_indexes[i])
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("field_names must not contain duplicates"))
+                );
+            }
+        }
         if (weights_array == NULL)
         {
             field_weights[i] = 1.0f;
@@ -36621,6 +37329,14 @@ ii42_am_read_field_specs(
         else
         {
             field_weights[i] = DatumGetFloat4(weight_datums[i]);
+            if (!isfinite((double) field_weights[i]) ||
+                field_weights[i] < 0.0f)
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("field weights must be finite and non-negative"))
+                );
+            }
         }
     }
 
@@ -36704,6 +37420,9 @@ typedef struct ii42_am_native_semantic_query_cleanup
     ii42_search_state state;
     uint32_t *query_ids;
     float *query_weights;
+    int *field_indexes;
+    float *field_weights;
+    size_t num_fields;
 } ii42_am_native_semantic_query_cleanup;
 
 static void
@@ -36725,6 +37444,16 @@ ii42_am_native_semantic_query_cleanup_free(
     {
         pfree(cleanup->query_weights);
         cleanup->query_weights = NULL;
+    }
+    if (cleanup->field_indexes != NULL)
+    {
+        pfree(cleanup->field_indexes);
+        cleanup->field_indexes = NULL;
+    }
+    if (cleanup->field_weights != NULL)
+    {
+        pfree(cleanup->field_weights);
+        cleanup->field_weights = NULL;
     }
     if (cleanup->heap_relation != NULL)
     {
@@ -36847,6 +37576,145 @@ ii42_am_read_weighted_query_arrays(
     *query_ids_out = query_ids;
     *query_weights_out = query_weights;
     *query_len_out = (size_t) id_count;
+}
+
+static void
+ii42_am_remap_field_aware_semantic_query(
+    const ii42_am_semantic_builder *contract,
+    const int *field_indexes,
+    const float *field_weights,
+    size_t num_fields,
+    uint32_t **query_ids_inout,
+    float **query_weights_inout,
+    size_t *query_len_inout
+)
+{
+    ii42_am_semantic_pair *pairs = NULL;
+    uint32_t *query_ids;
+    float *query_weights;
+    size_t capacity = 0;
+    size_t pair_count = 0;
+    size_t unique_count = 0;
+
+    if (contract == NULL || query_ids_inout == NULL ||
+        query_weights_inout == NULL || query_len_inout == NULL ||
+        field_indexes == NULL || field_weights == NULL ||
+        num_fields == 0 || !contract->field_aware ||
+        contract->field_count <= 1)
+    {
+        return;
+    }
+    query_ids = *query_ids_inout;
+    query_weights = *query_weights_inout;
+    for (size_t i = 0; i < *query_len_inout; i++)
+    {
+        if (query_ids[i] >= (uint32) contract->total_dims)
+        {
+            ereport(ERROR, (errmsg("ii42 query atom id is out of range")));
+        }
+        if (capacity > MaxAllocSize / sizeof(*pairs) - num_fields)
+        {
+            ereport(ERROR, (errmsg("ii42 field-aware query is too large")));
+        }
+        capacity += num_fields;
+    }
+    if (capacity > 0)
+    {
+        pairs = palloc(sizeof(*pairs) * capacity);
+    }
+    for (size_t i = 0; i < *query_len_inout; i++)
+    {
+        for (size_t field_offset = 0;
+             field_offset < num_fields;
+             field_offset++)
+        {
+            int field_index = field_indexes[field_offset];
+            float field_weight = field_weights[field_offset];
+            double weighted_impact;
+
+            if (field_index < 0 || field_index >= contract->field_count ||
+                !isfinite((double) field_weight) || field_weight < 0.0f)
+            {
+                ereport(ERROR, (errmsg("invalid ii42 query field weight")));
+            }
+            if (field_weight == 0.0f)
+            {
+                continue;
+            }
+            weighted_impact =
+                (double) query_weights[i] * (double) field_weight;
+            if (!isfinite(weighted_impact) ||
+                weighted_impact > FLT_MAX ||
+                weighted_impact < -FLT_MAX)
+            {
+                ereport(ERROR, (errmsg("ii42 query atom weight overflow")));
+            }
+            if (query_ids[i] < (uint32) contract->lexical_dims)
+            {
+                pairs[pair_count].atom_id =
+                    (uint32) field_index *
+                    (uint32) contract->lexical_dims + query_ids[i];
+            }
+            else
+            {
+                pairs[pair_count].atom_id =
+                    ii42_am_map_index_semantic_atom_id(
+                        contract,
+                        field_index,
+                        (int32) query_ids[i]
+                    );
+            }
+            pairs[pair_count].impact = (float4) weighted_impact;
+            pair_count++;
+        }
+    }
+    if (pair_count > 1)
+    {
+        qsort(
+            pairs,
+            pair_count,
+            sizeof(*pairs),
+            ii42_am_semantic_pair_cmp
+        );
+    }
+    for (size_t i = 0; i < pair_count; i++)
+    {
+        if (unique_count > 0 &&
+            pairs[i].atom_id == pairs[unique_count - 1].atom_id)
+        {
+            pairs[unique_count - 1].impact += pairs[i].impact;
+            if (!isfinite((double) pairs[unique_count - 1].impact))
+            {
+                ereport(ERROR, (errmsg("ii42 query atom weight overflow")));
+            }
+            continue;
+        }
+        pairs[unique_count++] = pairs[i];
+    }
+    if (query_ids != NULL)
+    {
+        pfree(query_ids);
+    }
+    if (query_weights != NULL)
+    {
+        pfree(query_weights);
+    }
+    *query_ids_inout = unique_count == 0
+        ? NULL
+        : palloc(sizeof(**query_ids_inout) * unique_count);
+    *query_weights_inout = unique_count == 0
+        ? NULL
+        : palloc(sizeof(**query_weights_inout) * unique_count);
+    for (size_t i = 0; i < unique_count; i++)
+    {
+        (*query_ids_inout)[i] = pairs[i].atom_id;
+        (*query_weights_inout)[i] = pairs[i].impact;
+    }
+    *query_len_inout = unique_count;
+    if (pairs != NULL)
+    {
+        pfree(pairs);
+    }
 }
 
 static int64
@@ -37726,7 +38594,7 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
     uint64 memory_bytes = 0;
 
     if (PG_ARGISNULL(0) || PG_ARGISNULL(1) || PG_ARGISNULL(2) ||
-        PG_ARGISNULL(3) || PG_ARGISNULL(4))
+        PG_ARGISNULL(5) || PG_ARGISNULL(6))
     {
         ereport(
             ERROR,
@@ -37755,7 +38623,7 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
         );
     }
 
-    top_k = PG_GETARG_INT32(3);
+    top_k = PG_GETARG_INT32(5);
     if (top_k < 0)
     {
         ereport(ERROR, (errmsg("k must be non-negative")));
@@ -37789,7 +38657,7 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
             cleanup->index_relation,
             runtime_signature
         );
-        expected_signature = text_to_cstring(PG_GETARG_TEXT_PP(4));
+        expected_signature = text_to_cstring(PG_GETARG_TEXT_PP(6));
         if (!ii42_am_semantic_signature_valid(expected_signature) ||
             strcmp(expected_signature, runtime_signature) != 0)
         {
@@ -37813,6 +38681,60 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
             &cleanup->query_weights,
             &query_len
         );
+        if (ii42_am_field_aware_enabled(cleanup->index_relation))
+        {
+            const ii42_am_sae_lexical_mapper *mapper =
+                ii42_am_get_sae_lexical_mapper(
+                    cleanup->index_relation
+                );
+
+            if (PG_ARGISNULL(3))
+            {
+                if (!PG_ARGISNULL(4))
+                {
+                    ereport(
+                        ERROR,
+                        (errmsg("field weights require field names"))
+                    );
+                }
+                ii42_am_read_all_field_specs(
+                    cleanup->index_relation,
+                    &cleanup->field_indexes,
+                    &cleanup->field_weights,
+                    &cleanup->num_fields
+                );
+            }
+            else
+            {
+                ii42_am_read_field_specs(
+                    cleanup->index_relation,
+                    PG_GETARG_ARRAYTYPE_P(3),
+                    PG_ARGISNULL(4)
+                        ? NULL
+                        : PG_GETARG_ARRAYTYPE_P(4),
+                    &cleanup->field_indexes,
+                    &cleanup->field_weights,
+                    &cleanup->num_fields
+                );
+            }
+
+            ii42_am_remap_field_aware_semantic_query(
+                &mapper->contract,
+                cleanup->field_indexes,
+                cleanup->field_weights,
+                cleanup->num_fields,
+                &cleanup->query_ids,
+                &cleanup->query_weights,
+                &query_len
+            );
+        }
+        else if (!PG_ARGISNULL(3) || !PG_ARGISNULL(4))
+        {
+            ereport(
+                ERROR,
+                (errmsg("field-aware search requires field_aware=true"))
+            );
+        }
         cleanup->heap_relation = table_open(
             cleanup->index_relation->rd_index->indrelid,
             AccessShareLock

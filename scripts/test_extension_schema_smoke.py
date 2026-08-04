@@ -164,19 +164,24 @@ def wrapper_smoke_sql(version_sql: str) -> str:
     CREATE TABLE public.docs (
         id serial PRIMARY KEY,
         body text,
+        summary text,
         title varchar,
         tokens text[]
     );
 
-    INSERT INTO public.docs (body, title, tokens) VALUES
-        ('alpha beta gamma', 'alpha title', ARRAY['alpha', 'beta']),
-        ('beta gamma delta', 'beta title', ARRAY['beta', 'gamma']),
-        ('theta lambda', 'theta title', ARRAY['theta']);
+    INSERT INTO public.docs (body, summary, title, tokens) VALUES
+        ('alpha beta gamma', 'alpha summary', 'alpha title',
+            ARRAY['alpha', 'beta']),
+        ('beta gamma delta', 'beta summary', 'beta title',
+            ARRAY['beta', 'gamma']),
+        ('theta lambda', 'theta summary', 'theta title', ARRAY['theta']);
 
     SET search_path = ext, public;
     CREATE INDEX docs_body_idx ON public.docs USING ii42 (body);
     CREATE INDEX docs_title_idx ON public.docs USING ii42 (title);
     CREATE INDEX docs_tokens_idx ON public.docs USING ii42 (tokens);
+    CREATE INDEX docs_fields_idx ON public.docs USING ii42 (body, summary)
+        WITH (field_aware = true);
 
     DO $$
     BEGIN
@@ -245,8 +250,12 @@ def wrapper_smoke_sql(version_sql: str) -> str:
             'ext.ii42_encode_text_internal(regclass,text)',
             'ext.ii42_encode_document_batch_internal(regclass,text[])',
             'ext.ii42_index_semantic_query_native_internal('
-                || 'regclass,integer[],real[],integer,text)',
-            'ext.ii42_search_semantic_internal(regclass,text,integer)'
+                || 'regclass,integer[],real[],text[],real[],integer,text)',
+            'ext.ii42_search_semantic_internal('
+                || 'regclass,text,integer,text[],real[])',
+            'ext.ii42_search_internal('
+                || 'regclass,text,text[],real[],integer,real[],boolean,'
+                || 'text[],boolean,boolean)'
         ]
         LOOP
             function_oid := to_regprocedure(function_signature);
@@ -293,10 +302,6 @@ def wrapper_smoke_sql(version_sql: str) -> str:
               'ii42_query',
               'ii42_prepared_query',
               'ii42_ranked_query',
-              'ii42_fusion_weighted_query',
-              'ii42_fusion_weighted_queries',
-              'ii42_fusion_field_query',
-              'ii42_fusion_field_queries',
               'ii42_query_prepared',
               'ii42_filter_query',
               'ii42_order_tokens',
@@ -305,16 +310,7 @@ def wrapper_smoke_sql(version_sql: str) -> str:
               'ii42_match_prepared_query',
               'ii42_match_query',
               'ii42_score_prepared_query',
-              'ii42_score_query',
-              'ii42_fusion',
-              'ii42_fusion_query',
-              'ii42_fusion_query_fields',
-              'ii42_fusion_query_weighted',
-              'ii42_hybrid_candidate',
-              'ii42_hybrid_bm25_candidate',
-              'ii42_hybrid_vector_candidate',
-              'ii42_hybrid_bm25_candidates',
-              'ii42_hybrid_fuse_candidates'
+              'ii42_score_query'
           ])
           AND EXISTS (
               SELECT 1
@@ -337,6 +333,47 @@ def wrapper_smoke_sql(version_sql: str) -> str:
             procedure.oid::regprocedure::text
             ORDER BY procedure.oid::regprocedure::text
         )
+        INTO exposed_diagnostics
+        FROM pg_proc AS procedure
+        JOIN pg_namespace AS namespace
+          ON namespace.oid = procedure.pronamespace
+        WHERE namespace.nspname = 'ext'
+          AND procedure.proname = ANY (ARRAY[
+              'ii42_fusion_weighted_query',
+              'ii42_fusion_weighted_queries',
+              'ii42_fusion_field_query',
+              'ii42_fusion_field_queries',
+              'ii42_fusion',
+              'ii42_fusion_query',
+              'ii42_fusion_query_fields',
+              'ii42_fusion_query_weighted',
+              'ii42_hybrid_candidate',
+              'ii42_hybrid_bm25_candidate',
+              'ii42_hybrid_vector_candidate',
+              'ii42_hybrid_bm25_candidates',
+              'ii42_hybrid_fuse_candidates'
+          ])
+          AND NOT EXISTS (
+              SELECT 1
+              FROM aclexplode(
+                  COALESCE(
+                      procedure.proacl,
+                      acldefault('f', procedure.proowner)
+                  )
+              ) AS privilege
+              WHERE privilege.grantee = 0
+                AND privilege.privilege_type = 'EXECUTE'
+          );
+        IF exposed_diagnostics IS NOT NULL THEN
+            RAISE EXCEPTION
+                'PUBLIC cannot execute product composition functions: %',
+                exposed_diagnostics;
+        END IF;
+
+        SELECT array_agg(
+            procedure.oid::regprocedure::text
+            ORDER BY procedure.oid::regprocedure::text
+        )
         INTO exposed_result_routes
         FROM pg_proc AS procedure
         JOIN pg_namespace AS namespace
@@ -351,7 +388,15 @@ def wrapper_smoke_sql(version_sql: str) -> str:
               'ii42_result_hybrid_candidate',
               'ii42_result_hybrid_hit'
           ])
-          AND procedure.proname <> 'ii42_search'
+          AND procedure.proname <> ALL (ARRAY[
+              'ii42_search',
+              'ii42_fusion',
+              'ii42_fusion_query',
+              'ii42_fusion_query_fields',
+              'ii42_fusion_query_weighted',
+              'ii42_hybrid_bm25_candidates',
+              'ii42_hybrid_fuse_candidates'
+          ])
           AND EXISTS (
               SELECT 1
               FROM aclexplode(
@@ -379,6 +424,40 @@ def wrapper_smoke_sql(version_sql: str) -> str:
     FROM ext.ii42_search(
         'public.docs_body_idx'::regclass,
         'alpha',
+        2
+    );
+    SELECT count(*)
+    FROM ext.ii42_search(
+        'public.docs_fields_idx'::regclass,
+        'alpha',
+        ARRAY['body', 'summary']::text[],
+        ARRAY[2.0, 0.5]::real[],
+        2
+    );
+    SELECT count(*)
+    FROM ext.ii42_fusion_query(
+        ARRAY[
+            'public.docs_body_idx'::regclass,
+            'public.docs_title_idx'::regclass
+        ],
+        'alpha',
+        ARRAY[1.0, 0.5]::real[],
+        2
+    );
+    WITH candidates AS (
+        SELECT array_agg(candidate) AS items
+        FROM ext.ii42_hybrid_bm25_candidates(
+            'body',
+            'public.docs_body_idx'::regclass,
+            'alpha',
+            1.0,
+            2
+        ) AS candidate
+    )
+    SELECT count(*)
+    FROM candidates
+    CROSS JOIN LATERAL ext.ii42_hybrid_fuse_candidates(
+        candidates.items,
         2
     );
     SELECT count(*)

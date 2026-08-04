@@ -29,6 +29,11 @@ different input models:
 | `text` | raw scalar text | easiest onboarding from ordinary PostgreSQL schemas | indexing and some verification paths pay tokenization cost inside the extension |
 | `varchar` | raw scalar text | same as `text` when schema already uses `varchar` | indexing and some verification paths pay tokenization cost inside the extension |
 
+For `sae = true`, the source must be text-like: `text`, `varchar`, `text[]`,
+or `varchar[]`. The model receives one text representation derived from those
+values. `int4[]` remains a single-column BM25 input and is not a semantic model
+input.
+
 ## How `ii42` Supports Them
 
 For `int4[]`, `text[]`, and `varchar[]`, the index receives the caller's
@@ -113,6 +118,12 @@ Scalar multicolumn fusion tokenizes each indexed scalar column with the
 index text options before fusing the resulting token stream. See
 [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md) for the
 current rules and recommended usage.
+
+The same homogeneous multicolumn text-like shapes support `sae = true`. The
+columns form one lexical document and one semantic model input by default.
+With `field_aware = true`, lexical and semantic atoms retain separate field
+namespaces. The shared runtime batch-encodes nonempty fields, while the index
+keeps one document version, root, maintenance lifecycle, and scorer.
 
 ## Practical Guidance
 

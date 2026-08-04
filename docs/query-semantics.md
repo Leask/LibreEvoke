@@ -53,6 +53,12 @@ For `sae = true`, one query encoder emits weighted atoms defined by the model
 checkout. Lexical and semantic postings contribute to one score accumulator
 and one top-k result. There is no ANN query or post-retrieval fusion stage.
 
+On `field_aware = true` indexes, lexical and semantic atoms are namespaced per
+field. The ordinary `ii42_search(index, query, k)` overload searches every
+field with weight `1.0`; the field-aware overload selects fields and computes
+`sum(field_weight * (field_BM25 + field_SAE))`. Both forms traverse the same
+physical posting index and use the same accumulator.
+
 BM25-only query overrides and `weight_mask` are rejected. Query encoding,
 document encoding, atom identity, normalization, and scoring profile must share
 the same validated contract. A mismatch makes `ii42_index_status(...)`
@@ -107,19 +113,22 @@ distance calculation, not a corpus retrieval oracle.
 
 These operators are BM25-specific and do not dispatch to semantic scoring.
 
-## Prepared And Composition Diagnostics
+## Prepared Diagnostics And Product Composition
 
-The owner-only prepared-query, ranked-query, field-aware, fusion, and hybrid
-helpers make diagnostic query state explicit. They do not change the product
-route or page-native scorer.
+Prepared-query and ranked-query helpers are owner-only diagnostics. The public
+`ii42_search(...)` overload provides custom field weighting inside one
+field-aware index. Fusion and hybrid helpers are public composition APIs above
+one or more independently queried indexes. Neither category changes a source
+index's page-native scorer or lifecycle.
 
 - prepared values bind normalization and index context;
 - ranked values bundle prepared input, order tokens, `k`, and optional mask;
-- field-aware diagnostics vary field weights inside one BM25 index;
-- fusion/hybrid diagnostics combine already retrieved candidate rows.
+- field-aware search varies whole-field weights inside one BM25 or SAE index;
+- fusion/hybrid APIs combine already retrieved candidate rows.
 
-Application code should use `ii42_search(...)` unless it is deliberately
-testing one of these lower-level contracts.
+Application code should use `ii42_search(...)` for one index. Use fusion or
+hybrid composition only when the application deliberately combines multiple
+II-42 indexes or an II-42 source with another retrieval engine.
 
 ## Weight Masks
 

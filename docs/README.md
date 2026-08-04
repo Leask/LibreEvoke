@@ -13,6 +13,8 @@ semantic postings without creating a second index or mutation lifecycle.
 
 ## Start
 
+- [Getting started](getting-started.md): complete single-column,
+  multicolumn, field-aware, BM25, and semantic examples.
 - [Main README](../README.md): installation and minimal BM25/semantic examples.
 - [Semantic index quickstart](examples/semantic-index-quickstart.md): model
   runtime setup, index creation, search, health, maintenance, and drop.
@@ -42,6 +44,12 @@ semantic postings without creating a second index or mutation lifecycle.
 - [Index policy](index-policy.md): BM25 consistency and eventual-only SAE.
 - [Semantic query API](examples/semantic-query-api.md): how the
   unified application route dispatches.
+- [Multi-field search](multi-field-search.md): public composition of separate
+  II-42 indexes.
+- [Hybrid search](hybrid-search.md): public composition of II-42 and external
+  vector candidates.
+- [Hybrid fusion engine](hybrid-fusion-engine.md): normalization, fusion, and
+  execution contract.
 
 ## Operate
 
@@ -62,18 +70,6 @@ semantic postings without creating a second index or mutation lifecycle.
   exactness boundaries.
 - [Product roadmap](product-roadmap.md): the single active release-closure and
   post-beta engineering plan.
-
-## Owner Diagnostics
-
-These surfaces are useful for regression and controlled comparisons. They are
-revoked from `PUBLIC` and are not alternate application APIs:
-
-- [Multi-field search](multi-field-search.md): fusion of separate exact-BM25
-  indexes.
-- [Hybrid search](hybrid-search.md): SQL composition of BM25 and external
-  vector candidates.
-- [Hybrid fusion engine](hybrid-fusion-engine.md): implementation contract for
-  owner-only candidate fusion.
 
 ## Evidence Archives
 

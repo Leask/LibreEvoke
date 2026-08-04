@@ -63,11 +63,13 @@ contract is defined in the
   development target.
 - `text`, `varchar`, `text[]`, `varchar[]`, and `int4[]` index inputs.
 - Single-column and supported multicolumn text-like indexes.
-- Optional field-aware multicolumn posting namespaces.
+- Optional field-aware multicolumn lexical and semantic posting namespaces,
+  including public whole-field weighting.
 - Lucene, Robertson, ATIRE, BM25L, and BM25+ scoring variants in BM25 mode.
 - Built-in token normalization, stopwords, English stemming, and diacritic
   folding for raw-text BM25 indexes.
-- One application search API for BM25 and semantic-enabled indexes.
+- One single-index application search API for BM25 and semantic-enabled
+  indexes.
 - Transactional `INSERT`, `UPDATE`, and `DELETE` with MVCC-correct reads.
 - WAL durability, restart/crash recovery, `VACUUM`, `REINDEX`, and physical
   replication support.
@@ -75,6 +77,8 @@ contract is defined in the
   run document inference.
 - Shared-runtime model execution; application backends do not own model
   sessions or index-sized semantic state.
+- Public multi-index fusion and II-42/vector hybrid composition above the
+  single-index product path.
 
 ## Semantic Retrieval Model
 
@@ -154,6 +158,9 @@ compiled shared-data path or configure an override before using SAE.
 
 ## BM25 Quickstart
 
+For single-column, multicolumn, field-aware, and semantic variants in one
+beginner flow, see [Getting Started](docs/getting-started.md).
+
 ```sql
 CREATE EXTENSION IF NOT EXISTS ii42;
 
@@ -229,7 +236,7 @@ and [operations guide](docs/examples/semantic-index-operations.md).
 | Task | API |
 | --- | --- |
 | Create | `CREATE INDEX ... USING ii42` |
-| Search | `ii42_search(index, query, k, ...)` |
+| Search | `ii42_search(index, query, k, ...)` or its field-aware overload |
 | Options | `ii42_index_options(index)` |
 | Status | `ii42_index_status(index)` |
 | Details | `ii42_index_details(index)` |
@@ -237,10 +244,13 @@ and [operations guide](docs/examples/semantic-index-operations.md).
 | Non-blocking maintain | `ii42_index_try_maintain(index)` |
 | Maintain due indexes | `ii42_index_maintain_due(max_indexes)` |
 | Drop | `ii42_index_drop(index)` |
+| Compose II-42 indexes | `ii42_fusion_query(...)` |
+| Compose II-42 and vector candidates | `ii42_hybrid_fuse_candidates(...)` |
 
-The exact-BM25 rowset functions, planner operators, fusion helpers, and runtime
-diagnostics remain owner or diagnostic surfaces. Cross-mode application code
-should use `ii42_search(...)`.
+Exact-BM25 rowset functions, planner operators, token-level diagnostic helpers,
+and runtime diagnostics remain owner surfaces. Use `ii42_search(...)` for one
+index; fusion and hybrid APIs compose independently retrieved sources without
+changing any source index.
 
 ## Consistency And Maintenance
 
@@ -276,6 +286,7 @@ SELECT ii42_index_drop('docs_body_idx'::regclass);
 
 ## Documentation
 
+- [Getting started](docs/getting-started.md)
 - [Documentation map](docs/README.md)
 - [Architecture](docs/architecture-and-design.md)
 - [Convergent segmented index](docs/convergent-segmented-index.md)

@@ -519,25 +519,29 @@ the index text options, and the resulting token stream enters the same
 BM25 build path as a single-column document. This is a storage and
 query-surface convenience; it does not change the BM25 scoring formula.
 
-The second pattern is owner-only score-fusion diagnostics across
-separate indexes. Functions such as `ii42_fusion_query(...)` and
-`ii42_fusion_query_fields(...)` let regression and benchmark harnesses
+The second pattern is public score fusion across separate indexes. Functions
+such as `ii42_fusion_query(...)` and `ii42_fusion_query_fields(...)` let
+applications, regression suites, and benchmark harnesses
 retrieve field-specific candidates from independent BM25 indexes,
-apply query-time weights, and return one ranked result set. They are
-not granted to `PUBLIC`; applications query one index through
-`ii42_search(...)`.
+apply query-time weights, and return one ranked result set. This is a
+composition layer above independently maintained indexes; one-index queries
+still use `ii42_search(...)`.
 
-For `field_aware = true` multicolumn indexes, one BM25 payload preserves
-field-scoped internal terms. Applications query all indexed fields with
-equal weight through `ii42_search(...)`; custom query-time field weights
-are an owner-only diagnostic surface. This is still a
-PostgreSQL-native BM25 index, not a separate BM25F engine and not
+For `field_aware = true` multicolumn indexes, one posting payload preserves
+field-scoped lexical terms and, in SAE mode, field-scoped semantic atoms.
+Applications query all indexed fields with equal weight or use the public
+`ii42_search(...)` overload for explicit whole-field weights. Each weight
+scales the field's combined BM25 and SAE evidence in one native accumulator.
+Semantic admission applies the configured budget ratio per field before the
+retained atoms are merged, so fields do not compete for budget before their
+query-time weights are known.
+This is still one PostgreSQL-native index, not a separate BM25F engine and not
 multiple hidden sub-indexes.
 
-The owner-only lexical fusion surfaces also keep historical
-BM25/vector comparisons reproducible. `ii42` does not implement dense
+The public hybrid fusion surfaces also keep historical BM25/vector comparisons
+reproducible. `ii42` does not implement dense
 vector indexing; that role belongs to pgvector, VectorChord, or another
-vector access method. A diagnostic SQL statement can therefore combine:
+vector access method. A product SQL statement can therefore combine:
 
 - relational filters
 - BM25 candidates from `ii42`

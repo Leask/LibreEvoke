@@ -103,6 +103,9 @@ DOCUMENT_COW_SOURCE_PATH = REPO_ROOT / 'src/ii42_document_cow.c'
 LIFECYCLE_SMOKE_PATH = (
     REPO_ROOT / 'scripts/test_unified_index_lifecycle_smoke.py'
 )
+CONVERGENT_SAE_LIFECYCLE_SMOKE_PATH = (
+    REPO_ROOT / 'scripts/test_convergent_sae_lifecycle_smoke.py'
+)
 SAME_INDEX_CONCURRENCY_PATH = (
     REPO_ROOT / 'scripts/test_same_index_writer_concurrency_temp_pg.py'
 )
@@ -164,6 +167,7 @@ RESEARCH_REPORT_ROOT = RESEARCH_SAE_ROOT / 'reports'
 PRODUCT_DOCS = (
     'README.md',
     'docs/README.md',
+    'docs/getting-started.md',
     'docs/api-reference.md',
     'docs/architecture-and-design.md',
     'docs/functions.md',
@@ -243,22 +247,6 @@ UNSUPPORTED_SAE_INDEX_SQL_RE = re.compile(
     re.IGNORECASE,
 )
 
-OWNER_ONLY_DIAGNOSTIC_DOCS = (
-    'docs/hybrid-fusion-engine.md',
-    'docs/hybrid-search.md',
-    'docs/multi-field-search.md',
-    'docs/performance/reports/hybrid-fusion-benchmark.md',
-)
-
-RETIRED_PUBLIC_DOC_PHRASES = (
-    'The public fusion function',
-    'Application queries should use that public',
-    'Use the public C-backed function in application queries',
-    'When an application needs to combine two query-scoped result sets',
-    'use the named form in real applications',
-    'let an application retrieve',
-)
-
 REQUIRED_PRODUCT_FUNCTIONS = (
     'ii42_search',
     'ii42_index_options',
@@ -279,28 +267,6 @@ RESTRICTED_QUERY_SIGNATURES = (
     (
         'ii42_ranked_query('
         'regclass,text,int4,real[],boolean,text[],boolean,boolean)'
-    ),
-    'ii42_fusion_weighted_query(ii42_result_prepared_query,real)',
-    (
-        'ii42_fusion_weighted_query('
-        'regclass,text,real,boolean,text[],boolean,boolean)'
-    ),
-    (
-        'ii42_fusion_weighted_queries('
-        'regclass[],text,real[],boolean,text[],boolean,boolean)'
-    ),
-    (
-        'ii42_fusion_field_query('
-        'text,ii42_result_fusion_weighted_query)'
-    ),
-    'ii42_fusion_field_query(text,ii42_result_prepared_query,real)',
-    (
-        'ii42_fusion_field_query('
-        'text,regclass,text,real,boolean,text[],boolean,boolean)'
-    ),
-    (
-        'ii42_fusion_field_queries('
-        'text[],regclass[],text,real[],boolean,text[],boolean,boolean)'
     ),
     'ii42_query_prepared(ii42_result_prepared_query,int4,real[])',
     'ii42_filter_query(ii42_result_ranked_query)',
@@ -362,6 +328,31 @@ RESTRICTED_QUERY_SIGNATURES = (
     (
         'ii42_score_query('
         'varchar,regclass,text,boolean,text[],boolean,boolean)'
+    ),
+)
+
+PUBLIC_COMPOSITION_SIGNATURES = (
+    'ii42_fusion_weighted_query(ii42_result_prepared_query,real)',
+    (
+        'ii42_fusion_weighted_query('
+        'regclass,text,real,boolean,text[],boolean,boolean)'
+    ),
+    (
+        'ii42_fusion_weighted_queries('
+        'regclass[],text,real[],boolean,text[],boolean,boolean)'
+    ),
+    (
+        'ii42_fusion_field_query('
+        'text,ii42_result_fusion_weighted_query)'
+    ),
+    'ii42_fusion_field_query(text,ii42_result_prepared_query,real)',
+    (
+        'ii42_fusion_field_query('
+        'text,regclass,text,real,boolean,text[],boolean,boolean)'
+    ),
+    (
+        'ii42_fusion_field_queries('
+        'text[],regclass[],text,real[],boolean,text[],boolean,boolean)'
     ),
     'ii42_fusion(ii42_result_hit[],real,ii42_result_hit[],real,int4)',
     'ii42_fusion(ii42_result_hit[],int4)',
@@ -543,9 +534,11 @@ def check_sql_contract(errors: list[str]) -> None:
 
     for name in REQUIRED_PRODUCT_FUNCTIONS:
         count = function_definition_count(sql, name)
-        if count != 1:
+        expected_count = 2 if name == 'ii42_search' else 1
+        if count != expected_count:
             errors.append(
-                f'{CURRENT_SQL_PATH.name}: expected one {name}, found {count}'
+                f'{CURRENT_SQL_PATH.name}: expected {expected_count} '
+                f'{name} definitions, found {count}'
             )
 
     required = (
@@ -579,7 +572,10 @@ def check_sql_contract(errors: list[str]) -> None:
         'REVOKE EXECUTE ON FUNCTION '
         'ii42_index_semantic_query_native_internal(',
         'REVOKE EXECUTE ON FUNCTION ii42_search_semantic_internal(',
+        'REVOKE EXECUTE ON FUNCTION ii42_search_internal(',
         'FROM ii42_index_semantic_query_native_internal(',
+        'field_names text[]',
+        'field_weights real[]',
         'LANGUAGE plpgsql SECURITY DEFINER VOLATILE PARALLEL UNSAFE',
         'PERFORM ii42_index_options(index_name);',
     )
@@ -593,7 +589,7 @@ def check_sql_contract(errors: list[str]) -> None:
         "onnx_result->>'checkout_signature'",
         "'runtime_signature', runtime_signature",
         "encoded->>'runtime_signature'",
-        "'$1, $2, $3, $4, $5) AS q '",
+        "'$1, $2, $3, $4, $5, $6, $7) AS q '",
         'ii42_index_runtime_signature_internal(index_name)',
         'ii42 model checkout changed during query encoding',
         'ii42 model checkout changed during batch encoding',
@@ -648,6 +644,17 @@ def check_sql_contract(errors: list[str]) -> None:
                 f'{signature}'
             )
 
+    for signature in PUBLIC_COMPOSITION_SIGNATURES:
+        forbidden_acl = compact_sql(
+            'REVOKE EXECUTE ON FUNCTION '
+            f'{signature} FROM PUBLIC;'
+        )
+        if forbidden_acl in compact:
+            errors.append(
+                f'{CURRENT_SQL_PATH.name}: product composition API is '
+                f'revoked from PUBLIC: {signature}'
+            )
+
     for prefix in DISALLOWED_SPLIT_API_PREFIXES:
         if re.search(rf'CREATE FUNCTION {prefix}', sql):
             errors.append(
@@ -672,6 +679,36 @@ def check_sql_contract(errors: list[str]) -> None:
             f'{CURRENT_SQL_PATH.name}: legacy decoded-cache pressure remains '
             'in structured product status'
         )
+    status_block = function_block(
+        sql,
+        'ii42_index_status',
+        'ii42_index_drop',
+    )
+    if not status_block:
+        errors.append(f'{CURRENT_SQL_PATH.name}: missing ii42_index_status')
+    else:
+        for stale_override in (
+            "(details->>'pending_writes')::int8",
+            "(details->>'pending_deletes')::int8",
+        ):
+            if stale_override in status_block:
+                errors.append(
+                    f'{CURRENT_SQL_PATH.name}: ii42_index_status rebuilds '
+                    'generation debt from a separate details snapshot: '
+                    f'{stale_override}'
+                )
+        for authoritative_projection in (
+            "(generation#>>'{delta,upserts}')::int8",
+            "(generation#>>'{delta,retirements}')::int8",
+            "(generation#>>'{delta,records}')::int8",
+            "(generation#>>'{delta,bytes}')::int8",
+        ):
+            if authoritative_projection not in status_block:
+                errors.append(
+                    f'{CURRENT_SQL_PATH.name}: ii42_index_status does not '
+                    'project generation debt into details: '
+                    f'{authoritative_projection}'
+                )
 
     options_block = function_block(
         sql,
@@ -5038,6 +5075,16 @@ def check_lifecycle_smoke(errors: list[str]) -> None:
             errors.append(
                 f'{LIFECYCLE_SMOKE_PATH.name}: missing gate {needle!r}'
             )
+    convergent_sae_smoke = (
+        CONVERGENT_SAE_LIFECYCLE_SMOKE_PATH.read_text(encoding='utf-8')
+    )
+    if 'multicolumn_sae_supports_fused_and_field_aware_modes' not in (
+        convergent_sae_smoke
+    ):
+        errors.append(
+            f'{CONVERGENT_SAE_LIFECYCLE_SMOKE_PATH.name}: missing '
+            'field-aware SAE lifecycle gate'
+        )
     realtime_sae_pattern = re.compile(
         r'(?:sae\s*=\s*true[\s\S]{0,240}?'
         r'consistency\s*=\s*realtime|'
@@ -5753,6 +5800,10 @@ def check_privilege_smoke(errors: list[str]) -> None:
         'direct BM25 query should require source table SELECT privilege',
         'application role can execute diagnostic query functions',
         'application role can execute alternate top-k routes',
+        'application role cannot execute product composition APIs',
+        'fusion query should require source table SELECT privilege',
+        'authorized product fusion query returned no rows',
+        'authorized product hybrid query returned no rows',
         'application role should not execute direct BM25 diagnostics',
         'cache state should require source table SELECT privilege',
         'cache residency should require source table SELECT privilege',
@@ -5822,6 +5873,27 @@ def check_product_docs(errors: list[str]) -> None:
             if guc in text:
                 errors.append(
                     f'{relative}: documents retired product GUC {guc}'
+                )
+
+    getting_started_path = REPO_ROOT / 'docs/getting-started.md'
+    if getting_started_path.is_file():
+        getting_started = getting_started_path.read_text(encoding='utf-8')
+        onboarding_contracts = (
+            ('USING ii42 (body)', 'single-column index example'),
+            ('USING ii42 (title, body)', 'multicolumn index example'),
+            ('field_aware = true', 'field-aware example'),
+            ('sae = true', 'semantic index example'),
+            ('eventual-only', 'semantic consistency boundary'),
+            ('ii42_index_status', 'readiness example'),
+            ('ii42_index_try_maintain', 'maintenance example'),
+            ('REINDEX INDEX', 'rebuild example'),
+            ('ii42_index_drop', 'drop example'),
+        )
+        for needle, description in onboarding_contracts:
+            if needle not in getting_started:
+                errors.append(
+                    'docs/getting-started.md: missing '
+                    f'{description}: {needle!r}'
                 )
 
     for relative in set(CURRENT_CONTRACT_DOCS + PAGE_NATIVE_V3_DOCS):
@@ -5938,35 +6010,6 @@ def check_product_docs(errors: list[str]) -> None:
                 f'{path.relative_to(REPO_ROOT)}: historical evidence lacks '
                 f'the current-only boundary {contract!r}'
             )
-
-    for path in sorted((REPO_ROOT / 'docs').rglob('*.md')):
-        text = path.read_text(encoding='utf-8')
-        for phrase in RETIRED_PUBLIC_DOC_PHRASES:
-            if phrase in text:
-                errors.append(
-                    f'{path.relative_to(REPO_ROOT)}: documents owner-only '
-                    f'query helpers as public: {phrase!r}'
-                )
-
-    for relative in OWNER_ONLY_DIAGNOSTIC_DOCS:
-        path = REPO_ROOT / relative
-        if not path.is_file():
-            errors.append(f'{relative}: missing diagnostic documentation')
-            continue
-        text = path.read_text(encoding='utf-8')
-        normalized = re.sub(r'\s+', ' ', text).lower()
-        for needle in (
-            'Owner-only',
-            'not',
-            'granted to',
-            '`PUBLIC`',
-            'ii42_search',
-        ):
-            if needle.lower() not in normalized:
-                errors.append(
-                    f'{relative}: missing diagnostic ACL boundary {needle!r}'
-                )
-
 
 def normalized_local_link_target(raw_target: str) -> str | None:
     target = raw_target.strip()

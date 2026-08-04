@@ -434,8 +434,7 @@ ii42_am_validate_policy_reloptions(
         "text_lowercase",
         "text_stopwords",
         "text_stem_english",
-        "text_fold_diacritics",
-        "field_aware"
+        "text_fold_diacritics"
     };
     bool sae_is_explicit;
     bool has_sae_options = false;
