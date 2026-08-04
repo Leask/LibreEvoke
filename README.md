@@ -3,7 +3,7 @@
 II-42 is a PostgreSQL-native inverted-index access method for exact BM25 and
 model-assisted sparse retrieval.
 
-<img width="360" height="360" alt="II-42 logo" src="docs/logo.png" />
+<img width="1500" height="600" alt="commons-banner-github" src="docs/banner.png" />
 
 One `USING ii42` index can run in either of two modes:
 
