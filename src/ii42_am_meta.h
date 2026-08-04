@@ -89,6 +89,10 @@ void ii42_am_read_meta(
     Relation indexRelation,
     ii42_am_meta_page *meta_out
 );
+bool ii42_am_try_read_current_meta(
+    Relation indexRelation,
+    ii42_am_meta_page *meta_out
+);
 void ii42_am_note_maintenance_activity(
     Relation indexRelation,
     uint32 pending_write_add,

@@ -10,7 +10,9 @@
 #define II42_SEGMENT_MANIFEST_VERSION UINT16_C(12)
 #define II42_SEGMENT_MANIFEST_MAX_SEGMENTS UINT32_C(1024)
 #define II42_SEGMENT_MANIFEST_MAX_RETIRED_RANGES UINT32_C(64)
-#define II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM UINT32_C(8)
+#define II42_TERM_DIRECTORY_LEGACY_MAX_EXTENTS_PER_TERM UINT32_C(8)
+#define II42_TERM_DIRECTORY_PREVIOUS_MAX_EXTENTS_PER_TERM UINT32_C(16)
+#define II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM UINT32_C(32)
 #define II42_SEGMENT_CONTRACT_HASH_BYTES 32U
 #define II42_DOCUMENT_FINGERPRINT_BYTES 16U
 #define II42_SEGMENT_PAGE_HEADER_SIZE 64U
@@ -1072,6 +1074,20 @@ ii42_status ii42_term_fold_run_decode(
 
 void ii42_segment_payload_init(ii42_segment_payload *payload);
 void ii42_segment_payload_free(ii42_segment_payload *payload);
+
+/*
+ * Transfer one contiguous rebuild payload into bounded immutable segments.
+ * The source must describe a contiguous document-slot range without mutable
+ * retirements or semantic-state records. On success payload is empty and the
+ * caller owns payloads_out; each output serializes to at most max_bytes.
+ */
+ii42_status ii42_segment_payload_partition_contiguous(
+    ii42_segment_payload *payload,
+    uint64_t first_segment_id,
+    size_t max_bytes,
+    ii42_segment_payload **payloads_out,
+    uint32_t *payload_count_out
+);
 
 uint32_t ii42_segment_size_class(uint64_t payload_bytes);
 

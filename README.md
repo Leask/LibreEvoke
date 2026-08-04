@@ -198,14 +198,11 @@ runtime before starting PostgreSQL:
 ```conf
 shared_preload_libraries = 'ii42'
 ii42.shared_runtime_size = '64MB'
-ii42.control_database = 'ii42_control'
 ```
 
-Create the control database once, restart PostgreSQL, then create the index:
+Restart PostgreSQL, then create the index:
 
 ```sql
-CREATE DATABASE ii42_control;
-
 CREATE INDEX docs_semantic_idx
 ON docs USING ii42 (body)
 WITH (sae = true);
@@ -219,6 +216,10 @@ FROM ii42_search(
 JOIN docs AS d ON d.ctid = hit.ctid
 ORDER BY hit.score DESC, d.id;
 ```
+
+Workers use the standard `postgres` database as their connection anchor by
+default. Set `ii42.control_database` only when that database is unavailable or
+when the deployment requires a different stable, connectable database.
 
 SAE is eventual-only. A foreground write publishes lexical evidence and a
 semantic-pending document version without running model inference. Shared

@@ -668,11 +668,27 @@ ii42_segment_pages_write_internal(
         (fork_number != MAIN_FORKNUM &&
          fork_number != INIT_FORKNUM) ||
         object_bytes == NULL ||
-        object_size == 0 || object_size > MaxAllocSize ||
+        object_size == 0 ||
         ref_out == NULL ||
         (fork_number != MAIN_FORKNUM && reuse_arena != NULL))
     {
         ereport(ERROR, (errmsg("invalid ii42 segment page write")));
+    }
+    if (object_size > MaxAllocSize)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("invalid ii42 segment page write"),
+                errdetail(
+                    "Object kind %u requires %zu bytes; the PostgreSQL "
+                    "allocation limit is %zu bytes.",
+                    (unsigned int) object_kind,
+                    (size_t) object_size,
+                    (size_t) MaxAllocSize
+                )
+            )
+        );
     }
     status = ii42_segment_page_count_required(
         object_size,

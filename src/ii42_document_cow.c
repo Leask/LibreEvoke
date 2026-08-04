@@ -1004,10 +1004,21 @@ ii42_document_cow_tree_find_object(
     const ii42_document_cow_ref *ref
 )
 {
+    ii42_document_cow_object *candidate;
+
     if (tree == NULL || ref == NULL ||
         ref->owner_manifest_id != tree->root.owner_manifest_id)
     {
         return NULL;
+    }
+    if (ref->object_id > 0 && ref->object_id <= tree->object_count)
+    {
+        candidate = &tree->objects[ref->object_id - 1];
+        if (candidate->ref.object_id == ref->object_id &&
+            candidate->ref.owner_manifest_id == ref->owner_manifest_id)
+        {
+            return candidate;
+        }
     }
     for (size_t index = 0; index < tree->object_count; index++)
     {
@@ -1342,10 +1353,23 @@ ii42_document_cow_object_validate(
     return II42_OK;
 }
 
+static int
+ii42_document_cow_compare_object_ids(
+    const void *left_pointer,
+    const void *right_pointer
+)
+{
+    const uint64_t left = *(const uint64_t *) left_pointer;
+    const uint64_t right = *(const uint64_t *) right_pointer;
+
+    return (left > right) - (left < right);
+}
+
 ii42_status
 ii42_document_cow_tree_validate(const ii42_document_cow_tree *tree)
 {
     const ii42_document_cow_object *root_object;
+    uint64_t *object_ids;
 
     if (tree == NULL ||
         tree->document_slot_count > UINT32_MAX ||
@@ -1358,6 +1382,15 @@ ii42_document_cow_tree_validate(const ii42_document_cow_tree *tree)
     {
         return II42_ERR_FORMAT;
     }
+    if (tree->object_count > SIZE_MAX / sizeof(*object_ids))
+    {
+        return II42_ERR_RANGE;
+    }
+    object_ids = malloc(tree->object_count * sizeof(*object_ids));
+    if (object_ids == NULL)
+    {
+        return II42_ERR_NOMEM;
+    }
     for (size_t index = 0; index < tree->object_count; index++)
     {
         const ii42_document_cow_object *object =
@@ -1369,17 +1402,26 @@ ii42_document_cow_tree_validate(const ii42_document_cow_tree *tree)
                 tree->root.owner_manifest_id ||
             ii42_document_cow_object_validate(object, false) != II42_OK)
         {
+            free(object_ids);
             return II42_ERR_FORMAT;
         }
-        for (size_t prior = 0; prior < index; prior++)
+        object_ids[index] = object->ref.object_id;
+    }
+    qsort(
+        object_ids,
+        tree->object_count,
+        sizeof(*object_ids),
+        ii42_document_cow_compare_object_ids
+    );
+    for (size_t index = 1; index < tree->object_count; index++)
+    {
+        if (object_ids[index - 1] == object_ids[index])
         {
-            if (tree->objects[prior].ref.object_id ==
-                object->ref.object_id)
-            {
-                return II42_ERR_FORMAT;
-            }
+            free(object_ids);
+            return II42_ERR_FORMAT;
         }
     }
+    free(object_ids);
     root_object =
         ii42_document_cow_tree_find_const_object(tree, &tree->root);
     if (root_object == NULL ||
@@ -4273,7 +4315,8 @@ ii42_document_cow_tree_prepare_object_for_storage(
     size_t *size_out
 )
 {
-    ii42_document_cow_object *object = NULL;
+    ii42_document_cow_ref ref = {0};
+    ii42_document_cow_object *object;
     uint8_t *bytes = NULL;
     size_t size = 0;
     uint64_t checksum;
@@ -4283,16 +4326,9 @@ ii42_document_cow_tree_prepare_object_for_storage(
     {
         return II42_ERR_INVALID;
     }
-    for (size_t index = 0; index < tree->object_count; index++)
-    {
-        if (tree->objects[index].ref.object_id == object_id &&
-            tree->objects[index].ref.owner_manifest_id ==
-                tree->root.owner_manifest_id)
-        {
-            object = &tree->objects[index];
-            break;
-        }
-    }
+    ref.object_id = object_id;
+    ref.owner_manifest_id = tree->root.owner_manifest_id;
+    object = ii42_document_cow_tree_find_object(tree, &ref);
     if (object == NULL)
     {
         return II42_ERR_FORMAT;
@@ -4364,23 +4400,17 @@ ii42_document_cow_tree_bind_object_storage(
     const ii42_segment_object_ref *storage_ref
 )
 {
-    ii42_document_cow_object *object = NULL;
+    ii42_document_cow_ref ref = {0};
+    ii42_document_cow_object *object;
     ii42_status status;
 
     if (tree == NULL)
     {
         return II42_ERR_INVALID;
     }
-    for (size_t index = 0; index < tree->object_count; index++)
-    {
-        if (tree->objects[index].ref.object_id == object_id &&
-            tree->objects[index].ref.owner_manifest_id ==
-                tree->root.owner_manifest_id)
-        {
-            object = &tree->objects[index];
-            break;
-        }
-    }
+    ref.object_id = object_id;
+    ref.owner_manifest_id = tree->root.owner_manifest_id;
+    object = ii42_document_cow_tree_find_object(tree, &ref);
     if (object == NULL)
     {
         return II42_ERR_FORMAT;

@@ -1416,16 +1416,23 @@ segments, not corpus size.
 Policy targets:
 
 - soft target: at most four extents per hot term;
-- hard target: at most eight extents per term;
+- structural target: at most eight extents per term;
+- checked format ceiling: thirty-two extents per term;
 - merge similarly sized segments;
 - avoid merging the largest segment for small incoming writes;
 - preserve enough free pages for foreground append;
 - rate-limit background write amplification.
 
-The soft and hard counts include every major, minor, and raw-tail read surface
-for that posting key. Structural convergence may leave one major, one minor,
-and a bounded tail; it need not pay for a major rewrite merely to reach the
-optional one-surface hot shape.
+The soft and structural counts include every major, minor, and raw-tail read
+surface for that posting key. A large initial build may temporarily exceed the
+structural target because PostgreSQL requires each serialized payload object
+to remain below its allocation limit. The 32-extent ceiling accommodates the
+observed 27-segment PubMed initial build while remaining a checked format
+bound, not a steady-state target. Such a generation is valid up to the checked
+format ceiling and is then ordinary mandatory convergence work.
+Structural convergence may leave one major, one minor, and a bounded tail; it
+need not pay for a major rewrite merely to reach the optional one-surface hot
+shape.
 
 Whole-segment compaction is preferred when a small contiguous descriptor range
 can remove pressure. It is not sufficient as the only escape hatch: extents

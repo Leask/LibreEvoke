@@ -688,6 +688,44 @@ ii42_am_read_meta(
     UnlockReleaseBuffer(buffer);
 }
 
+bool
+ii42_am_try_read_current_meta(
+    Relation indexRelation,
+    ii42_am_meta_page *meta_out
+)
+{
+    Buffer buffer;
+    Page page;
+    ii42_am_meta_page *meta;
+
+    if (indexRelation == NULL || meta_out == NULL ||
+        ii42_am_relation_nblocks(indexRelation) == 0)
+    {
+        return false;
+    }
+
+    buffer = ReadBufferExtended(indexRelation, MAIN_FORKNUM, 0, RBM_NORMAL, NULL);
+    LockBuffer(buffer, BUFFER_LOCK_SHARE);
+    page = BufferGetPage(buffer);
+    meta = (ii42_am_meta_page *) PageGetContents(page);
+
+    if (meta->magic != II42_AM_MAGIC ||
+        meta->version != II42_AM_VERSION ||
+        meta->page_kind != II42_AM_PAGE_META)
+    {
+        UnlockReleaseBuffer(buffer);
+        return false;
+    }
+
+    *meta_out = *meta;
+    ii42_am_normalize_meta_storage(
+        meta_out,
+        ii42_am_relation_nblocks(indexRelation)
+    );
+    UnlockReleaseBuffer(buffer);
+    return true;
+}
+
 static void
 ii42_am_update_meta_flags(
     Relation indexRelation,

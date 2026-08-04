@@ -3816,12 +3816,18 @@ def check_c_contract(errors: list[str]) -> None:
         rebuild_publisher_block = build_source[
             rebuild_publisher_start:rebuild_publisher_end
         ]
+        if '#define II42_AM_REBUILD_ID_SHIFT 11U' not in build_source:
+            errors.append(
+                f'{AM_BUILD_SOURCE_PATH.name}: rebuild ID namespace does '
+                'not reserve the checked multi-segment range'
+            )
         for required in (
             'const uint8 contract_hash[II42_SEGMENT_CONTRACT_HASH_BYTES]',
             'replacement == NULL || !replacement->index_valid',
-            'manifest_id = (rebuild_count << 2) | UINT64_C(1);',
-            'segment_id = (rebuild_count << 2) | UINT64_C(2);',
-            'active_l0_segment_id = (rebuild_count << 2) | UINT64_C(3);',
+            '(rebuild_count << II42_AM_REBUILD_ID_SHIFT) | UINT64_C(1);',
+            'first_segment_id = manifest_id + 1;',
+            'active_l0_segment_id = first_segment_id;',
+            'first_segment_id + cleanup->payload_count;',
             'memcpy(\n            manifest->contract_hash,',
             'ii42_segment_payload_build_lexical(',
             'ii42_segment_payload_attach_semantic(',

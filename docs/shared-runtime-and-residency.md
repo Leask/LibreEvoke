@@ -34,7 +34,6 @@ Semantic-enabled indexes are eventual-only and require:
 ```conf
 shared_preload_libraries = 'ii42'
 ii42.shared_runtime_size = '64MB'
-ii42.control_database = 'ii42_control'
 ii42.runtime_worker_count = 2
 ```
 
@@ -42,9 +41,11 @@ Release packages include the digest-locked milestone checkout. A per-index
 `model_path` or server-wide `ii42.sae_model_path` selects a different qualified
 checkout. Source installs must provision a checkout separately.
 
-Create the control database before restart. Size the arena and worker pool from
-measured model/session RSS, queue pressure, and optional residency. Every
-runtime worker can retain its own bounded session cache.
+Workers use the standard `postgres` database as their connection anchor by
+default. Set `ii42.control_database` only when `postgres` is unavailable or a
+different stable, connectable database is preferred. Size the arena and worker
+pool from measured model/session RSS, queue pressure, and optional residency.
+Every runtime worker can retain its own bounded session cache.
 
 If preload, arena, model checkout, provider, or runtime contract is invalid,
 `ii42_index_status(...)` reports a blocker and `ii42_search(...)` fails closed.

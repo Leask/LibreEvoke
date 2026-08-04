@@ -12,17 +12,18 @@ on every node. Configure the server before restart:
 ```conf
 shared_preload_libraries = 'ii42'
 ii42.shared_runtime_size = '64MB'
-ii42.control_database = 'ii42_control'
 ii42.runtime_worker_count = 2
 ```
 
-Create the control database once, restart PostgreSQL, and create the extension
-in the application database:
+Restart PostgreSQL and create the extension in the application database:
 
 ```sql
-CREATE DATABASE ii42_control;
 CREATE EXTENSION ii42;
 ```
+
+Workers use the standard `postgres` database as their connection anchor. Set
+`ii42.control_database` only when it is unavailable or a different stable,
+connectable database is preferred.
 
 The effective checkout resolves in this order: per-index `model_path`,
 `ii42.sae_model_path` (including its `II42_SAE_MODEL_PATH` process-startup

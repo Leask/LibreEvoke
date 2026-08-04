@@ -57,7 +57,6 @@ This prevents nested model thread pools from erasing request-level parallelism.
 ```conf
 shared_preload_libraries = 'ii42'
 ii42.shared_runtime_size = '64MB'
-ii42.control_database = 'ii42_control'
 ii42.runtime_worker_count = 2
 ii42.runtime_liveness_timeout = '5min'
 ii42.onnxruntime_session_cache_size = 1
@@ -68,9 +67,10 @@ The official package installs the milestone checkout in PostgreSQL's shared
 data directory. `ii42.sae_model_path` remains an optional server-wide override;
 `model_path` on an index has higher precedence.
 
-Create the stable, connectable control database before restart. Workers use it
-for catalog-safe runtime initialization and application-database discovery;
-they do not pin every application database.
+Workers use the standard `postgres` database for catalog-safe runtime
+initialization and application-database discovery; they do not pin every
+application database. Set `ii42.control_database` only when `postgres` is
+unavailable or a different stable, connectable database is preferred.
 
 ## Contract Handoff
 

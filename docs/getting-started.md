@@ -145,19 +145,14 @@ checkout. Before PostgreSQL starts, configure:
 ```conf
 shared_preload_libraries = 'ii42'
 ii42.shared_runtime_size = '64MB'
-ii42.control_database = 'ii42_control'
 ii42.runtime_worker_count = 2
 ```
 
-Create the control database once and restart PostgreSQL before creating an SAE
-index:
-
-```sql
-CREATE DATABASE ii42_control;
-```
-
-`CREATE DATABASE` must run outside a transaction block. Source installs do not
-download a model; provision a qualified checkout and set
+Restart PostgreSQL before creating an SAE index. Runtime workers use the
+standard `postgres` database as their connection anchor by default. Set
+`ii42.control_database` only if `postgres` is unavailable or a different
+stable, connectable database is preferred. Source installs do not download a
+model; provision a qualified checkout and set
 `ii42.sae_model_path`, or use the per-index `model_path` shown below.
 
 ### Single column
@@ -266,7 +261,7 @@ SELECT ii42_index_drop('docs_semantic_text_idx'::regclass);
 
 | Error or symptom | What to check |
 | --- | --- |
-| SAE reports that the shared runtime is unavailable | Configure `shared_preload_libraries`, a positive shared runtime size, create the control database, and restart PostgreSQL. |
+| SAE reports that the shared runtime is unavailable | Configure `shared_preload_libraries`, a positive shared runtime size, and restart PostgreSQL. Also verify that `postgres`, or the optional `ii42.control_database` override, is connectable. |
 | Model or artifact mismatch | Run `ii42_index_status(...)`; verify checkout files and digests on every primary and standby, then `REINDEX` if the contract changed. |
 | Multicolumn creation is rejected | Use homogeneous `text`, `varchar`, `text[]`, or `varchar[]` columns. |
 | `field_aware` creation is rejected | Use more than one homogeneous `text`, `varchar`, `text[]`, or `varchar[]` column. |

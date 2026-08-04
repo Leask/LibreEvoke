@@ -4242,6 +4242,7 @@ ii42_term_directory_deserialize(
     uint64_t total_size;
     uint64_t expected_extents_offset;
     uint64_t checksum;
+    uint32_t max_extents_per_term;
     uint32_t i;
     ii42_status status;
 
@@ -4253,8 +4254,17 @@ ii42_term_directory_deserialize(
     if (ii42_read_u32_le(bytes + 0) != II42_TERM_DIRECTORY_MAGIC ||
         ii42_read_u16_le(bytes + 4) != II42_TERM_DIRECTORY_VERSION ||
         ii42_read_u16_le(bytes + 6) != II42_TERM_DIRECTORY_HEADER_SIZE ||
-        ii42_read_u16_le(bytes + 8) != II42_TERM_EXTENT_DESCRIPTOR_SIZE ||
-        ii42_read_u32_le(bytes + 20) !=
+        ii42_read_u16_le(bytes + 8) != II42_TERM_EXTENT_DESCRIPTOR_SIZE)
+    {
+        return II42_ERR_FORMAT;
+    }
+
+    max_extents_per_term = ii42_read_u32_le(bytes + 20);
+    if (max_extents_per_term !=
+            II42_TERM_DIRECTORY_LEGACY_MAX_EXTENTS_PER_TERM &&
+        max_extents_per_term !=
+            II42_TERM_DIRECTORY_PREVIOUS_MAX_EXTENTS_PER_TERM &&
+        max_extents_per_term !=
             II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM)
     {
         return II42_ERR_FORMAT;
@@ -4327,6 +4337,17 @@ ii42_term_directory_deserialize(
             bytes + (size_t) offsets_offset +
                 (size_t) i * sizeof(uint64_t)
         );
+    }
+    for (i = 0; i < directory.vocab_size; i++)
+    {
+        if (directory.term_offsets[i + 1] <
+                directory.term_offsets[i] ||
+            directory.term_offsets[i + 1] -
+                directory.term_offsets[i] > max_extents_per_term)
+        {
+            ii42_term_directory_free(&directory);
+            return II42_ERR_FORMAT;
+        }
     }
     for (i = 0; i < directory.extent_count; i++)
     {
@@ -7568,6 +7589,555 @@ ii42_segment_payload_free(ii42_segment_payload *payload)
     free(payload->retirements);
     free(payload->semantic_states);
     memset(payload, 0, sizeof(*payload));
+}
+
+static uint64_t
+ii42_segment_payload_global_document_base(
+    const ii42_segment_payload *payload
+)
+{
+    if (payload->document_id_map != NULL)
+    {
+        return payload->document_id_map[0];
+    }
+    return payload->document_id_base;
+}
+
+static uint64_t
+ii42_segment_run_lower_bound(
+    const ii42_segment_payload *payload,
+    const ii42_segment_term_run *run,
+    uint32_t document_id
+)
+{
+    uint64_t low = run->posting_offset;
+    uint64_t high = run->posting_offset + run->posting_count;
+
+    while (low < high)
+    {
+        uint64_t middle = low + (high - low) / 2;
+
+        if (payload->indices[middle] < document_id)
+        {
+            low = middle + 1;
+        }
+        else
+        {
+            high = middle;
+        }
+    }
+    return low;
+}
+
+static ii42_status
+ii42_segment_payload_contiguous_validate(
+    const ii42_segment_payload *payload,
+    uint64_t *global_document_base_out
+)
+{
+    uint64_t global_document_base;
+
+    if (payload == NULL || global_document_base_out == NULL ||
+        payload->segment_id == 0 || payload->local_document_count == 0 ||
+        payload->version_count != payload->local_document_count ||
+        payload->versions == NULL || payload->retirement_count != 0 ||
+        payload->retirements != NULL || payload->semantic_state_count != 0 ||
+        payload->semantic_states != NULL || payload->block_count != 0 ||
+        payload->blocks != NULL ||
+        (payload->run_count > 0 && payload->runs == NULL) ||
+        (payload->posting_count > 0 &&
+         (payload->indices == NULL || payload->values == NULL)))
+    {
+        return II42_ERR_INVALID;
+    }
+    if ((payload->flags & II42_SEGMENT_PAYLOAD_FLAG_DOCUMENT_MAP) != 0)
+    {
+        if (payload->document_id_map == NULL)
+        {
+            return II42_ERR_FORMAT;
+        }
+    }
+    else if (payload->document_id_map != NULL)
+    {
+        return II42_ERR_FORMAT;
+    }
+
+    global_document_base = ii42_segment_payload_global_document_base(payload);
+    if (global_document_base > UINT32_MAX ||
+        global_document_base + payload->local_document_count >
+            (uint64_t) UINT32_MAX + 1)
+    {
+        return II42_ERR_RANGE;
+    }
+    for (uint32_t document_index = 0;
+         document_index < payload->local_document_count;
+         document_index++)
+    {
+        uint64_t expected_slot = global_document_base + document_index;
+
+        if (payload->versions[document_index].document_slot != expected_slot ||
+            (payload->document_id_map != NULL &&
+             payload->document_id_map[document_index] != expected_slot))
+        {
+            return II42_ERR_FORMAT;
+        }
+    }
+    for (uint32_t run_index = 0;
+         run_index < payload->run_count;
+         run_index++)
+    {
+        const ii42_segment_term_run *run = &payload->runs[run_index];
+
+        if (run->posting_count == 0 ||
+            run->posting_offset > payload->posting_count ||
+            run->posting_count >
+                payload->posting_count - run->posting_offset)
+        {
+            return II42_ERR_FORMAT;
+        }
+        for (uint64_t posting_index = run->posting_offset;
+             posting_index < run->posting_offset + run->posting_count;
+             posting_index++)
+        {
+            if (payload->indices[posting_index] >=
+                    payload->local_document_count ||
+                (posting_index > run->posting_offset &&
+                 payload->indices[posting_index - 1] >=
+                    payload->indices[posting_index]))
+            {
+                return II42_ERR_FORMAT;
+            }
+        }
+    }
+    *global_document_base_out = global_document_base;
+    return II42_OK;
+}
+
+static ii42_status
+ii42_segment_payload_block_transition_prefix_build(
+    const ii42_segment_payload *payload,
+    uint32_t **prefix_out
+)
+{
+    uint32_t *prefix;
+    uint64_t global_document_base;
+    uint32_t block_shift;
+
+    if (payload == NULL || prefix_out == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    *prefix_out = NULL;
+    if (payload->posting_count > SIZE_MAX / sizeof(*prefix))
+    {
+        return II42_ERR_RANGE;
+    }
+    block_shift = payload->block_shift == 0
+        ? II42_DEFAULT_POSTING_BLOCK_SHIFT
+        : payload->block_shift;
+    if (block_shift == 0 || block_shift >= 32)
+    {
+        return II42_ERR_FORMAT;
+    }
+    if (payload->posting_count == 0)
+    {
+        return II42_OK;
+    }
+    prefix = malloc(
+        (size_t) payload->posting_count * sizeof(*prefix)
+    );
+    if (prefix == NULL)
+    {
+        return II42_ERR_NOMEM;
+    }
+    global_document_base =
+        ii42_segment_payload_global_document_base(payload);
+    for (uint32_t run_index = 0;
+         run_index < payload->run_count;
+         run_index++)
+    {
+        const ii42_segment_term_run *run = &payload->runs[run_index];
+        uint64_t end = run->posting_offset + run->posting_count;
+        uint32_t previous_block = 0;
+
+        for (uint64_t posting_index = run->posting_offset;
+             posting_index < end;
+             posting_index++)
+        {
+            uint32_t block_id = (uint32_t) (
+                (global_document_base + payload->indices[posting_index])
+                >> block_shift
+            );
+
+            if (posting_index == run->posting_offset)
+            {
+                prefix[posting_index] = 0;
+            }
+            else
+            {
+                prefix[posting_index] = prefix[posting_index - 1] +
+                    (block_id != previous_block ? 1U : 0U);
+            }
+            previous_block = block_id;
+        }
+    }
+    *prefix_out = prefix;
+    return II42_OK;
+}
+
+static ii42_status
+ii42_segment_payload_contiguous_range_size(
+    const ii42_segment_payload *payload,
+    const uint32_t *block_transition_prefix,
+    uint32_t first_document,
+    uint32_t document_count,
+    size_t *size_out
+)
+{
+    uint64_t posting_count = 0;
+    uint64_t block_count = 0;
+    uint32_t run_count = 0;
+    uint32_t end_document;
+    size_t size = II42_SEGMENT_PAYLOAD_HEADER_SIZE;
+    size_t bytes;
+
+    if (payload == NULL || size_out == NULL ||
+        (payload->posting_count > 0 && block_transition_prefix == NULL) ||
+        document_count == 0 ||
+        first_document >= payload->local_document_count ||
+        document_count > payload->local_document_count - first_document)
+    {
+        return II42_ERR_INVALID;
+    }
+    end_document = first_document + document_count;
+    for (uint32_t run_index = 0;
+         run_index < payload->run_count;
+         run_index++)
+    {
+        const ii42_segment_term_run *run = &payload->runs[run_index];
+        uint64_t first_posting = ii42_segment_run_lower_bound(
+            payload,
+            run,
+            first_document
+        );
+        uint64_t end_posting = ii42_segment_run_lower_bound(
+            payload,
+            run,
+            end_document
+        );
+        uint64_t count = end_posting - first_posting;
+
+        if (count == 0)
+        {
+            continue;
+        }
+        if (posting_count > UINT64_MAX - count)
+        {
+            return II42_ERR_RANGE;
+        }
+        posting_count += count;
+        block_count += UINT64_C(1) +
+            block_transition_prefix[end_posting - 1] -
+            block_transition_prefix[first_posting];
+        run_count++;
+    }
+    if (!ii42_checked_mul_size(
+            run_count,
+            II42_SEGMENT_TERM_RUN_SIZE,
+            &bytes) ||
+        !ii42_checked_add_size(size, bytes, &size) ||
+        block_count > SIZE_MAX / II42_POSTING_BLOCK_RECORD_SIZE ||
+        !ii42_checked_add_size(
+            size,
+            (size_t) block_count * II42_POSTING_BLOCK_RECORD_SIZE,
+            &size) ||
+        posting_count > SIZE_MAX / (sizeof(uint32_t) * 2) ||
+        !ii42_checked_add_size(
+            size,
+            (size_t) posting_count * sizeof(uint32_t) * 2,
+            &size) ||
+        !ii42_checked_mul_size(
+            document_count,
+            II42_DOCUMENT_VERSION_RECORD_SIZE,
+            &bytes) ||
+        !ii42_checked_add_size(size, bytes, &size))
+    {
+        return II42_ERR_RANGE;
+    }
+    *size_out = size;
+    return II42_OK;
+}
+
+static ii42_status
+ii42_segment_payload_contiguous_range_build(
+    const ii42_segment_payload *source,
+    uint64_t segment_id,
+    uint64_t global_document_base,
+    uint32_t first_document,
+    uint32_t document_count,
+    ii42_segment_payload *payload_out
+)
+{
+    ii42_segment_payload payload;
+    uint32_t end_document = first_document + document_count;
+    uint32_t run_count = 0;
+    uint32_t run_cursor = 0;
+    uint64_t posting_count = 0;
+    uint64_t posting_cursor = 0;
+
+    ii42_segment_payload_init(&payload);
+    for (uint32_t run_index = 0;
+         run_index < source->run_count;
+         run_index++)
+    {
+        const ii42_segment_term_run *run = &source->runs[run_index];
+        uint64_t first_posting = ii42_segment_run_lower_bound(
+            source,
+            run,
+            first_document
+        );
+        uint64_t end_posting = ii42_segment_run_lower_bound(
+            source,
+            run,
+            end_document
+        );
+
+        if (end_posting > first_posting)
+        {
+            run_count++;
+            posting_count += end_posting - first_posting;
+        }
+    }
+    if (posting_count > SIZE_MAX / sizeof(*payload.indices) ||
+        posting_count > SIZE_MAX / sizeof(*payload.values))
+    {
+        return II42_ERR_RANGE;
+    }
+
+    payload.segment_id = segment_id;
+    payload.vocab_size = source->vocab_size;
+    payload.document_id_base = (uint32_t) (
+        global_document_base + first_document
+    );
+    payload.local_document_count = document_count;
+    payload.run_count = run_count;
+    payload.posting_count = posting_count;
+    payload.version_count = document_count;
+    if (run_count > 0)
+    {
+        payload.runs = calloc(run_count, sizeof(*payload.runs));
+    }
+    if (posting_count > 0)
+    {
+        payload.indices = malloc(
+            (size_t) posting_count * sizeof(*payload.indices)
+        );
+        payload.values = malloc(
+            (size_t) posting_count * sizeof(*payload.values)
+        );
+    }
+    payload.versions = malloc(
+        (size_t) document_count * sizeof(*payload.versions)
+    );
+    if ((run_count > 0 && payload.runs == NULL) ||
+        (posting_count > 0 &&
+         (payload.indices == NULL || payload.values == NULL)) ||
+        payload.versions == NULL)
+    {
+        ii42_segment_payload_free(&payload);
+        return II42_ERR_NOMEM;
+    }
+
+    for (uint32_t run_index = 0;
+         run_index < source->run_count;
+         run_index++)
+    {
+        const ii42_segment_term_run *source_run = &source->runs[run_index];
+        uint64_t first_posting = ii42_segment_run_lower_bound(
+            source,
+            source_run,
+            first_document
+        );
+        uint64_t end_posting = ii42_segment_run_lower_bound(
+            source,
+            source_run,
+            end_document
+        );
+        uint64_t count = end_posting - first_posting;
+        ii42_segment_term_run *run;
+
+        if (count == 0)
+        {
+            continue;
+        }
+        run = &payload.runs[run_cursor++];
+        run->term_id = source_run->term_id;
+        run->kind = source_run->kind;
+        run->posting_offset = posting_cursor;
+        run->posting_count = count;
+        for (uint64_t source_posting = first_posting;
+             source_posting < end_posting;
+             source_posting++)
+        {
+            payload.indices[posting_cursor] =
+                source->indices[source_posting] - first_document;
+            payload.values[posting_cursor] =
+                source->values[source_posting];
+            posting_cursor++;
+        }
+    }
+    memcpy(
+        payload.versions,
+        &source->versions[first_document],
+        (size_t) document_count * sizeof(*payload.versions)
+    );
+    if (run_cursor != run_count || posting_cursor != posting_count)
+    {
+        ii42_segment_payload_free(&payload);
+        return II42_ERR_FORMAT;
+    }
+    ii42_segment_payload_free(payload_out);
+    *payload_out = payload;
+    return II42_OK;
+}
+
+ii42_status
+ii42_segment_payload_partition_contiguous(
+    ii42_segment_payload *payload,
+    uint64_t first_segment_id,
+    size_t max_bytes,
+    ii42_segment_payload **payloads_out,
+    uint32_t *payload_count_out
+)
+{
+    ii42_segment_payload *payloads = NULL;
+    uint32_t *boundaries = NULL;
+    uint32_t *block_transition_prefix = NULL;
+    uint64_t global_document_base = 0;
+    uint32_t payload_count = 0;
+    uint32_t first_document = 0;
+    ii42_status status;
+
+    if (payloads_out == NULL || payload_count_out == NULL ||
+        first_segment_id == 0 || max_bytes == 0)
+    {
+        return II42_ERR_INVALID;
+    }
+    *payloads_out = NULL;
+    *payload_count_out = 0;
+    status = ii42_segment_payload_contiguous_validate(
+        payload,
+        &global_document_base
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    status = ii42_segment_payload_block_transition_prefix_build(
+        payload,
+        &block_transition_prefix
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    boundaries = calloc(
+        (size_t) II42_SEGMENT_MANIFEST_MAX_SEGMENTS + 1,
+        sizeof(*boundaries)
+    );
+    if (boundaries == NULL)
+    {
+        free(block_transition_prefix);
+        return II42_ERR_NOMEM;
+    }
+    boundaries[0] = 0;
+    while (first_document < payload->local_document_count)
+    {
+        uint32_t low = first_document + 1;
+        uint32_t high = payload->local_document_count;
+        uint32_t best = first_document;
+
+        while (low <= high)
+        {
+            uint32_t middle = low + (high - low) / 2;
+            size_t size = 0;
+
+            status = ii42_segment_payload_contiguous_range_size(
+                payload,
+                block_transition_prefix,
+                first_document,
+                middle - first_document,
+                &size
+            );
+            if (status != II42_OK)
+            {
+                free(block_transition_prefix);
+                free(boundaries);
+                return status;
+            }
+            if (size <= max_bytes)
+            {
+                best = middle;
+                low = middle + 1;
+            }
+            else
+            {
+                high = middle - 1;
+            }
+        }
+        if (best == first_document ||
+            payload_count == II42_SEGMENT_MANIFEST_MAX_SEGMENTS ||
+            first_segment_id > UINT64_MAX - payload_count)
+        {
+            free(block_transition_prefix);
+            free(boundaries);
+            return II42_ERR_RANGE;
+        }
+        payload_count++;
+        boundaries[payload_count] = best;
+        first_document = best;
+    }
+
+    payloads = calloc(payload_count, sizeof(*payloads));
+    if (payloads == NULL)
+    {
+        free(block_transition_prefix);
+        free(boundaries);
+        return II42_ERR_NOMEM;
+    }
+    for (uint32_t payload_index = 0;
+         payload_index < payload_count;
+         payload_index++)
+    {
+        ii42_segment_payload_init(&payloads[payload_index]);
+        status = ii42_segment_payload_contiguous_range_build(
+            payload,
+            first_segment_id + payload_index,
+            global_document_base,
+            boundaries[payload_index],
+            boundaries[payload_index + 1] - boundaries[payload_index],
+            &payloads[payload_index]
+        );
+        if (status != II42_OK)
+        {
+            for (uint32_t free_index = 0;
+                 free_index <= payload_index;
+                 free_index++)
+            {
+                ii42_segment_payload_free(&payloads[free_index]);
+            }
+            free(payloads);
+            free(block_transition_prefix);
+            free(boundaries);
+            return status;
+        }
+    }
+    free(block_transition_prefix);
+    free(boundaries);
+    ii42_segment_payload_free(payload);
+    *payloads_out = payloads;
+    *payload_count_out = payload_count;
+    return II42_OK;
 }
 
 uint32_t

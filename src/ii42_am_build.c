@@ -3,6 +3,7 @@
 #include <stdlib.h>
 
 #include "catalog/storage.h"
+#include "utils/memutils.h"
 
 #include "ii42_am_build.h"
 #include "ii42_am_meta.h"
@@ -21,6 +22,14 @@
     (UINT64_C(512) * 1024 * 1024)
 #define II42_AM_SEMANTIC_BUILD_FIXED_WORKSPACE_BYTES \
     (UINT64_C(32) * 1024 * 1024)
+#define II42_AM_REBUILD_ID_SHIFT 11U
+#define II42_AM_REBUILD_SEGMENT_TARGET_BYTES \
+    ((size_t) 1008 * 1024 * 1024)
+
+StaticAssertDecl(
+    II42_AM_REBUILD_SEGMENT_TARGET_BYTES < MaxAllocSize,
+    "rebuild segment payloads must fit in one PostgreSQL allocation"
+);
 
 void
 ii42_am_rebuild_output_release(ii42_am_rebuild_output *output)
@@ -92,12 +101,13 @@ ii42_am_publish_replacement_segments(
         ii42_segment_manifest manifest;
         ii42_segment_query_contract query_contract;
         ii42_segment_payload payload;
+        ii42_segment_payload *payloads;
+        uint32 payload_count;
         ii42_document_version_record *versions;
     } *cleanup;
     ii42_segment_read_root root;
-    ii42_segment_descriptor *segment = NULL;
     uint64 manifest_id;
-    uint64 segment_id;
+    uint64 first_segment_id;
     uint64 active_l0_segment_id;
     uint64 total_document_length = 0;
     ii42_status status;
@@ -121,14 +131,15 @@ ii42_am_publish_replacement_segments(
           replacement->segment_semantic_input_fingerprint_count != 0)) ||
         replacement->num_docs > UINT32_MAX ||
         rebuild_count == 0 ||
-        rebuild_count > (UINT64_MAX >> 2))
+        rebuild_count > (UINT64_MAX >> II42_AM_REBUILD_ID_SHIFT))
     {
         ereport(ERROR, (errmsg("invalid ii42 convergent replacement")));
     }
 
-    manifest_id = (rebuild_count << 2) | UINT64_C(1);
-    segment_id = (rebuild_count << 2) | UINT64_C(2);
-    active_l0_segment_id = (rebuild_count << 2) | UINT64_C(3);
+    manifest_id =
+        (rebuild_count << II42_AM_REBUILD_ID_SHIFT) | UINT64_C(1);
+    first_segment_id = manifest_id + 1;
+    active_l0_segment_id = first_segment_id;
     cleanup = palloc0(sizeof(*cleanup));
     ii42_segment_manifest_init(&cleanup->manifest);
     ii42_segment_query_contract_init(&cleanup->query_contract);
@@ -206,15 +217,9 @@ ii42_am_publish_replacement_segments(
         }
         if (replacement->num_docs > 0)
         {
-            manifest->segment_count = 1;
-            manifest->segments = calloc(1, sizeof(*manifest->segments));
             cleanup->versions = palloc0(
                 replacement->num_docs * sizeof(*cleanup->versions)
             );
-            if (manifest->segments == NULL)
-            {
-                ereport(ERROR, (errmsg("out of memory")));
-            }
 
             for (document_index = 0;
                  document_index < replacement->num_docs;
@@ -285,23 +290,9 @@ ii42_am_publish_replacement_segments(
                 total_document_length += version->document_length;
             }
 
-            segment = &manifest->segments[0];
-            segment->segment_id = segment_id;
-            segment->min_sequence = 1;
-            segment->max_sequence = replacement->num_docs;
-            segment->document_count = replacement->num_docs;
-            segment->total_document_length = total_document_length;
-            segment->document_slot_count = replacement->num_docs;
-            segment->flags =
-                II42_SEGMENT_FLAG_SEALED |
-                II42_SEGMENT_FLAG_LEXICAL;
-            if (replacement->segment_sae)
-            {
-                segment->flags |= II42_SEGMENT_FLAG_SEMANTIC;
-            }
             status = ii42_segment_payload_build_lexical(
                 index,
-                segment_id,
+                first_segment_id,
                 0,
                 cleanup->versions,
                 replacement->num_docs,
@@ -345,11 +336,97 @@ ii42_am_publish_replacement_segments(
                     );
                 }
             }
-            segment->posting_count = cleanup->payload.posting_count;
-            segment->document_slot_count =
-                cleanup->payload.local_document_count;
-            segment->semantic_state_count =
-                cleanup->payload.semantic_state_count;
+            status = ii42_segment_payload_partition_contiguous(
+                &cleanup->payload,
+                first_segment_id,
+                II42_AM_REBUILD_SEGMENT_TARGET_BYTES,
+                &cleanup->payloads,
+                &cleanup->payload_count
+            );
+            if (status != II42_OK || cleanup->payload_count == 0)
+            {
+                ereport(
+                    ERROR,
+                    (
+                        errmsg("failed to partition ii42 rebuild payload"),
+                        errdetail(
+                            "Validation failed: %s.",
+                            ii42_strerror(status)
+                        )
+                    )
+                );
+            }
+            if (cleanup->payload_count >
+                II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM)
+            {
+                ereport(
+                    ERROR,
+                    (
+                        errmsg(
+                            "ii42 rebuild requires too many initial "
+                            "segments"
+                        ),
+                        errdetail(
+                            "The rebuild produced %u segments, but the "
+                            "term directory supports at most %u extents "
+                            "per term.",
+                            cleanup->payload_count,
+                            II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM
+                        )
+                    )
+                );
+            }
+            manifest->segment_count = cleanup->payload_count;
+            manifest->segments = calloc(
+                manifest->segment_count,
+                sizeof(*manifest->segments)
+            );
+            if (manifest->segments == NULL)
+            {
+                ereport(ERROR, (errmsg("out of memory")));
+            }
+            for (uint32 payload_index = 0;
+                 payload_index < cleanup->payload_count;
+                 payload_index++)
+            {
+                const ii42_segment_payload *payload =
+                    &cleanup->payloads[payload_index];
+                ii42_segment_descriptor *segment =
+                    &manifest->segments[payload_index];
+                uint64 segment_document_length = 0;
+
+                segment->segment_id = payload->segment_id;
+                segment->min_sequence =
+                    (uint64) payload->document_id_base + 1;
+                segment->max_sequence =
+                    (uint64) payload->document_id_base +
+                    payload->local_document_count;
+                segment->document_count = payload->local_document_count;
+                segment->first_document_slot =
+                    payload->document_id_base;
+                segment->document_slot_count =
+                    payload->local_document_count;
+                segment->posting_count = payload->posting_count;
+                segment->semantic_state_count =
+                    payload->semantic_state_count;
+                segment->flags =
+                    II42_SEGMENT_FLAG_SEALED |
+                    II42_SEGMENT_FLAG_LEXICAL;
+                if (replacement->segment_sae)
+                {
+                    segment->flags |= II42_SEGMENT_FLAG_SEMANTIC;
+                }
+                for (uint32 version_index = 0;
+                     version_index < payload->version_count;
+                     version_index++)
+                {
+                    segment_document_length +=
+                        payload->versions[version_index].document_length;
+                }
+                segment->total_document_length = segment_document_length;
+            }
+            active_l0_segment_id =
+                first_segment_id + cleanup->payload_count;
         }
         manifest->total_document_length = total_document_length;
         status = ii42_segment_query_contract_build(
@@ -375,7 +452,7 @@ ii42_am_publish_replacement_segments(
             fork_number,
             manifest,
             &cleanup->query_contract,
-            manifest->segment_count == 0 ? NULL : &cleanup->payload,
+            manifest->segment_count == 0 ? NULL : cleanup->payloads,
             manifest->segment_count,
             active_l0_segment_id,
             manifest->max_sequence + 1,
@@ -397,6 +474,18 @@ ii42_am_publish_replacement_segments(
         if (cleanup->versions != NULL)
         {
             pfree(cleanup->versions);
+        }
+        if (cleanup->payloads != NULL)
+        {
+            for (uint32 payload_index = 0;
+                 payload_index < cleanup->payload_count;
+                 payload_index++)
+            {
+                ii42_segment_payload_free(
+                    &cleanup->payloads[payload_index]
+                );
+            }
+            free(cleanup->payloads);
         }
         ii42_segment_payload_free(&cleanup->payload);
         ii42_segment_query_contract_free(&cleanup->query_contract);

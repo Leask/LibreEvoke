@@ -4153,10 +4153,11 @@ ii42_am_init_gucs(void)
 
     DefineCustomStringVariable(
         "ii42.control_database",
-        "Sets the stable control database used by cluster-level ii42 workers.",
+        "Overrides the stable database used by cluster-level ii42 workers.",
         "The runtime pool connects here only for PostgreSQL backend runtime "
         "initialization; model sessions remain worker-owned. The maintenance "
-        "supervisor uses the same database to enumerate application databases.",
+        "supervisor uses the same database to enumerate application databases. "
+        "The standard postgres database is used by default.",
         &ii42_control_database,
         "postgres",
         PGC_POSTMASTER,
@@ -36025,7 +36026,10 @@ ii42_am_get_background_due_candidate(
             bool semantic_due = false;
             bool workload_fold_due = false;
 
-            ii42_am_read_meta(indexRelation, &meta);
+            if (!ii42_am_try_read_current_meta(indexRelation, &meta))
+            {
+                goto maintenance_candidate_done;
+            }
             if (!ii42_am_meta_uses_convergent_segment_storage(&meta))
             {
                 goto maintenance_candidate_done;
@@ -37099,6 +37103,7 @@ ii42_maintenance_supervisor_main(Datum main_arg)
                     "SELECT oid "
                     "FROM pg_catalog.pg_database "
                     "WHERE datallowconn AND NOT datistemplate "
+                    "AND datconnlimit <> -2 "
                     "ORDER BY oid",
                     true,
                     0

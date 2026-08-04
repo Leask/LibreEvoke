@@ -38,6 +38,80 @@
         }                                                                       \
     } while (0)
 
+static uint32_t
+test_read_u32_le(const uint8_t *bytes)
+{
+    return (uint32_t) bytes[0] |
+        ((uint32_t) bytes[1] << 8) |
+        ((uint32_t) bytes[2] << 16) |
+        ((uint32_t) bytes[3] << 24);
+}
+
+static void
+test_write_u16_le(uint8_t *bytes, uint16_t value)
+{
+    bytes[0] = (uint8_t) value;
+    bytes[1] = (uint8_t) (value >> 8);
+}
+
+static void
+test_write_u32_le(uint8_t *bytes, uint32_t value)
+{
+    for (uint32_t index = 0; index < 4; index++)
+    {
+        bytes[index] = (uint8_t) (value >> (index * 8));
+    }
+}
+
+static void
+test_write_u64_le(uint8_t *bytes, uint64_t value)
+{
+    for (uint32_t index = 0; index < 8; index++)
+    {
+        bytes[index] = (uint8_t) (value >> (index * 8));
+    }
+}
+
+static uint64_t
+test_term_directory_checksum(const uint8_t *bytes, size_t size)
+{
+    const size_t checksum_offset = 48;
+    uint64_t checksum = UINT64_C(14695981039346656037);
+
+    for (size_t index = 0; index < size; index++)
+    {
+        uint8_t value =
+            index >= checksum_offset &&
+            index < checksum_offset + sizeof(uint64_t)
+                ? 0
+                : bytes[index];
+
+        checksum ^= value;
+        checksum *= UINT64_C(1099511628211);
+    }
+    return checksum;
+}
+
+static uint64_t
+test_term_cow_checksum(const uint8_t *bytes, size_t size)
+{
+    const size_t checksum_offset = 56;
+    uint64_t checksum = UINT64_C(14695981039346656037);
+
+    for (size_t index = 0; index < size; index++)
+    {
+        uint8_t value =
+            index >= checksum_offset &&
+            index < checksum_offset + sizeof(uint64_t)
+                ? 0
+                : bytes[index];
+
+        checksum ^= value;
+        checksum *= UINT64_C(1099511628211);
+    }
+    return checksum;
+}
+
 static void
 assert_float_close(float actual, float expected)
 {
@@ -2216,6 +2290,39 @@ test_term_directory_roundtrip_and_validation(void)
     mutated = malloc(size);
     ASSERT_TRUE(mutated != NULL);
     memcpy(mutated, bytes, size);
+    test_write_u32_le(
+        mutated + 20,
+        II42_TERM_DIRECTORY_PREVIOUS_MAX_EXTENTS_PER_TERM
+    );
+    test_write_u64_le(mutated + 48, 0);
+    test_write_u64_le(
+        mutated + 48,
+        test_term_directory_checksum(mutated, size)
+    );
+    ASSERT_STATUS_OK(ii42_term_directory_deserialize(
+        mutated,
+        size,
+        &manifest,
+        &restored
+    ));
+    memcpy(mutated, bytes, size);
+    test_write_u32_le(
+        mutated + 20,
+        II42_TERM_DIRECTORY_LEGACY_MAX_EXTENTS_PER_TERM
+    );
+    test_write_u64_le(mutated + 48, 0);
+    test_write_u64_le(
+        mutated + 48,
+        test_term_directory_checksum(mutated, size)
+    );
+    ASSERT_STATUS_OK(ii42_term_directory_deserialize(
+        mutated,
+        size,
+        &manifest,
+        &restored
+    ));
+
+    memcpy(mutated, bytes, size);
     mutated[size - 1] ^= 0x1U;
     ASSERT_TRUE(ii42_term_directory_deserialize(
         mutated,
@@ -3428,6 +3535,207 @@ test_semantic_state_segment_and_merge(void)
     ii42_segment_payload_free(&filtered);
     ii42_segment_payload_free(&merged);
     ii42_segment_manifest_free(&manifest);
+}
+
+static void
+test_contiguous_rebuild_payload_partition(void)
+{
+    ii42_segment_manifest manifest;
+    ii42_segment_payload source;
+    ii42_segment_payload *parts = NULL;
+    uint32_t part_count = 0;
+    uint32_t indices[] = {0, 1, 2, 3, 0, 2};
+    ii42_segment_term_run runs[] = {
+        {
+            .term_id = 0,
+            .kind = II42_POSTING_EXTENT_LEXICAL_NEUTRAL,
+            .posting_offset = 0,
+            .posting_count = 4
+        },
+        {
+            .term_id = 3,
+            .kind = II42_POSTING_EXTENT_SEMANTIC_IMPACT,
+            .posting_offset = 4,
+            .posting_count = 2
+        }
+    };
+
+    ii42_segment_manifest_init(&manifest);
+    ii42_segment_payload_init(&source);
+    source.segment_id = 5;
+    source.vocab_size = 4;
+    source.document_id_base = 10;
+    source.local_document_count = 4;
+    source.run_count = 2;
+    source.posting_count = 6;
+    source.version_count = 4;
+    source.runs = malloc(sizeof(runs));
+    source.indices = malloc(sizeof(indices));
+    source.values = calloc(6, sizeof(*source.values));
+    source.versions = calloc(4, sizeof(*source.versions));
+    ASSERT_TRUE(source.runs != NULL);
+    ASSERT_TRUE(source.indices != NULL);
+    ASSERT_TRUE(source.values != NULL);
+    ASSERT_TRUE(source.versions != NULL);
+    memcpy(source.runs, runs, sizeof(runs));
+    memcpy(source.indices, indices, sizeof(indices));
+    for (uint32_t document_index = 0; document_index < 4; document_index++)
+    {
+        source.versions[document_index].document_slot = 10 + document_index;
+        source.versions[document_index].born_sequence = 11 + document_index;
+        source.versions[document_index].document_length = 2;
+        source.versions[document_index].heap_offset = 1;
+        source.versions[document_index].flags =
+            II42_DOCUMENT_VERSION_FLAG_FROZEN_XID |
+            II42_DOCUMENT_VERSION_FLAG_SEMANTIC_COMPLETE;
+    }
+    for (uint32_t posting_index = 0; posting_index < 4; posting_index++)
+    {
+        source.values[posting_index].term_frequency = 1;
+    }
+    source.values[4].impact = 0.5f;
+    source.values[5].impact = 0.75f;
+
+    ASSERT_STATUS_OK(ii42_segment_payload_partition_contiguous(
+        &source,
+        20,
+        500,
+        &parts,
+        &part_count
+    ));
+    ASSERT_TRUE(source.segment_id == 0);
+    ASSERT_TRUE(part_count == 2);
+    ASSERT_TRUE(parts[0].segment_id == 20);
+    ASSERT_TRUE(parts[0].document_id_base == 10);
+    ASSERT_TRUE(parts[0].local_document_count == 2);
+    ASSERT_TRUE(parts[0].posting_count == 3);
+    ASSERT_TRUE(parts[1].segment_id == 21);
+    ASSERT_TRUE(parts[1].document_id_base == 12);
+    ASSERT_TRUE(parts[1].local_document_count == 2);
+    ASSERT_TRUE(parts[1].posting_count == 3);
+    ASSERT_TRUE(parts[0].indices[0] == 0);
+    ASSERT_TRUE(parts[0].indices[1] == 1);
+    ASSERT_TRUE(parts[1].indices[0] == 0);
+    ASSERT_TRUE(parts[1].indices[1] == 1);
+
+    manifest.manifest_id = 19;
+    manifest.vocab_size = 4;
+    manifest.document_slot_count = 14;
+    manifest.segment_count = part_count;
+    manifest.segments = calloc(part_count, sizeof(*manifest.segments));
+    ASSERT_TRUE(manifest.segments != NULL);
+    for (uint32_t part_index = 0; part_index < part_count; part_index++)
+    {
+        ii42_segment_descriptor *descriptor =
+            &manifest.segments[part_index];
+        uint8_t *bytes = NULL;
+        size_t size = 0;
+        uint64_t checksum = 0;
+
+        descriptor->segment_id = parts[part_index].segment_id;
+        descriptor->min_sequence =
+            parts[part_index].versions[0].born_sequence;
+        descriptor->max_sequence =
+            parts[part_index].versions[
+                parts[part_index].version_count - 1
+            ].born_sequence;
+        descriptor->first_document_slot =
+            parts[part_index].document_id_base;
+        descriptor->document_count =
+            parts[part_index].local_document_count;
+        descriptor->document_slot_count =
+            parts[part_index].local_document_count;
+        descriptor->posting_count = parts[part_index].posting_count;
+        descriptor->total_document_length =
+            (uint64_t) parts[part_index].local_document_count * 2;
+        descriptor->flags =
+            II42_SEGMENT_FLAG_SEALED |
+            II42_SEGMENT_FLAG_LEXICAL |
+            II42_SEGMENT_FLAG_SEMANTIC;
+        ASSERT_STATUS_OK(ii42_segment_payload_validate(
+            &parts[part_index],
+            &manifest,
+            descriptor
+        ));
+        ASSERT_STATUS_OK(ii42_segment_payload_serialize(
+            &parts[part_index],
+            &manifest,
+            descriptor,
+            &bytes,
+            &size,
+            &checksum
+        ));
+        ASSERT_TRUE(bytes != NULL);
+        ASSERT_TRUE(size <= 500);
+        ASSERT_TRUE(checksum != 0);
+        free(bytes);
+        ii42_segment_payload_free(&parts[part_index]);
+    }
+    free(parts);
+    ii42_segment_manifest_free(&manifest);
+}
+
+static void
+test_sparse_contiguous_rebuild_payload_partition(void)
+{
+    ii42_segment_payload source;
+    ii42_segment_payload *parts = NULL;
+    uint32_t part_count = 0;
+    uint32_t sparse_documents[] = {0, 300, 599};
+
+    ii42_segment_payload_init(&source);
+    source.segment_id = 30;
+    source.vocab_size = 1;
+    source.local_document_count = 600;
+    source.run_count = 1;
+    source.posting_count = 3;
+    source.version_count = 600;
+    source.runs = calloc(1, sizeof(*source.runs));
+    source.indices = malloc(sizeof(sparse_documents));
+    source.values = calloc(3, sizeof(*source.values));
+    source.versions = calloc(600, sizeof(*source.versions));
+    ASSERT_TRUE(source.runs != NULL);
+    ASSERT_TRUE(source.indices != NULL);
+    ASSERT_TRUE(source.values != NULL);
+    ASSERT_TRUE(source.versions != NULL);
+    source.runs[0].term_id = 0;
+    source.runs[0].kind = II42_POSTING_EXTENT_LEXICAL_NEUTRAL;
+    source.runs[0].posting_count = 3;
+    memcpy(source.indices, sparse_documents, sizeof(sparse_documents));
+    for (uint32_t posting_index = 0; posting_index < 3; posting_index++)
+    {
+        source.values[posting_index].term_frequency = 1;
+    }
+    for (uint32_t document_index = 0;
+         document_index < source.local_document_count;
+         document_index++)
+    {
+        source.versions[document_index].document_slot = document_index;
+        source.versions[document_index].born_sequence = document_index + 1;
+        source.versions[document_index].document_length = 1;
+        source.versions[document_index].heap_offset = 1;
+        source.versions[document_index].flags =
+            II42_DOCUMENT_VERSION_FLAG_FROZEN_XID;
+    }
+
+    ASSERT_STATUS_OK(ii42_segment_payload_partition_contiguous(
+        &source,
+        31,
+        29100,
+        &parts,
+        &part_count
+    ));
+    ASSERT_TRUE(part_count == 2);
+    ASSERT_TRUE(parts[0].local_document_count < 600);
+    ASSERT_TRUE(
+        parts[0].local_document_count +
+        parts[1].local_document_count == 600
+    );
+    for (uint32_t part_index = 0; part_index < part_count; part_index++)
+    {
+        ii42_segment_payload_free(&parts[part_index]);
+    }
+    free(parts);
 }
 
 static void
@@ -7450,8 +7758,12 @@ test_term_cow_tree_incremental_append(void)
     uint32_t *materialized_frequencies = NULL;
     uint32_t *external_frequencies = NULL;
     uint8_t *bytes = NULL;
+    uint8_t *previous_bytes = NULL;
+    uint8_t *legacy_bytes = NULL;
     uint8_t *mutated = NULL;
     size_t size = 0;
+    size_t previous_size = 0;
+    size_t legacy_size = 0;
     size_t old_object_count;
     uint32_t next_block = 200;
     ii42_term_cow_object restored;
@@ -7667,6 +7979,96 @@ test_term_cow_tree_incremental_append(void)
     ASSERT_TRUE(
         restored.ref.kind == II42_TERM_COW_OBJECT_LEAF
     );
+    {
+        const size_t header_size = 64;
+        const size_t record_size = 248;
+        const size_t extent_size = 32;
+        uint32_t record_count = test_read_u32_le(bytes + 12);
+        size_t records_size = (size_t) record_count * record_size;
+        size_t current_extents_offset = header_size + records_size;
+        size_t previous_extents_offset = current_extents_offset;
+        size_t legacy_extents_offset = current_extents_offset;
+
+        previous_size = previous_extents_offset +
+            (size_t) record_count *
+                II42_TERM_DIRECTORY_PREVIOUS_MAX_EXTENTS_PER_TERM *
+                extent_size;
+        previous_bytes = calloc(previous_size, 1);
+        ASSERT_TRUE(previous_bytes != NULL);
+        memcpy(previous_bytes, bytes, current_extents_offset);
+        for (uint32_t record_index = 0;
+             record_index < record_count;
+             record_index++)
+        {
+            memcpy(
+                previous_bytes + previous_extents_offset +
+                    (size_t) record_index *
+                        II42_TERM_DIRECTORY_PREVIOUS_MAX_EXTENTS_PER_TERM *
+                        extent_size,
+                bytes + current_extents_offset +
+                    (size_t) record_index *
+                        II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM *
+                        extent_size,
+                II42_TERM_DIRECTORY_PREVIOUS_MAX_EXTENTS_PER_TERM *
+                    extent_size
+            );
+        }
+        test_write_u16_le(previous_bytes + 4, 7);
+        test_write_u64_le(previous_bytes + 32, previous_size);
+        test_write_u64_le(previous_bytes + 56, 0);
+        test_write_u64_le(
+            previous_bytes + 56,
+            test_term_cow_checksum(previous_bytes, previous_size)
+        );
+        ASSERT_STATUS_OK(ii42_term_cow_object_deserialize(
+            previous_bytes,
+            previous_size,
+            &restored
+        ));
+        ASSERT_TRUE(
+            restored.ref.kind == II42_TERM_COW_OBJECT_LEAF
+        );
+
+        legacy_size = legacy_extents_offset +
+            (size_t) record_count *
+                II42_TERM_DIRECTORY_LEGACY_MAX_EXTENTS_PER_TERM *
+                extent_size;
+        legacy_bytes = calloc(legacy_size, 1);
+        ASSERT_TRUE(legacy_bytes != NULL);
+        memcpy(legacy_bytes, bytes, current_extents_offset);
+        for (uint32_t record_index = 0;
+             record_index < record_count;
+             record_index++)
+        {
+            memcpy(
+                legacy_bytes + legacy_extents_offset +
+                    (size_t) record_index *
+                        II42_TERM_DIRECTORY_LEGACY_MAX_EXTENTS_PER_TERM *
+                        extent_size,
+                bytes + current_extents_offset +
+                    (size_t) record_index *
+                        II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM *
+                        extent_size,
+                II42_TERM_DIRECTORY_LEGACY_MAX_EXTENTS_PER_TERM *
+                    extent_size
+            );
+        }
+        test_write_u16_le(legacy_bytes + 4, 6);
+        test_write_u64_le(legacy_bytes + 32, legacy_size);
+        test_write_u64_le(legacy_bytes + 56, 0);
+        test_write_u64_le(
+            legacy_bytes + 56,
+            test_term_cow_checksum(legacy_bytes, legacy_size)
+        );
+        ASSERT_STATUS_OK(ii42_term_cow_object_deserialize(
+            legacy_bytes,
+            legacy_size,
+            &restored
+        ));
+        ASSERT_TRUE(
+            restored.ref.kind == II42_TERM_COW_OBJECT_LEAF
+        );
+    }
     mutated = malloc(size);
     ASSERT_TRUE(mutated != NULL);
     memcpy(mutated, bytes, size);
@@ -7679,6 +8081,10 @@ test_term_cow_tree_incremental_append(void)
 
     free(bytes);
     bytes = NULL;
+    free(previous_bytes);
+    previous_bytes = NULL;
+    free(legacy_bytes);
+    legacy_bytes = NULL;
     free(mutated);
     mutated = NULL;
 
@@ -8149,6 +8555,46 @@ test_document_cow_record_identity_equality(void)
     candidate.event_residency++;
     ASSERT_TRUE(!ii42_document_cow_records_equal(&source, &candidate));
     ASSERT_TRUE(!ii42_document_cow_records_equal(NULL, &candidate));
+}
+
+static void
+test_document_cow_tree_duplicate_object_guard(void)
+{
+    ii42_document_cow_record records[40];
+    ii42_document_cow_record found;
+    ii42_document_cow_tree tree;
+    ii42_document_cow_object saved_object;
+    uint64_t saved_object_id;
+
+    ii42_document_cow_tree_init(&tree);
+    for (uint64_t slot = 0; slot < 40; slot++)
+    {
+        initialize_document_cow_record(&records[slot], slot, false);
+    }
+    ASSERT_STATUS_OK(ii42_document_cow_tree_build(
+        records,
+        40,
+        1,
+        &tree
+    ));
+    ASSERT_TRUE(tree.object_count > 3);
+
+    saved_object = tree.objects[0];
+    tree.objects[0] = tree.objects[tree.object_count - 1];
+    tree.objects[tree.object_count - 1] = saved_object;
+    ASSERT_STATUS_OK(ii42_document_cow_tree_validate(&tree));
+    ASSERT_STATUS_OK(ii42_document_cow_tree_lookup(&tree, 0, &found));
+    ASSERT_TRUE(found.version.document_slot == 0);
+
+    saved_object_id = tree.objects[2].ref.object_id;
+    tree.objects[2].ref.object_id = tree.objects[0].ref.object_id;
+    ASSERT_TRUE(
+        ii42_document_cow_tree_validate(&tree) == II42_ERR_FORMAT
+    );
+    tree.objects[2].ref.object_id = saved_object_id;
+    ASSERT_STATUS_OK(ii42_document_cow_tree_validate(&tree));
+
+    ii42_document_cow_tree_free(&tree);
 }
 
 static void
@@ -14359,6 +14805,8 @@ main(void)
     test_aborted_slot_hole_metadata();
     test_frozen_retirement_ids_build();
     test_segment_payload_roundtrip_and_validation();
+    test_contiguous_rebuild_payload_partition();
+    test_sparse_contiguous_rebuild_payload_partition();
     test_semantic_state_segment_and_merge();
     test_attach_semantic_postings_to_lexical_payload();
     test_sparse_lexical_entries_build_canonical_segment();
@@ -14376,6 +14824,7 @@ main(void)
     test_prefix_cow_range_seek_and_external_patch();
     test_prefix_cow_parent_split_rebalances();
     test_document_cow_record_identity_equality();
+    test_document_cow_tree_duplicate_object_guard();
     test_document_cow_pending_frontier_and_patch();
     test_document_cow_partial_leaf_append_and_transition_guards();
     test_document_cow_initial_semantic_completion();

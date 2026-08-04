@@ -104,7 +104,7 @@ These settings are meaningful only when `ii42` is loaded through
 | GUC | Default | Context | Meaning |
 | --- | ---: | --- | --- |
 | `ii42.shared_runtime_size` | `0` | Postmaster | Shared runtime/residency arena. A positive value is mandatory for SAE. |
-| `ii42.control_database` | `postgres` | Postmaster | Stable database used by cluster-level II-42 workers. |
+| `ii42.control_database` | `postgres` | Postmaster | Optional override for the stable, connectable database used by cluster-level II-42 workers. |
 | `ii42.sae_model_path` | empty | SIGHUP | Optional server-wide override for the bundled milestone checkout. |
 | `ii42.runtime_worker_count` | `2` | Postmaster | Shared inference worker count. |
 | `ii42.onnxruntime_session_cache_size` | `1` | Postmaster | Per-worker bounded model-session LRU, from `0` through `16`. |
@@ -120,9 +120,12 @@ Minimal semantic deployment:
 ```conf
 shared_preload_libraries = 'ii42'
 ii42.shared_runtime_size = '64MB'
-ii42.control_database = 'ii42_control'
 ii42.runtime_worker_count = 2
 ```
+
+The standard `postgres` database is used automatically. Override
+`ii42.control_database` only when it is unavailable or another stable database
+is preferred.
 
 Release packages install their digest-locked milestone checkout under the
 target PostgreSQL shared-data directory. Resolution order is per-index
