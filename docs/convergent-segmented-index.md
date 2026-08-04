@@ -853,7 +853,7 @@ catalog writer. Existing catalog bytes and the stable scorer/model contract
 are never cloned for this publication.
 
 This removes persistent and transient `O(vocabulary)` work from mandatory
-seal. Explicit rebuild, scrub, and test-oracle paths may still construct a
+seal. Explicit `REINDEX` and test-oracle paths may still construct a
 disposable complete vocabulary, but ordinary query and maintenance paths do
 not. Query cache state is therefore neither publication authority nor a
 prerequisite for bounded writes.
@@ -1998,11 +1998,12 @@ reclamation transition:
 3. re-read and match the current manifest root and relation size;
 4. build an in-memory best-fit allocator directly from those ranges below the
    current published high-water mark;
-5. release the relation lock before writing COW objects;
-6. overwrite allocated pages with Generic WAL full-page images;
-7. carry every unused range, add the replaced manifest and known replaced
+5. retain the relation fence while reused pages are overwritten with Generic
+   WAL full-page images and while the replacement root is published;
+6. carry every unused range, add the replaced manifest and known replaced
    payload ranges, normalize the set to its hard bound, and publish a new
-   append-only manifest through the normal latest-root compare-and-switch.
+   append-only manifest through the normal latest-root compare-and-switch;
+7. release the relation fence only after publication or failure cleanup.
 
 For reclamation-only publication there are no replacement payloads or COW
 patches. The in-memory allocator is consumed only as an ownership handoff, the
@@ -2018,8 +2019,10 @@ published high-water mark, so they cannot collide with reused ranges. The
 maintenance publication lock prevents another immutable publisher from
 allocating the same pages. If the fence is busy, maintenance writes append-only
 without waiting. If the COW build or transaction fails, its overwritten pages
-remain unreachable and are recovered by explicit scrub rather than trusted as
-free space. The checked manifest continues to be the only publication
+remain unreachable and are not trusted as free space. They are visible in the
+physical reachability diagnostics; explicit `REINDEX` replaces the relation
+when abnormal repeated publication failures make that debt operationally
+significant. The checked manifest continues to be the only publication
 authority. Thus reclamation is an optimization over one lifecycle, not a
 second persistent allocator or a correctness dependency.
 
@@ -2085,7 +2088,8 @@ repeat count as the current baseline.
   or complete extent directory;
 - ordinary seal does not inventory global page reachability or reclaim
   interior pages. Reclamation is deferred to compaction/fold, thresholded
-  clean-state metadata maintenance, or explicit scrub.
+  clean-state metadata maintenance. Unexplained debt left by abnormal failed
+  publications is operator-visible and can be removed by explicit `REINDEX`.
 
 ### Dynamic query surface
 
