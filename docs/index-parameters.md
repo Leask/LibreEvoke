@@ -61,7 +61,9 @@ The checkout manifest and referenced artifacts are digest-validated. Overrides
 must match the checkout; they do not create independent model registrations.
 `runtime_precision` is part of the semantic runtime signature. Changing it
 requires `REINDEX`, and the runtime rejects responses that do not report the
-same precision as the index contract.
+same precision as the index contract. It does not force a specific execution
+provider: automatic provider selection prefers available GPU acceleration and
+falls back to CPU when no usable accelerator is present.
 
 Example:
 

@@ -61,17 +61,20 @@ The product never falls back to backend-local inference or BM25-only scoring.
 
 The packaged P2 checkout may record CPU export validation because CPU is the
 portable reference surface. The index `runtime_precision` reloption controls
-the actual runtime contract. The default is `fp16`; it is used for both
-document encoding during build/maintenance and query encoding after the index
-is query-ready. `fp16` prefers TensorRT with `trt_fp16_enable=1` and CPU
-fallback disabled, then CoreML with low-precision GPU accumulation. CoreML may
+the build/query numeric contract, while provider selection controls placement.
+The default is `fp16`; it is used for both document encoding during
+build/maintenance and query encoding after the index is query-ready. Automatic
+provider selection always prefers acceleration and falls back to CPU only when
+no usable GPU execution provider is available. The `fp16` order is TensorRT,
+CoreML, CUDA, then CPU. The `fp32` order is CUDA, TensorRT, CoreML, then CPU.
+TensorRT receives `trt_fp16_enable=1` for `fp16`; CoreML receives
+`AllowLowPrecisionAccumulationOnGPU=1` for `fp16` and `0` for `fp32`. CoreML may
 still leave unsupported or shape-related nodes on ORT's CPU execution path, so
-it is an accelerated FP16 product path rather than proof that the whole graph
-ran on CoreML. `fp32` prefers CUDA, then CPU, and does not use CoreML
-acceleration. Provider attachment, session creation, runtime execution, and
-native index build fail closed when the selected precision cannot be honored.
-A deployment that serves accelerated inference must pass the provider matrix
-and representative build/parity gates on the target host.
+it is an accelerated product path rather than proof that the whole graph ran on
+CoreML. CPU execution is a compatibility fallback for the selected precision
+contract; deployments that care about provider-to-provider numeric drift must
+run the provider matrix and representative build/parity gates on each target
+host.
 
 On macOS, CoreML provider setup disables Apple unified activity logging inside
 runtime workers before the first CoreML session is created. CoreML compilation

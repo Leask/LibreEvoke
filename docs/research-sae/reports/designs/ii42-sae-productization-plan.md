@@ -140,15 +140,17 @@ is required.
 - CPU is the built-in portable validation baseline. The per-index
   `runtime_precision` option is part of the semantic runtime contract and
   defaults to `fp16`; index-time document encoding and query-time text encoding
-  must use the same precision. `fp16` prefers TensorRT FP16 when available,
-  then CoreML low-precision execution on macOS. `fp32` prefers CUDA, then CPU,
-  and does not use CoreML. TensorRT disables CPU execution-provider fallback so
-  the session fails closed when the requested FP16 GPU path cannot run. CoreML
-  may allow ONNX Runtime CPU fallback for unsupported graph fragments, so it is
-  treated as an accelerated FP16 product path rather than proof that every
-  operator ran on CoreML. Provider attachment, session creation, runtime
-  execution, and native build/parity gates fail closed when the selected
-  precision or model checkout cannot be honored.
+  must use the same precision. Provider selection is a separate placement
+  policy: automatic selection prefers any usable GPU execution provider and
+  falls back to CPU only when no accelerator is available. `fp16` prefers
+  TensorRT, CoreML, CUDA, then CPU. `fp32` prefers CUDA, TensorRT, CoreML, then
+  CPU. TensorRT enables FP16 mode only for `fp16`; CoreML enables low-precision
+  accumulation only for `fp16`. CoreML and TensorRT may still partition
+  unsupported graph fragments to ORT fallback execution, so active provider
+  status is acceleration intent rather than proof that every operator ran on
+  GPU. Provider attachment, session creation, runtime execution, and native
+  build/parity gates fail closed when the selected precision or model checkout
+  cannot be honored.
 - Runtime status exposes provider choice, queue pressure, request failures,
   cancellations, orphan responses, and worker recoveries.
 

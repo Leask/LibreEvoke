@@ -74,9 +74,23 @@ def test_runtime_queue_session_and_response_are_precision_keyed() -> None:
         'active_provider, runtime_precision'
         ')' in semantic_c
     )
+    assert 'ii42_ort_auto_provider(' in semantic_c
     assert '"TensorrtExecutionProvider"' in semantic_c
     assert '"trt_fp16_enable"' in semantic_c
     assert '"AllowLowPrecisionAccumulationOnGPU"' in semantic_c
+    assert (
+        '\\"fp16_fallback_order\\":[\\"tensorrt\\",\\"coreml\\",'
+        '\\"cuda\\",\\"cpu\\"]'
+        in semantic_c
+    )
+    assert (
+        '\\"fp32_fallback_order\\":[\\"cuda\\",\\"tensorrt\\",'
+        '\\"coreml\\",\\"cpu\\"]'
+        in semantic_c
+    )
+    assert 'ii42 fp16 inference requires a fp16-capable provider' not in (
+        semantic_c
+    )
     assert 'appendStringInfoString(&json, "},\\"runtime_precision\\":");' in semantic_c
 
 

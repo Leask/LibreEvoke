@@ -2819,6 +2819,43 @@ ii42_ort_requested_provider(Datum manifest)
 }
 
 static char *
+ii42_ort_auto_provider(
+    const OrtApi *ort,
+    const char *runtime_precision)
+{
+    if (strcmp(runtime_precision, II42_RUNTIME_PRECISION_FP16) == 0)
+    {
+        if (ii42_ort_provider_available(ort, "TensorrtExecutionProvider"))
+        {
+            return "tensorrt";
+        }
+        if (ii42_ort_provider_available(ort, "CoreMLExecutionProvider"))
+        {
+            return "coreml";
+        }
+        if (ii42_ort_provider_available(ort, "CUDAExecutionProvider"))
+        {
+            return "cuda";
+        }
+        return "cpu";
+    }
+
+    if (ii42_ort_provider_available(ort, "CUDAExecutionProvider"))
+    {
+        return "cuda";
+    }
+    if (ii42_ort_provider_available(ort, "TensorrtExecutionProvider"))
+    {
+        return "tensorrt";
+    }
+    if (ii42_ort_provider_available(ort, "CoreMLExecutionProvider"))
+    {
+        return "coreml";
+    }
+    return "cpu";
+}
+
+static char *
 ii42_ort_active_provider(
     const OrtApi *ort,
     const char *requested_provider,
@@ -2826,26 +2863,7 @@ ii42_ort_active_provider(
 {
     if (strcmp(requested_provider, "auto") == 0)
     {
-        if (strcmp(runtime_precision, II42_RUNTIME_PRECISION_FP16) == 0)
-        {
-            if (ii42_ort_provider_available(
-                    ort,
-                    "TensorrtExecutionProvider"
-                ))
-            {
-                return "tensorrt";
-            }
-            if (ii42_ort_provider_available(ort, "CoreMLExecutionProvider"))
-            {
-                return "coreml";
-            }
-            return "cpu";
-        }
-        if (ii42_ort_provider_available(ort, "CUDAExecutionProvider"))
-        {
-            return "cuda";
-        }
-        return "cpu";
+        return ii42_ort_auto_provider(ort, runtime_precision);
     }
     if (strcmp(requested_provider, "cuda") == 0 &&
         !ii42_ort_provider_available(ort, "CUDAExecutionProvider"))
@@ -2930,26 +2948,7 @@ ii42_p2_ort_active_provider(
     if (strcmp(requested_provider, "auto") == 0 ||
         strcmp(requested_provider, "cpu") == 0)
     {
-        if (strcmp(runtime_precision, II42_RUNTIME_PRECISION_FP16) == 0)
-        {
-            if (ii42_ort_provider_available(
-                    ort,
-                    "TensorrtExecutionProvider"
-                ))
-            {
-                return "tensorrt";
-            }
-            if (ii42_ort_provider_available(ort, "CoreMLExecutionProvider"))
-            {
-                return "coreml";
-            }
-            return "cpu";
-        }
-        if (ii42_ort_provider_available(ort, "CUDAExecutionProvider"))
-        {
-            return "cuda";
-        }
-        return "cpu";
+        return ii42_ort_auto_provider(ort, runtime_precision);
     }
     return ii42_ort_active_provider(
         ort,
@@ -3233,47 +3232,20 @@ ii42_ort_require_runtime_precision(
     const char *active_provider,
     const char *runtime_precision)
 {
-    if (strcmp(runtime_precision, II42_RUNTIME_PRECISION_FP32) == 0)
-    {
-        if (strcmp(active_provider, "coreml") == 0)
-        {
-            ereport(
-                ERROR,
-                (
-                    errmsg(
-                        "ii42 fp32 inference cannot use the CoreML provider"
-                    ),
-                    errdetail(
-                        "CoreML acceleration may use low-precision device "
-                        "kernels. Use fp16 for CoreML acceleration, or use "
-                        "cpu/cuda/tensorrt for fp32."
-                    )
-                )
-            );
-        }
-        return;
-    }
-    if (strcmp(runtime_precision, II42_RUNTIME_PRECISION_FP16) == 0 &&
-        (
-            strcmp(active_provider, "tensorrt") == 0 ||
-            strcmp(active_provider, "coreml") == 0
-        ))
+    (void) active_provider;
+
+    if (strcmp(runtime_precision, II42_RUNTIME_PRECISION_FP16) == 0 ||
+        strcmp(runtime_precision, II42_RUNTIME_PRECISION_FP32) == 0)
     {
         return;
     }
     ereport(
         ERROR,
         (
-            errmsg("ii42 fp16 inference requires a fp16-capable provider"),
+            errmsg("unsupported ii42 runtime precision"),
             errdetail(
-                "active_provider=%s; supported fp16 providers are "
-                "tensorrt and coreml",
-                active_provider
-            ),
-            errhint(
-                "Install an ONNX Runtime TensorRT/CoreML provider, set "
-                "runtime_parameters.provider accordingly, or build the index "
-                "with runtime_precision=fp32."
+                "runtime_precision must be one of fp16 or fp32, got %s",
+                runtime_precision
             )
         )
     );
@@ -3294,28 +3266,16 @@ ii42_ort_configure_provider(
     }
     if (strcmp(active_provider, "tensorrt") == 0)
     {
-        ii42_ort_check(
-            ort,
-            ort->AddSessionConfigEntry(
-                session_options,
-                "session.disable_cpu_ep_fallback",
-                "1"
-            ),
-            "AddSessionConfigEntry(disable_cpu_ep_fallback)"
-        );
-    }
-    if (strcmp(active_provider, "cuda") == 0)
-    {
-        ii42_ort_append_cuda_provider(ort, session_options, manifest);
-        return;
-    }
-    if (strcmp(active_provider, "tensorrt") == 0)
-    {
         ii42_ort_append_tensorrt_provider(
             ort,
             session_options,
             manifest,
             runtime_precision);
+        return;
+    }
+    if (strcmp(active_provider, "cuda") == 0)
+    {
+        ii42_ort_append_cuda_provider(ort, session_options, manifest);
         return;
     }
     if (strcmp(active_provider, "coreml") == 0)
@@ -6933,8 +6893,8 @@ ii42_runtime_service_copy_status(StringInfoData *json)
     appendStringInfoString(
         json,
         "\"accelerator_packages\":[\"tensorrt\",\"cuda\",\"coreml\"],"
-        "\"fp16_fallback_order\":[\"tensorrt\",\"coreml\"],"
-        "\"fp32_fallback_order\":[\"cuda\",\"cpu\"],"
+        "\"fp16_fallback_order\":[\"tensorrt\",\"coreml\",\"cuda\",\"cpu\"],"
+        "\"fp32_fallback_order\":[\"cuda\",\"tensorrt\",\"coreml\",\"cpu\"],"
         "\"ready_for_text_encoding\":"
     );
 #ifdef II42_ENABLE_ONNXRUNTIME
