@@ -137,10 +137,12 @@ is required.
   provenance in `BUILD-INFO.txt`.
 - The PostgreSQL 18 Docker image installs the same pinned runtime and preloads
   `ii42` so semantic query is ready after initialization.
-- CPU is the built-in portable provider. CUDA and CoreML are admitted only
-  when both the provider package is available and the model checkout records
-  successful validation for that provider. `auto` otherwise falls back to
-  CPU, while an explicit unvalidated provider fails before session creation.
+- CPU is the built-in portable validation baseline. CUDA is preferred when the
+  ONNX Runtime provider is available; CoreML is auto-selected only for a
+  CoreML-validated checkout because partial graph partitioning can fail in the
+  document-build path. Provider attachment and session creation remain
+  fail-closed, and the provider matrix must pass before deployment. `auto`
+  falls back to CPU when no qualified accelerator is usable.
 - Runtime status exposes provider choice, queue pressure, request failures,
   cancellations, orphan responses, and worker recoveries.
 

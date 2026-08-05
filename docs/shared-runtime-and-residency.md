@@ -51,6 +51,26 @@ If preload, arena, model checkout, provider, or runtime contract is invalid,
 `ii42_index_status(...)` reports a blocker and `ii42_search(...)` fails closed.
 The product never falls back to backend-local inference or BM25-only scoring.
 
+The packaged P2 checkout may record CPU export validation because CPU is the
+portable reference surface. At runtime, `auto` and the default CPU provider
+prefer CUDA when ONNX Runtime exposes it, then CoreML, then CPU. Provider
+attachment, session creation, runtime execution, and native index build fail
+closed on serious incompatibility, and a deployment that serves accelerated
+inference must pass the provider matrix and representative build/parity gates
+on the target host.
+
+On macOS, CoreML provider setup disables Apple unified activity logging inside
+runtime workers before the first CoreML session is created. CoreML compilation
+can otherwise crash a forked PostgreSQL background worker inside
+CoreAnalytics/os_log before ONNX Runtime can return an error. CoreML defaults
+to `MLComputeUnits=CPUAndGPU` with `RequireStaticInputShapes=1` through ONNX
+Runtime provider options. Deployments can override this with manifest
+`runtime_parameters.coreml_compute_units`, set
+`coreml_require_static_input_shapes=false` to test a larger dynamic-shape
+offload surface, use `coreml_model_cache_directory` for precompiled CoreML
+cache reuse, or set `coreml_use_legacy_flags=true` to force the older bit-flag
+API.
+
 ## Query Execution
 
 A semantic query:

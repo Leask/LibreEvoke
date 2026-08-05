@@ -24,24 +24,35 @@ database and record current status and representative results before changing
 reloptions.
 
 Reset explicitly stored BM25-only options, enable the model contract, and
-rebuild the same index relation:
+rebuild the same index relation in one transaction:
 
 ```sql
+BEGIN;
+
 ALTER INDEX docs_search_idx RESET (k1, text_lowercase);
 ALTER INDEX docs_search_idx SET (
     sae = true,
     consistency = eventual
 );
 
-SELECT ii42_index_status('docs_search_idx'::regclass);
 REINDEX INDEX docs_search_idx;
+COMMIT;
+
 SELECT ii42_index_status('docs_search_idx'::regclass);
 ```
 
 Reset every explicitly stored BM25-only scoring, tokenizer, field, and delta
 option before enabling SAE. Until `REINDEX` publishes a matching
 checked root, status reports a physical-layout mismatch and
-`ii42_search(...)` fails closed.
+`ii42_search(...)` fails closed. Keeping the reloption change and rebuild in
+one transaction avoids exposing a committed `sae=true` catalog entry before the
+matching physical generation exists.
+
+During the rebuild, monitor the active backend through
+`pg_stat_progress_create_index` and runtime health surfaces. Avoid calling
+size helpers such as `pg_relation_size(...)` on the actively rebuilt index;
+they may wait behind the `REINDEX` relation lock. Capture relation size before
+the transaction starts and again only after `REINDEX` commits.
 
 Validate a real application query before restoring traffic:
 

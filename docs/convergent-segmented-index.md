@@ -2100,6 +2100,24 @@ repeat count as the current baseline.
 
 ### Dynamic query surface
 
+The exact scorer selects between two bounded page-native read shapes. Narrow
+queries use streaming block-max traversal and keep memory proportional to the
+query runs plus `k`. A wider query against a fully converged immutable root may
+instead materialize only that query's term postings, then batch the touched
+document pages through the same accumulator and top-k implementation. This
+avoids a fragmented random read for every posting block without recreating the
+removed whole-index decoded snapshot.
+
+Query-local materialization is admitted only when the query has more than
+eight terms, active and pending L0 are empty, every document slot is visible,
+and a conservative allocation estimate is at most 8 MiB. Mutable overlays,
+retirements, or a larger working set use the streaming exact path. Persistent
+raw document frequencies are used only under the same all-slots-visible
+condition; otherwise the scorer derives exact live frequencies through the
+MVCC projection. Both paths therefore have identical ranking semantics and
+bounded backend memory, while choosing sequential locality when block bounds
+cannot prune a broad semantic query effectively.
+
 Initial acceptance limits:
 
 - one or two extents per term: p95 latency at most `1.05x` fully folded;

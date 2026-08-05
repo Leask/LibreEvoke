@@ -8,6 +8,7 @@
 #include <float.h>
 #include <math.h>
 #include <pthread.h>
+#include <stdlib.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -1276,6 +1277,42 @@ ii42_checkout_parse_int32_setting(
     return (int32) parsed;
 }
 
+static bool
+ii42_checkout_parse_bool_setting(
+    const char *value,
+    const char *setting,
+    bool fallback)
+{
+    if (value == NULL)
+    {
+        return fallback;
+    }
+    if (strcmp(value, "1") == 0 ||
+        pg_strcasecmp(value, "true") == 0 ||
+        pg_strcasecmp(value, "on") == 0 ||
+        pg_strcasecmp(value, "yes") == 0)
+    {
+        return true;
+    }
+    if (strcmp(value, "0") == 0 ||
+        pg_strcasecmp(value, "false") == 0 ||
+        pg_strcasecmp(value, "off") == 0 ||
+        pg_strcasecmp(value, "no") == 0)
+    {
+        return false;
+    }
+    ereport(
+        ERROR,
+        (
+            errmsg("invalid II-42 runtime setting"),
+            errdetail(
+                "%s must be a boolean value.",
+                setting)
+        )
+    );
+    pg_unreachable();
+}
+
 #ifdef II42_ENABLE_ONNXRUNTIME
 static int32
 ii42_checkout_jsonb_int_key(
@@ -1327,6 +1364,26 @@ ii42_checkout_jsonb_int_path(
         fallback,
         min_value,
         max_value);
+}
+
+static bool
+ii42_checkout_jsonb_bool_path(
+    Datum jsonb_value,
+    const char *path0,
+    const char *path1,
+    bool fallback)
+{
+    char *value;
+    char setting[128];
+
+    value = ii42_checkout_jsonb_text_path(
+        jsonb_value,
+        path0,
+        path1,
+        fallback ? "true" : "false"
+    );
+    snprintf(setting, sizeof(setting), "%s.%s", path0, path1);
+    return ii42_checkout_parse_bool_setting(value, setting, fallback);
 }
 
 static double
@@ -2513,6 +2570,35 @@ typedef OrtStatus *(ORT_API_CALL *Ii42OrtAppendCoreMLFn)(
     uint32_t coreml_flags);
 
 static void
+ii42_ort_prepare_coreml_process(void)
+{
+#ifdef __APPLE__
+    const char *activity_mode = getenv("OS_ACTIVITY_MODE");
+
+    /*
+     * CoreML compilation reports metrics through CoreAnalytics/os_log. In a
+     * PostgreSQL background worker on macOS that path can crash inside Apple's
+     * fork-sensitive logging initialization before ORT can return an error.
+     * Runtime workers do not need unified activity logging, so disable it
+     * before the first CoreML provider/session initialization in the process.
+     */
+    if (activity_mode == NULL || activity_mode[0] == '\0')
+    {
+        if (setenv("OS_ACTIVITY_MODE", "disable", 0) != 0)
+        {
+            ereport(
+                WARNING,
+                (
+                    errmsg("could not disable CoreML activity logging"),
+                    errdetail("%m")
+                )
+            );
+        }
+    }
+#endif
+}
+
+static void
 ii42_ort_record_provider(const char *requested_provider, const char *active_provider)
 {
     strlcpy(
@@ -2709,21 +2795,10 @@ ii42_p2_ort_active_provider(
         "provider",
         "CPUExecutionProvider"
     );
-    const char *validated_request;
 
-    if (strcmp(validated_provider, "CPUExecutionProvider") == 0)
-    {
-        validated_request = "cpu";
-    }
-    else if (strcmp(validated_provider, "CUDAExecutionProvider") == 0)
-    {
-        validated_request = "cuda";
-    }
-    else if (strcmp(validated_provider, "CoreMLExecutionProvider") == 0)
-    {
-        validated_request = "coreml";
-    }
-    else
+    if (strcmp(validated_provider, "CPUExecutionProvider") != 0 &&
+        strcmp(validated_provider, "CUDAExecutionProvider") != 0 &&
+        strcmp(validated_provider, "CoreMLExecutionProvider") != 0)
     {
         ereport(
             ERROR,
@@ -2736,43 +2811,25 @@ ii42_p2_ort_active_provider(
         );
     }
 
-    if (strcmp(requested_provider, "auto") == 0)
+    /*
+     * P2 validation records the reference provider used by the exporter, not
+     * the only provider a deployment may use. Prefer available GPU execution
+     * providers by default, then fall back to CPU. Serious provider
+     * incompatibilities still fail closed during provider attachment, session
+     * creation, runtime execution, or native index qualification.
+     */
+    if (strcmp(requested_provider, "auto") == 0 ||
+        strcmp(requested_provider, "cpu") == 0)
     {
-        if (strcmp(validated_request, "cpu") == 0)
-        {
-            return "cpu";
-        }
-        if (strcmp(validated_request, "cuda") == 0 &&
-            ii42_ort_provider_available(ort, "CUDAExecutionProvider"))
+        if (ii42_ort_provider_available(ort, "CUDAExecutionProvider"))
         {
             return "cuda";
         }
-        if (strcmp(validated_request, "coreml") == 0 &&
-            ii42_ort_provider_available(ort, "CoreMLExecutionProvider"))
+        if (ii42_ort_provider_available(ort, "CoreMLExecutionProvider"))
         {
             return "coreml";
         }
         return "cpu";
-    }
-    if (strcmp(requested_provider, "cpu") == 0)
-    {
-        return "cpu";
-    }
-    if (strcmp(requested_provider, validated_request) != 0)
-    {
-        ereport(
-            ERROR,
-            (
-                errmsg("requested provider is not validated for this P2 model"),
-                errdetail(
-                    "requested=%s, semantic_runtime.validation.provider=%s",
-                    requested_provider,
-                    validated_provider),
-                errhint(
-                    "Use provider=cpu or publish a checkout validated with "
-                    "the requested execution provider.")
-            )
-        );
     }
     return ii42_ort_active_provider(ort, requested_provider);
 }
@@ -2824,7 +2881,7 @@ ii42_ort_append_cuda_provider(
 }
 
 static void
-ii42_ort_append_coreml_provider(
+ii42_ort_append_coreml_legacy_provider(
     const OrtApi *ort,
     OrtSessionOptions *session_options,
     Datum manifest)
@@ -2858,6 +2915,112 @@ ii42_ort_append_coreml_provider(
             NULL,
             NULL,
             0),
+        "SessionOptionsAppendExecutionProvider(CoreML)");
+}
+
+static void
+ii42_ort_append_coreml_provider(
+    const OrtApi *ort,
+    OrtSessionOptions *session_options,
+    Datum manifest)
+{
+    const char *keys[8];
+    const char *values[8];
+    size_t count = 0;
+    char *compute_units;
+    char *model_format;
+    char *model_cache_directory;
+    bool require_static_input_shapes;
+    bool enable_on_subgraphs;
+    bool use_legacy_flags;
+
+    ii42_ort_prepare_coreml_process();
+
+    use_legacy_flags = ii42_checkout_jsonb_bool_path(
+        manifest,
+        "runtime_parameters",
+        "coreml_use_legacy_flags",
+        false);
+    if (use_legacy_flags)
+    {
+        ii42_ort_append_coreml_legacy_provider(
+            ort,
+            session_options,
+            manifest);
+        return;
+    }
+
+    compute_units = ii42_checkout_jsonb_text_path(
+        manifest,
+        "runtime_parameters",
+        "coreml_compute_units",
+        "CPUAndGPU");
+    if (compute_units != NULL && compute_units[0] != '\0')
+    {
+        keys[count] = "MLComputeUnits";
+        values[count] = compute_units;
+        count++;
+    }
+
+    require_static_input_shapes = ii42_checkout_jsonb_bool_path(
+        manifest,
+        "runtime_parameters",
+        "coreml_require_static_input_shapes",
+        true);
+    if (require_static_input_shapes)
+    {
+        keys[count] = "RequireStaticInputShapes";
+        values[count] = "1";
+        count++;
+    }
+
+    enable_on_subgraphs = ii42_checkout_jsonb_bool_path(
+        manifest,
+        "runtime_parameters",
+        "coreml_enable_on_subgraphs",
+        false);
+    if (enable_on_subgraphs)
+    {
+        keys[count] = "EnableOnSubgraphs";
+        values[count] = "1";
+        count++;
+    }
+
+    model_format = ii42_checkout_jsonb_text_path(
+        manifest,
+        "runtime_parameters",
+        "coreml_model_format",
+        "");
+    if (model_format != NULL && model_format[0] != '\0')
+    {
+        keys[count] = "ModelFormat";
+        values[count] = model_format;
+        count++;
+    }
+
+    model_cache_directory = ii42_checkout_jsonb_text_path(
+        manifest,
+        "runtime_parameters",
+        "coreml_model_cache_directory",
+        "");
+    if (
+        model_cache_directory != NULL &&
+        model_cache_directory[0] != '\0'
+    )
+    {
+        keys[count] = "ModelCacheDirectory";
+        values[count] = model_cache_directory;
+        count++;
+    }
+
+    ii42_ort_check(
+        ort,
+        ort->SessionOptionsAppendExecutionProvider(
+            session_options,
+            "CoreML",
+            keys,
+            values,
+            count),
         "SessionOptionsAppendExecutionProvider(CoreML)");
 }
 

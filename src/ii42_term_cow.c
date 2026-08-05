@@ -5,8 +5,6 @@
 #include <string.h>
 
 #define II42_TERM_COW_MAGIC UINT32_C(0x574F4332)
-#define II42_TERM_COW_LEGACY_VERSION UINT16_C(6)
-#define II42_TERM_COW_PREVIOUS_VERSION UINT16_C(7)
 #define II42_TERM_COW_VERSION UINT16_C(8)
 #define II42_TERM_COW_HEADER_SIZE 64U
 #define II42_TERM_COW_CHECKSUM_OFFSET 56U
@@ -5235,9 +5233,7 @@ ii42_term_cow_object_deserialize(
         return II42_ERR_FORMAT;
     }
     version = ii42_term_cow_read_u16(bytes + 4);
-    if (version != II42_TERM_COW_LEGACY_VERSION &&
-        version != II42_TERM_COW_PREVIOUS_VERSION &&
-        version != II42_TERM_COW_VERSION)
+    if (version != II42_TERM_COW_VERSION)
     {
         return II42_ERR_FORMAT;
     }
@@ -5310,22 +5306,6 @@ ii42_term_cow_object_deserialize(
     {
         size_t records_offset = II42_TERM_COW_HEADER_SIZE;
         size_t extents_offset;
-        uint32_t extent_slots;
-
-        if (version == II42_TERM_COW_LEGACY_VERSION)
-        {
-            extent_slots =
-                II42_TERM_DIRECTORY_LEGACY_MAX_EXTENTS_PER_TERM;
-        }
-        else if (version == II42_TERM_COW_PREVIOUS_VERSION)
-        {
-            extent_slots =
-                II42_TERM_DIRECTORY_PREVIOUS_MAX_EXTENTS_PER_TERM;
-        }
-        else
-        {
-            extent_slots = II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM;
-        }
 
         if (level != 0 || key > UINT32_MAX ||
             count == 0 || count > II42_TERM_COW_LEAF_TERMS)
@@ -5335,7 +5315,7 @@ ii42_term_cow_object_deserialize(
         expected_size = II42_TERM_COW_HEADER_SIZE +
             (size_t) count * II42_TERM_COW_RECORD_SIZE +
             (size_t) count *
-                extent_slots *
+                II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM *
                 II42_TERM_COW_EXTENT_SIZE;
         if (expected_size != size)
         {
@@ -5395,13 +5375,13 @@ ii42_term_cow_object_deserialize(
                 return II42_ERR_FORMAT;
             }
             for (uint32_t extent_index = 0;
-                 extent_index < extent_slots;
+                 extent_index < II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM;
                  extent_index++)
             {
                 const uint8_t *extent_bytes =
                     bytes + extents_offset +
                     ((size_t) record_index *
-                         extent_slots +
+                         II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM +
                      extent_index) * II42_TERM_COW_EXTENT_SIZE;
                 ii42_stable_term_extent *extent =
                     &record->extents[extent_index];

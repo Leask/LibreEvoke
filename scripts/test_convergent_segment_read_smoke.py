@@ -398,6 +398,12 @@ def setup(connection: psycopg.Connection[Any]) -> None:
             'LANGUAGE C STRICT'
         )
         cursor.execute(
+            'CREATE FUNCTION parity.test_query_page_native_topk('
+            'regclass, int4[], real[], int4) RETURNS jsonb '
+            "AS '$libdir/ii42', 'ii42_test_query_page_native_topk' "
+            'LANGUAGE C STRICT'
+        )
+        cursor.execute(
             'CREATE FUNCTION parity.test_query_page_native_l0_topk('
             'regclass, int4[], int4) RETURNS jsonb '
             "AS '$libdir/ii42', 'ii42_test_query_page_native_l0_topk' "
@@ -981,13 +987,21 @@ def fetch_page_native_query_topk(
     index_name: str,
     query_ids: list[int],
     k: int,
+    query_weights: list[float] | None = None,
 ) -> dict[str, Any]:
     with connection.cursor() as cursor:
-        cursor.execute(
-            'SELECT parity.test_query_page_native_topk('
-            '%s::regclass, %s::int4[], %s)',
-            (index_name, query_ids, k),
-        )
+        if query_weights is None:
+            cursor.execute(
+                'SELECT parity.test_query_page_native_topk('
+                '%s::regclass, %s::int4[], %s)',
+                (index_name, query_ids, k),
+            )
+        else:
+            cursor.execute(
+                'SELECT parity.test_query_page_native_topk('
+                '%s::regclass, %s::int4[], %s::real[], %s)',
+                (index_name, query_ids, query_weights, k),
+            )
         row = cursor.fetchone()
     if row is None or not isinstance(row[0], dict):
         raise AssertionError(
@@ -4877,6 +4891,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             'parity.high_df_v3_idx',
             [0, 1000],
             10,
+            [1.0, 0.5],
         )
         gates['page_native_multi_term_topk_matches_snapshot'] = (
             page_native_multi_term_topk['matched'] is True
@@ -4887,9 +4902,15 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             and int(
                 page_native_multi_term_topk['max_document_block_records']
             ) <= 128
-            and int(page_native_multi_term_topk['document_block_reads']) == 10
+            and int(page_native_multi_term_topk['blocks_considered']) > 0
+            and int(page_native_multi_term_topk['blocks_skipped']) > 0
+            and int(page_native_multi_term_topk['blocks_scored'])
+            + int(page_native_multi_term_topk['blocks_skipped'])
+            == int(page_native_multi_term_topk['blocks_considered'])
+            and int(page_native_multi_term_topk['document_block_reads']) < 10
+            and int(page_native_multi_term_topk['postings_skipped']) > 0
             and int(page_native_multi_term_topk['documents_examined'])
-            == HIGH_DF_ROWS * 2
+            < HIGH_DF_ROWS * 2
         )
         if not gates['page_native_multi_term_topk_matches_snapshot']:
             raise AssertionError(
@@ -4898,6 +4919,51 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             )
         evidence['page_native_multi_term_topk'] = (
             page_native_multi_term_topk
+        )
+
+        materialized_query_ids = [0, 1000] * 5
+        materialized_query_weights = [0.2, 0.1] * 5
+        page_native_materialized_topk = fetch_page_native_query_topk(
+            connection,
+            'parity.high_df_v3_idx',
+            materialized_query_ids,
+            10,
+            materialized_query_weights,
+        )
+        gates['page_native_materialized_topk_is_exact_and_bounded'] = (
+            page_native_materialized_topk['matched'] is True
+            and page_native_materialized_topk[
+                'materialized_query_path'
+            ] is True
+            and 0 < int(
+                page_native_materialized_topk[
+                    'materialized_query_bytes'
+                ]
+            ) <= 8 * 1024 * 1024
+            and int(
+                page_native_materialized_topk[
+                    'posting_block_metadata_reads'
+                ]
+            ) == 0
+            and int(
+                page_native_materialized_topk['posting_block_reads']
+            ) == 0
+            and int(
+                page_native_materialized_topk['document_block_reads']
+            ) > 0
+            and int(page_native_materialized_topk['query_term_count']) == 10
+            and int(page_native_materialized_topk['blocks_considered'])
+            == int(page_native_materialized_topk['blocks_scored'])
+        )
+        if not gates[
+            'page_native_materialized_topk_is_exact_and_bounded'
+        ]:
+            raise AssertionError(
+                'page-native materialized top-k is not exact and bounded: '
+                f'{page_native_materialized_topk}'
+            )
+        evidence['page_native_materialized_topk'] = (
+            page_native_materialized_topk
         )
 
         page_native_zero_score_topk = fetch_page_native_query_topk(

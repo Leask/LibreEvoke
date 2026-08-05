@@ -16,7 +16,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            'Validate the provider configured by a current model checkout '
+            'Validate the configured and active ONNX Runtime providers '
             'through the shared runtime and native unified index.'
         ),
     )
@@ -191,6 +191,10 @@ def run_provider_case(
             )
         available = [str(item) for item in provider.get('available', [])]
         active_provider = str(provider.get('active', ''))
+        if active_provider not in {'cpu', 'cuda', 'coreml'}:
+            raise AssertionError(
+                f'unsupported active provider: {encoding}'
+            )
         status = json.loads(output[2])
         if status.get('provider') != requested_provider:
             raise AssertionError(

@@ -2809,7 +2809,7 @@ def check_c_contract(errors: list[str]) -> None:
             'changed from 4'
         )
     saturating_u64_functions = (
-        ('ii42_u64_saturating_add', 28, 3, 1, 4),
+        ('ii42_u64_saturating_add', 34, 3, 1, 4),
         ('ii42_u64_saturating_mul', 4, 6, 0, 0),
     )
     for function, am_callers, build_callers, meta_callers, scheduler_callers in (
@@ -5219,6 +5219,35 @@ def check_storage_layout_boundary(errors: list[str]) -> None:
             )
 
     source = AM_SOURCE_PATH.read_text(encoding='utf-8')
+    generation_signature_start = source.find(
+        '\nDatum\nii42_index_generation_signature_internal_c('
+    )
+    generation_signature_end = source.find(
+        '\nPG_FUNCTION_INFO_V1(ii42_index_details);',
+        generation_signature_start,
+    )
+    if generation_signature_start < 0 or generation_signature_end < 0:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: generation signature boundary not found'
+        )
+    else:
+        generation_signature_block = source[
+            generation_signature_start:generation_signature_end
+        ]
+        if 'ii42_segment_pages_load_maintenance_manifest(' not in (
+            generation_signature_block
+        ):
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: query generation signature must use '
+                'the bounded manifest loader'
+            )
+        if 'ii42_segment_pages_load_sealed_manifest(' in (
+            generation_signature_block
+        ):
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: query generation signature must not '
+                'run a complete sealed-manifest closure scrub'
+            )
     diagnostic_boundaries = (
         (
             '\nstatic Datum\nii42_am_convergent_generation_status_datum(',

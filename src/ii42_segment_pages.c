@@ -10,6 +10,8 @@
 #include "storage/bufpage.h"
 #include "storage/indexfsm.h"
 #include "storage/lmgr.h"
+#include "utils/backend_status.h"
+#include "utils/lsyscache.h"
 #include "utils/memutils.h"
 #include "utils/rel.h"
 
@@ -41,6 +43,12 @@ StaticAssertDecl(
 );
 
 static void ii42_segment_pages_report_codec_error(
+    const char *object_name,
+    ii42_status status
+);
+
+static void ii42_segment_pages_report_relation_codec_error(
+    Relation index_relation,
     const char *object_name,
     ii42_status status
 );
@@ -467,8 +475,13 @@ ii42_segment_pages_count_recyclable_markers(
             const ii42_block_range *range =
                 &unreachable.ranges[range_index];
 
+            CHECK_FOR_INTERRUPTS();
             for (uint32 offset = 0; offset < range->block_count; offset++)
             {
+                if ((offset & 1023) == 0)
+                {
+                    CHECK_FOR_INTERRUPTS();
+                }
                 if (ii42_segment_recyclable_block_matches(
                         index_relation,
                         range->start_block + offset))
@@ -712,6 +725,7 @@ ii42_segment_pages_write_internal(
     ref.object_id = object_id;
     ref.owner_manifest_id = owner_manifest_id;
     ref.object_bytes = object_size;
+    CHECK_FOR_INTERRUPTS();
     ref.object_checksum = ii42_segment_blob_checksum(
         object_bytes,
         object_size
@@ -812,6 +826,10 @@ ii42_segment_pages_write_internal(
             Size remaining = object_size - consumed;
             Size used_bytes = Min(remaining, payload_capacity);
 
+            if ((ordinal & UINT32_C(0x3f)) == 0)
+            {
+                CHECK_FOR_INTERRUPTS();
+            }
             if (reuse_range)
             {
                 buffer = ReadBufferExtended(
@@ -1807,6 +1825,39 @@ ii42_segment_pages_report_codec_error(
 }
 
 static void
+ii42_segment_pages_report_relation_codec_error(
+    Relation index_relation,
+    const char *object_name,
+    ii42_status status
+)
+{
+    const char *namespace_name = NULL;
+    const char *relation_name = NULL;
+
+    if (index_relation != NULL)
+    {
+        namespace_name = get_namespace_name(
+            RelationGetNamespace(index_relation)
+        );
+        relation_name = RelationGetRelationName(index_relation);
+    }
+    if (namespace_name != NULL && relation_name != NULL)
+    {
+        ereport(
+            ERROR,
+            (errmsg(
+                "invalid ii42 %s object for index %s.%s: %s",
+                object_name,
+                namespace_name,
+                relation_name,
+                ii42_strerror(status)
+            ))
+        );
+    }
+    ii42_segment_pages_report_codec_error(object_name, status);
+}
+
+static void
 ii42_segment_pages_add_retired_ranges(
     ii42_block_range_inventory *inventory,
     const ii42_block_range *ranges,
@@ -2722,6 +2773,10 @@ ii42_segment_pages_write_term_cow_objects_internal(
         {
             ii42_segment_object_ref storage_ref;
 
+            if ((object_id & UINT64_C(0x3ff)) == 0)
+            {
+                CHECK_FOR_INTERRUPTS();
+            }
             status = ii42_term_cow_tree_prepare_object_for_storage(
                 tree,
                 object_id,
@@ -2833,6 +2888,10 @@ ii42_segment_pages_write_lexicon_cow_objects_internal(
         {
             ii42_segment_object_ref storage_ref;
 
+            if ((object_id & UINT64_C(0x3ff)) == 0)
+            {
+                CHECK_FOR_INTERRUPTS();
+            }
             status =
                 ii42_lexicon_cow_tree_prepare_object_for_storage(
                     tree,
@@ -2939,6 +2998,10 @@ ii42_segment_pages_write_prefix_cow_objects_internal(
         {
             ii42_segment_object_ref storage_ref;
 
+            if ((object_id & UINT64_C(0x3ff)) == 0)
+            {
+                CHECK_FOR_INTERRUPTS();
+            }
             status = ii42_prefix_cow_tree_prepare_object_for_storage(
                 tree,
                 object_id,
@@ -4788,28 +4851,156 @@ ii42_segment_pages_load_query_term_plan(
 }
 
 void
-ii42_segment_pages_load_query_term_block(
+ii42_segment_pages_load_query_term_from_plan(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_segment_query_term_plan *plan,
+    ii42_segment_query_term *term_out
+)
+{
+    ii42_segment_query_term term;
+    ii42_status status = II42_OK;
+
+    if (index_relation == NULL || context == NULL || plan == NULL ||
+        term_out == NULL || plan->term_id >= context->manifest.vocab_size ||
+        plan->run_count > II42_SEGMENT_QUERY_TERM_MAX_RUNS ||
+        context->manifest.document_slot_count == 0 ||
+        context->manifest.document_slot_count > UINT32_MAX)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 query-term plan materialization")));
+    }
+
+    ii42_segment_query_term_init(&term);
+    term.term_id = plan->term_id;
+    term.raw_document_frequency = plan->raw_document_frequency;
+    PG_TRY();
+    {
+        for (uint32 run_index = 0;
+             run_index < plan->run_count;
+             run_index++)
+        {
+            const ii42_segment_query_run *source =
+                &plan->runs[run_index];
+
+            if (source->ref.owner_manifest_id >
+                    context->manifest.manifest_id ||
+                ii42_segment_object_ref_validate(
+                    &source->ref,
+                    context->root.published_block_high_watermark
+                ) != II42_OK ||
+                source->block_shift !=
+                    context->query_contract.block_shift)
+            {
+                status = II42_ERR_FORMAT;
+                break;
+            }
+            if (source->source == II42_SEGMENT_QUERY_RUN_SOURCE_FOLD)
+            {
+                ii42_term_fold_disk_header header;
+                ii42_term_fold_run run;
+
+                memset(&header, 0, sizeof(header));
+                header.block_shift = source->block_shift;
+                header.blocks_offset = source->blocks_offset;
+                header.document_slots_offset = source->indices_offset;
+                header.values_offset = source->values_offset;
+                memset(&run, 0, sizeof(run));
+                run.term_id = plan->term_id;
+                run.kind = source->kind;
+                run.posting_offset = source->posting_offset;
+                run.posting_count = source->posting_count;
+                run.block_offset = source->block_offset;
+                run.block_count = source->block_count;
+                status = ii42_segment_pages_load_fold_extent(
+                    index_relation,
+                    &source->ref,
+                    &header,
+                    &run,
+                    (uint32) context->manifest.document_slot_count,
+                    &term
+                );
+            }
+            else if (source->source ==
+                     II42_SEGMENT_QUERY_RUN_SOURCE_PAYLOAD)
+            {
+                ii42_segment_payload_disk_header header;
+                ii42_segment_term_run run;
+
+                memset(&header, 0, sizeof(header));
+                header.flags = source->payload_flags;
+                header.local_document_count =
+                    source->local_document_count;
+                header.document_id_base = source->document_id_base;
+                header.block_shift = source->block_shift;
+                header.blocks_offset = source->blocks_offset;
+                header.indices_offset = source->indices_offset;
+                header.values_offset = source->values_offset;
+                header.document_map_offset = source->document_map_offset;
+                memset(&run, 0, sizeof(run));
+                run.term_id = plan->term_id;
+                run.kind = source->kind;
+                run.posting_offset = source->posting_offset;
+                run.posting_count = source->posting_count;
+                run.block_offset = source->block_offset;
+                run.block_count = source->block_count;
+                status = ii42_segment_pages_load_payload_extent(
+                    index_relation,
+                    &source->ref,
+                    &header,
+                    &run,
+                    (uint32) context->manifest.document_slot_count,
+                    &term
+                );
+            }
+            else
+            {
+                status = II42_ERR_FORMAT;
+            }
+            if (status != II42_OK)
+            {
+                break;
+            }
+        }
+        if (status != II42_OK)
+        {
+            ii42_segment_pages_report_codec_error(
+                "query-term plan materialization",
+                status
+            );
+        }
+        ii42_segment_query_term_free(term_out);
+        *term_out = term;
+        ii42_segment_query_term_init(&term);
+    }
+    PG_CATCH();
+    {
+        ii42_segment_query_term_free(&term);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+}
+
+void
+ii42_segment_pages_load_query_term_block_record(
     Relation index_relation,
     const ii42_segment_query_context *context,
     const ii42_segment_query_term_plan *plan,
     uint32 run_index,
     uint32 block_index,
-    ii42_segment_query_block *block_out
+    ii42_posting_block_record *record_out
 )
 {
     const ii42_segment_query_run *run;
-    ii42_segment_query_block block;
     ii42_posting_block_record source_record;
     uint8 record_bytes[II42_POSTING_BLOCK_RECORD_SIZE];
-    uint64 absolute_posting_offset;
-    Size posting_bytes;
     ii42_status status;
 
     if (index_relation == NULL || context == NULL || plan == NULL ||
-        block_out == NULL || plan->term_id >= context->manifest.vocab_size ||
+        record_out == NULL ||
+        plan->term_id >= context->manifest.vocab_size ||
         run_index >= plan->run_count)
     {
-        ereport(ERROR, (errmsg("invalid ii42 query-term block load")));
+        ereport(ERROR, (errmsg("invalid ii42 query-term block record load")));
     }
     run = &plan->runs[run_index];
     if (block_index >= run->block_count ||
@@ -4839,14 +5030,54 @@ ii42_segment_pages_load_query_term_block(
         source_record.posting_offset > run->posting_count ||
         source_record.posting_count >
             run->posting_count - source_record.posting_offset ||
-        source_record.first_document_id >
-            source_record.last_document_id)
+        source_record.first_document_id > source_record.last_document_id ||
+        source_record.last_document_id >=
+            context->manifest.document_slot_count ||
+        (source_record.first_document_id >> run->block_shift) !=
+            source_record.block_id ||
+        (source_record.last_document_id >> run->block_shift) !=
+            source_record.block_id)
     {
         ii42_segment_pages_report_codec_error(
             "query-term posting block",
             status == II42_OK ? II42_ERR_FORMAT : status
         );
     }
+    *record_out = source_record;
+}
+
+void
+ii42_segment_pages_load_query_term_block(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_segment_query_term_plan *plan,
+    uint32 run_index,
+    uint32 block_index,
+    ii42_segment_query_block *block_out
+)
+{
+    const ii42_segment_query_run *run;
+    ii42_segment_query_block block;
+    ii42_posting_block_record source_record;
+    uint64 absolute_posting_offset;
+    Size posting_bytes;
+    ii42_status status;
+
+    if (index_relation == NULL || context == NULL || plan == NULL ||
+        block_out == NULL || plan->term_id >= context->manifest.vocab_size ||
+        run_index >= plan->run_count)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 query-term block load")));
+    }
+    run = &plan->runs[run_index];
+    ii42_segment_pages_load_query_term_block_record(
+        index_relation,
+        context,
+        plan,
+        run_index,
+        block_index,
+        &source_record
+    );
     if (run->posting_offset >
             UINT64_MAX - source_record.posting_offset)
     {
@@ -5060,6 +5291,10 @@ ii42_segment_pages_write_document_cow_objects_internal(
         {
             ii42_segment_object_ref storage_ref;
 
+            if ((object_id & UINT64_C(0x3ff)) == 0)
+            {
+                CHECK_FOR_INTERRUPTS();
+            }
             status =
                 ii42_document_cow_tree_prepare_object_for_storage(
                     tree,
@@ -6617,6 +6852,7 @@ ii42_segment_pages_validate_term_cow_closure(
     memset(&fold_snapshot, 0, sizeof(fold_snapshot));
     PG_TRY();
     {
+        CHECK_FOR_INTERRUPTS();
         status = ii42_segment_pages_open_term_cow(
             index_relation,
             &manifest->term_directory,
@@ -6626,6 +6862,7 @@ ii42_segment_pages_validate_term_cow_closure(
         );
         if (status == II42_OK)
         {
+            CHECK_FOR_INTERRUPTS();
             status = ii42_term_cow_validate_external(
                 &loader.root_object.ref,
                 manifest->vocab_size,
@@ -6635,6 +6872,7 @@ ii42_segment_pages_validate_term_cow_closure(
         }
         if (status == II42_OK)
         {
+            CHECK_FOR_INTERRUPTS();
             status = ii42_term_cow_materialize_external(
                 &loader.root_object.ref,
                 manifest,
@@ -6648,16 +6886,19 @@ ii42_segment_pages_validate_term_cow_closure(
         }
         if (status != II42_OK)
         {
-            ii42_segment_pages_report_codec_error(
+            ii42_segment_pages_report_relation_codec_error(
+                index_relation,
                 "COW term-directory closure",
                 status
             );
         }
+        CHECK_FOR_INTERRUPTS();
         ii42_segment_pages_load_query_contract(
             index_relation,
             manifest,
             &contract
         );
+        CHECK_FOR_INTERRUPTS();
         ii42_segment_pages_attach_query_vocabulary(
             index_relation,
             manifest,
@@ -6668,6 +6909,7 @@ ii42_segment_pages_validate_term_cow_closure(
         fold_snapshot.manifest = *manifest;
         fold_snapshot.term_fold_states = fold_states;
         fold_states = NULL;
+        CHECK_FOR_INTERRUPTS();
         ii42_segment_pages_load_term_folds(
             index_relation,
             root,
@@ -6702,6 +6944,7 @@ ii42_segment_pages_validate_document_cow_closure(
     {
         return;
     }
+    CHECK_FOR_INTERRUPTS();
     status = ii42_segment_pages_open_document_cow(
         index_relation,
         &manifest->document_directory,
@@ -6711,6 +6954,7 @@ ii42_segment_pages_validate_document_cow_closure(
     );
     if (status == II42_OK)
     {
+        CHECK_FOR_INTERRUPTS();
         status = ii42_document_cow_validate_external(
             &loader.root_object.ref,
             manifest->document_slot_count,
@@ -6726,7 +6970,8 @@ ii42_segment_pages_validate_document_cow_closure(
     }
     if (status != II42_OK)
     {
-        ii42_segment_pages_report_codec_error(
+        ii42_segment_pages_report_relation_codec_error(
+            index_relation,
             "COW document-directory closure",
             status
         );
@@ -6748,6 +6993,7 @@ ii42_segment_pages_validate_lexicon_cow_closure(
     {
         return;
     }
+    CHECK_FOR_INTERRUPTS();
     status = ii42_segment_pages_open_lexicon_cow(
         index_relation,
         &manifest->lexicon_lookup,
@@ -6757,6 +7003,7 @@ ii42_segment_pages_validate_lexicon_cow_closure(
     );
     if (status == II42_OK)
     {
+        CHECK_FOR_INTERRUPTS();
         status = ii42_lexicon_cow_validate_external(
             &loader.root_object.ref,
             manifest->lexicon_hash_seed,
@@ -6789,6 +7036,7 @@ ii42_segment_pages_validate_prefix_cow_closure(
     {
         return;
     }
+    CHECK_FOR_INTERRUPTS();
     status = ii42_segment_pages_open_prefix_cow(
         index_relation,
         &manifest->prefix_lookup,
@@ -6798,6 +7046,7 @@ ii42_segment_pages_validate_prefix_cow_closure(
     );
     if (status == II42_OK)
     {
+        CHECK_FOR_INTERRUPTS();
         status = ii42_prefix_cow_validate_external(
             &loader.root_object.ref,
             manifest->vocab_size,
@@ -6843,6 +7092,7 @@ ii42_segment_pages_inventory_add_object_ref(
     {
         return II42_ERR_INVALID;
     }
+    CHECK_FOR_INTERRUPTS();
     if (ii42_segment_pages_object_ref_absent(ref))
     {
         return II42_OK;
@@ -6876,6 +7126,7 @@ ii42_segment_pages_inventory_term_object(
     {
         return II42_ERR_INVALID;
     }
+    CHECK_FOR_INTERRUPTS();
     status = ii42_term_cow_ref_as_segment_object_ref(
         &object->ref,
         &ref
@@ -6904,6 +7155,10 @@ ii42_segment_pages_inventory_term_object(
             &record->impact_fold
         };
 
+        if ((record_index & 255) == 0)
+        {
+            CHECK_FOR_INTERRUPTS();
+        }
         for (size_t ref_index = 0; ref_index < 4; ref_index++)
         {
             status = ii42_segment_pages_inventory_add_object_ref(
@@ -6933,6 +7188,7 @@ ii42_segment_pages_inventory_document_object(
     {
         return II42_ERR_INVALID;
     }
+    CHECK_FOR_INTERRUPTS();
     status = ii42_document_cow_ref_as_segment_object_ref(
         &object->ref,
         &ref
@@ -6958,6 +7214,7 @@ ii42_segment_pages_inventory_lexicon_object(
     {
         return II42_ERR_INVALID;
     }
+    CHECK_FOR_INTERRUPTS();
     status = ii42_lexicon_cow_ref_as_segment_object_ref(
         &object->ref,
         &ref
@@ -6983,6 +7240,7 @@ ii42_segment_pages_inventory_prefix_object(
     {
         return II42_ERR_INVALID;
     }
+    CHECK_FOR_INTERRUPTS();
     status = ii42_prefix_cow_ref_as_segment_object_ref(
         &object->ref,
         &ref
@@ -7025,6 +7283,7 @@ ii42_segment_pages_inventory_l0_frontier(
             const uint8 *content;
             ii42_active_l0_page_header page_header;
 
+            CHECK_FOR_INTERRUPTS();
             if (current_block == 0 ||
                 current_block == II42_ACTIVE_L0_NO_NEXT_BLOCK ||
                 current_block >= root->published_block_high_watermark)
@@ -7239,6 +7498,10 @@ ii42_segment_pages_inventory_reachable(
         {
             ii42_segment_object_ref payload_ref;
 
+            if ((segment_index & 255) == 0)
+            {
+                CHECK_FOR_INTERRUPTS();
+            }
             status = ii42_segment_descriptor_payload_ref(
                 manifest,
                 &manifest->segments[segment_index],
@@ -7265,6 +7528,7 @@ ii42_segment_pages_inventory_reachable(
             );
             if (status == II42_OK)
             {
+                CHECK_FOR_INTERRUPTS();
                 status = ii42_term_cow_visit_external(
                     &term_loader.root_object.ref,
                     manifest->vocab_size,
@@ -7286,6 +7550,7 @@ ii42_segment_pages_inventory_reachable(
             );
             if (status == II42_OK)
             {
+                CHECK_FOR_INTERRUPTS();
                 status = ii42_document_cow_visit_external(
                     &document_loader.root_object.ref,
                     manifest->document_slot_count,
@@ -7309,6 +7574,7 @@ ii42_segment_pages_inventory_reachable(
             );
             if (status == II42_OK)
             {
+                CHECK_FOR_INTERRUPTS();
                 status = ii42_lexicon_cow_visit_external(
                     &lexicon_loader.root_object.ref,
                     manifest->lexicon_hash_seed,
@@ -7333,6 +7599,7 @@ ii42_segment_pages_inventory_reachable(
             );
             if (status == II42_OK)
             {
+                CHECK_FOR_INTERRUPTS();
                 status = ii42_prefix_cow_visit_external(
                     &prefix_loader.root_object.ref,
                     manifest->vocab_size,
@@ -7438,21 +7705,25 @@ ii42_segment_pages_load_sealed_manifest_internal(
     }
     if (validate_term_closure)
     {
+        CHECK_FOR_INTERRUPTS();
         ii42_segment_pages_validate_term_cow_closure(
             index_relation,
             root,
             manifest_out
         );
+        CHECK_FOR_INTERRUPTS();
         ii42_segment_pages_validate_document_cow_closure(
             index_relation,
             root,
             manifest_out
         );
+        CHECK_FOR_INTERRUPTS();
         ii42_segment_pages_validate_lexicon_cow_closure(
             index_relation,
             root,
             manifest_out
         );
+        CHECK_FOR_INTERRUPTS();
         ii42_segment_pages_validate_prefix_cow_closure(
             index_relation,
             root,
@@ -10973,6 +11244,11 @@ ii42_segment_pages_write_sealed_bundle_fork(
 
     PG_TRY();
     {
+        pgstat_report_activity(
+            STATE_RUNNING,
+            "ii42 build: write query contract"
+        );
+        CHECK_FOR_INTERRUPTS();
         ii42_segment_pages_write_query_contract(
             index_relation,
             fork_number,
@@ -10984,6 +11260,11 @@ ii42_segment_pages_write_sealed_bundle_fork(
         if ((query_contract->flags &
              II42_QUERY_CONTRACT_FLAG_VOCABULARY) != 0)
         {
+            pgstat_report_activity(
+                STATE_RUNNING,
+                "ii42 build: write lexical catalog"
+            );
+            CHECK_FOR_INTERRUPTS();
             ii42_segment_pages_write_lexical_catalog(
                 index_relation,
                 fork_number,
@@ -10996,6 +11277,11 @@ ii42_segment_pages_write_sealed_bundle_fork(
                 &lexical_catalog
             );
         }
+        pgstat_report_activity(
+            STATE_RUNNING,
+            "ii42 build: write lexicon lookup"
+        );
+        CHECK_FOR_INTERRUPTS();
         ii42_segment_pages_write_lexicon_lookup(
             index_relation,
             fork_number,
@@ -11004,6 +11290,11 @@ ii42_segment_pages_write_sealed_bundle_fork(
             cleanup,
             NULL
         );
+        pgstat_report_activity(
+            STATE_RUNNING,
+            "ii42 build: write prefix lookup"
+        );
+        CHECK_FOR_INTERRUPTS();
         ii42_segment_pages_write_prefix_lookup(
             index_relation,
             fork_number,
@@ -11012,6 +11303,11 @@ ii42_segment_pages_write_sealed_bundle_fork(
             cleanup,
             NULL
         );
+        pgstat_report_activity(
+            STATE_RUNNING,
+            "ii42 build: write payloads"
+        );
+        CHECK_FOR_INTERRUPTS();
         ii42_segment_pages_write_payloads(
             index_relation,
             fork_number,
@@ -11020,6 +11316,11 @@ ii42_segment_pages_write_sealed_bundle_fork(
             cleanup,
             NULL
         );
+        pgstat_report_activity(
+            STATE_RUNNING,
+            "ii42 build: write document directory"
+        );
+        CHECK_FOR_INTERRUPTS();
         ii42_segment_pages_write_document_directory(
             index_relation,
             fork_number,
@@ -11029,6 +11330,11 @@ ii42_segment_pages_write_sealed_bundle_fork(
             cleanup,
             NULL
         );
+        pgstat_report_activity(
+            STATE_RUNNING,
+            "ii42 build: write COW term directory"
+        );
+        CHECK_FOR_INTERRUPTS();
         ii42_segment_pages_write_cow_term_directory(
             index_relation,
             fork_number,
@@ -11039,6 +11345,11 @@ ii42_segment_pages_write_sealed_bundle_fork(
             cleanup,
             NULL
         );
+        pgstat_report_activity(
+            STATE_RUNNING,
+            "ii42 build: write manifest"
+        );
+        CHECK_FOR_INTERRUPTS();
         ii42_segment_pages_write_manifest(
             index_relation,
             fork_number,
@@ -11057,6 +11368,11 @@ ii42_segment_pages_write_sealed_bundle_fork(
                 index_relation,
                 fork_number
             );
+        pgstat_report_activity(
+            STATE_RUNNING,
+            "ii42 build: validate manifest"
+        );
+        CHECK_FOR_INTERRUPTS();
         status = ii42_segment_manifest_validate_published(
             manifest,
             &root.manifest,

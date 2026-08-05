@@ -699,7 +699,7 @@ def main() -> int:
             ],
         ),
         (
-            'ONNX Runtime CPU provider matrix',
+            'ONNX Runtime provider matrix',
             provider_matrix_cmd,
         ),
         (

@@ -4261,11 +4261,7 @@ ii42_term_directory_deserialize(
 
     max_extents_per_term = ii42_read_u32_le(bytes + 20);
     if (max_extents_per_term !=
-            II42_TERM_DIRECTORY_LEGACY_MAX_EXTENTS_PER_TERM &&
-        max_extents_per_term !=
-            II42_TERM_DIRECTORY_PREVIOUS_MAX_EXTENTS_PER_TERM &&
-        max_extents_per_term !=
-            II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM)
+        II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM)
     {
         return II42_ERR_FORMAT;
     }
