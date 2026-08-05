@@ -10,12 +10,15 @@ import os
 import re
 import shutil
 import signal
+import socket
 import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import psycopg
@@ -93,8 +96,8 @@ def parse_args() -> argparse.Namespace:
         '--worker-count',
         type=int,
         default=2,
-        choices=range(2, 9),
-        metavar='2..8',
+        choices=range(2, 17),
+        metavar='2..16',
         help='Restart-only runtime worker count for this isolated cluster.',
     )
     parser.add_argument(
@@ -104,6 +107,11 @@ def parse_args() -> argparse.Namespace:
             'Do not configure ii42.sae_model_path; require the extension '
             'binary to resolve --model-path as its packaged checkout.'
         ),
+    )
+    parser.add_argument(
+        '--runtime-server-binary',
+        type=Path,
+        help='Optional C++ ii42-runtime-server binary to smoke over HTTP.',
     )
     return parser.parse_args()
 
@@ -151,6 +159,241 @@ def psql(
         input=sql,
     )
     return result.stdout.strip()
+
+
+def free_tcp_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(('127.0.0.1', 0))
+        return int(probe.getsockname()[1])
+
+
+def http_json(
+    method: str,
+    url: str,
+    payload: dict[str, object] | None = None,
+) -> tuple[int, dict[str, object]]:
+    data = None
+    headers = {'Accept': 'application/json'}
+    if payload is not None:
+        data = json.dumps(payload).encode('utf-8')
+        headers['Content-Type'] = 'application/json'
+    request = urllib.request.Request(
+        url,
+        data=data,
+        headers=headers,
+        method=method,
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            body = response.read().decode('utf-8')
+            return int(response.status), json.loads(body)
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode('utf-8')
+        return int(exc.code), json.loads(body)
+
+
+def wait_http_ready(base_url: str, process: subprocess.Popen[str]) -> None:
+    deadline = time.monotonic() + 30.0
+    last_error: Exception | None = None
+
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            stderr = ''
+            if process.stderr is not None:
+                stderr = process.stderr.read()
+            raise AssertionError(
+                'C++ runtime server exited before becoming ready: '
+                f'code={process.returncode} stderr={stderr}'
+            )
+        try:
+            status, body = http_json('GET', f'{base_url}/health')
+            if status == 200 and body.get('ok') is True:
+                return
+        except Exception as exc:  # pragma: no cover - diagnostic path
+            last_error = exc
+        time.sleep(0.05)
+    raise AssertionError(
+        f'C++ runtime server did not become ready: {last_error}'
+    )
+
+
+def runtime_http_request(
+    base_url: str,
+    checkout_signature: str,
+    text: str,
+) -> dict[str, object]:
+    status, body = http_json(
+        'POST',
+        f'{base_url}/v1/encode',
+        {
+            'mode': 'document',
+            'checkout_signature': checkout_signature,
+            'runtime_precision': 'fp16',
+            'texts': [text],
+        },
+    )
+    if status != 200:
+        raise AssertionError(f'HTTP encode failed: status={status} body={body}')
+    return body
+
+
+def run_cpp_runtime_server_probe(
+    runtime_server_binary: Path,
+    socket_dir: Path,
+    port: int,
+    model_path: Path,
+) -> None:
+    if not runtime_server_binary.is_file():
+        raise FileNotFoundError(
+            f'C++ runtime server was not found: {runtime_server_binary}'
+        )
+    dsn = f'host={socket_dir} port={port} dbname=postgres'
+    runtime_port = free_tcp_port()
+    base_url = f'http://127.0.0.1:{runtime_port}'
+    process = subprocess.Popen(
+        [
+            str(runtime_server_binary),
+            '--dsn',
+            dsn,
+            '--model-path',
+            str(model_path),
+            '--host',
+            '127.0.0.1',
+            '--port',
+            str(runtime_port),
+            '--max-delay-ms',
+            '100',
+            '--worker-count',
+            '1',
+            '--request-timeout-s',
+            '120',
+        ],
+        cwd=REPO_ROOT,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        wait_http_ready(base_url, process)
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    'SELECT ii42_index_runtime_plan_internal(%s)',
+                    (str(model_path),),
+                )
+                plan = cursor.fetchone()[0]
+                cursor.execute('SELECT ii42_runtime_service_status()')
+                before_status = dict(cursor.fetchone()[0])
+
+        checkout = str(plan['checkout_signature'])
+        status, health = http_json('GET', f'{base_url}/health')
+        if (
+            status != 200
+            or health.get('checkout_signature') != checkout
+            or health.get('runtime_precision') != 'fp16'
+        ):
+            raise AssertionError(f'bad runtime health: {status} {health}')
+
+        status, models = http_json('GET', f'{base_url}/v1/models')
+        if (
+            status != 200
+            or models.get('model_id') != plan['model_id']
+            or models.get('runtime_abi') != plan['runtime_abi']
+            or models.get('runtime_precision') != 'fp16'
+            or int(models.get('max_batch_size', 0)) <= 0
+        ):
+            raise AssertionError(f'bad runtime model metadata: {models}')
+
+        status, encoded = http_json(
+            'POST',
+            f'{base_url}/v1/encode',
+            {
+                'mode': 'document',
+                'checkout_signature': checkout,
+                'runtime_precision': 'fp16',
+                'texts': [
+                    'cpp runtime server document sentinel',
+                    'cpp runtime server second document sentinel',
+                ],
+            },
+        )
+        if (
+            status != 200
+            or encoded.get('checkout_signature') != checkout
+            or encoded.get('runtime_precision') != 'fp16'
+            or encoded.get('mode') != 'document'
+            or len(list(encoded.get('results', []))) != 2
+        ):
+            raise AssertionError(f'bad runtime encode response: {encoded}')
+
+        status, mismatch = http_json(
+            'POST',
+            f'{base_url}/v1/encode',
+            {
+                'mode': 'document',
+                'checkout_signature': 'not-the-current-checkout',
+                'runtime_precision': 'fp16',
+                'texts': ['must be rejected'],
+            },
+        )
+        if status != 409 or mismatch.get('error') != 'model checkout mismatch':
+            raise AssertionError(
+                f'checkout mismatch was not rejected: {status} {mismatch}'
+            )
+
+        status, mismatch = http_json(
+            'POST',
+            f'{base_url}/v1/encode',
+            {
+                'mode': 'document',
+                'checkout_signature': checkout,
+                'runtime_precision': 'fp32',
+                'texts': ['must be rejected'],
+            },
+        )
+        if status != 409 or mismatch.get('error') != 'runtime precision mismatch':
+            raise AssertionError(
+                f'precision mismatch was not rejected: {status} {mismatch}'
+            )
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
+            futures = [
+                executor.submit(
+                    runtime_http_request,
+                    base_url,
+                    checkout,
+                    f'cpp runtime dynamic batch row {index}',
+                )
+                for index in range(4)
+            ]
+            responses = [future.result(timeout=120) for future in futures]
+
+        if any(len(list(response.get('results', []))) != 1
+               for response in responses):
+            raise AssertionError(f'bad dynamic batch split: {responses}')
+
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            with conn.cursor() as cursor:
+                cursor.execute('SELECT ii42_runtime_service_status()')
+                after_status = dict(cursor.fetchone()[0])
+        encoded_delta = int(after_status.get('encoded_texts', 0)) - int(
+            before_status.get('encoded_texts', 0)
+        )
+        run_delta = int(after_status.get('runtime_runs', 0)) - int(
+            before_status.get('runtime_runs', 0)
+        )
+        if encoded_delta < 6 or run_delta > 3:
+            raise AssertionError(
+                'C++ runtime server did not batch concurrent HTTP work: '
+                f'before={before_status}, after={after_status}'
+            )
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=10)
 
 
 def runtime_identity(model_path: Path) -> tuple[str, str, str]:
@@ -236,6 +479,7 @@ def runtime_service_sql(
         generation jsonb;
         shared_encoding jsonb;
         batch_encoding jsonb;
+        wrapper_encoding jsonb;
         hit_count int;
         hit_ids text[];
         session_cache_context text;
@@ -258,8 +502,8 @@ def runtime_service_sql(
             OR service_status->>'queue_policy'
                 <> 'bounded_affinity_worker_pool'
             OR service_status->>'queue_timeout_policy' <> 'none'
-            OR (service_status->>'queue_capacity')::int <> 8
-            OR (service_status->>'response_capacity')::int <> 8
+            OR (service_status->>'queue_capacity')::int <> 16
+            OR (service_status->>'response_capacity')::int <> 16
             OR service_status->>'control_database' <> 'template1'
             OR (service_status->>'runtime_liveness_timeout_ms')::int
                 <> 300000
@@ -269,9 +513,13 @@ def runtime_service_sql(
             OR (
                 service_status->>'document_response_slots_in_use'
             )::int <> 0
-            OR (service_status->>'document_queue_limit')::int <> 2
+            OR (service_status->>'document_queue_limit')::int <> 4
             OR (service_status->>'document_worker_limit')::int
                 <> {worker_count - 1}
+            OR jsonb_array_length(
+                service_status->'accelerator_services'
+            ) <> 0
+            OR (service_status->>'accelerator_service_count')::int <> 0
             OR (service_status->>'reserved_query_worker_slots')::int <> 1
             OR (
                 service_status->>'query_execution_lane_reserved'
@@ -330,6 +578,7 @@ def runtime_service_sql(
             OR options->>'model' <> '{escaped_model_id}'
             OR options->>'atom_space' <> '{escaped_atom_space}'
             OR options->>'scoring_profile' <> '{escaped_scoring_profile}'
+            OR options->>'runtime_precision' <> 'fp16'
             OR options->>'payload_owner' <> 'index_relation'
             OR options->>'lifecycle' <> 'postgresql_index' THEN
             RAISE EXCEPTION 'unified SAE options mismatch: %', options;
@@ -396,6 +645,16 @@ def runtime_service_sql(
 
         batch_encoding := ii42_runtime_service_query_atoms_batch(
             '{escaped_path}',
+            'fp16',
+            ARRAY[
+                'runtime parity sentinel',
+                'runtime second batch row'
+            ]
+        );
+        wrapper_encoding := ii42_runtime_service_atoms_batch_internal(
+            '{escaped_path}',
+            'fp16',
+            'query',
             ARRAY[
                 'runtime parity sentinel',
                 'runtime second batch row'
@@ -403,8 +662,18 @@ def runtime_service_sql(
         );
         shared_encoding := ii42_runtime_service_query_atoms(
             '{escaped_path}',
+            'fp16',
             'runtime parity sentinel'
         );
+        IF batch_encoding->>'runtime_precision' <> 'fp16'
+            OR wrapper_encoding->>'runtime_precision' <> 'fp16'
+            OR shared_encoding->>'runtime_precision' <> 'fp16' THEN
+            RAISE EXCEPTION
+                'runtime precision was not preserved: batch=%, wrapper=%, single=%',
+                batch_encoding,
+                wrapper_encoding,
+                shared_encoding;
+        END IF;
         IF batch_encoding#>'{{results,0,atoms}}' IS DISTINCT FROM
                 shared_encoding->'atoms'
             OR batch_encoding#>'{{results,0,weights}}' IS DISTINCT FROM
@@ -414,10 +683,21 @@ def runtime_service_sql(
                 batch_encoding,
                 shared_encoding;
         END IF;
+        IF wrapper_encoding#>'{{results,0,atoms}}' IS DISTINCT FROM
+                batch_encoding#>'{{results,0,atoms}}'
+            OR wrapper_encoding#>'{{results,0,weights}}' IS DISTINCT FROM
+                batch_encoding#>'{{results,0,weights}}' THEN
+            RAISE EXCEPTION
+                'shared wrapper runtime parity mismatch: wrapper=%, batch=%',
+                wrapper_encoding,
+                batch_encoding;
+        END IF;
 
         service_status := ii42_runtime_service_status();
         IF service_status->>'provider' <> 'cpu'
-            OR service_status->>'active_provider' <> 'cpu'
+            OR service_status->>'active_provider'
+                NOT IN ('cpu', 'cuda', 'coreml', 'tensorrt')
+            OR service_status->>'runtime_precision' <> 'fp16'
             OR (service_status->>'last_batch_size')::int <> 1
             OR (service_status->>'batch_successes')::int8 < 2 THEN
             RAISE EXCEPTION 'runtime service provider mismatch: %',
@@ -474,9 +754,9 @@ def run_concurrent_runtime_queries(socket_dir: Path, port: int) -> None:
         raise AssertionError(f'worker-pool queue policy missing: {status}')
     if status.get('queue_timeout_policy') != 'none':
         raise AssertionError(f'queue timeout policy changed: {status}')
-    if int(status.get('queue_capacity', 0)) != 8:
+    if int(status.get('queue_capacity', 0)) != 16:
         raise AssertionError(f'worker queue capacity mismatch: {status}')
-    if int(status.get('response_capacity', 0)) != 8:
+    if int(status.get('response_capacity', 0)) != 16:
         raise AssertionError(f'response slot capacity mismatch: {status}')
     if int(status.get('queue_capacity', 0)) != int(
         status.get('response_capacity', -1)
@@ -494,17 +774,21 @@ def run_concurrent_runtime_queries(socket_dir: Path, port: int) -> None:
         raise AssertionError(
             f'document response slots were not released: {status}'
         )
-    if int(status.get('document_queue_limit', 0)) != 2:
+    if int(status.get('document_queue_limit', 0)) != 4:
         raise AssertionError(f'document queue limit missing: {status}')
     if int(status.get('document_worker_limit', 0)) <= 0:
         raise AssertionError(f'document worker limit missing: {status}')
+    if status.get('accelerator_services') != []:
+        raise AssertionError(f'accelerator services default changed: {status}')
+    if int(status.get('accelerator_service_count', -1)) != 0:
+        raise AssertionError(f'accelerator service count mismatch: {status}')
     if int(status.get('reserved_query_worker_slots', 0)) != 1:
         raise AssertionError(f'query execution reservation missing: {status}')
     if status.get('query_execution_lane_reserved') is not True:
         raise AssertionError(f'query execution lane is not reserved: {status}')
     if int(status.get('reserved_query_response_slots', 0)) != 1:
         raise AssertionError(f'query response reservation missing: {status}')
-    if int(status.get('document_response_limit', 0)) != 7:
+    if int(status.get('document_response_limit', 0)) != 15:
         raise AssertionError(f'document response limit mismatch: {status}')
     for key in (
         'canceled_requests',
@@ -3085,7 +3369,7 @@ def main() -> None:
                 f'ii42.runtime_worker_count = {args.worker_count}\n'
             )
             f.write("listen_addresses = ''\n")
-            f.write('max_worker_processes = 16\n')
+            f.write(f'max_worker_processes = {args.worker_count + 8}\n')
             f.write("ii42.maintenance_timer_interval_ms = '1000ms'\n")
 
         started = False
@@ -3120,6 +3404,13 @@ def main() -> None:
                         else 'environment',
                     ),
                 )
+                if args.runtime_server_binary is not None:
+                    run_cpp_runtime_server_probe(
+                        args.runtime_server_binary.resolve(),
+                        socket_dir,
+                        port,
+                        model_path,
+                    )
                 run_batch_request_validation_probe(
                     socket_dir,
                     port,

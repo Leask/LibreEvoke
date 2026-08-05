@@ -291,6 +291,7 @@ typedef struct ii42_am_semantic_builder
     Relation index_relation;
     Oid index_oid;
     char *model_path;
+    char runtime_precision[II42_RUNTIME_SERVICE_PRECISION_MAX_BYTES];
     char *pending_texts[II42_RUNTIME_SERVICE_MAX_BATCH_SIZE];
     uint16 pending_field_indexes[II42_RUNTIME_SERVICE_MAX_BATCH_SIZE];
     bool pending_document_ends[II42_RUNTIME_SERVICE_MAX_BATCH_SIZE];
@@ -1269,6 +1270,8 @@ ii42_am_resolve_model_path(Relation index_relation)
 }
 extern int ii42_onnxruntime_session_cache_size;
 extern int ii42_onnxruntime_intra_op_threads;
+extern bool ii42_onnxruntime_document_cpu_mem_arena;
+extern char *ii42_runtime_accelerators;
 static shmem_request_hook_type ii42_prev_shmem_request_hook = NULL;
 static shmem_startup_hook_type ii42_prev_shmem_startup_hook = NULL;
 
@@ -3995,6 +3998,66 @@ ii42_am_check_control_database(
     return true;
 }
 
+static bool
+ii42_am_check_runtime_accelerators(
+    char **new_value,
+    void **extra,
+    GucSource source
+)
+{
+    Jsonb *parsed = NULL;
+    MemoryContext old_context = CurrentMemoryContext;
+    bool valid = true;
+
+    (void) extra;
+    (void) source;
+    if (*new_value == NULL || (*new_value)[0] == '\0')
+    {
+        GUC_check_errdetail(
+            "ii42.runtime_accelerators must be a JSON array."
+        );
+        return false;
+    }
+    if (strlen(*new_value) > 65536)
+    {
+        GUC_check_errdetail(
+            "ii42.runtime_accelerators must be at most 65536 bytes."
+        );
+        return false;
+    }
+
+    PG_TRY();
+    {
+        parsed = DatumGetJsonbP(
+            DirectFunctionCall1(jsonb_in, CStringGetDatum(*new_value))
+        );
+        if (!JB_ROOT_IS_ARRAY(parsed))
+        {
+            GUC_check_errdetail(
+                "ii42.runtime_accelerators must be a JSON array."
+            );
+            valid = false;
+        }
+    }
+    PG_CATCH();
+    {
+        ErrorData *edata;
+
+        MemoryContextSwitchTo(old_context);
+        edata = CopyErrorData();
+        FlushErrorState();
+        GUC_check_errdetail(
+            "ii42.runtime_accelerators must be valid JSON: %s.",
+            edata->message
+        );
+        FreeErrorData(edata);
+        valid = false;
+    }
+    PG_END_TRY();
+
+    return valid;
+}
+
 static void
 ii42_am_init_gucs(void)
 {
@@ -4200,6 +4263,35 @@ ii42_am_init_gucs(void)
         NULL,
         NULL
     );
+    DefineCustomBoolVariable(
+        "ii42.runtime_reserve_query_lane",
+        "Reserves one runtime lane for foreground query execution.",
+        "Keep enabled for serving workloads so document encoding cannot occupy "
+        "every ready worker and response slot. Bulk offline index upgrades may "
+        "disable it to let document builds use the whole runtime pool.",
+        &ii42_runtime_reserve_query_lane,
+        true,
+        PGC_POSTMASTER,
+        0,
+        NULL,
+        NULL,
+        NULL
+    );
+    DefineCustomStringVariable(
+        "ii42.runtime_accelerators",
+        "Configures optional II-42 remote inference accelerator services.",
+        "JSON array of service objects. Each service must expose the II-42 "
+        "runtime server API and reject requests whose checkout signature does "
+        "not match the configured model. The local runtime remains available "
+        "when the array is empty.",
+        &ii42_runtime_accelerators,
+        "[]",
+        PGC_SIGHUP,
+        0,
+        ii42_am_check_runtime_accelerators,
+        NULL,
+        NULL
+    );
     DefineCustomIntVariable(
         "ii42.runtime_liveness_timeout",
         "Sets the maximum wall-clock duration of one ONNX Runtime execution.",
@@ -4227,6 +4319,21 @@ ii42_am_init_gucs(void)
         0,
         0,
         256,
+        PGC_POSTMASTER,
+        0,
+        NULL,
+        NULL,
+        NULL
+    );
+    DefineCustomBoolVariable(
+        "ii42.onnxruntime_document_cpu_mem_arena",
+        "Retains the ONNX Runtime CPU memory arena for document encoding.",
+        "The default releases document-mode CPU arenas to cap long-lived "
+        "runtime-worker RSS. Enable only for controlled offline rebuilds on "
+        "hosts with enough memory, where CPU provider throughput is more "
+        "important than per-worker high-water RSS.",
+        &ii42_onnxruntime_document_cpu_mem_arena,
+        false,
         PGC_POSTMASTER,
         0,
         NULL,
@@ -4342,6 +4449,7 @@ ii42_am_runtime_signature_for_contract(
     Oid source_type;
     int natts;
     const char *model_path = NULL;
+    const char *runtime_precision = NULL;
     char checkout_signature[II42_CHECKOUT_SIGNATURE_HEX_LEN + 1];
     StringInfoData contract;
     pg_cryptohash_ctx *ctx;
@@ -4400,6 +4508,26 @@ ii42_am_runtime_signature_for_contract(
             &contract,
             "checkout",
             checkout_signature
+        );
+        runtime_precision = ii42_am_runtime_precision_name(
+            ii42_am_get_runtime_precision(indexRelation)
+        );
+        if (strcmp(runtime_precision, "fp16") != 0 &&
+            strcmp(runtime_precision, "fp32") != 0)
+        {
+            ereport(
+                ERROR,
+                (
+                    errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                    errmsg("unsupported ii42 runtime precision"),
+                    errdetail("runtime_precision=%s", runtime_precision)
+                )
+            );
+        }
+        ii42_am_append_contract_string(
+            &contract,
+            "runtime_precision",
+            runtime_precision
         );
     }
     if (!sae_enabled ||
@@ -5625,6 +5753,7 @@ ii42_am_semantic_builder_load_contract(
     char *query;
     char *runtime_abi;
     char *model_path;
+    char *runtime_precision;
     char *vocabulary_relpath;
     char *calibration_relpath;
     char *checkout_signature;
@@ -5637,6 +5766,7 @@ ii42_am_semantic_builder_load_contract(
     query = psprintf(
         "SELECT config#>>'{manifest,runtime_abi}', "
         "config->>'model_path', "
+        "config#>>'{index,runtime_precision}', "
         "config#>>'{manifest,artifacts,lexical_vocabulary,path}', "
         "config#>>'{manifest,artifacts,query_calibration_runtime,path}', "
         "config->>'checkout_signature', "
@@ -5676,25 +5806,30 @@ ii42_am_semantic_builder_load_contract(
         SPI_tuptable->tupdesc,
         2
     );
-    vocabulary_relpath = SPI_getvalue(
+    runtime_precision = SPI_getvalue(
         SPI_tuptable->vals[0],
         SPI_tuptable->tupdesc,
         3
     );
-    calibration_relpath = SPI_getvalue(
+    vocabulary_relpath = SPI_getvalue(
         SPI_tuptable->vals[0],
         SPI_tuptable->tupdesc,
         4
     );
-    checkout_signature = SPI_getvalue(
+    calibration_relpath = SPI_getvalue(
         SPI_tuptable->vals[0],
         SPI_tuptable->tupdesc,
         5
     );
-    runtime_signature = SPI_getvalue(
+    checkout_signature = SPI_getvalue(
         SPI_tuptable->vals[0],
         SPI_tuptable->tupdesc,
         6
+    );
+    runtime_signature = SPI_getvalue(
+        SPI_tuptable->vals[0],
+        SPI_tuptable->tupdesc,
+        7
     );
     if (runtime_abi == NULL ||
         strcmp(runtime_abi, "ii42_p2_unified_text_atoms_v2") != 0)
@@ -5704,13 +5839,25 @@ ii42_am_semantic_builder_load_contract(
             (errmsg("model-backed indexing requires the current runtime ABI"))
         );
     }
-    if (model_path == NULL || vocabulary_relpath == NULL ||
+    if (model_path == NULL || runtime_precision == NULL ||
+        vocabulary_relpath == NULL ||
         calibration_relpath == NULL || checkout_signature == NULL ||
         strlen(checkout_signature) != II42_CHECKOUT_SIGNATURE_HEX_LEN ||
         runtime_signature == NULL ||
         !ii42_am_semantic_signature_valid(runtime_signature))
     {
         ereport(ERROR, (errmsg("P2 document contract paths are incomplete")));
+    }
+    if (strcmp(runtime_precision, II42_RUNTIME_PRECISION_FP16) != 0 &&
+        strcmp(runtime_precision, II42_RUNTIME_PRECISION_FP32) != 0)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("P2 runtime precision contract is invalid"),
+                errdetail("runtime_precision=%s", runtime_precision)
+            )
+        );
     }
     strlcpy(
         builder->checkout_signature,
@@ -5722,11 +5869,16 @@ ii42_am_semantic_builder_load_contract(
         runtime_signature,
         sizeof(builder->runtime_signature)
     );
+    strlcpy(
+        builder->runtime_precision,
+        runtime_precision,
+        sizeof(builder->runtime_precision)
+    );
 
     value = SPI_getbinval(
         SPI_tuptable->vals[0],
         SPI_tuptable->tupdesc,
-        7,
+        8,
         &isnull
     );
     if (isnull)
@@ -5737,7 +5889,7 @@ ii42_am_semantic_builder_load_contract(
     value = SPI_getbinval(
         SPI_tuptable->vals[0],
         SPI_tuptable->tupdesc,
-        8,
+        9,
         &isnull
     );
     if (isnull)
@@ -5748,7 +5900,7 @@ ii42_am_semantic_builder_load_contract(
     value = SPI_getbinval(
         SPI_tuptable->vals[0],
         SPI_tuptable->tupdesc,
-        9,
+        10,
         &isnull
     );
     if (isnull)
@@ -5759,7 +5911,7 @@ ii42_am_semantic_builder_load_contract(
     value = SPI_getbinval(
         SPI_tuptable->vals[0],
         SPI_tuptable->tupdesc,
-        10,
+        11,
         &isnull
     );
     if (isnull)
@@ -6095,6 +6247,7 @@ ii42_am_semantic_builder_begin(
         "  ORDER BY weight.ordinality"
         ") AS atom_weights "
         ", $1->>'checkout_signature' AS checkout_signature "
+        ", $1->>'runtime_precision' AS runtime_precision "
         "FROM jsonb_array_elements($1->'results') "
         "     WITH ORDINALITY AS result(item, ordinality) "
         "ORDER BY result.ordinality"
@@ -6361,6 +6514,41 @@ ii42_am_semantic_builder_drain_one(ii42_am_semantic_builder *builder)
         }
         pfree(response_checkout_signature);
     }
+    {
+        char *response_runtime_precision = SPI_getvalue(
+            tuple_table->vals[0],
+            tuple_table->tupdesc,
+            5
+        );
+
+        if (response_runtime_precision == NULL ||
+            strcmp(
+                response_runtime_precision,
+                builder->runtime_precision
+            ) != 0)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg(
+                        "ii42 runtime precision changed during index encoding"
+                    ),
+                    errdetail(
+                        "expected_precision=%s worker_precision=%s",
+                        builder->runtime_precision,
+                        response_runtime_precision == NULL
+                            ? "<missing>"
+                            : response_runtime_precision
+                    ),
+                    errhint(
+                        "REINDEX the ii42 index with a single "
+                        "runtime_precision setting."
+                    )
+                )
+            );
+        }
+        pfree(response_runtime_precision);
+    }
     ii42_am_semantic_builder_require_current_contract(
         builder,
         "batch completion"
@@ -6470,6 +6658,7 @@ ii42_am_semantic_builder_submit_pending(
     inflight = &builder->inflight[slot];
     ii42_runtime_service_submit_document_async(
         builder->model_path,
+        builder->runtime_precision,
         (const char *const *) builder->pending_texts,
         (uint32) builder->pending_count,
         &inflight->handle

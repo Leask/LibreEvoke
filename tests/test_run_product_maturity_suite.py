@@ -346,6 +346,11 @@ def test_maturity_suite_uses_only_current_catalog_stages(
         'scripts',
         'tests',
     ]
+    assert commands['runtime server build'] == [
+        'make',
+        'runtime-server',
+        f'PG_CONFIG={args.pg_bin / "pg_config"}',
+    ]
     assert 'independent page-native golden' in commands
     assert 'convergent SAE lexical-first lifecycle smoke' in commands
     assert 'backend memory ownership smoke' in commands
@@ -356,6 +361,11 @@ def test_maturity_suite_uses_only_current_catalog_stages(
     assert 'shared preload automatic warmup smoke' in commands
     assert 'standby exact-root automatic preload smoke' in commands
     assert 'runtime service restart smoke' in commands
+    runtime_temp_pg = commands['runtime service temp pg smoke']
+    assert runtime_temp_pg[-2:] == [
+        '--runtime-server-binary',
+        str(run_product_maturity_suite.REPO_ROOT / 'build/ii42-runtime-server'),
+    ]
     lifecycle = commands['production model unified lifecycle smoke']
     assert lifecycle[1] == (
         'scripts/test_unified_index_lifecycle_smoke.py'

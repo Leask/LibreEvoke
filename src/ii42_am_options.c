@@ -32,6 +32,7 @@ typedef struct ii42_am_options
     bool text_fold_diacritics;
     bool field_aware;
     int text_stopwords;
+    int runtime_precision;
     int model;
     int model_path;
     int atom_space;
@@ -194,6 +195,20 @@ ii42_am_consistency_name(int consistency)
     }
 }
 
+const char *
+ii42_am_runtime_precision_name(int precision)
+{
+    switch (precision)
+    {
+        case II42_AM_RUNTIME_PRECISION_FP16:
+            return "fp16";
+        case II42_AM_RUNTIME_PRECISION_FP32:
+            return "fp32";
+        default:
+            return "unknown";
+    }
+}
+
 void
 ii42_am_get_policy_recommendation(
     Relation index_relation,
@@ -319,6 +334,12 @@ static const relopt_enum_elt_def ii42_consistency_members[] = {
     {NULL, 0}
 };
 
+static const relopt_enum_elt_def ii42_runtime_precision_members[] = {
+    {"fp16", II42_AM_RUNTIME_PRECISION_FP16},
+    {"fp32", II42_AM_RUNTIME_PRECISION_FP32},
+    {NULL, 0}
+};
+
 static const relopt_parse_elt ii42_relopt_elems[] = {
     {"method", RELOPT_TYPE_ENUM, offsetof(ii42_am_options, method)},
     {"idf_method", RELOPT_TYPE_ENUM, offsetof(ii42_am_options, idf_method)},
@@ -371,6 +392,11 @@ static const relopt_parse_elt ii42_relopt_elems[] = {
         offsetof(ii42_am_options, text_stopwords)
     },
     {
+        "runtime_precision",
+        RELOPT_TYPE_ENUM,
+        offsetof(ii42_am_options, runtime_precision)
+    },
+    {
         "model",
         RELOPT_TYPE_STRING,
         offsetof(ii42_am_options, model)
@@ -419,6 +445,7 @@ ii42_am_validate_policy_reloptions(
 {
     List *reloption_defs;
     static const char *sae_option_names[] = {
+        "runtime_precision",
         "model",
         "model_path",
         "atom_space",
@@ -669,6 +696,15 @@ ii42_init_reloptions(void)
         false,
         AccessExclusiveLock
     );
+    add_enum_reloption(
+        ii42_relopt_kind,
+        "runtime_precision",
+        "Model runtime precision for SAE index build and query encoding",
+        (relopt_enum_elt_def *) ii42_runtime_precision_members,
+        II42_AM_RUNTIME_PRECISION_FP16,
+        NULL,
+        AccessExclusiveLock
+    );
     add_string_reloption(
         ii42_relopt_kind,
         "text_stopwords",
@@ -850,6 +886,20 @@ ii42_am_sae_enabled(Relation index_relation)
 
     options = (ii42_am_options *) index_relation->rd_options;
     return options != NULL && options->sae;
+}
+
+int
+ii42_am_get_runtime_precision(Relation index_relation)
+{
+    ii42_am_options *options;
+
+    options = (ii42_am_options *) index_relation->rd_options;
+    if (options == NULL)
+    {
+        return II42_AM_RUNTIME_PRECISION_FP16;
+    }
+
+    return options->runtime_precision;
 }
 
 int

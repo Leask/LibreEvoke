@@ -141,6 +141,35 @@ DATA = \
     sql/ii42--$(II42_EXTENSION_VERSION).sql
 REGRESS = ii42_integration
 
+II42_RUNTIME_SERVER := build/ii42-runtime-server
+II42_RUNTIME_SERVER_SRC := src/ii42_runtime_server.cc
+II42_RUNTIME_SERVER_CXXFLAGS ?= \
+    -std=c++17 -Wall -Wextra -Wpedantic -O2
+II42_RUNTIME_SERVER_CPPFLAGS := \
+    -I$(shell $(PG_CONFIG) --includedir) \
+    $(shell pkg-config --cflags jansson 2>/dev/null)
+II42_RUNTIME_SERVER_LDFLAGS := \
+    -L$(shell $(PG_CONFIG) --libdir)
+ifeq ($(shell uname -s),Darwin)
+II42_RUNTIME_SERVER_LDFLAGS += \
+    -Wl,-rpath,$(shell $(PG_CONFIG) --libdir)
+endif
+II42_RUNTIME_SERVER_LIBS := \
+    -lpq \
+    $(shell pkg-config --libs jansson 2>/dev/null || echo -ljansson) \
+    -pthread
+
+.PHONY: runtime-server
+runtime-server: $(II42_RUNTIME_SERVER)
+
+$(II42_RUNTIME_SERVER): $(II42_RUNTIME_SERVER_SRC)
+	mkdir -p $(dir $@)
+	$(CXX) $(II42_RUNTIME_SERVER_CXXFLAGS) \
+	    $(II42_RUNTIME_SERVER_CPPFLAGS) \
+	    -o $@ $< \
+	    $(II42_RUNTIME_SERVER_LDFLAGS) \
+	    $(II42_RUNTIME_SERVER_LIBS)
+
 PG_CPPFLAGS += \
     -I$(CURDIR)/src \
     $(ICU_CPPFLAGS) \
@@ -185,3 +214,9 @@ SHLIB_LINK += $(ONNXRUNTIME_LINK_LIBS)
 endif
 
 include $(PGXS)
+
+.PHONY: clean-ii42-runtime-server
+clean: clean-ii42-runtime-server
+
+clean-ii42-runtime-server:
+	rm -f $(II42_RUNTIME_SERVER)

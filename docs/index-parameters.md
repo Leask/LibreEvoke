@@ -52,12 +52,16 @@ normalization and atom generation still come from the checkout.
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `model_path` | unset; server override, then bundled milestone | Server-local checkout path override. |
+| `runtime_precision` | `fp16` | Runtime precision for both index-time document encoding and query-time text encoding. Values: `fp16`, `fp32`. |
 | `model` | Manifest value | Optional model-id assertion. |
 | `atom_space` | Manifest value | Optional atom-space assertion. |
 | `scoring_profile` | Manifest value | Optional scoring-profile assertion. |
 
 The checkout manifest and referenced artifacts are digest-validated. Overrides
 must match the checkout; they do not create independent model registrations.
+`runtime_precision` is part of the semantic runtime signature. Changing it
+requires `REINDEX`, and the runtime rejects responses that do not report the
+same precision as the index contract.
 
 Example:
 
@@ -66,6 +70,7 @@ CREATE INDEX docs_semantic_idx
 ON docs USING ii42 (body)
 WITH (
     sae = true,
+    runtime_precision = fp16,
     model_path = '/opt/ii42/models/search-v1',
     auto_preload = 10
 );
@@ -107,13 +112,40 @@ These settings are meaningful only when `ii42` is loaded through
 | `ii42.control_database` | `postgres` | Postmaster | Optional override for the stable, connectable database used by cluster-level II-42 workers. |
 | `ii42.sae_model_path` | empty | SIGHUP | Optional server-wide override for the bundled milestone checkout. |
 | `ii42.runtime_worker_count` | `2` | Postmaster | Shared inference worker count. |
+| `ii42.runtime_reserve_query_lane` | `on` | Postmaster | Reserve one runtime worker/response lane for foreground queries; turn off only for controlled offline rebuilds. |
+| `ii42.runtime_accelerators` | `[]` | SIGHUP | JSON array of optional remote II-42 runtime services. Empty means local runtime only. |
 | `ii42.onnxruntime_session_cache_size` | `1` | Postmaster | Per-worker bounded model-session LRU, from `0` through `16`. |
 | `ii42.runtime_liveness_timeout` | `5min` | Postmaster | ONNX execution liveness guard; `0` disables it. |
 | `ii42.onnxruntime_intra_op_threads` | `0` | Postmaster | Per-worker ONNX CPU thread cap; `0` uses the product auto policy. |
+| `ii42.onnxruntime_document_cpu_mem_arena` | `off` | Postmaster | Retain CPU provider document-mode arenas for controlled offline rebuilds on memory-rich hosts. |
 
 `ii42.shared_runtime_size` sizes runtime queues, exact-root markers, and
 optional HOT_FOLD residency. Durable postings remain in relation pages and
 PostgreSQL shared buffers.
+
+Remote runtime services are configured as a JSON array:
+
+```conf
+ii42.runtime_accelerators = '[{"url":"http://127.0.0.1:8042"}]'
+```
+
+Start a local C++ runtime service with:
+
+```sh
+make runtime-server
+build/ii42-runtime-server \
+    --dsn 'dbname=postgres' \
+    --model-path /path/to/checkout \
+    --runtime-precision fp16 \
+    --host 127.0.0.1 \
+    --port 8042
+```
+
+Each service must reject requests whose `checkout_signature` does not match
+the model it has loaded, or whose `runtime_precision` does not match the
+service precision. The service list is an additive acceleration contract:
+remote services must not replace relation-owned postings or model-contract
+authority, and local workers remain the fallback execution surface.
 
 Minimal semantic deployment:
 

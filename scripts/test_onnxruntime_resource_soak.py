@@ -37,7 +37,7 @@ def parse_args() -> argparse.Namespace:
         '--worker-count',
         type=int,
         default=2,
-        choices=range(1, 9),
+        choices=range(1, 17),
     )
     parser.add_argument(
         '--intra-op-threads',

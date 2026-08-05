@@ -51,11 +51,14 @@ The relevant postmaster settings are:
 | Setting | Default | Meaning |
 | --- | ---: | --- |
 | `ii42.shared_runtime_size` | `0` | Shared runtime/residency arena; must be positive for SAE. The arena is not posting authority. |
-| `ii42.runtime_worker_count` | `2` | Parallel inference workers, from 1 through 8. |
+| `ii42.runtime_worker_count` | `2` | Parallel inference workers, from 1 through 16. |
+| `ii42.runtime_reserve_query_lane` | `on` | Reserve one runtime lane for foreground queries; disable only for controlled offline rebuilds. |
+| `ii42.runtime_accelerators` | `[]` | JSON array of optional remote II-42 runtime services. |
 | `ii42.runtime_liveness_timeout` | `5min` | Per-run liveness guard; `0` disables it. |
 | `ii42.control_database` | `postgres` | Optional override for the stable, connectable database used for runtime initialization and cluster maintenance discovery. |
 | `ii42.onnxruntime_session_cache_size` | `1` | Sessions retained per worker; `0` releases after each request. |
 | `ii42.onnxruntime_intra_op_threads` | `0` | Automatic per-worker CPU allocation; positive values set an explicit cap. |
+| `ii42.onnxruntime_document_cpu_mem_arena` | `off` | Retain CPU provider document-mode arenas for higher offline rebuild throughput on memory-rich hosts. |
 | `ii42.sae_transaction_mutation_max_bytes` | `64MB` | Per-transaction retained source-text budget before lexical L0 serialization. |
 
 With multiple runtime workers, automatic CPU allocation prevents nested ONNX

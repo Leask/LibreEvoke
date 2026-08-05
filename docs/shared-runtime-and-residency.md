@@ -46,10 +46,58 @@ default. Set `ii42.control_database` only when `postgres` is unavailable or a
 different stable, connectable database is preferred. Size the arena and worker
 pool from measured model/session RSS, queue pressure, and optional residency.
 Every runtime worker can retain its own bounded session cache.
+By default, `ii42.runtime_reserve_query_lane = on` keeps one worker/response
+lane available for foreground query execution. Controlled offline rebuilds may
+turn it off to let document encoding fill the configured worker pool.
+`ii42.runtime_accelerators` accepts a JSON array of optional remote II-42
+runtime services. An empty array uses only the local runtime. Non-empty arrays
+declare additive services for the distributed dispatcher: local workers remain
+the fallback execution surface, while configured services must prove that they
+hold the same checkout signature and runtime precision before returning atoms.
 
 If preload, arena, model checkout, provider, or runtime contract is invalid,
 `ii42_index_status(...)` reports a blocker and `ii42_search(...)` fails closed.
 The product never falls back to backend-local inference or BM25-only scoring.
+
+The packaged P2 checkout may record CPU export validation because CPU is the
+portable reference surface. The index `runtime_precision` reloption controls
+the actual runtime contract. The default is `fp16`; it is used for both
+document encoding during build/maintenance and query encoding after the index
+is query-ready. `fp16` prefers TensorRT with `trt_fp16_enable=1` and CPU
+fallback disabled, then CoreML with low-precision GPU accumulation. CoreML may
+still leave unsupported or shape-related nodes on ORT's CPU execution path, so
+it is an accelerated FP16 product path rather than proof that the whole graph
+ran on CoreML. `fp32` prefers CUDA, then CPU, and does not use CoreML
+acceleration. Provider attachment, session creation, runtime execution, and
+native index build fail closed when the selected precision cannot be honored.
+A deployment that serves accelerated inference must pass the provider matrix
+and representative build/parity gates on the target host.
+
+On macOS, CoreML provider setup disables Apple unified activity logging inside
+runtime workers before the first CoreML session is created. CoreML compilation
+can otherwise crash a forked PostgreSQL background worker inside
+CoreAnalytics/os_log before ONNX Runtime can return an error. CoreML defaults
+to `MLComputeUnits=CPUAndGPU` with `RequireStaticInputShapes=1` through ONNX
+Runtime provider options. Deployments can override this with manifest
+`runtime_parameters.coreml_compute_units`, set
+`coreml_require_static_input_shapes=false` to test a larger dynamic-shape
+offload surface, or use `coreml_model_cache_directory` for precompiled CoreML
+cache reuse. The older `coreml_use_legacy_flags=true` path is rejected for
+`runtime_precision=fp16` because it cannot carry the keyed low-precision
+contract.
+
+The external runtime daemon is `build/ii42-runtime-server`, built with
+`make runtime-server`. It is a C++ loopback-first service that loads one
+checkout, exposes `/health`, `/v1/models`, and `/v1/encode`, and dynamically
+combines compatible encode requests up to the checkout batch limit across one
+or more dispatcher lanes. It delegates execution to the installed PostgreSQL
+ii42 C runtime worker through the extension-owned
+`ii42_runtime_service_atoms_batch_internal(...)` wrapper, so provider
+selection, precision enforcement, artifact validation, and atom output checks
+stay identical to local index builds. HTTP, queueing, and dynamic
+batching live in C++; inference semantics remain in the shared C extension
+runtime. The next integration boundary is the C dispatcher that consumes
+`ii42.runtime_accelerators` from the existing async build pipeline.
 
 ## Query Execution
 

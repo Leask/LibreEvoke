@@ -2423,6 +2423,18 @@ LANGUAGE C VOLATILE PARALLEL UNSAFE;
 COMMENT ON FUNCTION ii42_runtime_service_query_atoms(text, text) IS
 'Encode text through the shared ii42 runtime used by semantic-enabled indexes.';
 
+CREATE FUNCTION ii42_runtime_service_query_atoms(
+    model_path text,
+    runtime_precision text,
+    query_text text
+)
+RETURNS jsonb
+AS 'MODULE_PATHNAME', 'ii42_runtime_service_query_atoms'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+COMMENT ON FUNCTION ii42_runtime_service_query_atoms(text, text, text) IS
+'Encode text through the shared ii42 runtime with an explicit precision contract.';
+
 CREATE FUNCTION ii42_runtime_service_query_atoms_batch(
     model_path text,
     input_texts text[]
@@ -2434,6 +2446,20 @@ LANGUAGE C VOLATILE PARALLEL UNSAFE;
 COMMENT ON FUNCTION ii42_runtime_service_query_atoms_batch(text, text[]) IS
 'Encode an explicit query batch through the shared runtime for diagnostics.';
 
+CREATE FUNCTION ii42_runtime_service_query_atoms_batch(
+    model_path text,
+    runtime_precision text,
+    input_texts text[]
+)
+RETURNS jsonb
+AS 'MODULE_PATHNAME', 'ii42_runtime_service_query_atoms_batch'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+COMMENT ON FUNCTION ii42_runtime_service_query_atoms_batch(
+    text, text, text[]
+) IS
+'Encode an explicit query batch through the shared runtime with an explicit precision contract.';
+
 CREATE FUNCTION ii42_runtime_service_document_atoms_batch(
     model_path text,
     input_texts text[]
@@ -2444,6 +2470,82 @@ LANGUAGE C VOLATILE PARALLEL UNSAFE;
 
 COMMENT ON FUNCTION ii42_runtime_service_document_atoms_batch(text, text[]) IS
 'Encode an explicit document batch through the shared runtime for index build and rebuild operations.';
+
+CREATE FUNCTION ii42_runtime_service_document_atoms_batch(
+    model_path text,
+    runtime_precision text,
+    input_texts text[]
+)
+RETURNS jsonb
+AS 'MODULE_PATHNAME', 'ii42_runtime_service_document_atoms_batch'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+COMMENT ON FUNCTION ii42_runtime_service_document_atoms_batch(
+    text, text, text[]
+) IS
+'Encode an explicit document batch through the shared runtime with an explicit precision contract.';
+
+CREATE FUNCTION ii42_runtime_service_atoms_batch_internal(
+    model_path text,
+    runtime_precision text,
+    request_mode text,
+    input_texts text[]
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+BEGIN
+    IF request_mode = 'document' THEN
+        RETURN ii42_runtime_service_document_atoms_batch(
+            model_path,
+            runtime_precision,
+            input_texts
+        );
+    ELSIF request_mode = 'query' THEN
+        RETURN ii42_runtime_service_query_atoms_batch(
+            model_path,
+            runtime_precision,
+            input_texts
+        );
+    END IF;
+
+    RAISE EXCEPTION
+        'unsupported ii42 runtime request mode: %',
+        COALESCE(request_mode, '<null>')
+        USING ERRCODE = 'invalid_parameter_value',
+            HINT = 'Use request_mode=document or request_mode=query.';
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_runtime_service_atoms_batch_internal(
+    text, text, text, text[]
+) IS
+'Internal shared batch encoder entrypoint with an explicit precision contract.';
+
+CREATE FUNCTION ii42_runtime_service_atoms_batch_internal(
+    model_path text,
+    request_mode text,
+    input_texts text[]
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+BEGIN
+    RETURN ii42_runtime_service_atoms_batch_internal(
+        model_path,
+        'fp16',
+        request_mode,
+        input_texts
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_runtime_service_atoms_batch_internal(
+    text, text, text[]
+) IS
+'Internal shared batch encoder entrypoint using the default fp16 precision.';
 
 CREATE FUNCTION ii42_runtime_loader_status()
 RETURNS jsonb
@@ -3263,6 +3365,8 @@ DECLARE
     atom_space text;
     scoring_profile text;
     consistency text;
+    runtime_precision text := 'fp16';
+    runtime_precision_source text := 'default';
     runtime_signature text;
 BEGIN
     SELECT access.amname, relation.reloptions, owner.rolsuper
@@ -3300,6 +3404,19 @@ BEGIN
 
     sae_explicit := option_map ? 'sae';
     sae_enabled := COALESCE((option_map->>'sae')::boolean, false);
+    runtime_precision := lower(
+        COALESCE(NULLIF(option_map->>'runtime_precision', ''), 'fp16')
+    );
+    runtime_precision_source := CASE
+        WHEN option_map ? 'runtime_precision' THEN 'index'
+        ELSE 'default'
+    END;
+    IF runtime_precision NOT IN ('fp16', 'fp32') THEN
+        semantic_configuration_error := format(
+            'unsupported runtime_precision: %s',
+            runtime_precision
+        );
+    END IF;
     configured_model_path := NULLIF(option_map->>'model_path', '');
     environment_model_path := NULLIF(
         pg_catalog.current_setting('ii42.sae_model_path', true),
@@ -3411,6 +3528,8 @@ BEGIN
         'model', model_id,
         'model_path', effective_model_path,
         'model_path_source', model_path_source,
+        'runtime_precision', runtime_precision,
+        'runtime_precision_source', runtime_precision_source,
         'semantic_configuration_error', semantic_configuration_error,
         'model_runtime_error', import_plan->>'runtime_error',
         'runtime_signature', runtime_signature,
@@ -3594,6 +3713,7 @@ DECLARE
     runtime_config jsonb;
     manifest jsonb;
     runtime text;
+    runtime_precision text;
     runtime_signature text;
     checkout_signature text;
     generation_signature text;
@@ -3616,6 +3736,7 @@ BEGIN
     runtime_config := ii42_index_runtime_options_internal(index_name);
     manifest := runtime_config->'manifest';
     runtime := runtime_config->>'runtime';
+    runtime_precision := runtime_config#>>'{index,runtime_precision}';
     runtime_signature := runtime_config#>>'{index,runtime_signature}';
     checkout_signature := runtime_config->>'checkout_signature';
     generation_signature :=
@@ -3630,8 +3751,9 @@ BEGIN
                 runtime_signature
             ),
             HINT =
-                'REINDEX the ii42 index after changing model_path, the '
-                || 'default model checkout, or any model artifact.';
+                'REINDEX the ii42 index after changing model_path, '
+                || 'runtime_precision, the default model checkout, or any '
+                || 'model artifact.';
     END IF;
 
     IF runtime = 'onnxruntime' THEN
@@ -3662,6 +3784,7 @@ BEGIN
 
         onnx_result := ii42_runtime_service_query_atoms(
             runtime_config->>'model_path',
+            runtime_precision,
             input_text
         );
         IF onnx_result->>'checkout_signature'
@@ -3687,6 +3810,22 @@ BEGIN
                 USING HINT =
                     'Retry after the checkout update completes, then REINDEX '
                     || 'the ii42 index before querying the new model.';
+        END IF;
+        IF onnx_result->>'runtime_precision'
+            IS DISTINCT FROM runtime_precision THEN
+            RAISE EXCEPTION
+                'ii42 runtime precision changed during query encoding'
+                USING DETAIL = format(
+                    'expected precision %s, worker used %s',
+                    COALESCE(runtime_precision, '<missing>'),
+                    COALESCE(
+                        onnx_result->>'runtime_precision',
+                        '<missing>'
+                    )
+                ),
+                HINT =
+                    'REINDEX the ii42 index with a single runtime_precision '
+                    || 'setting.';
         END IF;
         IF jsonb_typeof(onnx_result->'atoms') <> 'array' THEN
             RAISE EXCEPTION 'ONNX runtime atoms must be an array';
@@ -3720,6 +3859,7 @@ BEGIN
         'atoms', to_jsonb(atom_ids),
         'weights', to_jsonb(atom_weights),
         'runtime', runtime,
+        'runtime_precision', runtime_precision,
         'runtime_signature', runtime_signature,
         'model_id', runtime_config#>>'{manifest,model_id}',
         'input_length', length(input_text),
@@ -3747,6 +3887,7 @@ DECLARE
     runtime_config jsonb;
     manifest jsonb;
     runtime text;
+    runtime_precision text;
     runtime_signature text;
     checkout_signature text;
     generation_signature text;
@@ -3812,6 +3953,7 @@ BEGIN
     runtime_config := ii42_index_runtime_options_internal(index_name);
     manifest := runtime_config->'manifest';
     runtime := runtime_config->>'runtime';
+    runtime_precision := runtime_config#>>'{index,runtime_precision}';
     runtime_signature := runtime_config#>>'{index,runtime_signature}';
     checkout_signature := runtime_config->>'checkout_signature';
     generation_signature :=
@@ -3826,8 +3968,9 @@ BEGIN
                 runtime_signature
             ),
             HINT =
-                'REINDEX the ii42 index after changing model_path, the '
-                || 'default model checkout, or any model artifact.';
+                'REINDEX the ii42 index after changing model_path, '
+                || 'runtime_precision, the default model checkout, or any '
+                || 'model artifact.';
     END IF;
 
     IF runtime <> 'onnxruntime' THEN
@@ -3862,6 +4005,7 @@ BEGIN
         chunk_count := chunk_end - chunk_start + 1;
         onnx_result := ii42_runtime_service_document_atoms_batch(
             runtime_config->>'model_path',
+            runtime_precision,
             input_texts[chunk_start:chunk_end]
         );
         IF onnx_result->>'checkout_signature'
@@ -3887,6 +4031,22 @@ BEGIN
                 USING HINT =
                     'Retry after the checkout update completes, then REINDEX '
                     || 'the ii42 index before using the new model.';
+        END IF;
+        IF onnx_result->>'runtime_precision'
+            IS DISTINCT FROM runtime_precision THEN
+            RAISE EXCEPTION
+                'ii42 runtime precision changed during batch encoding'
+                USING DETAIL = format(
+                    'expected precision %s, worker used %s',
+                    COALESCE(runtime_precision, '<missing>'),
+                    COALESCE(
+                        onnx_result->>'runtime_precision',
+                        '<missing>'
+                    )
+                ),
+                HINT =
+                    'REINDEX the ii42 index with a single runtime_precision '
+                    || 'setting.';
         END IF;
         IF jsonb_typeof(onnx_result->'results') <> 'array'
             OR jsonb_array_length(onnx_result->'results') <> chunk_count THEN
@@ -4574,10 +4734,24 @@ REVOKE EXECUTE ON FUNCTION ii42_onnxruntime_probe() FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_runtime_service_status() FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_runtime_service_query_atoms(text, text)
 FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_runtime_service_query_atoms(text, text, text)
+FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_runtime_service_query_atoms_batch(text, text[])
 FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_runtime_service_query_atoms_batch(
+    text, text, text[]
+) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_runtime_service_document_atoms_batch(text, text[])
 FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_runtime_service_document_atoms_batch(
+    text, text, text[]
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_runtime_service_atoms_batch_internal(
+    text, text, text[]
+) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_runtime_service_atoms_batch_internal(
+    text, text, text, text[]
+) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_runtime_loader_status() FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_index_checkout_manifest_internal(text)
 FROM PUBLIC;

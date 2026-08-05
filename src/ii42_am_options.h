@@ -13,6 +13,12 @@ typedef enum ii42_am_consistency
     II42_AM_CONSISTENCY_MANUAL
 } ii42_am_consistency;
 
+typedef enum ii42_am_runtime_precision
+{
+    II42_AM_RUNTIME_PRECISION_FP16 = 0,
+    II42_AM_RUNTIME_PRECISION_FP32
+} ii42_am_runtime_precision;
+
 typedef enum ii42_am_build_mode
 {
     II42_AM_BUILD_MODE_IDS = 0,
@@ -61,6 +67,7 @@ ii42_am_build_mode ii42_am_build_mode_from_source_type(
     int natts
 );
 const char *ii42_am_consistency_name(int consistency);
+const char *ii42_am_runtime_precision_name(int precision);
 void ii42_am_get_policy_recommendation(
     Relation index_relation,
     const char *profile,
@@ -71,6 +78,7 @@ void ii42_am_validate_relation_policy(Relation index_relation);
 int ii42_am_auto_preload_priority(Relation index_relation);
 bool ii42_am_field_aware_enabled(Relation index_relation);
 bool ii42_am_sae_enabled(Relation index_relation);
+int ii42_am_get_runtime_precision(Relation index_relation);
 const char *ii42_am_relation_model_path(Relation index_relation);
 void ii42_am_read_text_policy(
     Relation index_relation,

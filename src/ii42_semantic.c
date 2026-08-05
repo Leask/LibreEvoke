@@ -8,6 +8,7 @@
 #include <float.h>
 #include <math.h>
 #include <pthread.h>
+#include <stdlib.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -71,8 +72,12 @@ extern int ii42_onnxruntime_session_cache_size;
 int ii42_onnxruntime_session_cache_size = 1;
 extern int ii42_onnxruntime_intra_op_threads;
 int ii42_onnxruntime_intra_op_threads = 0;
+extern bool ii42_onnxruntime_document_cpu_mem_arena;
+bool ii42_onnxruntime_document_cpu_mem_arena = false;
 int ii42_runtime_worker_count = 2;
 int ii42_runtime_liveness_timeout_ms = 300000;
+bool ii42_runtime_reserve_query_lane = true;
+char *ii42_runtime_accelerators = NULL;
 char *ii42_control_database = NULL;
 ii42_runtime_service_control *ii42_runtime_service = NULL;
 LWLock *ii42_runtime_service_lock = NULL;
@@ -1276,6 +1281,42 @@ ii42_checkout_parse_int32_setting(
     return (int32) parsed;
 }
 
+static bool
+ii42_checkout_parse_bool_setting(
+    const char *value,
+    const char *setting,
+    bool fallback)
+{
+    if (value == NULL)
+    {
+        return fallback;
+    }
+    if (strcmp(value, "1") == 0 ||
+        pg_strcasecmp(value, "true") == 0 ||
+        pg_strcasecmp(value, "on") == 0 ||
+        pg_strcasecmp(value, "yes") == 0)
+    {
+        return true;
+    }
+    if (strcmp(value, "0") == 0 ||
+        pg_strcasecmp(value, "false") == 0 ||
+        pg_strcasecmp(value, "off") == 0 ||
+        pg_strcasecmp(value, "no") == 0)
+    {
+        return false;
+    }
+    ereport(
+        ERROR,
+        (
+            errmsg("invalid II-42 runtime setting"),
+            errdetail(
+                "%s must be a boolean value.",
+                setting)
+        )
+    );
+    pg_unreachable();
+}
+
 #ifdef II42_ENABLE_ONNXRUNTIME
 static int32
 ii42_checkout_jsonb_int_key(
@@ -1327,6 +1368,26 @@ ii42_checkout_jsonb_int_path(
         fallback,
         min_value,
         max_value);
+}
+
+static bool
+ii42_checkout_jsonb_bool_path(
+    Datum jsonb_value,
+    const char *path0,
+    const char *path1,
+    bool fallback)
+{
+    char *value;
+    char setting[128];
+
+    value = ii42_checkout_jsonb_text_path(
+        jsonb_value,
+        path0,
+        path1,
+        fallback ? "true" : "false"
+    );
+    snprintf(setting, sizeof(setting), "%s.%s", path0, path1);
+    return ii42_checkout_parse_bool_setting(value, setting, fallback);
 }
 
 static double
@@ -1981,6 +2042,7 @@ typedef struct Ii42OrtRunMonitor
     bool liveness_timeout;
     bool proc_die_requested;
     bool terminate_requested;
+    bool termination_grace_expired;
 } Ii42OrtRunMonitor;
 
 static double
@@ -2057,14 +2119,19 @@ ii42_ort_run_monitor_main(void *user_data)
             terminate_started_ms = now_ms;
         }
         if (monitor->terminate_requested &&
+            !monitor->termination_grace_expired &&
             now_ms - terminate_started_ms >=
                 II42_ORT_TERMINATE_GRACE_MS)
         {
             /*
-             * Exit only this background-worker process. The postmaster
-             * restarts it, while another worker continues serving requests.
+             * Do not hard-exit from this fixed background worker. A non-zero
+             * worker exit is treated as a crash by the postmaster and forces
+             * cluster-wide recovery, which is worse than one stuck runtime
+             * lane. RunOptionsSetTerminate remains the cooperative boundary;
+             * if the provider does not return, other runtime workers continue
+             * serving requests and status exposes the termination reason.
              */
-            _exit(1);
+            monitor->termination_grace_expired = true;
         }
         (void) nanosleep(&pause, NULL);
     }
@@ -2240,6 +2307,7 @@ typedef struct Ii42OrtSessionCacheEntry
     char *encoder_path;
     char *requested_provider;
     char *active_provider;
+    char *runtime_precision;
     bool document_mode;
     char checkout_signature[II42_CHECKOUT_SIGNATURE_HEX_LEN + 1];
     OrtEnv *env;
@@ -2269,6 +2337,7 @@ typedef struct Ii42OrtSessionCache
     TimestampTz last_used_at;
     char last_requested_provider[II42_RUNTIME_SERVICE_PROVIDER_MAX_BYTES];
     char last_active_provider[II42_RUNTIME_SERVICE_PROVIDER_MAX_BYTES];
+    char last_runtime_precision[II42_RUNTIME_SERVICE_PRECISION_MAX_BYTES];
 } Ii42OrtSessionCache;
 
 typedef struct Ii42OrtSessionBuild
@@ -2280,6 +2349,7 @@ typedef struct Ii42OrtSessionBuild
     char *encoder_path;
     char *requested_provider;
     char *active_provider;
+    char *runtime_precision;
 } Ii42OrtSessionBuild;
 
 typedef struct Ii42OrtRunResources
@@ -2330,6 +2400,10 @@ ii42_ort_release_session_build(
     if (build->active_provider != NULL)
     {
         pfree(build->active_provider);
+    }
+    if (build->runtime_precision != NULL)
+    {
+        pfree(build->runtime_precision);
     }
 }
 
@@ -2439,6 +2513,10 @@ ii42_ort_cache_release_entry(
     {
         pfree(entry->active_provider);
     }
+    if (entry->runtime_precision != NULL)
+    {
+        pfree(entry->runtime_precision);
+    }
     memset(entry, 0, sizeof(Ii42OrtSessionCacheEntry));
 }
 
@@ -2513,7 +2591,86 @@ typedef OrtStatus *(ORT_API_CALL *Ii42OrtAppendCoreMLFn)(
     uint32_t coreml_flags);
 
 static void
-ii42_ort_record_provider(const char *requested_provider, const char *active_provider)
+ii42_ort_prepare_coreml_process(void)
+{
+#ifdef __APPLE__
+    const char *activity_mode = getenv("OS_ACTIVITY_MODE");
+
+    /*
+     * CoreML compilation reports metrics through CoreAnalytics/os_log. In a
+     * PostgreSQL background worker on macOS that path can crash inside Apple's
+     * fork-sensitive logging initialization before ORT can return an error.
+     * Runtime workers do not need unified activity logging, so disable it
+     * before the first CoreML provider/session initialization in the process.
+     */
+    if (activity_mode == NULL || activity_mode[0] == '\0')
+    {
+        if (setenv("OS_ACTIVITY_MODE", "disable", 0) != 0)
+        {
+            ereport(
+                WARNING,
+                (
+                    errmsg("could not disable CoreML activity logging"),
+                    errdetail("%m")
+                )
+            );
+        }
+    }
+#endif
+}
+
+static void
+ii42_runtime_precision_normalize(
+    const char *runtime_precision,
+    char out[II42_RUNTIME_SERVICE_PRECISION_MAX_BYTES]
+)
+{
+    size_t len;
+
+    if (runtime_precision == NULL || runtime_precision[0] == '\0')
+    {
+        runtime_precision = II42_RUNTIME_PRECISION_FP16;
+    }
+    len = strlen(runtime_precision);
+    if (len == 0 ||
+        len >= II42_RUNTIME_SERVICE_PRECISION_MAX_BYTES)
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                errmsg("unsupported ii42 runtime precision"),
+                errdetail("runtime_precision=%s", runtime_precision)
+            )
+        );
+    }
+    for (size_t i = 0; i <= len; i++)
+    {
+        out[i] = (char) tolower((unsigned char) runtime_precision[i]);
+    }
+    if (strcmp(out, II42_RUNTIME_PRECISION_FP16) != 0 &&
+        strcmp(out, II42_RUNTIME_PRECISION_FP32) != 0)
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                errmsg("unsupported ii42 runtime precision"),
+                errdetail(
+                    "runtime_precision must be one of fp16 or fp32, got %s",
+                    out
+                )
+            )
+        );
+    }
+}
+
+static void
+ii42_ort_record_provider(
+    const char *requested_provider,
+    const char *active_provider,
+    const char *runtime_precision
+)
 {
     strlcpy(
         ii42_ort_session_cache.last_requested_provider,
@@ -2523,6 +2680,10 @@ ii42_ort_record_provider(const char *requested_provider, const char *active_prov
         ii42_ort_session_cache.last_active_provider,
         active_provider,
         sizeof(ii42_ort_session_cache.last_active_provider));
+    strlcpy(
+        ii42_ort_session_cache.last_runtime_precision,
+        runtime_precision,
+        sizeof(ii42_ort_session_cache.last_runtime_precision));
 }
 
 static bool
@@ -2637,6 +2798,10 @@ ii42_ort_requested_provider(Datum manifest)
     {
         return requested;
     }
+    if (strcmp(requested, "tensorrt") == 0)
+    {
+        return requested;
+    }
     if (strcmp(requested, "coreml") == 0)
     {
         return requested;
@@ -2647,24 +2812,38 @@ ii42_ort_requested_provider(Datum manifest)
             errmsg("unsupported ONNX Runtime execution provider"),
             errdetail(
                 "runtime_parameters.provider must be one of auto, cpu, cuda, "
-                "or coreml.")
+                "tensorrt, or coreml.")
         )
     );
     pg_unreachable();
 }
 
 static char *
-ii42_ort_active_provider(const OrtApi *ort, const char *requested_provider)
+ii42_ort_active_provider(
+    const OrtApi *ort,
+    const char *requested_provider,
+    const char *runtime_precision)
 {
     if (strcmp(requested_provider, "auto") == 0)
     {
+        if (strcmp(runtime_precision, II42_RUNTIME_PRECISION_FP16) == 0)
+        {
+            if (ii42_ort_provider_available(
+                    ort,
+                    "TensorrtExecutionProvider"
+                ))
+            {
+                return "tensorrt";
+            }
+            if (ii42_ort_provider_available(ort, "CoreMLExecutionProvider"))
+            {
+                return "coreml";
+            }
+            return "cpu";
+        }
         if (ii42_ort_provider_available(ort, "CUDAExecutionProvider"))
         {
             return "cuda";
-        }
-        if (ii42_ort_provider_available(ort, "CoreMLExecutionProvider"))
-        {
-            return "coreml";
         }
         return "cpu";
     }
@@ -2678,6 +2857,21 @@ ii42_ort_active_provider(const OrtApi *ort, const char *requested_provider)
                 errdetail(
                     "Install an ONNX Runtime build with CUDAExecutionProvider "
                     "or set runtime_parameters.provider to cpu/auto.")
+            )
+        );
+    }
+    if (strcmp(requested_provider, "tensorrt") == 0 &&
+        !ii42_ort_provider_available(ort, "TensorrtExecutionProvider"))
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("requested ONNX Runtime TensorRT provider is unavailable"),
+                errdetail(
+                    "Install an ONNX Runtime build with "
+                    "TensorrtExecutionProvider or set "
+                    "runtime_parameters.provider to cpu/cuda/auto."
+                )
             )
         );
     }
@@ -2701,7 +2895,8 @@ static char *
 ii42_p2_ort_active_provider(
     const OrtApi *ort,
     const char *requested_provider,
-    Datum semantic_runtime)
+    Datum semantic_runtime,
+    const char *runtime_precision)
 {
     char *validated_provider = ii42_checkout_jsonb_text_path(
         semantic_runtime,
@@ -2709,21 +2904,10 @@ ii42_p2_ort_active_provider(
         "provider",
         "CPUExecutionProvider"
     );
-    const char *validated_request;
 
-    if (strcmp(validated_provider, "CPUExecutionProvider") == 0)
-    {
-        validated_request = "cpu";
-    }
-    else if (strcmp(validated_provider, "CUDAExecutionProvider") == 0)
-    {
-        validated_request = "cuda";
-    }
-    else if (strcmp(validated_provider, "CoreMLExecutionProvider") == 0)
-    {
-        validated_request = "coreml";
-    }
-    else
+    if (strcmp(validated_provider, "CPUExecutionProvider") != 0 &&
+        strcmp(validated_provider, "CUDAExecutionProvider") != 0 &&
+        strcmp(validated_provider, "CoreMLExecutionProvider") != 0)
     {
         ereport(
             ERROR,
@@ -2736,45 +2920,42 @@ ii42_p2_ort_active_provider(
         );
     }
 
-    if (strcmp(requested_provider, "auto") == 0)
+    /*
+     * P2 validation records the reference provider used by the exporter, not
+     * the only provider a deployment may use. Prefer available GPU execution
+     * providers by default, then fall back to CPU. Serious provider
+     * incompatibilities still fail closed during provider attachment, session
+     * creation, runtime execution, or native index qualification.
+     */
+    if (strcmp(requested_provider, "auto") == 0 ||
+        strcmp(requested_provider, "cpu") == 0)
     {
-        if (strcmp(validated_request, "cpu") == 0)
+        if (strcmp(runtime_precision, II42_RUNTIME_PRECISION_FP16) == 0)
         {
+            if (ii42_ort_provider_available(
+                    ort,
+                    "TensorrtExecutionProvider"
+                ))
+            {
+                return "tensorrt";
+            }
+            if (ii42_ort_provider_available(ort, "CoreMLExecutionProvider"))
+            {
+                return "coreml";
+            }
             return "cpu";
         }
-        if (strcmp(validated_request, "cuda") == 0 &&
-            ii42_ort_provider_available(ort, "CUDAExecutionProvider"))
+        if (ii42_ort_provider_available(ort, "CUDAExecutionProvider"))
         {
             return "cuda";
         }
-        if (strcmp(validated_request, "coreml") == 0 &&
-            ii42_ort_provider_available(ort, "CoreMLExecutionProvider"))
-        {
-            return "coreml";
-        }
         return "cpu";
     }
-    if (strcmp(requested_provider, "cpu") == 0)
-    {
-        return "cpu";
-    }
-    if (strcmp(requested_provider, validated_request) != 0)
-    {
-        ereport(
-            ERROR,
-            (
-                errmsg("requested provider is not validated for this P2 model"),
-                errdetail(
-                    "requested=%s, semantic_runtime.validation.provider=%s",
-                    requested_provider,
-                    validated_provider),
-                errhint(
-                    "Use provider=cpu or publish a checkout validated with "
-                    "the requested execution provider.")
-            )
-        );
-    }
-    return ii42_ort_active_provider(ort, requested_provider);
+    return ii42_ort_active_provider(
+        ort,
+        requested_provider,
+        runtime_precision
+    );
 }
 
 static void
@@ -2824,7 +3005,63 @@ ii42_ort_append_cuda_provider(
 }
 
 static void
-ii42_ort_append_coreml_provider(
+ii42_ort_append_tensorrt_provider(
+    const OrtApi *ort,
+    OrtSessionOptions *session_options,
+    Datum manifest,
+    const char *runtime_precision)
+{
+    OrtTensorRTProviderOptionsV2 *trt_options = NULL;
+    char device_id[16];
+    int32 device = ii42_checkout_jsonb_int_path(
+        manifest,
+        "runtime_parameters",
+        "cuda_device_id",
+        0,
+        0,
+        1024);
+    const char *keys[2] = {"device_id", "trt_fp16_enable"};
+    const char *values[2] = {
+        device_id,
+        strcmp(runtime_precision, II42_RUNTIME_PRECISION_FP16) == 0
+            ? "1"
+            : "0"
+    };
+
+    snprintf(device_id, sizeof(device_id), "%d", device);
+    ii42_ort_check(
+        ort,
+        ort->CreateTensorRTProviderOptions(&trt_options),
+        "CreateTensorRTProviderOptions");
+    PG_TRY();
+    {
+        ii42_ort_check(
+            ort,
+            ort->UpdateTensorRTProviderOptions(
+                trt_options,
+                keys,
+                values,
+                lengthof(keys)),
+            "UpdateTensorRTProviderOptions");
+        ii42_ort_check(
+            ort,
+            ort->SessionOptionsAppendExecutionProvider_TensorRT_V2(
+                session_options,
+                trt_options),
+            "SessionOptionsAppendExecutionProvider_TensorRT_V2");
+    }
+    PG_FINALLY();
+    {
+        if (trt_options != NULL)
+        {
+            ort->ReleaseTensorRTProviderOptions(trt_options);
+        }
+    }
+    PG_END_TRY();
+}
+
+static void
+ii42_ort_append_coreml_legacy_provider(
     const OrtApi *ort,
     OrtSessionOptions *session_options,
     Datum manifest)
@@ -2862,24 +3099,232 @@ ii42_ort_append_coreml_provider(
 }
 
 static void
+ii42_ort_append_coreml_provider(
+    const OrtApi *ort,
+    OrtSessionOptions *session_options,
+    Datum manifest,
+    const char *runtime_precision)
+{
+    const char *keys[9];
+    const char *values[9];
+    size_t count = 0;
+    char *compute_units;
+    char *model_format;
+    char *model_cache_directory;
+    bool require_static_input_shapes;
+    bool enable_on_subgraphs;
+    bool use_legacy_flags;
+
+    ii42_ort_prepare_coreml_process();
+
+    use_legacy_flags = ii42_checkout_jsonb_bool_path(
+        manifest,
+        "runtime_parameters",
+        "coreml_use_legacy_flags",
+        false);
+    if (use_legacy_flags)
+    {
+        if (strcmp(runtime_precision, II42_RUNTIME_PRECISION_FP16) == 0)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg(
+                        "CoreML legacy flags cannot enforce ii42 fp16 "
+                        "runtime precision"
+                    ),
+                    errhint(
+                        "Unset runtime_parameters.coreml_use_legacy_flags "
+                        "so the keyed CoreML provider options can enforce "
+                        "the precision contract."
+                    )
+                )
+            );
+        }
+        ii42_ort_append_coreml_legacy_provider(
+            ort,
+            session_options,
+            manifest);
+        return;
+    }
+
+    compute_units = ii42_checkout_jsonb_text_path(
+        manifest,
+        "runtime_parameters",
+        "coreml_compute_units",
+        "CPUAndGPU");
+    if (compute_units != NULL && compute_units[0] != '\0')
+    {
+        keys[count] = "MLComputeUnits";
+        values[count] = compute_units;
+        count++;
+    }
+
+    require_static_input_shapes = ii42_checkout_jsonb_bool_path(
+        manifest,
+        "runtime_parameters",
+        "coreml_require_static_input_shapes",
+        true);
+    if (require_static_input_shapes)
+    {
+        keys[count] = "RequireStaticInputShapes";
+        values[count] = "1";
+        count++;
+    }
+
+    enable_on_subgraphs = ii42_checkout_jsonb_bool_path(
+        manifest,
+        "runtime_parameters",
+        "coreml_enable_on_subgraphs",
+        false);
+    if (enable_on_subgraphs)
+    {
+        keys[count] = "EnableOnSubgraphs";
+        values[count] = "1";
+        count++;
+    }
+
+    model_format = ii42_checkout_jsonb_text_path(
+        manifest,
+        "runtime_parameters",
+        "coreml_model_format",
+        "");
+    if (model_format != NULL && model_format[0] != '\0')
+    {
+        keys[count] = "ModelFormat";
+        values[count] = model_format;
+        count++;
+    }
+
+    model_cache_directory = ii42_checkout_jsonb_text_path(
+        manifest,
+        "runtime_parameters",
+        "coreml_model_cache_directory",
+        "");
+    if (
+        model_cache_directory != NULL &&
+        model_cache_directory[0] != '\0'
+    )
+    {
+        keys[count] = "ModelCacheDirectory";
+        values[count] = model_cache_directory;
+        count++;
+    }
+    keys[count] = "AllowLowPrecisionAccumulationOnGPU";
+    values[count] =
+        strcmp(runtime_precision, II42_RUNTIME_PRECISION_FP16) == 0
+            ? "1"
+            : "0";
+    count++;
+
+    ii42_ort_check(
+        ort,
+        ort->SessionOptionsAppendExecutionProvider(
+            session_options,
+            "CoreML",
+            keys,
+            values,
+            count),
+        "SessionOptionsAppendExecutionProvider(CoreML)");
+}
+
+static void
+ii42_ort_require_runtime_precision(
+    const char *active_provider,
+    const char *runtime_precision)
+{
+    if (strcmp(runtime_precision, II42_RUNTIME_PRECISION_FP32) == 0)
+    {
+        if (strcmp(active_provider, "coreml") == 0)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg(
+                        "ii42 fp32 inference cannot use the CoreML provider"
+                    ),
+                    errdetail(
+                        "CoreML acceleration may use low-precision device "
+                        "kernels. Use fp16 for CoreML acceleration, or use "
+                        "cpu/cuda/tensorrt for fp32."
+                    )
+                )
+            );
+        }
+        return;
+    }
+    if (strcmp(runtime_precision, II42_RUNTIME_PRECISION_FP16) == 0 &&
+        (
+            strcmp(active_provider, "tensorrt") == 0 ||
+            strcmp(active_provider, "coreml") == 0
+        ))
+    {
+        return;
+    }
+    ereport(
+        ERROR,
+        (
+            errmsg("ii42 fp16 inference requires a fp16-capable provider"),
+            errdetail(
+                "active_provider=%s; supported fp16 providers are "
+                "tensorrt and coreml",
+                active_provider
+            ),
+            errhint(
+                "Install an ONNX Runtime TensorRT/CoreML provider, set "
+                "runtime_parameters.provider accordingly, or build the index "
+                "with runtime_precision=fp32."
+            )
+        )
+    );
+}
+
+static void
 ii42_ort_configure_provider(
     const OrtApi *ort,
     OrtSessionOptions *session_options,
     Datum manifest,
-    const char *active_provider)
+    const char *active_provider,
+    const char *runtime_precision)
 {
+    ii42_ort_require_runtime_precision(active_provider, runtime_precision);
     if (strcmp(active_provider, "cpu") == 0)
     {
         return;
+    }
+    if (strcmp(active_provider, "tensorrt") == 0)
+    {
+        ii42_ort_check(
+            ort,
+            ort->AddSessionConfigEntry(
+                session_options,
+                "session.disable_cpu_ep_fallback",
+                "1"
+            ),
+            "AddSessionConfigEntry(disable_cpu_ep_fallback)"
+        );
     }
     if (strcmp(active_provider, "cuda") == 0)
     {
         ii42_ort_append_cuda_provider(ort, session_options, manifest);
         return;
     }
+    if (strcmp(active_provider, "tensorrt") == 0)
+    {
+        ii42_ort_append_tensorrt_provider(
+            ort,
+            session_options,
+            manifest,
+            runtime_precision);
+        return;
+    }
     if (strcmp(active_provider, "coreml") == 0)
     {
-        ii42_ort_append_coreml_provider(ort, session_options, manifest);
+        ii42_ort_append_coreml_provider(
+            ort,
+            session_options,
+            manifest,
+            runtime_precision);
         return;
     }
     ereport(
@@ -2900,6 +3345,7 @@ ii42_ort_cache_session(
     bool document_mode,
     const char *requested_provider,
     const char *active_provider,
+    const char *runtime_precision,
     const char *checkout_signature,
     OrtEnv **transient_env,
     OrtSessionOptions **transient_session_options,
@@ -2966,6 +3412,7 @@ ii42_ort_cache_session(
                 && entry->document_mode == document_mode
                 && strcmp(entry->requested_provider, requested_provider) == 0
                 && strcmp(entry->active_provider, active_provider) == 0
+                && strcmp(entry->runtime_precision, runtime_precision) == 0
                 && strcmp(
                     entry->checkout_signature,
                     checkout_signature
@@ -2974,7 +3421,11 @@ ii42_ort_cache_session(
                 ii42_ort_session_cache.hits++;
                 ii42_ort_session_cache.access_seq++;
                 ii42_ort_session_cache.last_used_at = GetCurrentTimestamp();
-                ii42_ort_record_provider(requested_provider, active_provider);
+                ii42_ort_record_provider(
+                    requested_provider,
+                    active_provider,
+                    runtime_precision
+                );
                 entry->last_used_at = ii42_ort_session_cache.last_used_at;
                 entry->access_seq = ii42_ort_session_cache.access_seq;
                 *cache_hit = true;
@@ -3013,7 +3464,9 @@ ii42_ort_cache_session(
                 "SetIntraOpNumThreads"
             );
         }
-        if (document_mode && strcmp(active_provider, "cpu") == 0)
+        if (document_mode &&
+            strcmp(active_provider, "cpu") == 0 &&
+            !ii42_onnxruntime_document_cpu_mem_arena)
         {
             /*
              * Document completion sees dynamic batch and sequence shapes.
@@ -3036,7 +3489,8 @@ ii42_ort_cache_session(
             ort,
             build->session_options,
             manifest,
-            active_provider
+            active_provider,
+            runtime_precision
         );
         ii42_ort_check(
             ort,
@@ -3066,6 +3520,10 @@ ii42_ort_cache_session(
                 TopMemoryContext,
                 active_provider
             );
+            build->runtime_precision = MemoryContextStrdup(
+                TopMemoryContext,
+                runtime_precision
+            );
         }
     }
     PG_CATCH();
@@ -3080,7 +3538,11 @@ ii42_ort_cache_session(
     ii42_ort_session_cache.loaded_at = GetCurrentTimestamp();
     ii42_ort_session_cache.last_used_at = ii42_ort_session_cache.loaded_at;
     ii42_ort_session_cache.last_load_ms = ii42_monotonic_ms() - started_ms;
-    ii42_ort_record_provider(requested_provider, active_provider);
+    ii42_ort_record_provider(
+        requested_provider,
+        active_provider,
+        runtime_precision
+    );
 
     if (max_sessions <= 0)
     {
@@ -3107,6 +3569,7 @@ ii42_ort_cache_session(
     entry->encoder_path = build->encoder_path;
     entry->requested_provider = build->requested_provider;
     entry->active_provider = build->active_provider;
+    entry->runtime_precision = build->runtime_precision;
     entry->document_mode = document_mode;
     strlcpy(
         entry->checkout_signature,
@@ -3612,6 +4075,7 @@ static char *
 ii42_p2_onnxruntime_query_atoms_json(
     const char *model_path,
     const char *query_text,
+    const char *requested_runtime_precision,
     Datum manifest,
     const char *encoder_path,
     const char *runtime_abi
@@ -3643,6 +4107,7 @@ ii42_p2_onnxruntime_query_atoms_json(
     char *semantic_weights_name;
     char *requested_provider;
     char *active_provider;
+    char runtime_precision[II42_RUNTIME_SERVICE_PRECISION_MAX_BYTES];
     const char *input_names[2];
     const char *output_names[2];
     int32 max_length;
@@ -3848,14 +4313,23 @@ ii42_p2_onnxruntime_query_atoms_json(
     output_names[1] = semantic_weights_name;
 
     ort = ii42_ort_api();
+    ii42_runtime_precision_normalize(
+        requested_runtime_precision,
+        runtime_precision
+    );
     requested_provider = ii42_ort_requested_provider(manifest);
     active_provider = ii42_p2_ort_active_provider(
         ort,
         requested_provider,
-        semantic_runtime
+        semantic_runtime,
+        runtime_precision
     );
     ii42_checkout_manifest_signature(manifest, checkout_signature);
-    ii42_ort_record_provider(requested_provider, active_provider);
+    ii42_ort_record_provider(
+        requested_provider,
+        active_provider,
+        runtime_precision
+    );
     resources = palloc0(sizeof(*resources));
     resources->ort = ort;
     cleanup = palloc0(sizeof(*cleanup));
@@ -3867,6 +4341,7 @@ ii42_p2_onnxruntime_query_atoms_json(
         false,
         requested_provider,
         active_provider,
+        runtime_precision,
         checkout_signature,
         &resources->owned_env,
         &resources->owned_session_options,
@@ -4006,9 +4481,11 @@ ii42_p2_onnxruntime_query_atoms_json(
         ii42_append_json_string(&json, active_provider);
         appendStringInfoString(&json, ",\"available\":");
         ii42_ort_append_available_providers_json(ort, &json);
+        appendStringInfoString(&json, "},\"runtime_precision\":");
+        ii42_append_json_string(&json, runtime_precision);
         appendStringInfo(
             &json,
-            "},\"tokenizer\":{\"type\":\"roberta_byte_bpe\","
+            ",\"tokenizer\":{\"type\":\"roberta_byte_bpe\","
             "\"max_length\":%d,\"token_count\":%d,"
             "\"window_count\":%d,\"window_stride\":%d,"
             "\"window_overlap\":%d,\"aggregation\":"
@@ -4111,6 +4588,7 @@ ii42_p2_onnxruntime_atoms_batch_json(
     const char *model_path,
     const char *const *texts,
     uint32 batch_count,
+    const char *requested_runtime_precision,
     Datum manifest,
     const char *encoder_path,
     const char *runtime_abi,
@@ -4140,6 +4618,7 @@ ii42_p2_onnxruntime_atoms_batch_json(
     char *semantic_weights_name;
     char *requested_provider;
     char *active_provider;
+    char runtime_precision[II42_RUNTIME_SERVICE_PRECISION_MAX_BYTES];
     const char *input_names[2];
     const char *output_names[2];
     int32 max_length;
@@ -4376,14 +4855,23 @@ ii42_p2_onnxruntime_atoms_batch_json(
     output_names[1] = semantic_weights_name;
 
     ort = ii42_ort_api();
+    ii42_runtime_precision_normalize(
+        requested_runtime_precision,
+        runtime_precision
+    );
     requested_provider = ii42_ort_requested_provider(manifest);
     active_provider = ii42_p2_ort_active_provider(
         ort,
         requested_provider,
-        semantic_runtime
+        semantic_runtime,
+        runtime_precision
     );
     ii42_checkout_manifest_signature(manifest, checkout_signature);
-    ii42_ort_record_provider(requested_provider, active_provider);
+    ii42_ort_record_provider(
+        requested_provider,
+        active_provider,
+        runtime_precision
+    );
     tokenized = palloc0(sizeof(*tokenized) * (Size) batch_count);
     compiled = palloc0(sizeof(*compiled) * (Size) batch_count);
     resources = palloc0(sizeof(*resources));
@@ -4396,6 +4884,7 @@ ii42_p2_onnxruntime_atoms_batch_json(
         document_mode,
         requested_provider,
         active_provider,
+        runtime_precision,
         checkout_signature,
         &resources->owned_env,
         &resources->owned_session_options,
@@ -4549,9 +5038,11 @@ ii42_p2_onnxruntime_atoms_batch_json(
         ii42_append_json_string(&json, requested_provider);
         appendStringInfoString(&json, ",\"active\":");
         ii42_append_json_string(&json, active_provider);
+        appendStringInfoString(&json, "},\"runtime_precision\":");
+        ii42_append_json_string(&json, runtime_precision);
         appendStringInfo(
             &json,
-            "},\"batch_size\":%u,\"sequence_length\":%d,"
+            ",\"batch_size\":%u,\"sequence_length\":%d,"
             "\"window_count\":%u,"
             "\"latency_ms\":%.3f,\"session_cache_hit\":%s,"
             "\"session_load_ms\":%.3f}",
@@ -4590,6 +5081,7 @@ ii42_p2_onnxruntime_atoms_batch_json(
 static char *
 ii42_p2_query_atoms_json(
     const char *model_path,
+    const char *runtime_precision,
     const char *query_text
 )
 {
@@ -4642,6 +5134,7 @@ ii42_p2_query_atoms_json(
     return ii42_p2_onnxruntime_query_atoms_json(
         model_path,
         query_text,
+        runtime_precision,
         manifest,
         encoder_path,
         "ii42_p2_unified_text_atoms_v2"
@@ -4651,6 +5144,7 @@ ii42_p2_query_atoms_json(
 static char *
 ii42_onnxruntime_atoms_batch_json(
     const char *model_path,
+    const char *runtime_precision,
     const char *const *texts,
     uint32 batch_count,
     bool document_mode
@@ -4746,6 +5240,7 @@ ii42_onnxruntime_atoms_batch_json(
         model_path,
         texts,
         batch_count,
+        runtime_precision,
         manifest,
         encoder_path,
         "ii42_p2_unified_text_atoms_v2",
@@ -4869,9 +5364,21 @@ ii42_runtime_service_initialize_control(ii42_runtime_service_control *control)
             sizeof(control->workers[i].active_provider),
             "cpu"
         );
+        snprintf(
+            control->workers[i].runtime_precision,
+            sizeof(control->workers[i].runtime_precision),
+            "%s",
+            II42_RUNTIME_PRECISION_FP16
+        );
     }
     snprintf(control->provider, sizeof(control->provider), "auto");
     snprintf(control->active_provider, sizeof(control->active_provider), "cpu");
+    snprintf(
+        control->runtime_precision,
+        sizeof(control->runtime_precision),
+        "%s",
+        II42_RUNTIME_PRECISION_FP16
+    );
 }
 
 Size
@@ -5000,6 +5507,40 @@ ii42_runtime_service_attach_if_possible(void)
 
     return ii42_runtime_service->magic == II42_RUNTIME_SERVICE_MAGIC &&
         ii42_runtime_service->version == II42_RUNTIME_SERVICE_VERSION;
+}
+
+static uint32
+ii42_runtime_accelerator_service_count(void)
+{
+    const char *config = ii42_runtime_accelerators;
+    Jsonb *parsed = NULL;
+    MemoryContext old_context = CurrentMemoryContext;
+    uint32 count = 0;
+
+    if (config == NULL || config[0] == '\0')
+    {
+        return 0;
+    }
+
+    PG_TRY();
+    {
+        parsed = DatumGetJsonbP(
+            DirectFunctionCall1(jsonb_in, CStringGetDatum(config))
+        );
+        if (JB_ROOT_IS_ARRAY(parsed))
+        {
+            count = JB_ROOT_COUNT(parsed);
+        }
+    }
+    PG_CATCH();
+    {
+        MemoryContextSwitchTo(old_context);
+        FlushErrorState();
+        count = 0;
+    }
+    PG_END_TRY();
+
+    return count;
 }
 
 static bool
@@ -5155,7 +5696,9 @@ ii42_runtime_service_mark_worker_unavailable_locked(
     worker->processing_started_at = 0;
     worker->last_progress_at = 0;
     worker->affinity_model_path[0] = '\0';
+    worker->affinity_runtime_precision[0] = '\0';
     worker->active_provider[0] = '\0';
+    worker->runtime_precision[0] = '\0';
     return owner_pid;
 }
 
@@ -5632,6 +6175,38 @@ ii42_runtime_service_active_document_workers_locked(void)
 }
 
 static uint32
+ii42_runtime_service_reserved_query_workers(uint32 ready_workers)
+{
+    if (!ii42_runtime_reserve_query_lane || ready_workers <= 1)
+    {
+        return 0;
+    }
+    return 1;
+}
+
+static uint32
+ii42_runtime_service_reserved_query_responses(void)
+{
+    if (!ii42_runtime_reserve_query_lane ||
+        II42_RUNTIME_SERVICE_RESPONSE_CAPACITY <= 1)
+    {
+        return 0;
+    }
+    return Min(
+        II42_RUNTIME_SERVICE_RESERVED_QUERY_RESPONSES,
+        II42_RUNTIME_SERVICE_RESPONSE_CAPACITY - 1
+    );
+}
+
+static uint32
+ii42_runtime_service_max_document_workers_for_ready(uint32 ready_workers)
+{
+    uint32 reserved = ii42_runtime_service_reserved_query_workers(ready_workers);
+
+    return ready_workers > reserved ? ready_workers - reserved : 0;
+}
+
+static uint32
 ii42_runtime_service_max_document_workers_locked(void)
 {
     uint32 ready_workers = 0;
@@ -5645,13 +6220,14 @@ ii42_runtime_service_max_document_workers_locked(void)
             ready_workers++;
         }
     }
-    return ready_workers > 1 ? ready_workers - 1 : ready_workers;
+    return ii42_runtime_service_max_document_workers_for_ready(ready_workers);
 }
 
 static bool
 ii42_runtime_service_other_idle_worker_has_affinity_locked(
     uint32 worker_id,
     const char *model_path,
+    const char *runtime_precision,
     uint32 request_kind
 )
 {
@@ -5671,7 +6247,11 @@ ii42_runtime_service_other_idle_worker_has_affinity_locked(
             continue;
         }
         if (worker->affinity_request_kind == request_kind &&
-            strcmp(worker->affinity_model_path, model_path) == 0)
+            strcmp(worker->affinity_model_path, model_path) == 0 &&
+            strcmp(
+                worker->affinity_runtime_precision,
+                runtime_precision
+            ) == 0)
         {
             return true;
         }
@@ -5683,6 +6263,7 @@ static bool
 ii42_runtime_service_model_has_additional_request_locked(
     uint64 request_id,
     const char *model_path,
+    const char *runtime_precision,
     uint32 request_kind,
     bool document_capacity
 )
@@ -5696,7 +6277,8 @@ ii42_runtime_service_model_has_additional_request_locked(
             request->canceled ||
             request->request_id == request_id ||
             request->request_kind != request_kind ||
-            strcmp(request->model_path, model_path) != 0)
+            strcmp(request->model_path, model_path) != 0 ||
+            strcmp(request->runtime_precision, runtime_precision) != 0)
         {
             continue;
         }
@@ -5745,15 +6327,21 @@ ii42_runtime_service_select_request_locked(uint32 worker_id)
         if (
             (worker->affinity_model_path[0] == '\0' ||
              worker->affinity_request_kind != request->request_kind ||
-             strcmp(worker->affinity_model_path, request->model_path) != 0) &&
+             strcmp(worker->affinity_model_path, request->model_path) != 0 ||
+             strcmp(
+                 worker->affinity_runtime_precision,
+                 request->runtime_precision
+             ) != 0) &&
             ii42_runtime_service_other_idle_worker_has_affinity_locked(
                 worker_id,
                 request->model_path,
+                request->runtime_precision,
                 request->request_kind
             ) &&
             !ii42_runtime_service_model_has_additional_request_locked(
                 request->request_id,
                 request->model_path,
+                request->runtime_precision,
                 request->request_kind,
                 document_capacity
             )
@@ -5769,6 +6357,10 @@ ii42_runtime_service_select_request_locked(uint32 worker_id)
         if (worker->affinity_model_path[0] != '\0' &&
             worker->affinity_request_kind == request->request_kind &&
             strcmp(worker->affinity_model_path, request->model_path) == 0 &&
+            strcmp(
+                worker->affinity_runtime_precision,
+                request->runtime_precision
+            ) == 0 &&
             request->request_id < affinity_id)
         {
             affinity_id = request->request_id;
@@ -5807,6 +6399,8 @@ ii42_runtime_service_copy_status(StringInfoData *json)
     uint32 busy_workers = 0;
     uint32 document_workers_busy = 0;
     uint32 document_worker_limit = 0;
+    uint32 reserved_query_worker_slots = 0;
+    uint32 reserved_query_response_slots = 0;
     uint64 request_id = 0;
     uint64 processing_request_id = 0;
     uint64 completed_request_id = 0;
@@ -5853,11 +6447,13 @@ ii42_runtime_service_copy_status(StringInfoData *json)
     TimestampTz last_response_at = 0;
     char provider[II42_RUNTIME_SERVICE_PROVIDER_MAX_BYTES];
     char active_provider[II42_RUNTIME_SERVICE_PROVIDER_MAX_BYTES];
+    char runtime_precision[II42_RUNTIME_SERVICE_PRECISION_MAX_BYTES];
     ii42_runtime_service_worker
         workers[II42_RUNTIME_SERVICE_MAX_WORKERS] = {0};
 
     provider[0] = '\0';
     active_provider[0] = '\0';
+    runtime_precision[0] = '\0';
     available = ii42_runtime_service_available();
     if (available)
     {
@@ -5972,9 +6568,12 @@ ii42_runtime_service_copy_status(StringInfoData *json)
             }
         }
         response_ready = response_slots_ready > 0;
-        document_worker_limit = ready_workers > 1
-            ? ready_workers - 1
-            : ready_workers;
+        reserved_query_worker_slots =
+            ii42_runtime_service_reserved_query_workers(ready_workers);
+        reserved_query_response_slots =
+            ii42_runtime_service_reserved_query_responses();
+        document_worker_limit =
+            ii42_runtime_service_max_document_workers_for_ready(ready_workers);
         last_batch_size = ii42_runtime_service->last_batch_size;
         max_observed_batch_size =
             ii42_runtime_service->max_observed_batch_size;
@@ -5985,6 +6584,11 @@ ii42_runtime_service_copy_status(StringInfoData *json)
             active_provider,
             ii42_runtime_service->active_provider,
             sizeof(active_provider)
+        );
+        strlcpy(
+            runtime_precision,
+            ii42_runtime_service->runtime_precision,
+            sizeof(runtime_precision)
         );
         LWLockRelease(ii42_runtime_service_lock);
     }
@@ -6028,12 +6632,15 @@ ii42_runtime_service_copy_status(StringInfoData *json)
     appendStringInfo(
         json,
         "\"reserved_query_worker_slots\":%u,",
-        ready_workers > 1 ? 1u : 0u
+        reserved_query_worker_slots
     );
     appendStringInfo(
         json,
         "\"query_execution_lane_reserved\":%s,",
-        ready_workers > 1 ? "true" : "false"
+        (
+            reserved_query_worker_slots > 0 ||
+            reserved_query_response_slots > 0
+        ) ? "true" : "false"
     );
     appendStringInfo(
         json,
@@ -6134,13 +6741,12 @@ ii42_runtime_service_copy_status(StringInfoData *json)
     appendStringInfo(
         json,
         "\"reserved_query_response_slots\":%u,",
-        II42_RUNTIME_SERVICE_RESERVED_QUERY_RESPONSES
+        reserved_query_response_slots
     );
     appendStringInfo(
         json,
         "\"document_response_limit\":%u,",
-        II42_RUNTIME_SERVICE_RESPONSE_CAPACITY -
-            II42_RUNTIME_SERVICE_RESERVED_QUERY_RESPONSES
+        II42_RUNTIME_SERVICE_RESPONSE_CAPACITY - reserved_query_response_slots
     );
     appendStringInfo(json, "\"queue_max_depth\":%u,", queue_max_depth);
     appendStringInfo(
@@ -6174,6 +6780,25 @@ ii42_runtime_service_copy_status(StringInfoData *json)
         "\"onnxruntime_effective_intra_op_threads\":%d,",
         ii42_runtime_effective_intra_op_threads()
     );
+    appendStringInfo(
+        json,
+        "\"onnxruntime_document_cpu_mem_arena\":%s,",
+        ii42_onnxruntime_document_cpu_mem_arena ? "true" : "false"
+    );
+    appendStringInfo(
+        json,
+        "\"accelerator_service_count\":%u,",
+        ii42_runtime_accelerator_service_count()
+    );
+    appendStringInfoString(json, "\"accelerator_services\":");
+    appendStringInfoString(
+        json,
+        (ii42_runtime_accelerators != NULL &&
+         ii42_runtime_accelerators[0] != '\0')
+            ? ii42_runtime_accelerators
+            : "[]"
+    );
+    appendStringInfoChar(json, ',');
     appendStringInfoString(
         json,
         "\"queue_policy\":\"bounded_affinity_worker_pool\","
@@ -6191,6 +6816,13 @@ ii42_runtime_service_copy_status(StringInfoData *json)
     ii42_append_json_string(
         json,
         active_provider[0] == '\0' ? "cpu" : active_provider
+    );
+    appendStringInfoString(json, ",\"runtime_precision\":");
+    ii42_append_json_string(
+        json,
+        runtime_precision[0] == '\0'
+            ? II42_RUNTIME_PRECISION_FP16
+            : runtime_precision
     );
     appendStringInfoString(
         json,
@@ -6281,6 +6913,13 @@ ii42_runtime_service_copy_status(StringInfoData *json)
                 ? "cpu"
                 : worker->active_provider
         );
+        appendStringInfoString(json, ",\"runtime_precision\":");
+        ii42_append_json_string(
+            json,
+            worker->runtime_precision[0] == '\0'
+                ? II42_RUNTIME_PRECISION_FP16
+                : worker->runtime_precision
+        );
         appendStringInfoChar(json, '}');
     }
     appendStringInfoString(json, "],");
@@ -6293,8 +6932,9 @@ ii42_runtime_service_copy_status(StringInfoData *json)
 #endif
     appendStringInfoString(
         json,
-        "\"accelerator_packages\":[\"cuda\",\"coreml\"],"
-        "\"fallback_order\":[\"cuda\",\"coreml\",\"cpu\"],"
+        "\"accelerator_packages\":[\"tensorrt\",\"cuda\",\"coreml\"],"
+        "\"fp16_fallback_order\":[\"tensorrt\",\"coreml\"],"
+        "\"fp32_fallback_order\":[\"cuda\",\"cpu\"],"
         "\"ready_for_text_encoding\":"
     );
 #ifdef II42_ENABLE_ONNXRUNTIME
@@ -6513,6 +7153,7 @@ ii42_runtime_service_store_response(
 static void
 ii42_runtime_service_enqueue(
     const char *model_path,
+    const char *requested_runtime_precision,
     const char *const *texts,
     uint32 batch_count,
     ii42_runtime_request_kind request_kind,
@@ -6522,6 +7163,7 @@ ii42_runtime_service_enqueue(
 {
     Size text_lengths[II42_RUNTIME_SERVICE_MAX_BATCH_SIZE];
     Size query_len = 0;
+    char runtime_precision[II42_RUNTIME_SERVICE_PRECISION_MAX_BYTES];
 
     if (handle == NULL)
     {
@@ -6533,6 +7175,10 @@ ii42_runtime_service_enqueue(
     {
         ereport(ERROR, (errmsg("model path must not be empty")));
     }
+    ii42_runtime_precision_normalize(
+        requested_runtime_precision,
+        runtime_precision
+    );
     if (batch_count == 0 ||
         batch_count > II42_RUNTIME_SERVICE_MAX_BATCH_SIZE)
     {
@@ -6618,6 +7264,7 @@ ii42_runtime_service_enqueue(
         bool queue_full;
         uint32 pending_document_requests;
         uint32 document_response_slots;
+        uint32 reserved_query_response_slots;
         uint32 slot;
 
         CHECK_FOR_INTERRUPTS();
@@ -6642,6 +7289,8 @@ ii42_runtime_service_enqueue(
             ii42_runtime_service_pending_document_requests_locked();
         document_response_slots =
             ii42_runtime_service_document_response_slots_locked();
+        reserved_query_response_slots =
+            ii42_runtime_service_reserved_query_responses();
         handle->response_slot =
             ii42_runtime_service_find_response_slot_locked();
         slot = ii42_runtime_service_find_request_slot_locked();
@@ -6657,7 +7306,7 @@ ii42_runtime_service_enqueue(
                         II42_RUNTIME_SERVICE_MAX_PENDING_DOCUMENT_REQUESTS ||
                     document_response_slots >=
                         II42_RUNTIME_SERVICE_RESPONSE_CAPACITY -
-                            II42_RUNTIME_SERVICE_RESERVED_QUERY_RESPONSES
+                            reserved_query_response_slots
                 )
             );
         if (!queue_full)
@@ -6700,6 +7349,13 @@ ii42_runtime_service_enqueue(
                 ii42_runtime_service->queue[slot].model_path,
                 model_path,
                 sizeof(ii42_runtime_service->queue[slot].model_path)
+            );
+            strlcpy(
+                ii42_runtime_service->queue[slot].runtime_precision,
+                runtime_precision,
+                sizeof(
+                    ii42_runtime_service->queue[slot].runtime_precision
+                )
             );
             query_len = 0;
             for (uint32 i = 0; i < batch_count; i++)
@@ -6901,6 +7557,7 @@ ii42_runtime_service_cancel_async(Ii42RuntimeRequestHandle *handle)
 void
 ii42_runtime_service_submit_document_async(
     const char *model_path,
+    const char *runtime_precision,
     const char *const *texts,
     uint32 batch_count,
     Ii42RuntimeRequestHandle *handle
@@ -6908,6 +7565,7 @@ ii42_runtime_service_submit_document_async(
 {
     ii42_runtime_service_enqueue(
         model_path,
+        runtime_precision,
         texts,
         batch_count,
         II42_RUNTIME_REQUEST_DOCUMENT,
@@ -6919,6 +7577,7 @@ ii42_runtime_service_submit_document_async(
 static char *
 ii42_runtime_service_submit(
     const char *model_path,
+    const char *runtime_precision,
     const char *const *texts,
     uint32 batch_count,
     ii42_runtime_request_kind request_kind,
@@ -6932,6 +7591,7 @@ ii42_runtime_service_submit(
     {
         ii42_runtime_service_enqueue(
             model_path,
+            runtime_precision,
             texts,
             batch_count,
             request_kind,
@@ -6954,21 +7614,41 @@ Datum
 ii42_runtime_service_query_atoms(PG_FUNCTION_ARGS)
 {
     char *model_path;
+    char *runtime_precision;
     char *query_text;
     const char *texts[1];
     char *result_json;
 
-    if (PG_ARGISNULL(0) || PG_ARGISNULL(1))
+    if (PG_NARGS() != 2 && PG_NARGS() != 3)
     {
-        ereport(ERROR, (errmsg("model path and query text are required")));
+        ereport(ERROR, (errmsg("invalid ii42 runtime query signature")));
+    }
+    if (PG_ARGISNULL(0) ||
+        (PG_NARGS() == 2 && PG_ARGISNULL(1)) ||
+        (PG_NARGS() == 3 && (PG_ARGISNULL(1) || PG_ARGISNULL(2))))
+    {
+        ereport(
+            ERROR,
+            (errmsg("model path, runtime precision, and query text are required"))
+        );
     }
 
     ii42_checkout_require_superuser();
     model_path = text_to_cstring(PG_GETARG_TEXT_PP(0));
-    query_text = text_to_cstring(PG_GETARG_TEXT_PP(1));
+    if (PG_NARGS() == 3)
+    {
+        runtime_precision = text_to_cstring(PG_GETARG_TEXT_PP(1));
+        query_text = text_to_cstring(PG_GETARG_TEXT_PP(2));
+    }
+    else
+    {
+        runtime_precision = pstrdup(II42_RUNTIME_PRECISION_FP16);
+        query_text = text_to_cstring(PG_GETARG_TEXT_PP(1));
+    }
     texts[0] = query_text;
     result_json = ii42_runtime_service_submit(
         model_path,
+        runtime_precision,
         texts,
         1,
         II42_RUNTIME_REQUEST_QUERY,
@@ -6988,20 +7668,35 @@ ii42_runtime_service_atoms_batch(
 )
 {
     char *model_path;
+    char *runtime_precision;
     ArrayType *texts_array;
+    int texts_argno;
     Datum *text_datums;
     bool *text_nulls;
     int text_count;
     const char *texts[II42_RUNTIME_SERVICE_MAX_BATCH_SIZE];
     char *result_json;
 
-    if (PG_ARGISNULL(0) || PG_ARGISNULL(1))
+    if (PG_NARGS() != 2 && PG_NARGS() != 3)
     {
-        ereport(ERROR, (errmsg("model path and text batch are required")));
+        ereport(ERROR, (errmsg("invalid ii42 runtime batch signature")));
+    }
+    texts_argno = PG_NARGS() == 3 ? 2 : 1;
+    if (PG_ARGISNULL(0) ||
+        (PG_NARGS() == 3 && PG_ARGISNULL(1)) ||
+        PG_ARGISNULL(texts_argno))
+    {
+        ereport(
+            ERROR,
+            (errmsg("model path, runtime precision, and text batch are required"))
+        );
     }
     ii42_checkout_require_superuser();
     model_path = text_to_cstring(PG_GETARG_TEXT_PP(0));
-    texts_array = PG_GETARG_ARRAYTYPE_P(1);
+    runtime_precision = PG_NARGS() == 3
+        ? text_to_cstring(PG_GETARG_TEXT_PP(1))
+        : pstrdup(II42_RUNTIME_PRECISION_FP16);
+    texts_array = PG_GETARG_ARRAYTYPE_P(texts_argno);
     if (ARR_NDIM(texts_array) != 1)
     {
         ereport(ERROR, (errmsg("ii42 runtime text batch must be one-dimensional")));
@@ -7044,6 +7739,7 @@ ii42_runtime_service_atoms_batch(
     }
     result_json = ii42_runtime_service_submit(
         model_path,
+        runtime_precision,
         texts,
         (uint32) text_count,
         request_kind,
@@ -7182,6 +7878,12 @@ ii42_runtime_worker_main(Datum main_arg)
             sizeof(worker->active_provider),
             "cpu"
         );
+        snprintf(
+            worker->runtime_precision,
+            sizeof(worker->runtime_precision),
+            "%s",
+            II42_RUNTIME_PRECISION_FP16
+        );
         LWLockRelease(ii42_runtime_service_lock);
         before_shmem_exit(
             ii42_runtime_worker_shmem_exit,
@@ -7205,6 +7907,7 @@ ii42_runtime_worker_main(Datum main_arg)
         uint32 request_kind = II42_RUNTIME_REQUEST_QUERY;
         bool batch_response = false;
         char model_path[MAXPGPATH];
+        char runtime_precision[II42_RUNTIME_SERVICE_PRECISION_MAX_BYTES];
         char text_data[II42_RUNTIME_SERVICE_TEXT_MAX_BYTES];
         const char *texts[II42_RUNTIME_SERVICE_MAX_BATCH_SIZE] = {0};
         uint32 text_offsets[II42_RUNTIME_SERVICE_MAX_BATCH_SIZE + 1];
@@ -7296,6 +7999,11 @@ ii42_runtime_worker_main(Datum main_arg)
                     ii42_runtime_service->queue[slot].model_path,
                     sizeof(model_path)
                 );
+                strlcpy(
+                    runtime_precision,
+                    ii42_runtime_service->queue[slot].runtime_precision,
+                    sizeof(runtime_precision)
+                );
                 memcpy(
                     text_data,
                     ii42_runtime_service->queue[slot].query_text,
@@ -7381,6 +8089,19 @@ ii42_runtime_worker_main(Datum main_arg)
         }
         else
         {
+            char normalized_precision[
+                II42_RUNTIME_SERVICE_PRECISION_MAX_BYTES
+            ];
+
+            ii42_runtime_precision_normalize(
+                runtime_precision,
+                normalized_precision
+            );
+            strlcpy(
+                runtime_precision,
+                normalized_precision,
+                sizeof(runtime_precision)
+            );
             for (uint32 i = 0; i < batch_count; i++)
             {
                 if (text_offsets[i] >= text_offsets[i + 1] ||
@@ -7421,6 +8142,7 @@ ii42_runtime_worker_main(Datum main_arg)
                 {
                     result_json = ii42_onnxruntime_atoms_batch_json(
                         model_path,
+                        runtime_precision,
                         texts,
                         batch_count,
                         true
@@ -7430,6 +8152,7 @@ ii42_runtime_worker_main(Datum main_arg)
                 {
                     result_json = ii42_onnxruntime_atoms_batch_json(
                         model_path,
+                        runtime_precision,
                         texts,
                         batch_count,
                         false
@@ -7447,6 +8170,7 @@ ii42_runtime_worker_main(Datum main_arg)
                     }
                     result_json = ii42_p2_query_atoms_json(
                         model_path,
+                        runtime_precision,
                         texts[0]
                     );
                 }
@@ -7574,6 +8298,19 @@ ii42_runtime_worker_main(Datum main_arg)
                     sizeof(worker->active_provider)
                 );
             }
+            if (ii42_ort_session_cache.last_runtime_precision[0] != '\0')
+            {
+                strlcpy(
+                    ii42_runtime_service->runtime_precision,
+                    ii42_ort_session_cache.last_runtime_precision,
+                    sizeof(ii42_runtime_service->runtime_precision)
+                );
+                strlcpy(
+                    worker->runtime_precision,
+                    ii42_ort_session_cache.last_runtime_precision,
+                    sizeof(worker->runtime_precision)
+                );
+            }
             worker->session_cache_hits = ii42_ort_session_cache.hits;
             worker->session_cache_misses = ii42_ort_session_cache.misses;
             worker->session_cache_loads = ii42_ort_session_cache.loads;
@@ -7588,11 +8325,17 @@ ii42_runtime_worker_main(Datum main_arg)
                     model_path,
                     sizeof(worker->affinity_model_path)
                 );
+                strlcpy(
+                    worker->affinity_runtime_precision,
+                    runtime_precision,
+                    sizeof(worker->affinity_runtime_precision)
+                );
             }
             else if (ii42_ort_effective_cache_size() == 0)
             {
                 worker->affinity_request_kind = 0;
                 worker->affinity_model_path[0] = '\0';
+                worker->affinity_runtime_precision[0] = '\0';
             }
 #endif
             LWLockRelease(ii42_runtime_service_lock);

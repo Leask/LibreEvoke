@@ -2039,7 +2039,7 @@ The index relation and PostgreSQL shared buffers own durable corpus data.
 Shared memory contains only:
 
 - manifest and directory warm metadata;
-- bounded model runtime state, currently governed by runtime ABI version 15;
+- bounded model runtime state, currently governed by runtime ABI version 17;
 - bounded query workspaces;
 - optional immutable hot-term cache metadata.
 

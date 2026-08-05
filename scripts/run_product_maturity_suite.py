@@ -521,6 +521,14 @@ def main() -> int:
             [sys.executable, 'scripts/test_product_convergence_inventory.py'],
         ),
         (
+            'runtime server build',
+            [
+                'make',
+                'runtime-server',
+                f'PG_CONFIG={Path(args.pg_bin) / "pg_config"}',
+            ],
+        ),
+        (
             'product Python unit tests',
             [sys.executable, '-m', 'pytest', '-q'],
         ),
@@ -699,7 +707,7 @@ def main() -> int:
             ],
         ),
         (
-            'ONNX Runtime CPU provider matrix',
+            'ONNX Runtime provider matrix',
             provider_matrix_cmd,
         ),
         (
@@ -864,6 +872,8 @@ def main() -> int:
                 args.pg_bin,
                 '--model-path',
                 args.model_path,
+                '--runtime-server-binary',
+                REPO_ROOT / 'build/ii42-runtime-server',
             ],
         ),
         (

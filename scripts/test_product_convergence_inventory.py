@@ -555,6 +555,8 @@ def check_sql_contract(errors: list[str]) -> None:
         "'tombstones'",
         "WHEN relation_kind = 'I' THEN '[]'::jsonb",
         'REVOKE EXECUTE ON FUNCTION ii42_runtime_service_query_atoms(',
+        'REVOKE EXECUTE ON FUNCTION '
+        'ii42_runtime_service_atoms_batch_internal(',
         'REVOKE EXECUTE ON FUNCTION ii42_runtime_cache_clear()',
         'REVOKE EXECUTE ON FUNCTION ii42_index_touch_maintenance()',
         'REVOKE EXECUTE ON FUNCTION ii42_index_maintain_due(integer)',

@@ -1,0 +1,90 @@
+from pathlib import Path
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def read_text(relative_path: str) -> str:
+    return (REPO_ROOT / relative_path).read_text(encoding='utf-8')
+
+
+def test_runtime_precision_reloption_defaults_to_fp16() -> None:
+    options_c = read_text('src/ii42_am_options.c')
+
+    assert '"runtime_precision"' in options_c
+    assert '{"fp16", II42_AM_RUNTIME_PRECISION_FP16}' in options_c
+    assert '{"fp32", II42_AM_RUNTIME_PRECISION_FP32}' in options_c
+    assert 'II42_AM_RUNTIME_PRECISION_FP16,\n        NULL,' in options_c
+    assert '"runtime_precision",\n        "model",' in options_c
+
+
+def test_runtime_precision_participates_in_index_contract() -> None:
+    am_c = read_text('src/ii42_am.c')
+
+    assert 'ii42_am_get_runtime_precision(indexRelation)' in am_c
+    assert '"runtime_precision",\n            runtime_precision' in am_c
+    assert (
+        'config#>>\'{index,runtime_precision}\', '
+        in am_c
+    )
+    assert (
+        'ii42_runtime_service_submit_document_async(\n'
+        '        builder->model_path,\n'
+        '        builder->runtime_precision,'
+        in am_c
+    )
+
+
+def test_sql_product_path_passes_index_precision_explicitly() -> None:
+    sql = read_text('sql/ii42--0.2.0.sql')
+
+    assert 'runtime_precision text := \'fp16\';' in sql
+    assert 'runtime_precision := runtime_config#>>\'{index,runtime_precision}\';' in sql
+    assert (
+        'onnx_result := ii42_runtime_service_query_atoms(\n'
+        '            runtime_config->>\'model_path\',\n'
+        '            runtime_precision,\n'
+        '            input_text'
+        in sql
+    )
+    assert (
+        'onnx_result := ii42_runtime_service_document_atoms_batch(\n'
+        '            runtime_config->>\'model_path\',\n'
+        '            runtime_precision,\n'
+        '            input_texts[chunk_start:chunk_end]'
+        in sql
+    )
+    assert (
+        'ii42_runtime_service_atoms_batch_internal(\n'
+        '    model_path text,\n'
+        '    runtime_precision text,'
+        in sql
+    )
+
+
+def test_runtime_queue_session_and_response_are_precision_keyed() -> None:
+    semantic_c = read_text('src/ii42_semantic.c')
+    header = read_text('src/ii42_runtime_service.h')
+
+    assert 'II42_RUNTIME_SERVICE_VERSION 17' in header
+    assert 'char runtime_precision[II42_RUNTIME_SERVICE_PRECISION_MAX_BYTES];' in header
+    assert 'entry->runtime_precision, runtime_precision' in semantic_c
+    assert (
+        'ii42_ort_require_runtime_precision('
+        'active_provider, runtime_precision'
+        ')' in semantic_c
+    )
+    assert '"TensorrtExecutionProvider"' in semantic_c
+    assert '"trt_fp16_enable"' in semantic_c
+    assert '"AllowLowPrecisionAccumulationOnGPU"' in semantic_c
+    assert 'appendStringInfoString(&json, "},\\"runtime_precision\\":");' in semantic_c
+
+
+def test_runtime_server_requires_matching_precision() -> None:
+    server_cc = read_text('src/ii42_runtime_server.cc')
+
+    assert 'std::string runtime_precision = "fp16";' in server_cc
+    assert 'runtime_precision_' in server_cc
+    assert 'expected_runtime_precision' in server_cc
+    assert '"runtime_precision"' in server_cc
+    assert 'runtime precision mismatch' in server_cc

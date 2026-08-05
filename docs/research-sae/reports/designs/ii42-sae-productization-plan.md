@@ -137,10 +137,18 @@ is required.
   provenance in `BUILD-INFO.txt`.
 - The PostgreSQL 18 Docker image installs the same pinned runtime and preloads
   `ii42` so semantic query is ready after initialization.
-- CPU is the built-in portable provider. CUDA and CoreML are admitted only
-  when both the provider package is available and the model checkout records
-  successful validation for that provider. `auto` otherwise falls back to
-  CPU, while an explicit unvalidated provider fails before session creation.
+- CPU is the built-in portable validation baseline. The per-index
+  `runtime_precision` option is part of the semantic runtime contract and
+  defaults to `fp16`; index-time document encoding and query-time text encoding
+  must use the same precision. `fp16` prefers TensorRT FP16 when available,
+  then CoreML low-precision execution on macOS. `fp32` prefers CUDA, then CPU,
+  and does not use CoreML. TensorRT disables CPU execution-provider fallback so
+  the session fails closed when the requested FP16 GPU path cannot run. CoreML
+  may allow ONNX Runtime CPU fallback for unsupported graph fragments, so it is
+  treated as an accelerated FP16 product path rather than proof that every
+  operator ran on CoreML. Provider attachment, session creation, runtime
+  execution, and native build/parity gates fail closed when the selected
+  precision or model checkout cannot be honored.
 - Runtime status exposes provider choice, queue pressure, request failures,
   cancellations, orphan responses, and worker recoveries.
 
