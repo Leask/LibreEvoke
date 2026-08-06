@@ -81,7 +81,6 @@ def validate_checkout(
         'model_format': manifest.get('model_format'),
         'encoder_type': manifest.get('encoder_type'),
         'latent_dims': manifest.get('latent_dims'),
-        'provider': manifest.get('runtime_parameters', {}).get('provider'),
     }
     if actual_contract != contract:
         raise ValueError(

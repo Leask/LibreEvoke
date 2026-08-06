@@ -28,8 +28,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--providers',
         nargs='+',
-        default=['cpu', 'coreml', 'cuda'],
-        choices=['cpu', 'cuda', 'coreml', 'auto'],
+        default=['auto'],
+        choices=['auto'],
+        help='Provider policy to validate. Model checkouts always use auto.',
     )
     parser.add_argument('--iterations', default=5, type=int)
     parser.add_argument(
@@ -42,8 +43,8 @@ def parse_args() -> argparse.Namespace:
         '--strict',
         action='store_true',
         help=(
-            'Fail when --providers excludes the checkout provider instead '
-            'of reporting the unrelated provider rows as skipped.'
+            'Fail when --providers excludes the auto provider policy '
+            'instead of reporting the unrelated provider rows as skipped.'
         ),
     )
     return parser.parse_args()
@@ -95,7 +96,7 @@ def psql(
     return result.stdout.strip()
 
 
-def load_provider(model_path: Path) -> str:
+def validate_model_contract(model_path: Path) -> None:
     manifest_path = model_path / 'manifest.json'
     if not manifest_path.is_file():
         raise FileNotFoundError(f'model manifest is missing: {manifest_path}')
@@ -108,13 +109,8 @@ def load_provider(model_path: Path) -> str:
         raise ValueError(
             '--model-path must use the current II-42 model contract'
         )
-    parameters = manifest.get('runtime_parameters')
-    if not isinstance(parameters, dict):
+    if not isinstance(manifest.get('runtime_parameters'), dict):
         raise ValueError('runtime_parameters must be an object')
-    provider = parameters.get('provider')
-    if provider not in {'auto', 'cpu', 'cuda', 'coreml'}:
-        raise ValueError(f'unsupported runtime provider: {provider!r}')
-    return str(provider)
 
 
 def setup_sql(model_path: Path) -> str:
@@ -225,10 +221,11 @@ def main() -> None:
         raise ValueError('--iterations must be positive')
 
     model_path = args.model_path.expanduser().resolve()
-    checkout_provider = load_provider(model_path)
-    if checkout_provider not in args.providers:
+    validate_model_contract(model_path)
+    provider_policy = 'auto'
+    if provider_policy not in args.providers:
         message = (
-            f'checkout provider {checkout_provider!r} is not included in '
+            f'provider policy {provider_policy!r} is not included in '
             f'--providers={args.providers!r}'
         )
         if args.strict:
@@ -288,7 +285,7 @@ def main() -> None:
                 socket_dir,
                 port,
                 model_path,
-                checkout_provider,
+                provider_policy,
                 args.iterations,
             )
         except Exception:
@@ -311,7 +308,7 @@ def main() -> None:
 
     print(json.dumps({
         'status': 'passed',
-        'checkout_provider': checkout_provider,
+        'provider_policy': provider_policy,
         'results': [result],
     }, indent=2, sort_keys=True))
 

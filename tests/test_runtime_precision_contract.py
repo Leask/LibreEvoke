@@ -74,6 +74,8 @@ def test_runtime_queue_session_and_response_are_precision_keyed() -> None:
         'active_provider, runtime_precision'
         ')' in semantic_c
     )
+    assert 'runtime_parameters.provider' not in semantic_c
+    assert 'requested_provider = pstrdup("auto");' in semantic_c
     assert 'ii42_ort_auto_provider(' in semantic_c
     assert '"TensorrtExecutionProvider"' in semantic_c
     assert '"trt_fp16_enable"' in semantic_c

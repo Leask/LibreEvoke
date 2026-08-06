@@ -2772,53 +2772,6 @@ ii42_ort_append_available_providers_json(const OrtApi *ort, StringInfo out)
 }
 
 static char *
-ii42_ort_requested_provider(Datum manifest)
-{
-    char *requested;
-    char *ptr;
-
-    requested = ii42_checkout_jsonb_text_path(
-        manifest,
-        "runtime_parameters",
-        "provider",
-        "cpu");
-    for (ptr = requested; *ptr != '\0'; ptr++)
-    {
-        *ptr = (char) tolower((unsigned char) *ptr);
-    }
-    if (strcmp(requested, "auto") == 0)
-    {
-        return requested;
-    }
-    if (strcmp(requested, "cpu") == 0)
-    {
-        return requested;
-    }
-    if (strcmp(requested, "cuda") == 0)
-    {
-        return requested;
-    }
-    if (strcmp(requested, "tensorrt") == 0)
-    {
-        return requested;
-    }
-    if (strcmp(requested, "coreml") == 0)
-    {
-        return requested;
-    }
-    ereport(
-        ERROR,
-        (
-            errmsg("unsupported ONNX Runtime execution provider"),
-            errdetail(
-                "runtime_parameters.provider must be one of auto, cpu, cuda, "
-                "tensorrt, or coreml.")
-        )
-    );
-    pg_unreachable();
-}
-
-static char *
 ii42_ort_auto_provider(
     const OrtApi *ort,
     const char *runtime_precision)
@@ -2856,63 +2809,8 @@ ii42_ort_auto_provider(
 }
 
 static char *
-ii42_ort_active_provider(
-    const OrtApi *ort,
-    const char *requested_provider,
-    const char *runtime_precision)
-{
-    if (strcmp(requested_provider, "auto") == 0)
-    {
-        return ii42_ort_auto_provider(ort, runtime_precision);
-    }
-    if (strcmp(requested_provider, "cuda") == 0 &&
-        !ii42_ort_provider_available(ort, "CUDAExecutionProvider"))
-    {
-        ereport(
-            ERROR,
-            (
-                errmsg("requested ONNX Runtime CUDA provider is unavailable"),
-                errdetail(
-                    "Install an ONNX Runtime build with CUDAExecutionProvider "
-                    "or set runtime_parameters.provider to cpu/auto.")
-            )
-        );
-    }
-    if (strcmp(requested_provider, "tensorrt") == 0 &&
-        !ii42_ort_provider_available(ort, "TensorrtExecutionProvider"))
-    {
-        ereport(
-            ERROR,
-            (
-                errmsg("requested ONNX Runtime TensorRT provider is unavailable"),
-                errdetail(
-                    "Install an ONNX Runtime build with "
-                    "TensorrtExecutionProvider or set "
-                    "runtime_parameters.provider to cpu/cuda/auto."
-                )
-            )
-        );
-    }
-    if (strcmp(requested_provider, "coreml") == 0 &&
-        !ii42_ort_provider_available(ort, "CoreMLExecutionProvider"))
-    {
-        ereport(
-            ERROR,
-            (
-                errmsg("requested ONNX Runtime CoreML provider is unavailable"),
-                errdetail(
-                    "Install an ONNX Runtime build with CoreMLExecutionProvider "
-                    "or set runtime_parameters.provider to cpu/auto.")
-            )
-        );
-    }
-    return (char *) requested_provider;
-}
-
-static char *
 ii42_p2_ort_active_provider(
     const OrtApi *ort,
-    const char *requested_provider,
     Datum semantic_runtime,
     const char *runtime_precision)
 {
@@ -2945,16 +2843,7 @@ ii42_p2_ort_active_provider(
      * incompatibilities still fail closed during provider attachment, session
      * creation, runtime execution, or native index qualification.
      */
-    if (strcmp(requested_provider, "auto") == 0 ||
-        strcmp(requested_provider, "cpu") == 0)
-    {
-        return ii42_ort_auto_provider(ort, runtime_precision);
-    }
-    return ii42_ort_active_provider(
-        ort,
-        requested_provider,
-        runtime_precision
-    );
+    return ii42_ort_auto_provider(ort, runtime_precision);
 }
 
 static void
@@ -4277,10 +4166,9 @@ ii42_p2_onnxruntime_query_atoms_json(
         requested_runtime_precision,
         runtime_precision
     );
-    requested_provider = ii42_ort_requested_provider(manifest);
+    requested_provider = pstrdup("auto");
     active_provider = ii42_p2_ort_active_provider(
         ort,
-        requested_provider,
         semantic_runtime,
         runtime_precision
     );
@@ -4819,10 +4707,9 @@ ii42_p2_onnxruntime_atoms_batch_json(
         requested_runtime_precision,
         runtime_precision
     );
-    requested_provider = ii42_ort_requested_provider(manifest);
+    requested_provider = pstrdup("auto");
     active_provider = ii42_p2_ort_active_provider(
         ort,
-        requested_provider,
         semantic_runtime,
         runtime_precision
     );

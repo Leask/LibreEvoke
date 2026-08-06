@@ -65,6 +65,10 @@ same precision as the index contract. It does not force a specific execution
 provider: automatic provider selection prefers available GPU acceleration and
 falls back to CPU when no usable accelerator is present.
 
+The model checkout does not carry a provider setting. Runtime provider policy
+is always `auto`: the runtime chooses the best available accelerator for the
+selected precision and falls back to CPU.
+
 Example:
 
 ```sql

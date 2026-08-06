@@ -496,7 +496,7 @@ def main() -> int:
         '--pg-bin',
         args.pg_bin,
         '--providers',
-        'cpu',
+        'auto',
         '--iterations',
         '2',
         '--strict',

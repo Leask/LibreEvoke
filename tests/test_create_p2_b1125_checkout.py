@@ -64,7 +64,7 @@ def test_create_p2_b1125_checkout_artifacts(tmp_path: Path) -> None:
     assert manifest['runtime_parameters']['direct_atom_query_ready'] is True
     assert manifest['runtime_parameters']['max_batch_size'] == 8
     assert manifest['runtime_parameters']['model_only_index_required'] is True
-    assert manifest['runtime_parameters']['provider'] == 'cpu'
+    assert 'provider' not in manifest['runtime_parameters']
     assert manifest['runtime_parameters']['query_compiler_ready'] is False
     assert manifest['runtime_parameters']['text_query_runtime_ready'] is False
     assert manifest['index_compatibility']['scoring'] == (
@@ -166,7 +166,7 @@ def test_create_p2_b1125_native_runtime_checkout(tmp_path: Path) -> None:
     assert manifest['model_format'] == 'onnx'
     assert manifest['runtime'] == 'onnxruntime'
     assert manifest['runtime_abi'] == 'ii42_p2_unified_text_atoms_v2'
-    assert manifest['runtime_parameters']['provider'] == 'cpu'
+    assert 'provider' not in manifest['runtime_parameters']
     assert manifest['runtime_parameters']['query_compiler_ready'] is True
     assert manifest['runtime_parameters']['text_query_runtime_ready'] is True
     assert manifest['runtime_io'] == {

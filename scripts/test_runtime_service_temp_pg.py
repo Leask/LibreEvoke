@@ -694,7 +694,7 @@ def runtime_service_sql(
         END IF;
 
         service_status := ii42_runtime_service_status();
-        IF service_status->>'provider' <> 'cpu'
+        IF service_status->>'provider' <> 'auto'
             OR service_status->>'active_provider'
                 NOT IN ('cpu', 'cuda', 'coreml', 'tensorrt')
             OR service_status->>'runtime_precision' <> 'fp16'

@@ -464,7 +464,6 @@ def main() -> int:
                 'path': 'calibration/query_calibration_stats.npz',
                 'sha256': sha256_file(calibration_statistics_path),
             }
-    runtime_provider = 'cpu'
     if args.semantic_runtime_dir is not None:
         runtime_artifacts = {
             'document_encoder': 'semantic_document_compiler.onnx',
@@ -491,17 +490,16 @@ def main() -> int:
             'provider',
             'CPUExecutionProvider',
         )
-        provider_names = {
-            'CPUExecutionProvider': 'cpu',
-            'CUDAExecutionProvider': 'cuda',
-            'CoreMLExecutionProvider': 'coreml',
+        supported_validation_providers = {
+            'CPUExecutionProvider',
+            'CUDAExecutionProvider',
+            'CoreMLExecutionProvider',
         }
-        if validated_provider not in provider_names:
+        if validated_provider not in supported_validation_providers:
             raise ValueError(
                 'unsupported P2 semantic runtime validation provider: '
                 f'{validated_provider}',
             )
-        runtime_provider = provider_names[validated_provider]
     has_runtime = args.semantic_runtime_dir is not None
     manifest = {
         'api_version': 'ii42_model_v1',
@@ -525,7 +523,6 @@ def main() -> int:
             'direct_atom_query_ready': True,
             'max_batch_size': args.max_batch_size,
             'model_only_index_required': True,
-            'provider': runtime_provider,
             'query_compiler_ready': has_runtime,
             'text_query_runtime_ready': has_runtime,
         },
