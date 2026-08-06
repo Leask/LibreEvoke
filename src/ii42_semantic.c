@@ -6047,6 +6047,7 @@ ii42_runtime_accelerator_start_document_batch(
     char *urls[II42_RUNTIME_ACCELERATOR_MAX_SERVICES] = {0};
     uint32 count;
     uint32 start;
+    uint32 target_count;
     char *checkout_signature = NULL;
     char *request = NULL;
     TimestampTz now;
@@ -6069,6 +6070,7 @@ ii42_runtime_accelerator_start_document_batch(
     {
         return -1;
     }
+    target_count = count + 1;
     checkout_signature =
         ii42_runtime_accelerator_checkout_signature(model_path);
     request = ii42_runtime_accelerator_build_request(
@@ -6077,14 +6079,20 @@ ii42_runtime_accelerator_start_document_batch(
         texts,
         batch_count
     );
-    start = ii42_runtime_accelerator_cursor++ % count;
+    start = ii42_runtime_accelerator_cursor++ % target_count;
     now = GetCurrentTimestamp();
-    for (uint32 attempt = 0; attempt < count; attempt++)
+    for (uint32 attempt = 0; attempt < target_count; attempt++)
     {
-        uint32 index = (start + attempt) % count;
+        uint32 target = (start + attempt) % target_count;
+        uint32 index;
         char *candidate_url = NULL;
 
         CHECK_FOR_INTERRUPTS();
+        if (target == 0)
+        {
+            break;
+        }
+        index = target - 1;
         if (ii42_runtime_accelerator_backoff_active(urls[index], now))
         {
             continue;

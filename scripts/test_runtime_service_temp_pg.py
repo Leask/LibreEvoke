@@ -484,6 +484,8 @@ def run_accelerator_dispatcher_probe(dsn: str, base_url: str) -> None:
                     raise AssertionError(
                         f'accelerator config was not visible: {status}'
                     )
+                cursor.execute('SELECT ii42_runtime_service_status()')
+                before_status = dict(cursor.fetchone()[0])
                 cursor.execute(
                     """
                     CREATE TABLE accelerator_docs (
@@ -523,11 +525,22 @@ def run_accelerator_dispatcher_probe(dsn: str, base_url: str) -> None:
                 )
                 if int(cursor.fetchone()[0]) <= 0:
                     raise AssertionError('accelerator index returned no hits')
+                cursor.execute('SELECT ii42_runtime_service_status()')
+                after_status = dict(cursor.fetchone()[0])
         with proxy.request_lock:
             request_count = int(proxy.request_count)
         if request_count <= 0:
             raise AssertionError(
                 'runtime accelerator dispatcher did not call the HTTP service'
+            )
+        local_documents = int(
+            after_status.get('document_dispatches', 0)
+        ) - int(before_status.get('document_dispatches', 0))
+        if local_documents <= 0:
+            raise AssertionError(
+                'runtime accelerator dispatcher did not keep the local '
+                f'runtime lane active: before={before_status}, '
+                f'after={after_status}'
             )
     finally:
         with psycopg.connect(dsn, autocommit=True) as conn:

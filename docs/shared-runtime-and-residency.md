@@ -64,6 +64,9 @@ configured service when possible and otherwise falls back to local runtime
 workers for that batch. Failed endpoints are not permanently removed. Each
 backend applies a short exponential backoff and then probes the URL again on a
 later document batch, allowing recovered services to rejoin automatically.
+The local document runtime remains in the same scheduling pool as the remote
+services, so a Mac with CoreML and two configured GPU runtime servers can use
+all three acceleration lanes during a build.
 
 If preload, arena, model checkout, provider, or runtime contract is invalid,
 `ii42_index_status(...)` reports a blocker and `ii42_search(...)` fails closed.

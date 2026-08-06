@@ -159,6 +159,9 @@ current batch try another configured service or fall back to local workers.
 Failed services are only backed off for a short per-backend interval; later
 document batches probe them again, so a recovered service automatically rejoins
 the acceleration pool without rebuilding the index or changing configuration.
+When remote services are configured, the local document runtime remains an
+ordinary member of the scheduling pool; document batches are spread across
+local and remote lanes instead of treating the local runtime as fallback-only.
 
 Minimal semantic deployment:
 
