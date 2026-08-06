@@ -461,11 +461,13 @@ ii42_am_convergent_object_bytes(
     ii42_segment_manifest_init(&manifest);
     PG_TRY();
     {
+        CHECK_FOR_INTERRUPTS();
         ii42_segment_pages_load_sealed_manifest(
             indexRelation,
             &root,
             &manifest
         );
+        CHECK_FOR_INTERRUPTS();
         object_bytes = ii42_am_segment_manifest_object_bytes(
             &root,
             &manifest,
@@ -530,6 +532,10 @@ ii42_am_convergent_mutation_debt_read(
              record_index < snapshot.record_count;
              record_index++)
         {
+            if ((record_index & 1023) == 0)
+            {
+                CHECK_FOR_INTERRUPTS();
+            }
             switch (snapshot.records[record_index].view.kind)
             {
                 case II42_L0_RECORD_UPSERT:

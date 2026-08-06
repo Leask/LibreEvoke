@@ -2292,35 +2292,19 @@ test_term_directory_roundtrip_and_validation(void)
     memcpy(mutated, bytes, size);
     test_write_u32_le(
         mutated + 20,
-        II42_TERM_DIRECTORY_PREVIOUS_MAX_EXTENTS_PER_TERM
+        II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM / 2
     );
     test_write_u64_le(mutated + 48, 0);
     test_write_u64_le(
         mutated + 48,
         test_term_directory_checksum(mutated, size)
     );
-    ASSERT_STATUS_OK(ii42_term_directory_deserialize(
+    ASSERT_TRUE(ii42_term_directory_deserialize(
         mutated,
         size,
         &manifest,
         &restored
-    ));
-    memcpy(mutated, bytes, size);
-    test_write_u32_le(
-        mutated + 20,
-        II42_TERM_DIRECTORY_LEGACY_MAX_EXTENTS_PER_TERM
-    );
-    test_write_u64_le(mutated + 48, 0);
-    test_write_u64_le(
-        mutated + 48,
-        test_term_directory_checksum(mutated, size)
-    );
-    ASSERT_STATUS_OK(ii42_term_directory_deserialize(
-        mutated,
-        size,
-        &manifest,
-        &restored
-    ));
+    ) == II42_ERR_FORMAT);
 
     memcpy(mutated, bytes, size);
     mutated[size - 1] ^= 0x1U;
@@ -7758,12 +7742,8 @@ test_term_cow_tree_incremental_append(void)
     uint32_t *materialized_frequencies = NULL;
     uint32_t *external_frequencies = NULL;
     uint8_t *bytes = NULL;
-    uint8_t *previous_bytes = NULL;
-    uint8_t *legacy_bytes = NULL;
     uint8_t *mutated = NULL;
     size_t size = 0;
-    size_t previous_size = 0;
-    size_t legacy_size = 0;
     size_t old_object_count;
     uint32_t next_block = 200;
     ii42_term_cow_object restored;
@@ -7979,98 +7959,20 @@ test_term_cow_tree_incremental_append(void)
     ASSERT_TRUE(
         restored.ref.kind == II42_TERM_COW_OBJECT_LEAF
     );
-    {
-        const size_t header_size = 64;
-        const size_t record_size = 248;
-        const size_t extent_size = 32;
-        uint32_t record_count = test_read_u32_le(bytes + 12);
-        size_t records_size = (size_t) record_count * record_size;
-        size_t current_extents_offset = header_size + records_size;
-        size_t previous_extents_offset = current_extents_offset;
-        size_t legacy_extents_offset = current_extents_offset;
-
-        previous_size = previous_extents_offset +
-            (size_t) record_count *
-                II42_TERM_DIRECTORY_PREVIOUS_MAX_EXTENTS_PER_TERM *
-                extent_size;
-        previous_bytes = calloc(previous_size, 1);
-        ASSERT_TRUE(previous_bytes != NULL);
-        memcpy(previous_bytes, bytes, current_extents_offset);
-        for (uint32_t record_index = 0;
-             record_index < record_count;
-             record_index++)
-        {
-            memcpy(
-                previous_bytes + previous_extents_offset +
-                    (size_t) record_index *
-                        II42_TERM_DIRECTORY_PREVIOUS_MAX_EXTENTS_PER_TERM *
-                        extent_size,
-                bytes + current_extents_offset +
-                    (size_t) record_index *
-                        II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM *
-                        extent_size,
-                II42_TERM_DIRECTORY_PREVIOUS_MAX_EXTENTS_PER_TERM *
-                    extent_size
-            );
-        }
-        test_write_u16_le(previous_bytes + 4, 7);
-        test_write_u64_le(previous_bytes + 32, previous_size);
-        test_write_u64_le(previous_bytes + 56, 0);
-        test_write_u64_le(
-            previous_bytes + 56,
-            test_term_cow_checksum(previous_bytes, previous_size)
-        );
-        ASSERT_STATUS_OK(ii42_term_cow_object_deserialize(
-            previous_bytes,
-            previous_size,
-            &restored
-        ));
-        ASSERT_TRUE(
-            restored.ref.kind == II42_TERM_COW_OBJECT_LEAF
-        );
-
-        legacy_size = legacy_extents_offset +
-            (size_t) record_count *
-                II42_TERM_DIRECTORY_LEGACY_MAX_EXTENTS_PER_TERM *
-                extent_size;
-        legacy_bytes = calloc(legacy_size, 1);
-        ASSERT_TRUE(legacy_bytes != NULL);
-        memcpy(legacy_bytes, bytes, current_extents_offset);
-        for (uint32_t record_index = 0;
-             record_index < record_count;
-             record_index++)
-        {
-            memcpy(
-                legacy_bytes + legacy_extents_offset +
-                    (size_t) record_index *
-                        II42_TERM_DIRECTORY_LEGACY_MAX_EXTENTS_PER_TERM *
-                        extent_size,
-                bytes + current_extents_offset +
-                    (size_t) record_index *
-                        II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM *
-                        extent_size,
-                II42_TERM_DIRECTORY_LEGACY_MAX_EXTENTS_PER_TERM *
-                    extent_size
-            );
-        }
-        test_write_u16_le(legacy_bytes + 4, 6);
-        test_write_u64_le(legacy_bytes + 32, legacy_size);
-        test_write_u64_le(legacy_bytes + 56, 0);
-        test_write_u64_le(
-            legacy_bytes + 56,
-            test_term_cow_checksum(legacy_bytes, legacy_size)
-        );
-        ASSERT_STATUS_OK(ii42_term_cow_object_deserialize(
-            legacy_bytes,
-            legacy_size,
-            &restored
-        ));
-        ASSERT_TRUE(
-            restored.ref.kind == II42_TERM_COW_OBJECT_LEAF
-        );
-    }
     mutated = malloc(size);
     ASSERT_TRUE(mutated != NULL);
+    memcpy(mutated, bytes, size);
+    test_write_u16_le(mutated + 4, 7);
+    test_write_u64_le(mutated + 56, 0);
+    test_write_u64_le(
+        mutated + 56,
+        test_term_cow_checksum(mutated, size)
+    );
+    ASSERT_TRUE(ii42_term_cow_object_deserialize(
+        mutated,
+        size,
+        &restored
+    ) == II42_ERR_FORMAT);
     memcpy(mutated, bytes, size);
     mutated[size - 1] ^= 0x1U;
     ASSERT_TRUE(ii42_term_cow_object_deserialize(
@@ -8081,10 +7983,6 @@ test_term_cow_tree_incremental_append(void)
 
     free(bytes);
     bytes = NULL;
-    free(previous_bytes);
-    previous_bytes = NULL;
-    free(legacy_bytes);
-    legacy_bytes = NULL;
     free(mutated);
     mutated = NULL;
 

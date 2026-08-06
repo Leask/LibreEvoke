@@ -513,6 +513,24 @@ void ii42_segment_pages_load_query_term_plan(
     ii42_segment_query_term_plan *plan_out
 );
 
+/* Materialize one immutable term directly from its checked query plan. */
+void ii42_segment_pages_load_query_term_from_plan(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_segment_query_term_plan *plan,
+    ii42_segment_query_term *term_out
+);
+
+/* Read and validate one posting-block descriptor without its postings. */
+void ii42_segment_pages_load_query_term_block_record(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_segment_query_term_plan *plan,
+    uint32 run_index,
+    uint32 block_index,
+    ii42_posting_block_record *record_out
+);
+
 /* Read and validate one fixed-size posting block from a term plan. */
 void ii42_segment_pages_load_query_term_block(
     Relation index_relation,
