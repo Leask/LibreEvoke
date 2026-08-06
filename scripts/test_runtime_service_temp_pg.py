@@ -389,6 +389,7 @@ def run_cpp_runtime_server_probe(
                 f'before={before_status}, after={after_status}'
             )
         run_accelerator_dispatcher_probe(dsn, base_url)
+        run_accelerator_resilience_probe(dsn, base_url)
     finally:
         process.terminate()
         try:
@@ -398,7 +399,10 @@ def run_cpp_runtime_server_probe(
             process.wait(timeout=10)
 
 
-def accelerator_proxy(base_url: str) -> tuple[
+def accelerator_proxy(
+    base_url: str,
+    bind_port: int = 0,
+) -> tuple[
     http.server.ThreadingHTTPServer,
     threading.Thread,
     str,
@@ -434,7 +438,10 @@ def accelerator_proxy(base_url: str) -> tuple[
         def log_message(self, format: str, *args: object) -> None:
             return
 
-    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    server = http.server.ThreadingHTTPServer(
+        ('127.0.0.1', bind_port),
+        Handler,
+    )
     server.request_count = 0
     server.request_lock = threading.Lock()
     host, port = server.server_address
@@ -531,6 +538,147 @@ def run_accelerator_dispatcher_probe(dsn: str, base_url: str) -> None:
         proxy.shutdown()
         proxy.server_close()
         thread.join(timeout=5)
+
+
+def run_accelerator_resilience_probe(dsn: str, base_url: str) -> None:
+    unavailable_port = free_tcp_port()
+    unavailable_url = f'http://127.0.0.1:{unavailable_port}'
+    live_proxy, live_thread, live_url = accelerator_proxy(base_url)
+    recovered_proxy: http.server.ThreadingHTTPServer | None = None
+    recovered_thread: threading.Thread | None = None
+    config = json.dumps(
+        [{'url': unavailable_url}, {'url': live_url}],
+        separators=(',', ':'),
+    )
+    escaped_config = config.replace("'", "''")
+    try:
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    f"ALTER SYSTEM SET ii42.runtime_accelerators = "
+                    f"'{escaped_config}'"
+                )
+                cursor.execute('SELECT pg_reload_conf()')
+                status = wait_accelerator_service_count(cursor, 2)
+                if status.get('accelerator_services') != [
+                    {'url': unavailable_url},
+                    {'url': live_url},
+                ]:
+                    raise AssertionError(
+                        f'accelerator config was not visible: {status}'
+                    )
+                cursor.execute(
+                    """
+                    CREATE TABLE accelerator_failover_docs (
+                        id int PRIMARY KEY,
+                        body text NOT NULL
+                    )
+                    """
+                )
+                cursor.execute(
+                    """
+                    INSERT INTO accelerator_failover_docs
+                    SELECT value,
+                           'accelerator failover document ' || value
+                    FROM pg_catalog.generate_series(1, 64) AS value
+                    """
+                )
+                cursor.execute(
+                    """
+                    CREATE INDEX accelerator_failover_docs_body_idx
+                    ON accelerator_failover_docs
+                    USING ii42 (body)
+                    WITH (
+                        sae = true,
+                        consistency = eventual
+                    )
+                    """
+                )
+                cursor.execute(
+                    """
+                    SELECT count(*)
+                    FROM ii42_search(
+                        'accelerator_failover_docs_body_idx'::regclass,
+                        'accelerator failover document 42',
+                        5
+                    )
+                    """
+                )
+                if int(cursor.fetchone()[0]) <= 0:
+                    raise AssertionError('failover index returned no hits')
+        with live_proxy.request_lock:
+            live_count = int(live_proxy.request_count)
+        if live_count <= 0:
+            raise AssertionError(
+                'runtime accelerator failover did not use live service'
+            )
+
+        recovered_proxy, recovered_thread, _ = accelerator_proxy(
+            base_url,
+            unavailable_port,
+        )
+        time.sleep(1.5)
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    """
+                    CREATE TABLE accelerator_rejoin_docs (
+                        id int PRIMARY KEY,
+                        body text NOT NULL
+                    )
+                    """
+                )
+                cursor.execute(
+                    """
+                    INSERT INTO accelerator_rejoin_docs
+                    SELECT value,
+                           'accelerator rejoin document ' || value
+                    FROM pg_catalog.generate_series(1, 96) AS value
+                    """
+                )
+                cursor.execute(
+                    """
+                    CREATE INDEX accelerator_rejoin_docs_body_idx
+                    ON accelerator_rejoin_docs
+                    USING ii42 (body)
+                    WITH (
+                        sae = true,
+                        consistency = eventual
+                    )
+                    """
+                )
+                cursor.execute(
+                    """
+                    SELECT count(*)
+                    FROM ii42_search(
+                        'accelerator_rejoin_docs_body_idx'::regclass,
+                        'accelerator rejoin document 42',
+                        5
+                    )
+                    """
+                )
+                if int(cursor.fetchone()[0]) <= 0:
+                    raise AssertionError('rejoin index returned no hits')
+        with recovered_proxy.request_lock:
+            recovered_count = int(recovered_proxy.request_count)
+        if recovered_count <= 0:
+            raise AssertionError(
+                'recovered runtime accelerator did not rejoin dispatch'
+            )
+    finally:
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            with conn.cursor() as cursor:
+                cursor.execute('ALTER SYSTEM RESET ii42.runtime_accelerators')
+                cursor.execute('SELECT pg_reload_conf()')
+                wait_accelerator_service_count(cursor, 0)
+        if recovered_proxy is not None:
+            recovered_proxy.shutdown()
+            recovered_proxy.server_close()
+        if recovered_thread is not None:
+            recovered_thread.join(timeout=5)
+        live_proxy.shutdown()
+        live_proxy.server_close()
+        live_thread.join(timeout=5)
 
 
 def runtime_identity(model_path: Path) -> tuple[str, str, str]:

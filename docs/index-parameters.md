@@ -153,7 +153,12 @@ service precision. The service list is an additive acceleration contract for
 document build and maintenance batches: remote services must not replace
 relation-owned postings or model-contract authority, and local workers remain
 the fallback execution surface. Foreground query encoding continues to use the
-local shared runtime.
+local shared runtime. Remote services are allowed to be temporarily
+unreachable: connection failures, restarts, and non-200 responses make the
+current batch try another configured service or fall back to local workers.
+Failed services are only backed off for a short per-backend interval; later
+document batches probe them again, so a recovered service automatically rejoins
+the acceleration pool without rebuilding the index or changing configuration.
 
 Minimal semantic deployment:
 

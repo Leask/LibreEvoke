@@ -57,6 +57,14 @@ round-robin, and falls back to local workers when a service cannot accept or
 complete a request. Configured services must prove that they hold the same
 checkout signature and runtime precision before returning atoms.
 
+The remote list is failure-tolerant by design. An unreachable service, a
+service restarting while a request is in flight, or a service returning an
+error does not make the index build fail; the dispatcher uses another
+configured service when possible and otherwise falls back to local runtime
+workers for that batch. Failed endpoints are not permanently removed. Each
+backend applies a short exponential backoff and then probes the URL again on a
+later document batch, allowing recovered services to rejoin automatically.
+
 If preload, arena, model checkout, provider, or runtime contract is invalid,
 `ii42_index_status(...)` reports a blocker and `ii42_search(...)` fails closed.
 The product never falls back to backend-local inference or BM25-only scoring.
