@@ -9,6 +9,7 @@ RUN apt-get update \
         clang \
         curl \
         libicu-dev \
+        libjansson-dev \
         make \
         pkg-config \
         python3 \
@@ -39,6 +40,7 @@ COPY --from=ii42_milestone_model . /tmp/ii42-milestone-model
 RUN make clean PG_CONFIG=/usr/bin/pg_config \
     && PKG_CONFIG_PATH=/usr/local/lib/pkgconfig \
         make II42_ENABLE_ONNXRUNTIME=1 PG_CONFIG=/usr/bin/pg_config \
+    && make runtime-server PG_CONFIG=/usr/bin/pg_config \
     && PKG_CONFIG_PATH=/usr/local/lib/pkgconfig \
         make install II42_ENABLE_ONNXRUNTIME=1 \
         DESTDIR=/tmp/ii42-stage \
@@ -54,7 +56,9 @@ RUN make clean PG_CONFIG=/usr/bin/pg_config \
     && cp LICENSE \
         /tmp/ii42-stage/usr/local/share/licenses/ii42-model/LICENSE \
     && cp packaging/MILESTONE-MODEL-NOTICE \
-        /tmp/ii42-stage/usr/local/share/licenses/ii42-model/NOTICE
+        /tmp/ii42-stage/usr/local/share/licenses/ii42-model/NOTICE \
+    && install -D -m 0755 build/ii42-runtime-server \
+        /tmp/ii42-stage/usr/local/bin/ii42-runtime-server
 
 FROM postgres:18
 
@@ -82,7 +86,10 @@ COPY --from=build /usr/local/share/licenses/onnxruntime/ \
 COPY packaging/docker/postgres18/initdb/010-create-ii42.sh \
     /docker-entrypoint-initdb.d/010-create-ii42.sh
 
-RUN mkdir -p /var/run/postgresql \
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libjansson4 \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /var/run/postgresql \
     && printf '%s\n' '/usr/local/lib' \
         > /etc/ld.so.conf.d/onnxruntime.conf \
     && ldconfig \
