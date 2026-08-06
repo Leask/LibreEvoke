@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import hashlib
+import http.server
 import json
 import os
 import re
@@ -387,6 +388,7 @@ def run_cpp_runtime_server_probe(
                 'C++ runtime server did not batch concurrent HTTP work: '
                 f'before={before_status}, after={after_status}'
             )
+        run_accelerator_dispatcher_probe(dsn, base_url)
     finally:
         process.terminate()
         try:
@@ -394,6 +396,141 @@ def run_cpp_runtime_server_probe(
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait(timeout=10)
+
+
+def accelerator_proxy(base_url: str) -> tuple[
+    http.server.ThreadingHTTPServer,
+    threading.Thread,
+    str,
+]:
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            length = int(self.headers.get('Content-Length', '0'))
+            payload = self.rfile.read(length)
+            request = urllib.request.Request(
+                f'{base_url}{self.path}',
+                data=payload,
+                method='POST',
+                headers={
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                },
+            )
+            try:
+                with urllib.request.urlopen(request, timeout=120) as response:
+                    status = response.status
+                    body = response.read()
+            except urllib.error.HTTPError as error:
+                status = error.code
+                body = error.read()
+            with self.server.request_lock:
+                self.server.request_count += 1
+            self.send_response(status)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    server.request_count = 0
+    server.request_lock = threading.Lock()
+    host, port = server.server_address
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, thread, f'http://{host}:{port}'
+
+
+def wait_accelerator_service_count(
+    cursor: psycopg.Cursor[object],
+    expected: int,
+) -> dict[str, object]:
+    deadline = time.monotonic() + 15
+    status: dict[str, object] = {}
+    while time.monotonic() < deadline:
+        cursor.execute('SELECT ii42_runtime_service_status()')
+        status = dict(cursor.fetchone()[0])
+        if int(status.get('accelerator_service_count', -1)) == expected:
+            return status
+        time.sleep(0.1)
+    raise AssertionError(
+        f'accelerator service count did not become {expected}: {status}'
+    )
+
+
+def run_accelerator_dispatcher_probe(dsn: str, base_url: str) -> None:
+    proxy, thread, proxy_url = accelerator_proxy(base_url)
+    config = json.dumps([{'url': proxy_url}], separators=(',', ':'))
+    escaped_config = config.replace("'", "''")
+    try:
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    f"ALTER SYSTEM SET ii42.runtime_accelerators = "
+                    f"'{escaped_config}'"
+                )
+                cursor.execute('SELECT pg_reload_conf()')
+                status = wait_accelerator_service_count(cursor, 1)
+                if status.get('accelerator_services') != [{'url': proxy_url}]:
+                    raise AssertionError(
+                        f'accelerator config was not visible: {status}'
+                    )
+                cursor.execute(
+                    """
+                    CREATE TABLE accelerator_docs (
+                        id int PRIMARY KEY,
+                        body text NOT NULL
+                    )
+                    """
+                )
+                cursor.execute(
+                    """
+                    INSERT INTO accelerator_docs
+                    SELECT value,
+                           'accelerator dispatcher document ' || value
+                    FROM pg_catalog.generate_series(1, 96) AS value
+                    """
+                )
+                cursor.execute(
+                    """
+                    CREATE INDEX accelerator_docs_body_idx
+                    ON accelerator_docs
+                    USING ii42 (body)
+                    WITH (
+                        sae = true,
+                        consistency = eventual
+                    )
+                    """
+                )
+                cursor.execute(
+                    """
+                    SELECT count(*)
+                    FROM ii42_search(
+                        'accelerator_docs_body_idx'::regclass,
+                        'accelerator dispatcher document 42',
+                        5
+                    )
+                    """
+                )
+                if int(cursor.fetchone()[0]) <= 0:
+                    raise AssertionError('accelerator index returned no hits')
+        with proxy.request_lock:
+            request_count = int(proxy.request_count)
+        if request_count <= 0:
+            raise AssertionError(
+                'runtime accelerator dispatcher did not call the HTTP service'
+            )
+    finally:
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            with conn.cursor() as cursor:
+                cursor.execute('ALTER SYSTEM RESET ii42.runtime_accelerators')
+                cursor.execute('SELECT pg_reload_conf()')
+                wait_accelerator_service_count(cursor, 0)
+        proxy.shutdown()
+        proxy.server_close()
+        thread.join(timeout=5)
 
 
 def runtime_identity(model_path: Path) -> tuple[str, str, str]:

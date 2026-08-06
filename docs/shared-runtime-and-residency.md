@@ -51,9 +51,11 @@ lane available for foreground query execution. Controlled offline rebuilds may
 turn it off to let document encoding fill the configured worker pool.
 `ii42.runtime_accelerators` accepts a JSON array of optional remote II-42
 runtime services. An empty array uses only the local runtime. Non-empty arrays
-declare additive services for the distributed dispatcher: local workers remain
-the fallback execution surface, while configured services must prove that they
-hold the same checkout signature and runtime precision before returning atoms.
+declare additive services for document build and maintenance batches: the
+existing async build pipeline sends compatible batches to configured services
+round-robin, and falls back to local workers when a service cannot accept or
+complete a request. Configured services must prove that they hold the same
+checkout signature and runtime precision before returning atoms.
 
 If preload, arena, model checkout, provider, or runtime contract is invalid,
 `ii42_index_status(...)` reports a blocker and `ii42_search(...)` fails closed.
@@ -102,8 +104,9 @@ ii42 C runtime worker through the extension-owned
 selection, precision enforcement, artifact validation, and atom output checks
 stay identical to local index builds. HTTP, queueing, and dynamic
 batching live in C++; inference semantics remain in the shared C extension
-runtime. The next integration boundary is the C dispatcher that consumes
-`ii42.runtime_accelerators` from the existing async build pipeline.
+runtime. The PostgreSQL dispatcher consumes `ii42.runtime_accelerators` for
+document build and maintenance batches only; foreground query encoding remains
+local so query latency and relation-owned contract checks stay bounded.
 
 ## Query Execution
 

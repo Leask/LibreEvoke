@@ -81,6 +81,12 @@ typedef struct Ii42RuntimeRequestHandle
 {
     uint64 request_id;
     uint32 response_slot;
+    int accelerator_fd;
+    char *accelerator_model_path;
+    char *accelerator_runtime_precision;
+    char **accelerator_texts;
+    uint32 accelerator_batch_count;
+    bool accelerator_active;
     bool active;
 } Ii42RuntimeRequestHandle;
 

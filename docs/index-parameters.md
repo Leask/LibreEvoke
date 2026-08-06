@@ -149,9 +149,11 @@ build/ii42-runtime-server \
 
 Each service must reject requests whose `checkout_signature` does not match
 the model it has loaded, or whose `runtime_precision` does not match the
-service precision. The service list is an additive acceleration contract:
-remote services must not replace relation-owned postings or model-contract
-authority, and local workers remain the fallback execution surface.
+service precision. The service list is an additive acceleration contract for
+document build and maintenance batches: remote services must not replace
+relation-owned postings or model-contract authority, and local workers remain
+the fallback execution surface. Foreground query encoding continues to use the
+local shared runtime.
 
 Minimal semantic deployment:
 
