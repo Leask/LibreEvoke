@@ -28,8 +28,9 @@ def test_runtime_precision_participates_in_index_contract() -> None:
         in am_c
     )
     assert (
-        'ii42_runtime_service_submit_document_prefix_async(\n'
+        'ii42_runtime_service_submit_document_prefix_checkout_async(\n'
         '                    builder->model_path,\n'
+        '                    builder->checkout_signature,\n'
         '                    builder->runtime_precision,'
         in am_c
     )
@@ -43,7 +44,18 @@ def test_document_runtime_pipeline_uses_reorder_buffer() -> None:
     assert 'next_apply_sequence' in am_c
     assert 'ii42_am_semantic_builder_find_free_inflight' in am_c
     assert 'ii42_am_semantic_builder_apply_ready_completions' in am_c
+    assert 'builder->pending_count == 0' not in am_c
     assert 'inflight_head' not in am_c
+
+
+def test_accelerator_hot_path_avoids_select_fd_limit() -> None:
+    semantic_c = read_text('src/ii42_semantic.c')
+
+    assert '#include <poll.h>' in semantic_c
+    assert 'FD_SETSIZE' not in semantic_c
+    assert 'FD_SET' not in semantic_c
+    assert 'select(' not in semantic_c
+    assert 'handle->accelerator_checkout_signature' in semantic_c
 
 
 def test_accelerator_weight_is_slot_capacity() -> None:
@@ -53,6 +65,27 @@ def test_accelerator_weight_is_slot_capacity() -> None:
     assert 'capacity = Max(target->weight, 1);' in semantic_c
     assert 'pipeline_depth * target_weight' not in semantic_c
     assert 'total_weight' not in semantic_c
+
+
+def test_prefix_batch_scheduling_is_target_aware() -> None:
+    semantic_c = read_text('src/ii42_semantic.c')
+    am_c = read_text('src/ii42_am.c')
+
+    assert 'ii42_runtime_accelerator_start_document_prefix_batch' in semantic_c
+    assert 'ii42_runtime_accelerator_candidate_batch_size' in semantic_c
+    assert 'best_batch_count' in semantic_c
+    assert 'ii42_runtime_service_document_response_slots_locked();' in (
+        semantic_c
+    )
+    assert 'ii42_runtime_accelerator_local_score(batch_count) == DBL_MAX' in (
+        semantic_c
+    )
+    assert 'if (submitted_count == 0)' in am_c
+    assert (
+        'ii42_runtime_service_recommended_document_batch_size();\n'
+        '    batch_count = Min('
+        not in semantic_c
+    )
 
 
 def test_sql_product_path_passes_index_precision_explicitly() -> None:

@@ -7145,18 +7145,12 @@ ii42_am_semantic_builder_collect_ready(ii42_am_semantic_builder *builder)
     );
 }
 
-static uint32
-ii42_am_semantic_builder_active_inflight_count(
-    const ii42_am_semantic_builder *builder
-);
-
 static void
 ii42_am_semantic_builder_collect_ready_if_due(
     ii42_am_semantic_builder *builder
 )
 {
     uint32 collect_threshold;
-    uint32 active_count;
     uint32 collect_limit;
 
     if (builder == NULL ||
@@ -7170,11 +7164,12 @@ ii42_am_semantic_builder_collect_ready_if_due(
     );
     collect_threshold = Max(collect_threshold / 4, 1);
     collect_limit = UINT32_MAX;
-    active_count = ii42_am_semantic_builder_active_inflight_count(builder);
-    if (active_count >= collect_threshold ||
+    if (builder->inflight_count >= collect_threshold ||
         builder->completion_count > 0 ||
-        builder->pending_count == 0 ||
-        builder->pending_count % 4 == 0)
+        (
+            builder->pending_count > 0 &&
+            builder->pending_count % 4 == 0
+        ))
     {
         (void) ii42_am_semantic_builder_collect_ready_limited(
             builder,
@@ -7265,32 +7260,6 @@ ii42_am_semantic_builder_drain_all(ii42_am_semantic_builder *builder)
     }
 }
 
-static uint32
-ii42_am_semantic_builder_active_inflight_count(
-    const ii42_am_semantic_builder *builder
-)
-{
-    uint32 count = 0;
-
-    if (builder == NULL)
-    {
-        return 0;
-    }
-    for (uint32 i = 0; i < II42_AM_SEMANTIC_MAX_INFLIGHT; i++)
-    {
-        const ii42_am_semantic_inflight *inflight =
-            &builder->inflight[i];
-
-        if (inflight->occupied &&
-            inflight->handle.active &&
-            !inflight->result_ready)
-        {
-            count++;
-        }
-    }
-    return count;
-}
-
 static void
 ii42_am_semantic_builder_submit_pending_internal(
     ii42_am_semantic_builder *builder,
@@ -7333,12 +7302,12 @@ ii42_am_semantic_builder_submit_pending_internal(
             "batch submission"
         );
         while (
-            ii42_am_semantic_builder_active_inflight_count(builder) >=
-                ii42_runtime_effective_document_pipeline_depth()
+            builder->inflight_count >=
+            ii42_runtime_effective_document_pipeline_depth()
         )
         {
             (void) ii42_am_semantic_builder_collect_ready(builder);
-            if (ii42_am_semantic_builder_active_inflight_count(builder) <
+            if (builder->inflight_count <
                 ii42_runtime_effective_document_pipeline_depth())
             {
                 break;
@@ -7368,8 +7337,9 @@ ii42_am_semantic_builder_submit_pending_internal(
             old_context = MemoryContextSwitchTo(builder->memory_context);
             PG_TRY();
             {
-                ii42_runtime_service_submit_document_prefix_async(
+                ii42_runtime_service_submit_document_prefix_checkout_async(
                     builder->model_path,
+                    builder->checkout_signature,
                     builder->runtime_precision,
                     (const char *const *) builder->pending_texts,
                     (uint32) builder->pending_count,
@@ -7386,8 +7356,23 @@ ii42_am_semantic_builder_submit_pending_internal(
             PG_END_TRY();
             MemoryContextSwitchTo(old_context);
         }
-        if (submitted_count == 0 ||
-            submitted_count > builder->pending_count)
+        if (submitted_count == 0)
+        {
+            if (!ii42_am_semantic_builder_collect_ready(builder))
+            {
+                if (builder->inflight_count > 0)
+                {
+                    ii42_am_semantic_builder_wait_one_completion(builder);
+                }
+                else
+                {
+                    CHECK_FOR_INTERRUPTS();
+                    pg_usleep(1000L);
+                }
+            }
+            continue;
+        }
+        if (submitted_count > builder->pending_count)
         {
             ereport(
                 ERROR,

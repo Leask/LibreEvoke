@@ -2336,7 +2336,8 @@ void write_response(
     int fd,
     int status,
     const std::string &body,
-    const std::string &content_type = JSON_CONTENT_TYPE
+    const std::string &content_type = JSON_CONTENT_TYPE,
+    bool keep_alive = false
 )
 {
     std::ostringstream response;
@@ -2360,7 +2361,9 @@ void write_response(
     response << "HTTP/1.1 " << status << ' ' << reason << "\r\n"
              << "Content-Type: " << content_type << "\r\n"
              << "Content-Length: " << body.size() << "\r\n"
-             << "Connection: close\r\n\r\n"
+             << "Connection: "
+             << (keep_alive ? "keep-alive" : "close")
+             << "\r\n\r\n"
              << body;
     send_all(fd, response.str());
 }
@@ -2369,10 +2372,17 @@ void write_error(
     int fd,
     int status,
     const std::string &message,
-    const std::string &detail = ""
+    const std::string &detail = "",
+    bool keep_alive = false
 )
 {
-    write_response(fd, status, json_error_body(message, detail));
+    write_response(
+        fd,
+        status,
+        json_error_body(message, detail),
+        JSON_CONTENT_TYPE,
+        keep_alive
+    );
 }
 
 std::string lower_header_name(std::string value)
@@ -2387,6 +2397,7 @@ struct HttpRequest {
     std::string method;
     std::string path;
     std::string body;
+    bool close_after_response = false;
 };
 
 HttpRequest read_request(int fd, size_t max_request_bytes)
@@ -2445,6 +2456,11 @@ HttpRequest read_request(int fd, size_t max_request_bytes)
                 content_length = static_cast<size_t>(std::stoul(value));
             } catch (const std::exception &) {
                 throw HttpError(400, "invalid content length");
+            }
+        } else if (name == "connection") {
+            std::string connection = lower_header_name(value);
+            if (connection == "close") {
+                request.close_after_response = true;
             }
         }
     }
@@ -2576,44 +2592,76 @@ void handle_connection(
     size_t max_request_bytes
 )
 {
-    try {
-        HttpRequest request = read_request(fd, max_request_bytes);
+    for (;;) {
+        try {
+            HttpRequest request = read_request(fd, max_request_bytes);
+            bool keep_alive = !request.close_after_response;
 
-        if (request.method == "GET" && request.path == "/health") {
-            write_response(fd, 200, health_body(*batcher));
-        } else if (request.method == "GET" && request.path == "/v1/models") {
-            write_response(fd, 200, model_body(*batcher));
-        } else if (request.method == "POST" && request.path == "/v1/encode") {
-            JsonPtr payload = parse_json_body(request.body);
-            std::string mode = read_string_default(
-                payload.get(),
-                "mode",
-                "document"
-            );
-            std::string checkout = read_string_default(
-                payload.get(),
-                "checkout_signature",
-                ""
-            );
-            std::string runtime_precision = read_string_default(
-                payload.get(),
-                "runtime_precision",
-                ""
-            );
-            auto result = batcher->submit(
-                mode,
-                read_texts(payload.get()),
-                checkout,
-                runtime_precision
-            );
-            write_response(fd, result.first, result.second);
-        } else {
-            write_error(fd, 404, "not found");
+            if (request.method == "GET" && request.path == "/health") {
+                write_response(
+                    fd,
+                    200,
+                    health_body(*batcher),
+                    JSON_CONTENT_TYPE,
+                    keep_alive
+                );
+            } else if (
+                request.method == "GET" &&
+                request.path == "/v1/models"
+            ) {
+                write_response(
+                    fd,
+                    200,
+                    model_body(*batcher),
+                    JSON_CONTENT_TYPE,
+                    keep_alive
+                );
+            } else if (
+                request.method == "POST" &&
+                request.path == "/v1/encode"
+            ) {
+                JsonPtr payload = parse_json_body(request.body);
+                std::string mode = read_string_default(
+                    payload.get(),
+                    "mode",
+                    "document"
+                );
+                std::string checkout = read_string_default(
+                    payload.get(),
+                    "checkout_signature",
+                    ""
+                );
+                std::string runtime_precision = read_string_default(
+                    payload.get(),
+                    "runtime_precision",
+                    ""
+                );
+                auto result = batcher->submit(
+                    mode,
+                    read_texts(payload.get()),
+                    checkout,
+                    runtime_precision
+                );
+                write_response(
+                    fd,
+                    result.first,
+                    result.second,
+                    JSON_CONTENT_TYPE,
+                    keep_alive
+                );
+            } else {
+                write_error(fd, 404, "not found", "", keep_alive);
+            }
+            if (!keep_alive) {
+                break;
+            }
+        } catch (const HttpError &error) {
+            write_error(fd, error.status, error.what(), error.detail);
+            break;
+        } catch (const std::exception &error) {
+            write_error(fd, 500, "internal server error", error.what());
+            break;
         }
-    } catch (const HttpError &error) {
-        write_error(fd, error.status, error.what(), error.detail);
-    } catch (const std::exception &error) {
-        write_error(fd, 500, "internal server error", error.what());
     }
     close(fd);
 }

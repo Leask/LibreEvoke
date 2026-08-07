@@ -91,6 +91,7 @@ typedef struct Ii42RuntimeRequestHandle
     uint32 response_slot;
     int accelerator_fd;
     char *accelerator_url;
+    char *accelerator_checkout_signature;
     char *accelerator_model_path;
     char *accelerator_runtime_precision;
     char **accelerator_texts;
@@ -247,6 +248,15 @@ extern void ii42_runtime_service_submit_document_async(
 );
 extern void ii42_runtime_service_submit_document_prefix_async(
     const char *model_path,
+    const char *runtime_precision,
+    const char *const *texts,
+    uint32 available_count,
+    uint32 *submitted_count_out,
+    Ii42RuntimeRequestHandle *handle
+);
+extern void ii42_runtime_service_submit_document_prefix_checkout_async(
+    const char *model_path,
+    const char *checkout_signature,
     const char *runtime_precision,
     const char *const *texts,
     uint32 available_count,

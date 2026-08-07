@@ -9,9 +9,9 @@
 #include <math.h>
 #include <pthread.h>
 #include <netdb.h>
+#include <poll.h>
 #include <stdlib.h>
 #include <sys/socket.h>
-#include <sys/select.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <time.h>
@@ -80,6 +80,8 @@
 #define II42_RUNTIME_ACCELERATOR_BACKOFF_MAX_MS 30000
 #define II42_RUNTIME_ACCELERATOR_RETRY_LIMIT 4
 #define II42_RUNTIME_ACCELERATOR_REQUIRED_RETRY_LIMIT 60
+#define II42_RUNTIME_ACCELERATOR_IDLE_CONNECTIONS 1024
+#define II42_RUNTIME_ACCELERATOR_IDLE_REUSE_ATTEMPTS 16
 #define II42_RUNTIME_ACCELERATOR_STALE_INFLIGHT_MS \
     (II42_RUNTIME_ACCELERATOR_TIMEOUT_SECONDS * 2000)
 #define II42_RUNTIME_ACCELERATOR_UNKNOWN_MS_PER_TEXT 1.0
@@ -103,9 +105,18 @@ LWLock *ii42_runtime_service_lock = NULL;
 
 static uint32 ii42_runtime_service_configured_workers(void);
 static uint32 ii42_runtime_service_pending_document_requests_locked(void);
+static uint32 ii42_runtime_service_document_response_slots_locked(void);
 static uint32 ii42_runtime_service_active_document_workers_locked(void);
 static uint32 ii42_runtime_service_max_document_workers_for_ready(
     uint32 ready_workers
+);
+static void ii42_runtime_service_submit_document_checkout_async(
+    const char *model_path,
+    const char *checkout_signature,
+    const char *runtime_precision,
+    const char *const *texts,
+    uint32 batch_count,
+    Ii42RuntimeRequestHandle *handle
 );
 #ifdef II42_ENABLE_ONNXRUNTIME
 static uint32 ii42_runtime_active_worker_id =
@@ -131,6 +142,19 @@ typedef struct Ii42RuntimeAcceleratorTarget
     uint32 weight;
     uint32 max_batch_size;
 } Ii42RuntimeAcceleratorTarget;
+
+typedef struct Ii42RuntimeAcceleratorIdleConnection
+{
+    bool occupied;
+    char url[II42_RUNTIME_ACCELERATOR_URL_MAX_BYTES];
+    int fd;
+    TimestampTz last_used_at;
+} Ii42RuntimeAcceleratorIdleConnection;
+
+static Ii42RuntimeAcceleratorIdleConnection
+    ii42_runtime_accelerator_idle_connections[
+        II42_RUNTIME_ACCELERATOR_IDLE_CONNECTIONS
+    ];
 
 #define II42_CHECKOUT_VALIDATION_CACHE_LIMIT 16
 
@@ -5495,6 +5519,105 @@ ii42_runtime_accelerator_parse_url(
     return true;
 }
 
+static int
+ii42_runtime_accelerator_take_idle_connection(const char *url)
+{
+    if (url == NULL || url[0] == '\0')
+    {
+        return -1;
+    }
+    for (uint32 i = 0; i < II42_RUNTIME_ACCELERATOR_IDLE_CONNECTIONS; i++)
+    {
+        Ii42RuntimeAcceleratorIdleConnection *entry =
+            &ii42_runtime_accelerator_idle_connections[i];
+
+        if (entry->occupied && strcmp(entry->url, url) == 0)
+        {
+            int fd = entry->fd;
+
+            memset(entry, 0, sizeof(*entry));
+            entry->fd = -1;
+            return fd;
+        }
+    }
+    return -1;
+}
+
+static uint32
+ii42_runtime_accelerator_idle_connection_count(const char *url)
+{
+    uint32 count = 0;
+
+    if (url == NULL || url[0] == '\0')
+    {
+        return 0;
+    }
+    for (uint32 i = 0; i < II42_RUNTIME_ACCELERATOR_IDLE_CONNECTIONS; i++)
+    {
+        Ii42RuntimeAcceleratorIdleConnection *entry =
+            &ii42_runtime_accelerator_idle_connections[i];
+
+        if (entry->occupied && strcmp(entry->url, url) == 0)
+        {
+            count++;
+        }
+    }
+    return count;
+}
+
+static void
+ii42_runtime_accelerator_release_idle_connection(
+    const char *url,
+    int fd
+)
+{
+    Ii42RuntimeAcceleratorIdleConnection *slot = NULL;
+    Ii42RuntimeAcceleratorIdleConnection *oldest = NULL;
+
+    if (url == NULL || url[0] == '\0' || fd < 0)
+    {
+        if (fd >= 0)
+        {
+            close(fd);
+        }
+        return;
+    }
+    for (uint32 i = 0; i < II42_RUNTIME_ACCELERATOR_IDLE_CONNECTIONS; i++)
+    {
+        Ii42RuntimeAcceleratorIdleConnection *entry =
+            &ii42_runtime_accelerator_idle_connections[i];
+
+        if (!entry->occupied)
+        {
+            slot = entry;
+            break;
+        }
+        if (oldest == NULL ||
+            entry->last_used_at < oldest->last_used_at)
+        {
+            oldest = entry;
+        }
+    }
+    if (slot == NULL)
+    {
+        slot = oldest;
+        if (slot == NULL)
+        {
+            close(fd);
+            return;
+        }
+        if (slot->fd >= 0)
+        {
+            close(slot->fd);
+        }
+    }
+    memset(slot, 0, sizeof(*slot));
+    slot->occupied = true;
+    slot->fd = fd;
+    slot->last_used_at = GetCurrentTimestamp();
+    strlcpy(slot->url, url, sizeof(slot->url));
+}
+
 static bool
 ii42_runtime_accelerator_send_all(int fd, const char *data, Size len)
 {
@@ -5509,6 +5632,26 @@ ii42_runtime_accelerator_send_all(int fd, const char *data, Size len)
             if (errno == EINTR)
             {
                 continue;
+            }
+            if (errno == EAGAIN || errno == EWOULDBLOCK)
+            {
+                struct pollfd poll_fd;
+                int rc;
+
+                memset(&poll_fd, 0, sizeof(poll_fd));
+                poll_fd.fd = fd;
+                poll_fd.events = POLLOUT | POLLERR | POLLHUP;
+                rc = poll(
+                    &poll_fd,
+                    1,
+                    II42_RUNTIME_ACCELERATOR_TIMEOUT_SECONDS * 1000
+                );
+                if (rc > 0 &&
+                    (poll_fd.revents & POLLOUT) != 0 &&
+                    (poll_fd.revents & (POLLERR | POLLHUP)) == 0)
+                {
+                    continue;
+                }
             }
             return false;
         }
@@ -5561,8 +5704,7 @@ ii42_runtime_accelerator_connect_with_timeout(
 {
     int flags = -1;
     int rc;
-    fd_set write_fds;
-    struct timeval timeout;
+    struct pollfd poll_fd;
     int socket_error = 0;
     socklen_t socket_error_len = sizeof(socket_error);
 
@@ -5584,12 +5726,10 @@ ii42_runtime_accelerator_connect_with_timeout(
 
     for (;;)
     {
-        FD_ZERO(&write_fds);
-        FD_SET(fd, &write_fds);
-        timeout.tv_sec = II42_RUNTIME_ACCELERATOR_CONNECT_TIMEOUT_MS / 1000;
-        timeout.tv_usec =
-            (II42_RUNTIME_ACCELERATOR_CONNECT_TIMEOUT_MS % 1000) * 1000;
-        rc = select(fd + 1, NULL, &write_fds, NULL, &timeout);
+        memset(&poll_fd, 0, sizeof(poll_fd));
+        poll_fd.fd = fd;
+        poll_fd.events = POLLOUT | POLLERR | POLLHUP;
+        rc = poll(&poll_fd, 1, II42_RUNTIME_ACCELERATOR_CONNECT_TIMEOUT_MS);
         if (rc < 0 && errno == EINTR)
         {
             CHECK_FOR_INTERRUPTS();
@@ -5597,7 +5737,8 @@ ii42_runtime_accelerator_connect_with_timeout(
         }
         break;
     }
-    if (rc <= 0 || !FD_ISSET(fd, &write_fds))
+    if (rc <= 0 ||
+        (poll_fd.revents & (POLLOUT | POLLERR | POLLHUP)) == 0)
     {
         ii42_runtime_accelerator_restore_flags(fd, flags);
         return false;
@@ -5954,6 +6095,34 @@ ii42_runtime_accelerator_target_max_batch_size(
 }
 
 static uint32
+ii42_runtime_accelerator_candidate_batch_size(
+    uint32 available_count,
+    uint32 max_batch_size,
+    bool exact_batch_count
+)
+{
+    if (available_count == 0 || max_batch_size == 0)
+    {
+        return 0;
+    }
+    if (exact_batch_count && available_count > max_batch_size)
+    {
+        return 0;
+    }
+    if (exact_batch_count)
+    {
+        return Min(
+            available_count,
+            (uint32) II42_RUNTIME_SERVICE_MAX_BATCH_SIZE
+        );
+    }
+    return Min(
+        available_count,
+        Min(max_batch_size, (uint32) II42_RUNTIME_SERVICE_MAX_BATCH_SIZE)
+    );
+}
+
+static uint32
 ii42_runtime_accelerator_default_remote_capacity(uint32 target_count)
 {
     (void) target_count;
@@ -6074,12 +6243,15 @@ ii42_runtime_accelerator_local_in_flight_locked(void)
 {
     uint32 pending = ii42_runtime_service_pending_document_requests_locked();
     uint32 active = ii42_runtime_service_active_document_workers_locked();
+    uint32 responses = ii42_runtime_service_document_response_slots_locked();
+    uint32 running;
 
     if (UINT32_MAX - pending < active)
     {
         return UINT32_MAX;
     }
-    return pending + active;
+    running = pending + active;
+    return Max(running, responses);
 }
 
 static double
@@ -6660,8 +6832,10 @@ ii42_runtime_accelerator_http_open_post(
     struct addrinfo *address;
     struct timeval timeout;
     int fd = -1;
+    int flags = -1;
     int result_fd = -1;
     StringInfoData request;
+    bool request_initialized = false;
 
     if (body == NULL)
     {
@@ -6672,6 +6846,45 @@ ii42_runtime_accelerator_http_open_post(
         return -1;
     }
     snprintf(port_text, sizeof(port_text), "%d", port);
+    initStringInfo(&request);
+    request_initialized = true;
+    appendStringInfo(
+        &request,
+        "POST %s HTTP/1.1\r\n"
+        "Host: %s:%d\r\n"
+        "Accept: application/json\r\n"
+        "Content-Type: application/json\r\n"
+        "Content-Length: %zu\r\n"
+        "Connection: keep-alive\r\n\r\n",
+        path,
+        host,
+        port,
+        strlen(body)
+    );
+    appendStringInfoString(&request, body);
+
+    for (uint32 attempt = 0;
+         attempt < II42_RUNTIME_ACCELERATOR_IDLE_REUSE_ATTEMPTS;
+         attempt++)
+    {
+        fd = ii42_runtime_accelerator_take_idle_connection(url);
+        if (fd < 0)
+        {
+            break;
+        }
+        if (ii42_runtime_accelerator_send_all(
+                fd,
+                request.data,
+                (Size) request.len))
+        {
+            result_fd = fd;
+            fd = -1;
+            goto done;
+        }
+        close(fd);
+        fd = -1;
+    }
+
     memset(&hints, 0, sizeof(hints));
     hints.ai_socktype = SOCK_STREAM;
     hints.ai_family = AF_UNSPEC;
@@ -6720,31 +6933,17 @@ ii42_runtime_accelerator_http_open_post(
     {
         goto done;
     }
-
-    initStringInfo(&request);
-    appendStringInfo(
-        &request,
-        "POST %s HTTP/1.1\r\n"
-        "Host: %s:%d\r\n"
-        "Accept: application/json\r\n"
-        "Content-Type: application/json\r\n"
-        "Content-Length: %zu\r\n"
-        "Connection: close\r\n\r\n",
-        path,
-        host,
-        port,
-        strlen(body)
-    );
-    appendStringInfoString(&request, body);
     if (!ii42_runtime_accelerator_send_all(
             fd,
             request.data,
             (Size) request.len))
     {
-        pfree(request.data);
         goto done;
     }
-    pfree(request.data);
+    if (!ii42_runtime_accelerator_set_nonblocking(fd, &flags))
+    {
+        goto done;
+    }
     result_fd = fd;
     fd = -1;
 
@@ -6752,6 +6951,10 @@ done:
     if (fd >= 0)
     {
         close(fd);
+    }
+    if (request_initialized)
+    {
+        pfree(request.data);
     }
     if (addresses != NULL)
     {
@@ -7018,7 +7221,6 @@ ii42_runtime_accelerator_http_try_read_response(
 )
 {
     char buffer[8192];
-    int flags = -1;
 
     if (complete_out == NULL)
     {
@@ -7033,12 +7235,6 @@ ii42_runtime_accelerator_http_try_read_response(
     {
         *complete_out = true;
         return true;
-    }
-    if (!ii42_runtime_accelerator_set_nonblocking(
-            handle->accelerator_fd,
-            &flags))
-    {
-        return false;
     }
     for (;;)
     {
@@ -7057,26 +7253,14 @@ ii42_runtime_accelerator_http_try_read_response(
             }
             if (errno == EAGAIN || errno == EWOULDBLOCK)
             {
-                ii42_runtime_accelerator_restore_flags(
-                    handle->accelerator_fd,
-                    flags
-                );
                 *complete_out =
                     ii42_runtime_accelerator_http_response_complete(handle);
                 return true;
             }
-            ii42_runtime_accelerator_restore_flags(
-                handle->accelerator_fd,
-                flags
-            );
             return false;
         }
         if (got == 0)
         {
-            ii42_runtime_accelerator_restore_flags(
-                handle->accelerator_fd,
-                flags
-            );
             *complete_out =
                 ii42_runtime_accelerator_http_response_complete(handle);
             return *complete_out;
@@ -7086,18 +7270,10 @@ ii42_runtime_accelerator_http_try_read_response(
                 buffer,
                 (Size) got))
         {
-            ii42_runtime_accelerator_restore_flags(
-                handle->accelerator_fd,
-                flags
-            );
             return false;
         }
         if (ii42_runtime_accelerator_http_response_complete(handle))
         {
-            ii42_runtime_accelerator_restore_flags(
-                handle->accelerator_fd,
-                flags
-            );
             *complete_out = true;
             return true;
         }
@@ -7188,11 +7364,14 @@ ii42_runtime_accelerator_build_request(
 }
 
 static int
-ii42_runtime_accelerator_start_document_batch(
+ii42_runtime_accelerator_start_document_batch_internal(
     const char *model_path,
+    const char *checkout_signature,
     const char *runtime_precision,
     const char *const *texts,
-    uint32 batch_count,
+    uint32 available_count,
+    bool exact_batch_count,
+    uint32 *selected_count_out,
     char **selected_url_out,
     TimestampTz *started_at_out
 )
@@ -7203,13 +7382,17 @@ ii42_runtime_accelerator_start_document_batch(
     uint32 count;
     uint32 start;
     uint64 schedule_cursor;
-    char *checkout_signature = NULL;
-    char *request = NULL;
+    const char *request_signature = checkout_signature;
+    char *owned_checkout_signature = NULL;
     TimestampTz now;
     int fd = -1;
     uint32 attempt_limit;
     bool ignore_backoff = false;
 
+    if (selected_count_out != NULL)
+    {
+        *selected_count_out = 0;
+    }
     if (selected_url_out != NULL)
     {
         *selected_url_out = NULL;
@@ -7219,7 +7402,7 @@ ii42_runtime_accelerator_start_document_batch(
         *started_at_out = 0;
     }
     if (model_path == NULL || runtime_precision == NULL ||
-        texts == NULL || batch_count == 0)
+        texts == NULL || available_count == 0)
     {
         return -1;
     }
@@ -7233,14 +7416,12 @@ ii42_runtime_accelerator_start_document_batch(
     }
     attempt_limit = count;
     schedule_cursor = ii42_runtime_accelerator_next_schedule_cursor();
-    checkout_signature =
-        ii42_runtime_accelerator_checkout_signature(model_path);
-    request = ii42_runtime_accelerator_build_request(
-        checkout_signature,
-        runtime_precision,
-        texts,
-        batch_count
-    );
+    if (request_signature == NULL || request_signature[0] == '\0')
+    {
+        owned_checkout_signature =
+            ii42_runtime_accelerator_checkout_signature(model_path);
+        request_signature = owned_checkout_signature;
+    }
     start = (uint32) (schedule_cursor % (uint64) (count + 1));
 #ifndef II42_ENABLE_ONNXRUNTIME
     attempt_limit = Max(
@@ -7252,8 +7433,10 @@ ii42_runtime_accelerator_start_document_batch(
     {
         bool best_is_local = true;
         int best_index = -1;
+        uint32 best_batch_count = 0;
         double best_score = DBL_MAX;
         char *candidate_url = NULL;
+        char *request = NULL;
 
         CHECK_FOR_INTERRUPTS();
         now = GetCurrentTimestamp();
@@ -7261,15 +7444,21 @@ ii42_runtime_accelerator_start_document_batch(
         {
             uint32 index =
                 ((uint32) schedule_cursor + offset) % count;
+            uint32 candidate_batch_count;
 
             if (tried[index])
             {
                 continue;
             }
-            if (batch_count >
-                ii42_runtime_accelerator_target_max_batch_size(
-                    &targets[index]
-                ))
+            candidate_batch_count =
+                ii42_runtime_accelerator_candidate_batch_size(
+                    available_count,
+                    ii42_runtime_accelerator_target_max_batch_size(
+                        &targets[index]
+                    ),
+                    exact_batch_count
+                );
+            if (candidate_batch_count == 0)
             {
                 tried[index] = true;
                 continue;
@@ -7280,32 +7469,63 @@ ii42_runtime_accelerator_start_document_batch(
             {
                 best_is_local = false;
                 best_index = (int) index;
+                best_batch_count = candidate_batch_count;
                 goto start_remote_attempt;
             }
         }
         for (uint32 offset = 0; offset <= count; offset++)
         {
             uint32 index = (start + offset) % (count + 1);
+            uint32 candidate_batch_count;
             double score;
+            double score_per_text;
 
             if (index == count)
             {
 #ifdef II42_ENABLE_ONNXRUNTIME
-                score = ii42_runtime_accelerator_local_score(batch_count);
-                if (score < best_score)
+                candidate_batch_count =
+                    ii42_runtime_accelerator_candidate_batch_size(
+                        available_count,
+                        ii42_runtime_accelerator_local_max_batch_size(),
+                        exact_batch_count
+                    );
+                if (candidate_batch_count == 0)
                 {
-                    best_score = score;
+                    continue;
+                }
+                score = ii42_runtime_accelerator_local_score(
+                    candidate_batch_count
+                );
+                if (score == DBL_MAX)
+                {
+                    continue;
+                }
+                score_per_text =
+                    score / (double) Max(candidate_batch_count, 1);
+                if (score_per_text < best_score ||
+                    (
+                        score_per_text == best_score &&
+                        candidate_batch_count > best_batch_count
+                    ))
+                {
+                    best_score = score_per_text;
                     best_is_local = true;
                     best_index = -1;
+                    best_batch_count = candidate_batch_count;
                 }
 #endif
                 continue;
             }
-            if (tried[index] ||
-                batch_count >
+            candidate_batch_count =
+                ii42_runtime_accelerator_candidate_batch_size(
+                    available_count,
                     ii42_runtime_accelerator_target_max_batch_size(
                         &targets[index]
-                    ) ||
+                    ),
+                    exact_batch_count
+                );
+            if (tried[index] ||
+                candidate_batch_count == 0 ||
                 (
                     !ignore_backoff &&
                     ii42_runtime_accelerator_backoff_active(
@@ -7320,13 +7540,24 @@ ii42_runtime_accelerator_start_document_batch(
                 &targets[index],
                 targets,
                 count,
-                batch_count
+                candidate_batch_count
             );
-            if (score < best_score)
+            if (score == DBL_MAX)
             {
-                best_score = score;
+                continue;
+            }
+            score_per_text =
+                score / (double) Max(candidate_batch_count, 1);
+            if (score_per_text < best_score ||
+                (
+                    score_per_text == best_score &&
+                    candidate_batch_count > best_batch_count
+                ))
+            {
+                best_score = score_per_text;
                 best_is_local = false;
                 best_index = (int) index;
+                best_batch_count = candidate_batch_count;
             }
         }
         if (best_is_local || best_index < 0)
@@ -7340,17 +7571,28 @@ ii42_runtime_accelerator_start_document_batch(
             }
             break;
 #else
+            if (selected_count_out != NULL)
+            {
+                *selected_count_out = best_batch_count;
+            }
             break;
 #endif
         }
 start_remote_attempt:
         if (best_index < 0 ||
             (uint32) best_index >= count ||
-            targets[best_index].url == NULL)
+            targets[best_index].url == NULL ||
+            best_batch_count == 0)
         {
             break;
         }
         tried[best_index] = true;
+        request = ii42_runtime_accelerator_build_request(
+            request_signature,
+            runtime_precision,
+            texts,
+            best_batch_count
+        );
         if (selected_url_out != NULL)
         {
             candidate_url = pstrdup(targets[best_index].url);
@@ -7359,8 +7601,17 @@ start_remote_attempt:
             targets[best_index].url,
             request
         );
+        if (request != NULL)
+        {
+            pfree(request);
+            request = NULL;
+        }
         if (fd >= 0)
         {
+            if (selected_count_out != NULL)
+            {
+                *selected_count_out = best_batch_count;
+            }
             if (selected_url_out != NULL)
             {
                 *selected_url_out = candidate_url;
@@ -7378,9 +7629,13 @@ start_remote_attempt:
         {
             pfree(candidate_url);
         }
-        ii42_runtime_accelerator_note_connect_failure(
-            targets[best_index].url
-        );
+        if (ii42_runtime_accelerator_idle_connection_count(
+                targets[best_index].url) == 0)
+        {
+            ii42_runtime_accelerator_note_connect_failure(
+                targets[best_index].url
+            );
+        }
     }
     for (uint32 index = 0; index < count; index++)
     {
@@ -7389,15 +7644,60 @@ start_remote_attempt:
             pfree(targets[index].url);
         }
     }
-    if (request != NULL)
+    if (owned_checkout_signature != NULL)
     {
-        pfree(request);
-    }
-    if (checkout_signature != NULL)
-    {
-        pfree(checkout_signature);
+        pfree(owned_checkout_signature);
     }
     return fd;
+}
+
+static int
+ii42_runtime_accelerator_start_document_batch(
+    const char *model_path,
+    const char *checkout_signature,
+    const char *runtime_precision,
+    const char *const *texts,
+    uint32 batch_count,
+    char **selected_url_out,
+    TimestampTz *started_at_out
+)
+{
+    return ii42_runtime_accelerator_start_document_batch_internal(
+        model_path,
+        checkout_signature,
+        runtime_precision,
+        texts,
+        batch_count,
+        true,
+        NULL,
+        selected_url_out,
+        started_at_out
+    );
+}
+
+static int
+ii42_runtime_accelerator_start_document_prefix_batch(
+    const char *model_path,
+    const char *checkout_signature,
+    const char *runtime_precision,
+    const char *const *texts,
+    uint32 available_count,
+    uint32 *selected_count_out,
+    char **selected_url_out,
+    TimestampTz *started_at_out
+)
+{
+    return ii42_runtime_accelerator_start_document_batch_internal(
+        model_path,
+        checkout_signature,
+        runtime_precision,
+        texts,
+        available_count,
+        false,
+        selected_count_out,
+        selected_url_out,
+        started_at_out
+    );
 }
 
 static void
@@ -7435,6 +7735,11 @@ ii42_runtime_request_clear_accelerator(
         pfree(handle->accelerator_url);
         handle->accelerator_url = NULL;
     }
+    if (handle->accelerator_checkout_signature != NULL)
+    {
+        pfree(handle->accelerator_checkout_signature);
+        handle->accelerator_checkout_signature = NULL;
+    }
     if (handle->accelerator_model_path != NULL)
     {
         pfree(handle->accelerator_model_path);
@@ -7465,6 +7770,7 @@ static void
 ii42_runtime_request_save_accelerator_fallback(
     Ii42RuntimeRequestHandle *handle,
     const char *model_path,
+    const char *checkout_signature,
     const char *runtime_precision,
     const char *const *texts,
     uint32 batch_count
@@ -7474,6 +7780,10 @@ ii42_runtime_request_save_accelerator_fallback(
         texts == NULL || batch_count == 0)
     {
         ereport(ERROR, (errmsg("invalid ii42 accelerator fallback request")));
+    }
+    if (checkout_signature != NULL && checkout_signature[0] != '\0')
+    {
+        handle->accelerator_checkout_signature = pstrdup(checkout_signature);
     }
     handle->accelerator_model_path = pstrdup(model_path);
     handle->accelerator_runtime_precision = pstrdup(runtime_precision);
@@ -9648,7 +9958,10 @@ ii42_runtime_service_wait_accelerator(Ii42RuntimeRequestHandle *handle)
         {
             if (fd >= 0)
             {
-                close(fd);
+                ii42_runtime_accelerator_release_idle_connection(
+                    handle->accelerator_url,
+                    fd
+                );
                 handle->accelerator_fd = -1;
             }
             ii42_runtime_accelerator_note_success(
@@ -9694,6 +10007,7 @@ ii42_runtime_service_wait_accelerator(Ii42RuntimeRequestHandle *handle)
             retry_count++;
             fd = ii42_runtime_accelerator_start_document_batch(
                 handle->accelerator_model_path,
+                handle->accelerator_checkout_signature,
                 handle->accelerator_runtime_precision,
                 (const char *const *) handle->accelerator_texts,
                 handle->accelerator_batch_count,
@@ -9821,7 +10135,10 @@ ii42_runtime_service_try_complete_async(
         fd = handle->accelerator_fd;
         if (fd >= 0)
         {
-            close(fd);
+            ii42_runtime_accelerator_release_idle_connection(
+                handle->accelerator_url,
+                fd
+            );
             handle->accelerator_fd = -1;
         }
         ii42_runtime_accelerator_note_success(
@@ -10025,9 +10342,7 @@ ii42_runtime_service_request_ready(const Ii42RuntimeRequestHandle *handle)
     }
     if (handle->accelerator_active)
     {
-        fd_set read_fds;
-        fd_set error_fds;
-        struct timeval timeout;
+        struct pollfd poll_fd;
         int rc;
 
         if (handle->accelerator_fd < 0)
@@ -10042,32 +10357,16 @@ ii42_runtime_service_request_ready(const Ii42RuntimeRequestHandle *handle)
         {
             return true;
         }
-        if (handle->accelerator_fd >= FD_SETSIZE)
-        {
-            return true;
-        }
-        FD_ZERO(&read_fds);
-        FD_ZERO(&error_fds);
-        FD_SET(handle->accelerator_fd, &read_fds);
-        FD_SET(handle->accelerator_fd, &error_fds);
-        timeout.tv_sec = 0;
-        timeout.tv_usec = 0;
-        rc = select(
-            handle->accelerator_fd + 1,
-            &read_fds,
-            NULL,
-            &error_fds,
-            &timeout
-        );
+        memset(&poll_fd, 0, sizeof(poll_fd));
+        poll_fd.fd = handle->accelerator_fd;
+        poll_fd.events = POLLIN | POLLERR | POLLHUP;
+        rc = poll(&poll_fd, 1, 0);
         if (rc < 0)
         {
             return errno != EINTR;
         }
         return rc > 0 &&
-            (
-                FD_ISSET(handle->accelerator_fd, &read_fds) ||
-                FD_ISSET(handle->accelerator_fd, &error_fds)
-            );
+            (poll_fd.revents & (POLLIN | POLLERR | POLLHUP)) != 0;
     }
     if (handle->request_id == 0 ||
         handle->response_slot >= II42_RUNTIME_SERVICE_RESPONSE_CAPACITY ||
@@ -10117,9 +10416,41 @@ ii42_runtime_service_submit_document_prefix_async(
     Ii42RuntimeRequestHandle *handle
 )
 {
-    uint32 recommended_batch_size;
-    uint32 batch_count;
+    ii42_runtime_service_submit_document_prefix_checkout_async(
+        model_path,
+        NULL,
+        runtime_precision,
+        texts,
+        available_count,
+        submitted_count_out,
+        handle
+    );
+}
 
+void
+ii42_runtime_service_submit_document_prefix_checkout_async(
+    const char *model_path,
+    const char *checkout_signature,
+    const char *runtime_precision,
+    const char *const *texts,
+    uint32 available_count,
+    uint32 *submitted_count_out,
+    Ii42RuntimeRequestHandle *handle
+)
+{
+    char runtime_precision_normalized[
+        II42_RUNTIME_SERVICE_PRECISION_MAX_BYTES
+    ];
+    char *accelerator_url = NULL;
+    int accelerator_fd = -1;
+    TimestampTz accelerator_started_at = 0;
+    MemoryContext old_context = CurrentMemoryContext;
+    uint32 retry_limit = II42_RUNTIME_ACCELERATOR_RETRY_LIMIT;
+    uint32 batch_count = 0;
+
+#ifndef II42_ENABLE_ONNXRUNTIME
+    retry_limit = II42_RUNTIME_ACCELERATOR_REQUIRED_RETRY_LIMIT;
+#endif
     if (submitted_count_out == NULL)
     {
         ereport(ERROR, (errmsg("ii42 submitted batch count output is missing")));
@@ -10129,29 +10460,155 @@ ii42_runtime_service_submit_document_prefix_async(
     {
         ereport(ERROR, (errmsg("invalid ii42 runtime batch size")));
     }
-    recommended_batch_size =
-        ii42_runtime_service_recommended_document_batch_size();
-    batch_count = Min(
-        available_count,
-        Max(recommended_batch_size, 1U)
-    );
-    batch_count = Min(
-        batch_count,
-        (uint32) II42_RUNTIME_SERVICE_MAX_BATCH_SIZE
-    );
-    ii42_runtime_service_submit_document_async(
-        model_path,
+    if (handle == NULL)
+    {
+        ereport(ERROR, (errmsg("ii42 runtime request handle is missing")));
+    }
+    memset(handle, 0, sizeof(*handle));
+    handle->response_slot = II42_RUNTIME_SERVICE_INVALID_RESPONSE_SLOT;
+    handle->accelerator_fd = -1;
+    ii42_runtime_precision_normalize(
         runtime_precision,
-        texts,
-        batch_count,
-        handle
+        runtime_precision_normalized
     );
+    for (uint32 attempt = 0; attempt <= retry_limit; attempt++)
+    {
+        PG_TRY();
+        {
+            accelerator_fd =
+                ii42_runtime_accelerator_start_document_prefix_batch(
+                    model_path,
+                    checkout_signature,
+                    runtime_precision_normalized,
+                    texts,
+                    available_count,
+                    &batch_count,
+                    &accelerator_url,
+                    &accelerator_started_at
+                );
+        }
+        PG_CATCH();
+        {
+            MemoryContextSwitchTo(old_context);
+            FlushErrorState();
+            if (accelerator_fd >= 0)
+            {
+                close(accelerator_fd);
+            }
+            if (accelerator_url != NULL)
+            {
+                pfree(accelerator_url);
+            }
+            accelerator_fd = -1;
+            accelerator_url = NULL;
+            batch_count = 0;
+        }
+        PG_END_TRY();
+        if (accelerator_fd >= 0)
+        {
+            break;
+        }
+#ifdef II42_ENABLE_ONNXRUNTIME
+        break;
+#endif
+    }
+    if (accelerator_fd >= 0)
+    {
+        handle->accelerator_fd = accelerator_fd;
+        handle->accelerator_url = accelerator_url;
+        accelerator_url = NULL;
+        handle->accelerator_started_at = accelerator_started_at;
+        handle->accelerator_health_active = true;
+        handle->accelerator_active = true;
+        PG_TRY();
+        {
+            ii42_runtime_request_save_accelerator_fallback(
+                handle,
+                model_path,
+                checkout_signature,
+                runtime_precision_normalized,
+                texts,
+                batch_count
+            );
+        }
+        PG_CATCH();
+        {
+            ii42_runtime_request_clear_accelerator(handle, true);
+            PG_RE_THROW();
+        }
+        PG_END_TRY();
+        handle->active = true;
+        *submitted_count_out = batch_count;
+        return;
+    }
+    if (accelerator_url != NULL)
+    {
+        pfree(accelerator_url);
+    }
+#ifndef II42_ENABLE_ONNXRUNTIME
+    ereport(
+        ERROR,
+        (
+            errmsg("no ii42 document runtime accelerator is available"),
+            errdetail(
+                "ii42 was built without ONNX Runtime CPU support, so "
+                "document builds require a reachable remote accelerator."
+            )
+        )
+    );
+#endif
+    if (batch_count == 0)
+    {
+        batch_count = ii42_runtime_accelerator_candidate_batch_size(
+            available_count,
+            ii42_runtime_accelerator_local_max_batch_size(),
+            false
+        );
+    }
+    if (batch_count == 0)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 runtime batch size")));
+    }
+#ifdef II42_ENABLE_ONNXRUNTIME
+    if (ii42_runtime_accelerator_local_score(batch_count) == DBL_MAX)
+    {
+        *submitted_count_out = 0;
+        return;
+    }
+#endif
+    PG_TRY();
+    {
+        ii42_runtime_service_enqueue(
+            model_path,
+            runtime_precision_normalized,
+            texts,
+            batch_count,
+            II42_RUNTIME_REQUEST_DOCUMENT,
+            true,
+            handle
+        );
+        handle->local_runtime_started_at =
+            ii42_runtime_accelerator_note_local_start(batch_count);
+        handle->local_runtime_batch_count = batch_count;
+        handle->local_runtime_health_active = true;
+    }
+    PG_CATCH();
+    {
+        if (handle->local_runtime_health_active)
+        {
+            ii42_runtime_accelerator_note_local_abandoned();
+            handle->local_runtime_health_active = false;
+        }
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
     *submitted_count_out = batch_count;
 }
 
-void
-ii42_runtime_service_submit_document_async(
+static void
+ii42_runtime_service_submit_document_checkout_async(
     const char *model_path,
+    const char *checkout_signature,
     const char *runtime_precision,
     const char *const *texts,
     uint32 batch_count,
@@ -10187,6 +10644,7 @@ ii42_runtime_service_submit_document_async(
         {
             accelerator_fd = ii42_runtime_accelerator_start_document_batch(
                 model_path,
+                checkout_signature,
                 runtime_precision_normalized,
                 texts,
                 batch_count,
@@ -10231,6 +10689,7 @@ ii42_runtime_service_submit_document_async(
             ii42_runtime_request_save_accelerator_fallback(
                 handle,
                 model_path,
+                checkout_signature,
                 runtime_precision_normalized,
                 texts,
                 batch_count
@@ -10287,6 +10746,25 @@ ii42_runtime_service_submit_document_async(
         PG_RE_THROW();
     }
     PG_END_TRY();
+}
+
+void
+ii42_runtime_service_submit_document_async(
+    const char *model_path,
+    const char *runtime_precision,
+    const char *const *texts,
+    uint32 batch_count,
+    Ii42RuntimeRequestHandle *handle
+)
+{
+    ii42_runtime_service_submit_document_checkout_async(
+        model_path,
+        NULL,
+        runtime_precision,
+        texts,
+        batch_count,
+        handle
+    );
 }
 
 static char *
