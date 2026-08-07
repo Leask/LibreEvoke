@@ -4,6 +4,8 @@ set -euo pipefail
 
 version=''
 prefix=''
+archive_override=''
+asset_override=''
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "${script_dir}/.." && pwd)"
 
@@ -15,6 +17,22 @@ while [ "$#" -gt 0 ]; do
                 exit 1
             fi
             version="$2"
+            shift 2
+            ;;
+        --archive)
+            if [ "$#" -lt 2 ]; then
+                echo '--archive requires a value' >&2
+                exit 1
+            fi
+            archive_override="$2"
+            shift 2
+            ;;
+        --asset)
+            if [ "$#" -lt 2 ]; then
+                echo '--asset requires a value' >&2
+                exit 1
+            fi
+            asset_override="$2"
             shift 2
             ;;
         --prefix)
@@ -65,6 +83,10 @@ case "$(uname -s):$(uname -m)" in
         ;;
 esac
 
+if [ -n "$asset_override" ]; then
+    asset="$asset_override"
+fi
+
 checksum_file="${II42_ONNXRUNTIME_CHECKSUMS:-}"
 if [ -z "$checksum_file" ]; then
     checksum_file="${repo_root}/packaging/onnxruntime.sha256"
@@ -77,7 +99,11 @@ if [ ! -f "$checksum_file" ]; then
     echo 'ONNX Runtime checksum manifest was not found' >&2
     exit 1
 fi
-archive_name="${asset}.tgz"
+if [ -n "$archive_override" ]; then
+    archive_name="$(basename "$archive_override")"
+else
+    archive_name="${asset}.tgz"
+fi
 expected_sha256="$(awk -v archive="$archive_name" \
     '$2 == archive {print $1}' "$checksum_file")"
 if [ -z "$expected_sha256" ]; then
@@ -90,7 +116,11 @@ trap 'rm -rf "$temp_dir"' EXIT
 archive="${temp_dir}/${archive_name}"
 url="https://github.com/microsoft/onnxruntime/releases/download/v${version}/${archive_name}"
 
-curl -fsSL "$url" -o "$archive"
+if [ -n "$archive_override" ]; then
+    cp "$archive_override" "$archive"
+else
+    curl -fsSL "$url" -o "$archive"
+fi
 if command -v sha256sum >/dev/null 2>&1; then
     actual_sha256="$(sha256sum "$archive" | awk '{print $1}')"
 elif command -v shasum >/dev/null 2>&1; then
@@ -104,11 +134,35 @@ if [ "$actual_sha256" != "$expected_sha256" ]; then
     exit 1
 fi
 tar -xzf "$archive" -C "$temp_dir"
+if [ -z "$asset_override" ] && [ ! -d "${temp_dir}/${asset}" ]; then
+    case "$archive_name" in
+        *.tar.gz)
+            asset="${archive_name%.tar.gz}"
+            ;;
+        *.tgz)
+            asset="${archive_name%.tgz}"
+            ;;
+    esac
+fi
+if [ ! -d "${temp_dir}/${asset}" ]; then
+    echo "ONNX Runtime archive root was not found: ${asset}" >&2
+    exit 1
+fi
 mkdir -p \
     "$prefix/include/onnxruntime" \
     "$prefix/lib/pkgconfig" \
     "$prefix/share/licenses/onnxruntime"
-cp -R "${temp_dir}/${asset}/include/." "$prefix/include/onnxruntime/"
+include_root="${temp_dir}/${asset}/include"
+if [ -d "${include_root}/onnxruntime/core/session" ]; then
+    cp "${include_root}/onnxruntime/core/session"/onnxruntime*.h \
+        "$prefix/include/onnxruntime/"
+    if [ -f "${include_root}/onnxruntime/core/framework/provider_options.h" ]; then
+        cp "${include_root}/onnxruntime/core/framework/provider_options.h" \
+            "$prefix/include/onnxruntime/"
+    fi
+else
+    cp -R "${include_root}/." "$prefix/include/onnxruntime/"
+fi
 shopt -s nullglob
 # The release archives contain the SONAME link and the versioned library.
 # Preserve both so build-time and runtime lookup behave identically.

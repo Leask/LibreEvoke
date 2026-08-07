@@ -3,9 +3,10 @@ MODULE_big = ii42
 .DEFAULT_GOAL := all
 
 PG_CONFIG ?= pg_config
-PGXS := $(shell $(PG_CONFIG) --pgxs)
+PGXS := $(shell $(PG_CONFIG) --pgxs 2>/dev/null)
+PG_SHAREDIR := $(shell $(PG_CONFIG) --sharedir 2>/dev/null)
 II42_PACKAGED_MODEL_PATH := \
-    $(shell $(PG_CONFIG) --sharedir)/ii42/models/default
+    $(if $(PG_SHAREDIR),$(PG_SHAREDIR),/usr/local/share)/ii42/models/default
 
 ICU_CPPFLAGS := $(shell \
     if pkg-config --exists icu-i18n icu-uc 2>/dev/null; then \
@@ -29,6 +30,28 @@ ICU_LIBS := $(shell \
             -licui18n -licuuc -licudata; \
     else \
         echo -licui18n -licuuc -licudata; \
+    fi)
+
+OPENSSL_CPPFLAGS := $(shell \
+    if pkg-config --exists openssl 2>/dev/null; then \
+        pkg-config --cflags openssl; \
+    elif [ -d /opt/homebrew/opt/openssl@3/include ]; then \
+        echo -I/opt/homebrew/opt/openssl@3/include; \
+    elif [ -d /opt/homebrew/opt/openssl/include ]; then \
+        echo -I/opt/homebrew/opt/openssl/include; \
+    else \
+        echo; \
+    fi)
+
+OPENSSL_LIBS := $(shell \
+    if pkg-config --exists openssl 2>/dev/null; then \
+        pkg-config --libs openssl; \
+    elif [ -d /opt/homebrew/opt/openssl@3/lib ]; then \
+        echo -L/opt/homebrew/opt/openssl@3/lib -lcrypto; \
+    elif [ -d /opt/homebrew/opt/openssl/lib ]; then \
+        echo -L/opt/homebrew/opt/openssl/lib -lcrypto; \
+    else \
+        echo -lcrypto; \
     fi)
 
 DL_LIBS := $(shell \
@@ -146,17 +169,18 @@ II42_RUNTIME_SERVER_SRC := src/ii42_runtime_server.cc
 II42_RUNTIME_SERVER_CXXFLAGS ?= \
     -std=c++17 -Wall -Wextra -Wpedantic -O2
 II42_RUNTIME_SERVER_CPPFLAGS := \
-    -I$(shell $(PG_CONFIG) --includedir) \
-    $(shell pkg-config --cflags jansson 2>/dev/null)
-II42_RUNTIME_SERVER_LDFLAGS := \
-    -L$(shell $(PG_CONFIG) --libdir)
-ifeq ($(shell uname -s),Darwin)
-II42_RUNTIME_SERVER_LDFLAGS += \
-    -Wl,-rpath,$(shell $(PG_CONFIG) --libdir)
-endif
+    $(shell pkg-config --cflags jansson 2>/dev/null) \
+    $(ICU_CPPFLAGS) \
+    $(OPENSSL_CPPFLAGS) \
+    $(shell pkg-config --cflags libonnxruntime 2>/dev/null) \
+    -DII42_PACKAGED_MODEL_PATH='"$(II42_PACKAGED_MODEL_PATH)"'
+II42_RUNTIME_SERVER_LDFLAGS :=
 II42_RUNTIME_SERVER_LIBS := \
-    -lpq \
     $(shell pkg-config --libs jansson 2>/dev/null || echo -ljansson) \
+    $(ICU_LIBS) \
+    $(OPENSSL_LIBS) \
+    $(shell pkg-config --libs libonnxruntime 2>/dev/null || \
+        echo -lonnxruntime) \
     -pthread
 
 .PHONY: runtime-server

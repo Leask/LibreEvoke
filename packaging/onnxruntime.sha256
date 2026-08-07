@@ -1,3 +1,4 @@
 34ff1c2d0f12e2cf3d33a0c5f82e39792e1d581fbd6968fd7c30d173654be01a  onnxruntime-linux-aarch64-1.26.0.tgz
+53eb699e0fcf9fb5d563e39d3cf773e1004531a964ea8942a2acf826caffd0eb  onnxruntime-linux-aarch64-gpu-cuda13-sm121-1.26.0.tar.gz
 1254da24fb389cf39dc0ff3451ab48301740ffbfcbaf646849df92f80ee92c57  onnxruntime-linux-x64-1.26.0.tgz
 7a1280bbb1701ea514f71828765237e7896e0f2e1cd332f1f70dbd5c3e33aca3  onnxruntime-osx-arm64-1.26.0.tgz

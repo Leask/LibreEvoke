@@ -14,6 +14,8 @@
 !packaging/docker/
 !packaging/docker/postgres18/
 !packaging/docker/postgres18/**
+!packaging/docker/runtime-gpu-aarch64/
+!packaging/docker/runtime-gpu-aarch64/**
 !packaging/milestone-model.json
 !packaging/MILESTONE-MODEL-NOTICE
 !scripts/

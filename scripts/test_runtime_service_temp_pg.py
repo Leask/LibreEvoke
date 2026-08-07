@@ -251,19 +251,30 @@ def run_cpp_runtime_server_probe(
     dsn = f'host={socket_dir} port={port} dbname=postgres'
     runtime_port = free_tcp_port()
     base_url = f'http://127.0.0.1:{runtime_port}'
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                'SELECT ii42_index_runtime_plan_internal(%s)',
+                (str(model_path),),
+            )
+            plan = cursor.fetchone()[0]
+
+    checkout = str(plan['checkout_signature'])
     process = subprocess.Popen(
         [
             str(runtime_server_binary),
-            '--dsn',
-            dsn,
             '--model-path',
             str(model_path),
+            '--checkout-signature',
+            checkout,
             '--host',
             '127.0.0.1',
             '--port',
             str(runtime_port),
             '--max-delay-ms',
             '100',
+            '--max-batch-size',
+            '192',
             '--worker-count',
             '1',
             '--request-timeout-s',
@@ -276,20 +287,10 @@ def run_cpp_runtime_server_probe(
     )
     try:
         wait_http_ready(base_url, process)
-        with psycopg.connect(dsn, autocommit=True) as conn:
-            with conn.cursor() as cursor:
-                cursor.execute(
-                    'SELECT ii42_index_runtime_plan_internal(%s)',
-                    (str(model_path),),
-                )
-                plan = cursor.fetchone()[0]
-                cursor.execute('SELECT ii42_runtime_service_status()')
-                before_status = dict(cursor.fetchone()[0])
-
-        checkout = str(plan['checkout_signature'])
         status, health = http_json('GET', f'{base_url}/health')
         if (
             status != 200
+            or health.get('runtime_backend') != 'direct'
             or health.get('checkout_signature') != checkout
             or health.get('runtime_precision') != 'fp16'
         ):
@@ -301,7 +302,8 @@ def run_cpp_runtime_server_probe(
             or models.get('model_id') != plan['model_id']
             or models.get('runtime_abi') != plan['runtime_abi']
             or models.get('runtime_precision') != 'fp16'
-            or int(models.get('max_batch_size', 0)) <= 0
+            or models.get('runtime_backend') != 'direct'
+            or int(models.get('max_batch_size', 0)) != 192
         ):
             raise AssertionError(f'bad runtime model metadata: {models}')
 
@@ -323,9 +325,35 @@ def run_cpp_runtime_server_probe(
             or encoded.get('checkout_signature') != checkout
             or encoded.get('runtime_precision') != 'fp16'
             or encoded.get('mode') != 'document'
+            or encoded.get('runtime_backend') != 'direct'
             or len(list(encoded.get('results', []))) != 2
         ):
             raise AssertionError(f'bad runtime encode response: {encoded}')
+
+        status, rejected = http_json(
+            'POST',
+            f'{base_url}/v1/encode',
+            {
+                'mode': 'document',
+                'checkout_signature': checkout,
+                'runtime_precision': 'fp16',
+                'texts': [
+                    f'cpp runtime server oversized batch document {index}'
+                    for index in range(193)
+                ],
+            },
+        )
+        if status != 400 or rejected.get('error') != 'invalid text batch size':
+            raise AssertionError(
+                f'runtime server did not enforce the service batch cap: '
+                f'{status} {rejected}',
+            )
+
+        encoded_provider = str(encoded.get('active_provider', ''))
+        if encoded_provider not in {'cpu', 'cuda', 'coreml', 'tensorrt'}:
+            raise AssertionError(
+                f'bad runtime provider after HTTP encode: {encoded}'
+            )
 
         status, mismatch = http_json(
             'POST',
@@ -373,20 +401,14 @@ def run_cpp_runtime_server_probe(
                for response in responses):
             raise AssertionError(f'bad dynamic batch split: {responses}')
 
-        with psycopg.connect(dsn, autocommit=True) as conn:
-            with conn.cursor() as cursor:
-                cursor.execute('SELECT ii42_runtime_service_status()')
-                after_status = dict(cursor.fetchone()[0])
-        encoded_delta = int(after_status.get('encoded_texts', 0)) - int(
-            before_status.get('encoded_texts', 0)
-        )
-        run_delta = int(after_status.get('runtime_runs', 0)) - int(
-            before_status.get('runtime_runs', 0)
-        )
-        if encoded_delta < 6 or run_delta > 3:
+        status, models = http_json('GET', f'{base_url}/v1/models')
+        if (
+            status != 200
+            or models.get('active_provider') != encoded_provider
+        ):
             raise AssertionError(
-                'C++ runtime server did not batch concurrent HTTP work: '
-                f'before={before_status}, after={after_status}'
+                'runtime model metadata returned stale active_provider: '
+                f'models={models}, encoded={encoded}'
             )
         run_accelerator_dispatcher_probe(dsn, base_url)
         run_accelerator_resilience_probe(dsn, base_url)
@@ -469,7 +491,10 @@ def wait_accelerator_service_count(
 
 def run_accelerator_dispatcher_probe(dsn: str, base_url: str) -> None:
     proxy, thread, proxy_url = accelerator_proxy(base_url)
-    config = json.dumps([{'url': proxy_url}], separators=(',', ':'))
+    config = json.dumps(
+        [{'url': proxy_url, 'weight': 16}],
+        separators=(',', ':'),
+    )
     escaped_config = config.replace("'", "''")
     try:
         with psycopg.connect(dsn, autocommit=True) as conn:
@@ -480,7 +505,9 @@ def run_accelerator_dispatcher_probe(dsn: str, base_url: str) -> None:
                 )
                 cursor.execute('SELECT pg_reload_conf()')
                 status = wait_accelerator_service_count(cursor, 1)
-                if status.get('accelerator_services') != [{'url': proxy_url}]:
+                if status.get('accelerator_services') != [
+                    {'url': proxy_url, 'weight': 16},
+                ]:
                     raise AssertionError(
                         f'accelerator config was not visible: {status}'
                     )
@@ -533,15 +560,31 @@ def run_accelerator_dispatcher_probe(dsn: str, base_url: str) -> None:
             raise AssertionError(
                 'runtime accelerator dispatcher did not call the HTTP service'
             )
-        local_documents = int(
-            after_status.get('document_dispatches', 0)
-        ) - int(before_status.get('document_dispatches', 0))
-        if local_documents <= 0:
+        if int(after_status.get('document_worker_limit', 0)) <= 0:
             raise AssertionError(
-                'runtime accelerator dispatcher did not keep the local '
-                f'runtime lane active: before={before_status}, '
+                'runtime accelerator dispatcher disabled the local '
+                f'document lane: before={before_status}, '
                 f'after={after_status}'
             )
+        metrics = after_status.get('accelerator_metrics')
+        if not isinstance(metrics, list):
+            raise AssertionError(f'accelerator metrics missing: {after_status}')
+        metrics_by_url = {
+            entry.get('url'): entry
+            for entry in metrics
+            if isinstance(entry, dict)
+        }
+        for required_url in ('local', proxy_url):
+            if required_url not in metrics_by_url:
+                raise AssertionError(
+                    f'accelerator metrics did not include {required_url}: '
+                    f'{after_status}'
+                )
+            if int(metrics_by_url[required_url].get('successes', 0)) <= 0:
+                raise AssertionError(
+                    f'accelerator metrics did not record success for '
+                    f'{required_url}: {after_status}'
+                )
     finally:
         with psycopg.connect(dsn, autocommit=True) as conn:
             with conn.cursor() as cursor:
@@ -800,8 +843,8 @@ def runtime_service_sql(
             OR service_status->>'queue_policy'
                 <> 'bounded_affinity_worker_pool'
             OR service_status->>'queue_timeout_policy' <> 'none'
-            OR (service_status->>'queue_capacity')::int <> 16
-            OR (service_status->>'response_capacity')::int <> 16
+            OR (service_status->>'queue_capacity')::int <> 32
+            OR (service_status->>'response_capacity')::int <> 32
             OR service_status->>'control_database' <> 'template1'
             OR (service_status->>'runtime_liveness_timeout_ms')::int
                 <> 300000
@@ -811,7 +854,7 @@ def runtime_service_sql(
             OR (
                 service_status->>'document_response_slots_in_use'
             )::int <> 0
-            OR (service_status->>'document_queue_limit')::int <> 4
+            OR (service_status->>'document_queue_limit')::int <> 16
             OR (service_status->>'document_worker_limit')::int
                 <> {worker_count - 1}
             OR jsonb_array_length(
@@ -1052,9 +1095,9 @@ def run_concurrent_runtime_queries(socket_dir: Path, port: int) -> None:
         raise AssertionError(f'worker-pool queue policy missing: {status}')
     if status.get('queue_timeout_policy') != 'none':
         raise AssertionError(f'queue timeout policy changed: {status}')
-    if int(status.get('queue_capacity', 0)) != 16:
+    if int(status.get('queue_capacity', 0)) != 32:
         raise AssertionError(f'worker queue capacity mismatch: {status}')
-    if int(status.get('response_capacity', 0)) != 16:
+    if int(status.get('response_capacity', 0)) != 32:
         raise AssertionError(f'response slot capacity mismatch: {status}')
     if int(status.get('queue_capacity', 0)) != int(
         status.get('response_capacity', -1)
@@ -1072,7 +1115,7 @@ def run_concurrent_runtime_queries(socket_dir: Path, port: int) -> None:
         raise AssertionError(
             f'document response slots were not released: {status}'
         )
-    if int(status.get('document_queue_limit', 0)) != 4:
+    if int(status.get('document_queue_limit', 0)) != 16:
         raise AssertionError(f'document queue limit missing: {status}')
     if int(status.get('document_worker_limit', 0)) <= 0:
         raise AssertionError(f'document worker limit missing: {status}')
@@ -1086,7 +1129,7 @@ def run_concurrent_runtime_queries(socket_dir: Path, port: int) -> None:
         raise AssertionError(f'query execution lane is not reserved: {status}')
     if int(status.get('reserved_query_response_slots', 0)) != 1:
         raise AssertionError(f'query response reservation missing: {status}')
-    if int(status.get('document_response_limit', 0)) != 15:
+    if int(status.get('document_response_limit', 0)) != 31:
         raise AssertionError(f'document response limit mismatch: {status}')
     for key in (
         'canceled_requests',
@@ -2114,7 +2157,7 @@ def run_batch_request_validation_probe(
         ),
         (
             'row limit',
-            [f'row {index}' for index in range(33)],
+            [f'row {index}' for index in range(513)],
             'invalid ii42 runtime text batch size',
         ),
         (
