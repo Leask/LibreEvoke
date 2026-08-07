@@ -16875,6 +16875,8 @@ ii42_am_build_replacement(
     );
     ii42_index_init(&index);
 
+    PG_TRY();
+    {
     pgstat_report_activity(STATE_RUNNING, "ii42 build: heap scan");
     CHECK_FOR_INTERRUPTS();
     heap_tuples = table_index_build_scan(
@@ -17196,6 +17198,37 @@ compact_built:
     build_state.tids.len = 0;
     build_state.tids.capacity = 0;
     index_bytes = NULL;
+    }
+    PG_CATCH();
+    {
+        ii42_am_semantic_builder_abort(&build_state);
+        ii42_index_free(&index);
+        if (index_bytes != NULL)
+        {
+            free(index_bytes);
+        }
+        if (segment_source.lexical_index_valid)
+        {
+            ii42_index_free(&segment_source.lexical_index);
+        }
+        if (segment_source.postings != NULL)
+        {
+            pfree(segment_source.postings);
+        }
+        if (segment_source.input_fingerprints != NULL)
+        {
+            pfree(segment_source.input_fingerprints);
+        }
+        if (replacement_tids != NULL)
+        {
+            pfree(replacement_tids);
+        }
+        MemoryContextSwitchTo(caller_context);
+        MemoryContextDelete(build_context);
+        ii42_am_release_unused_malloc();
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
 
     ii42_index_free(&index);
     ii42_tid_builder_free(&build_state.tids);

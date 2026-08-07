@@ -48,6 +48,23 @@ def test_document_runtime_pipeline_uses_reorder_buffer() -> None:
     assert 'inflight_head' not in am_c
 
 
+def test_semantic_build_abort_cleans_remote_inflight_on_error() -> None:
+    am_c = read_text('src/ii42_am.c')
+
+    assert 'PG_CATCH();\n    {\n        ii42_am_semantic_builder_abort' in am_c
+    assert (
+        'ii42_am_semantic_builder_abort(&build_state);\n'
+        '        ii42_index_free(&index);'
+        in am_c
+    )
+    assert (
+        'MemoryContextDelete(build_context);\n'
+        '        ii42_am_release_unused_malloc();\n'
+        '        PG_RE_THROW();'
+        in am_c
+    )
+
+
 def test_accelerator_hot_path_avoids_select_fd_limit() -> None:
     semantic_c = read_text('src/ii42_semantic.c')
 
@@ -56,6 +73,33 @@ def test_accelerator_hot_path_avoids_select_fd_limit() -> None:
     assert 'FD_SET' not in semantic_c
     assert 'select(' not in semantic_c
     assert 'handle->accelerator_checkout_signature' in semantic_c
+
+
+def test_accelerator_idle_reuse_obeys_connection_close() -> None:
+    semantic_c = read_text('src/ii42_semantic.c')
+    header = read_text('src/ii42_runtime_service.h')
+
+    assert 'bool accelerator_response_keep_alive;' in header
+    assert 'pg_strncasecmp(line, "Connection:", 11)' in semantic_c
+    assert 'strstr(connection, "close") != NULL' in semantic_c
+    assert 'handle->accelerator_response_keep_alive = keep_alive;' in semantic_c
+    assert (
+        'if (handle->accelerator_response_keep_alive)\n'
+        '                {\n'
+        '                    ii42_runtime_accelerator_release_idle_connection'
+        in semantic_c
+    )
+
+
+def test_successful_accelerator_request_failures_backoff_softly() -> None:
+    semantic_c = read_text('src/ii42_semantic.c')
+
+    assert (
+        'if (entry->successes > 0 && entry->consecutive_failures <= 2)\n'
+        '    {\n'
+        '        backoff = II42_RUNTIME_ACCELERATOR_BACKPRESSURE_MS;'
+        in semantic_c
+    )
 
 
 def test_accelerator_weight_is_slot_capacity() -> None:

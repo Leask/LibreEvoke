@@ -106,6 +106,7 @@ typedef struct Ii42RuntimeRequestHandle
     Size accelerator_response_content_len;
     int accelerator_response_status;
     bool accelerator_response_header_parsed;
+    bool accelerator_response_keep_alive;
     bool accelerator_health_active;
     bool local_runtime_health_active;
     bool accelerator_active;

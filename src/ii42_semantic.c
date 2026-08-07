@@ -6609,9 +6609,16 @@ ii42_runtime_accelerator_note_request_failure(const char *url)
     {
         entry->consecutive_failures++;
     }
-    backoff = ii42_runtime_accelerator_backoff_ms(
-        entry->consecutive_failures
-    );
+    if (entry->successes > 0 && entry->consecutive_failures <= 2)
+    {
+        backoff = II42_RUNTIME_ACCELERATOR_BACKPRESSURE_MS;
+    }
+    else
+    {
+        backoff = ii42_runtime_accelerator_backoff_ms(
+            entry->consecutive_failures
+        );
+    }
     entry->next_probe_at = GetCurrentTimestamp() + (TimestampTz) backoff * 1000;
     LWLockRelease(ii42_runtime_service_lock);
 }
@@ -6977,20 +6984,28 @@ ii42_runtime_http_response_metadata(
     Size len,
     int *status_out,
     Size *header_len_out,
-    Size *content_len_out
+    Size *content_len_out,
+    bool *keep_alive_out
 )
 {
     const char *header_end = NULL;
     const char *line;
+    bool content_length_found = false;
+    bool keep_alive = true;
 
     if (data == NULL || len < 12 || status_out == NULL ||
-        header_len_out == NULL || content_len_out == NULL)
+        header_len_out == NULL || content_len_out == NULL ||
+        keep_alive_out == NULL)
     {
         return false;
     }
     if (strncmp(data, "HTTP/1.", 7) != 0)
     {
         return false;
+    }
+    if (strncmp(data, "HTTP/1.0", 8) == 0)
+    {
+        keep_alive = false;
     }
     for (Size i = 0; i + 3 < len; i++)
     {
@@ -7041,7 +7056,37 @@ ii42_runtime_http_response_metadata(
                 return false;
             }
             *content_len_out = (Size) parsed;
-            return true;
+            content_length_found = true;
+        }
+        else if (line_len > 11 &&
+                 pg_strncasecmp(line, "Connection:", 11) == 0)
+        {
+            const char *value = line + 11;
+            Size value_len;
+            char connection[64];
+
+            while (value < line_end && isspace((unsigned char) *value))
+            {
+                value++;
+            }
+            value_len = (Size) (line_end - value);
+            if (value_len >= sizeof(connection))
+            {
+                value_len = sizeof(connection) - 1;
+            }
+            for (Size i = 0; i < value_len; i++)
+            {
+                connection[i] = (char) tolower((unsigned char) value[i]);
+            }
+            connection[value_len] = '\0';
+            if (strstr(connection, "close") != NULL)
+            {
+                keep_alive = false;
+            }
+            else if (strstr(connection, "keep-alive") != NULL)
+            {
+                keep_alive = true;
+            }
         }
         line = line_end;
         if (line < header_end && line[0] == '\r' &&
@@ -7050,7 +7095,12 @@ ii42_runtime_http_response_metadata(
             line += 2;
         }
     }
-    return false;
+    if (!content_length_found)
+    {
+        return false;
+    }
+    *keep_alive_out = keep_alive;
+    return true;
 }
 
 static void
@@ -7073,6 +7123,7 @@ ii42_runtime_accelerator_http_clear_response(
     handle->accelerator_response_content_len = 0;
     handle->accelerator_response_status = 0;
     handle->accelerator_response_header_parsed = false;
+    handle->accelerator_response_keep_alive = false;
 }
 
 static bool
@@ -7169,13 +7220,15 @@ ii42_runtime_accelerator_http_append_response(
         int status = 0;
         Size header_len = 0;
         Size content_len = 0;
+        bool keep_alive = false;
 
         if (ii42_runtime_http_response_metadata(
                 handle->accelerator_response,
                 handle->accelerator_response_len,
                 &status,
                 &header_len,
-                &content_len))
+                &content_len,
+                &keep_alive))
         {
             if (content_len > II42_RUNTIME_SERVICE_RESULT_MAX_BYTES ||
                 header_len + content_len < header_len ||
@@ -7188,6 +7241,7 @@ ii42_runtime_accelerator_http_append_response(
             handle->accelerator_response_header_len = header_len;
             handle->accelerator_response_content_len = content_len;
             handle->accelerator_response_header_parsed = true;
+            handle->accelerator_response_keep_alive = keep_alive;
         }
     }
     return true;
@@ -9958,10 +10012,17 @@ ii42_runtime_service_wait_accelerator(Ii42RuntimeRequestHandle *handle)
         {
             if (fd >= 0)
             {
-                ii42_runtime_accelerator_release_idle_connection(
-                    handle->accelerator_url,
-                    fd
-                );
+                if (handle->accelerator_response_keep_alive)
+                {
+                    ii42_runtime_accelerator_release_idle_connection(
+                        handle->accelerator_url,
+                        fd
+                    );
+                }
+                else
+                {
+                    close(fd);
+                }
                 handle->accelerator_fd = -1;
             }
             ii42_runtime_accelerator_note_success(
@@ -10135,10 +10196,17 @@ ii42_runtime_service_try_complete_async(
         fd = handle->accelerator_fd;
         if (fd >= 0)
         {
-            ii42_runtime_accelerator_release_idle_connection(
-                handle->accelerator_url,
-                fd
-            );
+            if (handle->accelerator_response_keep_alive)
+            {
+                ii42_runtime_accelerator_release_idle_connection(
+                    handle->accelerator_url,
+                    fd
+                );
+            }
+            else
+            {
+                close(fd);
+            }
             handle->accelerator_fd = -1;
         }
         ii42_runtime_accelerator_note_success(
