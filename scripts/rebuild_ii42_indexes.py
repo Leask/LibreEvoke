@@ -1,0 +1,911 @@
+#!/usr/bin/env python3
+import argparse
+import concurrent.futures
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+
+PSQL = (
+    os.environ.get('PSQL')
+    or shutil.which('psql')
+    or '/opt/homebrew/opt/postgresql@18/bin/psql'
+)
+SIZE_RE = re.compile(r'^(\d+(?:\.\d+)?)([kmgt]i?b?|b)?$', re.IGNORECASE)
+TEXT_LIKE_TYPES = {
+    'text',
+    'character varying',
+    'text[]',
+    'character varying[]',
+}
+INT_ARRAY_TYPES = {'integer[]'}
+SEMANTIC_ACTIONS = {
+    'migrate_psql_bm25s_text_like',
+    'migrate_pg_search_text_columns',
+    'convert_current_ii42_to_sae',
+    'reindex_current_sae',
+}
+LEXICAL_ONLY_ACTIONS = {
+    'migrate_psql_bm25s_int4_lexical_only',
+    'rebuild_current_ii42_lexical_only',
+    'rebuild_current_ii42_expression_lexical_only',
+}
+RESET_LEXICAL_ONLY_KEYS = {
+    'auto_maintain',
+}
+LEXICAL_ONLY_KEEP_KEYS = {
+    'method',
+    'idf_method',
+    'k1',
+    'b',
+    'delta',
+    'create_empty_token',
+    'consistency',
+    'auto_preload',
+    'text_lowercase',
+    'text_stopwords',
+    'text_stem_english',
+    'text_fold_diacritics',
+    'field_aware',
+}
+
+
+log_lock = threading.Lock()
+
+
+def quote_ident(value):
+    return '"' + value.replace('"', '""') + '"'
+
+
+def qname(schema, name):
+    return f'{quote_ident(schema)}.{quote_ident(name)}'
+
+
+def parse_size(value):
+    match = SIZE_RE.match(str(value).strip())
+    if not match:
+        raise argparse.ArgumentTypeError(f'invalid byte size: {value}')
+
+    number = float(match.group(1))
+    unit = (match.group(2) or 'b').lower()
+    multipliers = {
+        'b': 1,
+        'k': 1024,
+        'kb': 1024,
+        'kib': 1024,
+        'm': 1024 ** 2,
+        'mb': 1024 ** 2,
+        'mib': 1024 ** 2,
+        'g': 1024 ** 3,
+        'gb': 1024 ** 3,
+        'gib': 1024 ** 3,
+        't': 1024 ** 4,
+        'tb': 1024 ** 4,
+        'tib': 1024 ** 4,
+    }
+    return int(number * multipliers[unit])
+
+
+def compile_patterns(patterns):
+    return [re.compile(pattern) for pattern in patterns or []]
+
+
+def any_pattern(patterns, value):
+    return any(pattern.search(value or '') for pattern in patterns)
+
+
+def psql(db, sql, timeout=None):
+    env = os.environ.copy()
+    env.setdefault('PGAPPNAME', 'ii42-rebuild-runner')
+    start = time.monotonic()
+    proc = subprocess.run(
+        [
+            PSQL,
+            '-X',
+            '-v',
+            'ON_ERROR_STOP=1',
+            '-Atq',
+            '-d',
+            db,
+            '-c',
+            sql,
+        ],
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=timeout,
+        env=env,
+    )
+    elapsed = time.monotonic() - start
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f'psql failed in {db}: {proc.stderr.strip() or proc.stdout.strip()}'
+        )
+    return proc.stdout.strip(), elapsed
+
+
+def log_event(log_path, event):
+    event = dict(event)
+    event.setdefault('at', time.strftime('%Y-%m-%dT%H:%M:%S%z'))
+    with log_lock:
+        with log_path.open('a', encoding='utf-8') as handle:
+            handle.write(json.dumps(event, sort_keys=True) + '\n')
+        print(json.dumps(event, sort_keys=True), flush=True)
+
+
+def option_span(indexdef):
+    upper = indexdef.upper()
+    i = 0
+    in_quote = False
+    parens = 0
+    while i < len(indexdef):
+        ch = indexdef[i]
+        if ch == "'":
+            if in_quote and i + 1 < len(indexdef) and indexdef[i + 1] == "'":
+                i += 2
+                continue
+            in_quote = not in_quote
+        elif not in_quote:
+            if ch == '(':
+                parens += 1
+            elif ch == ')':
+                parens -= 1
+            elif (
+                parens == 0
+                and upper.startswith('WITH', i)
+                and (i == 0 or not upper[i - 1].isalnum())
+            ):
+                j = i + len('WITH')
+                while j < len(indexdef) and indexdef[j].isspace():
+                    j += 1
+                if j >= len(indexdef) or indexdef[j] != '(':
+                    i += 1
+                    continue
+                start = j + 1
+                depth = 1
+                j += 1
+                opt_quote = False
+                while j < len(indexdef):
+                    c = indexdef[j]
+                    if c == "'":
+                        if (
+                            opt_quote
+                            and j + 1 < len(indexdef)
+                            and indexdef[j + 1] == "'"
+                        ):
+                            j += 2
+                            continue
+                        opt_quote = not opt_quote
+                    elif not opt_quote:
+                        if c == '(':
+                            depth += 1
+                        elif c == ')':
+                            depth -= 1
+                            if depth == 0:
+                                return start, j
+                    j += 1
+        i += 1
+    return None
+
+
+def split_options(raw):
+    if not raw:
+        return []
+    parts = []
+    start = 0
+    in_quote = False
+    depth = 0
+    i = 0
+    while i < len(raw):
+        ch = raw[i]
+        if ch == "'":
+            if in_quote and i + 1 < len(raw) and raw[i + 1] == "'":
+                i += 2
+                continue
+            in_quote = not in_quote
+        elif not in_quote:
+            if ch == '(':
+                depth += 1
+            elif ch == ')':
+                depth -= 1
+            elif ch == ',' and depth == 0:
+                parts.append(raw[start:i].strip())
+                start = i + 1
+        i += 1
+    tail = raw[start:].strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def index_options(indexdef):
+    span = option_span(indexdef)
+    if span is None:
+        return {}
+    raw = indexdef[span[0]:span[1]]
+    options = {}
+    for part in split_options(raw):
+        if '=' not in part:
+            continue
+        key, value = part.split('=', 1)
+        options[key.strip().strip('"').lower()] = value.strip()
+    return options
+
+
+def sql_bool_value(value):
+    normalized = str(value).strip().strip("'").lower()
+    return normalized in {'true', 'on', '1', 'yes'}
+
+
+def reloptions_sql(idx, semantic, runtime_precision):
+    original = index_options(idx.get('indexdef') or '')
+    if semantic:
+        options = [
+            'sae = true',
+            "consistency = 'eventual'",
+            f"runtime_precision = '{runtime_precision}'",
+        ]
+        if sql_bool_value(original.get('field_aware', 'false')):
+            options.append('field_aware = true')
+        return 'WITH (' + ', '.join(options) + ')'
+
+    kept = []
+    seen = set()
+    for key, value in original.items():
+        if key in RESET_LEXICAL_ONLY_KEYS:
+            continue
+        if key in LEXICAL_ONLY_KEEP_KEYS:
+            kept.append(f'{key} = {value}')
+            seen.add(key)
+    if 'consistency' not in seen:
+        kept.append("consistency = 'eventual'")
+    kept.append('sae = false')
+    return 'WITH (' + ', '.join(kept) + ')'
+
+
+def classify(idx):
+    plan = idx.get('rebuild_plan') or {}
+    action = plan.get('action')
+    if action in SEMANTIC_ACTIONS:
+        return action
+
+    cols = idx.get('columns') or []
+    types = {col.get('type') for col in cols}
+    am = idx.get('access_method')
+    if am == 'psql_bm25s' and types and types <= INT_ARRAY_TYPES:
+        return 'migrate_psql_bm25s_int4_lexical_only'
+    if am == 'ii42' and types and types <= INT_ARRAY_TYPES:
+        return 'rebuild_current_ii42_lexical_only'
+    if am == 'ii42' and any((col.get('attnum') == 0 for col in cols)):
+        return 'rebuild_current_ii42_expression_lexical_only'
+    return 'skip'
+
+
+def action_allowed(action, mode):
+    if action == 'skip':
+        return False
+    if mode == 'semantic':
+        return action in SEMANTIC_ACTIONS
+    if mode == 'lexical-only':
+        return action in LEXICAL_ONLY_ACTIONS
+    return True
+
+
+def index_filter_allowed(db, idx, args):
+    identity = f"{db}:{idx['index_regclass']}"
+    if any_pattern(args.skip_db_patterns, db):
+        return False
+    if any_pattern(args.skip_index_patterns, idx['index_regclass']):
+        return False
+    if any_pattern(args.skip_index_patterns, identity):
+        return False
+    if args.max_index_bytes is not None:
+        index_bytes = int(idx.get('index_bytes') or 0)
+        if index_bytes > args.max_index_bytes:
+            return False
+    if args.max_table_bytes is not None:
+        table_bytes = int(idx.get('table_bytes') or 0)
+        if table_bytes > args.max_table_bytes:
+            return False
+    if args.max_table_tuples is not None:
+        table_tuples = int(idx.get('table_tuples_est') or 0)
+        if table_tuples > args.max_table_tuples:
+            return False
+    return True
+
+
+def index_order_key(idx, args):
+    if args.order_by == 'table-tuples-asc':
+        return (
+            int(idx.get('table_tuples_est') or 0),
+            int(idx.get('table_bytes') or 0),
+            int(idx.get('index_bytes') or 0),
+        )
+    if args.order_by == 'table-bytes-asc':
+        return (
+            int(idx.get('table_bytes') or 0),
+            int(idx.get('table_tuples_est') or 0),
+            int(idx.get('index_bytes') or 0),
+        )
+    return (int(idx.get('index_bytes') or 0),)
+
+
+def index_order_reverse(args):
+    return args.order_by == 'index-bytes-desc'
+
+
+def sort_runnable(runnable, args):
+    return sorted(
+        runnable,
+        key=lambda item: index_order_key(item[0], args),
+        reverse=index_order_reverse(args),
+    )
+
+
+def keydefs_for(idx, action):
+    plan = idx.get('rebuild_plan') or {}
+    keydefs = list(plan.get('keydefs') or [])
+    if action == 'migrate_pg_search_text_columns':
+        keydefs = [
+            col['keydef']
+            for col in idx.get('columns') or []
+            if col.get('type') in TEXT_LIKE_TYPES
+        ]
+    return keydefs
+
+
+def create_index_sql(idx, name, action, runtime_precision):
+    semantic = action in SEMANTIC_ACTIONS
+    keydefs = keydefs_for(idx, action)
+    if not keydefs:
+        raise RuntimeError('no key definitions for rebuild')
+    options = reloptions_sql(
+        idx,
+        semantic=semantic,
+        runtime_precision=runtime_precision,
+    )
+    table_name = qname(idx['table_schema_name'], idx['table_name'])
+    index_name = quote_ident(name)
+    keys = ', '.join(keydefs)
+    return (
+        f'CREATE INDEX {index_name}\n'
+        f'ON {table_name} USING ii42 ({keys})\n'
+        f'{options};'
+    )
+
+
+def temp_index_name(idx):
+    base = idx['index_name']
+    digest = hashlib.sha1(
+        f"{idx['database']}:{idx['index_regclass']}".encode('utf-8')
+    ).hexdigest()[:12]
+    prefix = base[: max(1, 50 - len(digest))]
+    return f'{prefix}_{digest}'
+
+
+def extension_schema(db):
+    sql = """
+SELECT n.nspname
+FROM pg_extension e
+JOIN pg_namespace n ON n.oid = e.extnamespace
+WHERE e.extname = 'ii42';
+"""
+    out, _ = psql(db, sql)
+    return out.splitlines()[0] if out else None
+
+
+def extension_exists(db, name):
+    out, _ = psql(
+        db,
+        (
+            "SELECT EXISTS ("
+            "SELECT 1 FROM pg_extension WHERE extname = "
+            + sql_literal(name)
+            + ");"
+        ),
+    )
+    return out == 't'
+
+
+def sql_literal(value):
+    return "'" + value.replace("'", "''") + "'"
+
+
+def ensure_extension(db, log_path, refresh):
+    old_schema = extension_schema(db)
+    if refresh and old_schema is not None:
+        log_event(
+            log_path,
+            {'event': 'drop_extension', 'database': db, 'schema': old_schema},
+        )
+        psql(db, 'DROP EXTENSION ii42 CASCADE;')
+        old_schema = None
+
+    if old_schema is not None:
+        return old_schema
+
+    preferred = 'public'
+    if refresh and old_schema:
+        preferred = old_schema
+    for schema in [preferred, 'ii42_ext']:
+        try:
+            psql(db, f'CREATE SCHEMA IF NOT EXISTS {quote_ident(schema)};')
+            psql(
+                db,
+                (
+                    'CREATE EXTENSION IF NOT EXISTS ii42 '
+                    f'WITH SCHEMA {quote_ident(schema)};'
+                ),
+            )
+            actual = extension_schema(db)
+            log_event(
+                log_path,
+                {'event': 'ensure_extension', 'database': db, 'schema': actual},
+            )
+            return actual
+        except Exception as exc:
+            if schema == 'ii42_ext':
+                raise
+            log_event(
+                log_path,
+                {
+                    'event': 'extension_schema_fallback',
+                    'database': db,
+                    'schema': schema,
+                    'error': str(exc),
+                },
+            )
+    raise RuntimeError('could not create ii42 extension')
+
+
+def index_exists(db, idx):
+    sql = (
+        "SELECT EXISTS ("
+        "SELECT 1 FROM pg_class c "
+        "JOIN pg_namespace n ON n.oid = c.relnamespace "
+        "WHERE n.nspname = "
+        + sql_literal(idx['schema_name'])
+        + " AND c.relname = "
+        + sql_literal(idx['index_name'])
+        + ");"
+    )
+    out, _ = psql(db, sql)
+    return out == 't'
+
+
+def table_exists(db, idx):
+    sql = (
+        "SELECT to_regclass("
+        + sql_literal(qname(idx['table_schema_name'], idx['table_name']))
+        + ") IS NOT NULL;"
+    )
+    out, _ = psql(db, sql)
+    return out == 't'
+
+
+def validate_catalog_index(db, idx, index_name):
+    index_regclass = qname(idx['schema_name'], index_name)
+    sql = (
+        "SELECT COALESCE(bool_and(i.indisvalid AND i.indisready), false) "
+        "FROM pg_index i "
+        "WHERE i.indexrelid = "
+        + sql_literal(index_regclass)
+        + "::regclass;"
+    )
+    out, _ = psql(db, sql)
+    if out != 't':
+        raise RuntimeError(f'index is not valid and ready: {index_regclass}')
+
+
+def validate_index(db, status_schema, idx, index_name, semantic):
+    if not semantic:
+        validate_catalog_index(db, idx, index_name)
+        return
+
+    status_fn = qname(status_schema, 'ii42_index_status')
+    index_regclass = qname(idx['schema_name'], index_name)
+    sql = (
+        "SELECT COALESCE(("
+        f"{status_fn}({sql_literal(index_regclass)}::regclass)"
+        "->>'query_ready')::boolean, false);"
+    )
+    deadline = time.monotonic() + 60
+    last = ''
+    while time.monotonic() < deadline:
+        last, _ = psql(db, sql)
+        if last == 't':
+            return True
+        time.sleep(1)
+    raise RuntimeError(f'index did not become query_ready: {last}')
+
+
+def target_index_ready(db, status_schema, idx, action, runtime_precision):
+    semantic = action in SEMANTIC_ACTIONS
+    if not semantic:
+        return False
+
+    status_fn = qname(status_schema, 'ii42_index_status')
+    schema_literal = sql_literal(idx['schema_name'])
+    index_literal = sql_literal(idx['index_name'])
+    precision_literal = sql_literal(runtime_precision)
+    sql = (
+        "WITH target AS ("
+        "SELECT c.oid, am.amname "
+        "FROM pg_class c "
+        "JOIN pg_namespace n ON n.oid = c.relnamespace "
+        "JOIN pg_am am ON am.oid = c.relam "
+        f"WHERE n.nspname = {schema_literal} "
+        f"AND c.relname = {index_literal}"
+        "), status AS ("
+        "SELECT amname, "
+        f"{status_fn}(oid::regclass)"
+        " AS body FROM target"
+        ") "
+        "SELECT COALESCE(bool_or("
+        "amname = 'ii42' "
+        "AND COALESCE((body->>'sae_enabled')::boolean, false) "
+        "AND COALESCE((body->>'query_ready')::boolean, false) "
+        f"AND body#>>'{{options,runtime_precision}}' = {precision_literal}"
+        "), false) FROM status;"
+    )
+    out, _ = psql(db, sql)
+    return out == 't'
+
+
+def drop_leftover_temp(db, idx, temp_name):
+    psql(db, f'DROP INDEX IF EXISTS {qname(idx["schema_name"], temp_name)};')
+
+
+def rebuild_index(
+    db,
+    status_schema,
+    idx,
+    action,
+    had_ii42_refresh,
+    log_path,
+    runtime_precision,
+):
+    if not table_exists(db, idx):
+        log_event(
+            log_path,
+            {
+                'event': 'skip_missing_table',
+                'database': db,
+                'index': idx['index_regclass'],
+                'table': idx['table_regclass'],
+            },
+        )
+        return 'skipped'
+
+    if target_index_ready(db, status_schema, idx, action, runtime_precision):
+        log_event(
+            log_path,
+            {
+                'event': 'index_skip_ready',
+                'database': db,
+                'index': idx['index_regclass'],
+                'action': action,
+            },
+        )
+        return 'skipped'
+
+    old_exists = index_exists(db, idx)
+    direct_create = (
+        (had_ii42_refresh and idx.get('access_method') == 'ii42')
+        or not old_exists
+    )
+    create_name = idx['index_name'] if direct_create else temp_index_name(idx)
+    if not direct_create:
+        drop_leftover_temp(db, idx, create_name)
+
+    log_event(
+        log_path,
+        {
+            'event': 'index_start',
+            'database': db,
+            'index': idx['index_regclass'],
+            'action': action,
+            'create_name': create_name,
+            'old_exists': old_exists,
+            'index_bytes_before': idx.get('index_bytes'),
+            'table_bytes': idx.get('table_bytes'),
+        },
+    )
+    start = time.monotonic()
+    semantic = action in SEMANTIC_ACTIONS
+    psql(db, create_index_sql(idx, create_name, action, runtime_precision))
+    validate_index(db, status_schema, idx, create_name, semantic)
+    if not direct_create and old_exists:
+        psql(db, f'DROP INDEX {qname(idx["schema_name"], idx["index_name"])};')
+        psql(
+            db,
+            (
+                f'ALTER INDEX {qname(idx["schema_name"], create_name)} '
+                f'RENAME TO {quote_ident(idx["index_name"])};'
+            ),
+        )
+        validate_index(db, status_schema, idx, idx['index_name'], semantic)
+    elapsed = time.monotonic() - start
+    log_event(
+        log_path,
+        {
+            'event': 'index_done',
+            'database': db,
+            'index': idx['index_regclass'],
+            'action': action,
+            'elapsed_sec': round(elapsed, 3),
+        },
+    )
+    return 'done'
+
+
+def maybe_drop_retired_extension(db, name, amname, log_path):
+    if not extension_exists(db, name):
+        return
+    out, _ = psql(
+        db,
+        (
+            "SELECT count(*) FROM pg_class c "
+            "JOIN pg_am am ON am.oid = c.relam "
+            "WHERE am.amname = "
+            + sql_literal(amname)
+            + ';'
+        ),
+    )
+    if out != '0':
+        return
+    try:
+        psql(db, f'DROP EXTENSION {quote_ident(name)};')
+        log_event(
+            log_path,
+            {'event': 'drop_retired_extension', 'database': db, 'extension': name},
+        )
+    except Exception as exc:
+        log_event(
+            log_path,
+            {
+                'event': 'drop_retired_extension_failed',
+                'database': db,
+                'extension': name,
+                'error': str(exc),
+            },
+        )
+
+
+def process_database(db, indexes, args, log_path):
+    started = time.monotonic()
+    actions = [(idx, classify(idx)) for idx in indexes]
+    runnable = [
+        (idx, action)
+        for idx, action in actions
+        if action_allowed(action, args.mode)
+        and index_filter_allowed(db, idx, args)
+    ]
+    skipped = len(actions) - len(runnable)
+    if not runnable:
+        log_event(
+            log_path,
+            {'event': 'database_skip', 'database': db, 'skipped': skipped},
+        )
+        return {'database': db, 'done': 0, 'skipped': skipped, 'failed': 0}
+
+    try:
+        if args.dry_run:
+            for idx, action in sort_runnable(runnable, args):
+                log_event(
+                    log_path,
+                    {
+                        'event': 'dry_run_index',
+                        'database': db,
+                        'index': idx['index_regclass'],
+                        'action': action,
+                    },
+                )
+            return {
+                'database': db,
+                'done': 0,
+                'skipped': skipped,
+                'failed': 0,
+            }
+
+        status_schema = ensure_extension(
+            db,
+            log_path,
+            refresh=args.refresh_extension,
+        )
+        done = 0
+        failed = 0
+        for idx, action in sort_runnable(runnable, args):
+            try:
+                result = rebuild_index(
+                    db,
+                    status_schema,
+                    idx,
+                    action,
+                    args.refresh_extension,
+                    log_path,
+                    args.runtime_precision,
+                )
+                done += int(result == 'done')
+                skipped += int(result == 'skipped')
+            except Exception as exc:
+                failed += 1
+                log_event(
+                    log_path,
+                    {
+                        'event': 'index_failed',
+                        'database': db,
+                        'index': idx['index_regclass'],
+                        'action': action,
+                        'error': str(exc),
+                    },
+                )
+                if args.stop_on_error:
+                    raise
+        if not args.dry_run:
+            maybe_drop_retired_extension(db, 'psql_bm25s', 'psql_bm25s', log_path)
+        elapsed = time.monotonic() - started
+        log_event(
+            log_path,
+            {
+                'event': 'database_done',
+                'database': db,
+                'done': done,
+                'skipped': skipped,
+                'failed': failed,
+                'elapsed_sec': round(elapsed, 3),
+            },
+        )
+        return {'database': db, 'done': done, 'skipped': skipped, 'failed': failed}
+    except Exception as exc:
+        elapsed = time.monotonic() - started
+        log_event(
+            log_path,
+            {
+                'event': 'database_failed',
+                'database': db,
+                'error': str(exc),
+                'elapsed_sec': round(elapsed, 3),
+            },
+        )
+        return {'database': db, 'done': 0, 'skipped': skipped, 'failed': len(runnable)}
+
+
+def load_plan(path):
+    manifest = json.loads(path.read_text(encoding='utf-8'))
+    by_db = {}
+    for idx in manifest['indexes']:
+        by_db.setdefault(idx['database'], []).append(idx)
+    return by_db
+
+
+def filtered_jobs(by_db, args):
+    jobs = []
+    include = re.compile(args.include_db) if args.include_db else None
+    exclude = re.compile(args.exclude_db) if args.exclude_db else None
+    for db, indexes in by_db.items():
+        if include and not include.search(db):
+            continue
+        if exclude and exclude.search(db):
+            continue
+        if any_pattern(args.skip_db_patterns, db):
+            continue
+        runnable = [
+            idx
+            for idx in indexes
+            if action_allowed(classify(idx), args.mode)
+            and index_filter_allowed(db, idx, args)
+        ]
+        if not runnable:
+            continue
+        bytes_total = sum(int(idx.get('index_bytes') or 0) for idx in runnable)
+        jobs.append((db, indexes, bytes_total))
+    if args.order_by == 'table-tuples-asc':
+        jobs.sort(
+            key=lambda item: min(
+                int(idx.get('table_tuples_est') or 0)
+                for idx in item[1]
+                if action_allowed(classify(idx), args.mode)
+                and index_filter_allowed(item[0], idx, args)
+            )
+        )
+    elif args.order_by == 'table-bytes-asc':
+        jobs.sort(
+            key=lambda item: min(
+                int(idx.get('table_bytes') or 0)
+                for idx in item[1]
+                if action_allowed(classify(idx), args.mode)
+                and index_filter_allowed(item[0], idx, args)
+            )
+        )
+    else:
+        jobs.sort(key=lambda item: item[2], reverse=True)
+    if args.limit_databases:
+        jobs = jobs[: args.limit_databases]
+    return jobs
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--plan', required=True, type=Path)
+    parser.add_argument('--jobs', type=int, default=2)
+    parser.add_argument('--include-db')
+    parser.add_argument('--exclude-db')
+    parser.add_argument('--skip-db', action='append', default=[])
+    parser.add_argument('--skip-index', action='append', default=[])
+    parser.add_argument('--max-index-bytes', type=parse_size)
+    parser.add_argument('--max-table-bytes', type=parse_size)
+    parser.add_argument('--max-table-tuples', type=int)
+    parser.add_argument('--limit-databases', type=int)
+    parser.add_argument(
+        '--order-by',
+        choices=('index-bytes-desc', 'table-bytes-asc', 'table-tuples-asc'),
+        default='index-bytes-desc',
+    )
+    parser.add_argument(
+        '--mode',
+        choices=('all', 'semantic', 'lexical-only'),
+        default='all',
+    )
+    parser.add_argument(
+        '--runtime-precision',
+        choices=('fp16', 'fp32'),
+        default='fp16',
+        help='Runtime precision for rebuilt semantic SAE indexes.',
+    )
+    parser.add_argument('--dry-run', action='store_true')
+    parser.add_argument('--refresh-extension', action='store_true')
+    parser.add_argument('--stop-on-error', action='store_true')
+    parser.add_argument('--log', type=Path)
+    args = parser.parse_args()
+    args.skip_db_patterns = compile_patterns(args.skip_db)
+    args.skip_index_patterns = compile_patterns(args.skip_index)
+
+    if args.log is None:
+        stamp = time.strftime('%Y%m%d-%H%M%S')
+        args.log = args.plan.with_name(f'ii42-reindex-run-{stamp}.jsonl')
+
+    by_db = load_plan(args.plan)
+    jobs = filtered_jobs(by_db, args)
+    log_event(
+        args.log,
+        {
+            'event': 'run_start',
+            'plan': str(args.plan),
+            'jobs': args.jobs,
+            'database_jobs': len(jobs),
+            'dry_run': args.dry_run,
+            'mode': args.mode,
+            'max_index_bytes': args.max_index_bytes,
+            'max_table_bytes': args.max_table_bytes,
+            'max_table_tuples': args.max_table_tuples,
+            'refresh_extension': args.refresh_extension,
+            'runtime_precision': args.runtime_precision,
+            'order_by': args.order_by,
+            'skip_db': args.skip_db,
+            'skip_index': args.skip_index,
+        },
+    )
+    totals = {'done': 0, 'skipped': 0, 'failed': 0}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        futures = [
+            pool.submit(process_database, db, indexes, args, args.log)
+            for db, indexes, _ in jobs
+        ]
+        for future in concurrent.futures.as_completed(futures):
+            result = future.result()
+            for key in totals:
+                totals[key] += result.get(key, 0)
+    log_event(args.log, {'event': 'run_done', **totals})
+    return 1 if totals['failed'] else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
