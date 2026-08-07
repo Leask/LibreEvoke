@@ -5380,7 +5380,7 @@ ii42_runtime_accelerator_targets(
             {
                 (void) ii42_runtime_jsonb_positive_uint(
                     &item,
-                    capacity,
+                    II42_RUNTIME_ACCELERATOR_MAX_WEIGHT,
                     &pending_weight
                 );
             }
@@ -5885,6 +5885,7 @@ ii42_runtime_accelerator_local_capacity(void)
     return 0;
 #else
     uint32 ready_workers = 0;
+    uint32 pending_window;
 
     if (!ii42_runtime_service_attach_if_possible())
     {
@@ -5902,8 +5903,29 @@ ii42_runtime_accelerator_local_capacity(void)
         ready_workers
     );
     LWLockRelease(ii42_runtime_service_lock);
-    return Max(ready_workers, 1);
+    if (ready_workers == 0)
+    {
+        return 1;
+    }
+    pending_window = ii42_runtime_effective_local_document_pipeline_depth();
+    if (UINT32_MAX - ready_workers < pending_window)
+    {
+        return UINT32_MAX;
+    }
+    return Max(ready_workers + pending_window, 1);
 #endif
+}
+
+static uint32
+ii42_runtime_configured_document_pipeline_depth(void)
+{
+    uint32 configured = (uint32) Max(
+        ii42_runtime_document_pipeline_depth,
+        1
+    );
+
+    configured = Min(configured, (uint32) II42_RUNTIME_BUILDER_MAX_INFLIGHT);
+    return Max(configured, 1);
 }
 
 static uint32
@@ -5953,9 +5975,54 @@ ii42_runtime_accelerator_target_capacity(
     {
         return ii42_runtime_accelerator_default_remote_capacity(target_count);
     }
-    pipeline_depth = ii42_runtime_effective_document_pipeline_depth();
+    pipeline_depth = ii42_runtime_configured_document_pipeline_depth();
     capacity = Max(target->weight, 1);
     return Max(Min(capacity, pipeline_depth), 1);
+}
+
+static uint32
+ii42_runtime_accelerator_total_capacity(void)
+{
+    Ii42RuntimeAcceleratorTarget
+        targets[II42_RUNTIME_ACCELERATOR_MAX_SERVICES] = {0};
+    uint32 target_count;
+    uint32 configured = ii42_runtime_configured_document_pipeline_depth();
+    uint32 total = 0;
+
+#ifdef II42_ENABLE_ONNXRUNTIME
+    total = ii42_runtime_accelerator_local_capacity();
+#endif
+    target_count = ii42_runtime_accelerator_targets(
+        targets,
+        II42_RUNTIME_ACCELERATOR_MAX_SERVICES
+    );
+    for (uint32 i = 0; i < target_count; i++)
+    {
+        uint32 capacity = ii42_runtime_accelerator_target_capacity(
+            &targets[i],
+            targets,
+            target_count
+        );
+
+        if (UINT32_MAX - total < capacity)
+        {
+            total = UINT32_MAX;
+            break;
+        }
+        total += capacity;
+    }
+    for (uint32 i = 0; i < target_count; i++)
+    {
+        if (targets[i].url != NULL)
+        {
+            pfree(targets[i].url);
+        }
+    }
+    if (total == 0)
+    {
+        total = 1;
+    }
+    return Max(Min(total, configured), 1);
 }
 
 static uint32
@@ -6025,7 +6092,7 @@ ii42_runtime_accelerator_score(
 {
     ii42_runtime_accelerator_state entry;
     double batch_ms;
-    double capacity;
+    uint32 capacity;
     double queue_factor;
     TimestampTz now = GetCurrentTimestamp();
     uint32 in_flight = 0;
@@ -6038,7 +6105,7 @@ ii42_runtime_accelerator_score(
     {
         return DBL_MAX;
     }
-    capacity = (double) ii42_runtime_accelerator_target_capacity(
+    capacity = ii42_runtime_accelerator_target_capacity(
         target,
         targets,
         target_count
@@ -6064,8 +6131,12 @@ ii42_runtime_accelerator_score(
             now
         );
     }
+    if (capacity == 0 || in_flight >= capacity)
+    {
+        return DBL_MAX;
+    }
     queue_factor =
-        ((double) (in_flight + 1)) / capacity;
+        ((double) (in_flight + 1)) / (double) capacity;
     return batch_ms * queue_factor;
 }
 
@@ -6076,7 +6147,7 @@ ii42_runtime_accelerator_local_score(uint32 batch_count)
     double batch_ms =
         II42_RUNTIME_ACCELERATOR_UNKNOWN_MS_PER_TEXT *
         (double) Max(batch_count, 1);
-    double capacity = (double) ii42_runtime_accelerator_local_capacity();
+    uint32 capacity = ii42_runtime_accelerator_local_capacity();
     uint32 in_flight = 0;
 
     if (batch_count > ii42_runtime_accelerator_local_max_batch_size())
@@ -6095,11 +6166,15 @@ ii42_runtime_accelerator_local_score(uint32 batch_count)
         }
         LWLockRelease(ii42_runtime_service_lock);
     }
-    if (capacity < 1.0)
+    if (capacity == 0)
     {
-        capacity = 1.0;
+        capacity = 1;
     }
-    return batch_ms * ((double) (in_flight + 1)) / capacity;
+    if (in_flight >= capacity)
+    {
+        return DBL_MAX;
+    }
+    return batch_ms * ((double) (in_flight + 1)) / (double) capacity;
 }
 #endif
 
@@ -6256,7 +6331,6 @@ ii42_runtime_accelerator_note_success(
 {
     ii42_runtime_accelerator_state *entry;
     double elapsed_ms;
-    uint32 observed_parallelism = 1;
 
     if (!ii42_runtime_service_attach_if_possible())
     {
@@ -6269,7 +6343,6 @@ ii42_runtime_accelerator_note_success(
         LWLockRelease(ii42_runtime_service_lock);
         return;
     }
-    observed_parallelism = Max(entry->in_flight, 1);
     if (entry->in_flight > 0)
     {
         entry->in_flight--;
@@ -6289,15 +6362,11 @@ ii42_runtime_accelerator_note_success(
     {
         entry->ewma_batch_ms = ii42_runtime_accelerator_ewma(
             entry->ewma_batch_ms,
-            elapsed_ms / (double) observed_parallelism
+            elapsed_ms
         );
         entry->ewma_ms_per_text = ii42_runtime_accelerator_ewma(
             entry->ewma_ms_per_text,
-            elapsed_ms /
-                (
-                    (double) Max(batch_count, 1) *
-                    (double) observed_parallelism
-                )
+            elapsed_ms / (double) Max(batch_count, 1)
         );
     }
     LWLockRelease(ii42_runtime_service_lock);
@@ -6324,9 +6393,16 @@ ii42_runtime_accelerator_note_connect_failure(const char *url)
     {
         entry->consecutive_failures++;
     }
-    backoff = ii42_runtime_accelerator_backoff_ms(
-        entry->consecutive_failures
-    );
+    if (entry->successes > 0 && entry->consecutive_failures <= 2)
+    {
+        backoff = II42_RUNTIME_ACCELERATOR_BACKPRESSURE_MS;
+    }
+    else
+    {
+        backoff = ii42_runtime_accelerator_backoff_ms(
+            entry->consecutive_failures
+        );
+    }
     entry->next_probe_at = GetCurrentTimestamp() + (TimestampTz) backoff * 1000;
     LWLockRelease(ii42_runtime_service_lock);
 }
@@ -8093,13 +8169,7 @@ ii42_runtime_effective_local_document_pipeline_depth(void)
 uint32
 ii42_runtime_effective_document_pipeline_depth(void)
 {
-    uint32 configured = (uint32) Max(
-        ii42_runtime_document_pipeline_depth,
-        1
-    );
-
-    configured = Min(configured, (uint32) II42_RUNTIME_BUILDER_MAX_INFLIGHT);
-    return Max(configured, 1);
+    return ii42_runtime_accelerator_total_capacity();
 }
 
 static uint32

@@ -120,8 +120,8 @@ These settings are meaningful only when `ii42` is loaded through
 | `ii42.runtime_worker_count` | `2` | Postmaster | Shared inference worker count. |
 | `ii42.runtime_reserve_query_lane` | `on` | Postmaster | Reserve one runtime worker/response lane for foreground queries; turn off only for controlled offline rebuilds. |
 | `ii42.runtime_max_batch_size` | `128` | SIGHUP | Maximum local runtime text batch size, from `1` through `512`. This is also the default remote batch cap for services that do not set their own `max_batch_size`; it is a deployment throughput knob, not part of the model checkout identity. |
-| `ii42.runtime_document_pipeline_depth` | `16` | SIGHUP | Maximum builder-level in-flight document runtime batches per PostgreSQL backend, from `1` through `128`. Remote accelerator requests use this full window; local runtime submissions remain bounded by local document worker slots, with response slots kept as a safety bound. Raise it for controlled offline rebuilds when local and remote accelerators have enough capacity. |
-| `ii42.runtime_accelerators` | `[]` | SIGHUP | JSON array of optional remote II-42 runtime services. Empty means local runtime only. Service objects accept `url`, optional positive integer `weight`, and optional positive integer `max_batch_size`. `weight` is a parallel slot-capacity hint; a service without `weight` starts as one schedulable slot. `max_batch_size` is that service's per-request batch cap. Without `max_batch_size`, the service uses `ii42.runtime_max_batch_size`. |
+| `ii42.runtime_document_pipeline_depth` | `16` | SIGHUP | Maximum builder-level in-flight document runtime batches per PostgreSQL backend, from `1` through `4096`. The effective depth is capped by the sum of the local runtime window and all configured remote accelerator `weight` windows. Raise it for controlled offline rebuilds when local and remote accelerators have enough capacity. |
+| `ii42.runtime_accelerators` | `[]` | SIGHUP | JSON array of optional remote II-42 runtime services. Empty means local runtime only. Service objects accept `url`, optional positive integer `weight`, and optional positive integer `max_batch_size`. `weight` is a per-service outstanding request window hint, from `1` through `4096`; a service without `weight` starts as one schedulable slot. `max_batch_size` is that service's per-request batch cap. Without `max_batch_size`, the service uses `ii42.runtime_max_batch_size`. |
 | `ii42.onnxruntime_session_cache_size` | `1` | Postmaster | Per-worker bounded model-session LRU, from `0` through `16`. |
 | `ii42.runtime_liveness_timeout` | `5min` | Postmaster | ONNX execution liveness guard; `0` disables it. |
 | `ii42.onnxruntime_intra_op_threads` | `0` | Postmaster | Per-worker ONNX CPU thread cap; `0` uses the product auto policy. |
@@ -137,15 +137,19 @@ Remote runtime services are configured as a JSON array:
 ii42.runtime_accelerators = '[{"url":"http://127.0.0.1:8042"}]'
 ```
 
-Use `weight` only when a remote service intentionally exposes several parallel
-inference slots. It is a capacity hint, not a speed priority or a fixed dispatch
-ratio. A service with four runtime workers should normally use `weight=4`;
-without a `weight`, a remote service starts as one schedulable slot. Use
+Use `weight` only to describe how many outstanding requests PostgreSQL may keep
+open against a remote service. It is a capacity hint, not a speed priority or a
+fixed dispatch ratio. For low-latency, large-batch services this may be close to
+the worker count; for high-latency CPU services using tiny batches it often must
+be much higher than the worker count to keep the endpoint busy. Without a
+`weight`, a remote service starts as one schedulable slot. Use
 `max_batch_size` for each service's real request-size limit; the builder forms
 variable-size batches so a smaller service is still used when larger services
 are busy. The local runtime contributes its available document worker slots,
-subject to the query lane reservation. All lanes share one scheduler: each
-PostgreSQL backend reads the shared runtime control metrics
+plus its bounded pending window, subject to the query lane reservation. The
+effective builder pipeline is capped by the total lane capacity so saturated
+lanes stop receiving new batches until completions free slots. All lanes share
+one scheduler: each PostgreSQL backend reads the shared runtime control metrics
 and estimates the next batch from recent EWMA milliseconds per text, current
 in-flight requests, slot capacity, service batch cap, and failure backoff. The
 builder retires completed runtime batches out of order into a bounded reorder
@@ -153,9 +157,9 @@ buffer, then applies them to the index in original sequence order. This keeps a
 slow remote service from blocking unrelated fast completions while preserving
 document order in `doc_pairs` and `doc_starts`.
 
-The following configuration gives each Spark service four initial slots and a
-32-document request cap, while actual routing still shifts to whichever lane
-has recently finished compatible batches fastest:
+The following configuration lets each Spark service accept up to four
+outstanding requests and a 32-document request cap, while actual routing still
+shifts to whichever lane has recently finished compatible batches fastest:
 
 ```conf
 ii42.runtime_accelerators = '[{"url":"http://spark-1:18042","weight":4,"max_batch_size":32},{"url":"http://spark-2:18042","weight":4,"max_batch_size":32}]'

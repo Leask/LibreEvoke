@@ -44,7 +44,9 @@ constexpr int DEFAULT_PORT = 8042;
 constexpr int DEFAULT_MAX_BATCH_SIZE = 128;
 constexpr int MAX_BATCH_SIZE = 512;
 constexpr int DEFAULT_WORKER_COUNT = 1;
+constexpr int MAX_WORKER_COUNT = 128;
 constexpr int MAX_QUEUE_DEPTH = 1024;
+constexpr int LISTEN_BACKLOG = 1024;
 constexpr size_t DEFAULT_MAX_REQUEST_BYTES = 1U << 20;
 constexpr size_t RUNTIME_TRANSPORT_MAX_BYTES = 65535;
 constexpr const char *JSON_CONTENT_TYPE = "application/json";
@@ -1808,7 +1810,7 @@ public:
     )
         : options_(std::move(options)), model_(std::move(model))
     {
-        worker_count_ = std::clamp(options_.worker_count, 1, 64);
+        worker_count_ = std::clamp(options_.worker_count, 1, MAX_WORKER_COUNT);
         max_queue_depth_ = options_.max_queue_depth;
         if (max_queue_depth_ <= 0) {
             max_queue_depth_ = std::clamp(worker_count_ * 6, 8, 256);
@@ -2647,7 +2649,7 @@ int bind_listener(const std::string &host, int port)
         close(fd);
         throw std::runtime_error("could not bind listener: " + error);
     }
-    if (listen(fd, 128) < 0) {
+    if (listen(fd, LISTEN_BACKLOG) < 0) {
         std::string error = std::strerror(errno);
         close(fd);
         throw std::runtime_error("could not listen: " + error);

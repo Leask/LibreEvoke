@@ -313,10 +313,9 @@ typedef struct ii42_am_semantic_builder
     bool pending_document_ends[II42_RUNTIME_SERVICE_MAX_BATCH_SIZE];
     size_t pending_count;
     size_t pending_bytes;
-    ii42_am_semantic_inflight inflight[II42_AM_SEMANTIC_MAX_INFLIGHT];
+    ii42_am_semantic_inflight *inflight;
     uint32 inflight_count;
-    ii42_am_semantic_completion
-        completions[II42_AM_SEMANTIC_MAX_INFLIGHT];
+    ii42_am_semantic_completion *completions;
     uint32 completion_count;
     uint64 next_submit_sequence;
     uint64 next_apply_sequence;
@@ -6293,6 +6292,12 @@ ii42_am_semantic_builder_begin(
     }
 
     builder = palloc0(sizeof(*builder));
+    builder->inflight = palloc0(
+        sizeof(*builder->inflight) * II42_AM_SEMANTIC_MAX_INFLIGHT
+    );
+    builder->completions = palloc0(
+        sizeof(*builder->completions) * II42_AM_SEMANTIC_MAX_INFLIGHT
+    );
     builder->memory_context = CurrentMemoryContext;
     builder->index_relation = indexRelation;
     builder->index_oid = RelationGetRelid(indexRelation);
@@ -8487,13 +8492,25 @@ ii42_am_semantic_builder_abort(ii42_am_build_state *build_state)
 
     if (builder != NULL)
     {
-        for (uint32 i = 0; i < II42_AM_SEMANTIC_MAX_INFLIGHT; i++)
+        if (builder->inflight != NULL)
         {
-            ii42_am_semantic_inflight_clear(builder, &builder->inflight[i]);
-            ii42_am_semantic_completion_clear(
-                builder,
-                &builder->completions[i]
-            );
+            for (uint32 i = 0; i < II42_AM_SEMANTIC_MAX_INFLIGHT; i++)
+            {
+                ii42_am_semantic_inflight_clear(
+                    builder,
+                    &builder->inflight[i]
+                );
+            }
+        }
+        if (builder->completions != NULL)
+        {
+            for (uint32 i = 0; i < II42_AM_SEMANTIC_MAX_INFLIGHT; i++)
+            {
+                ii42_am_semantic_completion_clear(
+                    builder,
+                    &builder->completions[i]
+                );
+            }
         }
         builder->inflight_count = 0;
         builder->completion_count = 0;
