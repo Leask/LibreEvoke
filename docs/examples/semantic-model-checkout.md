@@ -22,7 +22,11 @@ The manifest declares:
 - tokenizer and input/output limits;
 - atom namespace and scoring profile;
 - relative artifact paths and SHA-256 digests;
-- permitted execution providers.
+- runtime ABI and tensor input/output compatibility.
+
+Execution provider selection, provider-specific options, and batching limits are
+runtime deployment policy. They are not part of model identity and are not
+declared by the checkout.
 
 Artifact paths must remain inside the checkout. Keep the directory writable
 only by the PostgreSQL deployment administrator. Database application roles

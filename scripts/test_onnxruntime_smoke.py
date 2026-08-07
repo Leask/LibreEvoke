@@ -99,7 +99,7 @@ def smoke_sql() -> str:
                     <> 'bounded_affinity_worker_pool'
                 OR service_status->>'queue_timeout_policy' <> 'none'
                 OR (service_status->>'queue_capacity')::int <= 0
-                OR (service_status->>'document_queue_limit')::int <> 4 THEN
+                OR (service_status->>'document_queue_limit')::int <> 16 THEN
                 RAISE EXCEPTION
                     'shared runtime worker pool is not ready: %',
                     service_status;

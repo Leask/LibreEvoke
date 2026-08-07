@@ -3248,7 +3248,6 @@ DECLARE
     declared_address text;
     runtime_address text;
     runtime_address_type text;
-    runtime_parameters jsonb;
     runtime_error text;
     runtime_service jsonb;
     checkout_signature text;
@@ -3264,9 +3263,13 @@ BEGIN
     manifest := ii42_index_checkout_manifest_internal(checkout_path);
     checkout_signature :=
         ii42_checkout_manifest_signature_internal(manifest);
-    IF manifest ? 'runtime_parameters'
-        AND jsonb_typeof(manifest->'runtime_parameters') <> 'object' THEN
-        RAISE EXCEPTION 'ii42 runtime_parameters must be a JSON object';
+    IF manifest ? 'runtime_parameters' THEN
+        RAISE EXCEPTION
+            'ii42 runtime_parameters is not a model manifest field'
+            USING HINT =
+                'Move batching and provider settings to runtime server or '
+                || 'PostgreSQL runtime configuration, then republish the '
+                || 'checkout.';
     END IF;
 
     runtime := manifest->>'runtime';
@@ -3291,10 +3294,6 @@ BEGIN
             THEN 'server_local_artifact'
         ELSE 'model_checkout'
     END;
-    runtime_parameters := COALESCE(
-        manifest->'runtime_parameters',
-        '{}'::jsonb
-    ) || runtime_overrides;
     runtime_service := ii42_runtime_service_status();
     runtime_error := CASE
         WHEN runtime IS DISTINCT FROM 'onnxruntime' THEN
@@ -3322,7 +3321,7 @@ BEGIN
         'runtime_service', runtime_service,
         'runtime_address', runtime_address,
         'runtime_address_type', runtime_address_type,
-        'runtime_parameters', runtime_parameters,
+        'runtime_options', runtime_overrides,
         'runtime_io', manifest->'runtime_io',
         'runtime_output', manifest->'runtime_output',
         'atom_space', manifest#>>'{index_compatibility,atom_space}',
@@ -3895,8 +3894,11 @@ DECLARE
     result_item jsonb;
     input_count int4;
     max_batch_size int4;
+    max_batch_bytes int4 := 65535;
     chunk_start int4;
     chunk_end int4;
+    chunk_bytes int4;
+    text_bytes int4;
     chunk_count int4;
     batch_offset int4;
     caller_name name;
@@ -3987,21 +3989,40 @@ BEGIN
     END IF;
 
     max_batch_size := LEAST(
-        32,
+        512,
         GREATEST(
             1,
             COALESCE(
-                NULLIF(manifest#>>'{runtime_parameters,max_batch_size}', '')::int4,
-                32
+                NULLIF(current_setting('ii42.runtime_max_batch_size', true), '')::int4,
+                128
             )
         )
     );
     chunk_start := 1;
     WHILE chunk_start <= input_count LOOP
-        chunk_end := LEAST(
-            input_count,
-            chunk_start + max_batch_size - 1
-        );
+        chunk_end := chunk_start;
+        chunk_bytes := 0;
+        WHILE chunk_end <= input_count
+            AND chunk_end < chunk_start + max_batch_size LOOP
+            text_bytes := octet_length(input_texts[chunk_end]) + 1;
+            IF text_bytes > max_batch_bytes THEN
+                RAISE EXCEPTION
+                    'ii42 model input text % exceeds runtime transport limit',
+                    chunk_end
+                    USING DETAIL = format(
+                        'text_bytes=%s total_limit=%s bytes',
+                        text_bytes,
+                        max_batch_bytes
+                    );
+            END IF;
+            IF chunk_end > chunk_start
+                AND chunk_bytes + text_bytes > max_batch_bytes THEN
+                EXIT;
+            END IF;
+            chunk_bytes := chunk_bytes + text_bytes;
+            chunk_end := chunk_end + 1;
+        END LOOP;
+        chunk_end := chunk_end - 1;
         chunk_count := chunk_end - chunk_start + 1;
         onnx_result := ii42_runtime_service_document_atoms_batch(
             runtime_config->>'model_path',

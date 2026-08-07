@@ -210,13 +210,6 @@ def benchmark_runtime_batch_encoding(
     model_path: Path,
     text_count: int = 64,
 ) -> dict[str, Any]:
-    manifest = json.loads(
-        (model_path / 'manifest.json').read_text(encoding='utf-8')
-    )
-    manifest_batch_size = int(
-        manifest.get('runtime_parameters', {}).get('max_batch_size', 32)
-    )
-    batch_size = max(1, min(32, manifest_batch_size))
     texts = [
         f'{DEFAULT_QUERIES[i % len(DEFAULT_QUERIES)]} document {i}'
         for i in range(text_count)
@@ -224,6 +217,10 @@ def benchmark_runtime_batch_encoding(
 
     cur.execute('SELECT ii42_runtime_service_status()')
     single_before = cur.fetchone()[0]
+    batch_size = max(
+        1,
+        min(128, int(single_before.get('max_supported_batch_size', 128))),
+    )
     started = time.perf_counter()
     single_results: list[dict[str, Any]] = []
     for text_value in texts:

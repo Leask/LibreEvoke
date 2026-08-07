@@ -52,21 +52,58 @@ turn it off to let document encoding fill the configured worker pool.
 `ii42.runtime_accelerators` accepts a JSON array of optional remote II-42
 runtime services. An empty array uses only the local runtime. Non-empty arrays
 declare additive services for document build and maintenance batches: the
-existing async build pipeline sends compatible batches to configured services
-round-robin, and falls back to local workers when a service cannot accept or
-complete a request. Configured services must prove that they hold the same
-checkout signature and runtime precision before returning atoms.
+existing async build pipeline sends compatible batches to the currently best
+available lane. Configured services must prove that they hold the same checkout
+signature and runtime precision before returning atoms.
+
+Service objects accept optional positive integer `weight` and `max_batch_size`
+fields. Weighting is a parallel slot-capacity hint, not a speed priority or a
+fixed dispatch ratio. A service with four runtime workers should normally use
+`weight=4`; without a `weight`, a remote service starts as one schedulable
+slot. `max_batch_size` is the service's per-request batch cap; without it the
+service uses `ii42.runtime_max_batch_size`. The builder forms variable-size
+batches so a smaller service remains eligible when larger lanes are busy. The
+local runtime contributes its available document worker slots, subject to the
+query lane reservation. All lanes share one
+scheduler: each PostgreSQL backend reads the shared runtime control metrics and
+estimates the next batch from recent EWMA milliseconds per text, current
+in-flight requests, slot capacity, service batch cap, and failure backoff.
+Faster lanes naturally receive more work after they prove it through successful
+batches.
+
+Build-time batch completion is not FIFO-bound. Runtime batches carry an
+internal sequence; completed batches can retire from their runtime handle out of
+order and release scheduler capacity, while the builder writes semantic rows to
+the index only after all earlier sequences are available. A slow service can
+therefore delay only the document range it accepted, instead of holding the
+whole backend pipeline behind the oldest in-flight request.
 
 The remote list is failure-tolerant by design. An unreachable service, a
 service restarting while a request is in flight, or a service returning an
 error does not make the index build fail; the dispatcher uses another
 configured service when possible and otherwise falls back to local runtime
-workers for that batch. Failed endpoints are not permanently removed. Each
-backend applies a short exponential backoff and then probes the URL again on a
-later document batch, allowing recovered services to rejoin automatically.
-The local document runtime remains in the same scheduling pool as the remote
-services, so a Mac with CoreML and two configured GPU runtime servers can use
-all three acceleration lanes during a build.
+workers for that batch. Failed endpoints are not permanently removed. The
+shared control plane records a short exponential backoff and later document
+batches probe the URL again, allowing recovered services to rejoin
+automatically. The local document runtime remains an equal candidate pool
+member. Explicit weights are only needed when an operator wants to cap or
+pre-size a service differently from the automatic exploration window. Actual
+routing can shift when a service proves faster, becomes slow, gets busy,
+restarts, or returns errors. Local CoreML also covers the case where no
+configured remote accepts a batch.
+
+HTTP 503 from a runtime service is treated as backpressure, not as a service
+fault. The dispatcher records a short cooling interval and immediately tries
+another eligible remote or the local lane for that batch. Other non-200
+responses and transport failures use exponential backoff.
+
+`ii42.runtime_document_pipeline_depth` controls builder-level in-flight
+document batches. Remote accelerator requests can use that full window because
+they do not occupy local runtime response slots. Local runtime submissions stay
+bounded by local document worker slots, with response slots still acting as a
+hard safety bound. Increasing the builder pipeline for multi-GPU rebuilds
+therefore does not let one backend queue a long tail of slow local CPU batches
+ahead of faster remote results.
 
 If preload, arena, model checkout, provider, or runtime contract is invalid,
 `ii42_index_status(...)` reports a blocker and `ii42_search(...)` fails closed.
@@ -89,35 +126,32 @@ it is an accelerated product path rather than proof that the whole graph ran on
 CoreML. CPU execution is a compatibility fallback for the selected precision
 contract; deployments that care about provider-to-provider numeric drift must
 run the provider matrix and representative build/parity gates on each target
-host. The model checkout does not carry a provider setting; runtime provider
-policy is always `auto`.
+host. The model checkout does not carry provider, batch-size, or provider-option
+settings; runtime provider policy is always `auto`, and batching is configured
+by the PostgreSQL runtime or the external runtime server.
 
 On macOS, CoreML provider setup disables Apple unified activity logging inside
 runtime workers before the first CoreML session is created. CoreML compilation
 can otherwise crash a forked PostgreSQL background worker inside
 CoreAnalytics/os_log before ONNX Runtime can return an error. CoreML defaults
 to `MLComputeUnits=CPUAndGPU` with `RequireStaticInputShapes=1` through ONNX
-Runtime provider options. Deployments can override this with manifest
-`runtime_parameters.coreml_compute_units`, set
-`coreml_require_static_input_shapes=false` to test a larger dynamic-shape
-offload surface, or use `coreml_model_cache_directory` for precompiled CoreML
-cache reuse. The older `coreml_use_legacy_flags=true` path is rejected for
-`runtime_precision=fp16` because it cannot carry the keyed low-precision
-contract.
+Runtime provider options. These are runtime placement defaults, not model
+checkout fields.
 
 The external runtime daemon is `build/ii42-runtime-server`, built with
-`make runtime-server`. It is a C++ loopback-first service that loads one
-checkout, exposes `/health`, `/v1/models`, and `/v1/encode`, and dynamically
-combines compatible encode requests up to the checkout batch limit across one
-or more dispatcher lanes. It delegates execution to the installed PostgreSQL
-ii42 C runtime worker through the extension-owned
-`ii42_runtime_service_atoms_batch_internal(...)` wrapper, so provider
-selection, precision enforcement, artifact validation, and atom output checks
-stay identical to local index builds. HTTP, queueing, and dynamic
-batching live in C++; inference semantics remain in the shared C extension
-runtime. The PostgreSQL dispatcher consumes `ii42.runtime_accelerators` for
-document build and maintenance batches only; foreground query encoding remains
-local so query latency and relation-owned contract checks stay bounded.
+`make runtime-server`. It exposes `/health`, `/v1/models`, and `/v1/encode`,
+and dynamically combines compatible document encode requests up to the service
+batch limit across one or more dispatcher lanes. It runs in direct mode: one
+model checkout, no PostgreSQL postmaster, no relation storage, no extension SQL
+installation, and no `--dsn`. Because it has no PostgreSQL dependency, the
+coordinator must pass the checkout signature for the exact model checkout at
+startup with `--checkout-signature` or `II42_CHECKOUT_SIGNATURE`.
+
+The direct service currently supports document encoding for build and
+maintenance acceleration. The PostgreSQL dispatcher consumes
+`ii42.runtime_accelerators` for document build and maintenance batches only;
+foreground query encoding remains local so query latency and relation-owned
+contract checks stay bounded.
 
 ## Query Execution
 

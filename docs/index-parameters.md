@@ -119,7 +119,9 @@ These settings are meaningful only when `ii42` is loaded through
 | `ii42.sae_model_path` | empty | SIGHUP | Optional server-wide override for the bundled milestone checkout. |
 | `ii42.runtime_worker_count` | `2` | Postmaster | Shared inference worker count. |
 | `ii42.runtime_reserve_query_lane` | `on` | Postmaster | Reserve one runtime worker/response lane for foreground queries; turn off only for controlled offline rebuilds. |
-| `ii42.runtime_accelerators` | `[]` | SIGHUP | JSON array of optional remote II-42 runtime services. Empty means local runtime only. |
+| `ii42.runtime_max_batch_size` | `128` | SIGHUP | Maximum local runtime text batch size, from `1` through `512`. This is also the default remote batch cap for services that do not set their own `max_batch_size`; it is a deployment throughput knob, not part of the model checkout identity. |
+| `ii42.runtime_document_pipeline_depth` | `16` | SIGHUP | Maximum builder-level in-flight document runtime batches per PostgreSQL backend, from `1` through `128`. Remote accelerator requests use this full window; local runtime submissions remain bounded by local document worker slots, with response slots kept as a safety bound. Raise it for controlled offline rebuilds when local and remote accelerators have enough capacity. |
+| `ii42.runtime_accelerators` | `[]` | SIGHUP | JSON array of optional remote II-42 runtime services. Empty means local runtime only. Service objects accept `url`, optional positive integer `weight`, and optional positive integer `max_batch_size`. `weight` is a parallel slot-capacity hint; a service without `weight` starts as one schedulable slot. `max_batch_size` is that service's per-request batch cap. Without `max_batch_size`, the service uses `ii42.runtime_max_batch_size`. |
 | `ii42.onnxruntime_session_cache_size` | `1` | Postmaster | Per-worker bounded model-session LRU, from `0` through `16`. |
 | `ii42.runtime_liveness_timeout` | `5min` | Postmaster | ONNX execution liveness guard; `0` disables it. |
 | `ii42.onnxruntime_intra_op_threads` | `0` | Postmaster | Per-worker ONNX CPU thread cap; `0` uses the product auto policy. |
@@ -135,33 +137,74 @@ Remote runtime services are configured as a JSON array:
 ii42.runtime_accelerators = '[{"url":"http://127.0.0.1:8042"}]'
 ```
 
-Start a local C++ runtime service with:
+Use `weight` only when a remote service intentionally exposes several parallel
+inference slots. It is a capacity hint, not a speed priority or a fixed dispatch
+ratio. A service with four runtime workers should normally use `weight=4`;
+without a `weight`, a remote service starts as one schedulable slot. Use
+`max_batch_size` for each service's real request-size limit; the builder forms
+variable-size batches so a smaller service is still used when larger services
+are busy. The local runtime contributes its available document worker slots,
+subject to the query lane reservation. All lanes share one scheduler: each
+PostgreSQL backend reads the shared runtime control metrics
+and estimates the next batch from recent EWMA milliseconds per text, current
+in-flight requests, slot capacity, service batch cap, and failure backoff. The
+builder retires completed runtime batches out of order into a bounded reorder
+buffer, then applies them to the index in original sequence order. This keeps a
+slow remote service from blocking unrelated fast completions while preserving
+document order in `doc_pairs` and `doc_starts`.
+
+The following configuration gives each Spark service four initial slots and a
+32-document request cap, while actual routing still shifts to whichever lane
+has recently finished compatible batches fastest:
+
+```conf
+ii42.runtime_accelerators = '[{"url":"http://spark-1:18042","weight":4,"max_batch_size":32},{"url":"http://spark-2:18042","weight":4,"max_batch_size":32}]'
+```
+
+`build/ii42-runtime-server` is the direct external runtime service. It loads
+one model checkout, validates artifact hashes, selects the ONNX Runtime
+provider locally, and serves document `/v1/encode` without starting
+PostgreSQL. Pass the coordinator database checkout signature explicitly:
 
 ```sh
 make runtime-server
 build/ii42-runtime-server \
-    --dsn 'dbname=postgres' \
     --model-path /path/to/checkout \
+    --checkout-signature "$CHECKOUT_SIGNATURE" \
     --runtime-precision fp16 \
     --host 127.0.0.1 \
-    --port 8042
+    --port 8042 \
+    --max-batch-size 128 \
+    --worker-count 4
 ```
+
+The direct service is intentionally document-mode only. Foreground query
+encoding remains local to the PostgreSQL runtime because relation-owned query
+contracts and latency admission stay in the database backend.
 
 Each service must reject requests whose `checkout_signature` does not match
 the model it has loaded, or whose `runtime_precision` does not match the
 service precision. The service list is an additive acceleration contract for
 document build and maintenance batches: remote services must not replace
-relation-owned postings or model-contract authority, and local workers remain
-the fallback execution surface. Foreground query encoding continues to use the
-local shared runtime. Remote services are allowed to be temporarily
-unreachable: connection failures, restarts, and non-200 responses make the
-current batch try another configured service or fall back to local workers.
-Failed services are only backed off for a short per-backend interval; later
-document batches probe them again, so a recovered service automatically rejoins
-the acceleration pool without rebuilding the index or changing configuration.
-When remote services are configured, the local document runtime remains an
-ordinary member of the scheduling pool; document batches are spread across
-local and remote lanes instead of treating the local runtime as fallback-only.
+relation-owned postings or model-contract authority. Foreground query encoding
+continues to use the local shared runtime. Remote services are allowed to be
+temporarily unreachable: connection failures, restarts, and non-200 responses
+make the current batch try another configured service or the local lane.
+Failed services are only backed off for a short shared interval; later document
+batches probe them again, so a recovered service automatically rejoins the
+acceleration pool without rebuilding the index or changing configuration. When
+remote services are configured, the local document runtime remains an equal
+candidate pool member and also covers the case where all remotes are
+unavailable or currently slower than local execution.
+
+Single large-index builds need enough in-flight document batches to keep
+multiple accelerators busy. Increase `ii42.runtime_document_pipeline_depth`
+for offline multi-GPU rebuilds after verifying shared memory and service
+capacity. This is a builder pipeline window, not a local response-slot count:
+remote accelerator handles can exceed local response capacity, while local
+fallback remains capped by local document worker slots to avoid building a
+slow local queue ahead of faster remote results. Local response capacity still
+acts as a hard safety bound.
 
 Minimal semantic deployment:
 

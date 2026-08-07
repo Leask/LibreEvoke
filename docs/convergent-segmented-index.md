@@ -2,7 +2,7 @@
 
 Status: implemented and beta-qualified product architecture
 
-Design version: 1.55
+Design version: 1.58
 
 Baseline tag: `ii42-pre-convergent-segments-20260730`
 
@@ -2039,7 +2039,7 @@ The index relation and PostgreSQL shared buffers own durable corpus data.
 Shared memory contains only:
 
 - manifest and directory warm metadata;
-- bounded model runtime state, currently governed by runtime ABI version 17;
+- bounded model runtime state, currently governed by runtime ABI version 23;
 - bounded query workspaces;
 - optional immutable hot-term cache metadata.
 

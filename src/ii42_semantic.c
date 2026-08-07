@@ -52,6 +52,7 @@
 #include "utils/jsonb.h"
 #include "utils/lsyscache.h"
 #include "utils/memutils.h"
+#include "utils/numeric.h"
 #include "utils/snapmgr.h"
 #include "utils/syscache.h"
 #include "utils/timestamp.h"
@@ -72,11 +73,16 @@
 #define SBMX_CANDIDATE_RESULT_COLS 22
 #define II42_CHECKOUT_MAX_MANIFEST_BYTES (16 * 1024 * 1024)
 #define II42_CHECKOUT_MAX_ARTIFACT_TEXT_BYTES (64 * 1024 * 1024)
-#define II42_RUNTIME_ACCELERATOR_MAX_SERVICES 16U
 #define II42_RUNTIME_ACCELERATOR_CONNECT_TIMEOUT_MS 1000
 #define II42_RUNTIME_ACCELERATOR_TIMEOUT_SECONDS 30
+#define II42_RUNTIME_ACCELERATOR_BACKPRESSURE_MS 100
 #define II42_RUNTIME_ACCELERATOR_BACKOFF_MIN_MS 1000
 #define II42_RUNTIME_ACCELERATOR_BACKOFF_MAX_MS 30000
+#define II42_RUNTIME_ACCELERATOR_RETRY_LIMIT 4
+#define II42_RUNTIME_ACCELERATOR_REQUIRED_RETRY_LIMIT 60
+#define II42_RUNTIME_ACCELERATOR_STALE_INFLIGHT_MS \
+    (II42_RUNTIME_ACCELERATOR_TIMEOUT_SECONDS * 2000)
+#define II42_RUNTIME_ACCELERATOR_UNKNOWN_MS_PER_TEXT 1.0
 extern int ii42_onnxruntime_session_cache_size;
 int ii42_onnxruntime_session_cache_size = 1;
 extern int ii42_onnxruntime_intra_op_threads;
@@ -84,6 +90,10 @@ int ii42_onnxruntime_intra_op_threads = 0;
 extern bool ii42_onnxruntime_document_cpu_mem_arena;
 bool ii42_onnxruntime_document_cpu_mem_arena = false;
 int ii42_runtime_worker_count = 2;
+int ii42_runtime_max_batch_size =
+    II42_RUNTIME_SERVICE_DEFAULT_MAX_BATCH_SIZE;
+int ii42_runtime_document_pipeline_depth =
+    II42_RUNTIME_SERVICE_DEFAULT_DOCUMENT_PIPELINE_DEPTH;
 int ii42_runtime_liveness_timeout_ms = 300000;
 bool ii42_runtime_reserve_query_lane = true;
 char *ii42_runtime_accelerators = NULL;
@@ -92,7 +102,11 @@ ii42_runtime_service_control *ii42_runtime_service = NULL;
 LWLock *ii42_runtime_service_lock = NULL;
 
 static uint32 ii42_runtime_service_configured_workers(void);
-static uint32 ii42_runtime_accelerator_cursor = 0;
+static uint32 ii42_runtime_service_pending_document_requests_locked(void);
+static uint32 ii42_runtime_service_active_document_workers_locked(void);
+static uint32 ii42_runtime_service_max_document_workers_for_ready(
+    uint32 ready_workers
+);
 #ifdef II42_ENABLE_ONNXRUNTIME
 static uint32 ii42_runtime_active_worker_id =
     II42_RUNTIME_SERVICE_INVALID_WORKER_SLOT;
@@ -111,15 +125,12 @@ typedef struct Ii42CheckoutArtifactIdentity
     int64 ctime_nsec;
 } Ii42CheckoutArtifactIdentity;
 
-typedef struct Ii42RuntimeAcceleratorHealth
+typedef struct Ii42RuntimeAcceleratorTarget
 {
     char *url;
-    uint32 failures;
-    TimestampTz next_probe_at;
-} Ii42RuntimeAcceleratorHealth;
-
-static Ii42RuntimeAcceleratorHealth
-    ii42_runtime_accelerator_health[II42_RUNTIME_ACCELERATOR_MAX_SERVICES];
+    uint32 weight;
+    uint32 max_batch_size;
+} Ii42RuntimeAcceleratorTarget;
 
 #define II42_CHECKOUT_VALIDATION_CACHE_LIMIT 16
 
@@ -1301,42 +1312,6 @@ ii42_checkout_parse_int32_setting(
     return (int32) parsed;
 }
 
-static bool
-ii42_checkout_parse_bool_setting(
-    const char *value,
-    const char *setting,
-    bool fallback)
-{
-    if (value == NULL)
-    {
-        return fallback;
-    }
-    if (strcmp(value, "1") == 0 ||
-        pg_strcasecmp(value, "true") == 0 ||
-        pg_strcasecmp(value, "on") == 0 ||
-        pg_strcasecmp(value, "yes") == 0)
-    {
-        return true;
-    }
-    if (strcmp(value, "0") == 0 ||
-        pg_strcasecmp(value, "false") == 0 ||
-        pg_strcasecmp(value, "off") == 0 ||
-        pg_strcasecmp(value, "no") == 0)
-    {
-        return false;
-    }
-    ereport(
-        ERROR,
-        (
-            errmsg("invalid II-42 runtime setting"),
-            errdetail(
-                "%s must be a boolean value.",
-                setting)
-        )
-    );
-    pg_unreachable();
-}
-
 #ifdef II42_ENABLE_ONNXRUNTIME
 static int32
 ii42_checkout_jsonb_int_key(
@@ -1388,26 +1363,6 @@ ii42_checkout_jsonb_int_path(
         fallback,
         min_value,
         max_value);
-}
-
-static bool
-ii42_checkout_jsonb_bool_path(
-    Datum jsonb_value,
-    const char *path0,
-    const char *path1,
-    bool fallback)
-{
-    char *value;
-    char setting[128];
-
-    value = ii42_checkout_jsonb_text_path(
-        jsonb_value,
-        path0,
-        path1,
-        fallback ? "true" : "false"
-    );
-    snprintf(setting, sizeof(setting), "%s.%s", path0, path1);
-    return ii42_checkout_parse_bool_setting(value, setting, fallback);
 }
 
 static double
@@ -1517,6 +1472,7 @@ ii42_checkout_validate_manifest_shape(
         "AND NULLIF($1->>'model_id', '') IS NOT NULL "
         "AND ($2 IS NULL OR $1->>'model_id' = $2) "
         "AND $1->>'api_version' = 'ii42_model_v1' "
+        "AND NOT ($1 ? 'runtime_parameters') "
         "AND NULLIF($1->>'encoder_type', '') IS NOT NULL "
         "AND $1->>'runtime' = 'onnxruntime' "
         "AND $1->>'runtime_abi' = 'ii42_p2_unified_text_atoms_v2' "
@@ -1608,7 +1564,8 @@ ii42_checkout_validate_manifest_shape(
                 errdetail(
                     "manifest.json must use schema_version=1, "
                     "api_version=ii42_model_v1, and contain model_id, "
-                    "encoder_type, runtime, latent_dims, and "
+                    "encoder_type, runtime, latent_dims, and no "
+                    "runtime_parameters field. It must contain "
                     "index_compatibility.atom_space/scoring. Manifests must "
                     "use runtime=onnxruntime, "
                     "runtime_abi=ii42_p2_unified_text_atoms_v2, "
@@ -1964,6 +1921,15 @@ ii42_append_json_string(StringInfo out, const char *value)
 }
 
 static int
+ii42_runtime_effective_max_batch_size(void)
+{
+    return (int) Min(
+        Max(ii42_runtime_max_batch_size, 1),
+        II42_RUNTIME_SERVICE_MAX_BATCH_SIZE
+    );
+}
+
+static int
 ii42_runtime_effective_intra_op_threads(void)
 {
     long processor_count;
@@ -2018,6 +1984,52 @@ ii42_runtime_record_worker_termination_locked(
     {
         worker->runtime_liveness_timeouts++;
         ii42_runtime_service->runtime_liveness_timeouts++;
+    }
+}
+
+static void
+ii42_runtime_precision_normalize(
+    const char *runtime_precision,
+    char out[II42_RUNTIME_SERVICE_PRECISION_MAX_BYTES]
+)
+{
+    size_t len;
+
+    if (runtime_precision == NULL || runtime_precision[0] == '\0')
+    {
+        runtime_precision = II42_RUNTIME_PRECISION_FP16;
+    }
+    len = strlen(runtime_precision);
+    if (len == 0 ||
+        len >= II42_RUNTIME_SERVICE_PRECISION_MAX_BYTES)
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                errmsg("unsupported ii42 runtime precision"),
+                errdetail("runtime_precision=%s", runtime_precision)
+            )
+        );
+    }
+    for (size_t i = 0; i <= len; i++)
+    {
+        out[i] = (char) tolower((unsigned char) runtime_precision[i]);
+    }
+    if (strcmp(out, II42_RUNTIME_PRECISION_FP16) != 0 &&
+        strcmp(out, II42_RUNTIME_PRECISION_FP32) != 0)
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                errmsg("unsupported ii42 runtime precision"),
+                errdetail(
+                    "runtime_precision must be one of fp16 or fp32, got %s",
+                    out
+                )
+            )
+        );
     }
 }
 
@@ -2606,10 +2618,6 @@ ii42_ort_cache_apply_size_limit(const OrtApi *ort, int max_sessions)
     }
 }
 
-typedef OrtStatus *(ORT_API_CALL *Ii42OrtAppendCoreMLFn)(
-    OrtSessionOptions *options,
-    uint32_t coreml_flags);
-
 static void
 ii42_ort_prepare_coreml_process(void)
 {
@@ -2637,52 +2645,6 @@ ii42_ort_prepare_coreml_process(void)
         }
     }
 #endif
-}
-
-static void
-ii42_runtime_precision_normalize(
-    const char *runtime_precision,
-    char out[II42_RUNTIME_SERVICE_PRECISION_MAX_BYTES]
-)
-{
-    size_t len;
-
-    if (runtime_precision == NULL || runtime_precision[0] == '\0')
-    {
-        runtime_precision = II42_RUNTIME_PRECISION_FP16;
-    }
-    len = strlen(runtime_precision);
-    if (len == 0 ||
-        len >= II42_RUNTIME_SERVICE_PRECISION_MAX_BYTES)
-    {
-        ereport(
-            ERROR,
-            (
-                errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-                errmsg("unsupported ii42 runtime precision"),
-                errdetail("runtime_precision=%s", runtime_precision)
-            )
-        );
-    }
-    for (size_t i = 0; i <= len; i++)
-    {
-        out[i] = (char) tolower((unsigned char) runtime_precision[i]);
-    }
-    if (strcmp(out, II42_RUNTIME_PRECISION_FP16) != 0 &&
-        strcmp(out, II42_RUNTIME_PRECISION_FP32) != 0)
-    {
-        ereport(
-            ERROR,
-            (
-                errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-                errmsg("unsupported ii42 runtime precision"),
-                errdetail(
-                    "runtime_precision must be one of fp16 or fp32, got %s",
-                    out
-                )
-            )
-        );
-    }
 }
 
 static void
@@ -2869,22 +2831,13 @@ ii42_p2_ort_active_provider(
 static void
 ii42_ort_append_cuda_provider(
     const OrtApi *ort,
-    OrtSessionOptions *session_options,
-    Datum manifest)
+    OrtSessionOptions *session_options)
 {
     OrtCUDAProviderOptionsV2 *cuda_options = NULL;
-    char device_id[16];
-    int32 device = ii42_checkout_jsonb_int_path(
-        manifest,
-        "runtime_parameters",
-        "cuda_device_id",
-        0,
-        0,
-        1024);
+    char device_id[16] = "0";
     const char *keys[1] = {"device_id"};
     const char *values[1] = {device_id};
 
-    snprintf(device_id, sizeof(device_id), "%d", device);
     ii42_ort_check(
         ort,
         ort->CreateCUDAProviderOptions(&cuda_options),
@@ -2916,18 +2869,10 @@ static void
 ii42_ort_append_tensorrt_provider(
     const OrtApi *ort,
     OrtSessionOptions *session_options,
-    Datum manifest,
     const char *runtime_precision)
 {
     OrtTensorRTProviderOptionsV2 *trt_options = NULL;
-    char device_id[16];
-    int32 device = ii42_checkout_jsonb_int_path(
-        manifest,
-        "runtime_parameters",
-        "cuda_device_id",
-        0,
-        0,
-        1024);
+    char device_id[16] = "0";
     const char *keys[2] = {"device_id", "trt_fp16_enable"};
     const char *values[2] = {
         device_id,
@@ -2936,7 +2881,6 @@ ii42_ort_append_tensorrt_provider(
             : "0"
     };
 
-    snprintf(device_id, sizeof(device_id), "%d", device);
     ii42_ort_check(
         ort,
         ort->CreateTensorRTProviderOptions(&trt_options),
@@ -2969,155 +2913,25 @@ ii42_ort_append_tensorrt_provider(
 }
 
 static void
-ii42_ort_append_coreml_legacy_provider(
-    const OrtApi *ort,
-    OrtSessionOptions *session_options,
-    Datum manifest)
-{
-    Ii42OrtAppendCoreMLFn append_coreml;
-    int32 flags = ii42_checkout_jsonb_int_path(
-        manifest,
-        "runtime_parameters",
-        "coreml_flags",
-        0,
-        0,
-        PG_INT32_MAX);
-
-    append_coreml = (Ii42OrtAppendCoreMLFn) dlsym(
-        RTLD_DEFAULT,
-        "OrtSessionOptionsAppendExecutionProvider_CoreML");
-    if (append_coreml != NULL)
-    {
-        ii42_ort_check(
-            ort,
-            append_coreml(session_options, (uint32_t) flags),
-            "OrtSessionOptionsAppendExecutionProvider_CoreML");
-        return;
-    }
-
-    ii42_ort_check(
-        ort,
-        ort->SessionOptionsAppendExecutionProvider(
-            session_options,
-            "CoreML",
-            NULL,
-            NULL,
-            0),
-        "SessionOptionsAppendExecutionProvider(CoreML)");
-}
-
-static void
 ii42_ort_append_coreml_provider(
     const OrtApi *ort,
     OrtSessionOptions *session_options,
-    Datum manifest,
     const char *runtime_precision)
 {
-    const char *keys[9];
-    const char *values[9];
+    const char *keys[3];
+    const char *values[3];
     size_t count = 0;
-    char *compute_units;
-    char *model_format;
-    char *model_cache_directory;
-    bool require_static_input_shapes;
-    bool enable_on_subgraphs;
-    bool use_legacy_flags;
 
     ii42_ort_prepare_coreml_process();
 
-    use_legacy_flags = ii42_checkout_jsonb_bool_path(
-        manifest,
-        "runtime_parameters",
-        "coreml_use_legacy_flags",
-        false);
-    if (use_legacy_flags)
-    {
-        if (strcmp(runtime_precision, II42_RUNTIME_PRECISION_FP16) == 0)
-        {
-            ereport(
-                ERROR,
-                (
-                    errmsg(
-                        "CoreML legacy flags cannot enforce ii42 fp16 "
-                        "runtime precision"
-                    ),
-                    errhint(
-                        "Unset runtime_parameters.coreml_use_legacy_flags "
-                        "so the keyed CoreML provider options can enforce "
-                        "the precision contract."
-                    )
-                )
-            );
-        }
-        ii42_ort_append_coreml_legacy_provider(
-            ort,
-            session_options,
-            manifest);
-        return;
-    }
+    keys[count] = "MLComputeUnits";
+    values[count] = "CPUAndGPU";
+    count++;
 
-    compute_units = ii42_checkout_jsonb_text_path(
-        manifest,
-        "runtime_parameters",
-        "coreml_compute_units",
-        "CPUAndGPU");
-    if (compute_units != NULL && compute_units[0] != '\0')
-    {
-        keys[count] = "MLComputeUnits";
-        values[count] = compute_units;
-        count++;
-    }
+    keys[count] = "RequireStaticInputShapes";
+    values[count] = "1";
+    count++;
 
-    require_static_input_shapes = ii42_checkout_jsonb_bool_path(
-        manifest,
-        "runtime_parameters",
-        "coreml_require_static_input_shapes",
-        true);
-    if (require_static_input_shapes)
-    {
-        keys[count] = "RequireStaticInputShapes";
-        values[count] = "1";
-        count++;
-    }
-
-    enable_on_subgraphs = ii42_checkout_jsonb_bool_path(
-        manifest,
-        "runtime_parameters",
-        "coreml_enable_on_subgraphs",
-        false);
-    if (enable_on_subgraphs)
-    {
-        keys[count] = "EnableOnSubgraphs";
-        values[count] = "1";
-        count++;
-    }
-
-    model_format = ii42_checkout_jsonb_text_path(
-        manifest,
-        "runtime_parameters",
-        "coreml_model_format",
-        "");
-    if (model_format != NULL && model_format[0] != '\0')
-    {
-        keys[count] = "ModelFormat";
-        values[count] = model_format;
-        count++;
-    }
-
-    model_cache_directory = ii42_checkout_jsonb_text_path(
-        manifest,
-        "runtime_parameters",
-        "coreml_model_cache_directory",
-        "");
-    if (
-        model_cache_directory != NULL &&
-        model_cache_directory[0] != '\0'
-    )
-    {
-        keys[count] = "ModelCacheDirectory";
-        values[count] = model_cache_directory;
-        count++;
-    }
     keys[count] = "AllowLowPrecisionAccumulationOnGPU";
     values[count] =
         strcmp(runtime_precision, II42_RUNTIME_PRECISION_FP16) == 0
@@ -3168,6 +2982,7 @@ ii42_ort_configure_provider(
     const char *active_provider,
     const char *runtime_precision)
 {
+    (void) manifest;
     ii42_ort_require_runtime_precision(active_provider, runtime_precision);
     if (strcmp(active_provider, "cpu") == 0)
     {
@@ -3178,13 +2993,12 @@ ii42_ort_configure_provider(
         ii42_ort_append_tensorrt_provider(
             ort,
             session_options,
-            manifest,
             runtime_precision);
         return;
     }
     if (strcmp(active_provider, "cuda") == 0)
     {
-        ii42_ort_append_cuda_provider(ort, session_options, manifest);
+        ii42_ort_append_cuda_provider(ort, session_options);
         return;
     }
     if (strcmp(active_provider, "coreml") == 0)
@@ -3192,7 +3006,6 @@ ii42_ort_configure_provider(
         ii42_ort_append_coreml_provider(
             ort,
             session_options,
-            manifest,
             runtime_precision);
         return;
     }
@@ -4073,14 +3886,7 @@ ii42_p2_onnxruntime_query_atoms_json(
         1,
         II42_P2_MAX_RUNTIME_WINDOWS
     );
-    max_batch_size = ii42_checkout_jsonb_int_path(
-        manifest,
-        "runtime_parameters",
-        "max_batch_size",
-        II42_RUNTIME_SERVICE_MAX_BATCH_SIZE,
-        1,
-        II42_RUNTIME_SERVICE_MAX_BATCH_SIZE
-    );
+    max_batch_size = ii42_runtime_effective_max_batch_size();
     max_output_atoms = ii42_checkout_jsonb_int_path(
         manifest,
         "runtime_output",
@@ -4518,14 +4324,7 @@ ii42_p2_onnxruntime_atoms_batch_json(
     {
         ereport(ERROR, (errmsg("invalid P2 ONNX batch size")));
     }
-    max_batch_size = ii42_checkout_jsonb_int_path(
-        manifest,
-        "runtime_parameters",
-        "max_batch_size",
-        II42_RUNTIME_SERVICE_MAX_BATCH_SIZE,
-        1,
-        II42_RUNTIME_SERVICE_MAX_BATCH_SIZE
-    );
+    max_batch_size = ii42_runtime_effective_max_batch_size();
     if (batch_count > (uint32) max_batch_size)
     {
         ereport(
@@ -5048,14 +4847,7 @@ ii42_onnxruntime_atoms_batch_json(
     manifest_text = ii42_checkout_read_manifest_text(model_path, NULL);
     manifest = ii42_checkout_manifest_jsonb_from_text(manifest_text);
     ii42_checkout_validate_manifest(manifest, NULL, model_path);
-    max_batch_size = ii42_checkout_jsonb_int_path(
-        manifest,
-        "runtime_parameters",
-        "max_batch_size",
-        II42_RUNTIME_SERVICE_MAX_BATCH_SIZE,
-        1,
-        II42_RUNTIME_SERVICE_MAX_BATCH_SIZE
-    );
+    max_batch_size = ii42_runtime_effective_max_batch_size();
     if (batch_count > (uint32) max_batch_size)
     {
         ereport(
@@ -5427,8 +5219,63 @@ ii42_runtime_jsonb_string_equals(
         strncmp(value->val.string.val, expected, expected_len) == 0;
 }
 
+static JsonbValue *
+ii42_runtime_jsonb_object_get(JsonbContainer *container, const char *key)
+{
+    JsonbValue key_value;
+
+    if (container == NULL || key == NULL || !JsonContainerIsObject(container))
+    {
+        return NULL;
+    }
+    memset(&key_value, 0, sizeof(key_value));
+    key_value.type = jbvString;
+    key_value.val.string.val = unconstify(char *, key);
+    key_value.val.string.len = (int) strlen(key);
+    return findJsonbValueFromContainer(container, JB_FOBJECT, &key_value);
+}
+
+static bool
+ii42_runtime_jsonb_positive_uint(
+    const JsonbValue *value,
+    uint32 max_value,
+    uint32 *result_out
+)
+{
+    char *number_text;
+    char *endptr = NULL;
+    unsigned long parsed;
+
+    if (result_out != NULL)
+    {
+        *result_out = 0;
+    }
+    if (value == NULL || value->type != jbvNumeric ||
+        result_out == NULL || max_value == 0)
+    {
+        return false;
+    }
+    number_text = DatumGetCString(
+        DirectFunctionCall1(numeric_out, NumericGetDatum(value->val.numeric))
+    );
+    errno = 0;
+    parsed = strtoul(number_text, &endptr, 10);
+    if (errno != 0 || endptr == NULL || *endptr != '\0' ||
+        parsed == 0)
+    {
+        pfree(number_text);
+        return false;
+    }
+    *result_out = (uint32) Min(parsed, (unsigned long) max_value);
+    pfree(number_text);
+    return true;
+}
+
 static uint32
-ii42_runtime_accelerator_urls(char **urls, uint32 capacity)
+ii42_runtime_accelerator_targets(
+    Ii42RuntimeAcceleratorTarget *targets,
+    uint32 capacity
+)
 {
     const char *config = ii42_runtime_accelerators;
     Jsonb *parsed = NULL;
@@ -5437,8 +5284,24 @@ ii42_runtime_accelerator_urls(char **urls, uint32 capacity)
     JsonbValue item;
     uint32 count = 0;
     bool expect_url_value = false;
+    bool expect_weight_value = false;
+    bool expect_max_batch_value = false;
+    char *pending_url = NULL;
+    uint32 pending_weight = 0;
+    uint32 pending_max_batch_size = 0;
 
-    if (urls == NULL || capacity == 0 ||
+    #define II42_ACCELERATOR_REMEMBER_URL(value, raw_weight, raw_batch) \
+        do { \
+            if (count < capacity) \
+            { \
+                targets[count].url = pstrdup(value); \
+                targets[count].weight = (raw_weight); \
+                targets[count].max_batch_size = (raw_batch); \
+                count++; \
+            } \
+        } while (0)
+
+    if (targets == NULL || capacity == 0 ||
         config == NULL || config[0] == '\0')
     {
         return 0;
@@ -5460,30 +5323,96 @@ ii42_runtime_accelerator_urls(char **urls, uint32 capacity)
         {
             expect_url_value =
                 ii42_runtime_jsonb_string_equals(&item, "url");
+            expect_weight_value =
+                ii42_runtime_jsonb_string_equals(&item, "weight");
+            expect_max_batch_value =
+                ii42_runtime_jsonb_string_equals(&item, "max_batch_size");
+            continue;
+        }
+        if (token == WJB_BEGIN_OBJECT)
+        {
+            if (pending_url != NULL)
+            {
+                pfree(pending_url);
+            }
+            pending_url = NULL;
+            pending_weight = 0;
+            pending_max_batch_size = 0;
+            expect_url_value = false;
+            expect_weight_value = false;
+            expect_max_batch_value = false;
+            continue;
+        }
+        if (token == WJB_END_OBJECT)
+        {
+            if (pending_url != NULL && pending_url[0] != '\0')
+            {
+                II42_ACCELERATOR_REMEMBER_URL(
+                    pending_url,
+                    pending_weight,
+                    pending_max_batch_size
+                );
+                pfree(pending_url);
+                pending_url = NULL;
+            }
+            pending_weight = 0;
+            pending_max_batch_size = 0;
+            expect_url_value = false;
+            expect_weight_value = false;
+            expect_max_batch_value = false;
             continue;
         }
         if (token == WJB_VALUE)
         {
             if (expect_url_value && item.type == jbvString &&
-                item.val.string.len > 0 && count < capacity)
+                item.val.string.len > 0)
             {
-                urls[count++] = pnstrdup(
+                if (pending_url != NULL)
+                {
+                    pfree(pending_url);
+                }
+                pending_url = pnstrdup(
                     item.val.string.val,
                     item.val.string.len
                 );
             }
+            else if (expect_weight_value && item.type == jbvNumeric)
+            {
+                (void) ii42_runtime_jsonb_positive_uint(
+                    &item,
+                    capacity,
+                    &pending_weight
+                );
+            }
+            else if (expect_max_batch_value && item.type == jbvNumeric)
+            {
+                (void) ii42_runtime_jsonb_positive_uint(
+                    &item,
+                    II42_RUNTIME_SERVICE_MAX_BATCH_SIZE,
+                    &pending_max_batch_size
+                );
+            }
             expect_url_value = false;
+            expect_weight_value = false;
+            expect_max_batch_value = false;
             continue;
         }
         if (token == WJB_ELEM && item.type == jbvString &&
             item.val.string.len > 0 && count < capacity)
         {
-            urls[count++] = pnstrdup(
+            char *url = pnstrdup(
                 item.val.string.val,
                 item.val.string.len
             );
+            II42_ACCELERATOR_REMEMBER_URL(url, 1, 0);
+            pfree(url);
         }
     }
+    if (pending_url != NULL)
+    {
+        pfree(pending_url);
+    }
+    #undef II42_ACCELERATOR_REMEMBER_URL
     return count;
 }
 
@@ -5716,26 +5645,114 @@ ii42_runtime_accelerator_backoff_ms(uint32 failures)
     return backoff;
 }
 
-static Ii42RuntimeAcceleratorHealth *
-ii42_runtime_accelerator_health_entry(const char *url, bool create)
+static double
+ii42_runtime_accelerator_elapsed_ms(TimestampTz start, TimestampTz end)
 {
-    Ii42RuntimeAcceleratorHealth *empty = NULL;
-    MemoryContext old_context;
+    if (start == 0 || end <= start)
+    {
+        return 0.0;
+    }
+    return (double) (end - start) / 1000.0;
+}
 
-    if (url == NULL || url[0] == '\0')
+static bool
+ii42_runtime_accelerator_request_timed_out(
+    const Ii42RuntimeRequestHandle *handle
+)
+{
+    double elapsed_ms;
+
+    if (handle == NULL || handle->accelerator_started_at == 0)
+    {
+        return false;
+    }
+    elapsed_ms = ii42_runtime_accelerator_elapsed_ms(
+        handle->accelerator_started_at,
+        GetCurrentTimestamp()
+    );
+    return elapsed_ms >=
+        (double) II42_RUNTIME_ACCELERATOR_TIMEOUT_SECONDS * 1000.0;
+}
+
+static double
+ii42_runtime_accelerator_ewma(double previous, double observed)
+{
+    if (observed <= 0.0)
+    {
+        return previous;
+    }
+    if (previous <= 0.0)
+    {
+        return observed;
+    }
+    return previous * 0.8 + observed * 0.2;
+}
+
+static bool
+ii42_runtime_accelerator_stale_in_flight(
+    const ii42_runtime_accelerator_state *entry,
+    TimestampTz now
+)
+{
+    TimestampTz stale_after;
+
+    if (entry == NULL || entry->in_flight == 0 ||
+        entry->last_started_at == 0)
+    {
+        return false;
+    }
+    stale_after =
+        entry->last_started_at +
+        (TimestampTz) II42_RUNTIME_ACCELERATOR_STALE_INFLIGHT_MS * 1000;
+    return now > stale_after;
+}
+
+static uint32
+ii42_runtime_accelerator_effective_in_flight(
+    const ii42_runtime_accelerator_state *entry,
+    TimestampTz now
+)
+{
+    if (ii42_runtime_accelerator_stale_in_flight(entry, now))
+    {
+        return 0;
+    }
+    return entry == NULL ? 0 : entry->in_flight;
+}
+
+static void
+ii42_runtime_accelerator_expire_stale_locked(
+    ii42_runtime_accelerator_state *entry,
+    TimestampTz now
+)
+{
+    if (ii42_runtime_accelerator_stale_in_flight(entry, now))
+    {
+        entry->in_flight = 0;
+        entry->last_started_at = 0;
+    }
+}
+
+static ii42_runtime_accelerator_state *
+ii42_runtime_accelerator_find_locked(const char *url, bool create)
+{
+    ii42_runtime_accelerator_state *empty = NULL;
+
+    if (url == NULL || url[0] == '\0' ||
+        strlen(url) >= II42_RUNTIME_ACCELERATOR_URL_MAX_BYTES)
     {
         return NULL;
     }
     for (uint32 i = 0; i < II42_RUNTIME_ACCELERATOR_MAX_SERVICES; i++)
     {
-        Ii42RuntimeAcceleratorHealth *entry =
-            &ii42_runtime_accelerator_health[i];
+        ii42_runtime_accelerator_state *entry =
+            &ii42_runtime_service->accelerators[i];
 
-        if (entry->url != NULL && strcmp(entry->url, url) == 0)
+        if (entry->occupied && strcmp(entry->url, url) == 0)
         {
             return entry;
         }
-        if (entry->url == NULL && empty == NULL)
+        if (!entry->occupied && empty == NULL)
         {
             empty = entry;
         }
@@ -5746,61 +5763,810 @@ ii42_runtime_accelerator_health_entry(const char *url, bool create)
     }
     if (empty == NULL)
     {
-        empty = &ii42_runtime_accelerator_health[0];
-        if (empty->url != NULL)
+        for (uint32 i = 0; i < II42_RUNTIME_ACCELERATOR_MAX_SERVICES; i++)
         {
-            pfree(empty->url);
+            ii42_runtime_accelerator_state *entry =
+                &ii42_runtime_service->accelerators[i];
+
+            if (entry->in_flight == 0)
+            {
+                empty = entry;
+                break;
+            }
         }
     }
+    if (empty == NULL)
+    {
+        return NULL;
+    }
     memset(empty, 0, sizeof(*empty));
-    old_context = MemoryContextSwitchTo(TopMemoryContext);
-    empty->url = pstrdup(url);
-    MemoryContextSwitchTo(old_context);
+    empty->occupied = true;
+    strlcpy(empty->url, url, sizeof(empty->url));
     return empty;
+}
+
+static bool
+ii42_runtime_accelerator_copy_state(
+    const char *url,
+    ii42_runtime_accelerator_state *out
+)
+{
+    ii42_runtime_accelerator_state *entry;
+    bool found = false;
+
+    if (out == NULL || !ii42_runtime_service_attach_if_possible())
+    {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+    LWLockAcquire(ii42_runtime_service_lock, LW_SHARED);
+    entry = ii42_runtime_accelerator_find_locked(url, false);
+    if (entry != NULL)
+    {
+        *out = *entry;
+        found = true;
+    }
+    LWLockRelease(ii42_runtime_service_lock);
+    return found;
 }
 
 static bool
 ii42_runtime_accelerator_backoff_active(const char *url, TimestampTz now)
 {
-    Ii42RuntimeAcceleratorHealth *entry =
-        ii42_runtime_accelerator_health_entry(url, false);
+    ii42_runtime_accelerator_state entry;
 
-    return entry != NULL &&
-        entry->next_probe_at != 0 &&
-        entry->next_probe_at > now;
+    return ii42_runtime_accelerator_copy_state(url, &entry) &&
+        entry.next_probe_at != 0 &&
+        entry.next_probe_at > now;
+}
+
+static bool
+ii42_runtime_accelerator_probe_needed(const char *url, TimestampTz now)
+{
+    ii42_runtime_accelerator_state entry;
+
+    if (!ii42_runtime_accelerator_copy_state(url, &entry))
+    {
+        return true;
+    }
+    if (ii42_runtime_accelerator_effective_in_flight(&entry, now) > 0)
+    {
+        return false;
+    }
+    if (entry.successes == 0 &&
+        entry.consecutive_failures == 0 &&
+        entry.request_failures == 0)
+    {
+        return true;
+    }
+    if (entry.next_probe_at != 0 &&
+        entry.next_probe_at <= now &&
+        (entry.consecutive_failures > 0 || entry.request_failures > 0))
+    {
+        return true;
+    }
+    return false;
+}
+
+static uint64
+ii42_runtime_accelerator_next_schedule_cursor(void)
+{
+    uint64 cursor = 0;
+
+    if (!ii42_runtime_service_attach_if_possible())
+    {
+        return 0;
+    }
+    LWLockAcquire(ii42_runtime_service_lock, LW_EXCLUSIVE);
+    cursor = ii42_runtime_service->accelerator_schedule_cursor++;
+    LWLockRelease(ii42_runtime_service_lock);
+    return cursor;
+}
+
+static uint64
+ii42_runtime_accelerator_schedule_cursor_snapshot(void)
+{
+    uint64 cursor = 0;
+
+    if (!ii42_runtime_service_attach_if_possible())
+    {
+        return 0;
+    }
+    LWLockAcquire(ii42_runtime_service_lock, LW_SHARED);
+    cursor = ii42_runtime_service->accelerator_schedule_cursor;
+    LWLockRelease(ii42_runtime_service_lock);
+    return cursor;
+}
+
+static uint32
+ii42_runtime_accelerator_local_capacity(void)
+{
+#ifndef II42_ENABLE_ONNXRUNTIME
+    return 0;
+#else
+    uint32 ready_workers = 0;
+
+    if (!ii42_runtime_service_attach_if_possible())
+    {
+        return 1;
+    }
+    LWLockAcquire(ii42_runtime_service_lock, LW_SHARED);
+    for (uint32 i = 0; i < ii42_runtime_service_configured_workers(); i++)
+    {
+        if (ii42_runtime_service->workers[i].ready)
+        {
+            ready_workers++;
+        }
+    }
+    ready_workers = ii42_runtime_service_max_document_workers_for_ready(
+        ready_workers
+    );
+    LWLockRelease(ii42_runtime_service_lock);
+    return Max(ready_workers, 1);
+#endif
+}
+
+static uint32
+ii42_runtime_accelerator_local_max_batch_size(void)
+{
+#ifndef II42_ENABLE_ONNXRUNTIME
+    return 0;
+#else
+    return (uint32) ii42_runtime_effective_max_batch_size();
+#endif
+}
+
+static uint32
+ii42_runtime_accelerator_target_max_batch_size(
+    const Ii42RuntimeAcceleratorTarget *target
+)
+{
+    if (target != NULL && target->max_batch_size > 0)
+    {
+        return Min(
+            target->max_batch_size,
+            (uint32) II42_RUNTIME_SERVICE_MAX_BATCH_SIZE
+        );
+    }
+    return (uint32) ii42_runtime_effective_max_batch_size();
+}
+
+static uint32
+ii42_runtime_accelerator_default_remote_capacity(uint32 target_count)
+{
+    (void) target_count;
+    return 1;
+}
+
+static uint32
+ii42_runtime_accelerator_target_capacity(
+    const Ii42RuntimeAcceleratorTarget *target,
+    const Ii42RuntimeAcceleratorTarget *targets,
+    uint32 target_count
+)
+{
+    uint32 capacity;
+    uint32 pipeline_depth;
+
+    (void) targets;
+    if (target == NULL || target_count == 0)
+    {
+        return ii42_runtime_accelerator_default_remote_capacity(target_count);
+    }
+    pipeline_depth = ii42_runtime_effective_document_pipeline_depth();
+    capacity = Max(target->weight, 1);
+    return Max(Min(capacity, pipeline_depth), 1);
+}
+
+static uint32
+ii42_runtime_accelerator_capacity_for_url(
+    const char *url,
+    const Ii42RuntimeAcceleratorTarget *targets,
+    uint32 target_count,
+    uint32 *configured_weight_out,
+    uint32 *configured_max_batch_size_out
+)
+{
+    if (configured_weight_out != NULL)
+    {
+        *configured_weight_out = 0;
+    }
+    if (configured_max_batch_size_out != NULL)
+    {
+        *configured_max_batch_size_out = 0;
+    }
+    if (url == NULL || targets == NULL)
+    {
+        return ii42_runtime_accelerator_default_remote_capacity(target_count);
+    }
+    for (uint32 i = 0; i < target_count; i++)
+    {
+        if (targets[i].url != NULL && strcmp(targets[i].url, url) == 0)
+        {
+            if (configured_weight_out != NULL)
+            {
+                *configured_weight_out = targets[i].weight;
+            }
+            if (configured_max_batch_size_out != NULL)
+            {
+                *configured_max_batch_size_out =
+                    targets[i].max_batch_size;
+            }
+            return ii42_runtime_accelerator_target_capacity(
+                &targets[i],
+                targets,
+                target_count
+            );
+        }
+    }
+    return ii42_runtime_accelerator_default_remote_capacity(target_count);
+}
+
+static uint32
+ii42_runtime_accelerator_local_in_flight_locked(void)
+{
+    uint32 pending = ii42_runtime_service_pending_document_requests_locked();
+    uint32 active = ii42_runtime_service_active_document_workers_locked();
+
+    if (UINT32_MAX - pending < active)
+    {
+        return UINT32_MAX;
+    }
+    return pending + active;
+}
+
+static double
+ii42_runtime_accelerator_score(
+    const Ii42RuntimeAcceleratorTarget *target,
+    const Ii42RuntimeAcceleratorTarget *targets,
+    uint32 target_count,
+    uint32 batch_count
+)
+{
+    ii42_runtime_accelerator_state entry;
+    double batch_ms;
+    double capacity;
+    double queue_factor;
+    TimestampTz now = GetCurrentTimestamp();
+    uint32 in_flight = 0;
+
+    if (target == NULL || target->url == NULL)
+    {
+        return DBL_MAX;
+    }
+    if (batch_count > ii42_runtime_accelerator_target_max_batch_size(target))
+    {
+        return DBL_MAX;
+    }
+    capacity = (double) ii42_runtime_accelerator_target_capacity(
+        target,
+        targets,
+        target_count
+    );
+    batch_ms =
+        II42_RUNTIME_ACCELERATOR_UNKNOWN_MS_PER_TEXT *
+        (double) Max(batch_count, 1);
+    memset(&entry, 0, sizeof(entry));
+    if (ii42_runtime_accelerator_copy_state(target->url, &entry) &&
+        entry.ewma_ms_per_text > 0.0)
+    {
+        batch_ms =
+            entry.ewma_ms_per_text * (double) Max(batch_count, 1);
+        in_flight = ii42_runtime_accelerator_effective_in_flight(
+            &entry,
+            now
+        );
+    }
+    else
+    {
+        in_flight = ii42_runtime_accelerator_effective_in_flight(
+            &entry,
+            now
+        );
+    }
+    queue_factor =
+        ((double) (in_flight + 1)) / capacity;
+    return batch_ms * queue_factor;
+}
+
+#ifdef II42_ENABLE_ONNXRUNTIME
+static double
+ii42_runtime_accelerator_local_score(uint32 batch_count)
+{
+    double batch_ms =
+        II42_RUNTIME_ACCELERATOR_UNKNOWN_MS_PER_TEXT *
+        (double) Max(batch_count, 1);
+    double capacity = (double) ii42_runtime_accelerator_local_capacity();
+    uint32 in_flight = 0;
+
+    if (batch_count > ii42_runtime_accelerator_local_max_batch_size())
+    {
+        return DBL_MAX;
+    }
+    if (ii42_runtime_service_attach_if_possible())
+    {
+        LWLockAcquire(ii42_runtime_service_lock, LW_SHARED);
+        in_flight = ii42_runtime_accelerator_local_in_flight_locked();
+        if (ii42_runtime_service->accelerator_local_ewma_ms_per_text > 0.0)
+        {
+            batch_ms =
+                ii42_runtime_service->accelerator_local_ewma_ms_per_text *
+                (double) Max(batch_count, 1);
+        }
+        LWLockRelease(ii42_runtime_service_lock);
+    }
+    if (capacity < 1.0)
+    {
+        capacity = 1.0;
+    }
+    return batch_ms * ((double) (in_flight + 1)) / capacity;
+}
+#endif
+
+uint32
+ii42_runtime_service_recommended_document_batch_size(void)
+{
+    Ii42RuntimeAcceleratorTarget
+        targets[II42_RUNTIME_ACCELERATOR_MAX_SERVICES] = {0};
+    uint32 target_count;
+    uint32 best_batch_size =
+        (uint32) ii42_runtime_effective_max_batch_size();
+    double best_score_per_text = DBL_MAX;
+    uint64 schedule_cursor;
+    uint32 start;
+    TimestampTz now = GetCurrentTimestamp();
+
+    target_count = ii42_runtime_accelerator_targets(
+        targets,
+        II42_RUNTIME_ACCELERATOR_MAX_SERVICES
+    );
+    schedule_cursor = ii42_runtime_accelerator_schedule_cursor_snapshot();
+    start = target_count == 0
+        ? 0
+        : (uint32) (schedule_cursor % (uint64) (target_count + 1));
+
+    for (uint32 offset = 0; offset <= target_count; offset++)
+    {
+        uint32 index = target_count == 0
+            ? target_count
+            : (start + offset) % (target_count + 1);
+        uint32 candidate_batch_size;
+        double score;
+        double score_per_text;
+
+        if (index == target_count)
+        {
+#ifdef II42_ENABLE_ONNXRUNTIME
+            candidate_batch_size =
+                ii42_runtime_accelerator_local_max_batch_size();
+            if (candidate_batch_size == 0)
+            {
+                continue;
+            }
+            score = ii42_runtime_accelerator_local_score(
+                candidate_batch_size
+            );
+#else
+            continue;
+#endif
+        }
+        else
+        {
+            if (ii42_runtime_accelerator_backoff_active(
+                    targets[index].url,
+                    now) &&
+                !ii42_runtime_accelerator_probe_needed(
+                    targets[index].url,
+                    now))
+            {
+                continue;
+            }
+            candidate_batch_size =
+                ii42_runtime_accelerator_target_max_batch_size(
+                    &targets[index]
+                );
+            score = ii42_runtime_accelerator_score(
+                &targets[index],
+                targets,
+                target_count,
+                candidate_batch_size
+            );
+        }
+        if (candidate_batch_size == 0 || score == DBL_MAX)
+        {
+            continue;
+        }
+        score_per_text = score / (double) candidate_batch_size;
+        if (score_per_text < best_score_per_text ||
+            (
+                score_per_text == best_score_per_text &&
+                candidate_batch_size > best_batch_size
+            ))
+        {
+            best_score_per_text = score_per_text;
+            best_batch_size = candidate_batch_size;
+        }
+    }
+    for (uint32 i = 0; i < target_count; i++)
+    {
+        if (targets[i].url != NULL)
+        {
+            pfree(targets[i].url);
+        }
+    }
+    return Min(
+        Max(best_batch_size, 1U),
+        (uint32) II42_RUNTIME_SERVICE_MAX_BATCH_SIZE
+    );
+}
+
+static TimestampTz
+ii42_runtime_accelerator_note_start(const char *url)
+{
+    ii42_runtime_accelerator_state *entry;
+    TimestampTz now = GetCurrentTimestamp();
+
+    if (!ii42_runtime_service_attach_if_possible())
+    {
+        return now;
+    }
+    LWLockAcquire(ii42_runtime_service_lock, LW_EXCLUSIVE);
+    entry = ii42_runtime_accelerator_find_locked(url, true);
+    if (entry != NULL)
+    {
+        ii42_runtime_accelerator_expire_stale_locked(entry, now);
+        if (entry->in_flight < UINT32_MAX)
+        {
+            entry->in_flight++;
+        }
+        entry->last_started_at = now;
+    }
+    LWLockRelease(ii42_runtime_service_lock);
+    return now;
 }
 
 static void
-ii42_runtime_accelerator_note_success(const char *url)
+ii42_runtime_accelerator_note_abandoned(const char *url)
 {
-    Ii42RuntimeAcceleratorHealth *entry =
-        ii42_runtime_accelerator_health_entry(url, true);
+    ii42_runtime_accelerator_state *entry;
 
-    if (entry == NULL)
+    if (!ii42_runtime_service_attach_if_possible())
     {
         return;
     }
-    entry->failures = 0;
-    entry->next_probe_at = 0;
+    LWLockAcquire(ii42_runtime_service_lock, LW_EXCLUSIVE);
+    entry = ii42_runtime_accelerator_find_locked(url, false);
+    if (entry != NULL && entry->in_flight > 0)
+    {
+        entry->in_flight--;
+        if (entry->in_flight == 0)
+        {
+            entry->last_started_at = 0;
+        }
+    }
+    LWLockRelease(ii42_runtime_service_lock);
 }
 
 static void
-ii42_runtime_accelerator_note_failure(const char *url)
+ii42_runtime_accelerator_note_success(
+    const char *url,
+    uint32 batch_count,
+    TimestampTz started_at
+)
 {
-    Ii42RuntimeAcceleratorHealth *entry =
-        ii42_runtime_accelerator_health_entry(url, true);
+    ii42_runtime_accelerator_state *entry;
+    double elapsed_ms;
+    uint32 observed_parallelism = 1;
+
+    if (!ii42_runtime_service_attach_if_possible())
+    {
+        return;
+    }
+    LWLockAcquire(ii42_runtime_service_lock, LW_EXCLUSIVE);
+    entry = ii42_runtime_accelerator_find_locked(url, true);
+    if (entry == NULL)
+    {
+        LWLockRelease(ii42_runtime_service_lock);
+        return;
+    }
+    observed_parallelism = Max(entry->in_flight, 1);
+    if (entry->in_flight > 0)
+    {
+        entry->in_flight--;
+        if (entry->in_flight == 0)
+        {
+            entry->last_started_at = 0;
+        }
+    }
+    entry->consecutive_failures = 0;
+    entry->next_probe_at = 0;
+    entry->successes++;
+    elapsed_ms = ii42_runtime_accelerator_elapsed_ms(
+        started_at,
+        GetCurrentTimestamp()
+    );
+    if (elapsed_ms > 0.0)
+    {
+        entry->ewma_batch_ms = ii42_runtime_accelerator_ewma(
+            entry->ewma_batch_ms,
+            elapsed_ms / (double) observed_parallelism
+        );
+        entry->ewma_ms_per_text = ii42_runtime_accelerator_ewma(
+            entry->ewma_ms_per_text,
+            elapsed_ms /
+                (
+                    (double) Max(batch_count, 1) *
+                    (double) observed_parallelism
+                )
+        );
+    }
+    LWLockRelease(ii42_runtime_service_lock);
+}
+
+static void
+ii42_runtime_accelerator_note_connect_failure(const char *url)
+{
+    ii42_runtime_accelerator_state *entry;
     uint32 backoff;
 
-    if (entry == NULL)
+    if (!ii42_runtime_service_attach_if_possible())
     {
         return;
     }
-    if (entry->failures < UINT32_MAX)
+    LWLockAcquire(ii42_runtime_service_lock, LW_EXCLUSIVE);
+    entry = ii42_runtime_accelerator_find_locked(url, true);
+    if (entry == NULL)
     {
-        entry->failures++;
+        LWLockRelease(ii42_runtime_service_lock);
+        return;
     }
-    backoff = ii42_runtime_accelerator_backoff_ms(entry->failures);
+    if (entry->consecutive_failures < UINT32_MAX)
+    {
+        entry->consecutive_failures++;
+    }
+    backoff = ii42_runtime_accelerator_backoff_ms(
+        entry->consecutive_failures
+    );
     entry->next_probe_at = GetCurrentTimestamp() + (TimestampTz) backoff * 1000;
+    LWLockRelease(ii42_runtime_service_lock);
+}
+
+static void
+ii42_runtime_accelerator_note_request_failure(const char *url)
+{
+    ii42_runtime_accelerator_state *entry;
+    uint32 backoff;
+
+    if (!ii42_runtime_service_attach_if_possible())
+    {
+        return;
+    }
+    LWLockAcquire(ii42_runtime_service_lock, LW_EXCLUSIVE);
+    entry = ii42_runtime_accelerator_find_locked(url, true);
+    if (entry == NULL)
+    {
+        LWLockRelease(ii42_runtime_service_lock);
+        return;
+    }
+    if (entry->in_flight > 0)
+    {
+        entry->in_flight--;
+        if (entry->in_flight == 0)
+        {
+            entry->last_started_at = 0;
+        }
+    }
+    entry->request_failures++;
+    if (entry->consecutive_failures < UINT32_MAX)
+    {
+        entry->consecutive_failures++;
+    }
+    backoff = ii42_runtime_accelerator_backoff_ms(
+        entry->consecutive_failures
+    );
+    entry->next_probe_at = GetCurrentTimestamp() + (TimestampTz) backoff * 1000;
+    LWLockRelease(ii42_runtime_service_lock);
+}
+
+static void
+ii42_runtime_accelerator_note_backpressure(const char *url)
+{
+    ii42_runtime_accelerator_state *entry;
+
+    if (!ii42_runtime_service_attach_if_possible())
+    {
+        return;
+    }
+    LWLockAcquire(ii42_runtime_service_lock, LW_EXCLUSIVE);
+    entry = ii42_runtime_accelerator_find_locked(url, true);
+    if (entry == NULL)
+    {
+        LWLockRelease(ii42_runtime_service_lock);
+        return;
+    }
+    if (entry->in_flight > 0)
+    {
+        entry->in_flight--;
+        if (entry->in_flight == 0)
+        {
+            entry->last_started_at = 0;
+        }
+    }
+    entry->request_failures++;
+    entry->next_probe_at = GetCurrentTimestamp() +
+        (TimestampTz) II42_RUNTIME_ACCELERATOR_BACKPRESSURE_MS * 1000;
+    LWLockRelease(ii42_runtime_service_lock);
+}
+
+static TimestampTz
+ii42_runtime_accelerator_note_local_start(uint32 batch_count)
+{
+    (void) batch_count;
+    return GetCurrentTimestamp();
+}
+
+static void
+ii42_runtime_accelerator_note_local_success(
+    uint32 batch_count,
+    TimestampTz started_at
+)
+{
+    double elapsed_ms = ii42_runtime_accelerator_elapsed_ms(
+        started_at,
+        GetCurrentTimestamp()
+    );
+
+    if (!ii42_runtime_service_attach_if_possible())
+    {
+        return;
+    }
+    LWLockAcquire(ii42_runtime_service_lock, LW_EXCLUSIVE);
+    ii42_runtime_service->accelerator_local_successes++;
+    if (elapsed_ms > 0.0)
+    {
+        ii42_runtime_service->accelerator_local_ewma_batch_ms =
+            ii42_runtime_accelerator_ewma(
+                ii42_runtime_service->accelerator_local_ewma_batch_ms,
+                elapsed_ms
+            );
+        ii42_runtime_service->accelerator_local_ewma_ms_per_text =
+            ii42_runtime_accelerator_ewma(
+                ii42_runtime_service->accelerator_local_ewma_ms_per_text,
+                elapsed_ms / (double) Max(batch_count, 1)
+            );
+    }
+    LWLockRelease(ii42_runtime_service_lock);
+}
+
+static void
+ii42_runtime_accelerator_note_local_abandoned(void)
+{
+    if (!ii42_runtime_service_attach_if_possible())
+    {
+        return;
+    }
+    LWLockAcquire(ii42_runtime_service_lock, LW_EXCLUSIVE);
+    ii42_runtime_service->accelerator_local_abandoned++;
+    LWLockRelease(ii42_runtime_service_lock);
+}
+
+static void
+ii42_runtime_accelerator_append_metrics_json(StringInfo json)
+{
+    Ii42RuntimeAcceleratorTarget
+        targets[II42_RUNTIME_ACCELERATOR_MAX_SERVICES] = {0};
+    uint32 target_count;
+    uint32 local_capacity;
+    bool first = true;
+    TimestampTz now = GetCurrentTimestamp();
+
+    target_count = ii42_runtime_accelerator_targets(
+        targets,
+        II42_RUNTIME_ACCELERATOR_MAX_SERVICES
+    );
+    local_capacity = ii42_runtime_accelerator_local_capacity();
+    appendStringInfoChar(json, '[');
+    if (!ii42_runtime_service_attach_if_possible())
+    {
+        appendStringInfoChar(json, ']');
+        goto done;
+    }
+    LWLockAcquire(ii42_runtime_service_lock, LW_SHARED);
+    appendStringInfo(
+        json,
+        "{\"url\":\"local\","
+        "\"capacity\":%u,"
+        "\"configured_weight\":0,"
+        "\"max_batch_size\":%u,"
+        "\"configured_max_batch_size\":0,"
+        "\"in_flight\":%u,"
+        "\"successes\":%llu,"
+        "\"request_failures\":%llu,"
+        "\"consecutive_failures\":0,"
+        "\"backoff_active\":false,"
+        "\"ewma_ms_per_text\":%.6f,"
+        "\"ewma_batch_ms\":%.6f}",
+        local_capacity,
+        ii42_runtime_accelerator_local_max_batch_size(),
+        local_capacity == 0
+            ? 0
+            : ii42_runtime_accelerator_local_in_flight_locked(),
+        (unsigned long long)
+            ii42_runtime_service->accelerator_local_successes,
+        (unsigned long long)
+            ii42_runtime_service->accelerator_local_abandoned,
+        ii42_runtime_service->accelerator_local_ewma_ms_per_text,
+        ii42_runtime_service->accelerator_local_ewma_batch_ms
+    );
+    first = false;
+    for (uint32 i = 0; i < II42_RUNTIME_ACCELERATOR_MAX_SERVICES; i++)
+    {
+        ii42_runtime_accelerator_state *entry =
+            &ii42_runtime_service->accelerators[i];
+        uint32 configured_weight = 0;
+        uint32 configured_max_batch_size = 0;
+        uint32 capacity;
+
+        if (!entry->occupied)
+        {
+            continue;
+        }
+        if (!first)
+        {
+            appendStringInfoChar(json, ',');
+        }
+        first = false;
+        appendStringInfoString(json, "{\"url\":");
+        ii42_append_json_string(json, entry->url);
+        capacity = ii42_runtime_accelerator_capacity_for_url(
+            entry->url,
+            targets,
+            target_count,
+            &configured_weight,
+            &configured_max_batch_size
+        );
+        appendStringInfo(
+            json,
+            ",\"capacity\":%u,"
+            "\"configured_weight\":%u,"
+            "\"max_batch_size\":%u,"
+            "\"configured_max_batch_size\":%u,"
+            "\"in_flight\":%u,"
+            "\"successes\":%llu,"
+            "\"request_failures\":%llu,"
+            "\"consecutive_failures\":%u,"
+            "\"backoff_active\":%s,"
+            "\"ewma_ms_per_text\":%.6f,"
+            "\"ewma_batch_ms\":%.6f}",
+            capacity,
+            configured_weight,
+            configured_max_batch_size == 0
+                ? (uint32) ii42_runtime_effective_max_batch_size()
+                : configured_max_batch_size,
+            configured_max_batch_size,
+            ii42_runtime_accelerator_effective_in_flight(entry, now),
+            (unsigned long long) entry->successes,
+            (unsigned long long) entry->request_failures,
+            entry->consecutive_failures,
+            entry->next_probe_at != 0 &&
+                entry->next_probe_at > now
+                ? "true"
+                : "false",
+            entry->ewma_ms_per_text,
+            entry->ewma_batch_ms
+        );
+    }
+    LWLockRelease(ii42_runtime_service_lock);
+    appendStringInfoChar(json, ']');
+
+done:
+    for (uint32 i = 0; i < target_count; i++)
+    {
+        if (targets[i].url != NULL)
+        {
+            pfree(targets[i].url);
+        }
+    }
 }
 
 static int
@@ -5927,27 +6693,285 @@ done:
 }
 
 static bool
-ii42_runtime_accelerator_http_read_response(
-    int fd,
+ii42_runtime_http_response_metadata(
+    const char *data,
+    Size len,
     int *status_out,
-    char **body_out
+    Size *header_len_out,
+    Size *content_len_out
 )
 {
-    StringInfoData response;
-    char buffer[8192];
-    char *header_end;
-    Size body_len;
+    const char *header_end = NULL;
+    const char *line;
 
-    if (fd < 0 || status_out == NULL || body_out == NULL)
+    if (data == NULL || len < 12 || status_out == NULL ||
+        header_len_out == NULL || content_len_out == NULL)
     {
         return false;
     }
-    *status_out = 0;
-    *body_out = NULL;
-    initStringInfo(&response);
+    if (strncmp(data, "HTTP/1.", 7) != 0)
+    {
+        return false;
+    }
+    for (Size i = 0; i + 3 < len; i++)
+    {
+        if (data[i] == '\r' && data[i + 1] == '\n' &&
+            data[i + 2] == '\r' && data[i + 3] == '\n')
+        {
+            header_end = data + i;
+            break;
+        }
+    }
+    if (header_end == NULL)
+    {
+        return false;
+    }
+    *status_out = atoi(data + 9);
+    *header_len_out = (Size) (header_end - data) + 4;
+    *content_len_out = 0;
+
+    line = data;
+    while (line < header_end)
+    {
+        const char *line_end = line;
+        Size line_len;
+
+        while (line_end < header_end &&
+               !(line_end[0] == '\r' && line_end + 1 < header_end &&
+                 line_end[1] == '\n'))
+        {
+            line_end++;
+        }
+        line_len = (Size) (line_end - line);
+        if (line_len > 15 &&
+            pg_strncasecmp(line, "Content-Length:", 15) == 0)
+        {
+            const char *value = line + 15;
+            unsigned long long parsed;
+            char *end_ptr;
+
+            while (value < line_end && isspace((unsigned char) *value))
+            {
+                value++;
+            }
+            errno = 0;
+            parsed = strtoull(value, &end_ptr, 10);
+            if (errno != 0 || end_ptr == value || end_ptr > line_end ||
+                parsed > (unsigned long long) SIZE_MAX)
+            {
+                return false;
+            }
+            *content_len_out = (Size) parsed;
+            return true;
+        }
+        line = line_end;
+        if (line < header_end && line[0] == '\r' &&
+            line + 1 < header_end && line[1] == '\n')
+        {
+            line += 2;
+        }
+    }
+    return false;
+}
+
+static void
+ii42_runtime_accelerator_http_clear_response(
+    Ii42RuntimeRequestHandle *handle
+)
+{
+    if (handle == NULL)
+    {
+        return;
+    }
+    if (handle->accelerator_response != NULL)
+    {
+        pfree(handle->accelerator_response);
+        handle->accelerator_response = NULL;
+    }
+    handle->accelerator_response_len = 0;
+    handle->accelerator_response_cap = 0;
+    handle->accelerator_response_header_len = 0;
+    handle->accelerator_response_content_len = 0;
+    handle->accelerator_response_status = 0;
+    handle->accelerator_response_header_parsed = false;
+}
+
+static bool
+ii42_runtime_accelerator_http_response_complete(
+    const Ii42RuntimeRequestHandle *handle
+)
+{
+    if (handle == NULL || !handle->accelerator_response_header_parsed)
+    {
+        return false;
+    }
+    return handle->accelerator_response_len >=
+        handle->accelerator_response_header_len +
+            handle->accelerator_response_content_len;
+}
+
+static bool
+ii42_runtime_accelerator_http_reserve_response(
+    Ii42RuntimeRequestHandle *handle,
+    Size needed
+)
+{
+    Size new_cap;
+
+    if (needed > II42_RUNTIME_SERVICE_RESULT_MAX_BYTES + 65536U ||
+        needed + 1 > MaxAllocSize)
+    {
+        return false;
+    }
+    if (handle->accelerator_response_cap >= needed + 1)
+    {
+        return true;
+    }
+    new_cap = handle->accelerator_response_cap;
+    if (new_cap < 8192)
+    {
+        new_cap = 8192;
+    }
+    while (new_cap < needed + 1)
+    {
+        if (new_cap > MaxAllocSize / 2)
+        {
+            new_cap = needed + 1;
+            break;
+        }
+        new_cap *= 2;
+    }
+    if (new_cap > MaxAllocSize)
+    {
+        return false;
+    }
+    if (handle->accelerator_response == NULL)
+    {
+        handle->accelerator_response = palloc(new_cap);
+    }
+    else
+    {
+        handle->accelerator_response = repalloc(
+            handle->accelerator_response,
+            new_cap
+        );
+    }
+    handle->accelerator_response_cap = new_cap;
+    return true;
+}
+
+static bool
+ii42_runtime_accelerator_http_append_response(
+    Ii42RuntimeRequestHandle *handle,
+    const char *data,
+    Size len
+)
+{
+    Size needed;
+
+    if (handle == NULL || data == NULL)
+    {
+        return false;
+    }
+    needed = handle->accelerator_response_len + len;
+    if (needed < handle->accelerator_response_len ||
+        !ii42_runtime_accelerator_http_reserve_response(handle, needed))
+    {
+        return false;
+    }
+    memcpy(handle->accelerator_response + handle->accelerator_response_len,
+           data,
+           len);
+    handle->accelerator_response_len = needed;
+    handle->accelerator_response[handle->accelerator_response_len] = '\0';
+
+    if (!handle->accelerator_response_header_parsed)
+    {
+        int status = 0;
+        Size header_len = 0;
+        Size content_len = 0;
+
+        if (ii42_runtime_http_response_metadata(
+                handle->accelerator_response,
+                handle->accelerator_response_len,
+                &status,
+                &header_len,
+                &content_len))
+        {
+            if (content_len > II42_RUNTIME_SERVICE_RESULT_MAX_BYTES ||
+                header_len + content_len < header_len ||
+                header_len + content_len >
+                    II42_RUNTIME_SERVICE_RESULT_MAX_BYTES + 65536U)
+            {
+                return false;
+            }
+            handle->accelerator_response_status = status;
+            handle->accelerator_response_header_len = header_len;
+            handle->accelerator_response_content_len = content_len;
+            handle->accelerator_response_header_parsed = true;
+        }
+    }
+    return true;
+}
+
+static char *
+ii42_runtime_accelerator_http_take_body(
+    Ii42RuntimeRequestHandle *handle,
+    int *status_out
+)
+{
+    if (!ii42_runtime_accelerator_http_response_complete(handle))
+    {
+        return NULL;
+    }
+    if (status_out != NULL)
+    {
+        *status_out = handle->accelerator_response_status;
+    }
+    return pnstrdup(
+        handle->accelerator_response +
+            handle->accelerator_response_header_len,
+        handle->accelerator_response_content_len
+    );
+}
+
+static bool
+ii42_runtime_accelerator_http_try_read_response(
+    Ii42RuntimeRequestHandle *handle,
+    bool *complete_out
+)
+{
+    char buffer[8192];
+    int flags = -1;
+
+    if (complete_out == NULL)
+    {
+        return false;
+    }
+    *complete_out = false;
+    if (handle == NULL || handle->accelerator_fd < 0)
+    {
+        return false;
+    }
+    if (ii42_runtime_accelerator_http_response_complete(handle))
+    {
+        *complete_out = true;
+        return true;
+    }
+    if (!ii42_runtime_accelerator_set_nonblocking(
+            handle->accelerator_fd,
+            &flags))
+    {
+        return false;
+    }
     for (;;)
     {
-        ssize_t got = recv(fd, buffer, sizeof(buffer), 0);
+        ssize_t got = recv(
+            handle->accelerator_fd,
+            buffer,
+            sizeof(buffer),
+            0
+        );
 
         if (got < 0)
         {
@@ -5955,41 +6979,93 @@ ii42_runtime_accelerator_http_read_response(
             {
                 continue;
             }
-            pfree(response.data);
-            goto done;
+            if (errno == EAGAIN || errno == EWOULDBLOCK)
+            {
+                ii42_runtime_accelerator_restore_flags(
+                    handle->accelerator_fd,
+                    flags
+                );
+                *complete_out =
+                    ii42_runtime_accelerator_http_response_complete(handle);
+                return true;
+            }
+            ii42_runtime_accelerator_restore_flags(
+                handle->accelerator_fd,
+                flags
+            );
+            return false;
         }
         if (got == 0)
         {
-            break;
+            ii42_runtime_accelerator_restore_flags(
+                handle->accelerator_fd,
+                flags
+            );
+            *complete_out =
+                ii42_runtime_accelerator_http_response_complete(handle);
+            return *complete_out;
         }
-        if ((uint64) response.len + (uint64) got >
-            II42_RUNTIME_SERVICE_RESULT_MAX_BYTES + 65536U)
+        if (!ii42_runtime_accelerator_http_append_response(
+                handle,
+                buffer,
+                (Size) got))
         {
-            pfree(response.data);
-            goto done;
+            ii42_runtime_accelerator_restore_flags(
+                handle->accelerator_fd,
+                flags
+            );
+            return false;
         }
-        appendBinaryStringInfo(&response, buffer, (int) got);
+        if (ii42_runtime_accelerator_http_response_complete(handle))
+        {
+            ii42_runtime_accelerator_restore_flags(
+                handle->accelerator_fd,
+                flags
+            );
+            *complete_out = true;
+            return true;
+        }
     }
-    if (response.len < 12 || strncmp(response.data, "HTTP/1.", 7) != 0)
-    {
-        pfree(response.data);
-        goto done;
-    }
-    *status_out = atoi(response.data + 9);
-    header_end = strstr(response.data, "\r\n\r\n");
-    if (header_end == NULL)
-    {
-        pfree(response.data);
-        goto done;
-    }
-    header_end += 4;
-    body_len = (Size) (response.len - (header_end - response.data));
-    *body_out = pnstrdup(header_end, body_len);
-    pfree(response.data);
-    return true;
+}
 
-done:
-    return false;
+static bool
+ii42_runtime_accelerator_http_wait_response(
+    Ii42RuntimeRequestHandle *handle,
+    int *status_out,
+    char **body_out
+)
+{
+    if (status_out == NULL || body_out == NULL)
+    {
+        return false;
+    }
+    *status_out = 0;
+    *body_out = NULL;
+    for (;;)
+    {
+        bool complete = false;
+
+        CHECK_FOR_INTERRUPTS();
+        if (ii42_runtime_accelerator_request_timed_out(handle))
+        {
+            return false;
+        }
+        if (!ii42_runtime_accelerator_http_try_read_response(
+                handle,
+                &complete))
+        {
+            return false;
+        }
+        if (complete)
+        {
+            *body_out = ii42_runtime_accelerator_http_take_body(
+                handle,
+                status_out
+            );
+            return *body_out != NULL;
+        }
+        pg_usleep(1000L);
+    }
 }
 
 static char *
@@ -6041,36 +7117,46 @@ ii42_runtime_accelerator_start_document_batch(
     const char *runtime_precision,
     const char *const *texts,
     uint32 batch_count,
-    char **selected_url_out
+    char **selected_url_out,
+    TimestampTz *started_at_out
 )
 {
-    char *urls[II42_RUNTIME_ACCELERATOR_MAX_SERVICES] = {0};
+    Ii42RuntimeAcceleratorTarget
+        targets[II42_RUNTIME_ACCELERATOR_MAX_SERVICES] = {0};
+    bool tried[II42_RUNTIME_ACCELERATOR_MAX_SERVICES] = {0};
     uint32 count;
     uint32 start;
-    uint32 target_count;
+    uint64 schedule_cursor;
     char *checkout_signature = NULL;
     char *request = NULL;
     TimestampTz now;
     int fd = -1;
+    uint32 attempt_limit;
+    bool ignore_backoff = false;
 
     if (selected_url_out != NULL)
     {
         *selected_url_out = NULL;
+    }
+    if (started_at_out != NULL)
+    {
+        *started_at_out = 0;
     }
     if (model_path == NULL || runtime_precision == NULL ||
         texts == NULL || batch_count == 0)
     {
         return -1;
     }
-    count = ii42_runtime_accelerator_urls(
-        urls,
+    count = ii42_runtime_accelerator_targets(
+        targets,
         II42_RUNTIME_ACCELERATOR_MAX_SERVICES
     );
     if (count == 0)
     {
         return -1;
     }
-    target_count = count + 1;
+    attempt_limit = count;
+    schedule_cursor = ii42_runtime_accelerator_next_schedule_cursor();
     checkout_signature =
         ii42_runtime_accelerator_checkout_signature(model_path);
     request = ii42_runtime_accelerator_build_request(
@@ -6079,30 +7165,122 @@ ii42_runtime_accelerator_start_document_batch(
         texts,
         batch_count
     );
-    start = ii42_runtime_accelerator_cursor++ % target_count;
-    now = GetCurrentTimestamp();
-    for (uint32 attempt = 0; attempt < target_count; attempt++)
+    start = (uint32) (schedule_cursor % (uint64) (count + 1));
+#ifndef II42_ENABLE_ONNXRUNTIME
+    attempt_limit = Max(
+        count,
+        count * (II42_RUNTIME_ACCELERATOR_REQUIRED_RETRY_LIMIT + 1)
+    );
+#endif
+    for (uint32 attempt = 0; attempt < attempt_limit; attempt++)
     {
-        uint32 target = (start + attempt) % target_count;
-        uint32 index;
+        bool best_is_local = true;
+        int best_index = -1;
+        double best_score = DBL_MAX;
         char *candidate_url = NULL;
 
         CHECK_FOR_INTERRUPTS();
-        if (target == 0)
+        now = GetCurrentTimestamp();
+        for (uint32 offset = 0; offset < count; offset++)
+        {
+            uint32 index =
+                ((uint32) schedule_cursor + offset) % count;
+
+            if (tried[index])
+            {
+                continue;
+            }
+            if (batch_count >
+                ii42_runtime_accelerator_target_max_batch_size(
+                    &targets[index]
+                ))
+            {
+                tried[index] = true;
+                continue;
+            }
+            if (ii42_runtime_accelerator_probe_needed(
+                    targets[index].url,
+                    now))
+            {
+                best_is_local = false;
+                best_index = (int) index;
+                goto start_remote_attempt;
+            }
+        }
+        for (uint32 offset = 0; offset <= count; offset++)
+        {
+            uint32 index = (start + offset) % (count + 1);
+            double score;
+
+            if (index == count)
+            {
+#ifdef II42_ENABLE_ONNXRUNTIME
+                score = ii42_runtime_accelerator_local_score(batch_count);
+                if (score < best_score)
+                {
+                    best_score = score;
+                    best_is_local = true;
+                    best_index = -1;
+                }
+#endif
+                continue;
+            }
+            if (tried[index] ||
+                batch_count >
+                    ii42_runtime_accelerator_target_max_batch_size(
+                        &targets[index]
+                    ) ||
+                (
+                    !ignore_backoff &&
+                    ii42_runtime_accelerator_backoff_active(
+                        targets[index].url,
+                        now
+                    )
+                ))
+            {
+                continue;
+            }
+            score = ii42_runtime_accelerator_score(
+                &targets[index],
+                targets,
+                count,
+                batch_count
+            );
+            if (score < best_score)
+            {
+                best_score = score;
+                best_is_local = false;
+                best_index = (int) index;
+            }
+        }
+        if (best_is_local || best_index < 0)
+        {
+#ifndef II42_ENABLE_ONNXRUNTIME
+            if (!ignore_backoff)
+            {
+                ignore_backoff = true;
+                memset(tried, 0, sizeof(tried));
+                continue;
+            }
+            break;
+#else
+            break;
+#endif
+        }
+start_remote_attempt:
+        if (best_index < 0 ||
+            (uint32) best_index >= count ||
+            targets[best_index].url == NULL)
         {
             break;
         }
-        index = target - 1;
-        if (ii42_runtime_accelerator_backoff_active(urls[index], now))
-        {
-            continue;
-        }
+        tried[best_index] = true;
         if (selected_url_out != NULL)
         {
-            candidate_url = pstrdup(urls[index]);
+            candidate_url = pstrdup(targets[best_index].url);
         }
         fd = ii42_runtime_accelerator_http_open_post(
-            urls[index],
+            targets[best_index].url,
             request
         );
         if (fd >= 0)
@@ -6112,19 +7290,27 @@ ii42_runtime_accelerator_start_document_batch(
                 *selected_url_out = candidate_url;
                 candidate_url = NULL;
             }
+            if (started_at_out != NULL)
+            {
+                *started_at_out = ii42_runtime_accelerator_note_start(
+                    targets[best_index].url
+                );
+            }
             break;
         }
         if (candidate_url != NULL)
         {
             pfree(candidate_url);
         }
-        ii42_runtime_accelerator_note_failure(urls[index]);
+        ii42_runtime_accelerator_note_connect_failure(
+            targets[best_index].url
+        );
     }
     for (uint32 index = 0; index < count; index++)
     {
-        if (urls[index] != NULL)
+        if (targets[index].url != NULL)
         {
-            pfree(urls[index]);
+            pfree(targets[index].url);
         }
     }
     if (request != NULL)
@@ -6152,7 +7338,21 @@ ii42_runtime_request_clear_accelerator(
     {
         close(handle->accelerator_fd);
     }
+    if (handle->accelerator_health_active &&
+        handle->accelerator_url != NULL)
+    {
+        ii42_runtime_accelerator_note_abandoned(handle->accelerator_url);
+    }
+    if (handle->local_runtime_health_active)
+    {
+        ii42_runtime_accelerator_note_local_abandoned();
+    }
     handle->accelerator_fd = -1;
+    handle->accelerator_started_at = 0;
+    handle->local_runtime_started_at = 0;
+    handle->local_runtime_batch_count = 0;
+    handle->accelerator_health_active = false;
+    handle->local_runtime_health_active = false;
     handle->accelerator_active = false;
     if (handle->accelerator_url != NULL)
     {
@@ -6182,6 +7382,7 @@ ii42_runtime_request_clear_accelerator(
         handle->accelerator_texts = NULL;
     }
     handle->accelerator_batch_count = 0;
+    ii42_runtime_accelerator_http_clear_response(handle);
 }
 
 static void
@@ -6865,6 +8066,42 @@ ii42_runtime_service_reserved_query_responses(void)
     );
 }
 
+uint32
+ii42_runtime_effective_local_document_pipeline_depth(void)
+{
+    uint32 configured_workers = (uint32) Max(
+        ii42_runtime_worker_count,
+        1
+    );
+    uint32 reserved_workers =
+        ii42_runtime_service_reserved_query_workers(configured_workers);
+    uint32 worker_limit = configured_workers > reserved_workers
+        ? configured_workers - reserved_workers
+        : 1;
+    uint32 configured = (uint32) Max(
+        ii42_runtime_document_pipeline_depth,
+        1
+    );
+
+    configured = Min(
+        configured,
+        (uint32) II42_RUNTIME_SERVICE_MAX_PENDING_DOCUMENT_REQUESTS
+    );
+    return Max(Min(configured, worker_limit), 1);
+}
+
+uint32
+ii42_runtime_effective_document_pipeline_depth(void)
+{
+    uint32 configured = (uint32) Max(
+        ii42_runtime_document_pipeline_depth,
+        1
+    );
+
+    configured = Min(configured, (uint32) II42_RUNTIME_BUILDER_MAX_INFLIGHT);
+    return Max(configured, 1);
+}
+
 static uint32
 ii42_runtime_service_max_document_workers_for_ready(uint32 ready_workers)
 {
@@ -7066,6 +8303,8 @@ ii42_runtime_service_copy_status(StringInfoData *json)
     uint32 busy_workers = 0;
     uint32 document_workers_busy = 0;
     uint32 document_worker_limit = 0;
+    uint32 document_pipeline_depth = 0;
+    uint32 document_queue_limit = 0;
     uint32 reserved_query_worker_slots = 0;
     uint32 reserved_query_response_slots = 0;
     uint64 request_id = 0;
@@ -7241,6 +8480,10 @@ ii42_runtime_service_copy_status(StringInfoData *json)
             ii42_runtime_service_reserved_query_responses();
         document_worker_limit =
             ii42_runtime_service_max_document_workers_for_ready(ready_workers);
+        document_pipeline_depth =
+            ii42_runtime_effective_document_pipeline_depth();
+        document_queue_limit =
+            ii42_runtime_effective_local_document_pipeline_depth();
         last_batch_size = ii42_runtime_service->last_batch_size;
         max_observed_batch_size =
             ii42_runtime_service->max_observed_batch_size;
@@ -7402,7 +8645,17 @@ ii42_runtime_service_copy_status(StringInfoData *json)
     );
     appendStringInfo(
         json,
+        "\"document_pipeline_depth\":%u,",
+        document_pipeline_depth
+    );
+    appendStringInfo(
+        json,
         "\"document_queue_limit\":%u,",
+        document_queue_limit
+    );
+    appendStringInfo(
+        json,
+        "\"document_queue_capacity\":%u,",
         II42_RUNTIME_SERVICE_MAX_PENDING_DOCUMENT_REQUESTS
     );
     appendStringInfo(
@@ -7435,6 +8688,11 @@ ii42_runtime_service_copy_status(StringInfoData *json)
     appendStringInfo(
         json,
         "\"max_supported_batch_size\":%u,",
+        ii42_runtime_effective_max_batch_size()
+    );
+    appendStringInfo(
+        json,
+        "\"protocol_max_batch_size\":%u,",
         II42_RUNTIME_SERVICE_MAX_BATCH_SIZE
     );
     appendStringInfo(
@@ -7465,6 +8723,9 @@ ii42_runtime_service_copy_status(StringInfoData *json)
             ? ii42_runtime_accelerators
             : "[]"
     );
+    appendStringInfoChar(json, ',');
+    appendStringInfoString(json, "\"accelerator_metrics\":");
+    ii42_runtime_accelerator_append_metrics_json(json);
     appendStringInfoChar(json, ',');
     appendStringInfoString(
         json,
@@ -7971,7 +9232,7 @@ ii42_runtime_service_enqueue(
                 request_kind == II42_RUNTIME_REQUEST_DOCUMENT &&
                 (
                     pending_document_requests >=
-                        II42_RUNTIME_SERVICE_MAX_PENDING_DOCUMENT_REQUESTS ||
+                        ii42_runtime_effective_local_document_pipeline_depth() ||
                     document_response_slots >=
                         II42_RUNTIME_SERVICE_RESPONSE_CAPACITY -
                             reserved_query_response_slots
@@ -8068,60 +9329,363 @@ ii42_runtime_service_enqueue(
     }
 }
 
+static void
+ii42_runtime_service_append_local_chunk_results(
+    StringInfo merged,
+    const char *result_json,
+    const char *expected_checkout_signature,
+    const char *expected_runtime_precision,
+    bool *first_result
+)
+{
+    Jsonb *result;
+    JsonbValue *checkout_signature;
+    JsonbValue *runtime_precision;
+    JsonbValue *results_value;
+    JsonbContainer *results;
+    uint32 result_count;
+
+    if (merged == NULL || result_json == NULL ||
+        expected_checkout_signature == NULL ||
+        expected_runtime_precision == NULL || first_result == NULL)
+    {
+        ereport(ERROR, (errmsg("ii42 local fallback merge is invalid")));
+    }
+    result = DatumGetJsonbP(
+        DirectFunctionCall1(jsonb_in, CStringGetDatum(result_json))
+    );
+    if (!JB_ROOT_IS_OBJECT(result))
+    {
+        ereport(ERROR, (errmsg("ii42 local runtime response is invalid")));
+    }
+    checkout_signature = ii42_runtime_jsonb_object_get(
+        &result->root,
+        "checkout_signature"
+    );
+    if (!ii42_runtime_jsonb_string_equals(
+            checkout_signature,
+            expected_checkout_signature))
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 local runtime checkout changed during fallback"))
+        );
+    }
+    pfree(checkout_signature);
+    runtime_precision = ii42_runtime_jsonb_object_get(
+        &result->root,
+        "runtime_precision"
+    );
+    if (!ii42_runtime_jsonb_string_equals(
+            runtime_precision,
+            expected_runtime_precision))
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 local runtime precision changed during fallback"))
+        );
+    }
+    pfree(runtime_precision);
+    results_value = ii42_runtime_jsonb_object_get(&result->root, "results");
+    if (results_value == NULL || results_value->type != jbvBinary ||
+        !JsonContainerIsArray(results_value->val.binary.data))
+    {
+        ereport(ERROR, (errmsg("ii42 local runtime response is invalid")));
+    }
+    results = results_value->val.binary.data;
+    result_count = JsonContainerSize(results);
+    for (uint32 i = 0; i < result_count; i++)
+    {
+        JsonbValue *item = getIthJsonbValueFromContainer(results, i);
+        Jsonb *item_jsonb;
+        char *item_json;
+
+        if (item == NULL)
+        {
+            ereport(ERROR, (errmsg("ii42 local runtime response is invalid")));
+        }
+        item_jsonb = JsonbValueToJsonb(item);
+        item_json = DatumGetCString(
+            DirectFunctionCall1(jsonb_out, JsonbPGetDatum(item_jsonb))
+        );
+        if (!*first_result)
+        {
+            appendStringInfoChar(merged, ',');
+        }
+        appendStringInfoString(merged, item_json);
+        *first_result = false;
+        pfree(item_json);
+        pfree(item_jsonb);
+        pfree(item);
+    }
+    pfree(results_value);
+    pfree(result);
+}
+
+static char *
+ii42_runtime_service_wait_local_document_chunks(
+    const char *model_path,
+    const char *runtime_precision,
+    const char *const *texts,
+    uint32 batch_count
+)
+{
+    uint32 local_max_batch_size =
+        ii42_runtime_accelerator_local_max_batch_size();
+    StringInfoData merged;
+    char *checkout_signature;
+    bool first_result = true;
+
+    if (local_max_batch_size == 0)
+    {
+        ereport(ERROR, (errmsg("ii42 local runtime fallback is unavailable")));
+    }
+    if (batch_count <= local_max_batch_size)
+    {
+        Ii42RuntimeRequestHandle local_handle = {0};
+        char *result_json = NULL;
+
+        local_handle.response_slot = II42_RUNTIME_SERVICE_INVALID_RESPONSE_SLOT;
+        local_handle.accelerator_fd = -1;
+        PG_TRY();
+        {
+            ii42_runtime_service_enqueue(
+                model_path,
+                runtime_precision,
+                texts,
+                batch_count,
+                II42_RUNTIME_REQUEST_DOCUMENT,
+                true,
+                &local_handle
+            );
+            local_handle.local_runtime_started_at =
+                ii42_runtime_accelerator_note_local_start(batch_count);
+            local_handle.local_runtime_batch_count = batch_count;
+            local_handle.local_runtime_health_active = true;
+            result_json = ii42_runtime_service_wait_async(&local_handle);
+        }
+        PG_CATCH();
+        {
+            if (local_handle.local_runtime_health_active)
+            {
+                ii42_runtime_accelerator_note_local_abandoned();
+                local_handle.local_runtime_health_active = false;
+            }
+            ii42_runtime_service_cancel_async(&local_handle);
+            PG_RE_THROW();
+        }
+        PG_END_TRY();
+        return result_json;
+    }
+
+    checkout_signature =
+        ii42_runtime_accelerator_checkout_signature(model_path);
+    initStringInfo(&merged);
+    appendStringInfoString(&merged, "{\"checkout_signature\":");
+    ii42_append_json_string(&merged, checkout_signature);
+    appendStringInfoString(&merged, ",\"runtime_precision\":");
+    ii42_append_json_string(&merged, runtime_precision);
+    appendStringInfoString(&merged, ",\"results\":[");
+
+    for (uint32 offset = 0; offset < batch_count;)
+    {
+        Ii42RuntimeRequestHandle local_handle = {0};
+        uint32 chunk_count = Min(local_max_batch_size, batch_count - offset);
+        char *chunk_json = NULL;
+
+        local_handle.response_slot = II42_RUNTIME_SERVICE_INVALID_RESPONSE_SLOT;
+        local_handle.accelerator_fd = -1;
+        PG_TRY();
+        {
+            ii42_runtime_service_enqueue(
+                model_path,
+                runtime_precision,
+                texts + offset,
+                chunk_count,
+                II42_RUNTIME_REQUEST_DOCUMENT,
+                true,
+                &local_handle
+            );
+            local_handle.local_runtime_started_at =
+                ii42_runtime_accelerator_note_local_start(chunk_count);
+            local_handle.local_runtime_batch_count = chunk_count;
+            local_handle.local_runtime_health_active = true;
+            chunk_json = ii42_runtime_service_wait_async(&local_handle);
+            ii42_runtime_service_append_local_chunk_results(
+                &merged,
+                chunk_json,
+                checkout_signature,
+                runtime_precision,
+                &first_result
+            );
+        }
+        PG_CATCH();
+        {
+            if (chunk_json != NULL)
+            {
+                pfree(chunk_json);
+            }
+            if (local_handle.local_runtime_health_active)
+            {
+                ii42_runtime_accelerator_note_local_abandoned();
+                local_handle.local_runtime_health_active = false;
+            }
+            ii42_runtime_service_cancel_async(&local_handle);
+            pfree(checkout_signature);
+            PG_RE_THROW();
+        }
+        PG_END_TRY();
+        if (chunk_json != NULL)
+        {
+            pfree(chunk_json);
+        }
+        offset += chunk_count;
+    }
+    appendStringInfoString(&merged, "]}");
+    pfree(checkout_signature);
+    return merged.data;
+}
+
 static char *
 ii42_runtime_service_wait_accelerator(Ii42RuntimeRequestHandle *handle)
 {
-    Ii42RuntimeRequestHandle local_handle;
     char *result_json = NULL;
     char *body = NULL;
     int status = 0;
     int fd;
+    uint32 retry_count = 0;
+    uint32 retry_limit = II42_RUNTIME_ACCELERATOR_RETRY_LIMIT;
+    TimestampTz retry_started_at = 0;
 
+#ifndef II42_ENABLE_ONNXRUNTIME
+    retry_limit = II42_RUNTIME_ACCELERATOR_REQUIRED_RETRY_LIMIT;
+#endif
     if (handle == NULL || !handle->accelerator_active ||
         handle->accelerator_fd < 0)
     {
         ereport(ERROR, (errmsg("ii42 accelerator request handle is invalid")));
     }
-    fd = handle->accelerator_fd;
-    handle->accelerator_fd = -1;
-    if (ii42_runtime_accelerator_http_read_response(
-            fd,
-            &status,
-            &body) &&
-        status == 200 && body != NULL)
+    for (;;)
     {
-        close(fd);
-        ii42_runtime_accelerator_note_success(handle->accelerator_url);
-        ii42_runtime_request_clear_accelerator(handle, false);
-        handle->active = false;
-        return body;
-    }
-    close(fd);
-    ii42_runtime_accelerator_note_failure(handle->accelerator_url);
-    if (body != NULL)
-    {
-        pfree(body);
+        char *retry_url = NULL;
+
+        fd = handle->accelerator_fd;
+        if (ii42_runtime_accelerator_http_wait_response(
+                handle,
+                &status,
+                &body) &&
+            status == 200 && body != NULL)
+        {
+            if (fd >= 0)
+            {
+                close(fd);
+                handle->accelerator_fd = -1;
+            }
+            ii42_runtime_accelerator_note_success(
+                handle->accelerator_url,
+                handle->accelerator_batch_count,
+                handle->accelerator_started_at
+            );
+            handle->accelerator_health_active = false;
+            ii42_runtime_request_clear_accelerator(handle, false);
+            handle->active = false;
+            return body;
+        }
+        if (fd >= 0)
+        {
+            close(fd);
+            handle->accelerator_fd = -1;
+        }
+        if (status == 503)
+        {
+            ii42_runtime_accelerator_note_backpressure(
+                handle->accelerator_url
+            );
+        }
+        else
+        {
+            ii42_runtime_accelerator_note_request_failure(
+                handle->accelerator_url
+            );
+        }
+        handle->accelerator_health_active = false;
+        if (body != NULL)
+        {
+            pfree(body);
+            body = NULL;
+        }
+        ii42_runtime_accelerator_http_clear_response(handle);
+        for (;;)
+        {
+            if (retry_count >= retry_limit)
+            {
+                break;
+            }
+            retry_count++;
+            fd = ii42_runtime_accelerator_start_document_batch(
+                handle->accelerator_model_path,
+                handle->accelerator_runtime_precision,
+                (const char *const *) handle->accelerator_texts,
+                handle->accelerator_batch_count,
+                &retry_url,
+                &retry_started_at
+            );
+            if (fd >= 0)
+            {
+                break;
+            }
+            if (retry_url != NULL)
+            {
+                pfree(retry_url);
+                retry_url = NULL;
+            }
+#ifndef II42_ENABLE_ONNXRUNTIME
+            CHECK_FOR_INTERRUPTS();
+            continue;
+#else
+            break;
+#endif
+        }
+        if (fd < 0)
+        {
+            break;
+        }
+        if (handle->accelerator_url != NULL)
+        {
+            pfree(handle->accelerator_url);
+        }
+        handle->accelerator_url = retry_url;
+        handle->accelerator_fd = fd;
+        handle->accelerator_started_at = retry_started_at;
+        handle->accelerator_health_active = true;
     }
 
-    memset(&local_handle, 0, sizeof(local_handle));
-    local_handle.response_slot = II42_RUNTIME_SERVICE_INVALID_RESPONSE_SLOT;
-    local_handle.accelerator_fd = -1;
+#ifndef II42_ENABLE_ONNXRUNTIME
+    ii42_runtime_request_clear_accelerator(handle, false);
+    handle->active = false;
+    ereport(
+        ERROR,
+        (
+            errmsg("no ii42 document runtime accelerator is available"),
+            errdetail(
+                "All configured remote accelerators failed or remained "
+                "unavailable while local ONNX Runtime support is disabled."
+            )
+        )
+    );
+#endif
+
     PG_TRY();
     {
-        ii42_runtime_service_enqueue(
+        result_json = ii42_runtime_service_wait_local_document_chunks(
             handle->accelerator_model_path,
             handle->accelerator_runtime_precision,
             (const char *const *) handle->accelerator_texts,
-            handle->accelerator_batch_count,
-            II42_RUNTIME_REQUEST_DOCUMENT,
-            true,
-            &local_handle
+            handle->accelerator_batch_count
         );
-        result_json = ii42_runtime_service_wait_async(&local_handle);
     }
     PG_CATCH();
     {
-        ii42_runtime_service_cancel_async(&local_handle);
         ii42_runtime_request_clear_accelerator(handle, false);
         handle->active = false;
         PG_RE_THROW();
@@ -8131,6 +9695,82 @@ ii42_runtime_service_wait_accelerator(Ii42RuntimeRequestHandle *handle)
     ii42_runtime_request_clear_accelerator(handle, false);
     handle->active = false;
     return result_json;
+}
+
+bool
+ii42_runtime_service_try_complete_async(
+    Ii42RuntimeRequestHandle *handle,
+    char **result_json_out
+)
+{
+    if (result_json_out == NULL)
+    {
+        ereport(ERROR, (errmsg("ii42 runtime result output is missing")));
+    }
+    *result_json_out = NULL;
+    if (handle == NULL || !handle->active)
+    {
+        return false;
+    }
+    if (handle->accelerator_active)
+    {
+        bool complete = false;
+        int status = 0;
+        char *body;
+        int fd;
+
+        if (!ii42_runtime_accelerator_http_try_read_response(
+                handle,
+                &complete))
+        {
+            *result_json_out = ii42_runtime_service_wait_accelerator(handle);
+            return true;
+        }
+        if (!complete)
+        {
+            if (ii42_runtime_accelerator_request_timed_out(handle))
+            {
+                *result_json_out =
+                    ii42_runtime_service_wait_accelerator(handle);
+                return true;
+            }
+            return false;
+        }
+        status = handle->accelerator_response_status;
+        if (status != 200)
+        {
+            *result_json_out = ii42_runtime_service_wait_accelerator(handle);
+            return true;
+        }
+        body = ii42_runtime_accelerator_http_take_body(handle, &status);
+        if (body == NULL)
+        {
+            *result_json_out = ii42_runtime_service_wait_accelerator(handle);
+            return true;
+        }
+        fd = handle->accelerator_fd;
+        if (fd >= 0)
+        {
+            close(fd);
+            handle->accelerator_fd = -1;
+        }
+        ii42_runtime_accelerator_note_success(
+            handle->accelerator_url,
+            handle->accelerator_batch_count,
+            handle->accelerator_started_at
+        );
+        handle->accelerator_health_active = false;
+        ii42_runtime_request_clear_accelerator(handle, false);
+        handle->active = false;
+        *result_json_out = body;
+        return true;
+    }
+    if (!ii42_runtime_service_request_ready(handle))
+    {
+        return false;
+    }
+    *result_json_out = ii42_runtime_service_wait_async(handle);
+    return true;
 }
 
 char *
@@ -8225,6 +9865,21 @@ ii42_runtime_service_wait_async(Ii42RuntimeRequestHandle *handle)
                     );
                     handle->active = false;
                     LWLockRelease(ii42_runtime_service_lock);
+                    if (handle->local_runtime_health_active)
+                    {
+                        if (is_error)
+                        {
+                            ii42_runtime_accelerator_note_local_abandoned();
+                        }
+                        else
+                        {
+                            ii42_runtime_accelerator_note_local_success(
+                                handle->local_runtime_batch_count,
+                                handle->local_runtime_started_at
+                            );
+                        }
+                        handle->local_runtime_health_active = false;
+                    }
                     ii42_runtime_service_signal_workers();
                     break;
                 }
@@ -8266,6 +9921,11 @@ ii42_runtime_service_wait_async(Ii42RuntimeRequestHandle *handle)
     }
     PG_CATCH();
     {
+        if (handle->local_runtime_health_active)
+        {
+            ii42_runtime_accelerator_note_local_abandoned();
+            handle->local_runtime_health_active = false;
+        }
         ii42_runtime_service_cancel_request(handle->request_id);
         handle->active = false;
         PG_RE_THROW();
@@ -8286,6 +9946,80 @@ ii42_runtime_service_wait_async(Ii42RuntimeRequestHandle *handle)
     return result_json;
 }
 
+bool
+ii42_runtime_service_request_ready(const Ii42RuntimeRequestHandle *handle)
+{
+    if (handle == NULL || !handle->active)
+    {
+        return false;
+    }
+    if (handle->accelerator_active)
+    {
+        fd_set read_fds;
+        fd_set error_fds;
+        struct timeval timeout;
+        int rc;
+
+        if (handle->accelerator_fd < 0)
+        {
+            return false;
+        }
+        if (ii42_runtime_accelerator_request_timed_out(handle))
+        {
+            return true;
+        }
+        if (ii42_runtime_accelerator_http_response_complete(handle))
+        {
+            return true;
+        }
+        if (handle->accelerator_fd >= FD_SETSIZE)
+        {
+            return true;
+        }
+        FD_ZERO(&read_fds);
+        FD_ZERO(&error_fds);
+        FD_SET(handle->accelerator_fd, &read_fds);
+        FD_SET(handle->accelerator_fd, &error_fds);
+        timeout.tv_sec = 0;
+        timeout.tv_usec = 0;
+        rc = select(
+            handle->accelerator_fd + 1,
+            &read_fds,
+            NULL,
+            &error_fds,
+            &timeout
+        );
+        if (rc < 0)
+        {
+            return errno != EINTR;
+        }
+        return rc > 0 &&
+            (
+                FD_ISSET(handle->accelerator_fd, &read_fds) ||
+                FD_ISSET(handle->accelerator_fd, &error_fds)
+            );
+    }
+    if (handle->request_id == 0 ||
+        handle->response_slot >= II42_RUNTIME_SERVICE_RESPONSE_CAPACITY ||
+        !ii42_runtime_service_attach_if_possible())
+    {
+        return false;
+    }
+    LWLockAcquire(ii42_runtime_service_lock, LW_SHARED);
+    {
+        const ii42_runtime_service_response *response =
+            &ii42_runtime_service->responses[handle->response_slot];
+        bool ready = response->occupied &&
+            response->ready &&
+            response->request_id == handle->request_id &&
+            response->owner_pid == MyProcPid &&
+            response->owner_proc_number == MyProcNumber;
+
+        LWLockRelease(ii42_runtime_service_lock);
+        return ready;
+    }
+}
+
 void
 ii42_runtime_service_cancel_async(Ii42RuntimeRequestHandle *handle)
 {
@@ -8304,6 +10038,48 @@ ii42_runtime_service_cancel_async(Ii42RuntimeRequestHandle *handle)
 }
 
 void
+ii42_runtime_service_submit_document_prefix_async(
+    const char *model_path,
+    const char *runtime_precision,
+    const char *const *texts,
+    uint32 available_count,
+    uint32 *submitted_count_out,
+    Ii42RuntimeRequestHandle *handle
+)
+{
+    uint32 recommended_batch_size;
+    uint32 batch_count;
+
+    if (submitted_count_out == NULL)
+    {
+        ereport(ERROR, (errmsg("ii42 submitted batch count output is missing")));
+    }
+    *submitted_count_out = 0;
+    if (available_count == 0)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 runtime batch size")));
+    }
+    recommended_batch_size =
+        ii42_runtime_service_recommended_document_batch_size();
+    batch_count = Min(
+        available_count,
+        Max(recommended_batch_size, 1U)
+    );
+    batch_count = Min(
+        batch_count,
+        (uint32) II42_RUNTIME_SERVICE_MAX_BATCH_SIZE
+    );
+    ii42_runtime_service_submit_document_async(
+        model_path,
+        runtime_precision,
+        texts,
+        batch_count,
+        handle
+    );
+    *submitted_count_out = batch_count;
+}
+
+void
 ii42_runtime_service_submit_document_async(
     const char *model_path,
     const char *runtime_precision,
@@ -8317,8 +10093,13 @@ ii42_runtime_service_submit_document_async(
     ];
     char *accelerator_url = NULL;
     int accelerator_fd = -1;
+    TimestampTz accelerator_started_at = 0;
     MemoryContext old_context = CurrentMemoryContext;
+    uint32 retry_limit = II42_RUNTIME_ACCELERATOR_RETRY_LIMIT;
 
+#ifndef II42_ENABLE_ONNXRUNTIME
+    retry_limit = II42_RUNTIME_ACCELERATOR_REQUIRED_RETRY_LIMIT;
+#endif
     if (handle == NULL)
     {
         ereport(ERROR, (errmsg("ii42 runtime request handle is missing")));
@@ -8330,37 +10111,50 @@ ii42_runtime_service_submit_document_async(
         runtime_precision,
         runtime_precision_normalized
     );
-    PG_TRY();
+    for (uint32 attempt = 0; attempt <= retry_limit; attempt++)
     {
-        accelerator_fd = ii42_runtime_accelerator_start_document_batch(
-            model_path,
-            runtime_precision_normalized,
-            texts,
-            batch_count,
-            &accelerator_url
-        );
-    }
-    PG_CATCH();
-    {
-        MemoryContextSwitchTo(old_context);
-        FlushErrorState();
+        PG_TRY();
+        {
+            accelerator_fd = ii42_runtime_accelerator_start_document_batch(
+                model_path,
+                runtime_precision_normalized,
+                texts,
+                batch_count,
+                &accelerator_url,
+                &accelerator_started_at
+            );
+        }
+        PG_CATCH();
+        {
+            MemoryContextSwitchTo(old_context);
+            FlushErrorState();
+            if (accelerator_fd >= 0)
+            {
+                close(accelerator_fd);
+            }
+            if (accelerator_url != NULL)
+            {
+                pfree(accelerator_url);
+            }
+            accelerator_fd = -1;
+            accelerator_url = NULL;
+        }
+        PG_END_TRY();
         if (accelerator_fd >= 0)
         {
-            close(accelerator_fd);
+            break;
         }
-        if (accelerator_url != NULL)
-        {
-            pfree(accelerator_url);
-        }
-        accelerator_fd = -1;
-        accelerator_url = NULL;
+#ifdef II42_ENABLE_ONNXRUNTIME
+        break;
+#endif
     }
-    PG_END_TRY();
     if (accelerator_fd >= 0)
     {
         handle->accelerator_fd = accelerator_fd;
         handle->accelerator_url = accelerator_url;
         accelerator_url = NULL;
+        handle->accelerator_started_at = accelerator_started_at;
+        handle->accelerator_health_active = true;
         handle->accelerator_active = true;
         PG_TRY();
         {
@@ -8385,15 +10179,44 @@ ii42_runtime_service_submit_document_async(
     {
         pfree(accelerator_url);
     }
-    ii42_runtime_service_enqueue(
-        model_path,
-        runtime_precision_normalized,
-        texts,
-        batch_count,
-        II42_RUNTIME_REQUEST_DOCUMENT,
-        true,
-        handle
+#ifndef II42_ENABLE_ONNXRUNTIME
+    ereport(
+        ERROR,
+        (
+            errmsg("no ii42 document runtime accelerator is available"),
+            errdetail(
+                "ii42 was built without ONNX Runtime CPU support, so "
+                "document builds require a reachable remote accelerator."
+            )
+        )
     );
+#endif
+    PG_TRY();
+    {
+        ii42_runtime_service_enqueue(
+            model_path,
+            runtime_precision_normalized,
+            texts,
+            batch_count,
+            II42_RUNTIME_REQUEST_DOCUMENT,
+            true,
+            handle
+        );
+        handle->local_runtime_started_at =
+            ii42_runtime_accelerator_note_local_start(batch_count);
+        handle->local_runtime_batch_count = batch_count;
+        handle->local_runtime_health_active = true;
+    }
+    PG_CATCH();
+    {
+        if (handle->local_runtime_health_active)
+        {
+            ii42_runtime_accelerator_note_local_abandoned();
+            handle->local_runtime_health_active = false;
+        }
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
 }
 
 static char *

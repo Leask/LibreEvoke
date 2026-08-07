@@ -148,7 +148,7 @@
     }
   },
   "semantic": {
-    "manifest_sha256": "5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32",
+    "manifest_sha256": "419e3521eff91bdca149d7014dc71a5cd9538d6904854849056f4f327dd30364",
     "runtime_signature": "5f24130eb550dd59f88fdab3cc1c1dda",
     "surfaces": {
       "alpha cuda": [

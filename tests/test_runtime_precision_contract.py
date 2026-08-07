@@ -28,11 +28,31 @@ def test_runtime_precision_participates_in_index_contract() -> None:
         in am_c
     )
     assert (
-        'ii42_runtime_service_submit_document_async(\n'
-        '        builder->model_path,\n'
-        '        builder->runtime_precision,'
+        'ii42_runtime_service_submit_document_prefix_async(\n'
+        '                    builder->model_path,\n'
+        '                    builder->runtime_precision,'
         in am_c
     )
+
+
+def test_document_runtime_pipeline_uses_reorder_buffer() -> None:
+    am_c = read_text('src/ii42_am.c')
+
+    assert 'ii42_am_semantic_completion' in am_c
+    assert 'next_submit_sequence' in am_c
+    assert 'next_apply_sequence' in am_c
+    assert 'ii42_am_semantic_builder_find_free_inflight' in am_c
+    assert 'ii42_am_semantic_builder_apply_ready_completions' in am_c
+    assert 'inflight_head' not in am_c
+
+
+def test_accelerator_weight_is_slot_capacity() -> None:
+    semantic_c = read_text('src/ii42_semantic.c')
+
+    assert 'ii42_runtime_accelerator_default_remote_capacity' in semantic_c
+    assert 'capacity = Max(target->weight, 1);' in semantic_c
+    assert 'pipeline_depth * target_weight' not in semantic_c
+    assert 'total_weight' not in semantic_c
 
 
 def test_sql_product_path_passes_index_precision_explicitly() -> None:
@@ -66,7 +86,7 @@ def test_runtime_queue_session_and_response_are_precision_keyed() -> None:
     semantic_c = read_text('src/ii42_semantic.c')
     header = read_text('src/ii42_runtime_service.h')
 
-    assert 'II42_RUNTIME_SERVICE_VERSION 17' in header
+    assert 'II42_RUNTIME_SERVICE_VERSION 23' in header
     assert 'char runtime_precision[II42_RUNTIME_SERVICE_PRECISION_MAX_BYTES];' in header
     assert 'entry->runtime_precision, runtime_precision' in semantic_c
     assert (
@@ -100,7 +120,7 @@ def test_runtime_server_requires_matching_precision() -> None:
     server_cc = read_text('src/ii42_runtime_server.cc')
 
     assert 'std::string runtime_precision = "fp16";' in server_cc
-    assert 'runtime_precision_' in server_cc
+    assert 'model_.runtime_precision' in server_cc
     assert 'expected_runtime_precision' in server_cc
     assert '"runtime_precision"' in server_cc
     assert 'runtime precision mismatch' in server_cc

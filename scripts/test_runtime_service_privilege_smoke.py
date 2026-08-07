@@ -188,7 +188,7 @@ def privilege_sql(model_path: Path) -> str:
         IF service_status->>'queue_policy'
             <> 'bounded_affinity_worker_pool'
             OR service_status->>'queue_timeout_policy' <> 'none'
-            OR (service_status->>'document_queue_limit')::int <> 4 THEN
+            OR (service_status->>'document_queue_limit')::int <> 16 THEN
             RAISE EXCEPTION
                 'runtime queue policy contract changed: %',
                 service_status;

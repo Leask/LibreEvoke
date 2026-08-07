@@ -96,10 +96,6 @@ def load_contract(checkout: Path) -> dict[str, Any]:
     )
     if not supported_checkout:
         raise ValueError('checkout is not a P2 M1934 compiler')
-    if not manifest.get('runtime_parameters', {}).get(
-        'query_compiler_ready',
-    ):
-        raise ValueError('checkout has no P2 query calibration statistics')
     scoring = read_json(checkout / 'calibration/scoring_profile.json')
     atom_space = read_json(checkout / 'sae/atom_space.json')
     vocabulary = json.loads(
@@ -107,7 +103,11 @@ def load_contract(checkout: Path) -> dict[str, Any]:
     )
     if not isinstance(vocabulary, list):
         raise ValueError('invalid P2 lexical vocabulary')
-    stats_config = scoring['query_compiler']['corpus_statistics']
+    stats_config = scoring.get('query_compiler', {}).get(
+        'corpus_statistics',
+    )
+    if not isinstance(stats_config, dict):
+        raise ValueError('checkout has no P2 query calibration statistics')
     stats_path = checkout / stats_config['artifact']
     with np.load(stats_path) as stats:
         rms = stats['rms'].astype(np.float32, copy=True)

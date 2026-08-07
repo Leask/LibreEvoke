@@ -109,8 +109,8 @@ def validate_model_contract(model_path: Path) -> None:
         raise ValueError(
             '--model-path must use the current II-42 model contract'
         )
-    if not isinstance(manifest.get('runtime_parameters'), dict):
-        raise ValueError('runtime_parameters must be an object')
+    if 'runtime_parameters' in manifest:
+        raise ValueError('runtime_parameters must not be in model manifests')
 
 
 def setup_sql(model_path: Path) -> str:

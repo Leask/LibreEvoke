@@ -6,7 +6,7 @@
     "revision": "ad82b1fd09541c998c8d45045d601c51fdb8a9b7",
     "license": "Apache-2.0"
   },
-  "manifest_sha256": "5792543cfb259cb969136315e4072bf90f0542345aa636062878649d88414d32",
+  "manifest_sha256": "419e3521eff91bdca149d7014dc71a5cd9538d6904854849056f4f327dd30364",
   "manifest_contract": {
     "api_version": "ii42_model_v1",
     "model_id": "ii42_p2_p22_nfcorpus_v2_smoke",

@@ -59,7 +59,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--clip-max', type=float, default=DEFAULT_CLIP_MAX)
     parser.add_argument('--model-revision', default=DEFAULT_MODEL_REVISION)
     parser.add_argument('--impact-head-size', type=int, default=1024)
-    parser.add_argument('--max-batch-size', type=int, default=32)
     parser.add_argument('--overwrite', action='store_true')
     return parser.parse_args()
 
@@ -260,9 +259,6 @@ def validate_args(args: argparse.Namespace) -> None:
         raise ValueError('invalid P2 calibration clip interval')
     if args.impact_head_size <= 0:
         raise ValueError('--impact-head-size must be positive')
-    if not 1 <= args.max_batch_size <= 32:
-        raise ValueError('--max-batch-size must be between 1 and 32')
-
 
 def main() -> int:
     args = parse_args()
@@ -519,13 +515,6 @@ def main() -> int:
         'runtime': 'onnxruntime' if has_runtime else (
             'offline_precomputed_atoms'
         ),
-        'runtime_parameters': {
-            'direct_atom_query_ready': True,
-            'max_batch_size': args.max_batch_size,
-            'model_only_index_required': True,
-            'query_compiler_ready': has_runtime,
-            'text_query_runtime_ready': has_runtime,
-        },
         'schema_version': 1,
     }
     if has_runtime:

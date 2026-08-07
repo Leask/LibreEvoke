@@ -63,6 +63,7 @@
 #include "utils/builtins.h"
 #include "utils/catcache.h"
 #include "utils/datum.h"
+#include "utils/fmgrprotos.h"
 #include "utils/guc.h"
 #include "utils/json.h"
 #include "utils/hsearch.h"
@@ -106,7 +107,7 @@
 #include "ii42_text.h"
 
 #define II42_AM_SEMANTIC_MAX_INFLIGHT \
-    II42_RUNTIME_SERVICE_MAX_PENDING_DOCUMENT_REQUESTS
+    II42_RUNTIME_BUILDER_MAX_BUFFERED_BATCHES
 
 #define II42_AM_COMPILED_DELTA_ESTIMATE_MULTIPLIER 12
 #define II42_AM_COMPILED_DELTA_ESTIMATE_MIN_BYTES (64 * 1024)
@@ -252,6 +253,7 @@ typedef struct ii42_am_build_state
     uint32_t max_token_id;
     bool has_terms;
     bool zero_present;
+    uint32 interrupt_counter;
     double index_tuples;
     struct ii42_am_semantic_builder *semantic_builder;
 } ii42_am_build_state;
@@ -279,10 +281,24 @@ typedef struct ii42_am_doc_pair_file
 typedef struct ii42_am_semantic_inflight
 {
     Ii42RuntimeRequestHandle handle;
+    char *result_json;
     uint32 expected_count;
+    uint64 sequence;
     uint16 field_indexes[II42_RUNTIME_SERVICE_MAX_BATCH_SIZE];
     bool document_ends[II42_RUNTIME_SERVICE_MAX_BATCH_SIZE];
+    bool occupied;
+    bool result_ready;
 } ii42_am_semantic_inflight;
+
+typedef struct ii42_am_semantic_completion
+{
+    char *result_json;
+    uint16 *field_indexes;
+    bool *document_ends;
+    uint32 expected_count;
+    uint64 sequence;
+    bool occupied;
+} ii42_am_semantic_completion;
 
 typedef struct ii42_am_semantic_builder
 {
@@ -298,8 +314,12 @@ typedef struct ii42_am_semantic_builder
     size_t pending_count;
     size_t pending_bytes;
     ii42_am_semantic_inflight inflight[II42_AM_SEMANTIC_MAX_INFLIGHT];
-    uint32 inflight_head;
     uint32 inflight_count;
+    ii42_am_semantic_completion
+        completions[II42_AM_SEMANTIC_MAX_INFLIGHT];
+    uint32 completion_count;
+    uint64 next_submit_sequence;
+    uint64 next_apply_sequence;
     uint32 *doc_starts;
     size_t doc_starts_len;
     size_t doc_starts_cap;
@@ -4357,12 +4377,46 @@ ii42_am_init_gucs(void)
         NULL,
         NULL
     );
+    DefineCustomIntVariable(
+        "ii42.runtime_max_batch_size",
+        "Sets the maximum runtime text batch size.",
+        "This is an execution batching limit, not a model identity field. "
+        "Increase it for accelerator-heavy offline rebuilds when the runtime "
+        "workers and remote services have enough memory.",
+        &ii42_runtime_max_batch_size,
+        II42_RUNTIME_SERVICE_DEFAULT_MAX_BATCH_SIZE,
+        1,
+        II42_RUNTIME_SERVICE_MAX_BATCH_SIZE,
+        PGC_SIGHUP,
+        0,
+        NULL,
+        NULL,
+        NULL
+    );
+    DefineCustomIntVariable(
+        "ii42.runtime_document_pipeline_depth",
+        "Sets the maximum in-flight document runtime batches per backend.",
+        "A larger value lets one semantic index build keep local and remote "
+        "accelerators busier. Increase it for controlled offline rebuilds "
+        "after sizing runtime response memory and remote service capacity.",
+        &ii42_runtime_document_pipeline_depth,
+        II42_RUNTIME_SERVICE_DEFAULT_DOCUMENT_PIPELINE_DEPTH,
+        1,
+        II42_RUNTIME_BUILDER_MAX_INFLIGHT,
+        PGC_SIGHUP,
+        0,
+        NULL,
+        NULL,
+        NULL
+    );
     DefineCustomStringVariable(
         "ii42.runtime_accelerators",
         "Configures optional II-42 remote inference accelerator services.",
         "JSON array of service objects. Each service must expose the II-42 "
         "runtime server API and reject requests whose checkout signature does "
-        "not match the configured model. The local runtime remains available "
+        "not match the configured model. Optional per-service max_batch_size "
+        "sets that service's request batch cap; optional weight sets its "
+        "parallel slot-capacity hint. The local runtime remains available "
         "when the array is empty.",
         &ii42_runtime_accelerators,
         "[]",
@@ -5854,12 +5908,9 @@ ii42_am_semantic_builder_load_contract(
         "NULLIF(config#>>'{manifest,runtime_output,lexical_dims}', '')::int4, "
         "NULLIF(config#>>'{manifest,runtime_output,semantic_dims}', '')::int4, "
         "NULLIF(config#>>'{manifest,runtime_output,"
-        "document_semantic_budget_ratio}', '')::float8, "
-        "COALESCE(NULLIF(config#>>'{manifest,runtime_parameters,"
-        "max_batch_size}', '')::int4, %u) "
+        "document_semantic_budget_ratio}', '')::float8 "
         "FROM (SELECT %s.ii42_index_runtime_options_internal("
         "$1::oid::regclass) AS config) AS runtime",
-        II42_RUNTIME_SERVICE_MAX_BATCH_SIZE,
         quote_identifier(schema_name)
     );
     ret = SPI_execute_with_args(
@@ -5988,17 +6039,7 @@ ii42_am_semantic_builder_load_contract(
         ereport(ERROR, (errmsg("P2 semantic budget contract is missing")));
     }
     builder->semantic_budget_ratio = DatumGetFloat8(value);
-    value = SPI_getbinval(
-        SPI_tuptable->vals[0],
-        SPI_tuptable->tupdesc,
-        11,
-        &isnull
-    );
-    if (isnull)
-    {
-        ereport(ERROR, (errmsg("P2 runtime batch contract is missing")));
-    }
-    builder->max_batch_size = DatumGetInt32(value);
+    builder->max_batch_size = II42_RUNTIME_SERVICE_MAX_BATCH_SIZE;
     if (builder->lexical_dims <= 0 || builder->semantic_dims <= 0 ||
         builder->lexical_dims > PG_INT32_MAX - builder->semantic_dims ||
         builder->max_batch_size <= 0 ||
@@ -6404,64 +6445,131 @@ ii42_am_semantic_builder_append_pair_row(
     }
 }
 
+static JsonbValue *
+ii42_am_jsonb_object_get(JsonbContainer *container, const char *key)
+{
+    JsonbValue key_value;
+
+    if (container == NULL || key == NULL || !JsonContainerIsObject(container))
+    {
+        return NULL;
+    }
+    memset(&key_value, 0, sizeof(key_value));
+    key_value.type = jbvString;
+    key_value.val.string.val = unconstify(char *, key);
+    key_value.val.string.len = (int) strlen(key);
+    return findJsonbValueFromContainer(container, JB_FOBJECT, &key_value);
+}
+
+static bool
+ii42_am_jsonb_string_equals(JsonbValue *value, const char *expected)
+{
+    size_t expected_len;
+
+    if (value == NULL || expected == NULL || value->type != jbvString)
+    {
+        return false;
+    }
+    expected_len = strlen(expected);
+    return value->val.string.len == (int) expected_len &&
+        memcmp(value->val.string.val, expected, expected_len) == 0;
+}
+
+static JsonbContainer *
+ii42_am_jsonb_required_array(JsonbContainer *container, const char *key)
+{
+    JsonbValue *value;
+    JsonbContainer *array;
+
+    value = ii42_am_jsonb_object_get(container, key);
+    if (value == NULL || value->type != jbvBinary ||
+        !JsonContainerIsArray(value->val.binary.data))
+    {
+        if (value != NULL)
+        {
+            pfree(value);
+        }
+        ereport(ERROR, (errmsg("ii42 semantic runtime response is invalid")));
+    }
+    array = value->val.binary.data;
+    pfree(value);
+    return array;
+}
+
 static void
-ii42_am_semantic_builder_append_arrays(
+ii42_am_semantic_builder_append_json_arrays(
     ii42_am_semantic_builder *builder,
-    ArrayType *atoms_array,
-    ArrayType *impacts_array,
+    JsonbContainer *atoms,
+    JsonbContainer *weights,
     int field_index,
     bool document_end
 )
 {
-    Datum *atom_datums = NULL;
-    Datum *impact_datums = NULL;
-    bool *atom_nulls = NULL;
-    bool *impact_nulls = NULL;
-    int atom_count;
-    int impact_count;
+    uint32 atom_count;
+    uint32 weight_count;
     ii42_am_semantic_pair *pairs;
     size_t kept = 0;
 
-    deconstruct_array(
-        atoms_array,
-        INT4OID,
-        sizeof(int32),
-        true,
-        TYPALIGN_INT,
-        &atom_datums,
-        &atom_nulls,
-        &atom_count
-    );
-    deconstruct_array(
-        impacts_array,
-        FLOAT4OID,
-        sizeof(float4),
-        true,
-        TYPALIGN_INT,
-        &impact_datums,
-        &impact_nulls,
-        &impact_count
-    );
-    if (atom_count != impact_count)
+    if (atoms == NULL || weights == NULL ||
+        !JsonContainerIsArray(atoms) ||
+        !JsonContainerIsArray(weights))
+    {
+        ereport(ERROR, (errmsg("ii42 semantic runtime response is invalid")));
+    }
+    atom_count = JsonContainerSize(atoms);
+    weight_count = JsonContainerSize(weights);
+    if (atom_count != weight_count)
     {
         ereport(ERROR, (errmsg("ii42 semantic atom arrays have different lengths")));
     }
-
-    pairs = atom_count == 0
-        ? NULL
-        : palloc(sizeof(*pairs) * (size_t) atom_count);
-    for (int i = 0; i < atom_count; i++)
+    if (atom_count == 0)
     {
+        ereport(ERROR, (errmsg("ii42 semantic batch encoder returned no atoms")));
+    }
+    if ((Size) atom_count > MaxAllocSize / sizeof(*pairs))
+    {
+        ereport(ERROR, (errmsg("ii42 semantic atom batch is too large")));
+    }
+
+    pairs = palloc(sizeof(*pairs) * (Size) atom_count);
+    for (uint32 i = 0; i < atom_count; i++)
+    {
+        JsonbValue *atom_value;
+        JsonbValue *weight_value;
         int32 atom_id;
         float4 impact;
 
-        if ((atom_nulls != NULL && atom_nulls[i]) ||
-            (impact_nulls != NULL && impact_nulls[i]))
+        atom_value = getIthJsonbValueFromContainer(atoms, i);
+        weight_value = getIthJsonbValueFromContainer(weights, i);
+        if (atom_value == NULL || weight_value == NULL ||
+            atom_value->type != jbvNumeric ||
+            weight_value->type != jbvNumeric)
         {
-            ereport(ERROR, (errmsg("ii42 semantic atom arrays contain nulls")));
+            ereport(
+                ERROR,
+                (errmsg("ii42 semantic atom output is invalid"))
+            );
         }
-        atom_id = DatumGetInt32(atom_datums[i]);
-        impact = DatumGetFloat4(impact_datums[i]);
+        atom_id = DatumGetInt32(
+            DirectFunctionCall1(
+                numeric_int4,
+                NumericGetDatum(atom_value->val.numeric)
+            )
+        );
+        impact = DatumGetFloat4(
+            DirectFunctionCall1(
+                numeric_float4,
+                NumericGetDatum(weight_value->val.numeric)
+            )
+        );
+        if (atom_value != NULL)
+        {
+            pfree(atom_value);
+        }
+        if (weight_value != NULL)
+        {
+            pfree(weight_value);
+        }
         if (atom_id < builder->lexical_dims ||
             atom_id >= builder->total_dims ||
             !isfinite(impact) || impact < 0.0f)
@@ -6486,26 +6594,603 @@ ii42_am_semantic_builder_append_arrays(
         kept,
         document_end
     );
+    pfree(pairs);
+}
 
-    if (pairs != NULL)
+static void
+ii42_am_semantic_inflight_fetch_result(
+    ii42_am_semantic_builder *builder,
+    ii42_am_semantic_inflight *inflight
+)
+{
+    MemoryContext old_context;
+
+    if (builder == NULL || builder->memory_context == NULL)
     {
-        pfree(pairs);
+        ereport(ERROR, (errmsg("ii42 semantic runtime pipeline is invalid")));
     }
-    if (atom_datums != NULL)
+    if (inflight == NULL || !inflight->occupied ||
+        inflight->expected_count == 0)
     {
-        pfree(atom_datums);
+        ereport(ERROR, (errmsg("ii42 semantic runtime pipeline is invalid")));
     }
-    if (impact_datums != NULL)
+    if (inflight->result_ready)
     {
-        pfree(impact_datums);
+        return;
     }
-    if (atom_nulls != NULL)
+    if (!inflight->handle.active)
     {
-        pfree(atom_nulls);
+        ereport(ERROR, (errmsg("ii42 semantic runtime pipeline is invalid")));
     }
-    if (impact_nulls != NULL)
+    old_context = MemoryContextSwitchTo(builder->memory_context);
+    PG_TRY();
     {
-        pfree(impact_nulls);
+        inflight->result_json =
+            ii42_runtime_service_wait_async(&inflight->handle);
+    }
+    PG_CATCH();
+    {
+        MemoryContextSwitchTo(old_context);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+    MemoryContextSwitchTo(old_context);
+    inflight->result_ready = true;
+}
+
+static bool
+ii42_am_semantic_inflight_try_fetch_result(
+    ii42_am_semantic_builder *builder,
+    ii42_am_semantic_inflight *inflight
+)
+{
+    char *result_json = NULL;
+    bool completed = false;
+    MemoryContext old_context;
+
+    if (builder == NULL || builder->memory_context == NULL)
+    {
+        ereport(ERROR, (errmsg("ii42 semantic runtime pipeline is invalid")));
+    }
+    if (inflight == NULL || !inflight->occupied ||
+        inflight->expected_count == 0)
+    {
+        ereport(ERROR, (errmsg("ii42 semantic runtime pipeline is invalid")));
+    }
+    if (inflight->result_ready)
+    {
+        return true;
+    }
+    if (!inflight->handle.active)
+    {
+        ereport(ERROR, (errmsg("ii42 semantic runtime pipeline is invalid")));
+    }
+    old_context = MemoryContextSwitchTo(builder->memory_context);
+    PG_TRY();
+    {
+        completed = ii42_runtime_service_try_complete_async(
+            &inflight->handle,
+            &result_json
+        );
+    }
+    PG_CATCH();
+    {
+        MemoryContextSwitchTo(old_context);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+    MemoryContextSwitchTo(old_context);
+    if (!completed)
+    {
+        return false;
+    }
+    inflight->result_json = result_json;
+    inflight->result_ready = true;
+    return true;
+}
+
+static bool
+ii42_am_semantic_builder_collect_ready_limited(
+    ii42_am_semantic_builder *builder,
+    uint32 max_results
+);
+
+static void
+ii42_am_semantic_builder_apply_result(
+    ii42_am_semantic_builder *builder,
+    char *result_json,
+    uint32 expected_count,
+    const uint16 *field_indexes,
+    const bool *document_ends
+)
+{
+    Jsonb *result;
+    JsonbValue *checkout_signature;
+    JsonbValue *runtime_precision;
+    JsonbValue *results_value;
+    JsonbContainer *results;
+
+    if (builder == NULL || result_json == NULL || expected_count == 0 ||
+        field_indexes == NULL || document_ends == NULL)
+    {
+        ereport(ERROR, (errmsg("ii42 semantic runtime pipeline is invalid")));
+    }
+    result = DatumGetJsonbP(
+        DirectFunctionCall1(jsonb_in, CStringGetDatum(result_json))
+    );
+    pfree(result_json);
+    if (!JB_ROOT_IS_OBJECT(result))
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 semantic runtime response is invalid"))
+        );
+    }
+
+    checkout_signature = ii42_am_jsonb_object_get(
+        &result->root,
+        "checkout_signature"
+    );
+    if (!ii42_am_jsonb_string_equals(
+            checkout_signature,
+            builder->checkout_signature))
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("ii42 model checkout changed during index encoding"),
+                errdetail("expected_checkout=%s", builder->checkout_signature),
+                errhint(
+                    "Publish model checkouts atomically, then retry the "
+                    "index operation."
+                )
+            )
+        );
+    }
+    pfree(checkout_signature);
+
+    runtime_precision = ii42_am_jsonb_object_get(
+        &result->root,
+        "runtime_precision"
+    );
+    if (!ii42_am_jsonb_string_equals(
+            runtime_precision,
+            builder->runtime_precision))
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("ii42 runtime precision changed during index encoding"),
+                errdetail("expected_precision=%s", builder->runtime_precision),
+                errhint(
+                    "REINDEX the ii42 index with a single runtime_precision "
+                    "setting."
+                )
+            )
+        );
+    }
+    pfree(runtime_precision);
+
+    results_value = ii42_am_jsonb_object_get(&result->root, "results");
+    if (results_value == NULL || results_value->type != jbvBinary ||
+        !JsonContainerIsArray(results_value->val.binary.data))
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 semantic runtime response is invalid"))
+        );
+    }
+    results = results_value->val.binary.data;
+    if (JsonContainerSize(results) != expected_count)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("ii42 semantic batch encoder invocation failed"),
+                errdetail(
+                    "expected=%zu returned=%u",
+                    (size_t) expected_count,
+                    JsonContainerSize(results)
+                )
+            )
+        );
+    }
+    ii42_am_semantic_builder_require_current_contract(
+        builder,
+        "batch completion"
+    );
+
+    for (uint32 i = 0; i < expected_count; i++)
+    {
+        JsonbValue *item;
+        JsonbContainer *atoms;
+        JsonbContainer *weights;
+
+        item = getIthJsonbValueFromContainer(results, i);
+        if (item == NULL || item->type != jbvBinary ||
+            !JsonContainerIsObject(item->val.binary.data))
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 semantic batch encoder returned invalid rows"))
+            );
+        }
+        atoms = ii42_am_jsonb_required_array(item->val.binary.data, "atoms");
+        weights = ii42_am_jsonb_required_array(
+            item->val.binary.data,
+            "weights"
+        );
+        ii42_am_semantic_builder_append_json_arrays(
+            builder,
+            atoms,
+            weights,
+            field_indexes[i],
+            document_ends[i]
+        );
+        pfree(item);
+    }
+    pfree(results_value);
+    pfree(result);
+}
+
+static void
+ii42_am_semantic_completion_clear(
+    ii42_am_semantic_builder *builder,
+    ii42_am_semantic_completion *completion
+)
+{
+    if (completion == NULL || !completion->occupied)
+    {
+        return;
+    }
+    if (completion->result_json != NULL)
+    {
+        pfree(completion->result_json);
+    }
+    if (completion->field_indexes != NULL)
+    {
+        pfree(completion->field_indexes);
+    }
+    if (completion->document_ends != NULL)
+    {
+        pfree(completion->document_ends);
+    }
+    memset(completion, 0, sizeof(*completion));
+    if (builder != NULL && builder->completion_count > 0)
+    {
+        builder->completion_count--;
+    }
+}
+
+static int
+ii42_am_semantic_builder_find_completion(
+    const ii42_am_semantic_builder *builder,
+    uint64 sequence
+)
+{
+    if (builder == NULL)
+    {
+        return -1;
+    }
+    for (uint32 i = 0; i < II42_AM_SEMANTIC_MAX_INFLIGHT; i++)
+    {
+        if (builder->completions[i].occupied &&
+            builder->completions[i].sequence == sequence)
+        {
+            return (int) i;
+        }
+    }
+    return -1;
+}
+
+static bool
+ii42_am_semantic_builder_store_completion(
+    ii42_am_semantic_builder *builder,
+    ii42_am_semantic_inflight *inflight
+)
+{
+    ii42_am_semantic_completion *completion = NULL;
+    MemoryContext old_context;
+
+    if (builder == NULL || inflight == NULL || !inflight->occupied ||
+        !inflight->result_ready || inflight->result_json == NULL ||
+        inflight->expected_count == 0)
+    {
+        ereport(ERROR, (errmsg("ii42 semantic runtime pipeline is invalid")));
+    }
+    if (builder->completion_count >= II42_AM_SEMANTIC_MAX_INFLIGHT)
+    {
+        return false;
+    }
+    for (uint32 i = 0; i < II42_AM_SEMANTIC_MAX_INFLIGHT; i++)
+    {
+        if (!builder->completions[i].occupied)
+        {
+            completion = &builder->completions[i];
+            break;
+        }
+    }
+    if (completion == NULL)
+    {
+        return false;
+    }
+
+    old_context = MemoryContextSwitchTo(builder->memory_context);
+    completion->field_indexes = MemoryContextAlloc(
+        builder->memory_context,
+        inflight->expected_count * sizeof(*completion->field_indexes)
+    );
+    completion->document_ends = MemoryContextAlloc(
+        builder->memory_context,
+        inflight->expected_count * sizeof(*completion->document_ends)
+    );
+    MemoryContextSwitchTo(old_context);
+    memcpy(
+        completion->field_indexes,
+        inflight->field_indexes,
+        inflight->expected_count * sizeof(*completion->field_indexes)
+    );
+    memcpy(
+        completion->document_ends,
+        inflight->document_ends,
+        inflight->expected_count * sizeof(*completion->document_ends)
+    );
+    completion->result_json = inflight->result_json;
+    completion->expected_count = inflight->expected_count;
+    completion->sequence = inflight->sequence;
+    completion->occupied = true;
+    inflight->result_json = NULL;
+    builder->completion_count++;
+    return true;
+}
+
+static void
+ii42_am_semantic_inflight_clear(
+    ii42_am_semantic_builder *builder,
+    ii42_am_semantic_inflight *inflight
+)
+{
+    if (inflight == NULL || !inflight->occupied)
+    {
+        return;
+    }
+    if (inflight->result_json != NULL)
+    {
+        pfree(inflight->result_json);
+    }
+    ii42_runtime_service_cancel_async(&inflight->handle);
+    memset(inflight, 0, sizeof(*inflight));
+    if (builder != NULL && builder->inflight_count > 0)
+    {
+        builder->inflight_count--;
+    }
+}
+
+static bool
+ii42_am_semantic_builder_apply_ready_completions(
+    ii42_am_semantic_builder *builder
+)
+{
+    bool progressed = false;
+
+    if (builder == NULL)
+    {
+        return false;
+    }
+    for (;;)
+    {
+        int completion_index = ii42_am_semantic_builder_find_completion(
+            builder,
+            builder->next_apply_sequence
+        );
+        ii42_am_semantic_completion *completion;
+        char *result_json;
+
+        if (completion_index < 0)
+        {
+            break;
+        }
+        completion = &builder->completions[completion_index];
+        result_json = completion->result_json;
+        completion->result_json = NULL;
+        ii42_am_semantic_builder_apply_result(
+            builder,
+            result_json,
+            completion->expected_count,
+            completion->field_indexes,
+            completion->document_ends
+        );
+        ii42_am_semantic_completion_clear(builder, completion);
+        builder->next_apply_sequence++;
+        progressed = true;
+    }
+    return progressed;
+}
+
+static bool
+ii42_am_semantic_builder_retire_inflight(
+    ii42_am_semantic_builder *builder,
+    ii42_am_semantic_inflight *inflight
+)
+{
+    uint64 sequence;
+
+    if (builder == NULL || inflight == NULL || !inflight->occupied ||
+        !inflight->result_ready)
+    {
+        return false;
+    }
+    if (inflight->sequence != builder->next_apply_sequence)
+    {
+        if (!ii42_am_semantic_builder_store_completion(builder, inflight))
+        {
+            return false;
+        }
+        ii42_am_semantic_inflight_clear(builder, inflight);
+        return true;
+    }
+
+    sequence = inflight->sequence;
+    ii42_am_semantic_builder_apply_result(
+        builder,
+        inflight->result_json,
+        inflight->expected_count,
+        inflight->field_indexes,
+        inflight->document_ends
+    );
+    inflight->result_json = NULL;
+    ii42_am_semantic_inflight_clear(builder, inflight);
+    builder->next_apply_sequence = sequence + 1;
+    (void) ii42_am_semantic_builder_apply_ready_completions(builder);
+    return true;
+}
+
+static ii42_am_semantic_inflight *
+ii42_am_semantic_builder_find_inflight(
+    ii42_am_semantic_builder *builder,
+    uint64 sequence
+)
+{
+    if (builder == NULL)
+    {
+        return NULL;
+    }
+    for (uint32 i = 0; i < II42_AM_SEMANTIC_MAX_INFLIGHT; i++)
+    {
+        ii42_am_semantic_inflight *inflight = &builder->inflight[i];
+
+        if (inflight->occupied && inflight->sequence == sequence)
+        {
+            return inflight;
+        }
+    }
+    return NULL;
+}
+
+static ii42_am_semantic_inflight *
+ii42_am_semantic_builder_find_free_inflight(
+    ii42_am_semantic_builder *builder
+)
+{
+    if (builder == NULL)
+    {
+        return NULL;
+    }
+    for (uint32 i = 0; i < II42_AM_SEMANTIC_MAX_INFLIGHT; i++)
+    {
+        if (!builder->inflight[i].occupied)
+        {
+            return &builder->inflight[i];
+        }
+    }
+    return NULL;
+}
+
+static bool
+ii42_am_semantic_builder_collect_ready_limited(
+    ii42_am_semantic_builder *builder,
+    uint32 max_results
+)
+{
+    bool progressed = false;
+    uint32 collected = 0;
+
+    if (builder == NULL || max_results == 0)
+    {
+        return false;
+    }
+    for (uint32 i = 0; i < II42_AM_SEMANTIC_MAX_INFLIGHT; i++)
+    {
+        ii42_am_semantic_inflight *inflight = &builder->inflight[i];
+
+        if (!inflight->occupied)
+        {
+            continue;
+        }
+        if (!inflight->result_ready &&
+            inflight->handle.active &&
+            !ii42_am_semantic_inflight_try_fetch_result(builder, inflight))
+        {
+            continue;
+        }
+        if (inflight->result_ready &&
+            ii42_am_semantic_builder_retire_inflight(builder, inflight))
+        {
+            progressed = true;
+            collected++;
+            if (collected >= max_results)
+            {
+                break;
+            }
+        }
+    }
+    if (ii42_am_semantic_builder_apply_ready_completions(builder))
+    {
+        progressed = true;
+    }
+    return progressed;
+}
+
+static bool
+ii42_am_semantic_builder_collect_ready(ii42_am_semantic_builder *builder)
+{
+    return ii42_am_semantic_builder_collect_ready_limited(
+        builder,
+        UINT32_MAX
+    );
+}
+
+static uint32
+ii42_am_semantic_builder_active_inflight_count(
+    const ii42_am_semantic_builder *builder
+);
+
+static void
+ii42_am_semantic_builder_collect_ready_if_due(
+    ii42_am_semantic_builder *builder
+)
+{
+    uint32 collect_threshold;
+    uint32 active_count;
+    uint32 collect_limit;
+
+    if (builder == NULL ||
+        (builder->inflight_count == 0 && builder->completion_count == 0))
+    {
+        return;
+    }
+    collect_threshold = Max(
+        ii42_runtime_effective_document_pipeline_depth(),
+        1
+    );
+    collect_threshold = Max(collect_threshold / 4, 1);
+    collect_limit = UINT32_MAX;
+    active_count = ii42_am_semantic_builder_active_inflight_count(builder);
+    if (active_count >= collect_threshold ||
+        builder->completion_count > 0 ||
+        builder->pending_count == 0 ||
+        builder->pending_count % 4 == 0)
+    {
+        (void) ii42_am_semantic_builder_collect_ready_limited(
+            builder,
+            collect_limit
+        );
+    }
+}
+
+static void
+ii42_am_semantic_builder_wait_one_completion(
+    ii42_am_semantic_builder *builder
+)
+{
+    while (builder != NULL && builder->inflight_count > 0)
+    {
+        if (ii42_am_semantic_builder_collect_ready(builder))
+        {
+            return;
+        }
+        CHECK_FOR_INTERRUPTS();
+        pg_usleep(10000L);
     }
 }
 
@@ -6513,198 +7198,247 @@ static void
 ii42_am_semantic_builder_drain_one(ii42_am_semantic_builder *builder)
 {
     ii42_am_semantic_inflight *inflight;
-    char *result_json;
-    Datum args[1];
-    char nulls[1] = {' '};
-    Jsonb *result;
-    SPITupleTable *tuple_table;
-    int ret;
+    uint64 sequence;
 
-    if (builder == NULL || builder->inflight_count == 0)
+    if (builder == NULL ||
+        (builder->inflight_count == 0 && builder->completion_count == 0))
     {
         return;
     }
-    inflight = &builder->inflight[builder->inflight_head];
-    if (!inflight->handle.active || inflight->expected_count == 0)
+    if (ii42_am_semantic_builder_apply_ready_completions(builder))
+    {
+        return;
+    }
+    sequence = builder->next_apply_sequence;
+    inflight = ii42_am_semantic_builder_find_inflight(builder, sequence);
+    if (inflight == NULL)
+    {
+        (void) ii42_am_semantic_builder_collect_ready(builder);
+        if (ii42_am_semantic_builder_apply_ready_completions(builder))
+        {
+            return;
+        }
+        if (builder->inflight_count == 0)
+        {
+            return;
+        }
+        ereport(ERROR, (errmsg("ii42 semantic runtime pipeline is invalid")));
+    }
+    while (!inflight->result_ready)
+    {
+        if (ii42_am_semantic_inflight_try_fetch_result(builder, inflight))
+        {
+            break;
+        }
+        (void) ii42_am_semantic_builder_collect_ready(builder);
+        if (builder->next_apply_sequence != sequence ||
+            !inflight->occupied ||
+            inflight->sequence != sequence)
+        {
+            return;
+        }
+        CHECK_FOR_INTERRUPTS();
+        pg_usleep(10000L);
+    }
+    ii42_am_semantic_inflight_fetch_result(builder, inflight);
+    if (!ii42_am_semantic_builder_retire_inflight(builder, inflight))
     {
         ereport(ERROR, (errmsg("ii42 semantic runtime pipeline is invalid")));
     }
-    result_json = ii42_runtime_service_wait_async(&inflight->handle);
-    result = DatumGetJsonbP(
-        DirectFunctionCall1(jsonb_in, CStringGetDatum(result_json))
-    );
-    args[0] = JsonbPGetDatum(result);
-    ret = SPI_execute_plan(
-        builder->decode_plan,
-        args,
-        nulls,
-        true,
-        (long) inflight->expected_count
-    );
-    pfree(result_json);
-    pfree(result);
-    if (ret != SPI_OK_SELECT || SPI_processed != inflight->expected_count)
-    {
-        ereport(
-            ERROR,
-            (
-                errmsg("ii42 semantic batch encoder invocation failed"),
-                errdetail(
-                    "expected=%zu returned=%llu status=%d",
-                    (size_t) inflight->expected_count,
-                    (unsigned long long) SPI_processed,
-                    ret
-                )
-            )
-        );
-    }
-    tuple_table = SPI_tuptable;
-    {
-        char *response_checkout_signature = SPI_getvalue(
-            tuple_table->vals[0],
-            tuple_table->tupdesc,
-            4
-        );
-
-        if (response_checkout_signature == NULL ||
-            strcmp(
-                response_checkout_signature,
-                builder->checkout_signature
-            ) != 0)
-        {
-            ereport(
-                ERROR,
-                (
-                    errmsg(
-                        "ii42 model checkout changed during index encoding"
-                    ),
-                    errdetail(
-                        "expected_checkout=%s worker_checkout=%s",
-                        builder->checkout_signature,
-                        response_checkout_signature == NULL
-                            ? "<missing>"
-                            : response_checkout_signature
-                    ),
-                    errhint(
-                        "Publish model checkouts atomically, then retry the "
-                        "index operation."
-                    )
-                )
-            );
-        }
-        pfree(response_checkout_signature);
-    }
-    {
-        char *response_runtime_precision = SPI_getvalue(
-            tuple_table->vals[0],
-            tuple_table->tupdesc,
-            5
-        );
-
-        if (response_runtime_precision == NULL ||
-            strcmp(
-                response_runtime_precision,
-                builder->runtime_precision
-            ) != 0)
-        {
-            ereport(
-                ERROR,
-                (
-                    errmsg(
-                        "ii42 runtime precision changed during index encoding"
-                    ),
-                    errdetail(
-                        "expected_precision=%s worker_precision=%s",
-                        builder->runtime_precision,
-                        response_runtime_precision == NULL
-                            ? "<missing>"
-                            : response_runtime_precision
-                    ),
-                    errhint(
-                        "REINDEX the ii42 index with a single "
-                        "runtime_precision setting."
-                    )
-                )
-            );
-        }
-        pfree(response_runtime_precision);
-    }
-    ii42_am_semantic_builder_require_current_contract(
-        builder,
-        "batch completion"
-    );
-
-    for (uint32 i = 0; i < inflight->expected_count; i++)
-    {
-        bool ordinal_isnull;
-        bool atoms_isnull;
-        bool impacts_isnull;
-        Datum ordinal_datum;
-        Datum atoms_datum;
-        Datum impacts_datum;
-        ArrayType *atoms_array;
-        ArrayType *impacts_array;
-
-        ordinal_datum = SPI_getbinval(
-            tuple_table->vals[i],
-            tuple_table->tupdesc,
-            1,
-            &ordinal_isnull
-        );
-        atoms_datum = SPI_getbinval(
-            tuple_table->vals[i],
-            tuple_table->tupdesc,
-            2,
-            &atoms_isnull
-        );
-        impacts_datum = SPI_getbinval(
-            tuple_table->vals[i],
-            tuple_table->tupdesc,
-            3,
-            &impacts_isnull
-        );
-        if (ordinal_isnull || atoms_isnull || impacts_isnull ||
-            DatumGetInt32(ordinal_datum) != (int32) i + 1)
-        {
-            ereport(
-                ERROR,
-                (errmsg("ii42 semantic batch encoder returned invalid rows"))
-            );
-        }
-        atoms_array = DatumGetArrayTypeP(atoms_datum);
-        impacts_array = DatumGetArrayTypeP(impacts_datum);
-        if (ArrayGetNItems(
-                ARR_NDIM(atoms_array),
-                ARR_DIMS(atoms_array)
-            ) == 0)
-        {
-            ereport(
-                ERROR,
-                (errmsg("ii42 semantic batch encoder returned no atoms"))
-            );
-        }
-        ii42_am_semantic_builder_append_arrays(
-            builder,
-            atoms_array,
-            impacts_array,
-            inflight->field_indexes[i],
-            inflight->document_ends[i]
-        );
-    }
-    SPI_freetuptable(tuple_table);
-
-    memset(inflight, 0, sizeof(*inflight));
-    builder->inflight_head =
-        (builder->inflight_head + 1) % II42_AM_SEMANTIC_MAX_INFLIGHT;
-    builder->inflight_count--;
 }
 
 static void
 ii42_am_semantic_builder_drain_all(ii42_am_semantic_builder *builder)
 {
-    while (builder != NULL && builder->inflight_count > 0)
+    while (
+        builder != NULL &&
+        (builder->inflight_count > 0 || builder->completion_count > 0)
+    )
     {
+        (void) ii42_am_semantic_builder_collect_ready(builder);
         ii42_am_semantic_builder_drain_one(builder);
+    }
+}
+
+static uint32
+ii42_am_semantic_builder_active_inflight_count(
+    const ii42_am_semantic_builder *builder
+)
+{
+    uint32 count = 0;
+
+    if (builder == NULL)
+    {
+        return 0;
+    }
+    for (uint32 i = 0; i < II42_AM_SEMANTIC_MAX_INFLIGHT; i++)
+    {
+        const ii42_am_semantic_inflight *inflight =
+            &builder->inflight[i];
+
+        if (inflight->occupied &&
+            inflight->handle.active &&
+            !inflight->result_ready)
+        {
+            count++;
+        }
+    }
+    return count;
+}
+
+static void
+ii42_am_semantic_builder_submit_pending_internal(
+    ii42_am_semantic_builder *builder,
+    bool flush_all
+)
+{
+    if (builder == NULL)
+    {
+        return;
+    }
+    while (builder->pending_count > 0)
+    {
+        ii42_am_semantic_inflight *inflight;
+        uint32 preferred_batch_size;
+        uint32 submitted_count = 0;
+        size_t previous_count;
+        size_t remaining_count;
+
+        if (builder->model_path == NULL || builder->decode_plan == NULL)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 semantic runtime pipeline is not ready"))
+            );
+        }
+        preferred_batch_size =
+            ii42_runtime_service_recommended_document_batch_size();
+        preferred_batch_size = Min(
+            Max(preferred_batch_size, 1U),
+            (uint32) builder->max_batch_size
+        );
+        if (!flush_all &&
+            builder->pending_count < (size_t) preferred_batch_size &&
+            builder->pending_count < (size_t) builder->max_batch_size)
+        {
+            return;
+        }
+        ii42_am_semantic_builder_require_current_contract(
+            builder,
+            "batch submission"
+        );
+        while (
+            ii42_am_semantic_builder_active_inflight_count(builder) >=
+                ii42_runtime_effective_document_pipeline_depth()
+        )
+        {
+            (void) ii42_am_semantic_builder_collect_ready(builder);
+            if (ii42_am_semantic_builder_active_inflight_count(builder) <
+                ii42_runtime_effective_document_pipeline_depth())
+            {
+                break;
+            }
+            ii42_am_semantic_builder_wait_one_completion(builder);
+        }
+        inflight = ii42_am_semantic_builder_find_free_inflight(builder);
+        while (inflight == NULL)
+        {
+            (void) ii42_am_semantic_builder_collect_ready(builder);
+            inflight = ii42_am_semantic_builder_find_free_inflight(builder);
+            if (inflight != NULL)
+            {
+                break;
+            }
+            ii42_am_semantic_builder_drain_one(builder);
+            inflight = ii42_am_semantic_builder_find_free_inflight(builder);
+        }
+        if (inflight == NULL)
+        {
+            ereport(ERROR, (errmsg("ii42 semantic runtime pipeline is full")));
+        }
+        memset(inflight, 0, sizeof(*inflight));
+        {
+            MemoryContext old_context;
+
+            old_context = MemoryContextSwitchTo(builder->memory_context);
+            PG_TRY();
+            {
+                ii42_runtime_service_submit_document_prefix_async(
+                    builder->model_path,
+                    builder->runtime_precision,
+                    (const char *const *) builder->pending_texts,
+                    (uint32) builder->pending_count,
+                    &submitted_count,
+                    &inflight->handle
+                );
+            }
+            PG_CATCH();
+            {
+                MemoryContextSwitchTo(old_context);
+                ii42_runtime_service_cancel_async(&inflight->handle);
+                PG_RE_THROW();
+            }
+            PG_END_TRY();
+            MemoryContextSwitchTo(old_context);
+        }
+        if (submitted_count == 0 ||
+            submitted_count > builder->pending_count)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 semantic runtime pipeline is invalid"))
+            );
+        }
+        inflight->sequence = builder->next_submit_sequence++;
+        inflight->expected_count = submitted_count;
+        memcpy(
+            inflight->field_indexes,
+            builder->pending_field_indexes,
+            submitted_count * sizeof(*inflight->field_indexes)
+        );
+        memcpy(
+            inflight->document_ends,
+            builder->pending_document_ends,
+            submitted_count * sizeof(*inflight->document_ends)
+        );
+        inflight->occupied = true;
+        builder->inflight_count++;
+
+        previous_count = builder->pending_count;
+        remaining_count = previous_count - submitted_count;
+        for (size_t i = 0; i < submitted_count; i++)
+        {
+            pfree(builder->pending_texts[i]);
+            builder->pending_texts[i] = NULL;
+        }
+        if (remaining_count > 0)
+        {
+            memmove(
+                builder->pending_texts,
+                builder->pending_texts + submitted_count,
+                remaining_count * sizeof(*builder->pending_texts)
+            );
+            memmove(
+                builder->pending_field_indexes,
+                builder->pending_field_indexes + submitted_count,
+                remaining_count * sizeof(*builder->pending_field_indexes)
+            );
+            memmove(
+                builder->pending_document_ends,
+                builder->pending_document_ends + submitted_count,
+                remaining_count * sizeof(*builder->pending_document_ends)
+            );
+        }
+        for (size_t i = remaining_count; i < previous_count; i++)
+        {
+            builder->pending_texts[i] = NULL;
+        }
+        builder->pending_count = remaining_count;
+        builder->pending_bytes = 0;
+        for (size_t i = 0; i < builder->pending_count; i++)
+        {
+            builder->pending_bytes += strlen(builder->pending_texts[i]) + 1;
+        }
     }
 }
 
@@ -6713,56 +7447,15 @@ ii42_am_semantic_builder_submit_pending(
     ii42_am_semantic_builder *builder
 )
 {
-    ii42_am_semantic_inflight *inflight;
-    uint32 slot;
+    ii42_am_semantic_builder_submit_pending_internal(builder, true);
+}
 
-    if (builder == NULL || builder->pending_count == 0)
-    {
-        return;
-    }
-    if (builder->model_path == NULL || builder->decode_plan == NULL)
-    {
-        ereport(ERROR, (errmsg("ii42 semantic runtime pipeline is not ready")));
-    }
-    ii42_am_semantic_builder_require_current_contract(
-        builder,
-        "batch submission"
-    );
-    if (builder->inflight_count >= II42_AM_SEMANTIC_MAX_INFLIGHT)
-    {
-        ii42_am_semantic_builder_drain_one(builder);
-    }
-    slot = (
-        builder->inflight_head + builder->inflight_count
-    ) % II42_AM_SEMANTIC_MAX_INFLIGHT;
-    inflight = &builder->inflight[slot];
-    ii42_runtime_service_submit_document_async(
-        builder->model_path,
-        builder->runtime_precision,
-        (const char *const *) builder->pending_texts,
-        (uint32) builder->pending_count,
-        &inflight->handle
-    );
-    inflight->expected_count = (uint32) builder->pending_count;
-    memcpy(
-        inflight->field_indexes,
-        builder->pending_field_indexes,
-        builder->pending_count * sizeof(*inflight->field_indexes)
-    );
-    memcpy(
-        inflight->document_ends,
-        builder->pending_document_ends,
-        builder->pending_count * sizeof(*inflight->document_ends)
-    );
-    builder->inflight_count++;
-
-    for (size_t i = 0; i < builder->pending_count; i++)
-    {
-        pfree(builder->pending_texts[i]);
-        builder->pending_texts[i] = NULL;
-    }
-    builder->pending_count = 0;
-    builder->pending_bytes = 0;
+static void
+ii42_am_semantic_builder_submit_ready_pending(
+    ii42_am_semantic_builder *builder
+)
+{
+    ii42_am_semantic_builder_submit_pending_internal(builder, false);
 }
 
 static void
@@ -6802,16 +7495,16 @@ ii42_am_semantic_builder_queue_input(
     {
         ii42_am_semantic_builder_submit_pending(builder);
     }
-    builder->pending_texts[builder->pending_count] = input;
+    ii42_am_semantic_builder_collect_ready_if_due(builder);
+    builder->pending_texts[builder->pending_count] =
+        MemoryContextStrdup(builder->memory_context, input);
+    pfree(input);
     builder->pending_field_indexes[builder->pending_count] =
         (uint16) field_index;
     builder->pending_document_ends[builder->pending_count] = document_end;
     builder->pending_count++;
     builder->pending_bytes += input_bytes;
-    if (builder->pending_count == (size_t) builder->max_batch_size)
-    {
-        ii42_am_semantic_builder_submit_pending(builder);
-    }
+    ii42_am_semantic_builder_submit_ready_pending(builder);
 }
 
 static void
@@ -7796,11 +8489,14 @@ ii42_am_semantic_builder_abort(ii42_am_build_state *build_state)
     {
         for (uint32 i = 0; i < II42_AM_SEMANTIC_MAX_INFLIGHT; i++)
         {
-            ii42_runtime_service_cancel_async(
-                &builder->inflight[i].handle
+            ii42_am_semantic_inflight_clear(builder, &builder->inflight[i]);
+            ii42_am_semantic_completion_clear(
+                builder,
+                &builder->completions[i]
             );
         }
         builder->inflight_count = 0;
+        builder->completion_count = 0;
         for (size_t i = 0; i < builder->pending_count; i++)
         {
             pfree(builder->pending_texts[i]);
@@ -7845,6 +8541,11 @@ ii42_am_build_callback(
     if (!tupleIsAlive)
     {
         return;
+    }
+    build_state->interrupt_counter++;
+    if ((build_state->interrupt_counter & 1023U) == 0)
+    {
+        CHECK_FOR_INTERRUPTS();
     }
 
     if (build_state->rebuild_builder ==

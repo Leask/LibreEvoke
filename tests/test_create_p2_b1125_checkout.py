@@ -44,8 +44,6 @@ def test_create_p2_b1125_checkout_artifacts(tmp_path: Path) -> None:
             '4',
             '--model-id',
             'ii42_p2_test',
-            '--max-batch-size',
-            '8',
         ],
         check=True,
     )
@@ -61,12 +59,7 @@ def test_create_p2_b1125_checkout_artifacts(tmp_path: Path) -> None:
     assert manifest['model_id'] == 'ii42_p2_test'
     assert manifest['latent_dims'] == 7
     assert manifest['runtime'] == 'offline_precomputed_atoms'
-    assert manifest['runtime_parameters']['direct_atom_query_ready'] is True
-    assert manifest['runtime_parameters']['max_batch_size'] == 8
-    assert manifest['runtime_parameters']['model_only_index_required'] is True
-    assert 'provider' not in manifest['runtime_parameters']
-    assert manifest['runtime_parameters']['query_compiler_ready'] is False
-    assert manifest['runtime_parameters']['text_query_runtime_ready'] is False
+    assert 'runtime_parameters' not in manifest
     assert manifest['index_compatibility']['scoring'] == (
         'p2_unified_sparse_dot_v1'
     )
@@ -166,9 +159,7 @@ def test_create_p2_b1125_native_runtime_checkout(tmp_path: Path) -> None:
     assert manifest['model_format'] == 'onnx'
     assert manifest['runtime'] == 'onnxruntime'
     assert manifest['runtime_abi'] == 'ii42_p2_unified_text_atoms_v2'
-    assert 'provider' not in manifest['runtime_parameters']
-    assert manifest['runtime_parameters']['query_compiler_ready'] is True
-    assert manifest['runtime_parameters']['text_query_runtime_ready'] is True
+    assert 'runtime_parameters' not in manifest
     assert manifest['runtime_io'] == {
         'attention_mask': 'attention_mask',
         'input_ids': 'input_ids',
@@ -258,7 +249,9 @@ def test_create_p2_b1125_runtime_requires_calibration(tmp_path: Path) -> None:
     assert '--query-calibration-runtime is required' in result.stderr
 
 
-def test_create_p2_b1125_rejects_invalid_batch_size(tmp_path: Path) -> None:
+def test_create_p2_b1125_rejects_batch_size_manifest_knob(
+    tmp_path: Path,
+) -> None:
     vocabulary = tmp_path / 'vocabulary.json'
     queries = tmp_path / 'queries.jsonl'
     output = tmp_path / 'p2_checkout'
@@ -291,4 +284,4 @@ def test_create_p2_b1125_rejects_invalid_batch_size(tmp_path: Path) -> None:
     )
 
     assert result.returncode != 0
-    assert '--max-batch-size must be between 1 and 32' in result.stderr
+    assert 'unrecognized arguments: --max-batch-size 33' in result.stderr

@@ -48,7 +48,6 @@ def write_checkout(root: Path) -> tuple[Path, Path]:
         'model_format': 'onnx',
         'encoder_type': 'test_unified_postings',
         'latent_dims': 8,
-        'runtime_parameters': {},
     }
     manifest_path = checkout / 'manifest.json'
     manifest_path.write_text(

@@ -200,8 +200,8 @@ def test_runtime_phase_summary_reports_batch_and_overhead() -> None:
         'encoded_texts': 84,
         'batch_successes': 3,
         'last_batch_size': 16,
-        'max_observed_batch_size': 32,
-        'max_supported_batch_size': 32,
+        'max_observed_batch_size': 128,
+        'max_supported_batch_size': 512,
     }
 
     summary = benchmark_ii42_product_path.runtime_phase_summary(
@@ -219,7 +219,7 @@ def test_runtime_phase_summary_reports_batch_and_overhead() -> None:
     assert summary['runtime_wall_share'] == 0.75
     assert summary['single_request_execution'] is False
     assert summary['last_batch_size'] == 16
-    assert summary['max_observed_batch_size'] == 32
+    assert summary['max_observed_batch_size'] == 128
 
 
 def test_runtime_phase_summary_identifies_single_query_execution() -> None:

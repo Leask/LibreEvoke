@@ -13,22 +13,29 @@
 #define II42_RUNTIME_SERVICE_LOCK_INDEX 0
 #define II42_SHARED_PRELOAD_LOCK_INDEX 1
 #define II42_RUNTIME_SERVICE_MAGIC UINT32_C(0x52543249)
-#define II42_RUNTIME_SERVICE_VERSION 17
-#define II42_RUNTIME_SERVICE_TEXT_MAX_BYTES (64 * 1024)
+#define II42_RUNTIME_SERVICE_VERSION 23
+#define II42_RUNTIME_SERVICE_TEXT_MAX_BYTES (1024 * 1024)
 #define II42_RUNTIME_SERVICE_RESULT_MAX_BYTES (4 * 1024 * 1024)
 #define II42_RUNTIME_SERVICE_ERROR_MAX_BYTES 2048
 #define II42_RUNTIME_SERVICE_PROVIDER_MAX_BYTES 32
 #define II42_RUNTIME_SERVICE_PRECISION_MAX_BYTES 16
 #define II42_RUNTIME_PRECISION_FP16 "fp16"
 #define II42_RUNTIME_PRECISION_FP32 "fp32"
-#define II42_RUNTIME_SERVICE_RESPONSE_CAPACITY 16
+#define II42_RUNTIME_SERVICE_RESPONSE_CAPACITY 32
 #define II42_RUNTIME_SERVICE_QUEUE_CAPACITY \
     II42_RUNTIME_SERVICE_RESPONSE_CAPACITY
 #define II42_RUNTIME_SERVICE_MAX_WORKERS 16
+#define II42_RUNTIME_ACCELERATOR_MAX_SERVICES 64U
+#define II42_RUNTIME_ACCELERATOR_URL_MAX_BYTES 512
 #define II42_RUNTIME_SERVICE_INVALID_RESPONSE_SLOT UINT32_MAX
 #define II42_RUNTIME_SERVICE_INVALID_WORKER_SLOT UINT32_MAX
-#define II42_RUNTIME_SERVICE_MAX_BATCH_SIZE 32
-#define II42_RUNTIME_SERVICE_MAX_PENDING_DOCUMENT_REQUESTS 4
+#define II42_RUNTIME_SERVICE_DEFAULT_MAX_BATCH_SIZE 128
+#define II42_RUNTIME_SERVICE_MAX_BATCH_SIZE 512
+#define II42_RUNTIME_SERVICE_DEFAULT_DOCUMENT_PIPELINE_DEPTH 16
+#define II42_RUNTIME_BUILDER_MAX_INFLIGHT 128
+#define II42_RUNTIME_BUILDER_MAX_BUFFERED_BATCHES 512
+#define II42_RUNTIME_SERVICE_MAX_PENDING_DOCUMENT_REQUESTS \
+    II42_RUNTIME_SERVICE_RESPONSE_CAPACITY
 #define II42_RUNTIME_SERVICE_RESERVED_QUERY_RESPONSES 1
 #define II42_RUNTIME_SERVICE_AFFINITY_BYPASS_LIMIT 4
 #define II42_RUNTIME_SERVICE_RESTART_SECONDS 5
@@ -87,6 +94,18 @@ typedef struct Ii42RuntimeRequestHandle
     char *accelerator_runtime_precision;
     char **accelerator_texts;
     uint32 accelerator_batch_count;
+    TimestampTz accelerator_started_at;
+    TimestampTz local_runtime_started_at;
+    uint32 local_runtime_batch_count;
+    char *accelerator_response;
+    Size accelerator_response_len;
+    Size accelerator_response_cap;
+    Size accelerator_response_header_len;
+    Size accelerator_response_content_len;
+    int accelerator_response_status;
+    bool accelerator_response_header_parsed;
+    bool accelerator_health_active;
+    bool local_runtime_health_active;
     bool accelerator_active;
     bool active;
 } Ii42RuntimeRequestHandle;
@@ -135,6 +154,20 @@ typedef struct ii42_runtime_service_worker
     char runtime_precision[II42_RUNTIME_SERVICE_PRECISION_MAX_BYTES];
 } ii42_runtime_service_worker;
 
+typedef struct ii42_runtime_accelerator_state
+{
+    bool occupied;
+    char url[II42_RUNTIME_ACCELERATOR_URL_MAX_BYTES];
+    uint32 in_flight;
+    uint32 consecutive_failures;
+    uint64 successes;
+    uint64 request_failures;
+    double ewma_ms_per_text;
+    double ewma_batch_ms;
+    TimestampTz last_started_at;
+    TimestampTz next_probe_at;
+} ii42_runtime_accelerator_state;
+
 typedef struct ii42_runtime_service_control
 {
     uint32 magic;
@@ -164,6 +197,11 @@ typedef struct ii42_runtime_service_control
     uint64 affinity_bypasses;
     uint64 query_dispatches;
     uint64 document_dispatches;
+    uint64 accelerator_schedule_cursor;
+    uint64 accelerator_local_successes;
+    uint64 accelerator_local_abandoned;
+    double accelerator_local_ewma_ms_per_text;
+    double accelerator_local_ewma_batch_ms;
     uint32 last_batch_size;
     uint32 max_observed_batch_size;
     uint32 queue_count;
@@ -173,6 +211,8 @@ typedef struct ii42_runtime_service_control
     char provider[II42_RUNTIME_SERVICE_PROVIDER_MAX_BYTES];
     char active_provider[II42_RUNTIME_SERVICE_PROVIDER_MAX_BYTES];
     char runtime_precision[II42_RUNTIME_SERVICE_PRECISION_MAX_BYTES];
+    ii42_runtime_accelerator_state
+        accelerators[II42_RUNTIME_ACCELERATOR_MAX_SERVICES];
     ii42_runtime_service_worker
         workers[II42_RUNTIME_SERVICE_MAX_WORKERS];
     ii42_runtime_service_request queue[II42_RUNTIME_SERVICE_QUEUE_CAPACITY];
@@ -183,6 +223,8 @@ typedef struct ii42_runtime_service_control
 extern ii42_runtime_service_control *ii42_runtime_service;
 extern LWLock *ii42_runtime_service_lock;
 extern int ii42_runtime_worker_count;
+extern int ii42_runtime_max_batch_size;
+extern int ii42_runtime_document_pipeline_depth;
 extern int ii42_runtime_liveness_timeout_ms;
 extern bool ii42_runtime_reserve_query_lane;
 extern char *ii42_runtime_accelerators;
@@ -193,6 +235,8 @@ extern void ii42_runtime_service_shmem_startup(LWLock *lock);
 extern void ii42_runtime_service_initialize_control(
     ii42_runtime_service_control *control
 );
+extern uint32 ii42_runtime_effective_document_pipeline_depth(void);
+extern uint32 ii42_runtime_effective_local_document_pipeline_depth(void);
 extern void ii42_runtime_service_submit_document_async(
     const char *model_path,
     const char *runtime_precision,
@@ -200,8 +244,24 @@ extern void ii42_runtime_service_submit_document_async(
     uint32 batch_count,
     Ii42RuntimeRequestHandle *handle
 );
+extern void ii42_runtime_service_submit_document_prefix_async(
+    const char *model_path,
+    const char *runtime_precision,
+    const char *const *texts,
+    uint32 available_count,
+    uint32 *submitted_count_out,
+    Ii42RuntimeRequestHandle *handle
+);
+extern uint32 ii42_runtime_service_recommended_document_batch_size(void);
 extern char *ii42_runtime_service_wait_async(
     Ii42RuntimeRequestHandle *handle
+);
+extern bool ii42_runtime_service_try_complete_async(
+    Ii42RuntimeRequestHandle *handle,
+    char **result_json_out
+);
+extern bool ii42_runtime_service_request_ready(
+    const Ii42RuntimeRequestHandle *handle
 );
 extern void ii42_runtime_service_cancel_async(
     Ii42RuntimeRequestHandle *handle
