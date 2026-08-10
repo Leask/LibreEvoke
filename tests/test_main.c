@@ -2415,7 +2415,7 @@ test_term_fold_bundle_roundtrip_and_validation(void)
     ii42_posting_value values[5] = {0};
     ii42_term_fold_bundle bundle;
     ii42_term_fold_bundle decoded;
-    ii42_semantic_bmp_index semantic_bmp;
+    ii42_semantic_bmp_packed_index semantic_bmp;
     ii42_term_fold_disk_header disk_header;
     ii42_term_fold_run disk_run;
     ii42_posting_block_record disk_block;
@@ -2430,7 +2430,7 @@ test_term_fold_bundle_roundtrip_and_validation(void)
     values[4].term_frequency = 1;
     ii42_term_fold_bundle_init(&bundle);
     ii42_term_fold_bundle_init(&decoded);
-    ii42_semantic_bmp_index_init(&semantic_bmp);
+    ii42_semantic_bmp_packed_index_init(&semantic_bmp);
     bundle.object_kind = II42_SEGMENT_OBJECT_NEUTRAL_FOLD;
     bundle.owner_manifest_id = 50;
     bundle.run_count = 3;
@@ -2455,19 +2455,28 @@ test_term_fold_bundle_roundtrip_and_validation(void)
         &disk_header
     ));
     ASSERT_TRUE(disk_header.run_count == 3);
-    ASSERT_TRUE(disk_header.format_version == 3);
+    ASSERT_TRUE(disk_header.format_version == 4);
     ASSERT_TRUE(disk_header.posting_count == 5);
+    ASSERT_TRUE(disk_header.generic_posting_count == 4);
+    ASSERT_TRUE(disk_header.block_count == 2);
     ASSERT_TRUE(disk_header.total_size == size);
     ASSERT_TRUE(
         disk_header.semantic_bmp_version ==
-        II42_SEMANTIC_BMP_FORMAT_VERSION
+        II42_SEMANTIC_BMP_PACKED_FORMAT_VERSION
     );
     ASSERT_TRUE(disk_header.semantic_bmp_size > 0);
     ASSERT_TRUE(
         disk_header.semantic_bmp_offset +
         disk_header.semantic_bmp_size == size
     );
-    ASSERT_STATUS_OK(ii42_semantic_bmp_deserialize(
+    test_write_u16_le(bytes + 4, 3);
+    ASSERT_TRUE(ii42_term_fold_disk_header_decode(
+        bytes,
+        II42_TERM_FOLD_HEADER_SIZE,
+        &disk_header
+    ) == II42_ERR_FORMAT);
+    test_write_u16_le(bytes + 4, 4);
+    ASSERT_STATUS_OK(ii42_semantic_bmp_packed_deserialize(
         bytes + disk_header.semantic_bmp_offset,
         (size_t) disk_header.semantic_bmp_size,
         &semantic_bmp
@@ -2483,6 +2492,16 @@ test_term_fold_bundle_roundtrip_and_validation(void)
     ));
     ASSERT_TRUE(disk_run.term_id == 2);
     ASSERT_TRUE(disk_run.posting_count == 2);
+    ASSERT_STATUS_OK(ii42_term_fold_run_decode(
+        bytes + disk_header.runs_offset + II42_TERM_FOLD_RUN_SIZE,
+        II42_TERM_FOLD_RUN_SIZE,
+        &disk_run
+    ));
+    ASSERT_TRUE(
+        disk_run.kind == II42_POSTING_EXTENT_SEMANTIC_IMPACT
+    );
+    ASSERT_TRUE(disk_run.posting_offset == 0);
+    ASSERT_TRUE(disk_run.block_count == 0);
     ASSERT_STATUS_OK(ii42_posting_block_record_decode(
         bytes + disk_header.blocks_offset,
         II42_POSTING_BLOCK_RECORD_SIZE,
@@ -2553,7 +2572,7 @@ test_term_fold_bundle_roundtrip_and_validation(void)
     ASSERT_TRUE(decoded.owner_manifest_id == 50);
 
     free(bytes);
-    ii42_semantic_bmp_index_free(&semantic_bmp);
+    ii42_semantic_bmp_packed_index_free(&semantic_bmp);
     ii42_term_fold_bundle_free(&decoded);
 }
 
@@ -3077,7 +3096,15 @@ test_segment_payload_roundtrip_and_validation(void)
     ));
     ASSERT_TRUE(disk_header.segment_id == 2);
     ASSERT_TRUE(disk_header.run_count == 2);
+    ASSERT_TRUE(disk_header.payload_version == 7);
     ASSERT_TRUE(disk_header.posting_count == 2);
+    ASSERT_TRUE(disk_header.generic_posting_count == 1);
+    ASSERT_TRUE(disk_header.block_count == 1);
+    ASSERT_TRUE(
+        disk_header.semantic_bmp_version ==
+        II42_SEMANTIC_BMP_PACKED_FORMAT_VERSION
+    );
+    ASSERT_TRUE(disk_header.semantic_bmp_size > 0);
     ASSERT_TRUE(disk_header.total_size == size);
     ASSERT_STATUS_OK(ii42_segment_term_run_decode(
         bytes + disk_header.runs_offset + II42_SEGMENT_TERM_RUN_SIZE,
@@ -3088,6 +3115,8 @@ test_segment_payload_roundtrip_and_validation(void)
     ASSERT_TRUE(
         disk_run.kind == II42_POSTING_EXTENT_SEMANTIC_IMPACT
     );
+    ASSERT_TRUE(disk_run.posting_offset == 0);
+    ASSERT_TRUE(disk_run.block_count == 0);
     ASSERT_STATUS_OK(ii42_posting_block_record_decode(
         bytes + disk_header.blocks_offset,
         II42_POSTING_BLOCK_RECORD_SIZE,
@@ -3222,6 +3251,15 @@ test_segment_payload_roundtrip_and_validation(void)
     mutated = malloc(size);
     ASSERT_TRUE(mutated != NULL);
     memcpy(mutated, bytes, size);
+    test_write_u16_le(mutated + 4, 6);
+    ASSERT_TRUE(ii42_segment_payload_disk_header_decode(
+        mutated,
+        II42_SEGMENT_PAYLOAD_HEADER_SIZE,
+        &manifest,
+        &manifest.segments[1],
+        &disk_header
+    ) == II42_ERR_FORMAT);
+    test_write_u16_le(mutated + 4, 7);
     mutated[size - 1] ^= 0x1U;
     ASSERT_TRUE(ii42_segment_payload_deserialize(
         mutated,

@@ -3650,7 +3650,6 @@ ii42_semantic_bmp_packed_index_validate(
         (index->super_ref_bytes > 0 && index->super_refs == NULL) ||
         (index->ref_bytes > 0 && index->refs == NULL) ||
         (index->doc_delta_bytes > 0 && index->doc_deltas == NULL) ||
-        (index->posting_count > 0 && index->doc_delta_bytes == 0) ||
         (index->posting_count > 0 && index->impacts == NULL))
     {
         return II42_ERR_FORMAT;

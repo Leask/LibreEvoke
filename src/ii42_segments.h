@@ -522,6 +522,7 @@ typedef struct ii42_segment_payload_disk_header
     uint32_t semantic_state_count;
     uint32_t block_count;
     uint32_t block_shift;
+    uint64_t generic_posting_count;
     uint64_t runs_offset;
     uint64_t blocks_offset;
     uint64_t indices_offset;
@@ -545,6 +546,7 @@ typedef struct ii42_term_fold_disk_header
     uint64_t owner_manifest_id;
     uint64_t statistics_epoch;
     uint64_t posting_count;
+    uint64_t generic_posting_count;
     uint32_t block_shift;
     uint64_t runs_offset;
     uint64_t blocks_offset;
