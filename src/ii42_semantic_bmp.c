@@ -10,7 +10,8 @@
     ((uint16_t) II42_SEMANTIC_BMP_FORMAT_VERSION)
 #define II42_SEMANTIC_BMP_CHECKSUM_OFFSET 112U
 #define II42_SEMANTIC_BMP_PACKED_MAGIC UINT32_C(0x334D4250)
-#define II42_SEMANTIC_BMP_PACKED_VERSION UINT16_C(1)
+#define II42_SEMANTIC_BMP_PACKED_VERSION \
+    ((uint16_t) II42_SEMANTIC_BMP_PACKED_FORMAT_VERSION)
 #define II42_SEMANTIC_BMP_MAX_UNPRUNED_SUPERBLOCKS UINT32_C(64)
 
 typedef struct ii42_semantic_bmp_layout
@@ -4093,6 +4094,222 @@ ii42_semantic_bmp_packed_serialize_into(
 }
 
 ii42_status
+ii42_semantic_bmp_packed_disk_header_decode(
+    const uint8_t *bytes,
+    size_t size,
+    ii42_semantic_bmp_packed_disk_header *header_out
+)
+{
+    ii42_semantic_bmp_packed_disk_header header;
+    ii42_semantic_bmp_packed_layout layout;
+    ii42_status status;
+
+    if (bytes == NULL || header_out == NULL ||
+        size < II42_SEMANTIC_BMP_HEADER_SIZE)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (ii42_semantic_bmp_read_u32(bytes + 0) !=
+            II42_SEMANTIC_BMP_PACKED_MAGIC ||
+        ii42_semantic_bmp_read_u16(bytes + 4) !=
+            II42_SEMANTIC_BMP_PACKED_VERSION ||
+        ii42_semantic_bmp_read_u16(bytes + 6) !=
+            II42_SEMANTIC_BMP_HEADER_SIZE ||
+        ii42_semantic_bmp_read_u64(bytes + 104) != 0 ||
+        ii42_semantic_bmp_read_u64(bytes + 120) != 0 ||
+        ii42_semantic_bmp_read_u64(bytes + 128) != 0)
+    {
+        return II42_ERR_FORMAT;
+    }
+    memset(&header, 0, sizeof(header));
+    header.document_count = ii42_semantic_bmp_read_u32(bytes + 8);
+    header.block_count = ii42_semantic_bmp_read_u32(bytes + 12);
+    header.superblock_count = ii42_semantic_bmp_read_u32(bytes + 16);
+    header.term_count = ii42_semantic_bmp_read_u32(bytes + 20);
+    header.ref_count = ii42_semantic_bmp_read_u32(bytes + 24);
+    header.super_ref_count = ii42_semantic_bmp_read_u32(bytes + 28);
+    header.record_count = ii42_semantic_bmp_read_u32(bytes + 32);
+    header.super_ref_bytes = ii42_semantic_bmp_read_u32(bytes + 36);
+    header.ref_bytes = ii42_semantic_bmp_read_u32(bytes + 40);
+    header.doc_delta_bytes = ii42_semantic_bmp_read_u32(bytes + 44);
+    header.posting_count = ii42_semantic_bmp_read_u64(bytes + 48);
+    header.terms_offset = ii42_semantic_bmp_read_u64(bytes + 56);
+    header.super_refs_offset = ii42_semantic_bmp_read_u64(bytes + 64);
+    header.refs_offset = ii42_semantic_bmp_read_u64(bytes + 72);
+    header.doc_deltas_offset = ii42_semantic_bmp_read_u64(bytes + 80);
+    header.impacts_offset = ii42_semantic_bmp_read_u64(bytes + 88);
+    header.total_size = ii42_semantic_bmp_read_u64(bytes + 96);
+    header.checksum = ii42_semantic_bmp_read_u64(
+        bytes + II42_SEMANTIC_BMP_CHECKSUM_OFFSET
+    );
+    if (header.document_count == 0 || header.block_count == 0 ||
+        header.superblock_count == 0 || header.term_count == 0 ||
+        header.ref_count == 0 || header.super_ref_count == 0 ||
+        header.record_count != header.ref_count ||
+        header.super_ref_bytes !=
+            (uint64_t) header.super_ref_count *
+                II42_SEMANTIC_BMP_PACKED_SUPER_REF_SIZE ||
+        header.ref_bytes !=
+            (uint64_t) header.ref_count *
+                II42_SEMANTIC_BMP_PACKED_REF_SIZE ||
+        header.posting_count == 0 || header.posting_count > UINT32_MAX ||
+        header.checksum == 0 ||
+        header.block_count !=
+            ((header.document_count - UINT32_C(1)) >>
+             II42_SEMANTIC_BMP_BLOCK_SHIFT) + UINT32_C(1) ||
+        header.superblock_count !=
+            ((header.document_count - UINT32_C(1)) >>
+             II42_SEMANTIC_BMP_SUPERBLOCK_SHIFT) + UINT32_C(1))
+    {
+        return II42_ERR_FORMAT;
+    }
+    status = ii42_semantic_bmp_packed_layout_build(
+        header.term_count,
+        header.super_ref_bytes,
+        header.ref_bytes,
+        header.doc_delta_bytes,
+        header.posting_count,
+        &layout
+    );
+    if (status != II42_OK ||
+        header.terms_offset != layout.terms_offset ||
+        header.super_refs_offset != layout.super_refs_offset ||
+        header.refs_offset != layout.refs_offset ||
+        header.doc_deltas_offset != layout.doc_deltas_offset ||
+        header.impacts_offset != layout.impacts_offset ||
+        header.total_size != layout.total_size)
+    {
+        return status == II42_OK ? II42_ERR_FORMAT : status;
+    }
+    *header_out = header;
+    return II42_OK;
+}
+
+ii42_status
+ii42_semantic_bmp_packed_term_decode(
+    const uint8_t *bytes,
+    size_t size,
+    ii42_semantic_bmp_packed_term *term_out
+)
+{
+    ii42_semantic_bmp_packed_term term;
+
+    if (bytes == NULL || term_out == NULL ||
+        size < II42_SEMANTIC_BMP_PACKED_TERM_SIZE)
+    {
+        return II42_ERR_INVALID;
+    }
+    memset(&term, 0, sizeof(term));
+    term.term_id = ii42_semantic_bmp_read_u32(bytes + 0);
+    term.first_ref = ii42_semantic_bmp_read_u32(bytes + 4);
+    term.ref_count = ii42_semantic_bmp_read_u32(bytes + 8);
+    term.first_super_ref = ii42_semantic_bmp_read_u32(bytes + 12);
+    term.super_ref_count = ii42_semantic_bmp_read_u32(bytes + 16);
+    term.first_doc_byte = ii42_semantic_bmp_read_u32(bytes + 20);
+    term.posting_count = ii42_semantic_bmp_read_u32(bytes + 24);
+    term.first_document = ii42_semantic_bmp_read_u32(bytes + 28);
+    term.doc_delta_width = ii42_semantic_bmp_read_u32(bytes + 32);
+    term.min_impact = ii42_semantic_bmp_read_float(bytes + 36);
+    term.max_impact = ii42_semantic_bmp_read_float(bytes + 40);
+    if (term.ref_count == 0 || term.super_ref_count == 0 ||
+        term.posting_count == 0 ||
+        (term.posting_count == 1 && term.doc_delta_width != 0) ||
+        (term.posting_count > 1 && term.doc_delta_width != 1 &&
+         term.doc_delta_width != 2 && term.doc_delta_width != 4) ||
+        !isfinite(term.min_impact) || !isfinite(term.max_impact) ||
+        term.min_impact > term.max_impact)
+    {
+        return II42_ERR_FORMAT;
+    }
+    *term_out = term;
+    return II42_OK;
+}
+
+ii42_status
+ii42_semantic_bmp_packed_super_ref_decode(
+    const uint8_t *bytes,
+    size_t size,
+    float term_min_impact,
+    float term_max_impact,
+    ii42_semantic_bmp_packed_super_ref *ref_out
+)
+{
+    ii42_semantic_bmp_packed_super_ref ref;
+
+    if (bytes == NULL || ref_out == NULL ||
+        size < II42_SEMANTIC_BMP_PACKED_SUPER_REF_SIZE ||
+        !isfinite(term_min_impact) || !isfinite(term_max_impact) ||
+        term_min_impact > term_max_impact)
+    {
+        return II42_ERR_INVALID;
+    }
+    memset(&ref, 0, sizeof(ref));
+    ref.superblock_id = ii42_semantic_bmp_read_u32(bytes + 0);
+    ref.first_ref = ii42_semantic_bmp_read_u32(bytes + 4);
+    ref.first_impact = ii42_semantic_bmp_read_u32(bytes + 8);
+    ref.ref_count = ii42_semantic_bmp_read_u16(bytes + 12);
+    ref.min_impact = ii42_semantic_bmp_dequantize_min(
+        bytes[14],
+        term_min_impact,
+        term_max_impact
+    );
+    ref.max_impact = ii42_semantic_bmp_dequantize_max(
+        bytes[15],
+        term_min_impact,
+        term_max_impact
+    );
+    if (ref.ref_count == 0 || ref.ref_count > UINT16_C(16) ||
+        bytes[14] > bytes[15] || !isfinite(ref.min_impact) ||
+        !isfinite(ref.max_impact) || ref.min_impact > ref.max_impact)
+    {
+        return II42_ERR_FORMAT;
+    }
+    *ref_out = ref;
+    return II42_OK;
+}
+
+ii42_status
+ii42_semantic_bmp_packed_ref_decode(
+    const uint8_t *bytes,
+    size_t size,
+    float term_min_impact,
+    float term_max_impact,
+    ii42_semantic_bmp_packed_ref *ref_out
+)
+{
+    ii42_semantic_bmp_packed_ref ref;
+
+    if (bytes == NULL || ref_out == NULL ||
+        size < II42_SEMANTIC_BMP_PACKED_REF_SIZE ||
+        !isfinite(term_min_impact) || !isfinite(term_max_impact) ||
+        term_min_impact > term_max_impact)
+    {
+        return II42_ERR_INVALID;
+    }
+    memset(&ref, 0, sizeof(ref));
+    ref.local_block_id = bytes[0];
+    ref.document_mask = ii42_semantic_bmp_read_u16(bytes + 1);
+    ref.min_impact = ii42_semantic_bmp_dequantize_min(
+        bytes[3],
+        term_min_impact,
+        term_max_impact
+    );
+    ref.max_impact = ii42_semantic_bmp_dequantize_max(
+        bytes[4],
+        term_min_impact,
+        term_max_impact
+    );
+    if (ref.local_block_id >= UINT8_C(16) || ref.document_mask == 0 ||
+        bytes[3] > bytes[4] || !isfinite(ref.min_impact) ||
+        !isfinite(ref.max_impact) || ref.min_impact > ref.max_impact)
+    {
+        return II42_ERR_FORMAT;
+    }
+    *ref_out = ref;
+    return II42_OK;
+}
+
+ii42_status
 ii42_semantic_bmp_packed_deserialize(
     const uint8_t *bytes,
     size_t size,
@@ -4247,6 +4464,84 @@ ii42_semantic_bmp_packed_deserialize(
 cleanup:
     ii42_semantic_bmp_packed_index_free(&index);
     return status;
+}
+
+ii42_status
+ii42_semantic_bmp_packed_term_materialize(
+    const ii42_semantic_bmp_packed_index *index,
+    uint32_t term_index,
+    uint32_t *document_ids_out,
+    ii42_posting_value *values_out,
+    size_t capacity
+)
+{
+    const ii42_semantic_bmp_packed_term *term;
+    const uint8_t *super_source;
+    uint32_t impact_offset;
+    uint32_t document_id;
+    size_t doc_offset;
+    size_t doc_limit;
+
+    if (index == NULL || document_ids_out == NULL || values_out == NULL ||
+        term_index >= index->term_count)
+    {
+        return II42_ERR_INVALID;
+    }
+    term = &index->terms[term_index];
+    if (capacity < term->posting_count || term->super_ref_count == 0 ||
+        term->first_super_ref >= index->super_ref_count ||
+        term->first_doc_byte > index->doc_delta_bytes)
+    {
+        return II42_ERR_RANGE;
+    }
+    super_source = index->super_refs +
+        (size_t) term->first_super_ref *
+            II42_SEMANTIC_BMP_PACKED_SUPER_REF_SIZE;
+    impact_offset = ii42_semantic_bmp_read_u32(super_source + 8);
+    doc_offset = term->first_doc_byte;
+    doc_limit = term_index + 1U < index->term_count
+        ? index->terms[term_index + 1U].first_doc_byte
+        : index->doc_delta_bytes;
+    if (doc_offset > doc_limit || doc_limit > index->doc_delta_bytes ||
+        impact_offset > index->posting_count ||
+        term->posting_count > index->posting_count - impact_offset ||
+        (uint64_t) (term->posting_count - 1U) *
+            term->doc_delta_width != (uint64_t) doc_limit - doc_offset)
+    {
+        return II42_ERR_FORMAT;
+    }
+    document_id = term->first_document;
+    for (uint32_t posting_index = 0;
+         posting_index < term->posting_count;
+         posting_index++)
+    {
+        if (posting_index > 0)
+        {
+            uint32_t delta = ii42_semantic_bmp_read_delta(
+                index->doc_deltas,
+                doc_offset,
+                term->doc_delta_width
+            );
+
+            doc_offset += term->doc_delta_width;
+            if (delta == 0 || document_id >= index->document_count ||
+                delta > index->document_count - 1U - document_id)
+            {
+                return II42_ERR_FORMAT;
+            }
+            document_id += delta;
+        }
+        if (document_id >= index->document_count ||
+            !isfinite(index->impacts[impact_offset + posting_index]) ||
+            index->impacts[impact_offset + posting_index] == 0.0f)
+        {
+            return II42_ERR_FORMAT;
+        }
+        document_ids_out[posting_index] = document_id;
+        values_out[posting_index].impact =
+            index->impacts[impact_offset + posting_index];
+    }
+    return doc_offset == doc_limit ? II42_OK : II42_ERR_FORMAT;
 }
 
 ii42_status

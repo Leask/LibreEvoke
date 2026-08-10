@@ -19,6 +19,7 @@
 #define II42_SEMANTIC_BMP_PACKED_TERM_SIZE 44U
 #define II42_SEMANTIC_BMP_PACKED_REF_SIZE 5U
 #define II42_SEMANTIC_BMP_PACKED_SUPER_REF_SIZE 16U
+#define II42_SEMANTIC_BMP_PACKED_FORMAT_VERSION 1U
 
 typedef struct ii42_semantic_bmp_disk_header
 {
@@ -156,6 +157,46 @@ typedef struct ii42_semantic_bmp_packed_term
     float min_impact;
     float max_impact;
 } ii42_semantic_bmp_packed_term;
+
+typedef struct ii42_semantic_bmp_packed_disk_header
+{
+    uint32_t document_count;
+    uint32_t block_count;
+    uint32_t superblock_count;
+    uint32_t term_count;
+    uint32_t ref_count;
+    uint32_t super_ref_count;
+    uint32_t record_count;
+    uint32_t super_ref_bytes;
+    uint32_t ref_bytes;
+    uint32_t doc_delta_bytes;
+    uint64_t posting_count;
+    uint64_t terms_offset;
+    uint64_t super_refs_offset;
+    uint64_t refs_offset;
+    uint64_t doc_deltas_offset;
+    uint64_t impacts_offset;
+    uint64_t total_size;
+    uint64_t checksum;
+} ii42_semantic_bmp_packed_disk_header;
+
+typedef struct ii42_semantic_bmp_packed_super_ref
+{
+    uint32_t superblock_id;
+    uint32_t first_ref;
+    uint32_t first_impact;
+    uint16_t ref_count;
+    float min_impact;
+    float max_impact;
+} ii42_semantic_bmp_packed_super_ref;
+
+typedef struct ii42_semantic_bmp_packed_ref
+{
+    uint8_t local_block_id;
+    uint16_t document_mask;
+    float min_impact;
+    float max_impact;
+} ii42_semantic_bmp_packed_ref;
 
 typedef struct ii42_semantic_bmp_packed_index
 {
@@ -334,6 +375,42 @@ ii42_status ii42_semantic_bmp_packed_deserialize(
     const uint8_t *bytes,
     size_t size,
     ii42_semantic_bmp_packed_index *index_out
+);
+
+ii42_status ii42_semantic_bmp_packed_disk_header_decode(
+    const uint8_t *bytes,
+    size_t size,
+    ii42_semantic_bmp_packed_disk_header *header_out
+);
+
+ii42_status ii42_semantic_bmp_packed_term_decode(
+    const uint8_t *bytes,
+    size_t size,
+    ii42_semantic_bmp_packed_term *term_out
+);
+
+ii42_status ii42_semantic_bmp_packed_super_ref_decode(
+    const uint8_t *bytes,
+    size_t size,
+    float term_min_impact,
+    float term_max_impact,
+    ii42_semantic_bmp_packed_super_ref *ref_out
+);
+
+ii42_status ii42_semantic_bmp_packed_ref_decode(
+    const uint8_t *bytes,
+    size_t size,
+    float term_min_impact,
+    float term_max_impact,
+    ii42_semantic_bmp_packed_ref *ref_out
+);
+
+ii42_status ii42_semantic_bmp_packed_term_materialize(
+    const ii42_semantic_bmp_packed_index *index,
+    uint32_t term_index,
+    uint32_t *document_ids_out,
+    ii42_posting_value *values_out,
+    size_t capacity
 );
 
 ii42_status ii42_semantic_bmp_packed_topk(
