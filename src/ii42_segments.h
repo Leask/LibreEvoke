@@ -508,6 +508,8 @@ typedef struct ii42_segment_payload_view
  */
 typedef struct ii42_segment_payload_disk_header
 {
+    uint16_t payload_version;
+    uint16_t semantic_bmp_version;
     uint32_t flags;
     uint32_t vocab_size;
     uint32_t local_document_count;
@@ -528,12 +530,15 @@ typedef struct ii42_segment_payload_disk_header
     uint64_t versions_offset;
     uint64_t retirements_offset;
     uint64_t semantic_states_offset;
+    uint64_t semantic_bmp_offset;
+    uint64_t semantic_bmp_size;
     uint64_t total_size;
     uint64_t internal_checksum;
 } ii42_segment_payload_disk_header;
 
 typedef struct ii42_term_fold_disk_header
 {
+    uint16_t format_version;
     ii42_segment_object_kind object_kind;
     uint32_t run_count;
     uint32_t block_count;
@@ -545,6 +550,9 @@ typedef struct ii42_term_fold_disk_header
     uint64_t blocks_offset;
     uint64_t document_slots_offset;
     uint64_t values_offset;
+    uint32_t semantic_bmp_version;
+    uint64_t semantic_bmp_offset;
+    uint64_t semantic_bmp_size;
     uint64_t total_size;
     uint64_t internal_checksum;
 } ii42_term_fold_disk_header;

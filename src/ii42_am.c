@@ -829,6 +829,7 @@ Datum ii42_test_query_term_plan_stats(PG_FUNCTION_ARGS);
 Datum ii42_test_query_term_page_native(PG_FUNCTION_ARGS);
 Datum ii42_test_query_term_page_native_topk(PG_FUNCTION_ARGS);
 Datum ii42_test_query_page_native_topk(PG_FUNCTION_ARGS);
+Datum ii42_test_query_block_cost(PG_FUNCTION_ARGS);
 Datum ii42_test_query_page_native_l0_topk(PG_FUNCTION_ARGS);
 Datum ii42_test_query_context_page_native(PG_FUNCTION_ARGS);
 Datum ii42_test_query_lexicon_page_native(PG_FUNCTION_ARGS);
@@ -4207,6 +4208,30 @@ ii42_am_init_gucs(void)
                 : semantic_model_path_default,
             PGC_SIGHUP,
             0,
+            NULL,
+            NULL,
+            NULL
+        );
+        DefineCustomBoolVariable(
+            "ii42.test_disable_semantic_bmp",
+            "Disables semantic BMP scoring for exact A/B tests.",
+            "This hidden test hook forces the legacy exact page-native scorer.",
+            &ii42_test_disable_semantic_bmp,
+            false,
+            PGC_USERSET,
+            GUC_NOT_IN_SAMPLE,
+            NULL,
+            NULL,
+            NULL
+        );
+        DefineCustomBoolVariable(
+            "ii42.test_force_semantic_bmp",
+            "Forces semantic BMP scoring for exact integration tests.",
+            "This hidden test hook bypasses the minimum-work route gate.",
+            &ii42_test_force_semantic_bmp,
+            false,
+            PGC_USERSET,
+            GUC_NOT_IN_SAMPLE,
             NULL,
             NULL,
             NULL
@@ -34717,6 +34742,196 @@ ii42_test_query_term_page_native_topk(PG_FUNCTION_ARGS)
     PG_RETURN_DATUM(result);
 }
 
+typedef struct ii42_am_test_query_block_cost_cleanup
+{
+    Relation index_relation;
+    ii42_segment_query_context context;
+    uint32_t *query_ids;
+    float *query_weights;
+} ii42_am_test_query_block_cost_cleanup;
+
+static void
+ii42_am_test_query_block_cost_cleanup_free(
+    ii42_am_test_query_block_cost_cleanup *cleanup
+)
+{
+    if (cleanup == NULL)
+    {
+        return;
+    }
+    if (cleanup->query_ids != NULL)
+    {
+        pfree(cleanup->query_ids);
+    }
+    if (cleanup->query_weights != NULL)
+    {
+        pfree(cleanup->query_weights);
+    }
+    ii42_segment_query_context_free(&cleanup->context);
+    if (cleanup->index_relation != NULL)
+    {
+        index_close(cleanup->index_relation, AccessShareLock);
+    }
+}
+
+PG_FUNCTION_INFO_V1(ii42_test_query_block_cost);
+Datum
+ii42_test_query_block_cost(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    ArrayType *query_array = PG_GETARG_ARRAYTYPE_P(1);
+    ArrayType *weight_array = PG_GETARG_ARRAYTYPE_P(2);
+    int32 requested_k = PG_GETARG_INT32(3);
+    ii42_am_test_query_block_cost_cleanup *cleanup;
+    ii42_page_query_cost_audit audit;
+    ii42_am_meta_page meta;
+    ii42_segment_read_root root;
+    size_t query_len = 0;
+    StringInfoData json;
+    Datum result = (Datum) 0;
+
+    if (!superuser())
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                errmsg("ii42 block-cost probe is superuser-only")
+            )
+        );
+    }
+    if (requested_k <= 0)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 block-cost request")));
+    }
+    cleanup = palloc0(sizeof(*cleanup));
+    ii42_segment_query_context_init(&cleanup->context);
+    ii42_init_reloptions();
+
+    PG_TRY();
+    {
+        ii42_status status;
+
+        cleanup->index_relation = index_open(index_oid, AccessShareLock);
+        ii42_am_require_index_relation(cleanup->index_relation);
+        ii42_am_read_meta(cleanup->index_relation, &meta);
+        if (!ii42_am_meta_uses_convergent_segment_storage(&meta) ||
+            ii42_am_segment_read_root_from_meta(&meta, &root) != II42_OK)
+        {
+            ereport(
+                ERROR,
+                (errmsg("block-cost probe requires v3 storage"))
+            );
+        }
+        ii42_segment_pages_load_query_context(
+            cleanup->index_relation,
+            &root,
+            &cleanup->context
+        );
+        ii42_am_read_weighted_query_arrays(
+            query_array,
+            weight_array,
+            &cleanup->query_ids,
+            &cleanup->query_weights,
+            &query_len
+        );
+        status = ii42_page_query_cost_audit_run(
+            cleanup->index_relation,
+            &cleanup->context,
+            cleanup->query_ids,
+            cleanup->query_weights,
+            query_len,
+            (size_t) requested_k,
+            &audit
+        );
+        if (status != II42_OK)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg("failed to audit ii42 block cost"),
+                    errdetail("Audit failed: %s.", ii42_strerror(status))
+                )
+            );
+        }
+
+        initStringInfo(&json);
+        appendStringInfo(
+            &json,
+            "{\"query_terms\":%u,\"query_runs\":%u,"
+            "\"query_postings\":\"" UINT64_FORMAT "\","
+            "\"document_slots\":\"" UINT64_FORMAT "\","
+            "\"k\":%d,\"kth_score\":%.9g,\"levels\":[",
+            audit.query_term_count,
+            audit.query_run_count,
+            audit.query_postings,
+            audit.document_slot_count,
+            requested_k,
+            (double) audit.kth_score
+        );
+        for (size_t level_index = 0;
+             level_index < II42_PAGE_QUERY_COST_LEVEL_COUNT;
+             level_index++)
+        {
+            const ii42_page_query_cost_level *level =
+                &audit.levels[level_index];
+            double posting_fraction = level->total_postings == 0
+                ? 0.0
+                : (double) level->competitive_postings /
+                    (double) level->total_postings;
+            double document_fraction = audit.document_slot_count == 0
+                ? 0.0
+                : (double) level->competitive_document_slots /
+                    (double) audit.document_slot_count;
+
+            if (level_index > 0)
+            {
+                appendStringInfoChar(&json, ',');
+            }
+            appendStringInfo(
+                &json,
+                "{\"block_shift\":%u,\"block_size\":%llu,"
+                "\"block_count\":\"" UINT64_FORMAT "\","
+                "\"touched_term_blocks\":\"" UINT64_FORMAT "\","
+                "\"bound_bytes\":\"" UINT64_FORMAT "\","
+                "\"total_postings\":\"" UINT64_FORMAT "\","
+                "\"competitive_blocks\":\"" UINT64_FORMAT "\","
+                "\"competitive_postings\":\"" UINT64_FORMAT "\","
+                "\"competitive_document_slots\":\""
+                    UINT64_FORMAT "\","
+                "\"posting_fraction\":%.9g,"
+                "\"document_fraction\":%.9g}",
+                level->block_shift,
+                (unsigned long long) (
+                    UINT64_C(1) << level->block_shift
+                ),
+                level->block_count,
+                level->touched_term_blocks,
+                level->bound_bytes,
+                level->total_postings,
+                level->competitive_blocks,
+                level->competitive_postings,
+                level->competitive_document_slots,
+                posting_fraction,
+                document_fraction
+            );
+        }
+        appendStringInfoString(&json, "]}");
+        result = DirectFunctionCall1(
+            jsonb_in,
+            CStringGetDatum(json.data)
+        );
+        pfree(json.data);
+    }
+    PG_FINALLY();
+    {
+        ii42_am_test_query_block_cost_cleanup_free(cleanup);
+        pfree(cleanup);
+    }
+    PG_END_TRY();
+    PG_RETURN_DATUM(result);
+}
+
 typedef struct ii42_am_test_page_query_topk_cleanup
 {
     Relation index_relation;
@@ -35005,6 +35220,15 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
             "\"term_at_a_time_score_bytes\":\"" UINT64_FORMAT "\","
             "\"term_at_a_time_document_length_bytes\":\""
                 UINT64_FORMAT "\","
+            "\"semantic_bmp_attempted\":%s,"
+            "\"semantic_bmp_fallback\":%s,"
+            "\"semantic_bmp_query_path\":%s,"
+            "\"semantic_bmp_query_bytes\":\"" UINT64_FORMAT "\","
+            "\"semantic_bmp_super_ref_reads\":\"" UINT64_FORMAT "\","
+            "\"semantic_bmp_ref_reads\":\"" UINT64_FORMAT "\","
+            "\"semantic_bmp_record_reads\":\"" UINT64_FORMAT "\","
+            "\"semantic_bmp_postings_examined\":\""
+                UINT64_FORMAT "\","
             "\"ordered_block_query_path\":%s,"
             "\"posting_block_metadata_reads\":\"" UINT64_FORMAT "\","
             "\"posting_block_metadata_cache_bytes\":\"" UINT64_FORMAT "\","
@@ -35033,6 +35257,14 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
             stats.term_at_a_time_query_path ? "true" : "false",
             stats.term_at_a_time_score_bytes,
             stats.term_at_a_time_document_length_bytes,
+            stats.semantic_bmp_attempted ? "true" : "false",
+            stats.semantic_bmp_fallback ? "true" : "false",
+            stats.semantic_bmp_query_path ? "true" : "false",
+            stats.semantic_bmp_query_bytes,
+            stats.semantic_bmp_super_ref_reads,
+            stats.semantic_bmp_ref_reads,
+            stats.semantic_bmp_record_reads,
+            stats.semantic_bmp_postings_examined,
             stats.ordered_block_query_path ? "true" : "false",
             stats.posting_block_metadata_reads,
             stats.posting_block_metadata_cache_bytes,
@@ -39649,6 +39881,10 @@ ii42_am_page_native_stats_accumulate(
         total->term_at_a_time_document_length_bytes,
         attempt->term_at_a_time_document_length_bytes
     );
+    total->semantic_bmp_query_bytes = Max(
+        total->semantic_bmp_query_bytes,
+        attempt->semantic_bmp_query_bytes
+    );
     total->posting_block_metadata_reads = ii42_u64_saturating_add(
         total->posting_block_metadata_reads,
         attempt->posting_block_metadata_reads
@@ -39684,6 +39920,22 @@ ii42_am_page_native_stats_accumulate(
     total->postings_examined = ii42_u64_saturating_add(
         total->postings_examined,
         attempt->postings_examined
+    );
+    total->semantic_bmp_super_ref_reads = ii42_u64_saturating_add(
+        total->semantic_bmp_super_ref_reads,
+        attempt->semantic_bmp_super_ref_reads
+    );
+    total->semantic_bmp_ref_reads = ii42_u64_saturating_add(
+        total->semantic_bmp_ref_reads,
+        attempt->semantic_bmp_ref_reads
+    );
+    total->semantic_bmp_record_reads = ii42_u64_saturating_add(
+        total->semantic_bmp_record_reads,
+        attempt->semantic_bmp_record_reads
+    );
+    total->semantic_bmp_postings_examined = ii42_u64_saturating_add(
+        total->semantic_bmp_postings_examined,
+        attempt->semantic_bmp_postings_examined
     );
     total->documents_examined = ii42_u64_saturating_add(
         total->documents_examined,
@@ -39726,6 +39978,15 @@ ii42_am_page_native_stats_accumulate(
     total->ordered_block_query_path =
         total->ordered_block_query_path ||
         attempt->ordered_block_query_path;
+    total->semantic_bmp_attempted =
+        total->semantic_bmp_attempted ||
+        attempt->semantic_bmp_attempted;
+    total->semantic_bmp_fallback =
+        total->semantic_bmp_fallback ||
+        attempt->semantic_bmp_fallback;
+    total->semantic_bmp_query_path =
+        total->semantic_bmp_query_path ||
+        attempt->semantic_bmp_query_path;
     total->positive_topk_complete = attempt->positive_topk_complete;
     total->topk_complete = attempt->topk_complete;
 }
@@ -39793,6 +40054,10 @@ ii42_am_page_native_memory_estimate(
     bytes = ii42_u64_saturating_add(
         bytes,
         stats->term_at_a_time_score_bytes
+    );
+    bytes = ii42_u64_saturating_add(
+        bytes,
+        stats->semantic_bmp_query_bytes
     );
     if (stats->term_at_a_time_query_path)
     {

@@ -410,6 +410,12 @@ def setup(connection: psycopg.Connection[Any]) -> None:
             'LANGUAGE C STRICT'
         )
         cursor.execute(
+            'CREATE FUNCTION parity.test_query_block_cost('
+            'regclass, int4[], real[], int4) RETURNS jsonb '
+            "AS '$libdir/ii42', 'ii42_test_query_block_cost' "
+            'LANGUAGE C STRICT'
+        )
+        cursor.execute(
             'CREATE FUNCTION parity.test_query_page_native_l0_topk('
             'regclass, int4[], int4) RETURNS jsonb '
             "AS '$libdir/ii42', 'ii42_test_query_page_native_l0_topk' "
@@ -1031,6 +1037,27 @@ def fetch_page_native_query_topk(
     if row is None or not isinstance(row[0], dict):
         raise AssertionError(
             f'invalid page-native query probe for {index_name}'
+        )
+    return row[0]
+
+
+def fetch_page_native_block_cost(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+    query_ids: list[int],
+    query_weights: list[float],
+    k: int,
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT parity.test_query_block_cost('
+            '%s::regclass, %s::int4[], %s::real[], %s)',
+            (index_name, query_ids, query_weights, k),
+        )
+        row = cursor.fetchone()
+    if row is None or not isinstance(row[0], dict):
+        raise AssertionError(
+            f'invalid page-native block-cost probe for {index_name}'
         )
     return row[0]
 
@@ -5052,6 +5079,38 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         evidence['page_native_multi_term_topk'] = (
             page_native_multi_term_topk
         )
+
+        page_native_block_cost = fetch_page_native_block_cost(
+            connection,
+            'parity.high_df_v3_idx',
+            [0, 1000],
+            [1.0, 0.5],
+            10,
+        )
+        block_cost_levels = page_native_block_cost['levels']
+        gates['page_native_block_cost_oracle_is_bounded'] = (
+            int(page_native_block_cost['query_terms']) == 2
+            and int(page_native_block_cost['query_runs']) == 2
+            and int(page_native_block_cost['query_postings']) > 0
+            and [int(level['block_size']) for level in block_cost_levels]
+            == [8, 16, 32, 64, 128]
+            and all(
+                int(level['competitive_postings'])
+                <= int(level['total_postings'])
+                == int(page_native_block_cost['query_postings'])
+                and int(level['competitive_blocks'])
+                <= int(level['block_count'])
+                and 0.0 <= float(level['posting_fraction']) <= 1.0
+                and 0.0 <= float(level['document_fraction']) <= 1.0
+                for level in block_cost_levels
+            )
+        )
+        if not gates['page_native_block_cost_oracle_is_bounded']:
+            raise AssertionError(
+                'page-native block-cost oracle is invalid: '
+                f'{page_native_block_cost}'
+            )
+        evidence['page_native_block_cost'] = page_native_block_cost
 
         ordered_query_ids = [0, 1000, 1001, 1002, 1003, 2001, 2002, 2003]
         page_native_ordered_topk = fetch_page_native_query_topk(

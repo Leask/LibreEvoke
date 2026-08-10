@@ -10,6 +10,7 @@
 #include "ii42_block_ranges.h"
 #include "ii42_document_cow.h"
 #include "ii42_lexicon_cow.h"
+#include "ii42_semantic_bmp.h"
 #include "ii42_segments.h"
 #include "ii42_term_cow.h"
 
@@ -180,6 +181,31 @@ typedef enum ii42_segment_query_run_source
     II42_SEGMENT_QUERY_RUN_SOURCE_FOLD = 2
 } ii42_segment_query_run_source;
 
+/* One query term's compact block-forward directory inside an object. */
+typedef struct ii42_segment_query_bmp_term
+{
+    uint64 section_offset;
+    uint64 section_size;
+    uint64 super_refs_offset;
+    uint64 refs_offset;
+    uint64 blocks_offset;
+    uint64 records_offset;
+    uint64 impacts_offset;
+    uint32 document_count;
+    uint32 block_count;
+    uint32 superblock_count;
+    uint32 active_block_count;
+    uint32 record_count;
+    uint64 posting_count;
+    uint32 first_ref;
+    uint32 ref_count;
+    uint32 first_super_ref;
+    uint32 super_ref_count;
+    float min_impact;
+    float max_impact;
+    bool available;
+} ii42_segment_query_bmp_term;
+
 /* One fixed-size descriptor for a term-local immutable posting run. */
 typedef struct ii42_segment_query_run
 {
@@ -198,6 +224,7 @@ typedef struct ii42_segment_query_run
     uint32 local_document_count;
     ii42_posting_extent_kind kind;
     ii42_segment_query_run_source source;
+    ii42_segment_query_bmp_term semantic_bmp;
 } ii42_segment_query_run;
 
 /* A term plan is bounded by the format's fixed fold and raw-extent limits. */
@@ -655,6 +682,65 @@ uint32 ii42_segment_pages_load_query_term_posting_window(
     uint32 *document_slots_out,
     ii42_posting_value *values_out,
     uint32 posting_capacity
+);
+
+/* Read compact semantic block references without touching exact impacts. */
+uint32 ii42_segment_pages_load_query_bmp_ref_window(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_segment_query_term_plan *plan,
+    uint32 run_index,
+    uint32 first_ref_index,
+    ii42_semantic_bmp_ref *refs_out,
+    uint32 ref_capacity
+);
+
+/* Read coarse semantic superblock references without child block bounds. */
+uint32 ii42_segment_pages_load_query_bmp_super_ref_window(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_segment_query_term_plan *plan,
+    uint32 run_index,
+    uint32 first_ref_index,
+    ii42_semantic_bmp_super_ref *refs_out,
+    uint32 ref_capacity
+);
+
+bool ii42_segment_pages_find_query_bmp_block(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_segment_query_run *run,
+    uint32 block_id,
+    ii42_semantic_bmp_block *block_out
+);
+
+uint32 ii42_segment_pages_load_query_bmp_record_window(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_segment_query_run *run,
+    uint32 first_record_index,
+    uint32 record_limit,
+    ii42_semantic_bmp_record *records_out,
+    uint32 record_capacity
+);
+
+void ii42_segment_pages_load_query_bmp_impacts(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_segment_query_run *run,
+    const ii42_semantic_bmp_record *record,
+    float impacts_out[16]
+);
+
+/* Resolve one exact term record from a block-forward semantic section. */
+bool ii42_segment_pages_load_query_bmp_record(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_segment_query_term_plan *plan,
+    uint32 run_index,
+    uint32 block_id,
+    ii42_semantic_bmp_record *record_out,
+    float impacts_out[16]
 );
 
 /*

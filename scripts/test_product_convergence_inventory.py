@@ -2880,7 +2880,7 @@ def check_c_contract(errors: list[str]) -> None:
             'changed from 4'
         )
     saturating_u64_functions = (
-        ('ii42_u64_saturating_add', 39, 3, 1, 4),
+        ('ii42_u64_saturating_add', 44, 3, 1, 4),
         ('ii42_u64_saturating_mul', 5, 6, 0, 0),
     )
     for function, am_callers, build_callers, meta_callers, scheduler_callers in (
@@ -5227,13 +5227,16 @@ def check_lifecycle_smoke(errors: list[str]) -> None:
     convergent_sae_smoke = (
         CONVERGENT_SAE_LIFECYCLE_SMOKE_PATH.read_text(encoding='utf-8')
     )
-    if 'multicolumn_sae_supports_fused_and_field_aware_modes' not in (
-        convergent_sae_smoke
+    for gate in (
+        'multicolumn_sae_supports_fused_and_field_aware_modes',
+        'semantic_bmp_survives_immediate_crash_recovery',
+        'page_native_exact_route_survives_cold_restart',
     ):
-        errors.append(
-            f'{CONVERGENT_SAE_LIFECYCLE_SMOKE_PATH.name}: missing '
-            'field-aware SAE lifecycle gate'
-        )
+        if gate not in convergent_sae_smoke:
+            errors.append(
+                f'{CONVERGENT_SAE_LIFECYCLE_SMOKE_PATH.name}: missing '
+                f'convergent SAE lifecycle gate {gate!r}'
+            )
     realtime_sae_pattern = re.compile(
         r'(?:sae\s*=\s*true[\s\S]{0,240}?'
         r'consistency\s*=\s*realtime|'

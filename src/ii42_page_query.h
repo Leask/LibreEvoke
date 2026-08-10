@@ -13,6 +13,7 @@ typedef struct ii42_page_query_stats
     uint64 materialized_query_bytes;
     uint64 term_at_a_time_score_bytes;
     uint64 term_at_a_time_document_length_bytes;
+    uint64 semantic_bmp_query_bytes;
     uint64 posting_block_metadata_reads;
     uint64 posting_block_metadata_cache_bytes;
     uint64 posting_block_reads;
@@ -22,6 +23,10 @@ typedef struct ii42_page_query_stats
     uint64 blocks_skipped;
     uint64 postings_skipped;
     uint64 postings_examined;
+    uint64 semantic_bmp_super_ref_reads;
+    uint64 semantic_bmp_ref_reads;
+    uint64 semantic_bmp_record_reads;
+    uint64 semantic_bmp_postings_examined;
     uint64 documents_examined;
     uint64 positive_document_count;
     uint64 zero_score_documents_added;
@@ -35,9 +40,39 @@ typedef struct ii42_page_query_stats
     bool materialized_query_path;
     bool term_at_a_time_query_path;
     bool ordered_block_query_path;
+    bool semantic_bmp_attempted;
+    bool semantic_bmp_fallback;
+    bool semantic_bmp_query_path;
     bool positive_topk_complete;
     bool topk_complete;
 } ii42_page_query_stats;
+
+extern bool ii42_test_disable_semantic_bmp;
+extern bool ii42_test_force_semantic_bmp;
+
+#define II42_PAGE_QUERY_COST_LEVEL_COUNT 5
+
+typedef struct ii42_page_query_cost_level
+{
+    uint64 block_count;
+    uint64 touched_term_blocks;
+    uint64 total_postings;
+    uint64 competitive_blocks;
+    uint64 competitive_postings;
+    uint64 competitive_document_slots;
+    uint64 bound_bytes;
+    uint8 block_shift;
+} ii42_page_query_cost_level;
+
+typedef struct ii42_page_query_cost_audit
+{
+    ii42_page_query_cost_level levels[II42_PAGE_QUERY_COST_LEVEL_COUNT];
+    uint64 document_slot_count;
+    uint64 query_postings;
+    uint32 query_term_count;
+    uint32 query_run_count;
+    float kth_score;
+} ii42_page_query_cost_audit;
 
 #define II42_PAGE_QUERY_L0_VISIBILITY_INCLUDE UINT8_C(0x01)
 #define II42_PAGE_QUERY_L0_VISIBILITY_SNAPSHOT_SENSITIVE UINT8_C(0x02)
@@ -177,6 +212,21 @@ ii42_status ii42_page_query_topk_projected(
     size_t k,
     ii42_topk_result *result_out,
     ii42_page_query_stats *stats_out
+);
+
+/*
+ * Read-only research probe for deciding the physical block-max layout. It
+ * derives exact, per-term safe bounds from the authoritative posting payload;
+ * no result, cache, root, or lifecycle state is published.
+ */
+ii42_status ii42_page_query_cost_audit_run(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_len,
+    size_t k,
+    ii42_page_query_cost_audit *audit_out
 );
 
 #endif

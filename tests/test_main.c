@@ -5,6 +5,7 @@
 #include "ii42_prefix_cow.h"
 #include "ii42_posting_heat.h"
 #include "ii42_query.h"
+#include "ii42_semantic_bmp.h"
 #include "ii42_segments.h"
 #include "ii42_storage.h"
 #include "ii42_term_cow.h"
@@ -2414,6 +2415,7 @@ test_term_fold_bundle_roundtrip_and_validation(void)
     ii42_posting_value values[5] = {0};
     ii42_term_fold_bundle bundle;
     ii42_term_fold_bundle decoded;
+    ii42_semantic_bmp_index semantic_bmp;
     ii42_term_fold_disk_header disk_header;
     ii42_term_fold_run disk_run;
     ii42_posting_block_record disk_block;
@@ -2428,6 +2430,7 @@ test_term_fold_bundle_roundtrip_and_validation(void)
     values[4].term_frequency = 1;
     ii42_term_fold_bundle_init(&bundle);
     ii42_term_fold_bundle_init(&decoded);
+    ii42_semantic_bmp_index_init(&semantic_bmp);
     bundle.object_kind = II42_SEGMENT_OBJECT_NEUTRAL_FOLD;
     bundle.owner_manifest_id = 50;
     bundle.run_count = 3;
@@ -2452,8 +2455,27 @@ test_term_fold_bundle_roundtrip_and_validation(void)
         &disk_header
     ));
     ASSERT_TRUE(disk_header.run_count == 3);
+    ASSERT_TRUE(disk_header.format_version == 3);
     ASSERT_TRUE(disk_header.posting_count == 5);
     ASSERT_TRUE(disk_header.total_size == size);
+    ASSERT_TRUE(
+        disk_header.semantic_bmp_version ==
+        II42_SEMANTIC_BMP_FORMAT_VERSION
+    );
+    ASSERT_TRUE(disk_header.semantic_bmp_size > 0);
+    ASSERT_TRUE(
+        disk_header.semantic_bmp_offset +
+        disk_header.semantic_bmp_size == size
+    );
+    ASSERT_STATUS_OK(ii42_semantic_bmp_deserialize(
+        bytes + disk_header.semantic_bmp_offset,
+        (size_t) disk_header.semantic_bmp_size,
+        &semantic_bmp
+    ));
+    ASSERT_TRUE(semantic_bmp.term_count == 1);
+    ASSERT_TRUE(semantic_bmp.terms[0].term_id == 2);
+    ASSERT_TRUE(semantic_bmp.posting_count == 1);
+    ASSERT_TRUE(semantic_bmp.impacts[0] == -0.5f);
     ASSERT_STATUS_OK(ii42_term_fold_run_decode(
         bytes + disk_header.runs_offset,
         II42_TERM_FOLD_RUN_SIZE,
@@ -2531,6 +2553,7 @@ test_term_fold_bundle_roundtrip_and_validation(void)
     ASSERT_TRUE(decoded.owner_manifest_id == 50);
 
     free(bytes);
+    ii42_semantic_bmp_index_free(&semantic_bmp);
     ii42_term_fold_bundle_free(&decoded);
 }
 
@@ -3602,7 +3625,7 @@ test_contiguous_rebuild_payload_partition(void)
     ASSERT_STATUS_OK(ii42_segment_payload_partition_contiguous(
         &source,
         20,
-        500,
+        700,
         &parts,
         &part_count
     ));
@@ -3669,7 +3692,7 @@ test_contiguous_rebuild_payload_partition(void)
             &checksum
         ));
         ASSERT_TRUE(bytes != NULL);
-        ASSERT_TRUE(size <= 500);
+        ASSERT_TRUE(size <= 700);
         ASSERT_TRUE(checksum != 0);
         free(bytes);
         ii42_segment_payload_free(&parts[part_index]);
@@ -14836,11 +14859,547 @@ test_u64_saturating_arithmetic(void)
     );
 }
 
+static void
+test_semantic_bmp_exact_signed_topk(void)
+{
+    const ii42_semantic_bmp_posting postings[] = {
+        {1, 0, 0.5f},
+        {1, 17, 2.0f},
+        {1, 18, -1.0f},
+        {1, 35, 1.0f},
+        {2, 1, 3.0f},
+        {2, 17, -0.5f},
+        {2, 34, 2.0f},
+        {3, 0, 1.0f},
+        {3, 16, 2.0f},
+        {3, 32, 4.0f},
+        {5, 64, 0.01f},
+    };
+    const uint32_t query_ids[] = {5, 3, 1, 2};
+    const float query_weights[] = {1.0f, -0.25f, 1.0f, 0.5f};
+    const uint32_t expected_ids[] = {17, 1, 34};
+    const float expected_scores[] = {1.75f, 1.5f, 1.0f};
+    const uint32_t run1_ids[] = {0, 17, 18, 35};
+    const uint32_t run2_ids[] = {1, 17, 34};
+    const uint32_t run3_ids[] = {0, 16, 32};
+    const uint32_t run5_ids[] = {64};
+    const ii42_posting_value run1_values[] = {
+        {.impact = 0.5f}, {.impact = 2.0f},
+        {.impact = -1.0f}, {.impact = 1.0f}
+    };
+    const ii42_posting_value run2_values[] = {
+        {.impact = 3.0f}, {.impact = -0.5f}, {.impact = 2.0f}
+    };
+    const ii42_posting_value run3_values[] = {
+        {.impact = 1.0f}, {.impact = 2.0f}, {.impact = 4.0f}
+    };
+    const ii42_posting_value run5_values[] = {{.impact = 0.01f}};
+    const ii42_semantic_bmp_run runs[] = {
+        {1, 4, run1_ids, run1_values, NULL, 0, 80},
+        {2, 3, run2_ids, run2_values, NULL, 0, 80},
+        {3, 3, run3_ids, run3_values, NULL, 0, 80},
+        {5, 1, run5_ids, run5_values, NULL, 0, 80}
+    };
+    ii42_semantic_bmp_index index;
+    ii42_semantic_bmp_index run_index;
+    ii42_semantic_bmp_index restored;
+    ii42_semantic_bmp_packed_index packed_index;
+    ii42_semantic_bmp_packed_index packed_restored;
+    ii42_semantic_bmp_stats stats;
+    ii42_semantic_bmp_stats restored_stats;
+    ii42_semantic_bmp_stats packed_stats;
+    ii42_semantic_bmp_stats packed_taat_stats;
+    ii42_topk_result result;
+    ii42_topk_result run_result;
+    ii42_topk_result restored_result;
+    ii42_topk_result packed_result;
+    ii42_topk_result packed_restored_result;
+    ii42_topk_result packed_taat_result;
+    uint8_t *serialized = NULL;
+    uint8_t *packed_serialized = NULL;
+    size_t expected_size = 0;
+    size_t serialized_size = 0;
+    size_t packed_size = 0;
+    size_t packed_serialized_size = 0;
+
+    ii42_semantic_bmp_index_init(&index);
+    ii42_semantic_bmp_index_init(&run_index);
+    ii42_semantic_bmp_index_init(&restored);
+    ii42_semantic_bmp_packed_index_init(&packed_index);
+    ii42_semantic_bmp_packed_index_init(&packed_restored);
+    memset(&stats, 0, sizeof(stats));
+    memset(&restored_stats, 0, sizeof(restored_stats));
+    memset(&packed_stats, 0, sizeof(packed_stats));
+    memset(&packed_taat_stats, 0, sizeof(packed_taat_stats));
+    memset(&result, 0, sizeof(result));
+    memset(&run_result, 0, sizeof(run_result));
+    memset(&restored_result, 0, sizeof(restored_result));
+    memset(&packed_result, 0, sizeof(packed_result));
+    memset(&packed_restored_result, 0, sizeof(packed_restored_result));
+    memset(&packed_taat_result, 0, sizeof(packed_taat_result));
+    ASSERT_STATUS_OK(ii42_semantic_bmp_index_build(
+        80,
+        postings,
+        sizeof(postings) / sizeof(postings[0]),
+        &index
+    ));
+    ASSERT_STATUS_OK(ii42_semantic_bmp_topk(
+        &index,
+        query_ids,
+        query_weights,
+        sizeof(query_ids) / sizeof(query_ids[0]),
+        3,
+        &result,
+        &stats
+    ));
+    ASSERT_TRUE(result.len == 3);
+    for (size_t rank = 0; rank < result.len; rank++)
+    {
+        ASSERT_TRUE(result.doc_ids[rank] == expected_ids[rank]);
+        ASSERT_TRUE(fabsf(result.scores[rank] - expected_scores[rank]) <
+            1e-6f);
+    }
+    ASSERT_TRUE(stats.bound_entries_visited ==
+        sizeof(postings) / sizeof(postings[0]) - 1);
+    ASSERT_TRUE(stats.super_bound_entries_visited > 0);
+    ASSERT_TRUE(stats.superblocks_scored > 0);
+    ASSERT_TRUE(stats.blocks_scored > 0);
+    ASSERT_TRUE(stats.blocks_skipped > 0);
+    ASSERT_TRUE(stats.postings_examined <
+        sizeof(postings) / sizeof(postings[0]));
+    ASSERT_STATUS_OK(ii42_semantic_bmp_packed_index_build(
+        &index,
+        &packed_index
+    ));
+    ASSERT_STATUS_OK(ii42_semantic_bmp_packed_serialized_size(
+        &packed_index,
+        &packed_size
+    ));
+    ASSERT_TRUE(packed_size > 0);
+    ASSERT_STATUS_OK(ii42_semantic_bmp_packed_topk(
+        &packed_index,
+        query_ids,
+        query_weights,
+        sizeof(query_ids) / sizeof(query_ids[0]),
+        3,
+        &packed_result,
+        &packed_stats
+    ));
+    ASSERT_TRUE(packed_result.len == result.len);
+    for (size_t rank = 0; rank < result.len; rank++)
+    {
+        ASSERT_TRUE(packed_result.doc_ids[rank] == result.doc_ids[rank]);
+        ASSERT_TRUE(fabsf(
+            packed_result.scores[rank] - result.scores[rank]
+        ) < 1e-6f);
+    }
+    ASSERT_TRUE(packed_stats.blocks_scored > 0);
+    ASSERT_STATUS_OK(ii42_semantic_bmp_packed_taat_topk(
+        &packed_index,
+        query_ids,
+        query_weights,
+        sizeof(query_ids) / sizeof(query_ids[0]),
+        3,
+        &packed_taat_result,
+        &packed_taat_stats
+    ));
+    ASSERT_TRUE(packed_taat_result.len == result.len);
+    for (size_t rank = 0; rank < result.len; rank++)
+    {
+        ASSERT_TRUE(
+            packed_taat_result.doc_ids[rank] == result.doc_ids[rank]
+        );
+        ASSERT_TRUE(fabsf(
+            packed_taat_result.scores[rank] - result.scores[rank]
+        ) < 1e-6f);
+    }
+    ASSERT_STATUS_OK(ii42_semantic_bmp_packed_serialize(
+        &packed_index,
+        &packed_serialized,
+        &packed_serialized_size
+    ));
+    ASSERT_TRUE(packed_serialized_size == packed_size);
+    ASSERT_STATUS_OK(ii42_semantic_bmp_packed_deserialize(
+        packed_serialized,
+        packed_serialized_size,
+        &packed_restored
+    ));
+    ASSERT_STATUS_OK(ii42_semantic_bmp_packed_topk(
+        &packed_restored,
+        query_ids,
+        query_weights,
+        sizeof(query_ids) / sizeof(query_ids[0]),
+        3,
+        &packed_restored_result,
+        &packed_stats
+    ));
+    ASSERT_TRUE(packed_restored_result.len == result.len);
+    for (size_t rank = 0; rank < result.len; rank++)
+    {
+        ASSERT_TRUE(
+            packed_restored_result.doc_ids[rank] == result.doc_ids[rank]
+        );
+        ASSERT_TRUE(fabsf(
+            packed_restored_result.scores[rank] - result.scores[rank]
+        ) < 1e-6f);
+    }
+    packed_serialized[packed_serialized_size - 1U] ^= UINT8_C(0x01);
+    ASSERT_TRUE(ii42_semantic_bmp_packed_deserialize(
+        packed_serialized,
+        packed_serialized_size,
+        &packed_restored
+    ) == II42_ERR_FORMAT);
+    packed_serialized[packed_serialized_size - 1U] ^= UINT8_C(0x01);
+
+    ASSERT_STATUS_OK(ii42_semantic_bmp_index_build_runs(
+        80,
+        runs,
+        sizeof(runs) / sizeof(runs[0]),
+        &run_index
+    ));
+    ASSERT_STATUS_OK(ii42_semantic_bmp_topk(
+        &run_index,
+        query_ids,
+        query_weights,
+        sizeof(query_ids) / sizeof(query_ids[0]),
+        3,
+        &run_result,
+        &stats
+    ));
+    ASSERT_TRUE(run_result.len == result.len);
+    for (size_t rank = 0; rank < result.len; rank++)
+    {
+        ASSERT_TRUE(run_result.doc_ids[rank] == result.doc_ids[rank]);
+        ASSERT_TRUE(fabsf(run_result.scores[rank] -
+            result.scores[rank]) < 1e-6f);
+    }
+
+    ASSERT_STATUS_OK(ii42_semantic_bmp_serialized_size(
+        &index,
+        &expected_size
+    ));
+    ASSERT_STATUS_OK(ii42_semantic_bmp_serialize(
+        &index,
+        &serialized,
+        &serialized_size
+    ));
+    ASSERT_TRUE(serialized_size == expected_size);
+    ASSERT_STATUS_OK(ii42_semantic_bmp_deserialize(
+        serialized,
+        serialized_size,
+        &restored
+    ));
+    ASSERT_STATUS_OK(ii42_semantic_bmp_topk(
+        &restored,
+        query_ids,
+        query_weights,
+        sizeof(query_ids) / sizeof(query_ids[0]),
+        3,
+        &restored_result,
+        &restored_stats
+    ));
+    ASSERT_TRUE(restored_result.len == result.len);
+    for (size_t rank = 0; rank < result.len; rank++)
+    {
+        ASSERT_TRUE(restored_result.doc_ids[rank] == result.doc_ids[rank]);
+        ASSERT_TRUE(fabsf(
+            restored_result.scores[rank] - result.scores[rank]
+        ) < 1e-6f);
+    }
+    serialized[serialized_size - 1] ^= UINT8_C(0x01);
+    ASSERT_TRUE(ii42_semantic_bmp_deserialize(
+        serialized,
+        serialized_size,
+        &restored
+    ) == II42_ERR_FORMAT);
+    serialized[serialized_size - 1] ^= UINT8_C(0x01);
+    {
+        uint32_t record_index = restored.refs[0].record_index;
+
+        restored.refs[0].record_index = restored.record_count;
+        ASSERT_TRUE(ii42_semantic_bmp_index_validate(&restored) ==
+            II42_ERR_FORMAT);
+        restored.refs[0].record_index = record_index;
+    }
+    restored.super_refs[0].ref_count = 0;
+    ASSERT_TRUE(ii42_semantic_bmp_index_validate(&restored) ==
+        II42_ERR_FORMAT);
+
+    free(serialized);
+    free(packed_serialized);
+    ii42_topk_result_free(&packed_restored_result);
+    ii42_topk_result_free(&packed_taat_result);
+    ii42_topk_result_free(&packed_result);
+    ii42_topk_result_free(&run_result);
+    ii42_topk_result_free(&restored_result);
+    ii42_topk_result_free(&result);
+    ii42_semantic_bmp_index_free(&run_index);
+    ii42_semantic_bmp_index_free(&restored);
+    ii42_semantic_bmp_index_free(&index);
+    ii42_semantic_bmp_packed_index_free(&packed_index);
+    ii42_semantic_bmp_packed_index_free(&packed_restored);
+}
+
+static uint32_t
+test_semantic_bmp_random_u32(uint32_t *state)
+{
+    uint32_t value = *state;
+
+    value ^= value << 13;
+    value ^= value >> 17;
+    value ^= value << 5;
+    *state = value;
+    return value;
+}
+
+static void
+test_semantic_bmp_randomized_exactness(void)
+{
+    enum
+    {
+        DOCUMENT_COUNT = 257,
+        TERM_COUNT = 19,
+        MAX_POSTINGS = DOCUMENT_COUNT * TERM_COUNT,
+        TOP_K = 17
+    };
+    ii42_semantic_bmp_posting *postings = malloc(
+        MAX_POSTINGS * sizeof(*postings)
+    );
+
+    ASSERT_TRUE(postings != NULL);
+    for (uint32_t trial = 1; trial <= 24; trial++)
+    {
+        uint32_t query_ids[TERM_COUNT];
+        float query_weights[TERM_COUNT];
+        float dense_scores[DOCUMENT_COUNT] = {0};
+        uint32_t state = UINT32_C(0x9e3779b9) ^ trial;
+        size_t posting_count = 0;
+        ii42_semantic_bmp_index index;
+        ii42_semantic_bmp_packed_index packed_index;
+        ii42_semantic_bmp_stats stats;
+        ii42_semantic_bmp_stats packed_stats;
+        ii42_semantic_bmp_stats packed_taat_stats;
+        ii42_topk_result expected;
+        ii42_topk_result actual;
+        ii42_topk_result packed_actual;
+        ii42_topk_result packed_taat_actual;
+
+        ii42_semantic_bmp_index_init(&index);
+        ii42_semantic_bmp_packed_index_init(&packed_index);
+        memset(&stats, 0, sizeof(stats));
+        memset(&packed_stats, 0, sizeof(packed_stats));
+        memset(&packed_taat_stats, 0, sizeof(packed_taat_stats));
+        memset(&expected, 0, sizeof(expected));
+        memset(&actual, 0, sizeof(actual));
+        memset(&packed_actual, 0, sizeof(packed_actual));
+        memset(&packed_taat_actual, 0, sizeof(packed_taat_actual));
+        for (uint32_t term = 0; term < TERM_COUNT; term++)
+        {
+            int32_t raw_weight = (int32_t)
+                (test_semantic_bmp_random_u32(&state) % 2001) - 1000;
+
+            query_ids[term] = 100 + term;
+            query_weights[term] = raw_weight == 0
+                ? 0.125f
+                : (float) raw_weight / 113.0f;
+            for (uint32_t document = 0;
+                 document < DOCUMENT_COUNT;
+                 document++)
+            {
+                int32_t raw_impact;
+                float impact;
+
+                if (test_semantic_bmp_random_u32(&state) % 7 != 0)
+                {
+                    continue;
+                }
+                raw_impact = (int32_t)
+                    (test_semantic_bmp_random_u32(&state) % 2001) - 1000;
+                impact = raw_impact == 0
+                    ? -0.125f
+                    : (float) raw_impact / 127.0f;
+                postings[posting_count].term_id = query_ids[term];
+                postings[posting_count].document_id = document;
+                postings[posting_count].impact = impact;
+                posting_count++;
+                dense_scores[document] += query_weights[term] * impact;
+            }
+        }
+        ASSERT_STATUS_OK(ii42_semantic_bmp_index_build(
+            DOCUMENT_COUNT,
+            postings,
+            posting_count,
+            &index
+        ));
+        ASSERT_STATUS_OK(ii42_topk(
+            dense_scores,
+            DOCUMENT_COUNT,
+            TOP_K,
+            true,
+            &expected
+        ));
+        ASSERT_STATUS_OK(ii42_semantic_bmp_topk(
+            &index,
+            query_ids,
+            query_weights,
+            TERM_COUNT,
+            TOP_K,
+            &actual,
+            &stats
+        ));
+        ASSERT_TRUE(actual.len == expected.len);
+        for (size_t rank = 0; rank < expected.len; rank++)
+        {
+            ASSERT_TRUE(actual.doc_ids[rank] == expected.doc_ids[rank]);
+            ASSERT_TRUE(fabsf(actual.scores[rank] -
+                expected.scores[rank]) < 1e-4f);
+        }
+        ASSERT_TRUE(stats.postings_examined <= posting_count);
+        ASSERT_STATUS_OK(ii42_semantic_bmp_packed_index_build(
+            &index,
+            &packed_index
+        ));
+        ASSERT_STATUS_OK(ii42_semantic_bmp_packed_topk(
+            &packed_index,
+            query_ids,
+            query_weights,
+            TERM_COUNT,
+            TOP_K,
+            &packed_actual,
+            &packed_stats
+        ));
+        ASSERT_TRUE(packed_actual.len == expected.len);
+        for (size_t rank = 0; rank < expected.len; rank++)
+        {
+            ASSERT_TRUE(
+                packed_actual.doc_ids[rank] == expected.doc_ids[rank]
+            );
+            ASSERT_TRUE(fabsf(
+                packed_actual.scores[rank] - expected.scores[rank]
+            ) < 1e-4f);
+        }
+        ASSERT_TRUE(packed_stats.postings_examined <= posting_count);
+        ASSERT_STATUS_OK(ii42_semantic_bmp_packed_taat_topk(
+            &packed_index,
+            query_ids,
+            query_weights,
+            TERM_COUNT,
+            TOP_K,
+            &packed_taat_actual,
+            &packed_taat_stats
+        ));
+        ASSERT_TRUE(packed_taat_actual.len == expected.len);
+        for (size_t rank = 0; rank < expected.len; rank++)
+        {
+            ASSERT_TRUE(
+                packed_taat_actual.doc_ids[rank] == expected.doc_ids[rank]
+            );
+            ASSERT_TRUE(fabsf(
+                packed_taat_actual.scores[rank] - expected.scores[rank]
+            ) < 1e-4f);
+        }
+        ASSERT_TRUE(
+            packed_taat_stats.postings_examined == posting_count
+        );
+        ii42_topk_result_free(&packed_taat_actual);
+        ii42_topk_result_free(&packed_actual);
+        ii42_topk_result_free(&actual);
+        ii42_topk_result_free(&expected);
+        ii42_semantic_bmp_index_free(&index);
+        ii42_semantic_bmp_packed_index_free(&packed_index);
+    }
+    free(postings);
+}
+
+static void
+test_semantic_bmp_packed_adaptive_fallback(void)
+{
+    enum
+    {
+        DOCUMENT_COUNT = 65 * 256,
+        TOP_K = 100
+    };
+    ii42_semantic_bmp_posting *postings = malloc(
+        DOCUMENT_COUNT * sizeof(*postings)
+    );
+    uint32_t query_id = 42;
+    float query_weight = 1.0f;
+    ii42_semantic_bmp_index index;
+    ii42_semantic_bmp_packed_index packed_index;
+    ii42_semantic_bmp_stats adaptive_stats;
+    ii42_semantic_bmp_stats taat_stats;
+    ii42_topk_result adaptive;
+    ii42_topk_result taat;
+
+    ASSERT_TRUE(postings != NULL);
+    ii42_semantic_bmp_index_init(&index);
+    ii42_semantic_bmp_packed_index_init(&packed_index);
+    memset(&adaptive_stats, 0, sizeof(adaptive_stats));
+    memset(&taat_stats, 0, sizeof(taat_stats));
+    memset(&adaptive, 0, sizeof(adaptive));
+    memset(&taat, 0, sizeof(taat));
+    for (uint32_t document_id = 0;
+         document_id < DOCUMENT_COUNT;
+         document_id++)
+    {
+        postings[document_id].term_id = query_id;
+        postings[document_id].document_id = document_id;
+        postings[document_id].impact = 1.0f;
+    }
+    ASSERT_STATUS_OK(ii42_semantic_bmp_index_build(
+        DOCUMENT_COUNT,
+        postings,
+        DOCUMENT_COUNT,
+        &index
+    ));
+    ASSERT_STATUS_OK(ii42_semantic_bmp_packed_index_build(
+        &index,
+        &packed_index
+    ));
+    ASSERT_STATUS_OK(ii42_semantic_bmp_packed_topk(
+        &packed_index,
+        &query_id,
+        &query_weight,
+        1,
+        TOP_K,
+        &adaptive,
+        &adaptive_stats
+    ));
+    ASSERT_STATUS_OK(ii42_semantic_bmp_packed_taat_topk(
+        &packed_index,
+        &query_id,
+        &query_weight,
+        1,
+        TOP_K,
+        &taat,
+        &taat_stats
+    ));
+    ASSERT_TRUE(adaptive_stats.adaptive_fallbacks == 1);
+    ASSERT_TRUE(adaptive.len == taat.len);
+    for (size_t rank = 0; rank < adaptive.len; rank++)
+    {
+        ASSERT_TRUE(adaptive.doc_ids[rank] == taat.doc_ids[rank]);
+        ASSERT_TRUE(memcmp(
+            &adaptive.scores[rank],
+            &taat.scores[rank],
+            sizeof(adaptive.scores[rank])
+        ) == 0);
+    }
+    ii42_topk_result_free(&taat);
+    ii42_topk_result_free(&adaptive);
+    ii42_semantic_bmp_packed_index_free(&packed_index);
+    ii42_semantic_bmp_index_free(&index);
+    free(postings);
+}
+
 int
 main(void)
 {
     test_u32_saturating_add();
     test_u64_saturating_arithmetic();
+    test_semantic_bmp_exact_signed_topk();
+    test_semantic_bmp_randomized_exactness();
+    test_semantic_bmp_packed_adaptive_fallback();
     test_block_range_inventory_classifies_physical_debt();
     test_segment_page_header_roundtrip_and_validation();
     test_active_l0_header_and_frontier_validation();

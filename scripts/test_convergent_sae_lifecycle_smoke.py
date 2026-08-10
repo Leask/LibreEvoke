@@ -298,6 +298,132 @@ def fetch_hits(
         ]
 
 
+def fetch_page_native_exactness_probe(
+    connection: psycopg.Connection[Any],
+    query: str,
+    *,
+    disable_semantic_bmp: bool,
+) -> dict[str, Any]:
+    setting = 'on' if disable_semantic_bmp else 'off'
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_catalog.set_config("
+            "'ii42.test_force_semantic_bmp', 'on', false)"
+        )
+        cursor.execute(
+            "SELECT pg_catalog.set_config("
+            "'ii42.test_disable_semantic_bmp', %s, false)",
+            (setting,),
+        )
+        try:
+            cursor.execute(
+                """
+                WITH encoded AS (
+                    SELECT ii42_encode_text_internal(
+                        'convergent_sae.docs_idx'::regclass,
+                        %s
+                    ) AS value
+                ), atoms AS (
+                    SELECT
+                        array_agg(atom.value::int4 ORDER BY atom.ordinality)
+                            AS ids,
+                        array_agg(weight.value::real ORDER BY weight.ordinality)
+                            AS weights
+                    FROM encoded
+                    CROSS JOIN LATERAL jsonb_array_elements_text(
+                        encoded.value->'atoms'
+                    ) WITH ORDINALITY AS atom(value, ordinality)
+                    JOIN LATERAL jsonb_array_elements_text(
+                        encoded.value->'weights'
+                    ) WITH ORDINALITY AS weight(value, ordinality)
+                      ON weight.ordinality = atom.ordinality
+                ), requested AS (
+                    SELECT LEAST(10, count(*))::int AS k
+                    FROM convergent_sae.docs
+                )
+                SELECT convergent_sae.test_query_page_native_topk(
+                    'convergent_sae.docs_idx'::regclass,
+                    atoms.ids,
+                    atoms.weights,
+                    requested.k
+                )
+                FROM atoms, requested
+                """,
+                (query,),
+            )
+            row = cursor.fetchone()
+        finally:
+            cursor.execute('RESET ii42.test_disable_semantic_bmp')
+            cursor.execute('RESET ii42.test_force_semantic_bmp')
+    if row is None or not isinstance(row[0], dict):
+        raise AssertionError('invalid semantic BMP exactness probe')
+    return row[0]
+
+
+def assert_page_native_exactness_probe(
+    bmp_probe: dict[str, Any],
+    fallback_probe: dict[str, Any],
+    phase: str,
+) -> None:
+    if not (
+        bmp_probe['matched'] is True
+        and bmp_probe['semantic_bmp_attempted'] is True
+        and bmp_probe['semantic_bmp_fallback'] is False
+        and bmp_probe['semantic_bmp_query_path'] is True
+        and int(bmp_probe['semantic_bmp_query_bytes']) > 0
+        and int(bmp_probe['semantic_bmp_super_ref_reads']) > 0
+        and int(bmp_probe['semantic_bmp_ref_reads']) > 0
+        and fallback_probe['matched'] is True
+        and fallback_probe['semantic_bmp_attempted'] is False
+        and fallback_probe['semantic_bmp_fallback'] is False
+        and fallback_probe['semantic_bmp_query_path'] is False
+    ):
+        raise AssertionError(
+            f'{phase} semantic BMP and legacy exact scorer A/B failed: '
+            f'bmp={bmp_probe}, fallback={fallback_probe}'
+        )
+
+
+def assert_restart_exactness_probe(
+    before_bmp: dict[str, Any],
+    before_fallback: dict[str, Any],
+    after_bmp: dict[str, Any],
+    after_fallback: dict[str, Any],
+) -> None:
+    probes = (before_bmp, before_fallback, after_bmp, after_fallback)
+    if not all(probe['matched'] is True for probe in probes):
+        raise AssertionError(
+            'cold restart exact scorer oracle mismatch: '
+            f'before_bmp={before_bmp}, '
+            f'before_fallback={before_fallback}, '
+            f'after_bmp={after_bmp}, '
+            f'after_fallback={after_fallback}'
+        )
+
+    route_keys = (
+        'semantic_bmp_attempted',
+        'semantic_bmp_query_path',
+        'ordered_block_query_path',
+        'term_at_a_time_query_path',
+        'materialized_query_path',
+        'query_run_count',
+    )
+    for before, after, route in (
+        (before_bmp, after_bmp, 'BMP-enabled'),
+        (before_fallback, after_fallback, 'BMP-disabled'),
+    ):
+        changed = {
+            key: (before[key], after[key])
+            for key in route_keys
+            if before[key] != after[key]
+        }
+        if changed:
+            raise AssertionError(
+                f'cold restart changed the {route} physical query route: '
+                f'{changed}'
+            )
+
+
 def same_hits(
     left: list[tuple[int, float]],
     right: list[tuple[int, float]],
@@ -584,7 +710,8 @@ def assert_initial_status(status: dict[str, Any]) -> None:
         and generation['layout']['storage'] == 'convergent_segments'
         and generation['valid'] is True
         and generation['docs'] == len(INITIAL_ROWS)
-        and generation['primary']['segment_count'] == 1
+        and generation['primary']['role'] == 'unified_posting'
+        and generation['posting']['present'] is True
         and completion['enabled'] is True
         and is_converged(status)
     ):
@@ -632,6 +759,12 @@ def setup(
             'sae = true, '
             f'model_path = {sql_literal(str(model_path))}'
             ')'
+        )
+        cursor.execute(
+            'CREATE FUNCTION convergent_sae.test_query_page_native_topk('
+            'regclass, int4[], real[], int4) RETURNS jsonb '
+            "AS '$libdir/ii42', 'ii42_test_query_page_native_topk' "
+            'LANGUAGE C STRICT'
         )
 
 
@@ -1323,6 +1456,23 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         gates['fresh_v3_sae_build_is_complete'] = True
         gates['default_sae_resolves_to_eventual'] = True
 
+        bmp_probe = fetch_page_native_exactness_probe(
+            connection,
+            INITIAL_ROWS[0][1],
+            disable_semantic_bmp=False,
+        )
+        fallback_probe = fetch_page_native_exactness_probe(
+            connection,
+            INITIAL_ROWS[0][1],
+            disable_semantic_bmp=True,
+        )
+        assert_page_native_exactness_probe(
+            bmp_probe,
+            fallback_probe,
+            'initial publication',
+        )
+        gates['semantic_bmp_and_legacy_scorers_match_exact_oracle'] = True
+
         consistency_contract = run_consistency_contract_audit(
             connection,
             model_path,
@@ -1641,6 +1791,23 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             'semantic_completion_recovers_after_uncommitted_crash'
         ] = True
 
+        crash_bmp_probe = fetch_page_native_exactness_probe(
+            connection,
+            CRASH_SOURCE_TEXT,
+            disable_semantic_bmp=False,
+        )
+        crash_fallback_probe = fetch_page_native_exactness_probe(
+            connection,
+            CRASH_SOURCE_TEXT,
+            disable_semantic_bmp=True,
+        )
+        assert_page_native_exactness_probe(
+            crash_bmp_probe,
+            crash_fallback_probe,
+            'immediate crash recovery',
+        )
+        gates['semantic_bmp_survives_immediate_crash_recovery'] = True
+
         maintenance_guard = acquire_maintenance_lock(socket_dir, port)
         with connection.cursor() as cursor:
             cursor.execute(
@@ -1754,6 +1921,16 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         gates['ordinary_maintenance_reuses_completed_semantic_postings'] = True
 
         before_restart_hits = fetch_hits(connection, UPDATE_TEXT)
+        before_restart_bmp_probe = fetch_page_native_exactness_probe(
+            connection,
+            UPDATE_TEXT,
+            disable_semantic_bmp=False,
+        )
+        before_restart_fallback_probe = fetch_page_native_exactness_probe(
+            connection,
+            UPDATE_TEXT,
+            disable_semantic_bmp=True,
+        )
         connection.close()
         connection = None
         stop_cluster(pg_ctl, data_dir)
@@ -1793,11 +1970,31 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 )
         gates['cold_restart_preserves_converged_rows_and_scores'] = True
 
+        restarted_bmp_probe = fetch_page_native_exactness_probe(
+            connection,
+            UPDATE_TEXT,
+            disable_semantic_bmp=False,
+        )
+        restarted_fallback_probe = fetch_page_native_exactness_probe(
+            connection,
+            UPDATE_TEXT,
+            disable_semantic_bmp=True,
+        )
+        assert_restart_exactness_probe(
+            before_restart_bmp_probe,
+            before_restart_fallback_probe,
+            restarted_bmp_probe,
+            restarted_fallback_probe,
+        )
+        gates['page_native_exact_route_survives_cold_restart'] = True
+
         same_transaction = run_same_transaction_audit(connection)
         gates['default_sae_same_transaction_visibility_is_exact'] = True
 
         evidence = {
             'initial_status': initial_status,
+            'semantic_bmp_probe': bmp_probe,
+            'semantic_bmp_fallback_probe': fallback_probe,
             'consistency_contract': consistency_contract,
             'multicolumn_contract': multicolumn_contract,
             'reindexed_status': reindexed_status,
@@ -1836,6 +2033,8 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             'crash_status': crash_status,
             'crash_immediate_hits': crash_immediate_hits,
             'crash_complete_hits': crash_complete_hits,
+            'crash_semantic_bmp_probe': crash_bmp_probe,
+            'crash_semantic_bmp_fallback_probe': crash_fallback_probe,
             'update_pending_status': update_pending_status,
             'update_immediate_hits': update_immediate_hits,
             'update_complete_hits': update_complete_hits,
@@ -1847,8 +2046,18 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             'delete_maintenance': delete_phases,
             'delete_status': delete_status,
             'idle_maintenance': idle_maintenance_evidence,
+            'before_restart_semantic_bmp_probe': (
+                before_restart_bmp_probe
+            ),
+            'before_restart_semantic_bmp_fallback_probe': (
+                before_restart_fallback_probe
+            ),
             'restarted_status': restarted_status,
             'restarted_hits': restarted_hits,
+            'restarted_semantic_bmp_probe': restarted_bmp_probe,
+            'restarted_semantic_bmp_fallback_probe': (
+                restarted_fallback_probe
+            ),
             'same_transaction': same_transaction,
         }
     except Exception:

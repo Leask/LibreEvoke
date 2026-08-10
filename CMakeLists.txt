@@ -94,6 +94,7 @@ add_library(
     src/ii42_prefix_cow.c
     src/ii42_posting_heat.c
     src/ii42_query.c
+    src/ii42_semantic_bmp.c
     src/ii42_segments.c
     src/ii42_term_cow.c
     src/ii42_stem.c
@@ -124,6 +125,13 @@ target_include_directories(ii42_simd_bench PRIVATE src)
 add_executable(ii42_extent_bench tests/benchmark_extents.c)
 target_link_libraries(ii42_extent_bench PRIVATE ii42_core)
 target_include_directories(ii42_extent_bench PRIVATE src)
+
+add_executable(
+    ii42_semantic_bmp_bench
+    tests/benchmark_semantic_bmp.c
+)
+target_link_libraries(ii42_semantic_bmp_bench PRIVATE ii42_core)
+target_include_directories(ii42_semantic_bmp_bench PRIVATE src)
 
 enable_testing()
 add_test(NAME ii42_unit_tests COMMAND ii42_unit_tests)

@@ -115,6 +115,7 @@ OBJS = \
     src/ii42_pg.o \
     src/ii42_pg_common.o \
     src/ii42_semantic.o \
+    src/ii42_semantic_bmp.o \
     src/ii42_block_ranges.o \
     src/ii42_core.o \
     src/ii42_page_query.o \
