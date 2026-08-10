@@ -43,6 +43,7 @@
 #include "storage/proc.h"
 #include "storage/procarray.h"
 #include "storage/shmem.h"
+#include "tcop/tcopprot.h"
 #include "utils/array.h"
 #include "utils/acl.h"
 #include "utils/backend_status.h"
@@ -74,16 +75,21 @@
 #define II42_CHECKOUT_MAX_MANIFEST_BYTES (16 * 1024 * 1024)
 #define II42_CHECKOUT_MAX_ARTIFACT_TEXT_BYTES (64 * 1024 * 1024)
 #define II42_RUNTIME_ACCELERATOR_CONNECT_TIMEOUT_MS 1000
-#define II42_RUNTIME_ACCELERATOR_TIMEOUT_SECONDS 30
+#define II42_RUNTIME_ACCELERATOR_SOCKET_IO_TIMEOUT_MS 30000
 #define II42_RUNTIME_ACCELERATOR_BACKPRESSURE_MS 100
 #define II42_RUNTIME_ACCELERATOR_BACKOFF_MIN_MS 1000
 #define II42_RUNTIME_ACCELERATOR_BACKOFF_MAX_MS 30000
 #define II42_RUNTIME_ACCELERATOR_RETRY_LIMIT 4
+#define II42_RUNTIME_ACCELERATOR_ASYNC_RETRY_LIMIT 4
+#define II42_RUNTIME_ACCELERATOR_ASYNC_RETRY_WAIT_MS 100
 #define II42_RUNTIME_ACCELERATOR_REQUIRED_RETRY_LIMIT 60
-#define II42_RUNTIME_ACCELERATOR_IDLE_CONNECTIONS 1024
+#define II42_RUNTIME_ACCELERATOR_REQUIRED_WAIT_RETRY_LIMIT 600
+#define II42_RUNTIME_ACCELERATOR_REQUIRED_RETRY_WAIT_MS 100
+#define II42_RUNTIME_ACCELERATOR_HEALTHY_FAILURE_SOFT_LIMIT 2
+#define II42_RUNTIME_ACCELERATOR_IDLE_CONNECTIONS 32
+#define II42_RUNTIME_ACCELERATOR_IDLE_CONNECTION_MAX_AGE_MS 30000
 #define II42_RUNTIME_ACCELERATOR_IDLE_REUSE_ATTEMPTS 16
-#define II42_RUNTIME_ACCELERATOR_STALE_INFLIGHT_MS \
-    (II42_RUNTIME_ACCELERATOR_TIMEOUT_SECONDS * 2000)
+#define II42_RUNTIME_ACCELERATOR_STALE_INFLIGHT_MULTIPLIER 4
 #define II42_RUNTIME_ACCELERATOR_UNKNOWN_MS_PER_TEXT 1.0
 extern int ii42_onnxruntime_session_cache_size;
 int ii42_onnxruntime_session_cache_size = 1;
@@ -1934,6 +1940,10 @@ ii42_append_json_string(StringInfo out, const char *value)
         else if (*ptr == '\t')
         {
             appendStringInfoString(out, "\\t");
+        }
+        else if (*ptr < 0x20)
+        {
+            appendStringInfo(out, "\\u%04x", (unsigned int) *ptr);
         }
         else
         {
@@ -5519,13 +5529,60 @@ ii42_runtime_accelerator_parse_url(
     return true;
 }
 
+static bool
+ii42_runtime_accelerator_idle_connection_reusable(int fd)
+{
+    char probe;
+    int flags;
+
+    if (fd < 0)
+    {
+        return false;
+    }
+    flags = fcntl(fd, F_GETFL, 0);
+    if (flags < 0)
+    {
+        return false;
+    }
+    if ((flags & O_NONBLOCK) == 0 &&
+        fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0)
+    {
+        return false;
+    }
+    for (;;)
+    {
+        ssize_t got = recv(fd, &probe, sizeof(probe), MSG_PEEK);
+
+        if (got > 0)
+        {
+            return false;
+        }
+        if (got == 0)
+        {
+            return false;
+        }
+        if (errno == EINTR)
+        {
+            continue;
+        }
+        if (errno == EAGAIN || errno == EWOULDBLOCK)
+        {
+            return true;
+        }
+        return false;
+    }
+}
+
 static int
 ii42_runtime_accelerator_take_idle_connection(const char *url)
 {
+    TimestampTz now;
+
     if (url == NULL || url[0] == '\0')
     {
         return -1;
     }
+    now = GetCurrentTimestamp();
     for (uint32 i = 0; i < II42_RUNTIME_ACCELERATOR_IDLE_CONNECTIONS; i++)
     {
         Ii42RuntimeAcceleratorIdleConnection *entry =
@@ -5534,10 +5591,20 @@ ii42_runtime_accelerator_take_idle_connection(const char *url)
         if (entry->occupied && strcmp(entry->url, url) == 0)
         {
             int fd = entry->fd;
+            bool expired = entry->last_used_at > 0 &&
+                now - entry->last_used_at >
+                    (TimestampTz)
+                        II42_RUNTIME_ACCELERATOR_IDLE_CONNECTION_MAX_AGE_MS *
+                        1000;
 
             memset(entry, 0, sizeof(*entry));
             entry->fd = -1;
-            return fd;
+            if (!expired &&
+                ii42_runtime_accelerator_idle_connection_reusable(fd))
+            {
+                return fd;
+            }
+            close(fd);
         }
     }
     return -1;
@@ -5547,16 +5614,32 @@ static uint32
 ii42_runtime_accelerator_idle_connection_count(const char *url)
 {
     uint32 count = 0;
+    TimestampTz now;
 
     if (url == NULL || url[0] == '\0')
     {
         return 0;
     }
+    now = GetCurrentTimestamp();
     for (uint32 i = 0; i < II42_RUNTIME_ACCELERATOR_IDLE_CONNECTIONS; i++)
     {
         Ii42RuntimeAcceleratorIdleConnection *entry =
             &ii42_runtime_accelerator_idle_connections[i];
 
+        if (entry->occupied && entry->last_used_at > 0 &&
+            now - entry->last_used_at >
+                (TimestampTz)
+                    II42_RUNTIME_ACCELERATOR_IDLE_CONNECTION_MAX_AGE_MS *
+                    1000)
+        {
+            if (entry->fd >= 0)
+            {
+                close(entry->fd);
+            }
+            memset(entry, 0, sizeof(*entry));
+            entry->fd = -1;
+            continue;
+        }
         if (entry->occupied && strcmp(entry->url, url) == 0)
         {
             count++;
@@ -5573,6 +5656,7 @@ ii42_runtime_accelerator_release_idle_connection(
 {
     Ii42RuntimeAcceleratorIdleConnection *slot = NULL;
     Ii42RuntimeAcceleratorIdleConnection *oldest = NULL;
+    TimestampTz now;
 
     if (url == NULL || url[0] == '\0' || fd < 0)
     {
@@ -5582,11 +5666,25 @@ ii42_runtime_accelerator_release_idle_connection(
         }
         return;
     }
+    now = GetCurrentTimestamp();
     for (uint32 i = 0; i < II42_RUNTIME_ACCELERATOR_IDLE_CONNECTIONS; i++)
     {
         Ii42RuntimeAcceleratorIdleConnection *entry =
             &ii42_runtime_accelerator_idle_connections[i];
 
+        if (entry->occupied && entry->last_used_at > 0 &&
+            now - entry->last_used_at >
+                (TimestampTz)
+                    II42_RUNTIME_ACCELERATOR_IDLE_CONNECTION_MAX_AGE_MS *
+                    1000)
+        {
+            if (entry->fd >= 0)
+            {
+                close(entry->fd);
+            }
+            memset(entry, 0, sizeof(*entry));
+            entry->fd = -1;
+        }
         if (!entry->occupied)
         {
             slot = entry;
@@ -5614,7 +5712,7 @@ ii42_runtime_accelerator_release_idle_connection(
     memset(slot, 0, sizeof(*slot));
     slot->occupied = true;
     slot->fd = fd;
-    slot->last_used_at = GetCurrentTimestamp();
+    slot->last_used_at = now;
     strlcpy(slot->url, url, sizeof(slot->url));
 }
 
@@ -5644,7 +5742,7 @@ ii42_runtime_accelerator_send_all(int fd, const char *data, Size len)
                 rc = poll(
                     &poll_fd,
                     1,
-                    II42_RUNTIME_ACCELERATOR_TIMEOUT_SECONDS * 1000
+                    II42_RUNTIME_ACCELERATOR_SOCKET_IO_TIMEOUT_MS
                 );
                 if (rc > 0 &&
                     (poll_fd.revents & POLLOUT) != 0 &&
@@ -5786,6 +5884,24 @@ ii42_runtime_accelerator_backoff_ms(uint32 failures)
     return backoff;
 }
 
+static uint32
+ii42_runtime_accelerator_failure_backoff_ms(
+    const ii42_runtime_accelerator_state *entry
+)
+{
+    if (entry == NULL || entry->consecutive_failures == 0)
+    {
+        return 0;
+    }
+    if (entry->successes > 0 &&
+        entry->consecutive_failures <
+            II42_RUNTIME_ACCELERATOR_HEALTHY_FAILURE_SOFT_LIMIT)
+    {
+        return 0;
+    }
+    return ii42_runtime_accelerator_backoff_ms(entry->consecutive_failures);
+}
+
 static double
 ii42_runtime_accelerator_elapsed_ms(TimestampTz start, TimestampTz end)
 {
@@ -5796,14 +5912,39 @@ ii42_runtime_accelerator_elapsed_ms(TimestampTz start, TimestampTz end)
     return (double) (end - start) / 1000.0;
 }
 
+static int
+ii42_runtime_accelerator_request_timeout_ms(void)
+{
+    return ii42_runtime_liveness_timeout_ms;
+}
+
+static int64
+ii42_runtime_accelerator_stale_inflight_ms(void)
+{
+    int timeout_ms = ii42_runtime_accelerator_request_timeout_ms();
+
+    if (timeout_ms <= 0)
+    {
+        return 0;
+    }
+    return (int64) timeout_ms *
+        II42_RUNTIME_ACCELERATOR_STALE_INFLIGHT_MULTIPLIER;
+}
+
 static bool
 ii42_runtime_accelerator_request_timed_out(
     const Ii42RuntimeRequestHandle *handle
 )
 {
     double elapsed_ms;
+    int timeout_ms;
 
     if (handle == NULL || handle->accelerator_started_at == 0)
+    {
+        return false;
+    }
+    timeout_ms = ii42_runtime_accelerator_request_timeout_ms();
+    if (timeout_ms <= 0)
     {
         return false;
     }
@@ -5811,8 +5952,7 @@ ii42_runtime_accelerator_request_timed_out(
         handle->accelerator_started_at,
         GetCurrentTimestamp()
     );
-    return elapsed_ms >=
-        (double) II42_RUNTIME_ACCELERATOR_TIMEOUT_SECONDS * 1000.0;
+    return elapsed_ms >= (double) timeout_ms;
 }
 
 static double
@@ -5836,15 +5976,21 @@ ii42_runtime_accelerator_stale_in_flight(
 )
 {
     TimestampTz stale_after;
+    int64 stale_ms;
 
     if (entry == NULL || entry->in_flight == 0 ||
         entry->last_started_at == 0)
     {
         return false;
     }
+    stale_ms = ii42_runtime_accelerator_stale_inflight_ms();
+    if (stale_ms <= 0)
+    {
+        return false;
+    }
     stale_after =
         entry->last_started_at +
-        (TimestampTz) II42_RUNTIME_ACCELERATOR_STALE_INFLIGHT_MS * 1000;
+        (TimestampTz) stale_ms * 1000;
     return now > stale_after;
 }
 
@@ -6018,6 +6164,38 @@ ii42_runtime_accelerator_schedule_cursor_snapshot(void)
     LWLockRelease(ii42_runtime_service_lock);
     return cursor;
 }
+
+#ifndef II42_ENABLE_ONNXRUNTIME
+static bool
+ii42_runtime_accelerator_wait_required_retry(uint32 *waited_ms)
+{
+    if (waited_ms == NULL ||
+        *waited_ms >=
+            II42_RUNTIME_ACCELERATOR_REQUIRED_WAIT_RETRY_LIMIT *
+            II42_RUNTIME_ACCELERATOR_REQUIRED_RETRY_WAIT_MS)
+    {
+        return false;
+    }
+    CHECK_FOR_INTERRUPTS();
+    ResetLatch(&MyProc->procLatch);
+    (void) WaitLatch(
+        &MyProc->procLatch,
+        WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH,
+        II42_RUNTIME_ACCELERATOR_REQUIRED_RETRY_WAIT_MS,
+        0
+    );
+    if (UINT32_MAX - *waited_ms <
+        II42_RUNTIME_ACCELERATOR_REQUIRED_RETRY_WAIT_MS)
+    {
+        *waited_ms = UINT32_MAX;
+    }
+    else
+    {
+        *waited_ms += II42_RUNTIME_ACCELERATOR_REQUIRED_RETRY_WAIT_MS;
+    }
+    return true;
+}
+#endif
 
 static uint32
 ii42_runtime_accelerator_local_capacity(void)
@@ -6565,22 +6743,26 @@ ii42_runtime_accelerator_note_connect_failure(const char *url)
     {
         entry->consecutive_failures++;
     }
-    if (entry->successes > 0 && entry->consecutive_failures <= 2)
-    {
-        backoff = II42_RUNTIME_ACCELERATOR_BACKPRESSURE_MS;
-    }
-    else
-    {
-        backoff = ii42_runtime_accelerator_backoff_ms(
-            entry->consecutive_failures
-        );
-    }
+    entry->connect_failures++;
+    backoff = ii42_runtime_accelerator_failure_backoff_ms(entry);
     entry->next_probe_at = GetCurrentTimestamp() + (TimestampTz) backoff * 1000;
     LWLockRelease(ii42_runtime_service_lock);
 }
 
+typedef enum ii42_runtime_accelerator_failure_kind
+{
+    II42_RUNTIME_ACCELERATOR_FAILURE_READ,
+    II42_RUNTIME_ACCELERATOR_FAILURE_STATUS,
+    II42_RUNTIME_ACCELERATOR_FAILURE_BODY
+} ii42_runtime_accelerator_failure_kind;
+
 static void
-ii42_runtime_accelerator_note_request_failure(const char *url)
+ii42_runtime_accelerator_note_request_failure(
+    const char *url,
+    ii42_runtime_accelerator_failure_kind failure_kind,
+    int status,
+    const char *status_body
+)
 {
     ii42_runtime_accelerator_state *entry;
     uint32 backoff;
@@ -6605,20 +6787,50 @@ ii42_runtime_accelerator_note_request_failure(const char *url)
         }
     }
     entry->request_failures++;
+    switch (failure_kind)
+    {
+        case II42_RUNTIME_ACCELERATOR_FAILURE_READ:
+            entry->read_failures++;
+            break;
+        case II42_RUNTIME_ACCELERATOR_FAILURE_STATUS:
+            entry->status_failures++;
+            entry->last_status_failure = (uint32) Max(status, 0);
+            if (status_body != NULL)
+            {
+                strlcpy(
+                    entry->last_status_body,
+                    status_body,
+                    sizeof(entry->last_status_body)
+                );
+            }
+            switch (status)
+            {
+                case 400:
+                    entry->status_400_failures++;
+                    break;
+                case 409:
+                    entry->status_409_failures++;
+                    break;
+                case 500:
+                    entry->status_500_failures++;
+                    break;
+                case 504:
+                    entry->status_504_failures++;
+                    break;
+                default:
+                    entry->status_other_failures++;
+                    break;
+            }
+            break;
+        case II42_RUNTIME_ACCELERATOR_FAILURE_BODY:
+            entry->body_failures++;
+            break;
+    }
     if (entry->consecutive_failures < UINT32_MAX)
     {
         entry->consecutive_failures++;
     }
-    if (entry->successes > 0 && entry->consecutive_failures <= 2)
-    {
-        backoff = II42_RUNTIME_ACCELERATOR_BACKPRESSURE_MS;
-    }
-    else
-    {
-        backoff = ii42_runtime_accelerator_backoff_ms(
-            entry->consecutive_failures
-        );
-    }
+    backoff = ii42_runtime_accelerator_failure_backoff_ms(entry);
     entry->next_probe_at = GetCurrentTimestamp() + (TimestampTz) backoff * 1000;
     LWLockRelease(ii42_runtime_service_lock);
 }
@@ -6648,6 +6860,9 @@ ii42_runtime_accelerator_note_backpressure(const char *url)
         }
     }
     entry->request_failures++;
+    entry->backpressure_failures++;
+    entry->status_503_failures++;
+    entry->last_status_failure = 503;
     entry->next_probe_at = GetCurrentTimestamp() +
         (TimestampTz) II42_RUNTIME_ACCELERATOR_BACKPRESSURE_MS * 1000;
     LWLockRelease(ii42_runtime_service_lock);
@@ -6734,12 +6949,25 @@ ii42_runtime_accelerator_append_metrics_json(StringInfo json)
         "\"configured_weight\":0,"
         "\"max_batch_size\":%u,"
         "\"configured_max_batch_size\":0,"
-        "\"in_flight\":%u,"
-        "\"successes\":%llu,"
-        "\"request_failures\":%llu,"
-        "\"consecutive_failures\":0,"
-        "\"backoff_active\":false,"
-        "\"ewma_ms_per_text\":%.6f,"
+            "\"in_flight\":%u,"
+            "\"successes\":%llu,"
+            "\"request_failures\":%llu,"
+            "\"connect_failures\":0,"
+            "\"read_failures\":0,"
+            "\"status_failures\":0,"
+            "\"backpressure_failures\":0,"
+            "\"body_failures\":0,"
+            "\"status_400_failures\":0,"
+            "\"status_409_failures\":0,"
+            "\"status_500_failures\":0,"
+            "\"status_503_failures\":0,"
+            "\"status_504_failures\":0,"
+            "\"status_other_failures\":0,"
+            "\"last_status_failure\":0,"
+            "\"last_status_body\":\"\","
+            "\"consecutive_failures\":0,"
+            "\"backoff_active\":false,"
+            "\"ewma_ms_per_text\":%.6f,"
         "\"ewma_batch_ms\":%.6f}",
         local_capacity,
         ii42_runtime_accelerator_local_max_batch_size(),
@@ -6789,10 +7017,19 @@ ii42_runtime_accelerator_append_metrics_json(StringInfo json)
             "\"in_flight\":%u,"
             "\"successes\":%llu,"
             "\"request_failures\":%llu,"
-            "\"consecutive_failures\":%u,"
-            "\"backoff_active\":%s,"
-            "\"ewma_ms_per_text\":%.6f,"
-            "\"ewma_batch_ms\":%.6f}",
+            "\"connect_failures\":%llu,"
+            "\"read_failures\":%llu,"
+            "\"status_failures\":%llu,"
+            "\"backpressure_failures\":%llu,"
+            "\"body_failures\":%llu,"
+            "\"status_400_failures\":%llu,"
+            "\"status_409_failures\":%llu,"
+            "\"status_500_failures\":%llu,"
+            "\"status_503_failures\":%llu,"
+            "\"status_504_failures\":%llu,"
+            "\"status_other_failures\":%llu,"
+            "\"last_status_failure\":%u,"
+            "\"last_status_body\":",
             capacity,
             configured_weight,
             configured_max_batch_size == 0
@@ -6802,6 +7039,26 @@ ii42_runtime_accelerator_append_metrics_json(StringInfo json)
             ii42_runtime_accelerator_effective_in_flight(entry, now),
             (unsigned long long) entry->successes,
             (unsigned long long) entry->request_failures,
+            (unsigned long long) entry->connect_failures,
+            (unsigned long long) entry->read_failures,
+            (unsigned long long) entry->status_failures,
+            (unsigned long long) entry->backpressure_failures,
+            (unsigned long long) entry->body_failures,
+            (unsigned long long) entry->status_400_failures,
+            (unsigned long long) entry->status_409_failures,
+            (unsigned long long) entry->status_500_failures,
+            (unsigned long long) entry->status_503_failures,
+            (unsigned long long) entry->status_504_failures,
+            (unsigned long long) entry->status_other_failures,
+            entry->last_status_failure
+        );
+        ii42_append_json_string(json, entry->last_status_body);
+        appendStringInfo(
+            json,
+            ",\"consecutive_failures\":%u,"
+            "\"backoff_active\":%s,"
+            "\"ewma_ms_per_text\":%.6f,"
+            "\"ewma_batch_ms\":%.6f}",
             entry->consecutive_failures,
             entry->next_probe_at != 0 &&
                 entry->next_probe_at > now
@@ -6899,8 +7156,9 @@ ii42_runtime_accelerator_http_open_post(
     {
         goto done;
     }
-    timeout.tv_sec = II42_RUNTIME_ACCELERATOR_TIMEOUT_SECONDS;
-    timeout.tv_usec = 0;
+    timeout.tv_sec = II42_RUNTIME_ACCELERATOR_SOCKET_IO_TIMEOUT_MS / 1000;
+    timeout.tv_usec =
+        (II42_RUNTIME_ACCELERATOR_SOCKET_IO_TIMEOUT_MS % 1000) * 1000;
     for (address = addresses; address != NULL; address = address->ai_next)
     {
         fd = socket(
@@ -7536,38 +7794,6 @@ ii42_runtime_accelerator_start_document_batch_internal(
 
             if (index == count)
             {
-#ifdef II42_ENABLE_ONNXRUNTIME
-                candidate_batch_count =
-                    ii42_runtime_accelerator_candidate_batch_size(
-                        available_count,
-                        ii42_runtime_accelerator_local_max_batch_size(),
-                        exact_batch_count
-                    );
-                if (candidate_batch_count == 0)
-                {
-                    continue;
-                }
-                score = ii42_runtime_accelerator_local_score(
-                    candidate_batch_count
-                );
-                if (score == DBL_MAX)
-                {
-                    continue;
-                }
-                score_per_text =
-                    score / (double) Max(candidate_batch_count, 1);
-                if (score_per_text < best_score ||
-                    (
-                        score_per_text == best_score &&
-                        candidate_batch_count > best_batch_count
-                    ))
-                {
-                    best_score = score_per_text;
-                    best_is_local = true;
-                    best_index = -1;
-                    best_batch_count = candidate_batch_count;
-                }
-#endif
                 continue;
             }
             candidate_batch_count =
@@ -7779,6 +8005,8 @@ ii42_runtime_request_clear_accelerator(
     }
     handle->accelerator_fd = -1;
     handle->accelerator_started_at = 0;
+    handle->accelerator_retry_after = 0;
+    handle->accelerator_deadline_at = 0;
     handle->local_runtime_started_at = 0;
     handle->local_runtime_batch_count = 0;
     handle->accelerator_health_active = false;
@@ -7845,6 +8073,14 @@ ii42_runtime_request_save_accelerator_fallback(
         sizeof(*handle->accelerator_texts) * batch_count
     );
     handle->accelerator_batch_count = batch_count;
+    handle->accelerator_retry_after = 0;
+    handle->accelerator_deadline_at = GetCurrentTimestamp() +
+        (TimestampTz) (
+            ii42_runtime_liveness_timeout_ms > 0
+                ? ii42_runtime_liveness_timeout_ms
+                : II42_RUNTIME_ACCELERATOR_REQUIRED_WAIT_RETRY_LIMIT *
+                    II42_RUNTIME_ACCELERATOR_REQUIRED_RETRY_WAIT_MS
+        ) * 1000;
     for (uint32 i = 0; i < batch_count; i++)
     {
         handle->accelerator_texts[i] = pstrdup(texts[i]);
@@ -9513,6 +9749,131 @@ ii42_runtime_service_store_response(
 }
 
 static void
+ii42_runtime_service_init_handle(Ii42RuntimeRequestHandle *handle)
+{
+    memset(handle, 0, sizeof(*handle));
+    handle->response_slot = II42_RUNTIME_SERVICE_INVALID_RESPONSE_SLOT;
+    handle->accelerator_fd = -1;
+}
+
+static bool
+ii42_runtime_service_try_enqueue_prepared(
+    const char *model_path,
+    const char *runtime_precision,
+    const char *const *texts,
+    const Size *text_lengths,
+    Size query_len,
+    uint32 batch_count,
+    ii42_runtime_request_kind request_kind,
+    bool batch_response,
+    Ii42RuntimeRequestHandle *handle
+)
+{
+    bool queue_full;
+    uint32 pending_document_requests;
+    uint32 document_response_slots;
+    uint32 reserved_query_response_slots;
+    uint32 response_slot;
+    uint32 slot;
+    Size write_len = 0;
+
+    LWLockAcquire(ii42_runtime_service_lock, LW_EXCLUSIVE);
+    pending_document_requests =
+        ii42_runtime_service_pending_document_requests_locked();
+    document_response_slots =
+        ii42_runtime_service_document_response_slots_locked();
+    reserved_query_response_slots =
+        ii42_runtime_service_reserved_query_responses();
+    response_slot = ii42_runtime_service_find_response_slot_locked();
+    slot = ii42_runtime_service_find_request_slot_locked();
+    queue_full = ii42_runtime_service->queue_count >=
+            II42_RUNTIME_SERVICE_QUEUE_CAPACITY ||
+        slot >= II42_RUNTIME_SERVICE_QUEUE_CAPACITY ||
+        response_slot == II42_RUNTIME_SERVICE_INVALID_RESPONSE_SLOT ||
+        (
+            request_kind == II42_RUNTIME_REQUEST_DOCUMENT &&
+            (
+                pending_document_requests >=
+                    ii42_runtime_effective_local_document_pipeline_depth() ||
+                document_response_slots >=
+                    II42_RUNTIME_SERVICE_RESPONSE_CAPACITY -
+                        reserved_query_response_slots
+            )
+        );
+    if (queue_full)
+    {
+        LWLockRelease(ii42_runtime_service_lock);
+        handle->response_slot = II42_RUNTIME_SERVICE_INVALID_RESPONSE_SLOT;
+        return false;
+    }
+
+    ii42_runtime_service->request_id++;
+    handle->request_id = ii42_runtime_service->request_id;
+    handle->response_slot = response_slot;
+    ii42_runtime_service->requests++;
+    ii42_runtime_service->last_request_at = GetCurrentTimestamp();
+    ii42_runtime_service_clear_response_locked(handle->response_slot);
+    ii42_runtime_service->responses[handle->response_slot].occupied = true;
+    ii42_runtime_service->responses[handle->response_slot].request_id =
+        handle->request_id;
+    ii42_runtime_service->responses[handle->response_slot].owner_pid =
+        MyProcPid;
+    ii42_runtime_service->responses[handle->response_slot].owner_proc_number =
+        MyProcNumber;
+    ii42_runtime_service->responses[handle->response_slot].request_kind =
+        request_kind;
+    ii42_runtime_service->queue[slot].occupied = true;
+    ii42_runtime_service->queue[slot].canceled = false;
+    ii42_runtime_service->queue[slot].request_id = handle->request_id;
+    ii42_runtime_service->queue[slot].caller_pid = MyProcPid;
+    ii42_runtime_service->queue[slot].caller_proc_number = MyProcNumber;
+    ii42_runtime_service->queue[slot].response_slot = handle->response_slot;
+    ii42_runtime_service->queue[slot].enqueued_ms = ii42_monotonic_ms();
+    ii42_runtime_service->queue[slot].request_kind = request_kind;
+    ii42_runtime_service->queue[slot].batch_response = batch_response;
+    ii42_runtime_service->queue[slot].batch_count = batch_count;
+    strlcpy(
+        ii42_runtime_service->queue[slot].model_path,
+        model_path,
+        sizeof(ii42_runtime_service->queue[slot].model_path)
+    );
+    strlcpy(
+        ii42_runtime_service->queue[slot].runtime_precision,
+        runtime_precision,
+        sizeof(ii42_runtime_service->queue[slot].runtime_precision)
+    );
+    for (uint32 i = 0; i < batch_count; i++)
+    {
+        ii42_runtime_service->queue[slot].text_offsets[i] =
+            (uint32) write_len;
+        memcpy(
+            ii42_runtime_service->queue[slot].query_text + write_len,
+            texts[i],
+            text_lengths[i]
+        );
+        write_len += text_lengths[i];
+        ii42_runtime_service->queue[slot].query_text[write_len++] = '\0';
+    }
+    Assert(write_len == query_len);
+    ii42_runtime_service->queue[slot].text_offsets[batch_count] =
+        (uint32) write_len;
+    ii42_runtime_service->queue[slot].query_len = write_len;
+    ii42_runtime_service->queue_count++;
+    ii42_runtime_service->request_pending =
+        ii42_runtime_service->queue_count > 0;
+    if (ii42_runtime_service->queue_count >
+        ii42_runtime_service->queue_max_depth)
+    {
+        ii42_runtime_service->queue_max_depth =
+            ii42_runtime_service->queue_count;
+    }
+    LWLockRelease(ii42_runtime_service_lock);
+    handle->active = true;
+    ii42_runtime_service_signal_workers();
+    return true;
+}
+
+static void
 ii42_runtime_service_enqueue(
     const char *model_path,
     const char *requested_runtime_precision,
@@ -9531,9 +9892,7 @@ ii42_runtime_service_enqueue(
     {
         ereport(ERROR, (errmsg("ii42 runtime request handle is missing")));
     }
-    memset(handle, 0, sizeof(*handle));
-    handle->response_slot = II42_RUNTIME_SERVICE_INVALID_RESPONSE_SLOT;
-    handle->accelerator_fd = -1;
+    ii42_runtime_service_init_handle(handle);
     if (model_path == NULL || model_path[0] == '\0')
     {
         ereport(ERROR, (errmsg("model path must not be empty")));
@@ -9624,12 +9983,6 @@ ii42_runtime_service_enqueue(
 
     for (;;)
     {
-        bool queue_full;
-        uint32 pending_document_requests;
-        uint32 document_response_slots;
-        uint32 reserved_query_response_slots;
-        uint32 slot;
-
         CHECK_FOR_INTERRUPTS();
         ResetLatch(&MyProc->procLatch);
         if (!ii42_runtime_service_worker_is_ready())
@@ -9646,114 +9999,19 @@ ii42_runtime_service_enqueue(
             );
         }
         ii42_runtime_service_drop_orphan_responses();
-
-        LWLockAcquire(ii42_runtime_service_lock, LW_EXCLUSIVE);
-        pending_document_requests =
-            ii42_runtime_service_pending_document_requests_locked();
-        document_response_slots =
-            ii42_runtime_service_document_response_slots_locked();
-        reserved_query_response_slots =
-            ii42_runtime_service_reserved_query_responses();
-        handle->response_slot =
-            ii42_runtime_service_find_response_slot_locked();
-        slot = ii42_runtime_service_find_request_slot_locked();
-        queue_full = ii42_runtime_service->queue_count >=
-                II42_RUNTIME_SERVICE_QUEUE_CAPACITY ||
-            slot >= II42_RUNTIME_SERVICE_QUEUE_CAPACITY ||
-            handle->response_slot ==
-                II42_RUNTIME_SERVICE_INVALID_RESPONSE_SLOT ||
-            (
-                request_kind == II42_RUNTIME_REQUEST_DOCUMENT &&
-                (
-                    pending_document_requests >=
-                        ii42_runtime_effective_local_document_pipeline_depth() ||
-                    document_response_slots >=
-                        II42_RUNTIME_SERVICE_RESPONSE_CAPACITY -
-                            reserved_query_response_slots
-                )
-            );
-        if (!queue_full)
-        {
-            ii42_runtime_service->request_id++;
-            handle->request_id = ii42_runtime_service->request_id;
-            ii42_runtime_service->requests++;
-            ii42_runtime_service->last_request_at = GetCurrentTimestamp();
-            ii42_runtime_service_clear_response_locked(
-                handle->response_slot
-            );
-            ii42_runtime_service->responses[
-                handle->response_slot].occupied = true;
-            ii42_runtime_service->responses[
-                handle->response_slot].request_id = handle->request_id;
-            ii42_runtime_service->responses[
-                handle->response_slot].owner_pid =
-                MyProcPid;
-            ii42_runtime_service->responses[
-                handle->response_slot].owner_proc_number =
-                MyProcNumber;
-            ii42_runtime_service->responses[
-                handle->response_slot].request_kind = request_kind;
-            ii42_runtime_service->queue[slot].occupied = true;
-            ii42_runtime_service->queue[slot].canceled = false;
-            ii42_runtime_service->queue[slot].request_id =
-                handle->request_id;
-            ii42_runtime_service->queue[slot].caller_pid = MyProcPid;
-            ii42_runtime_service->queue[slot].caller_proc_number =
-                MyProcNumber;
-            ii42_runtime_service->queue[slot].response_slot =
-                handle->response_slot;
-            ii42_runtime_service->queue[slot].enqueued_ms =
-                ii42_monotonic_ms();
-            ii42_runtime_service->queue[slot].request_kind = request_kind;
-            ii42_runtime_service->queue[slot].batch_response =
-                batch_response;
-            ii42_runtime_service->queue[slot].batch_count = batch_count;
-            strlcpy(
-                ii42_runtime_service->queue[slot].model_path,
+        if (ii42_runtime_service_try_enqueue_prepared(
                 model_path,
-                sizeof(ii42_runtime_service->queue[slot].model_path)
-            );
-            strlcpy(
-                ii42_runtime_service->queue[slot].runtime_precision,
                 runtime_precision,
-                sizeof(
-                    ii42_runtime_service->queue[slot].runtime_precision
-                )
-            );
-            query_len = 0;
-            for (uint32 i = 0; i < batch_count; i++)
-            {
-                ii42_runtime_service->queue[slot].text_offsets[i] =
-                    (uint32) query_len;
-                memcpy(
-                    ii42_runtime_service->queue[slot].query_text + query_len,
-                    texts[i],
-                    text_lengths[i]
-                );
-                query_len += text_lengths[i];
-                ii42_runtime_service->queue[slot].query_text[query_len++] =
-                    '\0';
-            }
-            ii42_runtime_service->queue[slot].text_offsets[batch_count] =
-                (uint32) query_len;
-            ii42_runtime_service->queue[slot].query_len = query_len;
-            ii42_runtime_service->queue_count++;
-            ii42_runtime_service->request_pending =
-                ii42_runtime_service->queue_count > 0;
-            if (
-                ii42_runtime_service->queue_count >
-                ii42_runtime_service->queue_max_depth
-            )
-            {
-                ii42_runtime_service->queue_max_depth =
-                    ii42_runtime_service->queue_count;
-            }
-            LWLockRelease(ii42_runtime_service_lock);
-            handle->active = true;
-            ii42_runtime_service_signal_workers();
+                texts,
+                text_lengths,
+                query_len,
+                batch_count,
+                request_kind,
+                batch_response,
+                handle))
+        {
             return;
         }
-        LWLockRelease(ii42_runtime_service_lock);
         (void) WaitLatch(
             &MyProc->procLatch,
             WL_LATCH_SET | WL_TIMEOUT | WL_EXIT_ON_PM_DEATH,
@@ -9980,6 +10238,295 @@ ii42_runtime_service_wait_local_document_chunks(
     return merged.data;
 }
 
+static void
+ii42_runtime_accelerator_close_failed_fd(int fd)
+{
+    struct linger linger_option;
+
+    if (fd < 0)
+    {
+        return;
+    }
+    memset(&linger_option, 0, sizeof(linger_option));
+    linger_option.l_onoff = 1;
+    linger_option.l_linger = 0;
+    (void) setsockopt(
+        fd,
+        SOL_SOCKET,
+        SO_LINGER,
+        &linger_option,
+        sizeof(linger_option)
+    );
+    close(fd);
+}
+
+static void
+ii42_runtime_service_free_accelerator_saved_request(
+    char *url,
+    char *checkout_signature,
+    char *model_path,
+    char *runtime_precision,
+    char **texts,
+    uint32 batch_count
+)
+{
+    if (url != NULL)
+    {
+        pfree(url);
+    }
+    if (checkout_signature != NULL)
+    {
+        pfree(checkout_signature);
+    }
+    if (model_path != NULL)
+    {
+        pfree(model_path);
+    }
+    if (runtime_precision != NULL)
+    {
+        pfree(runtime_precision);
+    }
+    if (texts != NULL)
+    {
+        for (uint32 i = 0; i < batch_count; i++)
+        {
+            if (texts[i] != NULL)
+            {
+                pfree(texts[i]);
+            }
+        }
+        pfree(texts);
+    }
+}
+
+static bool
+ii42_runtime_service_enqueue_local_failover_async(
+    Ii42RuntimeRequestHandle *handle
+)
+{
+#ifdef II42_ENABLE_ONNXRUNTIME
+    Size text_lengths[II42_RUNTIME_SERVICE_MAX_BATCH_SIZE];
+    Size query_len = 0;
+    char runtime_precision[II42_RUNTIME_SERVICE_PRECISION_MAX_BYTES];
+    Ii42RuntimeRequestHandle local_handle;
+    char *saved_url;
+    char *saved_checkout_signature;
+    char *saved_model_path;
+    char *saved_runtime_precision;
+    char **saved_texts;
+    uint32 saved_batch_count;
+
+    if (handle == NULL || handle->accelerator_model_path == NULL ||
+        handle->accelerator_runtime_precision == NULL ||
+        handle->accelerator_texts == NULL ||
+        handle->accelerator_batch_count == 0)
+    {
+        return false;
+    }
+
+    saved_url = handle->accelerator_url;
+    saved_checkout_signature = handle->accelerator_checkout_signature;
+    saved_model_path = handle->accelerator_model_path;
+    saved_runtime_precision = handle->accelerator_runtime_precision;
+    saved_texts = handle->accelerator_texts;
+    saved_batch_count = handle->accelerator_batch_count;
+
+    if (!ii42_runtime_service_available() ||
+        !ii42_runtime_service_worker_is_ready())
+    {
+        return false;
+    }
+    ii42_runtime_precision_normalize(
+        saved_runtime_precision,
+        runtime_precision
+    );
+    for (uint32 i = 0; i < saved_batch_count; i++)
+    {
+        Size text_len;
+
+        if (saved_texts[i] == NULL || saved_texts[i][0] == '\0')
+        {
+            ereport(
+                ERROR,
+                (errmsg("runtime batch text %u must not be empty", i + 1))
+            );
+        }
+        text_len = strlen(saved_texts[i]);
+        if (text_len >= II42_RUNTIME_SERVICE_TEXT_MAX_BYTES ||
+            query_len > II42_RUNTIME_SERVICE_TEXT_MAX_BYTES - text_len - 1)
+        {
+            ereport(
+                ERROR,
+                (
+                    errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+                    errmsg(
+                        "ii42 runtime service text batch exceeds the "
+                        "transport limit"
+                    ),
+                    errdetail(
+                        "batch_count=%u total_limit=%u bytes",
+                        saved_batch_count,
+                        II42_RUNTIME_SERVICE_TEXT_MAX_BYTES - 1
+                    )
+                )
+            );
+        }
+        text_lengths[i] = text_len;
+        query_len += text_len + 1;
+    }
+    ii42_runtime_service_drop_orphan_responses();
+    ii42_runtime_service_init_handle(&local_handle);
+    if (!ii42_runtime_service_try_enqueue_prepared(
+            saved_model_path,
+            runtime_precision,
+            (const char *const *) saved_texts,
+            text_lengths,
+            query_len,
+            saved_batch_count,
+            II42_RUNTIME_REQUEST_DOCUMENT,
+            true,
+            &local_handle))
+    {
+        return false;
+    }
+
+    PG_TRY();
+    {
+        *handle = local_handle;
+        handle->local_runtime_started_at =
+            ii42_runtime_accelerator_note_local_start(saved_batch_count);
+        handle->local_runtime_batch_count = saved_batch_count;
+        handle->local_runtime_health_active = true;
+    }
+    PG_CATCH();
+    {
+        ii42_runtime_service_free_accelerator_saved_request(
+            saved_url,
+            saved_checkout_signature,
+            saved_model_path,
+            saved_runtime_precision,
+            saved_texts,
+            saved_batch_count
+        );
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+
+    ii42_runtime_service_free_accelerator_saved_request(
+        saved_url,
+        saved_checkout_signature,
+        saved_model_path,
+        saved_runtime_precision,
+        saved_texts,
+        saved_batch_count
+    );
+    return true;
+#else
+    return false;
+#endif
+}
+
+static bool
+ii42_runtime_service_failover_accelerator_async(
+    Ii42RuntimeRequestHandle *handle,
+    int status,
+    const char *status_body
+)
+{
+    char *retry_url = NULL;
+    TimestampTz now;
+    TimestampTz retry_started_at = 0;
+    bool deadline_reached;
+    bool local_fallback_allowed;
+    int retry_fd;
+
+    if (handle == NULL || !handle->accelerator_active)
+    {
+        return false;
+    }
+    if (handle->accelerator_fd >= 0)
+    {
+        ii42_runtime_accelerator_close_failed_fd(handle->accelerator_fd);
+        handle->accelerator_fd = -1;
+    }
+    if (handle->accelerator_health_active && handle->accelerator_url != NULL)
+    {
+        if (status == 503)
+        {
+            ii42_runtime_accelerator_note_backpressure(handle->accelerator_url);
+        }
+        else
+        {
+            ii42_runtime_accelerator_note_request_failure(
+                handle->accelerator_url,
+                status == 0
+                    ? II42_RUNTIME_ACCELERATOR_FAILURE_READ
+                    : status < 0
+                        ? II42_RUNTIME_ACCELERATOR_FAILURE_BODY
+                    : II42_RUNTIME_ACCELERATOR_FAILURE_STATUS,
+                status,
+                status_body
+            );
+        }
+    }
+    handle->accelerator_health_active = false;
+    ii42_runtime_accelerator_http_clear_response(handle);
+
+    if (handle->accelerator_retry_count < UINT32_MAX)
+    {
+        handle->accelerator_retry_count++;
+    }
+    now = GetCurrentTimestamp();
+    deadline_reached = handle->accelerator_deadline_at > 0 &&
+        now >= handle->accelerator_deadline_at;
+    local_fallback_allowed = deadline_reached ||
+        handle->accelerator_retry_count >=
+            II42_RUNTIME_ACCELERATOR_ASYNC_RETRY_LIMIT;
+    if (local_fallback_allowed &&
+        ii42_runtime_service_enqueue_local_failover_async(handle))
+    {
+        return true;
+    }
+    if (deadline_reached)
+    {
+        ii42_runtime_request_clear_accelerator(handle, false);
+        handle->active = false;
+        return false;
+    }
+    retry_fd = ii42_runtime_accelerator_start_document_batch(
+        handle->accelerator_model_path,
+        handle->accelerator_checkout_signature,
+        handle->accelerator_runtime_precision,
+        (const char *const *) handle->accelerator_texts,
+        handle->accelerator_batch_count,
+        &retry_url,
+        &retry_started_at
+    );
+    if (retry_fd >= 0)
+    {
+        if (handle->accelerator_url != NULL)
+        {
+            pfree(handle->accelerator_url);
+        }
+        handle->accelerator_url = retry_url;
+        retry_url = NULL;
+        handle->accelerator_fd = retry_fd;
+        handle->accelerator_started_at = retry_started_at;
+        handle->accelerator_retry_after = 0;
+        handle->accelerator_health_active = true;
+        return true;
+    }
+    if (retry_url != NULL)
+    {
+        pfree(retry_url);
+        retry_url = NULL;
+    }
+
+    handle->accelerator_retry_after = now +
+        (TimestampTz) II42_RUNTIME_ACCELERATOR_ASYNC_RETRY_WAIT_MS * 1000;
+    return true;
+}
+
 static char *
 ii42_runtime_service_wait_accelerator(Ii42RuntimeRequestHandle *handle)
 {
@@ -9990,9 +10537,12 @@ ii42_runtime_service_wait_accelerator(Ii42RuntimeRequestHandle *handle)
     uint32 retry_count = 0;
     uint32 retry_limit = II42_RUNTIME_ACCELERATOR_RETRY_LIMIT;
     TimestampTz retry_started_at = 0;
+#ifndef II42_ENABLE_ONNXRUNTIME
+    uint32 required_wait_ms = 0;
+#endif
 
 #ifndef II42_ENABLE_ONNXRUNTIME
-    retry_limit = II42_RUNTIME_ACCELERATOR_REQUIRED_RETRY_LIMIT;
+    retry_limit = II42_RUNTIME_ACCELERATOR_REQUIRED_WAIT_RETRY_LIMIT;
 #endif
     if (handle == NULL || !handle->accelerator_active ||
         handle->accelerator_fd < 0)
@@ -10037,7 +10587,7 @@ ii42_runtime_service_wait_accelerator(Ii42RuntimeRequestHandle *handle)
         }
         if (fd >= 0)
         {
-            close(fd);
+            ii42_runtime_accelerator_close_failed_fd(fd);
             handle->accelerator_fd = -1;
         }
         if (status == 503)
@@ -10049,7 +10599,12 @@ ii42_runtime_service_wait_accelerator(Ii42RuntimeRequestHandle *handle)
         else
         {
             ii42_runtime_accelerator_note_request_failure(
-                handle->accelerator_url
+                handle->accelerator_url,
+                status == 0
+                    ? II42_RUNTIME_ACCELERATOR_FAILURE_READ
+                    : II42_RUNTIME_ACCELERATOR_FAILURE_STATUS,
+                status,
+                body
             );
         }
         handle->accelerator_health_active = false;
@@ -10085,7 +10640,11 @@ ii42_runtime_service_wait_accelerator(Ii42RuntimeRequestHandle *handle)
                 retry_url = NULL;
             }
 #ifndef II42_ENABLE_ONNXRUNTIME
-            CHECK_FOR_INTERRUPTS();
+            if (!ii42_runtime_accelerator_wait_required_retry(
+                    &required_wait_ms))
+            {
+                break;
+            }
             continue;
 #else
             break;
@@ -10161,37 +10720,88 @@ ii42_runtime_service_try_complete_async(
     {
         bool complete = false;
         int status = 0;
-        char *body;
+        char *body = NULL;
         int fd;
 
+        if (handle->accelerator_fd < 0)
+        {
+            if (!ii42_runtime_service_failover_accelerator_async(
+                    handle,
+                    0,
+                    NULL))
+            {
+                ereport(ERROR, (errmsg("ii42 accelerator failover failed")));
+            }
+            return false;
+        }
         if (!ii42_runtime_accelerator_http_try_read_response(
                 handle,
                 &complete))
         {
-            *result_json_out = ii42_runtime_service_wait_accelerator(handle);
-            return true;
+            if (!ii42_runtime_service_failover_accelerator_async(
+                    handle,
+                    0,
+                    NULL))
+            {
+                ereport(ERROR, (errmsg("ii42 accelerator failover failed")));
+            }
+            return false;
         }
         if (!complete)
         {
-            if (ii42_runtime_accelerator_request_timed_out(handle))
+            if (ii42_runtime_accelerator_request_timed_out(handle) ||
+                (
+                    handle->accelerator_deadline_at > 0 &&
+                    GetCurrentTimestamp() >=
+                        handle->accelerator_deadline_at
+                ))
             {
-                *result_json_out =
-                    ii42_runtime_service_wait_accelerator(handle);
-                return true;
+                if (!ii42_runtime_service_failover_accelerator_async(
+                    handle,
+                    0,
+                    NULL))
+                {
+                    ereport(
+                        ERROR,
+                        (errmsg("ii42 accelerator failover failed"))
+                    );
+                }
+                return false;
             }
             return false;
         }
         status = handle->accelerator_response_status;
         if (status != 200)
         {
-            *result_json_out = ii42_runtime_service_wait_accelerator(handle);
-            return true;
+            body = ii42_runtime_accelerator_http_take_body(handle, &status);
+            if (!ii42_runtime_service_failover_accelerator_async(
+                    handle,
+                    status,
+                    body))
+            {
+                if (body != NULL)
+                {
+                    pfree(body);
+                }
+                ereport(ERROR, (errmsg("ii42 accelerator failover failed")));
+            }
+            if (body != NULL)
+            {
+                pfree(body);
+            }
+            return false;
         }
         body = ii42_runtime_accelerator_http_take_body(handle, &status);
         if (body == NULL)
         {
-            *result_json_out = ii42_runtime_service_wait_accelerator(handle);
-            return true;
+            if (!ii42_runtime_service_failover_accelerator_async(
+                    handle,
+                    -1,
+                    NULL))
+            {
+                ereport(ERROR, (errmsg("ii42 accelerator failover failed")));
+            }
+            return false;
         }
         fd = handle->accelerator_fd;
         if (fd >= 0)
@@ -10415,7 +11025,19 @@ ii42_runtime_service_request_ready(const Ii42RuntimeRequestHandle *handle)
 
         if (handle->accelerator_fd < 0)
         {
-            return false;
+            TimestampTz now = GetCurrentTimestamp();
+
+            return handle->accelerator_retry_after == 0 ||
+                now >= handle->accelerator_retry_after ||
+                (
+                    handle->accelerator_deadline_at > 0 &&
+                    now >= handle->accelerator_deadline_at
+                );
+        }
+        if (handle->accelerator_deadline_at > 0 &&
+            GetCurrentTimestamp() >= handle->accelerator_deadline_at)
+        {
+            return true;
         }
         if (ii42_runtime_accelerator_request_timed_out(handle))
         {
@@ -10515,9 +11137,12 @@ ii42_runtime_service_submit_document_prefix_checkout_async(
     MemoryContext old_context = CurrentMemoryContext;
     uint32 retry_limit = II42_RUNTIME_ACCELERATOR_RETRY_LIMIT;
     uint32 batch_count = 0;
+#ifndef II42_ENABLE_ONNXRUNTIME
+    uint32 required_wait_ms = 0;
+#endif
 
 #ifndef II42_ENABLE_ONNXRUNTIME
-    retry_limit = II42_RUNTIME_ACCELERATOR_REQUIRED_RETRY_LIMIT;
+    retry_limit = II42_RUNTIME_ACCELERATOR_REQUIRED_WAIT_RETRY_LIMIT;
 #endif
     if (submitted_count_out == NULL)
     {
@@ -10578,6 +11203,12 @@ ii42_runtime_service_submit_document_prefix_checkout_async(
         }
 #ifdef II42_ENABLE_ONNXRUNTIME
         break;
+#else
+        if (!ii42_runtime_accelerator_wait_required_retry(
+                &required_wait_ms))
+        {
+            break;
+        }
 #endif
     }
     if (accelerator_fd >= 0)
@@ -10691,9 +11322,12 @@ ii42_runtime_service_submit_document_checkout_async(
     TimestampTz accelerator_started_at = 0;
     MemoryContext old_context = CurrentMemoryContext;
     uint32 retry_limit = II42_RUNTIME_ACCELERATOR_RETRY_LIMIT;
+#ifndef II42_ENABLE_ONNXRUNTIME
+    uint32 required_wait_ms = 0;
+#endif
 
 #ifndef II42_ENABLE_ONNXRUNTIME
-    retry_limit = II42_RUNTIME_ACCELERATOR_REQUIRED_RETRY_LIMIT;
+    retry_limit = II42_RUNTIME_ACCELERATOR_REQUIRED_WAIT_RETRY_LIMIT;
 #endif
     if (handle == NULL)
     {
@@ -10742,6 +11376,12 @@ ii42_runtime_service_submit_document_checkout_async(
         }
 #ifdef II42_ENABLE_ONNXRUNTIME
         break;
+#else
+        if (!ii42_runtime_accelerator_wait_required_retry(
+                &required_wait_ms))
+        {
+            break;
+        }
 #endif
     }
     if (accelerator_fd >= 0)
@@ -11072,6 +11712,7 @@ ii42_runtime_worker_main(Datum main_arg)
     ProcNumber interrupted_owner_proc_number = INVALID_PROC_NUMBER;
     ii42_runtime_service_worker *worker;
 
+    pqsignal(SIGTERM, die);
     BackgroundWorkerUnblockSignals();
     BackgroundWorkerInitializeConnection(
         ii42_control_database,

@@ -14,7 +14,7 @@
 #include "ii42_am_preload.h"
 
 #define II42_AM_PRELOAD_MAGIC UINT32_C(0x50323542)
-#define II42_AM_PRELOAD_VERSION 28
+#define II42_AM_PRELOAD_VERSION 29
 #define II42_AM_PRELOAD_MIN_ENTRIES 1024
 #define II42_AM_PRELOAD_MAX_ENTRIES 65536
 #define II42_AM_PRELOAD_ENTRY_TARGET_BYTES (4 * 1024 * 1024)
@@ -98,7 +98,8 @@ static bool
 ii42_am_preload_kind_valid(ii42_am_preload_kind kind)
 {
     return kind == II42_AM_PRELOAD_UNIFIED_WARM ||
-        kind == II42_AM_PRELOAD_HOT_FOLD;
+        kind == II42_AM_PRELOAD_HOT_FOLD ||
+        kind == II42_AM_PRELOAD_DOCUMENT_LENGTHS;
 }
 
 static bool
@@ -111,8 +112,13 @@ ii42_am_preload_payload_size_valid(
     {
         return payload_size == 1;
     }
-    return kind == II42_AM_PRELOAD_HOT_FOLD &&
-        payload_size >= sizeof(ii42_am_hot_fold_header);
+    if (kind == II42_AM_PRELOAD_HOT_FOLD)
+    {
+        return payload_size >= sizeof(ii42_am_hot_fold_header);
+    }
+    return kind == II42_AM_PRELOAD_DOCUMENT_LENGTHS &&
+        payload_size >= sizeof(uint32) &&
+        payload_size % sizeof(uint32) == 0;
 }
 
 static Size
@@ -956,8 +962,8 @@ ii42_am_preload_entry_relation_evictable(
             meta,
             (ii42_am_preload_kind) entry->generation_kind))
     {
-        return entry->generation_kind == II42_AM_PRELOAD_HOT_FOLD &&
-            requested_kind != II42_AM_PRELOAD_HOT_FOLD;
+        return entry->generation_kind != II42_AM_PRELOAD_UNIFIED_WARM &&
+            entry->generation_kind != requested_kind;
     }
     return true;
 }
@@ -1424,6 +1430,11 @@ ii42_am_preload_status_snapshot(
             else if (entry->generation_kind == II42_AM_PRELOAD_HOT_FOLD)
             {
                 status_out->hot_fold_entries++;
+            }
+            else if (entry->generation_kind ==
+                         II42_AM_PRELOAD_DOCUMENT_LENGTHS)
+            {
+                status_out->document_length_entries++;
             }
             if (entry->obsolete)
             {

@@ -188,7 +188,7 @@ def privilege_sql(model_path: Path) -> str:
         IF service_status->>'queue_policy'
             <> 'bounded_affinity_worker_pool'
             OR service_status->>'queue_timeout_policy' <> 'none'
-            OR (service_status->>'document_queue_limit')::int <> 16 THEN
+            OR (service_status->>'document_queue_limit')::int <> 1 THEN
             RAISE EXCEPTION
                 'runtime queue policy contract changed: %',
                 service_status;
@@ -456,7 +456,13 @@ def privilege_sql(model_path: Path) -> str:
             'ii42_index_maintenance_unlock(regclass)',
             'ii42_index_maintenance_lock_held(regclass)',
             'ii42_runtime_service_query_atoms(text,text)',
+            'ii42_runtime_service_query_atoms(text,text,text)',
             'ii42_runtime_service_query_atoms_batch(text,text[])',
+            'ii42_runtime_service_query_atoms_batch(text,text,text[])',
+            'ii42_runtime_service_document_atoms_batch(text,text[])',
+            'ii42_runtime_service_document_atoms_batch(text,text,text[])',
+            'ii42_runtime_service_atoms_batch_internal(text,text,text[])',
+            'ii42_runtime_service_atoms_batch_internal(text,text,text,text[])',
             'ii42_runtime_service_status()',
             'ii42_index_runtime_plan_internal(text,jsonb)',
             'ii42_index_options_internal(regclass)',

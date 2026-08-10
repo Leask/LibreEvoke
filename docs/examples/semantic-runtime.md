@@ -72,6 +72,11 @@ initialization and application-database discovery; they do not pin every
 application database. Set `ii42.control_database` only when `postgres` is
 unavailable or a different stable, connectable database is preferred.
 
+`ii42.runtime_liveness_timeout` also bounds an already-submitted remote
+accelerator request. Remote connection and send I/O keep short transport
+timeouts so an unreachable accelerator can be skipped without waiting for the
+full liveness window.
+
 ## Contract Handoff
 
 Query encoding returns the runtime-contract signature used for inference.

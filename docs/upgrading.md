@@ -1,8 +1,16 @@
 # Migrating BM25 Indexes
 
-II-42 ships only its current extension catalog. Historical II-42 runtime,
-payload, and catalog transitions are not installed or accepted by the current
-package.
+II-42 ships its current extension catalog and one reviewed, catalog-only
+upgrade from the immediately preceding product version. Install the package,
+then advance an existing database before rebuilding or serving queries:
+
+```sql
+ALTER EXTENSION ii42 UPDATE;
+```
+
+The upgrade changes SQL catalog objects only. It does not rebuild an index or
+rewrite relation-owned postings. Older research/runtime transitions remain
+unsupported; migrate them through the source-table boundary described below.
 
 The supported compatibility boundary is narrower:
 
@@ -17,7 +25,14 @@ any explicitly stored BM25 realtime/manual policy together with `sae=true`.
 
 ## Convert A Current II-42 BM25 Index
 
-Install the same current II-42 package, pinned ONNX Runtime, and effective
+Install the same current II-42 package, run `ALTER EXTENSION ii42 UPDATE`, and
+verify the installed version on every database before index work:
+
+```sql
+SELECT extversion FROM pg_extension WHERE extname = 'ii42';
+```
+
+Use the same pinned ONNX Runtime and effective
 model checkout on every PostgreSQL node. The package milestone needs no
 explicit path; custom checkouts must be provisioned identically. Back up the
 database and record current status and representative results before changing
@@ -122,7 +137,26 @@ and runtime health are intentionally unavailable as backend-local fallbacks.
 Postings and linked L0 remain relation-owned and queries use PostgreSQL shared
 buffers plus bounded page-native scratch.
 
-Do not combine a current catalog with an older binary. If validation fails,
+Before replacing a shared-preloaded binary, stop admission of new maintenance
+workers and wait for bounded work already in progress to drain:
+
+```sql
+ALTER SYSTEM SET ii42.maintenance_worker_limit = 0;
+SELECT pg_reload_conf();
+
+SELECT pid, backend_type, query
+FROM pg_stat_activity
+WHERE backend_type = 'ii42 background';
+```
+
+Restart PostgreSQL only after the second query returns no rows. This avoids
+interrupting relation publication or WAL-critical maintenance. After the new
+binary and catalog are validated, restore the deployment's positive worker
+limit and reload the configuration. The zero value is an operational quiesce
+control, not a steady-state maintenance policy.
+
+Do not combine a current catalog with an older binary, or install new SQL files
+without running the extension update in every existing database. If validation fails,
 keep traffic disabled and either rebuild the current index with corrected
 configuration or return to the independently retained old index before
 cutover.

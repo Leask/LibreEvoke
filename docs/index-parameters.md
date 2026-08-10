@@ -97,9 +97,10 @@ This workspace is query-bounded scratch, not an index image.
 
 | GUC | Default | Context | Meaning |
 | --- | ---: | --- | --- |
-| `ii42.maintenance_worker_limit` | `1` | SIGHUP | Extension maintenance worker cap. |
+| `ii42.maintenance_worker_limit` | `1` | SIGHUP | Extension maintenance worker cap. Set `0` to stop admitting new maintenance workers before an upgrade or clean restart; already-running bounded work drains normally. Restore a positive value afterward. |
 | `ii42.maintenance_timer_interval_ms` | `60000` | SIGHUP | Structural/completion reconciliation interval; effective minimum is one second. |
 | `ii42.preload_timer_interval_ms` | `1000` | SIGHUP | Independent warmup interval; effective minimum is one second. |
+| `ii42.prewarm_max_bytes` | `64MB` | SIGHUP | Per-index PostgreSQL buffer warmup budget. Small indexes warm exactly; larger indexes warm query-critical roots and a bounded payload prefix. |
 | `ii42.maintenance_rebuild_memory_budget` | `32768MB` | SIGHUP | Admission budget for rebuild-like worker activity. `0` disables the guard. |
 | `ii42.sae_transaction_mutation_max_bytes` | `64MB` | User | Transaction-wide pending SAE document-copy budget; minimum `16MB`. |
 
@@ -123,7 +124,7 @@ These settings are meaningful only when `ii42` is loaded through
 | `ii42.runtime_document_pipeline_depth` | `16` | SIGHUP | Maximum builder-level in-flight document runtime batches per PostgreSQL backend, from `1` through `4096`. The effective depth is capped by the sum of the local runtime window and all configured remote accelerator `weight` windows. Raise it for controlled offline rebuilds when local and remote accelerators have enough capacity. |
 | `ii42.runtime_accelerators` | `[]` | SIGHUP | JSON array of optional remote II-42 runtime services. Empty means local runtime only. Service objects accept `url`, optional positive integer `weight`, and optional positive integer `max_batch_size`. `weight` is a per-service outstanding request window hint, from `1` through `4096`; a service without `weight` starts as one schedulable slot. `max_batch_size` is that service's per-request batch cap. Without `max_batch_size`, the service uses `ii42.runtime_max_batch_size`. |
 | `ii42.onnxruntime_session_cache_size` | `1` | Postmaster | Per-worker bounded model-session LRU, from `0` through `16`. |
-| `ii42.runtime_liveness_timeout` | `5min` | Postmaster | ONNX execution liveness guard; `0` disables it. |
+| `ii42.runtime_liveness_timeout` | `5min` | Postmaster | Runtime liveness guard for one local ONNX execution or one already-submitted remote accelerator request; `0` disables the execution timer. Remote connect/send I/O still uses short transport timeouts, and an async request without a usable connection retains a separate 60-second failover bound. |
 | `ii42.onnxruntime_intra_op_threads` | `0` | Postmaster | Per-worker ONNX CPU thread cap; `0` uses the product auto policy. |
 | `ii42.onnxruntime_document_cpu_mem_arena` | `off` | Postmaster | Retain CPU provider document-mode arenas for controlled offline rebuilds on memory-rich hosts. |
 
@@ -179,8 +180,17 @@ build/ii42-runtime-server \
     --host 127.0.0.1 \
     --port 8042 \
     --max-batch-size 128 \
-    --worker-count 4
+    --worker-count 4 \
+    --max-connections 128 \
+    --connection-idle-timeout-s 30
 ```
+
+The server bounds concurrent keep-alive connections independently from its
+batch queue and closes idle sockets after the configured timeout. If omitted,
+the connection limit is derived from worker and queue capacity with a minimum
+of 64; the idle timeout defaults to 30 seconds.
+Coordinator backends retain at most 32 reusable remote sockets each and expire
+them after 30 seconds, independently of the daemon-side cap.
 
 The direct service is intentionally document-mode only. Foreground query
 encoding remains local to the PostgreSQL runtime because relation-owned query

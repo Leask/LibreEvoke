@@ -4260,8 +4260,9 @@ ii42_term_directory_deserialize(
     }
 
     max_extents_per_term = ii42_read_u32_le(bytes + 20);
-    if (max_extents_per_term !=
-        II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM)
+    if (max_extents_per_term == 0 ||
+        max_extents_per_term >
+            II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM)
     {
         return II42_ERR_FORMAT;
     }
@@ -6242,14 +6243,11 @@ ii42_term_fold_find_payload(
 }
 
 ii42_status
-ii42_term_fold_bundle_advance_neutral(
+ii42_term_fold_bundle_advance_neutral_extents(
     const ii42_segment_manifest *manifest,
     uint32_t term_id,
-    const ii42_term_extent_descriptor *tail_extents,
+    const ii42_posting_extent *tail_extents,
     size_t tail_extent_count,
-    const ii42_segment_payload_view *payloads,
-    const uint32_t *payload_segment_indices,
-    size_t payload_count,
     const ii42_term_fold_bundle *prior_bundle,
     uint64_t prior_coverage_sequence,
     uint64_t owner_manifest_id,
@@ -6268,15 +6266,15 @@ ii42_term_fold_bundle_advance_neutral(
     uint64_t posting_cursor = 0;
     uint32_t output_run_index = 0;
     uint32_t run_count = 0;
-    bool consumed_tail = false;
     bool is_manifest_boundary = false;
-    bool is_prior_boundary = prior_coverage_sequence == 0;
-    ii42_status status;
+    bool is_prior_boundary =
+        prior_coverage_sequence == 0 || prior_bundle != NULL;
+    bool prior_precedes_manifest = prior_coverage_sequence != 0;
+    ii42_status status = II42_OK;
 
     if (manifest == NULL || bundle_out == NULL ||
         (tail_extent_count > 0 && tail_extents == NULL) ||
-        (payload_count > 0 &&
-         (payloads == NULL || payload_segment_indices == NULL)) ||
+        tail_extent_count == 0 ||
         term_id >= manifest->vocab_size ||
         owner_manifest_id < manifest->manifest_id ||
         coverage_sequence == 0 ||
@@ -6305,42 +6303,21 @@ ii42_term_fold_bundle_advance_neutral(
         {
             is_prior_boundary = true;
         }
+        if (manifest->segments[segment_index].min_sequence <=
+            prior_coverage_sequence)
+        {
+            prior_precedes_manifest = false;
+        }
+    }
+    if (!is_prior_boundary && prior_precedes_manifest)
+    {
+        /* The prior coverage belongs to an inherited fold-only prefix. */
+        is_prior_boundary = true;
     }
     if (!is_manifest_boundary || !is_prior_boundary)
     {
         return II42_ERR_FORMAT;
     }
-    for (size_t payload_index = 0;
-         payload_index < payload_count;
-         payload_index++)
-    {
-        uint32_t segment_index =
-            payload_segment_indices[payload_index];
-
-        if (segment_index >= manifest->segment_count)
-        {
-            return II42_ERR_FORMAT;
-        }
-        for (size_t prior_index = 0;
-             prior_index < payload_index;
-             prior_index++)
-        {
-            if (payload_segment_indices[prior_index] == segment_index)
-            {
-                return II42_ERR_FORMAT;
-            }
-        }
-        status = ii42_segment_posting_payload_validate(
-            manifest,
-            &manifest->segments[segment_index],
-            &payloads[payload_index]
-        );
-        if (status != II42_OK)
-        {
-            return status;
-        }
-    }
-
     if (prior_bundle != NULL)
     {
         bool found_prior_run = false;
@@ -6384,54 +6361,23 @@ ii42_term_fold_bundle_advance_neutral(
          extent_index < tail_extent_count;
          extent_index++)
     {
-        const ii42_term_extent_descriptor *extent =
+        const ii42_posting_extent *extent =
             &tail_extents[extent_index];
-        const ii42_segment_descriptor *segment;
-        const ii42_segment_payload_view *payload;
 
-        if (extent->segment_index >= manifest->segment_count)
+        if (extent->kind < II42_POSTING_EXTENT_LEXICAL_NEUTRAL ||
+            extent->kind > II42_POSTING_EXTENT_SEMANTIC_IMPACT ||
+            extent->kind == II42_POSTING_EXTENT_LEXICAL_IMPACT ||
+            extent->len == 0 || extent->indices == NULL ||
+            extent->values == NULL || extent->local_document_count == 0 ||
+            (extent->document_id_map == NULL &&
+             ((uint64_t) extent->document_id_base +
+              extent->local_document_count >
+              manifest->document_slot_count)) ||
+            posting_counts[extent->kind] > UINT64_MAX - extent->len)
         {
             return II42_ERR_FORMAT;
         }
-        segment = &manifest->segments[extent->segment_index];
-        if (segment->max_sequence <= prior_coverage_sequence)
-        {
-            return II42_ERR_FORMAT;
-        }
-        if (segment->max_sequence > coverage_sequence)
-        {
-            if (segment->min_sequence <= coverage_sequence)
-            {
-                return II42_ERR_FORMAT;
-            }
-            continue;
-        }
-        if (extent->kind == II42_POSTING_EXTENT_LEXICAL_IMPACT)
-        {
-            return II42_ERR_FORMAT;
-        }
-        payload = ii42_term_fold_find_payload(
-            payloads,
-            payload_segment_indices,
-            payload_count,
-            extent->segment_index
-        );
-        if (payload == NULL ||
-            !ii42_segment_payload_view_has_run(
-                payload,
-                term_id,
-                extent) ||
-            posting_counts[extent->kind] >
-                UINT64_MAX - extent->posting_count)
-        {
-            return II42_ERR_FORMAT;
-        }
-        posting_counts[extent->kind] += extent->posting_count;
-        consumed_tail = true;
-    }
-    if (!consumed_tail)
-    {
-        return II42_ERR_FORMAT;
+        posting_counts[extent->kind] += extent->len;
     }
 
     for (ii42_posting_extent_kind kind =
@@ -6526,35 +6472,24 @@ ii42_term_fold_bundle_advance_neutral(
          extent_index < tail_extent_count;
          extent_index++)
     {
-        const ii42_term_extent_descriptor *extent =
+        const ii42_posting_extent *extent =
             &tail_extents[extent_index];
-        const ii42_segment_descriptor *segment =
-            &manifest->segments[extent->segment_index];
-        const ii42_segment_payload_view *payload;
-
-        if (segment->max_sequence > coverage_sequence)
-        {
-            continue;
-        }
-        payload = ii42_term_fold_find_payload(
-            payloads,
-            payload_segment_indices,
-            payload_count,
-            extent->segment_index
-        );
-        for (uint64_t source_index = extent->posting_offset;
-             source_index <
-                extent->posting_offset + extent->posting_count;
+        for (uint64_t source_index = 0;
+             source_index < extent->len;
              source_index++)
         {
-            uint32_t local_document_id =
-                payload->indices[source_index];
-            uint32_t document_slot =
-                payload->document_id_map == NULL
-                    ? payload->document_id_base + local_document_id
-                    : payload->document_id_map[local_document_id];
+            uint32_t local_document_id = extent->indices[source_index];
+            uint32_t document_slot;
             uint64_t *kind_cursor = &kind_cursors[extent->kind];
 
+            if (local_document_id >= extent->local_document_count)
+            {
+                status = II42_ERR_RANGE;
+                goto fail;
+            }
+            document_slot = extent->document_id_map == NULL
+                ? extent->document_id_base + local_document_id
+                : extent->document_id_map[local_document_id];
             if (*kind_cursor >=
                     posting_offsets[extent->kind] +
                         posting_counts[extent->kind] ||
@@ -6565,7 +6500,7 @@ ii42_term_fold_bundle_advance_neutral(
             }
             postings[*kind_cursor].document_slot = document_slot;
             postings[*kind_cursor].value =
-                payload->values[source_index];
+                extent->values[source_index];
             (*kind_cursor)++;
         }
     }
@@ -6642,6 +6577,148 @@ ii42_term_fold_bundle_advance_neutral(
 fail:
     free(postings);
     ii42_term_fold_bundle_free(&bundle);
+    return status;
+}
+
+ii42_status
+ii42_term_fold_bundle_advance_neutral(
+    const ii42_segment_manifest *manifest,
+    uint32_t term_id,
+    const ii42_term_extent_descriptor *tail_extents,
+    size_t tail_extent_count,
+    const ii42_segment_payload_view *payloads,
+    const uint32_t *payload_segment_indices,
+    size_t payload_count,
+    const ii42_term_fold_bundle *prior_bundle,
+    uint64_t prior_coverage_sequence,
+    uint64_t owner_manifest_id,
+    uint64_t coverage_sequence,
+    ii42_term_fold_bundle *bundle_out
+)
+{
+    ii42_posting_extent *term_extents = NULL;
+    size_t term_extent_count = 0;
+    ii42_status status;
+
+    if (manifest == NULL || bundle_out == NULL ||
+        (tail_extent_count > 0 && tail_extents == NULL) ||
+        (payload_count > 0 &&
+         (payloads == NULL || payload_segment_indices == NULL)))
+    {
+        return II42_ERR_INVALID;
+    }
+    status = ii42_segment_manifest_validate(manifest);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    for (size_t payload_index = 0;
+         payload_index < payload_count;
+         payload_index++)
+    {
+        uint32_t segment_index = payload_segment_indices[payload_index];
+
+        if (segment_index >= manifest->segment_count)
+        {
+            return II42_ERR_FORMAT;
+        }
+        for (size_t prior_index = 0;
+             prior_index < payload_index;
+             prior_index++)
+        {
+            if (payload_segment_indices[prior_index] == segment_index)
+            {
+                return II42_ERR_FORMAT;
+            }
+        }
+        status = ii42_segment_posting_payload_validate(
+            manifest,
+            &manifest->segments[segment_index],
+            &payloads[payload_index]
+        );
+        if (status != II42_OK)
+        {
+            return status;
+        }
+    }
+    if (tail_extent_count > 0)
+    {
+        term_extents = calloc(tail_extent_count, sizeof(*term_extents));
+        if (term_extents == NULL)
+        {
+            return II42_ERR_NOMEM;
+        }
+    }
+    for (size_t extent_index = 0;
+         extent_index < tail_extent_count;
+         extent_index++)
+    {
+        const ii42_term_extent_descriptor *extent =
+            &tail_extents[extent_index];
+        const ii42_segment_descriptor *segment;
+        const ii42_segment_payload_view *payload;
+        ii42_posting_extent *term_extent;
+
+        if (extent->segment_index >= manifest->segment_count)
+        {
+            status = II42_ERR_FORMAT;
+            goto done;
+        }
+        segment = &manifest->segments[extent->segment_index];
+        if (segment->max_sequence <= prior_coverage_sequence ||
+            (segment->max_sequence > coverage_sequence &&
+             segment->min_sequence <= coverage_sequence))
+        {
+            status = II42_ERR_FORMAT;
+            goto done;
+        }
+        if (segment->max_sequence > coverage_sequence)
+        {
+            continue;
+        }
+        if (extent->kind == II42_POSTING_EXTENT_LEXICAL_IMPACT)
+        {
+            status = II42_ERR_FORMAT;
+            goto done;
+        }
+        payload = ii42_term_fold_find_payload(
+            payloads,
+            payload_segment_indices,
+            payload_count,
+            extent->segment_index
+        );
+        if (payload == NULL ||
+            !ii42_segment_payload_view_has_run(payload, term_id, extent))
+        {
+            status = II42_ERR_FORMAT;
+            goto done;
+        }
+        term_extent = &term_extents[term_extent_count++];
+        term_extent->indices =
+            &payload->indices[extent->posting_offset];
+        term_extent->values =
+            &payload->values[extent->posting_offset];
+        term_extent->document_id_map = payload->document_id_map;
+        term_extent->len = extent->posting_count;
+        term_extent->document_id_base = payload->document_id_base;
+        term_extent->local_document_count =
+            payload->local_document_count;
+        term_extent->kind = extent->kind;
+    }
+    status = ii42_term_fold_bundle_advance_neutral_extents(
+        manifest,
+        term_id,
+        term_extents,
+        term_extent_count,
+        prior_bundle,
+        prior_coverage_sequence,
+        owner_manifest_id,
+        coverage_sequence,
+        bundle_out
+    );
+
+done:
+    free(term_extents);
     return status;
 }
 
@@ -12111,17 +12188,6 @@ ii42_segment_read_view_build_folded(
             total_extents += selected_count;
         }
     }
-    for (size_t run_index = 0;
-         run_index < (size_t) total_bundle_runs;
-         run_index++)
-    {
-        if (!bundle_runs_used[run_index])
-        {
-            status = II42_ERR_FORMAT;
-            goto fail;
-        }
-    }
-
     ii42_segment_read_view_init(&view);
     view.vocab_size = manifest->vocab_size;
     view.extent_count = (uint32_t) total_extents;
@@ -12187,6 +12253,7 @@ ii42_segment_read_view_build_folded(
                 ? plan->neutral_minor_coverage
                 : plan->neutral_coverage;
         bool use_impact = plan->impact_run_count > 0;
+        bool coverage_source_segment_seen = false;
         uint32_t folded_kind_mask = 0;
         uint32_t covered_kind_mask = 0;
         uint32_t term_extent_count = (uint32_t) (
@@ -12340,6 +12407,12 @@ ii42_segment_read_view_build_folded(
             const ii42_segment_payload_view *payload =
                 &payloads[segment_index];
 
+            if (effective_coverage > 0 &&
+                segment->min_sequence <= effective_coverage)
+            {
+                coverage_source_segment_seen = true;
+            }
+
             while (next_run_indices[segment_index] <
                    payload->run_count)
             {
@@ -12450,7 +12523,7 @@ ii42_segment_read_view_build_folded(
                 goto fail_view;
             }
         }
-        if (effective_coverage > 0 &&
+        if (effective_coverage > 0 && coverage_source_segment_seen &&
             (covered_kind_mask == 0 ||
              covered_kind_mask != folded_kind_mask))
         {

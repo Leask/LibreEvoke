@@ -56,7 +56,7 @@ uint64 ii42_am_prepare_replacement_relation(
 void ii42_am_publish_replacement_segments(
     Relation index_relation,
     ForkNumber fork_number,
-    const ii42_am_rebuild_output *replacement,
+    ii42_am_rebuild_output *replacement,
     const uint8 contract_hash[II42_SEGMENT_CONTRACT_HASH_BYTES],
     uint16 cache_epoch,
     uint16 flags,

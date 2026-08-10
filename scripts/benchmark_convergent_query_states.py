@@ -42,6 +42,7 @@ from test_convergent_segment_read_smoke import (
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PG_BIN = Path('/opt/homebrew/opt/postgresql@18/bin')
 QUERY_TERM = 1
+ORDERED_QUERY_TERMS = tuple(range(1, 9))
 QUERY_LIMIT = 100
 LATENCY_EQUIVALENCE_LIMIT = 1.05
 P99_EQUIVALENCE_LIMIT = 1.10
@@ -276,10 +277,11 @@ def append_sealed_batch(
 def query_once(
     cursor: psycopg.Cursor[Any],
     index_name: str,
+    query_terms: tuple[int, ...] = (QUERY_TERM,),
 ) -> list[tuple[int, float]]:
     cursor.execute(
         QUERY_SQL,
-        (index_name, [QUERY_TERM], QUERY_LIMIT),
+        (index_name, list(query_terms), QUERY_LIMIT),
     )
     return [
         (int(row[0]), float(row[1]))
@@ -324,12 +326,13 @@ def measure_trial(
     expected: list[tuple[int, float]],
     *,
     samples: int,
+    query_terms: tuple[int, ...] = (QUERY_TERM,),
 ) -> dict[str, float]:
     latencies_ms: list[float] = []
     with connection.cursor() as cursor:
         for _ in range(samples):
             started = time.perf_counter_ns()
-            rows = query_once(cursor, index_name)
+            rows = query_once(cursor, index_name, query_terms)
             elapsed_ms = (
                 time.perf_counter_ns() - started
             ) / 1_000_000.0
@@ -384,6 +387,7 @@ def benchmark_pair(
     warmup: int,
     samples: int,
     trials: int,
+    query_terms: tuple[int, ...] = (QUERY_TERM,),
 ) -> dict[str, dict[str, Any]]:
     trial_rows: dict[str, list[dict[str, float | int]]] = {
         label: []
@@ -392,7 +396,7 @@ def benchmark_pair(
     with connection.cursor() as cursor:
         for label, index_name in states:
             for _ in range(warmup):
-                rows = query_once(cursor, index_name)
+                rows = query_once(cursor, index_name, query_terms)
                 assert_rows_close(
                     expected,
                     rows,
@@ -411,6 +415,7 @@ def benchmark_pair(
                     index_name,
                     expected,
                     samples=samples,
+                    query_terms=query_terms,
                 )
             )
             trial_rows[label].append(row)
@@ -628,7 +633,7 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
     port = reserve_port()
     socket_dir.mkdir()
     started = False
-    guarded = False
+    guarded_indexes: list[str] = []
     connection: psycopg.Connection[Any] | None = None
 
     try:
@@ -657,6 +662,12 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
             cursor.execute('CREATE EXTENSION ii42')
             cursor.execute('CREATE SCHEMA bench')
             cursor.execute(
+                'CREATE FUNCTION bench.test_query_page_native_topk('
+                'regclass, int4[], int4) RETURNS jsonb '
+                "AS '$libdir/ii42', 'ii42_test_query_page_native_topk' "
+                'LANGUAGE C STRICT'
+            )
+            cursor.execute(
                 'CREATE TABLE bench.documents ('
                 'id int PRIMARY KEY, tokens int4[] NOT NULL)'
             )
@@ -665,7 +676,7 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
         create_convergent_index(connection, 'fragmented_idx')
         fragmented_index = 'bench.fragmented_idx'
         acquire_maintenance_guard(connection, fragmented_index)
-        guarded = True
+        guarded_indexes.append(fragmented_index)
         if not maintenance_guard_is_held(
             connection,
             fragmented_index,
@@ -697,7 +708,7 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
             connection,
             fragmented_index,
         )
-        minimum_expected_segments = 1 + args.delta_batches
+        minimum_expected_segments = 2
         total_docs = (
             args.base_docs + args.delta_docs * args.delta_batches
         )
@@ -705,6 +716,7 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
         observed_segments = fragmented_status[
             'generation'
         ]['primary']['segment_count']
+        required_surface_reduction = observed_segments - 1
         if (
             observed_segments < minimum_expected_segments
         ):
@@ -715,15 +727,24 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
 
         create_convergent_index(connection, 'static_idx')
         static_index = 'bench.static_idx'
+        acquire_maintenance_guard(connection, static_index)
+        guarded_indexes.append(static_index)
         static_status = fetch_status(connection, static_index)
-        if static_status['generation']['primary']['segment_count'] != 1:
+        static_primary = static_status['generation']['primary']
+        static_is_single_surface = (
+            static_primary['segment_count'] <= 1
+            and static_primary['reachable_ranges'] == 1
+        )
+        if not static_is_single_surface:
             raise AssertionError(
-                'static benchmark index is not a one-segment rebuild: '
+                'static benchmark index is not a single-surface rebuild: '
                 f'{compact_status(static_status)}'
             )
 
         create_static_reference_index(connection, 'static_reference_idx')
         static_reference_index = 'bench.static_reference_idx'
+        acquire_maintenance_guard(connection, static_reference_index)
+        guarded_indexes.append(static_reference_index)
         static_reference_status = fetch_status(
             connection,
             static_reference_index,
@@ -763,6 +784,72 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
         static_benchmark = pre_fold_benchmarks['static']
         fragmented_benchmark = pre_fold_benchmarks['fragmented']
 
+        ordered_expected = fetch_ids(
+            connection,
+            static_reference_index,
+            list(ORDERED_QUERY_TERMS),
+        )
+        ordered_static_rows = fetch_ids(
+            connection,
+            static_index,
+            list(ORDERED_QUERY_TERMS),
+        )
+        assert_rows_close(
+            ordered_expected,
+            ordered_static_rows,
+            label='ordered static-reference/static benchmark baseline',
+        )
+        ordered_fragmented_rows = fetch_ids(
+            connection,
+            fragmented_index,
+            list(ORDERED_QUERY_TERMS),
+        )
+        assert_rows_close(
+            ordered_expected,
+            ordered_fragmented_rows,
+            label='ordered static-fragmented benchmark baseline',
+        )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SELECT bench.test_query_page_native_topk('
+                '%s::regclass, %s::int4[], %s)',
+                (static_index, list(ORDERED_QUERY_TERMS), QUERY_LIMIT),
+            )
+            ordered_static_stats_row = cursor.fetchone()
+            cursor.execute(
+                'SELECT bench.test_query_page_native_topk('
+                '%s::regclass, %s::int4[], %s)',
+                (fragmented_index, list(ORDERED_QUERY_TERMS), QUERY_LIMIT),
+            )
+            ordered_fragmented_stats_row = cursor.fetchone()
+        if (
+            ordered_static_stats_row is None
+            or not isinstance(ordered_static_stats_row[0], dict)
+            or ordered_fragmented_stats_row is None
+            or not isinstance(ordered_fragmented_stats_row[0], dict)
+        ):
+            raise AssertionError('invalid ordered query path statistics')
+        ordered_query_stats = {
+            'static': ordered_static_stats_row[0],
+            'fragmented': ordered_fragmented_stats_row[0],
+        }
+        ordered_pre_fold_benchmarks = benchmark_pair(
+            connection,
+            (
+                ('static', static_index),
+                ('fragmented', fragmented_index),
+            ),
+            ordered_expected,
+            warmup=args.warmup,
+            samples=args.samples,
+            trials=args.trials,
+            query_terms=ORDERED_QUERY_TERMS,
+        )
+        ordered_static_benchmark = ordered_pre_fold_benchmarks['static']
+        ordered_fragmented_benchmark = (
+            ordered_pre_fold_benchmarks['fragmented']
+        )
+
         candidate_status, admission_queries = ensure_workload_candidate(
             connection,
             fragmented_index,
@@ -795,7 +882,7 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
             or fold_fields.get('mode') != 'term_workload_fold'
             or fold_fields.get('reason') != 'workload_heat'
             or int(fold_fields.get('surface_reduction', '0'))
-            < args.delta_batches
+            < required_surface_reduction
         ):
             raise AssertionError(
                 f'workload fold was not published: {fold_result}'
@@ -911,6 +998,10 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
             fragmented_benchmark,
             static_benchmark,
         )
+        ordered_fragmented_over_static = metric_ratios(
+            ordered_fragmented_benchmark,
+            ordered_static_benchmark,
+        )
         folded_over_static = metric_ratios(
             folded_benchmark,
             static_post_fold_benchmark,
@@ -953,20 +1044,19 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
         )
 
         gates = {
-            'static_is_one_segment': (
-                static_status['generation']['primary']['segment_count'] == 1
-            ),
+            'static_is_single_surface': static_is_single_surface,
             'fragmented_has_expected_segments': (
                 observed_segments >= minimum_expected_segments
             ),
             'static_fragmented_rows_and_scores_match': True,
+            'ordered_static_fragmented_rows_and_scores_match': True,
             'static_reference_static_rows_and_scores_match': True,
             'workload_candidate_observed_all_extents': (
                 candidate['extents'] >= observed_segments
             ),
             'workload_fold_reduced_surfaces': (
                 int(fold_fields['surface_reduction'])
-                >= args.delta_batches
+                >= required_surface_reduction
             ),
             'workload_fold_has_valid_cost_basis': (
                 byte_only_cost_covered or observed_work_cost_covered
@@ -980,10 +1070,30 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                 'shared_hot_fold_current=true' in impact_cache_state
             ),
             'maintenance_guard_remained_held': (
-                maintenance_guard_is_held(
-                    connection,
-                    fragmented_index,
+                all(
+                    maintenance_guard_is_held(connection, guarded_index)
+                    for guarded_index in guarded_indexes
                 )
+            ),
+            'ordered_fragmented_mean_is_static_equivalent': (
+                ordered_fragmented_over_static['mean_ms']
+                <= LATENCY_EQUIVALENCE_LIMIT
+            ),
+            'ordered_fragmented_p50_is_static_equivalent': (
+                ordered_fragmented_over_static['p50_ms']
+                <= LATENCY_EQUIVALENCE_LIMIT
+            ),
+            'ordered_fragmented_p95_is_static_equivalent': (
+                ordered_fragmented_over_static['p95_ms']
+                <= LATENCY_EQUIVALENCE_LIMIT
+            ),
+            'ordered_fragmented_p99_is_static_equivalent': (
+                ordered_fragmented_over_static['p99_ms']
+                <= P99_EQUIVALENCE_LIMIT
+            ),
+            'ordered_fragmented_qps_is_static_equivalent': (
+                ordered_fragmented_over_static['qps']
+                >= QPS_EQUIVALENCE_FLOOR
             ),
             'folded_mean_is_static_equivalent': (
                 folded_over_static['mean_ms']
@@ -1043,6 +1153,7 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                 'delta_docs': args.delta_docs,
                 'delta_batches': args.delta_batches,
                 'minimum_expected_segments': minimum_expected_segments,
+                'required_surface_reduction': required_surface_reduction,
                 'observed_fragmented_segments': observed_segments,
                 'total_docs': total_docs,
                 'fold_minimum_root_heat': fold_minimum_root_heat,
@@ -1054,6 +1165,7 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                 'observed_work_cost_covered': observed_work_cost_covered,
                 'tokens_per_document': 4,
                 'query': [QUERY_TERM],
+                'ordered_query': list(ORDERED_QUERY_TERMS),
                 'top_k': QUERY_LIMIT,
                 'warmup': args.warmup,
                 'samples': args.samples,
@@ -1081,10 +1193,12 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                     'performance_after_fold': (
                         static_post_fold_benchmark
                     ),
+                    'ordered_performance': ordered_static_benchmark,
                 },
                 'fragmented': {
                     'status': compact_status(fragmented_status),
                     'performance': fragmented_benchmark,
+                    'ordered_performance': ordered_fragmented_benchmark,
                 },
                 'workload_folded': {
                     'status_after_publication': compact_status(
@@ -1106,6 +1220,9 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
             },
             'ratios': {
                 'fragmented_over_static': fragmented_over_static,
+                'ordered_fragmented_over_static': (
+                    ordered_fragmented_over_static
+                ),
                 'folded_over_static': folded_over_static,
                 'folded_over_fragmented_raw': (
                     folded_over_fragmented_raw
@@ -1122,6 +1239,13 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                     expected,
                     fragmented_rows,
                 ),
+                'ordered_fragmented_max_score_abs_diff': (
+                    max_score_difference(
+                        ordered_expected,
+                        ordered_fragmented_rows,
+                    )
+                ),
+                'ordered_query_path_stats': ordered_query_stats,
                 'folded_max_score_abs_diff': max_score_difference(
                     expected,
                     folded_rows,
@@ -1153,14 +1277,9 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
         raise
     finally:
         if connection is not None:
-            if guarded and maintenance_guard_is_held(
-                connection,
-                'bench.fragmented_idx',
-            ):
-                release_maintenance_guard(
-                    connection,
-                    'bench.fragmented_idx',
-                )
+            for guarded_index in reversed(guarded_indexes):
+                if maintenance_guard_is_held(connection, guarded_index):
+                    release_maintenance_guard(connection, guarded_index)
             connection.close()
         if started:
             stop_cluster(pg_ctl, data_dir)

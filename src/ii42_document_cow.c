@@ -1441,11 +1441,68 @@ typedef struct ii42_document_cow_external_walk
     size_t max_objects;
     ii42_document_cow_ref *visited;
     size_t visited_count;
+    size_t visited_capacity;
     ii42_document_cow_object_loader loader;
     void *loader_context;
     ii42_document_cow_object_visitor visitor;
     void *visitor_context;
 } ii42_document_cow_external_walk;
+
+static int
+ii42_document_cow_compare_ref_identity(
+    const void *left_pointer,
+    const void *right_pointer
+)
+{
+    const ii42_document_cow_ref *left = left_pointer;
+    const ii42_document_cow_ref *right = right_pointer;
+
+    if (left->owner_manifest_id < right->owner_manifest_id)
+    {
+        return -1;
+    }
+    if (left->owner_manifest_id > right->owner_manifest_id)
+    {
+        return 1;
+    }
+    if (left->object_id < right->object_id)
+    {
+        return -1;
+    }
+    if (left->object_id > right->object_id)
+    {
+        return 1;
+    }
+    return 0;
+}
+
+static int
+ii42_document_cow_compare_ref_storage(
+    const void *left_pointer,
+    const void *right_pointer
+)
+{
+    const ii42_document_cow_ref *left = left_pointer;
+    const ii42_document_cow_ref *right = right_pointer;
+
+    if (left->start_block < right->start_block)
+    {
+        return -1;
+    }
+    if (left->start_block > right->start_block)
+    {
+        return 1;
+    }
+    if (left->page_count < right->page_count)
+    {
+        return -1;
+    }
+    if (left->page_count > right->page_count)
+    {
+        return 1;
+    }
+    return 0;
+}
 
 static bool
 ii42_document_cow_identity_equal(
@@ -1473,39 +1530,88 @@ ii42_document_cow_storage_ranges_overlap(
 }
 
 static ii42_status
+ii42_document_cow_external_validate_visited(
+    ii42_document_cow_external_walk *walk
+)
+{
+    if (walk == NULL || walk->visited_count == 0)
+    {
+        return II42_ERR_FORMAT;
+    }
+
+    qsort(
+        walk->visited,
+        walk->visited_count,
+        sizeof(*walk->visited),
+        ii42_document_cow_compare_ref_identity
+    );
+    for (size_t index = 1; index < walk->visited_count; index++)
+    {
+        if (ii42_document_cow_identity_equal(
+                &walk->visited[index - 1],
+                &walk->visited[index]))
+        {
+            return II42_ERR_FORMAT;
+        }
+    }
+
+    qsort(
+        walk->visited,
+        walk->visited_count,
+        sizeof(*walk->visited),
+        ii42_document_cow_compare_ref_storage
+    );
+    for (size_t index = 1; index < walk->visited_count; index++)
+    {
+        if (ii42_document_cow_storage_ranges_overlap(
+                &walk->visited[index - 1],
+                &walk->visited[index]))
+        {
+            return II42_ERR_FORMAT;
+        }
+    }
+    return II42_OK;
+}
+
+static ii42_status
 ii42_document_cow_external_visit_ref(
     ii42_document_cow_external_walk *walk,
     const ii42_document_cow_ref *ref
 )
 {
     ii42_document_cow_ref *resized;
+    size_t next_capacity;
 
     if (walk->visited_count >= walk->max_objects ||
         ref->owner_manifest_id > walk->root_owner_manifest_id)
     {
         return II42_ERR_FORMAT;
     }
-    for (size_t index = 0; index < walk->visited_count; index++)
+    if (walk->visited_count == walk->visited_capacity)
     {
-        if (ii42_document_cow_identity_equal(
-                &walk->visited[index],
-                ref) ||
-            ii42_document_cow_storage_ranges_overlap(
-                &walk->visited[index],
-                ref))
+        next_capacity = walk->visited_capacity == 0
+            ? 64
+            : walk->visited_capacity * 2;
+        if (next_capacity < walk->visited_capacity ||
+            next_capacity > walk->max_objects)
         {
-            return II42_ERR_FORMAT;
+            next_capacity = walk->max_objects;
         }
+        if (next_capacity > SIZE_MAX / sizeof(*walk->visited))
+        {
+            return II42_ERR_RANGE;
+        }
+        resized = realloc(
+            walk->visited,
+            next_capacity * sizeof(*walk->visited)
+        );
+        if (resized == NULL)
+        {
+            return II42_ERR_NOMEM;
+        }
+        walk->visited = resized;
+        walk->visited_capacity = next_capacity;
     }
-    resized = realloc(
-        walk->visited,
-        (walk->visited_count + 1) * sizeof(*walk->visited)
-    );
-    if (resized == NULL)
-    {
-        return II42_ERR_NOMEM;
-    }
-    walk->visited = resized;
     walk->visited[walk->visited_count++] = *ref;
     return II42_OK;
 }
@@ -1670,6 +1776,10 @@ ii42_document_cow_walk_external(
         walk.next_document_slot != document_slot_count)
     {
         status = II42_ERR_FORMAT;
+    }
+    if (status == II42_OK)
+    {
+        status = ii42_document_cow_external_validate_visited(&walk);
     }
     free(walk.visited);
     return status;

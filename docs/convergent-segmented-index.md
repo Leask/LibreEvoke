@@ -349,8 +349,16 @@ blindly reusing a lexical WAND layout. II-42 transfers the safe-pruning
 principle, not the paper's complete hybrid forward-index implementation.
 Every sealed lexical-neutral, semantic-impact, and specialized-impact block
 therefore carries a conservative bound appropriate to its scoring kind. The
-query executor combines those bounds in one global candidate schedule and one
-top-k; it must not run one pruning loop or result heap per segment. Bounds may
+query executor first aggregates every run contribution into a safe global
+block bound, orders blocks by descending bound, and uses the growing top-k
+threshold for exact early termination. Lexical blocks use a corpus-wide COW
+length summary for the cheap ordering bound and resolve the tighter block
+summary only when that block can still enter top-k. This is the same
+coarse-to-fine principle used by BMP implementations such as PISA, adapted to
+II-42's page-native scorer and PostgreSQL visibility contract.
+
+All runs still feed one global candidate schedule, accumulator, and top-k; the
+executor must not run one pruning loop or result heap per segment. Bounds may
 be loose while a tail is fresh, but they may never underestimate a possible
 score. Optional fold admission accounts for the candidate work caused by loose
 bounds, so repeated expensive tails become read-optimization candidates
@@ -2039,7 +2047,7 @@ The index relation and PostgreSQL shared buffers own durable corpus data.
 Shared memory contains only:
 
 - manifest and directory warm metadata;
-- bounded model runtime state, currently governed by runtime ABI version 23;
+- bounded model runtime state, currently governed by runtime ABI version 26;
 - bounded query workspaces;
 - optional immutable hot-term cache metadata.
 
@@ -2100,13 +2108,17 @@ repeat count as the current baseline.
 
 ### Dynamic query surface
 
-The exact scorer selects between two bounded page-native read shapes. Narrow
-queries use streaming block-max traversal and keep memory proportional to the
-query runs plus `k`. A wider query against a fully converged immutable root may
-instead materialize only that query's term postings, then batch the touched
-document pages through the same accumulator and top-k implementation. This
-avoids a fragmented random read for every posting block without recreating the
-removed whole-index decoded snapshot.
+The exact scorer selects among three bounded page-native read shapes. A wider
+query against a fully converged immutable root may materialize only that
+query's term postings, then batch the touched document pages through the same
+accumulator and top-k implementation. Otherwise the scorer builds a compact
+query-local block schedule, orders safe aggregate bounds from strongest to
+weakest, refines document-length bounds lazily, and stops once every remaining
+block is strictly below the global top-k threshold. If that metadata would
+exceed 32 MiB, allocation is unavailable, or the query shape is otherwise not
+admitted, the scorer falls back to exact document-ordered streaming block-max.
+The streaming path keeps memory proportional to query runs plus `k` and is the
+reliability fallback, not the expected broad-query peak path.
 
 Query-local materialization is admitted only when the query has more than
 eight terms, active and pending L0 are empty, every document slot is visible,
@@ -2114,9 +2126,12 @@ and a conservative allocation estimate is at most 8 MiB. Mutable overlays,
 retirements, or a larger working set use the streaming exact path. Persistent
 raw document frequencies are used only under the same all-slots-visible
 condition; otherwise the scorer derives exact live frequencies through the
-MVCC projection. Both paths therefore have identical ranking semantics and
-bounded backend memory, while choosing sequential locality when block bounds
-cannot prune a broad semantic query effectively.
+MVCC projection. All three paths therefore have identical ranking semantics,
+one accumulator, and bounded backend memory. Fragmented runs are merged at the
+metadata level into the same global block schedule rather than searched as
+independent indexes. Worker compaction and term-local folds progressively
+reduce run transitions and restore the fully converged peak shape without
+requiring a corpus rebuild.
 
 Initial acceptance limits:
 

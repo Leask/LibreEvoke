@@ -146,6 +146,10 @@ model checkout, no PostgreSQL postmaster, no relation storage, no extension SQL
 installation, and no `--dsn`. Because it has no PostgreSQL dependency, the
 coordinator must pass the checkout signature for the exact model checkout at
 startup with `--checkout-signature` or `II42_CHECKOUT_SIGNATURE`.
+Keep-alive sockets are bounded by `--max-connections` and
+`--connection-idle-timeout-s` (30 seconds by default), so disconnected or idle
+coordinators cannot grow the daemon's thread and file-descriptor usage without
+limit.
 
 The direct service currently supports document encoding for build and
 maintenance acceleration. The PostgreSQL dispatcher consumes
@@ -196,13 +200,28 @@ SELECT ii42_index_preload('docs_search_idx'::regclass);
 On page-native v3 the function:
 
 1. validates the checked root;
-2. reads manifest-reachable relation pages through PostgreSQL buffers;
-3. records a small exact-root marker;
-4. may prepare optional HOT_FOLD residency.
+2. validates the complete COW closure and warms the exact reachable set when
+   it fits
+   `ii42.prewarm_max_bytes`;
+3. otherwise validates the sealed manifest and query contract, then warms
+   query-critical roots and a bounded payload prefix without materializing or
+   traversing the complete COW closure;
+4. records a small checked-root marker;
+5. may prepare optional HOT_FOLD residency.
 
 It does not decode a durable index copy, scan source rows, run document
 inference, or publish mutations. Clearing or evicting warm state changes cold
 latency only.
+
+Bounded preload is a startup latency operation, not a replacement for the
+complete health and maintenance diagnostics. COW readers validate each object
+they touch, so corruption still fails closed on the query path.
+
+`ii42_index_preload(...)` reports `prewarm_scope=exact|bounded`, the page
+budget, and the pages touched. The default 64 MB budget prevents an index
+larger than `shared_buffers` from cycling the entire PostgreSQL cache during
+startup. Normal query heat and optional HOT_FOLD maintenance continue to
+converge hot pages after this bounded first pass.
 
 ## Root Changes
 

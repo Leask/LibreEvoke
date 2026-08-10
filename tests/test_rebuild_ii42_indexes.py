@@ -1,0 +1,312 @@
+import importlib.util
+from pathlib import Path
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SCRIPT_PATH = REPO_ROOT / 'scripts' / 'rebuild_ii42_indexes.py'
+
+
+def load_runner():
+    spec = importlib.util.spec_from_file_location(
+        'rebuild_ii42_indexes_tested',
+        SCRIPT_PATH,
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def semantic_index():
+    return {
+        'schema_name': 'search',
+        'index_name': 'documents_idx',
+        'index_regclass': 'search.documents_idx',
+        'table_schema_name': 'search',
+        'table_name': 'documents',
+        'table_regclass': 'search.documents',
+        'access_method': 'ii42',
+        'indexdef': (
+            'CREATE INDEX documents_idx ON search.documents USING ii42 '
+            '(body) WITH (method=lucene, idf_method=lucene, k1=1.5, '
+            'b=.75, delta=.5, field_aware=true, sae=true, '
+            "consistency='realtime', runtime_precision='fp32', "
+            "model='milestone', scoring_profile='p2')"
+        ),
+    }
+
+
+def test_semantic_rebuild_preserves_product_reloptions():
+    runner = load_runner()
+
+    result = runner.reloptions_sql(
+        semantic_index(),
+        semantic=True,
+        runtime_precision='fp16',
+    )
+
+    for expected in (
+        'field_aware = true',
+        "model = 'milestone'",
+        "scoring_profile = 'p2'",
+        'sae = true',
+        "consistency = 'eventual'",
+        "runtime_precision = 'fp16'",
+    ):
+        assert expected in result
+    for forbidden in (
+        'method',
+        'idf_method',
+        'k1',
+        'b =',
+        'delta',
+        "consistency = 'realtime'",
+        "runtime_precision = 'fp32'",
+    ):
+        assert forbidden not in result
+
+
+def test_extension_refresh_recreates_original_schema(monkeypatch, tmp_path):
+    runner = load_runner()
+    schemas = iter(['ii42_private', 'ii42_private'])
+    statements = []
+
+    monkeypatch.setattr(runner, 'extension_schema', lambda _db: next(schemas))
+    monkeypatch.setattr(
+        runner,
+        'psql',
+        lambda _db, sql, timeout=None: (statements.append(sql) or '', 0.0),
+    )
+    monkeypatch.setattr(runner, 'log_event', lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        runner,
+        'reconcile_extension_catalog',
+        lambda *_args, **_kwargs: None,
+    )
+
+    actual = runner.ensure_extension(
+        'postgres',
+        tmp_path / 'rebuild.jsonl',
+        refresh=True,
+    )
+
+    assert actual == 'ii42_private'
+    assert 'DROP EXTENSION ii42 CASCADE;' in statements
+    assert (
+        'CREATE EXTENSION IF NOT EXISTS ii42 '
+        'WITH SCHEMA "ii42_private";'
+    ) in statements
+    assert not any('WITH SCHEMA "public"' in sql for sql in statements)
+
+
+def test_extension_catalog_reconciles_to_package_default(
+    monkeypatch,
+    tmp_path,
+):
+    runner = load_runner()
+    states = iter(
+        [
+            {'installed': '0.2.0', 'default': '0.2.1'},
+            {'installed': '0.2.1', 'default': '0.2.1'},
+        ]
+    )
+    statements = []
+    contracts = []
+    events = []
+
+    monkeypatch.setattr(
+        runner,
+        'extension_version_state',
+        lambda _db: next(states),
+    )
+    monkeypatch.setattr(
+        runner,
+        'psql',
+        lambda _db, sql, timeout=None: (statements.append(sql) or '', 0.0),
+    )
+    monkeypatch.setattr(
+        runner,
+        'require_extension_catalog',
+        lambda db, schema: contracts.append((db, schema)),
+    )
+    monkeypatch.setattr(
+        runner,
+        'log_event',
+        lambda _path, event: events.append(event),
+    )
+
+    actual = runner.reconcile_extension_catalog(
+        'postgres',
+        'ii42_ext',
+        tmp_path / 'rebuild.jsonl',
+    )
+
+    assert actual == {'installed': '0.2.1', 'default': '0.2.1'}
+    assert statements == ["ALTER EXTENSION ii42 UPDATE TO '0.2.1';"]
+    assert contracts == [('postgres', 'ii42_ext')]
+    assert events == [
+        {
+            'event': 'extension_update',
+            'database': 'postgres',
+            'from_version': '0.2.0',
+            'to_version': '0.2.1',
+        }
+    ]
+
+
+def test_extension_catalog_contract_requires_owned_precision_overloads(
+    monkeypatch,
+):
+    runner = load_runner()
+    statements = []
+
+    def fake_psql(_db, sql, timeout=None):
+        statements.append(sql)
+        return '', 0.0
+
+    monkeypatch.setattr(runner, 'psql', fake_psql)
+
+    runner.require_extension_catalog('postgres', 'ii42_ext')
+
+    sql = statements[0]
+    for signature in runner.required_extension_signatures('ii42_ext'):
+        assert signature in sql
+    assert 'pg_catalog.pg_depend' in sql
+    assert "dependency.deptype = 'e'" in sql
+
+
+def test_extension_catalog_contract_fails_closed(monkeypatch):
+    runner = load_runner()
+
+    monkeypatch.setattr(
+        runner,
+        'psql',
+        lambda *_args, **_kwargs: (
+            '"ii42_ext".ii42_runtime_service_query_atoms(text,text,text)',
+            0.0,
+        ),
+    )
+
+    try:
+        runner.require_extension_catalog('postgres', 'ii42_ext')
+    except RuntimeError as exc:
+        assert 'catalog contract is incomplete' in str(exc)
+        assert 'ALTER EXTENSION ii42 UPDATE' in str(exc)
+    else:
+        raise AssertionError('incomplete extension catalog passed preflight')
+
+
+def test_ready_check_uses_catalog_not_heavy_status(monkeypatch):
+    runner = load_runner()
+    statements = []
+
+    def fake_psql(_db, sql, timeout=None):
+        statements.append(sql)
+        return 't', 0.0
+
+    monkeypatch.setattr(runner, 'psql', fake_psql)
+
+    assert runner.target_index_ready(
+        'postgres',
+        semantic_index(),
+        'reindex_current_sae',
+        'fp16',
+    )
+    sql = statements[0]
+    assert 'ii42_index_status' not in sql
+    assert 'indisvalid' in sql
+    assert 'indisready' in sql
+    assert 'runtime_precision=%' in sql
+
+
+def test_semantic_runtime_preflight_requires_local_query_runtime(monkeypatch):
+    runner = load_runner()
+    statements = []
+    results = iter(
+        [
+            ('enabled:api=26', 0.0),
+            ('available:linked:version=1.26.0', 0.0),
+        ]
+    )
+
+    def fake_psql(_db, sql, timeout=None):
+        statements.append((sql, timeout))
+        return next(results)
+
+    monkeypatch.setattr(runner, 'psql', fake_psql)
+
+    actual = runner.require_semantic_query_runtime('postgres', 'ii42_ext')
+
+    assert actual == {
+        'build_info': 'enabled:api=26',
+        'probe': 'available:linked:version=1.26.0',
+    }
+    assert statements == [
+        ('SELECT "ii42_ext"."ii42_onnxruntime_build_info"();', 60),
+        ('SELECT "ii42_ext"."ii42_onnxruntime_probe"();', 60),
+    ]
+
+
+def test_semantic_runtime_preflight_rejects_no_ort_binary(monkeypatch):
+    runner = load_runner()
+    statements = []
+
+    def fake_psql(_db, sql, timeout=None):
+        statements.append((sql, timeout))
+        return 'disabled', 0.0
+
+    monkeypatch.setattr(runner, 'psql', fake_psql)
+
+    try:
+        runner.require_semantic_query_runtime('postgres', 'public')
+    except RuntimeError as exc:
+        assert 'query-capable ii42 binary' in str(exc)
+    else:
+        raise AssertionError('no-ORT binary passed semantic preflight')
+    assert statements == [
+        ('SELECT "public"."ii42_onnxruntime_build_info"();', 60),
+    ]
+
+
+def test_rebuild_swaps_indexes_in_one_transaction(monkeypatch, tmp_path):
+    runner = load_runner()
+    idx = semantic_index()
+    statements = []
+    validations = []
+
+    monkeypatch.setattr(runner, 'table_exists', lambda *_args: True)
+    monkeypatch.setattr(runner, 'target_index_ready', lambda *_args: False)
+    monkeypatch.setattr(runner, 'index_exists', lambda *_args: True)
+    monkeypatch.setattr(runner, 'temp_index_name', lambda *_args: 'tmp_idx')
+    monkeypatch.setattr(runner, 'drop_leftover_temp', lambda *_args: None)
+    monkeypatch.setattr(runner, 'create_index_sql', lambda *_args: 'CREATE TEMP')
+    monkeypatch.setattr(
+        runner,
+        'validate_index',
+        lambda _db, _idx, name: validations.append(name),
+    )
+    monkeypatch.setattr(runner, 'log_event', lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        runner,
+        'psql',
+        lambda _db, sql, timeout=None: (statements.append(sql) or '', 0.0),
+    )
+
+    result = runner.rebuild_index(
+        'postgres',
+        idx,
+        'reindex_current_sae',
+        False,
+        tmp_path / 'rebuild.jsonl',
+        'fp16',
+    )
+
+    assert result == 'done'
+    assert validations == ['tmp_idx', 'documents_idx']
+    swap = next(sql for sql in statements if sql.startswith('BEGIN;'))
+    assert 'DROP INDEX "search"."documents_idx";' in swap
+    assert 'ALTER INDEX "search"."tmp_idx"' in swap
+    assert swap.endswith('COMMIT;')
+    assert not any(
+        sql.startswith('DROP INDEX "search"."documents_idx"')
+        for sql in statements
+    )

@@ -55,6 +55,29 @@ LEXICAL_ONLY_KEEP_KEYS = {
     'text_fold_diacritics',
     'field_aware',
 }
+SEMANTIC_KEEP_KEYS = {
+    'auto_preload',
+    'field_aware',
+    'model',
+    'model_path',
+    'atom_space',
+    'scoring_profile',
+}
+SEMANTIC_FORCED_KEYS = {
+    'sae',
+    'consistency',
+    'runtime_precision',
+}
+REQUIRED_EXTENSION_FUNCTIONS = (
+    ('ii42_runtime_service_query_atoms', 'text,text,text'),
+    ('ii42_runtime_service_query_atoms_batch', 'text,text,text[]'),
+    ('ii42_runtime_service_document_atoms_batch', 'text,text,text[]'),
+    ('ii42_runtime_service_atoms_batch_internal', 'text,text,text[]'),
+    (
+        'ii42_runtime_service_atoms_batch_internal',
+        'text,text,text,text[]',
+    ),
+)
 
 
 log_lock = threading.Lock()
@@ -239,21 +262,22 @@ def index_options(indexdef):
     return options
 
 
-def sql_bool_value(value):
-    normalized = str(value).strip().strip("'").lower()
-    return normalized in {'true', 'on', '1', 'yes'}
-
-
 def reloptions_sql(idx, semantic, runtime_precision):
     original = index_options(idx.get('indexdef') or '')
     if semantic:
-        options = [
-            'sae = true',
-            "consistency = 'eventual'",
-            f"runtime_precision = '{runtime_precision}'",
-        ]
-        if sql_bool_value(original.get('field_aware', 'false')):
-            options.append('field_aware = true')
+        options = []
+        for key, value in original.items():
+            if key in RESET_LEXICAL_ONLY_KEYS or key in SEMANTIC_FORCED_KEYS:
+                continue
+            if key in SEMANTIC_KEEP_KEYS:
+                options.append(f'{key} = {value}')
+        options.extend(
+            [
+                'sae = true',
+                "consistency = 'eventual'",
+                f"runtime_precision = '{runtime_precision}'",
+            ]
+        )
         return 'WITH (' + ', '.join(options) + ')'
 
     kept = []
@@ -418,8 +442,112 @@ def sql_literal(value):
     return "'" + value.replace("'", "''") + "'"
 
 
+def extension_version_state(db):
+    sql = """
+SELECT pg_catalog.json_build_object(
+    'installed', installed.extversion,
+    'default', available.default_version
+)::text
+FROM pg_catalog.pg_extension AS installed
+JOIN pg_catalog.pg_available_extensions AS available
+  ON available.name = installed.extname
+WHERE installed.extname = 'ii42';
+"""
+    out, _ = psql(db, sql)
+    if not out:
+        raise RuntimeError('ii42 extension version state is unavailable')
+    state = json.loads(out)
+    if not state.get('installed') or not state.get('default'):
+        raise RuntimeError(f'invalid ii42 extension version state: {state}')
+    return state
+
+
+def required_extension_signatures(extension_schema_name):
+    return [
+        f'{qname(extension_schema_name, name)}({arguments})'
+        for name, arguments in REQUIRED_EXTENSION_FUNCTIONS
+    ]
+
+
+def require_extension_catalog(db, extension_schema_name):
+    values = ', '.join(
+        f'({sql_literal(signature)})'
+        for signature in required_extension_signatures(
+            extension_schema_name
+        )
+    )
+    sql = f"""
+WITH required(signature) AS (
+    VALUES {values}
+), extension_object AS (
+    SELECT oid
+    FROM pg_catalog.pg_extension
+    WHERE extname = 'ii42'
+), resolved AS (
+    SELECT
+        required.signature,
+        pg_catalog.to_regprocedure(required.signature) AS procedure_oid
+    FROM required
+)
+SELECT COALESCE(
+    pg_catalog.string_agg(resolved.signature, ', ' ORDER BY resolved.signature)
+        FILTER (
+            WHERE resolved.procedure_oid IS NULL
+               OR NOT EXISTS (
+                    SELECT 1
+                    FROM pg_catalog.pg_depend AS dependency
+                    CROSS JOIN extension_object
+                    WHERE dependency.classid = 'pg_catalog.pg_proc'::regclass
+                      AND dependency.objid = resolved.procedure_oid
+                      AND dependency.refclassid =
+                          'pg_catalog.pg_extension'::regclass
+                      AND dependency.refobjid = extension_object.oid
+                      AND dependency.deptype = 'e'
+               )
+        ),
+    ''
+)
+FROM resolved;
+"""
+    missing, _ = psql(db, sql)
+    if missing:
+        raise RuntimeError(
+            'ii42 extension catalog contract is incomplete; missing or '
+            f'unowned functions: {missing}. Install one coherent package '
+            'and run ALTER EXTENSION ii42 UPDATE before rebuilding indexes.'
+        )
+
+
+def reconcile_extension_catalog(db, extension_schema_name, log_path):
+    state = extension_version_state(db)
+    if state['installed'] != state['default']:
+        psql(
+            db,
+            'ALTER EXTENSION ii42 UPDATE TO '
+            f"{sql_literal(state['default'])};",
+        )
+        log_event(
+            log_path,
+            {
+                'event': 'extension_update',
+                'database': db,
+                'from_version': state['installed'],
+                'to_version': state['default'],
+            },
+        )
+        state = extension_version_state(db)
+    if state['installed'] != state['default']:
+        raise RuntimeError(
+            'ii42 extension update did not reach the package default: '
+            f'{state}'
+        )
+    require_extension_catalog(db, extension_schema_name)
+    return state
+
+
 def ensure_extension(db, log_path, refresh):
     old_schema = extension_schema(db)
+    preferred = old_schema or 'public'
     if refresh and old_schema is not None:
         log_event(
             log_path,
@@ -429,12 +557,10 @@ def ensure_extension(db, log_path, refresh):
         old_schema = None
 
     if old_schema is not None:
+        reconcile_extension_catalog(db, old_schema, log_path)
         return old_schema
 
-    preferred = 'public'
-    if refresh and old_schema:
-        preferred = old_schema
-    for schema in [preferred, 'ii42_ext']:
+    for schema in dict.fromkeys([preferred, 'ii42_ext']):
         try:
             psql(db, f'CREATE SCHEMA IF NOT EXISTS {quote_ident(schema)};')
             psql(
@@ -445,6 +571,7 @@ def ensure_extension(db, log_path, refresh):
                 ),
             )
             actual = extension_schema(db)
+            reconcile_extension_catalog(db, actual, log_path)
             log_event(
                 log_path,
                 {'event': 'ensure_extension', 'database': db, 'schema': actual},
@@ -463,6 +590,27 @@ def ensure_extension(db, log_path, refresh):
                 },
             )
     raise RuntimeError('could not create ii42 extension')
+
+
+def require_semantic_query_runtime(db, extension_schema_name):
+    build_info_fn = qname(
+        extension_schema_name,
+        'ii42_onnxruntime_build_info',
+    )
+    probe_fn = qname(extension_schema_name, 'ii42_onnxruntime_probe')
+    build_info, _ = psql(db, f'SELECT {build_info_fn}();', timeout=60)
+    if not build_info.startswith('enabled:'):
+        raise RuntimeError(
+            'semantic rebuild requires a query-capable ii42 binary; '
+            f'ONNX Runtime build status is {build_info or "<empty>"}'
+        )
+    probe, _ = psql(db, f'SELECT {probe_fn}();', timeout=60)
+    if not probe.startswith('available:'):
+        raise RuntimeError(
+            'semantic rebuild requires a working local ONNX Runtime; '
+            f'probe status is {probe or "<empty>"}'
+        )
+    return {'build_info': build_info, 'probe': probe}
 
 
 def index_exists(db, idx):
@@ -504,56 +652,34 @@ def validate_catalog_index(db, idx, index_name):
         raise RuntimeError(f'index is not valid and ready: {index_regclass}')
 
 
-def validate_index(db, status_schema, idx, index_name, semantic):
-    if not semantic:
-        validate_catalog_index(db, idx, index_name)
-        return
-
-    status_fn = qname(status_schema, 'ii42_index_status')
-    index_regclass = qname(idx['schema_name'], index_name)
-    sql = (
-        "SELECT COALESCE(("
-        f"{status_fn}({sql_literal(index_regclass)}::regclass)"
-        "->>'query_ready')::boolean, false);"
-    )
-    deadline = time.monotonic() + 60
-    last = ''
-    while time.monotonic() < deadline:
-        last, _ = psql(db, sql)
-        if last == 't':
-            return True
-        time.sleep(1)
-    raise RuntimeError(f'index did not become query_ready: {last}')
+def validate_index(db, idx, index_name):
+    validate_catalog_index(db, idx, index_name)
 
 
-def target_index_ready(db, status_schema, idx, action, runtime_precision):
+def target_index_ready(db, idx, action, runtime_precision):
     semantic = action in SEMANTIC_ACTIONS
     if not semantic:
         return False
 
-    status_fn = qname(status_schema, 'ii42_index_status')
     schema_literal = sql_literal(idx['schema_name'])
     index_literal = sql_literal(idx['index_name'])
     precision_literal = sql_literal(runtime_precision)
     sql = (
-        "WITH target AS ("
-        "SELECT c.oid, am.amname "
+        "SELECT COALESCE(bool_or("
+        "am.amname = 'ii42' AND i.indisvalid AND i.indisready "
+        "AND 'sae=true' = ANY(COALESCE(c.reloptions, ARRAY[]::text[])) "
+        "AND COALESCE(("
+        "SELECT split_part(option, '=', 2) "
+        "FROM unnest(COALESCE(c.reloptions, ARRAY[]::text[])) option "
+        "WHERE option LIKE 'runtime_precision=%' LIMIT 1"
+        f"), 'fp16') = {precision_literal}"
+        "), false) "
         "FROM pg_class c "
         "JOIN pg_namespace n ON n.oid = c.relnamespace "
         "JOIN pg_am am ON am.oid = c.relam "
+        "JOIN pg_index i ON i.indexrelid = c.oid "
         f"WHERE n.nspname = {schema_literal} "
-        f"AND c.relname = {index_literal}"
-        "), status AS ("
-        "SELECT amname, "
-        f"{status_fn}(oid::regclass)"
-        " AS body FROM target"
-        ") "
-        "SELECT COALESCE(bool_or("
-        "amname = 'ii42' "
-        "AND COALESCE((body->>'sae_enabled')::boolean, false) "
-        "AND COALESCE((body->>'query_ready')::boolean, false) "
-        f"AND body#>>'{{options,runtime_precision}}' = {precision_literal}"
-        "), false) FROM status;"
+        f"AND c.relname = {index_literal};"
     )
     out, _ = psql(db, sql)
     return out == 't'
@@ -565,7 +691,6 @@ def drop_leftover_temp(db, idx, temp_name):
 
 def rebuild_index(
     db,
-    status_schema,
     idx,
     action,
     had_ii42_refresh,
@@ -584,7 +709,7 @@ def rebuild_index(
         )
         return 'skipped'
 
-    if target_index_ready(db, status_schema, idx, action, runtime_precision):
+    if target_index_ready(db, idx, action, runtime_precision):
         log_event(
             log_path,
             {
@@ -619,19 +744,20 @@ def rebuild_index(
         },
     )
     start = time.monotonic()
-    semantic = action in SEMANTIC_ACTIONS
     psql(db, create_index_sql(idx, create_name, action, runtime_precision))
-    validate_index(db, status_schema, idx, create_name, semantic)
+    validate_index(db, idx, create_name)
     if not direct_create and old_exists:
-        psql(db, f'DROP INDEX {qname(idx["schema_name"], idx["index_name"])};')
         psql(
             db,
             (
+                'BEGIN;\n'
+                f'DROP INDEX {qname(idx["schema_name"], idx["index_name"])};\n'
                 f'ALTER INDEX {qname(idx["schema_name"], create_name)} '
-                f'RENAME TO {quote_ident(idx["index_name"])};'
+                f'RENAME TO {quote_ident(idx["index_name"])};\n'
+                'COMMIT;'
             ),
         )
-        validate_index(db, status_schema, idx, idx['index_name'], semantic)
+        validate_index(db, idx, idx['index_name'])
     elapsed = time.monotonic() - start
     log_event(
         log_path,
@@ -720,13 +846,22 @@ def process_database(db, indexes, args, log_path):
             log_path,
             refresh=args.refresh_extension,
         )
+        if any(action in SEMANTIC_ACTIONS for _, action in runnable):
+            runtime = require_semantic_query_runtime(db, status_schema)
+            log_event(
+                log_path,
+                {
+                    'event': 'semantic_runtime_preflight',
+                    'database': db,
+                    **runtime,
+                },
+            )
         done = 0
         failed = 0
         for idx, action in sort_runnable(runnable, args):
             try:
                 result = rebuild_index(
                     db,
-                    status_schema,
                     idx,
                     action,
                     args.refresh_extension,

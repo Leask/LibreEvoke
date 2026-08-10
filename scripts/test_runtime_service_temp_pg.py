@@ -238,6 +238,42 @@ def runtime_http_request(
     return body
 
 
+def assert_runtime_connection_capacity(port: int, capacity: int) -> None:
+    idle_sockets: list[socket.socket] = []
+    overflow: socket.socket | None = None
+
+    try:
+        for _ in range(capacity):
+            idle_sockets.append(
+                socket.create_connection(('127.0.0.1', port), timeout=2)
+            )
+        time.sleep(0.1)
+        overflow = socket.create_connection(
+            ('127.0.0.1', port),
+            timeout=2,
+        )
+        response = overflow.recv(4096)
+        if b' 503 ' not in response:
+            raise AssertionError(
+                'runtime server did not enforce its connection cap: '
+                f'{response!r}'
+            )
+        time.sleep(1.2)
+        idle_sockets[0].settimeout(2)
+        expired_response = idle_sockets[0].recv(4096)
+        if expired_response and b' 400 ' not in expired_response:
+            raise AssertionError(
+                'runtime server did not expire an idle connection: '
+                f'{expired_response!r}'
+            )
+    finally:
+        if overflow is not None:
+            overflow.close()
+        for connection in idle_sockets:
+            connection.close()
+    time.sleep(0.1)
+
+
 def run_cpp_runtime_server_probe(
     runtime_server_binary: Path,
     socket_dir: Path,
@@ -279,6 +315,10 @@ def run_cpp_runtime_server_probe(
             '1',
             '--request-timeout-s',
             '120',
+            '--max-connections',
+            '8',
+            '--connection-idle-timeout-s',
+            '1',
         ],
         cwd=REPO_ROOT,
         text=True,
@@ -287,6 +327,7 @@ def run_cpp_runtime_server_probe(
     )
     try:
         wait_http_ready(base_url, process)
+        assert_runtime_connection_capacity(runtime_port, 8)
         status, health = http_json('GET', f'{base_url}/health')
         if (
             status != 200
@@ -854,7 +895,8 @@ def runtime_service_sql(
             OR (
                 service_status->>'document_response_slots_in_use'
             )::int <> 0
-            OR (service_status->>'document_queue_limit')::int <> 16
+            OR (service_status->>'document_queue_limit')::int
+                <> (service_status->>'document_worker_limit')::int
             OR (service_status->>'document_worker_limit')::int
                 <> {worker_count - 1}
             OR jsonb_array_length(
@@ -1115,7 +1157,9 @@ def run_concurrent_runtime_queries(socket_dir: Path, port: int) -> None:
         raise AssertionError(
             f'document response slots were not released: {status}'
         )
-    if int(status.get('document_queue_limit', 0)) != 16:
+    if int(status.get('document_queue_limit', 0)) != int(
+        status.get('document_worker_limit', -1)
+    ):
         raise AssertionError(f'document queue limit missing: {status}')
     if int(status.get('document_worker_limit', 0)) <= 0:
         raise AssertionError(f'document worker limit missing: {status}')
@@ -2162,7 +2206,7 @@ def run_batch_request_validation_probe(
         ),
         (
             'packed text limit',
-            ['a' * 40_000, 'b' * 40_000],
+            ['a' * 600_000, 'b' * 600_000],
             'transport limit',
         ),
     ]

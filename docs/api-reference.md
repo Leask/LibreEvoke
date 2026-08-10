@@ -213,6 +213,13 @@ These functions report or control checked-root markers, relation page warming,
 optional HOT_FOLD residency, bounded workspace, and shared runtime state. They
 do not expose posting storage or a second mutation authority.
 
+`ii42_index_preload(...)` is exact for indexes within
+`ii42.prewarm_max_bytes` and bounded for larger indexes. Its result reports
+the selected scope, page budget, and touched page count. Exact preload checks
+the complete COW closure. Bounded preload checks the published manifest and
+query contract but deliberately does not materialize an index-sized closure;
+query readers still validate every COW object they access.
+
 `ii42_runtime_cache_clear()` is revoked from `PUBLIC`. Clearing disposable
 residency may change cold latency but cannot change results.
 

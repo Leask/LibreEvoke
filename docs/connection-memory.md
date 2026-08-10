@@ -56,7 +56,7 @@ The relevant postmaster settings are:
 | `ii42.runtime_max_batch_size` | `128` | Local runtime text batch limit and default remote service batch cap. This is a deployment throughput knob, not model identity. |
 | `ii42.runtime_document_pipeline_depth` | `16` | Builder-level active document runtime batches per backend, from 1 through 4096. Effective depth is capped by the sum of the local runtime outstanding window and configured remote accelerator `weight` windows. Completed batches may retire out of order into a bounded reorder buffer before the builder applies them to the index in original sequence order. |
 | `ii42.runtime_accelerators` | `[]` | JSON array of optional remote II-42 runtime services. Service objects accept optional positive integer `weight` as a per-service outstanding request window hint from 1 through 4096 and optional positive integer `max_batch_size` as that service's request cap; a service without `weight` starts as one schedulable slot, and shared accelerator metrics are capped at 64 services. |
-| `ii42.runtime_liveness_timeout` | `5min` | Per-run liveness guard; `0` disables it. |
+| `ii42.runtime_liveness_timeout` | `5min` | Per-run liveness guard for local runtime execution and already-submitted remote accelerator requests; `0` disables it. Remote connect/send I/O still uses short transport timeouts. |
 | `ii42.control_database` | `postgres` | Optional override for the stable, connectable database used for runtime initialization and cluster maintenance discovery. |
 | `ii42.onnxruntime_session_cache_size` | `1` | Sessions retained per worker; `0` releases after each request. |
 | `ii42.onnxruntime_intra_op_threads` | `0` | Automatic per-worker CPU allocation; positive values set an explicit cap. |
@@ -100,9 +100,12 @@ the readable root and reports a blocker rather than forcing swap.
 
 ## Prewarming
 
-Current indexes always read page-native relation state. Prewarming scans the
-checked root through PostgreSQL shared buffers and records a small root marker;
-it may also warm an exact derived HOT_FOLD.
+Current indexes always read page-native relation state. Prewarming records a
+small checked-root marker and warms relation pages through PostgreSQL shared
+buffers. It warms the exact reachable set only when that set fits
+`ii42.prewarm_max_bytes`; larger indexes use a bounded roots-and-payload pass
+so startup cannot cycle the entire shared-buffer cache. It may also warm an
+exact derived HOT_FOLD.
 
 ```sql
 SELECT ii42_index_preload(

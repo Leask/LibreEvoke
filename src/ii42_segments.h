@@ -10,7 +10,8 @@
 #define II42_SEGMENT_MANIFEST_VERSION UINT16_C(12)
 #define II42_SEGMENT_MANIFEST_MAX_SEGMENTS UINT32_C(1024)
 #define II42_SEGMENT_MANIFEST_MAX_RETIRED_RANGES UINT32_C(64)
-#define II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM UINT32_C(32)
+#define II42_TERM_DIRECTORY_LEGACY_MAX_EXTENTS_PER_TERM UINT32_C(32)
+#define II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM UINT32_C(64)
 #define II42_SEGMENT_CONTRACT_HASH_BYTES 32U
 #define II42_DOCUMENT_FINGERPRINT_BYTES 16U
 #define II42_SEGMENT_PAGE_HEADER_SIZE 64U
@@ -960,6 +961,24 @@ void ii42_term_fold_bundle_free(ii42_term_fold_bundle *bundle);
 
 ii42_status ii42_term_fold_bundle_validate(
     const ii42_term_fold_bundle *bundle
+);
+
+/*
+ * Advance one exact neutral fold from already-decoded term-local extents.
+ * Every extent may use local document ids plus a map/base, but must contain
+ * postings for term_id only. This lets page-native maintenance read one term
+ * without materializing the complete source segment payload.
+ */
+ii42_status ii42_term_fold_bundle_advance_neutral_extents(
+    const ii42_segment_manifest *manifest,
+    uint32_t term_id,
+    const ii42_posting_extent *tail_extents,
+    size_t tail_extent_count,
+    const ii42_term_fold_bundle *prior_bundle,
+    uint64_t prior_coverage_sequence,
+    uint64_t owner_manifest_id,
+    uint64_t coverage_sequence,
+    ii42_term_fold_bundle *bundle_out
 );
 
 ii42_status ii42_term_fold_bundle_serialize(

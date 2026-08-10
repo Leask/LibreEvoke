@@ -133,7 +133,7 @@ Build the PostgreSQL 18 image used by the release workflow:
 
 ```bash
 scripts/build_release_docker_image.sh \
-    --version 0.2.0 \
+    --version 0.2.1 \
     --image-tag ii42:local-pg18
 
 docker run -d \
@@ -151,7 +151,10 @@ make PG_CONFIG=/path/to/pg_config install
 make PG_CONFIG=/path/to/pg_config installcheck
 ```
 
-ONNX Runtime is required only for `sae = true`. See
+Source builds require ONNX Runtime by default so a query-serving installation
+cannot silently omit SAE inference. A lexical-only diagnostic build must opt
+out explicitly with `II42_ENABLE_ONNXRUNTIME=0`; do not install that build on a
+PostgreSQL server that serves `sae = true` indexes. See
 [Contribution](docs/contribution.md) for build and validation details.
 Source installs do not download a model implicitly; install a checkout at the
 compiled shared-data path or configure an override before using SAE.

@@ -2287,12 +2287,31 @@ test_term_directory_roundtrip_and_validation(void)
     );
     ASSERT_TRUE(restored.extents[5].posting_offset == 1);
 
+    ii42_term_directory_free(&restored);
     mutated = malloc(size);
     ASSERT_TRUE(mutated != NULL);
     memcpy(mutated, bytes, size);
     test_write_u32_le(
         mutated + 20,
-        II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM / 2
+        II42_TERM_DIRECTORY_LEGACY_MAX_EXTENTS_PER_TERM
+    );
+    test_write_u64_le(mutated + 48, 0);
+    test_write_u64_le(
+        mutated + 48,
+        test_term_directory_checksum(mutated, size)
+    );
+    ASSERT_STATUS_OK(ii42_term_directory_deserialize(
+        mutated,
+        size,
+        &manifest,
+        &restored
+    ));
+    ii42_term_directory_free(&restored);
+
+    memcpy(mutated, bytes, size);
+    test_write_u32_le(
+        mutated + 20,
+        II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM + 1
     );
     test_write_u64_le(mutated + 48, 0);
     test_write_u64_le(
@@ -6207,6 +6226,77 @@ test_empty_term_cow_external_closure(void)
 }
 
 static void
+test_initial_folded_term_cow_tree(void)
+{
+    ii42_segment_manifest manifest;
+    ii42_term_cow_tree tree;
+    ii42_segment_object_ref fold_refs[3] = {{0}};
+    ii42_term_cow_record record;
+
+    ii42_segment_manifest_init(&manifest);
+    ii42_term_cow_tree_init(&tree);
+    manifest.manifest_id = 41;
+    manifest.max_sequence = 9;
+    manifest.statistics_epoch = 41;
+    manifest.visible_document_count = 9;
+    manifest.document_slot_count = 9;
+    manifest.vocab_size = 3;
+    manifest.doc_frequencies = calloc(
+        manifest.vocab_size,
+        sizeof(*manifest.doc_frequencies)
+    );
+    ASSERT_TRUE(manifest.doc_frequencies != NULL);
+    manifest.doc_frequencies[1] = 2;
+    manifest.doc_frequencies[2] = 1;
+    initialize_test_object_ref(
+        &fold_refs[1],
+        II42_SEGMENT_OBJECT_NEUTRAL_FOLD,
+        100,
+        2,
+        manifest.manifest_id,
+        901
+    );
+    fold_refs[2] = fold_refs[1];
+
+    ASSERT_STATUS_OK(ii42_term_cow_tree_build_initial_folds(
+        &manifest,
+        NULL,
+        fold_refs,
+        &tree
+    ));
+    ASSERT_STATUS_OK(ii42_term_cow_tree_validate(&tree));
+    ASSERT_STATUS_OK(ii42_term_cow_tree_lookup(&tree, 1, &record));
+    ASSERT_TRUE(record.raw_document_frequency == 2);
+    ASSERT_TRUE(record.extent_count == 0);
+    ASSERT_TRUE(
+        (record.flags & II42_TERM_COW_RECORD_FLAG_NEUTRAL_FOLD) != 0
+    );
+    ASSERT_TRUE(record.neutral_fold_coverage == manifest.max_sequence);
+    ASSERT_TRUE(ii42_segment_object_ref_equal(
+        &record.neutral_fold,
+        &fold_refs[1]
+    ));
+    ASSERT_STATUS_OK(ii42_term_cow_tree_lookup(&tree, 2, &record));
+    ASSERT_TRUE(ii42_segment_object_ref_equal(
+        &record.neutral_fold,
+        &fold_refs[2]
+    ));
+
+    memset(&fold_refs[2], 0, sizeof(fold_refs[2]));
+    ASSERT_TRUE(
+        ii42_term_cow_tree_build_initial_folds(
+            &manifest,
+            NULL,
+            fold_refs,
+            &tree
+        ) == II42_ERR_FORMAT
+    );
+
+    ii42_term_cow_tree_free(&tree);
+    ii42_segment_manifest_free(&manifest);
+}
+
+static void
 test_term_cow_neutral_fold_patch(void)
 {
     ii42_segment_manifest old_manifest;
@@ -6597,6 +6687,8 @@ test_term_cow_external_append_patch(void)
     cow_visit_counts visit_counts = {0};
     uint32_t *materialized_frequencies = NULL;
     uint32_t next_block = 500;
+    uint8_t *compact_leaf_bytes = NULL;
+    size_t compact_leaf_size = 0;
 
     initialize_term_cow_test_manifests(
         &old_manifest,
@@ -6656,6 +6748,14 @@ test_term_cow_external_append_patch(void)
         NULL,
         &ancestor
     ));
+    ASSERT_STATUS_OK(ii42_term_cow_tree_prepare_object_for_storage(
+        &ancestor,
+        1,
+        &compact_leaf_bytes,
+        &compact_leaf_size
+    ));
+    ASSERT_TRUE(compact_leaf_size < 8192);
+    free(compact_leaf_bytes);
     bind_term_cow_test_tree(
         &ancestor,
         old_manifest.manifest_id,
@@ -7959,6 +8059,60 @@ test_term_cow_tree_incremental_append(void)
     ASSERT_TRUE(
         restored.ref.kind == II42_TERM_COW_OBJECT_LEAF
     );
+    {
+        const size_t header_size = 64;
+        const size_t record_size = 248;
+        const size_t extent_size = 32;
+        uint32_t record_count = test_read_u32_le(bytes + 12);
+        size_t fixed_size = header_size +
+            (size_t) record_count * record_size;
+        size_t stored_extent_count =
+            (size - fixed_size) /
+            ((size_t) record_count * extent_size);
+        size_t copied_extent_count = stored_extent_count <
+            II42_TERM_DIRECTORY_LEGACY_MAX_EXTENTS_PER_TERM
+            ? stored_extent_count
+            : II42_TERM_DIRECTORY_LEGACY_MAX_EXTENTS_PER_TERM;
+        size_t legacy_size = fixed_size +
+            (size_t) record_count *
+                II42_TERM_DIRECTORY_LEGACY_MAX_EXTENTS_PER_TERM *
+                extent_size;
+        uint8_t *legacy = calloc(1, legacy_size);
+
+        ASSERT_TRUE(legacy != NULL);
+        memcpy(legacy, bytes, fixed_size);
+        for (uint32_t record_index = 0;
+             record_index < record_count;
+             record_index++)
+        {
+            memcpy(
+                legacy + fixed_size +
+                    (size_t) record_index *
+                        II42_TERM_DIRECTORY_LEGACY_MAX_EXTENTS_PER_TERM *
+                        extent_size,
+                bytes + fixed_size +
+                    (size_t) record_index *
+                        stored_extent_count *
+                        extent_size,
+                copied_extent_count * extent_size
+            );
+        }
+        test_write_u64_le(legacy + 32, legacy_size);
+        test_write_u64_le(legacy + 56, 0);
+        test_write_u64_le(
+            legacy + 56,
+            test_term_cow_checksum(legacy, legacy_size)
+        );
+        ASSERT_STATUS_OK(ii42_term_cow_object_deserialize(
+            legacy,
+            legacy_size,
+            &restored
+        ));
+        ASSERT_TRUE(
+            restored.ref.kind == II42_TERM_COW_OBJECT_LEAF
+        );
+        free(legacy);
+    }
     mutated = malloc(size);
     ASSERT_TRUE(mutated != NULL);
     memcpy(mutated, bytes, size);
@@ -14712,6 +14866,7 @@ main(void)
     test_segment_payload_merge_and_directory_replacement();
     test_segment_read_view_matches_expanded_index();
     test_empty_term_cow_external_closure();
+    test_initial_folded_term_cow_tree();
     test_term_cow_neutral_fold_patch();
     test_term_cow_external_append_patch();
     test_term_cow_external_replace_patch();

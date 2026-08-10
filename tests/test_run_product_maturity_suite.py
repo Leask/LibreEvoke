@@ -331,7 +331,17 @@ def test_maturity_suite_uses_only_current_catalog_stages(
     )
 
     assert run_product_maturity_suite.main() == 0
-    assert all('upgrade' not in name.lower() for name in commands)
+    upgrade_steps = [
+        name for name in commands
+        if 'upgrade' in name.lower()
+    ]
+    assert upgrade_steps == ['isolated direct catalog upgrade smoke']
+    assert commands[upgrade_steps[0]] == [
+        run_product_maturity_suite.sys.executable,
+        'scripts/test_extension_catalog_upgrade_temp_pg.py',
+        '--pg-bin',
+        str(args.pg_bin),
+    ]
     assert commands['product Python unit tests'] == [
         run_product_maturity_suite.sys.executable,
         '-m',

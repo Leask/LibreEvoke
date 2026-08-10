@@ -514,7 +514,8 @@ ii42_am_mutation_publish_cow_manifest(
     const ii42_segment_manifest *next_manifest,
     const ii42_segment_cow_result *cow_result,
     bool seal_pending,
-    bool require_exact_frontiers
+    bool require_exact_frontiers,
+    bool publish_fsm_handoff
 )
 {
     ii42_am_meta_page latest_meta;
@@ -652,11 +653,14 @@ ii42_am_mutation_publish_cow_manifest(
                  */
                 XLogFlush(publish_lsn);
             }
-            ii42_segment_pages_publish_fsm_handoff(
-                index_relation,
-                next_manifest->manifest_id,
-                cow_result
-            );
+            if (publish_fsm_handoff)
+            {
+                ii42_segment_pages_publish_fsm_handoff(
+                    index_relation,
+                    next_manifest->manifest_id,
+                    cow_result
+                );
+            }
             published = true;
         }
     }

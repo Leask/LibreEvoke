@@ -7,6 +7,7 @@
 #include <signal.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -46,9 +47,11 @@ constexpr int MAX_BATCH_SIZE = 512;
 constexpr int DEFAULT_WORKER_COUNT = 1;
 constexpr int MAX_WORKER_COUNT = 128;
 constexpr int MAX_QUEUE_DEPTH = 1024;
+constexpr int DEFAULT_CONNECTION_IDLE_TIMEOUT_S = 30;
+constexpr int MAX_CONNECTIONS = 4096;
 constexpr int LISTEN_BACKLOG = 1024;
-constexpr size_t DEFAULT_MAX_REQUEST_BYTES = 1U << 20;
-constexpr size_t RUNTIME_TRANSPORT_MAX_BYTES = 65535;
+constexpr size_t DEFAULT_MAX_REQUEST_BYTES = 8U << 20;
+constexpr size_t RUNTIME_TRANSPORT_MAX_BYTES = 1U << 20;
 constexpr const char *JSON_CONTENT_TYPE = "application/json";
 constexpr const char *RUNTIME_ABI = "ii42_p2_unified_text_atoms_v2";
 constexpr const char *BPE_PATTERN =
@@ -75,6 +78,8 @@ struct Options {
     int request_timeout_s = 300;
     int worker_count = DEFAULT_WORKER_COUNT;
     int max_queue_depth = 0;
+    int max_connections = 0;
+    int connection_idle_timeout_s = DEFAULT_CONNECTION_IDLE_TIMEOUT_S;
     size_t max_request_bytes = DEFAULT_MAX_REQUEST_BYTES;
     int intra_op_threads = 0;
 };
@@ -825,11 +830,13 @@ public:
                 if (U_FAILURE(status)) {
                     break;
                 }
-                append_piece(
+                if (!append_piece(
                     utf16_slice_to_utf8(utf16, start, end),
                     content_limit,
                     tokens
-                );
+                )) {
+                    break;
+                }
             }
             uregex_close(pattern);
         } catch (...) {
@@ -1036,7 +1043,7 @@ private:
         return output;
     }
 
-    void append_piece(
+    bool append_piece(
         const std::string &piece,
         int content_limit,
         std::vector<int64_t> &tokens
@@ -1087,12 +1094,11 @@ private:
                 throw std::runtime_error("BPE token is absent from vocabulary");
             }
             if (static_cast<int>(tokens.size()) >= content_limit) {
-                throw std::runtime_error(
-                    "semantic input exceeds the configured window limit"
-                );
+                return false;
             }
             tokens.push_back(found->second);
         }
+        return true;
     }
 
     std::unordered_map<std::string, int> vocabulary_;
@@ -2586,12 +2592,31 @@ std::string model_body(const RuntimeBatcher &batcher)
     return dump_json(root.get());
 }
 
+struct ActiveConnectionGuard {
+    explicit ActiveConnectionGuard(
+        std::shared_ptr<std::atomic<int>> active_connections
+    ) : active_connections_(std::move(active_connections))
+    {
+    }
+
+    ~ActiveConnectionGuard()
+    {
+        active_connections_->fetch_sub(1, std::memory_order_relaxed);
+    }
+
+private:
+    std::shared_ptr<std::atomic<int>> active_connections_;
+};
+
 void handle_connection(
     int fd,
     std::shared_ptr<RuntimeBatcher> batcher,
-    size_t max_request_bytes
+    size_t max_request_bytes,
+    std::shared_ptr<std::atomic<int>> active_connections
 )
 {
+    ActiveConnectionGuard connection_guard(std::move(active_connections));
+
     for (;;) {
         try {
             HttpRequest request = read_request(fd, max_request_bytes);
@@ -2666,6 +2691,26 @@ void handle_connection(
     close(fd);
 }
 
+bool configure_connection_socket(int fd, int idle_timeout_s)
+{
+    timeval timeout{};
+
+    timeout.tv_sec = idle_timeout_s;
+    return setsockopt(
+        fd,
+        SOL_SOCKET,
+        SO_RCVTIMEO,
+        &timeout,
+        sizeof(timeout)
+    ) == 0 && setsockopt(
+        fd,
+        SOL_SOCKET,
+        SO_SNDTIMEO,
+        &timeout,
+        sizeof(timeout)
+    ) == 0;
+}
+
 void handle_signal(int)
 {
     stop_requested = 1;
@@ -2719,6 +2764,8 @@ void print_help(const char *program)
         << "  --request-timeout-s N\n"
         << "  --worker-count N\n"
         << "  --max-queue-depth N\n"
+        << "  --max-connections N\n"
+        << "  --connection-idle-timeout-s N\n"
         << "  --max-request-bytes N\n"
         << "  --intra-op-threads N\n";
 }
@@ -2791,6 +2838,16 @@ Options parse_args(int argc, char **argv)
                 require_value("--max-queue-depth"),
                 "--max-queue-depth"
             );
+        } else if (arg == "--max-connections") {
+            options.max_connections = parse_positive_int(
+                require_value("--max-connections"),
+                "--max-connections"
+            );
+        } else if (arg == "--connection-idle-timeout-s") {
+            options.connection_idle_timeout_s = parse_positive_int(
+                require_value("--connection-idle-timeout-s"),
+                "--connection-idle-timeout-s"
+            );
         } else if (arg == "--max-request-bytes") {
             options.max_request_bytes = static_cast<size_t>(
                 parse_positive_int(
@@ -2821,6 +2878,14 @@ int main(int argc, char **argv)
             options,
             std::move(model)
         );
+        auto active_connections = std::make_shared<std::atomic<int>>(0);
+        int max_connections = options.max_connections > 0
+            ? std::clamp(options.max_connections, 1, MAX_CONNECTIONS)
+            : std::clamp(
+                batcher->queue_capacity() + batcher->worker_count() * 2,
+                64,
+                MAX_CONNECTIONS
+            );
 
         signal(SIGINT, handle_signal);
         signal(SIGTERM, handle_signal);
@@ -2853,11 +2918,37 @@ int main(int argc, char **argv)
                     "accept failed: " + std::string(std::strerror(errno))
                 );
             }
+            int previous_connections = active_connections->fetch_add(
+                1,
+                std::memory_order_relaxed
+            );
+            if (previous_connections >= max_connections) {
+                active_connections->fetch_sub(1, std::memory_order_relaxed);
+                if (configure_connection_socket(
+                        client_fd,
+                        options.connection_idle_timeout_s)) {
+                    write_error(
+                        client_fd,
+                        503,
+                        "connection capacity exhausted"
+                    );
+                }
+                close(client_fd);
+                continue;
+            }
+            if (!configure_connection_socket(
+                    client_fd,
+                    options.connection_idle_timeout_s)) {
+                active_connections->fetch_sub(1, std::memory_order_relaxed);
+                close(client_fd);
+                continue;
+            }
             std::thread(
                 handle_connection,
                 client_fd,
                 batcher,
-                options.max_request_bytes
+                options.max_request_bytes,
+                active_connections
             ).detach();
         }
         return 0;

@@ -23,16 +23,10 @@
 #define II42_AM_SEMANTIC_BUILD_FIXED_WORKSPACE_BYTES \
     (UINT64_C(32) * 1024 * 1024)
 #define II42_AM_REBUILD_ID_SHIFT 11U
-#define II42_AM_REBUILD_SEGMENT_TARGET_BYTES \
-    ((size_t) 1008 * 1024 * 1024)
-
-StaticAssertDecl(
-    II42_AM_REBUILD_SEGMENT_TARGET_BYTES < MaxAllocSize,
-    "rebuild segment payloads must fit in one PostgreSQL allocation"
-);
-
-void
-ii42_am_rebuild_output_release(ii42_am_rebuild_output *output)
+static void
+ii42_am_rebuild_output_release_materialized_sources(
+    ii42_am_rebuild_output *output
+)
 {
     if (output == NULL)
     {
@@ -42,23 +36,42 @@ ii42_am_rebuild_output_release(ii42_am_rebuild_output *output)
     if (output->doc_tids != NULL)
     {
         pfree(output->doc_tids);
+        output->doc_tids = NULL;
     }
     if (output->index_bytes != NULL)
     {
         free(output->index_bytes);
+        output->index_bytes = NULL;
+        output->index_bytes_len = 0;
     }
     if (output->segment_semantic_postings != NULL)
     {
-        pfree(output->segment_semantic_postings);
+        free(output->segment_semantic_postings);
+        output->segment_semantic_postings = NULL;
+        output->segment_semantic_posting_count = 0;
     }
     if (output->segment_semantic_input_fingerprints != NULL)
     {
         pfree(output->segment_semantic_input_fingerprints);
+        output->segment_semantic_input_fingerprints = NULL;
+        output->segment_semantic_input_fingerprint_count = 0;
     }
     if (output->index_valid)
     {
         ii42_index_free(&output->index);
+        output->index_valid = false;
     }
+}
+
+void
+ii42_am_rebuild_output_release(ii42_am_rebuild_output *output)
+{
+    if (output == NULL)
+    {
+        return;
+    }
+
+    ii42_am_rebuild_output_release_materialized_sources(output);
     memset(output, 0, sizeof(*output));
 }
 
@@ -89,7 +102,7 @@ void
 ii42_am_publish_replacement_segments(
     Relation indexRelation,
     ForkNumber fork_number,
-    const ii42_am_rebuild_output *replacement,
+    ii42_am_rebuild_output *replacement,
     const uint8 contract_hash[II42_SEGMENT_CONTRACT_HASH_BYTES],
     uint16 cache_epoch,
     uint16 flags,
@@ -101,8 +114,6 @@ ii42_am_publish_replacement_segments(
         ii42_segment_manifest manifest;
         ii42_segment_query_contract query_contract;
         ii42_segment_payload payload;
-        ii42_segment_payload *payloads;
-        uint32 payload_count;
         ii42_document_version_record *versions;
     } *cleanup;
     ii42_segment_read_root root;
@@ -336,97 +347,7 @@ ii42_am_publish_replacement_segments(
                     );
                 }
             }
-            status = ii42_segment_payload_partition_contiguous(
-                &cleanup->payload,
-                first_segment_id,
-                II42_AM_REBUILD_SEGMENT_TARGET_BYTES,
-                &cleanup->payloads,
-                &cleanup->payload_count
-            );
-            if (status != II42_OK || cleanup->payload_count == 0)
-            {
-                ereport(
-                    ERROR,
-                    (
-                        errmsg("failed to partition ii42 rebuild payload"),
-                        errdetail(
-                            "Validation failed: %s.",
-                            ii42_strerror(status)
-                        )
-                    )
-                );
-            }
-            if (cleanup->payload_count >
-                II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM)
-            {
-                ereport(
-                    ERROR,
-                    (
-                        errmsg(
-                            "ii42 rebuild requires too many initial "
-                            "segments"
-                        ),
-                        errdetail(
-                            "The rebuild produced %u segments, but the "
-                            "term directory supports at most %u extents "
-                            "per term.",
-                            cleanup->payload_count,
-                            II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM
-                        )
-                    )
-                );
-            }
-            manifest->segment_count = cleanup->payload_count;
-            manifest->segments = calloc(
-                manifest->segment_count,
-                sizeof(*manifest->segments)
-            );
-            if (manifest->segments == NULL)
-            {
-                ereport(ERROR, (errmsg("out of memory")));
-            }
-            for (uint32 payload_index = 0;
-                 payload_index < cleanup->payload_count;
-                 payload_index++)
-            {
-                const ii42_segment_payload *payload =
-                    &cleanup->payloads[payload_index];
-                ii42_segment_descriptor *segment =
-                    &manifest->segments[payload_index];
-                uint64 segment_document_length = 0;
-
-                segment->segment_id = payload->segment_id;
-                segment->min_sequence =
-                    (uint64) payload->document_id_base + 1;
-                segment->max_sequence =
-                    (uint64) payload->document_id_base +
-                    payload->local_document_count;
-                segment->document_count = payload->local_document_count;
-                segment->first_document_slot =
-                    payload->document_id_base;
-                segment->document_slot_count =
-                    payload->local_document_count;
-                segment->posting_count = payload->posting_count;
-                segment->semantic_state_count =
-                    payload->semantic_state_count;
-                segment->flags =
-                    II42_SEGMENT_FLAG_SEALED |
-                    II42_SEGMENT_FLAG_LEXICAL;
-                if (replacement->segment_sae)
-                {
-                    segment->flags |= II42_SEGMENT_FLAG_SEMANTIC;
-                }
-                for (uint32 version_index = 0;
-                     version_index < payload->version_count;
-                     version_index++)
-                {
-                    segment_document_length +=
-                        payload->versions[version_index].document_length;
-                }
-                segment->total_document_length = segment_document_length;
-            }
-            active_l0_segment_id =
-                first_segment_id + cleanup->payload_count;
+            active_l0_segment_id = first_segment_id;
         }
         manifest->total_document_length = total_document_length;
         status = ii42_segment_query_contract_build(
@@ -447,17 +368,39 @@ ii42_am_publish_replacement_segments(
                 )
             );
         }
-        ii42_segment_pages_write_sealed_bundle_fork(
-            indexRelation,
-            fork_number,
-            manifest,
-            &cleanup->query_contract,
-            manifest->segment_count == 0 ? NULL : cleanup->payloads,
-            manifest->segment_count,
-            active_l0_segment_id,
-            manifest->max_sequence + 1,
-            &root
-        );
+        /*
+         * Payloads and the query contract now own every value needed by the
+         * page writer. Drop the corpus-sized source index, semantic posting
+         * map, TID map, and fingerprints before serialized publication.
+         */
+        ii42_am_rebuild_output_release_materialized_sources(replacement);
+        if (replacement->num_docs == 0)
+        {
+            ii42_segment_pages_write_sealed_bundle_fork(
+                indexRelation,
+                fork_number,
+                manifest,
+                &cleanup->query_contract,
+                NULL,
+                0,
+                active_l0_segment_id,
+                manifest->max_sequence + 1,
+                &root
+            );
+        }
+        else
+        {
+            ii42_segment_pages_write_initial_folded_bundle_fork(
+                indexRelation,
+                fork_number,
+                manifest,
+                &cleanup->query_contract,
+                &cleanup->payload,
+                active_l0_segment_id,
+                manifest->max_sequence + 1,
+                &root
+            );
+        }
         ii42_am_publish_rebuild_meta(
             indexRelation,
             fork_number,
@@ -474,18 +417,6 @@ ii42_am_publish_replacement_segments(
         if (cleanup->versions != NULL)
         {
             pfree(cleanup->versions);
-        }
-        if (cleanup->payloads != NULL)
-        {
-            for (uint32 payload_index = 0;
-                 payload_index < cleanup->payload_count;
-                 payload_index++)
-            {
-                ii42_segment_payload_free(
-                    &cleanup->payloads[payload_index]
-                );
-            }
-            free(cleanup->payloads);
         }
         ii42_segment_payload_free(&cleanup->payload);
         ii42_segment_query_contract_free(&cleanup->query_contract);

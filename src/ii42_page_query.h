@@ -11,7 +11,9 @@
 typedef struct ii42_page_query_stats
 {
     uint64 materialized_query_bytes;
+    uint64 term_at_a_time_score_bytes;
     uint64 posting_block_metadata_reads;
+    uint64 posting_block_metadata_cache_bytes;
     uint64 posting_block_reads;
     uint64 document_block_reads;
     uint64 blocks_considered;
@@ -30,6 +32,8 @@ typedef struct ii42_page_query_stats
     uint32 max_document_block_records;
     float nonoccurrence_base_score;
     bool materialized_query_path;
+    bool term_at_a_time_query_path;
+    bool ordered_block_query_path;
     bool positive_topk_complete;
     bool topk_complete;
 } ii42_page_query_stats;

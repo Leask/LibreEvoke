@@ -31,7 +31,8 @@ typedef struct ii42_segment_cow_result
 typedef enum ii42_segment_cow_write_outcome
 {
     II42_SEGMENT_COW_WRITE_WRITTEN = 0,
-    II42_SEGMENT_COW_WRITE_READER_FENCE_REQUIRED
+    II42_SEGMENT_COW_WRITE_READER_FENCE_REQUIRED,
+    II42_SEGMENT_COW_WRITE_PREPARED_READER_FENCE_REQUIRED
 } ii42_segment_cow_write_outcome;
 
 typedef struct ii42_segment_page_reuse_arena
@@ -98,6 +99,18 @@ typedef struct ii42_segment_query_term
     uint32 extent_capacity;
 } ii42_segment_query_term;
 
+#define II42_SEGMENT_QUERY_PAGE_VALIDATION_CACHE_SIZE UINT32_C(16384)
+
+/*
+ * A published segment page is immutable while the query root is pinned.
+ * Remember pages whose application checksum has already been verified so
+ * repeated small range reads do not checksum the same 8 KiB payload again.
+ */
+typedef struct ii42_segment_query_page_validation_cache
+{
+    uint32 block_keys[II42_SEGMENT_QUERY_PAGE_VALIDATION_CACHE_SIZE];
+} ii42_segment_query_page_validation_cache;
+
 /*
  * Bounded ownership for one foreground v3 query. Immutable corpus data and
  * linked L0 stay in relation pages and PostgreSQL shared buffers. Query-time
@@ -109,7 +122,36 @@ typedef struct ii42_segment_query_context
     ii42_segment_read_root root;
     ii42_segment_manifest manifest;
     ii42_segment_query_contract query_contract;
+    ii42_segment_query_page_validation_cache *page_validation_cache;
+    const uint32 *resident_document_lengths;
+    uint64 resident_document_length_count;
 } ii42_segment_query_context;
+
+#define II42_SEGMENT_QUERY_DOCUMENT_NODE_CACHE_SIZE UINT32_C(8)
+
+/*
+ * Query-local COW reader. Only immutable radix nodes are retained; leaves and
+ * document records continue to stream one fixed-size score block at a time.
+ */
+typedef struct ii42_segment_query_document_reader
+{
+    Relation index_relation;
+    ii42_document_cow_object root_object;
+    ii42_document_cow_object node_cache[
+        II42_SEGMENT_QUERY_DOCUMENT_NODE_CACHE_SIZE
+    ];
+    uint64 node_cache_age[
+        II42_SEGMENT_QUERY_DOCUMENT_NODE_CACHE_SIZE
+    ];
+    uint64 access_clock;
+    uint32 published_block_high_watermark;
+    uint64 max_owner_manifest_id;
+    ii42_segment_query_page_validation_cache *page_validation_cache;
+    bool node_cache_valid[
+        II42_SEGMENT_QUERY_DOCUMENT_NODE_CACHE_SIZE
+    ];
+    bool initialized;
+} ii42_segment_query_document_reader;
 
 typedef struct ii42_segment_lexicon_prefix_match
 {
@@ -118,9 +160,14 @@ typedef struct ii42_segment_lexicon_prefix_match
     char *token;
 } ii42_segment_lexicon_prefix_match;
 
-#define II42_SEGMENT_QUERY_TERM_MAX_RUNS UINT32_C(16)
+#define II42_SEGMENT_QUERY_TERM_FOLD_MAX_RUNS UINT32_C(4)
+#define II42_SEGMENT_QUERY_TERM_MAX_RUNS \
+    (II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM + \
+     II42_SEGMENT_QUERY_TERM_FOLD_MAX_RUNS)
 #define II42_SEGMENT_QUERY_BLOCK_MAX_POSTINGS \
     (UINT32_C(1) << II42_DEFAULT_POSTING_BLOCK_SHIFT)
+#define II42_SEGMENT_QUERY_BLOCK_RECORD_WINDOW UINT32_C(32)
+#define II42_SEGMENT_QUERY_POSTING_WINDOW UINT32_C(16384)
 
 typedef enum ii42_segment_query_run_source
 {
@@ -377,11 +424,11 @@ void ii42_segment_pages_load_document_record(
 
 /*
  * Read one fixed-size global document block through one bounded COW walk.
- * This is the foreground scorer path; per-posting radix lookups are not.
  */
 void ii42_segment_pages_load_query_document_block(
     Relation index_relation,
     const ii42_segment_query_context *context,
+    ii42_segment_query_document_reader *reader,
     uint32 block_id,
     ii42_segment_query_document_block *block_out
 );
@@ -396,6 +443,27 @@ void ii42_segment_pages_visit_document_records(
     const ii42_segment_manifest *manifest,
     ii42_segment_document_record_visitor visitor,
     void *visitor_context
+);
+
+/* Query-pinned variant that reuses page and radix validation state. */
+void ii42_segment_pages_visit_query_document_records(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    ii42_segment_query_document_reader *reader,
+    ii42_segment_document_record_visitor visitor,
+    void *visitor_context
+);
+
+/*
+ * Load a complete immutable document-length vector from sealed payload
+ * metadata when the manifest proves that every live slot has one version and
+ * no retirement history. Mutable or ambiguous generations return false so the
+ * caller can use the authoritative document COW tree instead.
+ */
+bool ii42_segment_pages_load_query_document_lengths(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    uint32 *document_lengths
 );
 
 /*
@@ -426,6 +494,14 @@ void ii42_segment_pages_load_document_summary(
     uint64 *live_document_count_out,
     uint64 *semantic_pending_count_out,
     int64 *earliest_retry_after_out
+);
+
+/* Read corpus-wide document length bounds from the COW root summary. */
+void ii42_segment_pages_load_document_length_extrema(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    ii42_document_cow_length_extrema *extrema_out
 );
 
 /*
@@ -531,6 +607,16 @@ void ii42_segment_pages_load_query_term_block_record(
     ii42_posting_block_record *record_out
 );
 
+uint32 ii42_segment_pages_load_query_term_block_records(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_segment_query_term_plan *plan,
+    uint32 run_index,
+    uint32 first_block_index,
+    ii42_posting_block_record *records_out,
+    uint32 record_capacity
+);
+
 /* Read and validate one fixed-size posting block from a term plan. */
 void ii42_segment_pages_load_query_term_block(
     Relation index_relation,
@@ -539,6 +625,32 @@ void ii42_segment_pages_load_query_term_block(
     uint32 run_index,
     uint32 block_index,
     ii42_segment_query_block *block_out
+);
+
+/* Load postings for a descriptor already checked by the block cursor. */
+void ii42_segment_pages_load_query_term_block_from_record(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_segment_query_term_plan *plan,
+    uint32 run_index,
+    uint32 block_index,
+    const ii42_posting_block_record *source_record,
+    ii42_segment_query_block *block_out
+);
+
+/*
+ * Read one bounded, contiguous posting window without materializing a run.
+ * Payload-local identifiers are globalized before return.
+ */
+uint32 ii42_segment_pages_load_query_term_posting_window(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_segment_query_term_plan *plan,
+    uint32 run_index,
+    uint64 first_posting_index,
+    uint32 *document_slots_out,
+    ii42_posting_value *values_out,
+    uint32 posting_capacity
 );
 
 /*
@@ -736,6 +848,22 @@ void ii42_segment_pages_write_sealed_bundle_fork(
     const ii42_segment_query_contract *query_contract,
     const ii42_segment_payload *payloads,
     size_t payload_count,
+    uint64 active_l0_segment_id,
+    uint64 next_sequence,
+    ii42_segment_read_root *root_out
+);
+
+/*
+ * Publish a rebuild directly as complete, size-bounded term folds. The
+ * document COW directory remains the version authority; no initial immutable
+ * payload segment is retained. Later mutations use the normal L0/tail path.
+ */
+void ii42_segment_pages_write_initial_folded_bundle_fork(
+    Relation index_relation,
+    ForkNumber fork_number,
+    ii42_segment_manifest *manifest,
+    const ii42_segment_query_contract *query_contract,
+    const ii42_segment_payload *payload,
     uint64 active_l0_segment_id,
     uint64 next_sequence,
     ii42_segment_read_root *root_out

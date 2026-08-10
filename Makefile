@@ -162,6 +162,7 @@ II42_EXTENSION_VERSION := $(shell sed -n \
     "s/^default_version = '\(.*\)'$$/\1/p" ii42.control)
 DATA = \
     sql/ii42--$(II42_EXTENSION_VERSION).sql
+DATA += $(wildcard sql/ii42--*--$(II42_EXTENSION_VERSION).sql)
 REGRESS = ii42_integration
 
 II42_RUNTIME_SERVER := build/ii42-runtime-server
@@ -200,19 +201,18 @@ PG_CPPFLAGS += \
     -DII42_PACKAGED_MODEL_PATH='"$(II42_PACKAGED_MODEL_PATH)"'
 SHLIB_LINK += $(ICU_LIBS) $(DL_LIBS)
 
-II42_ENABLE_ONNXRUNTIME ?= auto
-ONNXRUNTIME_AVAILABLE := $(shell \
-    pkg-config --exists libonnxruntime 2>/dev/null && echo 1 || echo 0)
-ifeq ($(II42_ENABLE_ONNXRUNTIME),auto)
-ifeq ($(ONNXRUNTIME_AVAILABLE),1)
-II42_ENABLE_ONNXRUNTIME := 1
-else
-II42_ENABLE_ONNXRUNTIME := 0
-$(warning Building ii42 without ONNX Runtime CPU support because \
-pkg-config libonnxruntime was not found.)
+II42_ENABLE_ONNXRUNTIME ?= 1
+ifneq ($(II42_ENABLE_ONNXRUNTIME),0)
+ifneq ($(II42_ENABLE_ONNXRUNTIME),1)
+$(error II42_ENABLE_ONNXRUNTIME must be 0 or 1)
 endif
 endif
 
+II42_CLEAN_ONLY_GOALS := clean clean-ii42-runtime-server
+II42_BUILD_GOALS := $(if $(MAKECMDGOALS),\
+    $(filter-out $(II42_CLEAN_ONLY_GOALS),$(MAKECMDGOALS)),default)
+
+ifneq ($(strip $(II42_BUILD_GOALS)),)
 ifeq ($(II42_ENABLE_ONNXRUNTIME),1)
 ONNXRUNTIME_CPPFLAGS := $(shell pkg-config --cflags libonnxruntime 2>/dev/null)
 ONNXRUNTIME_LIBS := $(shell pkg-config --libs libonnxruntime 2>/dev/null)
@@ -235,6 +235,7 @@ else
 PG_LDFLAGS += -Wl,-rpath,\$$ORIGIN
 endif
 SHLIB_LINK += $(ONNXRUNTIME_LINK_LIBS)
+endif
 endif
 
 include $(PGXS)

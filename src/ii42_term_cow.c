@@ -413,20 +413,43 @@ ii42_term_cow_object_validate(const ii42_term_cow_object *object)
     }
 }
 
+static uint32_t
+ii42_term_cow_leaf_stored_extent_count(const ii42_term_cow_leaf *leaf)
+{
+    uint32_t stored_extent_count = 1;
+
+    for (uint32_t record_index = 0;
+         record_index < leaf->record_count;
+         record_index++)
+    {
+        if (leaf->records[record_index].extent_count > stored_extent_count)
+        {
+            stored_extent_count =
+                leaf->records[record_index].extent_count;
+        }
+    }
+    return stored_extent_count;
+}
+
 static size_t
 ii42_term_cow_object_size(const ii42_term_cow_object *object)
 {
+    uint32_t stored_extent_count;
+
     if (object->ref.kind == II42_TERM_COW_OBJECT_NODE)
     {
         return II42_TERM_COW_HEADER_SIZE +
             (size_t) object->value.node.child_count *
                 II42_TERM_COW_CHILD_SIZE;
     }
+    stored_extent_count = ii42_term_cow_leaf_stored_extent_count(
+        &object->value.leaf
+    );
     return II42_TERM_COW_HEADER_SIZE +
         (size_t) object->value.leaf.record_count *
             II42_TERM_COW_RECORD_SIZE +
         (size_t) object->value.leaf.record_count *
-            II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM *
+            stored_extent_count *
             II42_TERM_COW_EXTENT_SIZE;
 }
 
@@ -556,6 +579,10 @@ ii42_term_cow_object_encode(
     else
     {
         size_t records_offset = II42_TERM_COW_HEADER_SIZE;
+        uint32_t stored_extent_count =
+            ii42_term_cow_leaf_stored_extent_count(
+                &object->value.leaf
+            );
         size_t extents_offset =
             records_offset +
             (size_t) object->value.leaf.record_count *
@@ -625,7 +652,7 @@ ii42_term_cow_object_encode(
                 uint8_t *extent_bytes =
                     bytes + extents_offset +
                     ((size_t) record_index *
-                         II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM +
+                         stored_extent_count +
                      extent_index) * II42_TERM_COW_EXTENT_SIZE;
 
                 ii42_term_cow_write_u64(
@@ -1039,6 +1066,7 @@ ii42_term_cow_leaf_from_flat(
     uint32_t base_term_id,
     const ii42_term_directory *directory,
     const ii42_segment_manifest *manifest,
+    const ii42_segment_object_ref *fold_refs,
     ii42_term_cow_leaf *leaf_out,
     bool *nonempty_out
 )
@@ -1058,32 +1086,62 @@ ii42_term_cow_leaf_from_flat(
          record_index++)
     {
         uint32_t term_id = base_term_id + record_index;
-        uint64_t start = directory->term_offsets[term_id];
-        uint64_t end = directory->term_offsets[term_id + 1];
         ii42_term_cow_record *record = &leaf.records[record_index];
 
         record->term_id = term_id;
         record->raw_document_frequency =
             manifest->doc_frequencies[term_id];
-        record->extent_count = (uint32_t) (end - start);
+        if (fold_refs != NULL)
+        {
+            const ii42_segment_object_ref *fold_ref =
+                &fold_refs[term_id];
+
+            if (record->raw_document_frequency != 0)
+            {
+                if (!ii42_term_cow_object_ref_valid(
+                        fold_ref,
+                        II42_SEGMENT_OBJECT_NEUTRAL_FOLD) ||
+                    fold_ref->owner_manifest_id !=
+                        manifest->manifest_id)
+                {
+                    return II42_ERR_FORMAT;
+                }
+                record->flags |=
+                    II42_TERM_COW_RECORD_FLAG_NEUTRAL_FOLD;
+                record->neutral_fold_coverage =
+                    manifest->max_sequence;
+                record->neutral_fold = *fold_ref;
+            }
+            else if (!ii42_term_cow_object_ref_absent(fold_ref))
+            {
+                return II42_ERR_FORMAT;
+            }
+        }
+        else
+        {
+            uint64_t start = directory->term_offsets[term_id];
+            uint64_t end = directory->term_offsets[term_id + 1];
+
+            record->extent_count = (uint32_t) (end - start);
+            for (uint32_t extent_index = 0;
+                 extent_index < record->extent_count;
+                 extent_index++)
+            {
+                const ii42_term_extent_descriptor *source =
+                    &directory->extents[start + extent_index];
+                ii42_stable_term_extent *target =
+                    &record->extents[extent_index];
+
+                target->segment_id =
+                    manifest->segments[source->segment_index].segment_id;
+                target->kind = source->kind;
+                target->posting_offset = source->posting_offset;
+                target->posting_count = source->posting_count;
+            }
+        }
         nonempty = nonempty ||
             record->raw_document_frequency != 0 ||
             record->extent_count != 0;
-        for (uint32_t extent_index = 0;
-             extent_index < record->extent_count;
-             extent_index++)
-        {
-            const ii42_term_extent_descriptor *source =
-                &directory->extents[start + extent_index];
-            ii42_stable_term_extent *target =
-                &record->extents[extent_index];
-
-            target->segment_id =
-                manifest->segments[source->segment_index].segment_id;
-            target->kind = source->kind;
-            target->posting_offset = source->posting_offset;
-            target->posting_count = source->posting_count;
-        }
         if (ii42_term_cow_record_validate(record) != II42_OK)
         {
             return II42_ERR_FORMAT;
@@ -1177,11 +1235,12 @@ ii42_term_cow_build_parent_level(
     return II42_OK;
 }
 
-ii42_status
-ii42_term_cow_tree_build(
+static ii42_status
+ii42_term_cow_tree_build_internal(
     const ii42_term_directory *directory,
     const ii42_segment_manifest *manifest,
     const ii42_segment_object_ref *lexical_catalog,
+    const ii42_segment_object_ref *fold_refs,
     ii42_term_cow_tree *tree_out
 )
 {
@@ -1191,17 +1250,26 @@ ii42_term_cow_tree_build(
     size_t current_capacity = 0;
     ii42_status status;
 
-    if (directory == NULL || manifest == NULL || tree_out == NULL)
+    if (manifest == NULL || tree_out == NULL ||
+        ((directory == NULL) == (fold_refs == NULL)))
     {
         return II42_ERR_INVALID;
     }
-    status = ii42_term_directory_validate_logical(
-        directory,
-        manifest
-    );
-    if (status != II42_OK)
+    if (directory != NULL)
     {
-        return status;
+        status = ii42_term_directory_validate_logical(
+            directory,
+            manifest
+        );
+        if (status != II42_OK)
+        {
+            return status;
+        }
+    }
+    else if (manifest->vocab_size > 0 &&
+             manifest->doc_frequencies == NULL)
+    {
+        return II42_ERR_FORMAT;
     }
     if (lexical_catalog != NULL &&
         (!ii42_term_cow_object_ref_valid(
@@ -1228,6 +1296,7 @@ ii42_term_cow_tree_build(
             base_term_id,
             directory,
             manifest,
+            fold_refs,
             &object.value.leaf,
             &nonempty
         );
@@ -1362,6 +1431,40 @@ fail:
     free(current);
     ii42_term_cow_tree_free(&tree);
     return status;
+}
+
+ii42_status
+ii42_term_cow_tree_build(
+    const ii42_term_directory *directory,
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_object_ref *lexical_catalog,
+    ii42_term_cow_tree *tree_out
+)
+{
+    return ii42_term_cow_tree_build_internal(
+        directory,
+        manifest,
+        lexical_catalog,
+        NULL,
+        tree_out
+    );
+}
+
+ii42_status
+ii42_term_cow_tree_build_initial_folds(
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_object_ref *lexical_catalog,
+    const ii42_segment_object_ref *fold_refs,
+    ii42_term_cow_tree *tree_out
+)
+{
+    return ii42_term_cow_tree_build_internal(
+        NULL,
+        manifest,
+        lexical_catalog,
+        fold_refs,
+        tree_out
+    );
 }
 
 static ii42_status
@@ -5306,16 +5409,38 @@ ii42_term_cow_object_deserialize(
     {
         size_t records_offset = II42_TERM_COW_HEADER_SIZE;
         size_t extents_offset;
+        size_t fixed_size;
+        size_t extents_size;
+        size_t extent_stride;
+        size_t stored_max_extents_per_term;
 
         if (level != 0 || key > UINT32_MAX ||
             count == 0 || count > II42_TERM_COW_LEAF_TERMS)
         {
             return II42_ERR_FORMAT;
         }
-        expected_size = II42_TERM_COW_HEADER_SIZE +
-            (size_t) count * II42_TERM_COW_RECORD_SIZE +
+        fixed_size = II42_TERM_COW_HEADER_SIZE +
+            (size_t) count * II42_TERM_COW_RECORD_SIZE;
+        if (size < fixed_size)
+        {
+            return II42_ERR_FORMAT;
+        }
+        extents_size = size - fixed_size;
+        extent_stride = (size_t) count * II42_TERM_COW_EXTENT_SIZE;
+        if (extent_stride == 0 || extents_size % extent_stride != 0)
+        {
+            return II42_ERR_FORMAT;
+        }
+        stored_max_extents_per_term = extents_size / extent_stride;
+        if (stored_max_extents_per_term == 0 ||
+            stored_max_extents_per_term >
+                II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM)
+        {
+            return II42_ERR_FORMAT;
+        }
+        expected_size = fixed_size +
             (size_t) count *
-                II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM *
+                stored_max_extents_per_term *
                 II42_TERM_COW_EXTENT_SIZE;
         if (expected_size != size)
         {
@@ -5375,13 +5500,13 @@ ii42_term_cow_object_deserialize(
                 return II42_ERR_FORMAT;
             }
             for (uint32_t extent_index = 0;
-                 extent_index < II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM;
+                 extent_index < stored_max_extents_per_term;
                  extent_index++)
             {
                 const uint8_t *extent_bytes =
                     bytes + extents_offset +
                     ((size_t) record_index *
-                         II42_TERM_DIRECTORY_MAX_EXTENTS_PER_TERM +
+                         stored_max_extents_per_term +
                      extent_index) * II42_TERM_COW_EXTENT_SIZE;
                 ii42_stable_term_extent *extent =
                     &record->extents[extent_index];

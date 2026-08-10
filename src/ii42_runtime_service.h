@@ -13,7 +13,7 @@
 #define II42_RUNTIME_SERVICE_LOCK_INDEX 0
 #define II42_SHARED_PRELOAD_LOCK_INDEX 1
 #define II42_RUNTIME_SERVICE_MAGIC UINT32_C(0x52543249)
-#define II42_RUNTIME_SERVICE_VERSION 23
+#define II42_RUNTIME_SERVICE_VERSION 26
 #define II42_RUNTIME_SERVICE_TEXT_MAX_BYTES (1024 * 1024)
 #define II42_RUNTIME_SERVICE_RESULT_MAX_BYTES (4 * 1024 * 1024)
 #define II42_RUNTIME_SERVICE_ERROR_MAX_BYTES 2048
@@ -111,6 +111,9 @@ typedef struct Ii42RuntimeRequestHandle
     bool local_runtime_health_active;
     bool accelerator_active;
     bool active;
+    uint32 accelerator_retry_count;
+    TimestampTz accelerator_retry_after;
+    TimestampTz accelerator_deadline_at;
 } Ii42RuntimeRequestHandle;
 
 typedef struct ii42_runtime_service_worker
@@ -165,6 +168,19 @@ typedef struct ii42_runtime_accelerator_state
     uint32 consecutive_failures;
     uint64 successes;
     uint64 request_failures;
+    uint64 connect_failures;
+    uint64 read_failures;
+    uint64 status_failures;
+    uint64 backpressure_failures;
+    uint64 body_failures;
+    uint64 status_400_failures;
+    uint64 status_409_failures;
+    uint64 status_500_failures;
+    uint64 status_503_failures;
+    uint64 status_504_failures;
+    uint64 status_other_failures;
+    uint32 last_status_failure;
+    char last_status_body[256];
     double ewma_ms_per_text;
     double ewma_batch_ms;
     TimestampTz last_started_at;

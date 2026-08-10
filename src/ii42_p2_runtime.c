@@ -600,7 +600,7 @@ ii42_p2_merge_symbols(
     return merged;
 }
 
-static int32
+static bool
 ii42_p2_token_builder_append(
     Ii42P2TokenBuilder *builder,
     int32 token_id
@@ -610,16 +610,7 @@ ii42_p2_token_builder_append(
 
     if (builder->count >= builder->limit)
     {
-        ereport(
-            ERROR,
-            (
-                errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
-                errmsg("P2 semantic input exceeds the configured window limit"),
-                errdetail("content_tokens>%d", builder->limit),
-                errhint("Increase the model runtime max_windows setting or "
-                        "reduce the indexed input size.")
-            )
-        );
+        return false;
     }
     if (builder->count == builder->capacity)
     {
@@ -639,10 +630,10 @@ ii42_p2_token_builder_append(
         builder->capacity = new_capacity;
     }
     builder->values[builder->count++] = (int64) token_id;
-    return builder->count;
+    return true;
 }
 
-static void
+static bool
 ii42_p2_append_piece(
     Ii42P2TokenizerCache *cache,
     const char *piece,
@@ -739,8 +730,12 @@ ii42_p2_append_piece(
                 )
             );
         }
-        ii42_p2_token_builder_append(builder, entry->token_id);
+        if (!ii42_p2_token_builder_append(builder, entry->token_id))
+        {
+            return false;
+        }
     }
+    return true;
 }
 
 void
@@ -823,12 +818,15 @@ ii42_p2_tokenize_roberta_windows(
             end,
             &piece_length
         );
-        ii42_p2_append_piece(
+        if (!ii42_p2_append_piece(
             cache,
             piece,
             piece_length,
             &builder
-        );
+        ))
+        {
+            break;
+        }
     }
     if (U_FAILURE(status))
     {

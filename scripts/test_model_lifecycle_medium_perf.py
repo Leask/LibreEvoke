@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -54,6 +55,20 @@ def parse_args() -> argparse.Namespace:
         help='Optional JSON output path in addition to stdout.',
     )
     parser.add_argument('--port', type=int, default=55433)
+    parser.add_argument(
+        '--observe-build-rss',
+        action='store_true',
+        help='Sample build-backend RSS by pg_stat_activity phase.',
+    )
+    parser.add_argument(
+        '--require-native-timeout',
+        action='store_true',
+        help=(
+            'Require the fixed-atoms native query to exceed its deadline; '
+            'use only for corpora large enough to make the scorer run longer '
+            'than 10ms.'
+        ),
+    )
     return parser.parse_args()
 
 
@@ -111,6 +126,212 @@ def timed(
     return output
 
 
+def timed_statement_timeout_response(
+    metrics: dict[str, Any],
+    label: str,
+    psql_bin: Path,
+    socket_dir: Path,
+    port: int,
+    sql: str,
+    timeout_ms: int,
+    response_limit_ms: int,
+    require_timeout: bool,
+) -> None:
+    started = time.perf_counter()
+    result = subprocess.run(
+        psql_command(psql_bin, socket_dir, port),
+        text=True,
+        cwd=REPO_ROOT,
+        capture_output=True,
+        check=False,
+        input=(
+            f"SET statement_timeout = '{timeout_ms}ms';\n"
+            f'{sql}\n'
+        ),
+    )
+    elapsed_ms = round((time.perf_counter() - started) * 1000, 3)
+    diagnostics = f'{result.stdout}\n{result.stderr}'.lower()
+    if result.returncode == 0:
+        if require_timeout:
+            raise AssertionError(
+                'native query completed before the required statement '
+                f'timeout: {elapsed_ms}ms'
+            )
+        outcome = 'completed_before_timeout'
+    elif 'statement timeout' in diagnostics:
+        outcome = 'cancelled'
+    else:
+        raise AssertionError(
+            'native query failed for a reason other than statement timeout: '
+            f'returncode={result.returncode}, output={diagnostics.strip()}'
+        )
+    if outcome == 'cancelled' and elapsed_ms > response_limit_ms:
+        raise AssertionError(
+            'native query did not observe cancellation promptly: '
+            f'{elapsed_ms}ms > {response_limit_ms}ms'
+        )
+    metrics[f'{label}_ms'] = elapsed_ms
+    metrics[f'{label}_outcome'] = outcome
+    metrics[f'{label}_timeout_ms'] = timeout_ms
+    metrics[f'{label}_response_limit_ms'] = response_limit_ms
+
+
+def restart_postgres(
+    pg_ctl: Path,
+    data_dir: Path,
+    log_path: Path,
+    socket_dir: Path,
+    port: int,
+) -> float:
+    started = time.perf_counter()
+    run([
+        str(pg_ctl),
+        '-D',
+        str(data_dir),
+        '-l',
+        str(log_path),
+        '-o',
+        f'-k {socket_dir} -p {port}',
+        'restart',
+        '-m',
+        'fast',
+        '-w',
+    ])
+    return round((time.perf_counter() - started) * 1000, 3)
+
+
+def psql_command(
+    psql_bin: Path,
+    socket_dir: Path,
+    port: int,
+) -> list[str]:
+    return [
+        str(psql_bin),
+        '-X',
+        '-q',
+        '-t',
+        '-A',
+        '-h',
+        str(socket_dir),
+        '-p',
+        str(port),
+        '-d',
+        'postgres',
+        '-v',
+        'ON_ERROR_STOP=1',
+    ]
+
+
+def backend_phase_and_rss(
+    psql_bin: Path,
+    socket_dir: Path,
+    port: int,
+    application_name: str,
+) -> tuple[str, int] | None:
+    escaped_name = application_name.replace("'", "''")
+    activity = subprocess.run(
+        psql_command(psql_bin, socket_dir, port) + [
+            '-c',
+            (
+                'SELECT pid, query FROM pg_stat_activity '
+                f"WHERE application_name = '{escaped_name}' "
+                "AND backend_type = 'client backend' LIMIT 1"
+            ),
+        ],
+        text=True,
+        cwd=REPO_ROOT,
+        capture_output=True,
+        check=False,
+    )
+    if activity.returncode != 0 or not activity.stdout.strip():
+        return None
+    pid_text, _, phase = activity.stdout.strip().partition('|')
+    if not pid_text.isdigit():
+        return None
+    rss = subprocess.run(
+        ['ps', '-o', 'rss=', '-p', pid_text],
+        text=True,
+        cwd=REPO_ROOT,
+        capture_output=True,
+        check=False,
+    )
+    rss_text = rss.stdout.strip()
+    if rss.returncode != 0 or not rss_text.isdigit():
+        return None
+    if not phase.startswith('ii42 build:'):
+        phase = 'sql'
+    return phase, int(rss_text) * 1024
+
+
+def timed_with_backend_rss(
+    metrics: dict[str, Any],
+    label: str,
+    psql_bin: Path,
+    socket_dir: Path,
+    port: int,
+    sql: str,
+) -> str:
+    application_name = f'ii42_{label}'
+    environment = dict(os.environ)
+    environment['PGAPPNAME'] = application_name
+    started = time.perf_counter()
+    process = subprocess.Popen(
+        psql_command(psql_bin, socket_dir, port),
+        text=True,
+        cwd=REPO_ROOT,
+        env=environment,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    if process.stdin is None:
+        process.kill()
+        raise RuntimeError('failed to open psql input pipe')
+    process.stdin.write(sql)
+    process.stdin.close()
+
+    phase_peaks: dict[str, int] = {}
+    peak_rss = 0
+    sample_count = 0
+    while process.poll() is None:
+        sample = backend_phase_and_rss(
+            psql_bin,
+            socket_dir,
+            port,
+            application_name,
+        )
+        if sample is not None:
+            phase, rss_bytes = sample
+            phase_peaks[phase] = max(phase_peaks.get(phase, 0), rss_bytes)
+            peak_rss = max(peak_rss, rss_bytes)
+            sample_count += 1
+        time.sleep(0.02)
+
+    stdout = process.stdout.read() if process.stdout is not None else ''
+    stderr = process.stderr.read() if process.stderr is not None else ''
+    metrics[f'{label}_ms'] = round(
+        (time.perf_counter() - started) * 1000,
+        3,
+    )
+    metrics[f'{label}_rss'] = {
+        'peak_bytes': peak_rss,
+        'phase_peak_bytes': phase_peaks,
+        'samples': sample_count,
+    }
+    if process.returncode != 0:
+        if stdout:
+            print(stdout, file=sys.stderr)
+        if stderr:
+            print(stderr, file=sys.stderr)
+        raise subprocess.CalledProcessError(
+            process.returncode,
+            process.args,
+            output=stdout,
+            stderr=stderr,
+        )
+    return stdout.strip()
+
+
 def setup_sql(model_path: Path, docs: int) -> str:
     escaped_path = str(model_path).replace("'", "''")
     return f'''
@@ -166,6 +387,35 @@ def query_sql(query: str = 'cuda graph neural network optimization') -> str:
         'max_score', max(score)
     )
     FROM hits;
+    '''
+
+
+def encode_query_sql(
+    query: str = 'cuda graph neural network optimization',
+) -> str:
+    escaped_query = query.replace("'", "''")
+    return (
+        "SELECT ii42_encode_text_internal("
+        "'medium.docs_body_idx'::regclass, "
+        f"'{escaped_query}');"
+    )
+
+
+def native_query_sql(encoded: dict[str, Any], limit: int = 20) -> str:
+    dims = ','.join(str(int(value)) for value in encoded['atoms'])
+    weights = ','.join(str(float(value)) for value in encoded['weights'])
+    signature = str(encoded['runtime_signature']).replace("'", "''")
+    return f'''
+    SELECT count(*)
+    FROM ii42_index_semantic_query_native_internal(
+        'medium.docs_body_idx'::regclass,
+        ARRAY[{dims}]::int4[],
+        ARRAY[{weights}]::real[],
+        NULL::text[],
+        NULL::real[],
+        {limit},
+        '{signature}'
+    );
     '''
 
 
@@ -480,7 +730,12 @@ def main() -> None:
             ])
             started = True
 
-            timed(
+            build_timer = (
+                timed_with_backend_rss
+                if args.observe_build_rss
+                else timed
+            )
+            build_timer(
                 metrics,
                 'setup_and_native_index_build',
                 psql_bin,
@@ -488,9 +743,23 @@ def main() -> None:
                 args.port,
                 setup_sql(model_path, args.docs),
             )
+            metrics['index_bytes'] = int(psql(
+                psql_bin,
+                socket_dir,
+                args.port,
+                "SELECT pg_relation_size("
+                "'medium.docs_body_idx'::regclass);",
+            ))
+            metrics['cold_restart_ms'] = restart_postgres(
+                pg_ctl,
+                data_dir,
+                log_path,
+                socket_dir,
+                args.port,
+            )
             first_query = timed(
                 metrics,
-                'query_first',
+                'query_cold_after_restart',
                 psql_bin,
                 socket_dir,
                 args.port,
@@ -498,11 +767,64 @@ def main() -> None:
             )
             second_query = timed(
                 metrics,
-                'query_second',
+                'query_warm_repeat',
                 psql_bin,
                 socket_dir,
                 args.port,
                 query_sql(),
+            )
+            metrics['prewarm_restart_ms'] = restart_postgres(
+                pg_ctl,
+                data_dir,
+                log_path,
+                socket_dir,
+                args.port,
+            )
+            timed(
+                metrics,
+                'model_warmup_before_prewarm',
+                psql_bin,
+                socket_dir,
+                args.port,
+                "SELECT ii42_encode_text_internal("
+                "'medium.docs_body_idx'::regclass, "
+                "'cuda graph neural network optimization');",
+            )
+            metrics['prewarm_result'] = timed(
+                metrics,
+                'index_prewarm',
+                psql_bin,
+                socket_dir,
+                args.port,
+                "SELECT ii42_index_preload("
+                "'medium.docs_body_idx'::regclass);",
+            )
+            prewarmed_query = timed(
+                metrics,
+                'query_after_prewarm',
+                psql_bin,
+                socket_dir,
+                args.port,
+                query_sql(),
+            )
+            encoded_query = scalar_json(timed(
+                metrics,
+                'query_encoding',
+                psql_bin,
+                socket_dir,
+                args.port,
+                encode_query_sql(),
+            ))
+            timed_statement_timeout_response(
+                metrics,
+                'native_timeout_response',
+                psql_bin,
+                socket_dir,
+                args.port,
+                native_query_sql(encoded_query),
+                timeout_ms=10,
+                response_limit_ms=1000,
+                require_timeout=args.require_native_timeout,
             )
             initial_diagnostics = scalar_json(timed(
                 metrics,
@@ -514,6 +836,7 @@ def main() -> None:
             ))
             first_query_result = scalar_json(first_query)
             second_query_result = scalar_json(second_query)
+            prewarmed_query_result = scalar_json(prewarmed_query)
             require_query_rows(
                 'first query',
                 first_query_result,
@@ -522,6 +845,11 @@ def main() -> None:
             require_query_rows(
                 'second query',
                 second_query_result,
+                initial_diagnostics,
+            )
+            require_query_rows(
+                'prewarmed query',
+                prewarmed_query_result,
                 initial_diagnostics,
             )
             timed(
@@ -572,7 +900,7 @@ def main() -> None:
                 args.port,
                 assert_health_sql(args.docs),
             )
-            timed(
+            build_timer(
                 metrics,
                 'reindex',
                 psql_bin,
@@ -607,6 +935,7 @@ def main() -> None:
 
             metrics['first_query'] = first_query_result
             metrics['second_query'] = second_query_result
+            metrics['prewarmed_query'] = prewarmed_query_result
             metrics['initial_query_diagnostics'] = initial_diagnostics
             metrics['post_mutation_query'] = post_mutation_query_result
             metrics['post_mutation_query_diagnostics'] = (

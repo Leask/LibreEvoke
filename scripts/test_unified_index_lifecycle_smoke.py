@@ -4838,6 +4838,9 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                     == (
                         deferred_shared_preload['unified_warm_entries']
                         + deferred_shared_preload['hot_fold_entries']
+                        + deferred_shared_preload[
+                            'document_length_entries'
+                        ]
                     )
                 and deferred_shared_preload['ready_entries']
                     == deferred_shared_preload['entries']

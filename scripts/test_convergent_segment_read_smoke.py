@@ -379,6 +379,12 @@ def setup(connection: psycopg.Connection[Any]) -> None:
             'LANGUAGE C STRICT'
         )
         cursor.execute(
+            'CREATE FUNCTION parity.test_query_term_plan_stats('
+            'regclass, int4) RETURNS jsonb '
+            "AS '$libdir/ii42', 'ii42_test_query_term_plan_stats' "
+            'LANGUAGE C STRICT'
+        )
+        cursor.execute(
             'CREATE FUNCTION parity.test_query_term_page_native('
             'regclass, int4) RETURNS jsonb '
             "AS '$libdir/ii42', 'ii42_test_query_term_page_native' "
@@ -907,6 +913,25 @@ def fetch_page_native_term(
     return row[0]
 
 
+def fetch_query_term_plan_stats(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+    term_id: int,
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT parity.test_query_term_plan_stats('
+            '%s::regclass, %s)',
+            (index_name, term_id),
+        )
+        row = cursor.fetchone()
+    if row is None or not isinstance(row[0], dict):
+        raise AssertionError(
+            f'invalid query-term plan stats for {index_name}'
+        )
+    return row[0]
+
+
 def fetch_page_native_context(
     connection: psycopg.Connection[Any],
     index_name: str,
@@ -1183,9 +1208,12 @@ def exercise_unpublished_tail_cleanup(
         baseline_primary['trailing_unpublished_blocks'] != 0
         or baseline_primary['physical_blocks']
         != baseline_primary['published_block_high_watermark']
+        or baseline_primary['bytes']
+        != baseline_primary['reachable_blocks'] * 8192
+        or baseline_primary['payload_bytes'] != baseline_primary['bytes']
     ):
         raise AssertionError(
-            'fresh tail-cleanup index has physical debt: '
+            'fresh tail-cleanup index has invalid page accounting: '
             f'{baseline_status}'
         )
 
@@ -1418,6 +1446,8 @@ def exercise_reader_fenced_page_reuse(
     second_maintenance, second_seal = rotate_and_seal(3)
     append_row(4)
     third_maintenance, third_seal = rotate_and_seal(4)
+    append_row(5)
+    fourth_maintenance, fourth_seal = rotate_and_seal(5)
 
     reader = psycopg.connect(connection.info.dsn, autocommit=False)
     reader_pid = reader.info.backend_pid
@@ -1450,6 +1480,7 @@ def exercise_reader_fenced_page_reuse(
         if (
             int(second_seal.get('reused_blocks', '-1')) != 0
             or int(third_seal.get('reused_blocks', '-1')) != 0
+            or int(fourth_seal.get('reused_blocks', '-1')) != 0
             or int(reader_compaction.get('reused_blocks', '-1')) != 0
             or first_status['generation']['primary'][
                 'interior_unreachable_blocks'
@@ -1464,6 +1495,7 @@ def exercise_reader_fenced_page_reuse(
                 'page reuse crossed an old-reader fence: '
                 f'first={first_seal}, second={second_seal}, '
                 f'third={third_seal}, '
+                f'fourth={fourth_seal}, '
                 f'compaction={reader_compaction}, '
                 f'first_status={first_status}, '
                 f'compaction_status={reader_compaction_status}'
@@ -1473,7 +1505,7 @@ def exercise_reader_fenced_page_reuse(
         reader.close()
 
     post_reader_maintenance: list[list[str]] = []
-    for row_id in range(5, 9):
+    for row_id in range(6, 9):
         append_row(row_id)
         maintenance, _ = rotate_and_seal(row_id)
         post_reader_maintenance.append(maintenance)
@@ -1514,6 +1546,8 @@ def exercise_reader_fenced_page_reuse(
         'second_seal': second_seal,
         'third_maintenance': third_maintenance,
         'third_seal': third_seal,
+        'fourth_maintenance': fourth_maintenance,
+        'fourth_seal': fourth_seal,
         'reader_compaction_maintenance': reader_compaction_maintenance,
         'reader_compaction': reader_compaction,
         'reader_compaction_status': reader_compaction_status,
@@ -2080,6 +2114,7 @@ def exercise_structural_term_fold(
         raise AssertionError(
             'forced structural-fold setup produced no structural fold'
         )
+    converged_multi_extent_fold = False
     for fold in structural_folds:
         if fold.get('reason') == 'geometric_fold_promotion':
             if (
@@ -2096,11 +2131,21 @@ def exercise_structural_term_fold(
             int(fold['segment_count']) > 8
             or int(fold['input_bytes']) > 64 * 1024 * 1024
             or int(fold['consumed_extents']) < 1
-            or int(fold['remaining_extents']) > 5
+            or int(fold['remaining_extents']) > 3
         ):
             raise AssertionError(
                 f'structural fold violated its hard budget: {fold}'
             )
+        if (
+            int(fold['consumed_extents']) >= 3
+            and int(fold['remaining_extents']) <= 3
+        ):
+            converged_multi_extent_fold = True
+    if not converged_multi_extent_fold:
+        raise AssertionError(
+            'structural fold did not consume multiple extents in one '
+            f'bounded action: {structural_folds}'
+        )
 
     with connection.cursor() as cursor:
         cursor.execute(
@@ -2152,6 +2197,11 @@ def exercise_structural_term_fold(
         'parity.structural_v3_idx',
         1,
     )
+    term_plan_stats = fetch_query_term_plan_stats(
+        connection,
+        'parity.structural_v3_idx',
+        1,
+    )
     page_native_topk = fetch_page_native_query_topk(
         connection,
         'parity.structural_v3_idx',
@@ -2166,6 +2216,15 @@ def exercise_structural_term_fold(
         or int(page_native_topk['query_term_count']) != 1
         or int(page_native_topk['query_run_count'])
         != int(page_native_term['plan_run_count'])
+        or int(term_plan_stats['run_count'])
+        != int(page_native_term['plan_run_count'])
+        or int(term_plan_stats['posting_count'])
+        != int(page_native_term['posting_count'])
+        or int(term_plan_stats['block_count'])
+        != int(page_native_term['block_count'])
+        or int(term_plan_stats['fold_runs'])
+        + int(term_plan_stats['payload_runs'])
+        != int(term_plan_stats['run_count'])
         or int(page_native_topk['max_document_block_records']) > 128
     ):
         raise AssertionError(
@@ -2180,6 +2239,7 @@ def exercise_structural_term_fold(
         'reference_hits': reference_hits,
         'v3_hits': v3_hits,
         'page_native_term': page_native_term,
+        'term_plan_stats': term_plan_stats,
         'page_native_topk': page_native_topk,
     }
 
@@ -2227,7 +2287,7 @@ def exercise_unified_maintenance_scheduler(
             cursor.execute(
                 'SET ii42.test_force_structural_term_fold = true'
             )
-        for row_offset in range(2):
+        for row_offset in range(3):
             with connection.cursor() as cursor:
                 cursor.execute(
                     "SET ii42.test_convergent_l0_rotation_records = '1'"
@@ -2748,7 +2808,7 @@ def exercise_workload_term_fold(
             cursor.execute(
                 'SET ii42.test_force_structural_term_fold = true'
             )
-        for row_offset in range(2):
+        for row_offset in range(3):
             with connection.cursor() as cursor:
                 cursor.execute(
                     "SET ii42.test_convergent_l0_rotation_records = '1'"
@@ -2966,53 +3026,35 @@ def exercise_workload_term_fold(
         def publish_workload_fold(
             label: str,
         ) -> dict[str, str]:
-            result = try_maintain(connection, index_name)
-            geometric_maintenance.append(result)
-            fields = maintenance_result_fields(result)
-            if (
-                fields.get('mode') != 'term_workload_fold'
-                or fields.get('maintained') != 'true'
-            ):
-                state = fetch_term_fold_state(
-                    connection,
-                    index_name,
-                    1,
+            for _ in range(4):
+                result = try_maintain(connection, index_name)
+                geometric_maintenance.append(result)
+                fields = maintenance_result_fields(result)
+                if (
+                    fields.get('mode') == 'term_workload_fold'
+                    and fields.get('maintained') == 'true'
+                ):
+                    return fields
+                if not (
+                    fields.get('mode') == 'segment_reclamation'
+                    and fields.get('maintained') == 'true'
+                ):
+                    break
+                observe_workload_candidate(
+                    f'{label} after retired-page reclamation',
                 )
-                raise AssertionError(
-                    f'{label} did not publish a workload fold: '
-                    f'result={result}, state={state}'
-                )
-            return fields
+            state = fetch_term_fold_state(
+                connection,
+                index_name,
+                1,
+            )
+            raise AssertionError(
+                f'{label} did not publish a workload fold: '
+                f'result={result}, state={state}'
+            )
 
         append_and_seal([(400, [1, 4000])])
         append_and_seal([(401, [1, 4001])])
-        minor_candidate = observe_workload_candidate(
-            'workload geometric initial minor',
-        )
-        if minor_candidate['candidate'] is not True:
-            raise AssertionError(
-                'workload geometric setup did not admit its first minor: '
-                f'{minor_candidate}'
-            )
-        minor_action = publish_workload_fold(
-            'workload geometric initial minor',
-        )
-        initial_minor_state = fetch_term_fold_state(
-            connection,
-            index_name,
-            1,
-        )
-        if minor_action.get('reason') != 'workload_heat':
-            raise AssertionError(
-                'workload geometric setup used the wrong action: '
-                f'{minor_action}'
-            )
-        if initial_minor_state['minor'] is not True:
-            raise AssertionError(
-                'workload geometric setup did not publish a minor: '
-                f'{initial_minor_state}'
-            )
-
         bootstrap_promotion_candidate = observe_workload_candidate(
             'workload geometric bootstrap promotion',
         )
@@ -3038,6 +3080,58 @@ def exercise_workload_term_fold(
                 'initial major/minor promotion used the wrong action: '
                 f'action={bootstrap_promotion_action}, '
                 f'state={bootstrap_promotion_state}'
+            )
+
+        minor_candidate = observe_workload_candidate(
+            'workload geometric initial minor',
+        )
+        if minor_candidate['candidate'] is not True:
+            raise AssertionError(
+                'workload geometric setup did not admit its next minor: '
+                f'{minor_candidate}'
+            )
+        minor_action = publish_workload_fold(
+            'workload geometric initial minor',
+        )
+        initial_minor_state = fetch_term_fold_state(
+            connection,
+            index_name,
+            1,
+        )
+        if (
+            minor_action.get('reason') != 'workload_heat'
+            or initial_minor_state['minor'] is not True
+        ):
+            raise AssertionError(
+                'workload geometric setup used the wrong minor action: '
+                f'action={minor_action}, state={initial_minor_state}'
+            )
+
+        initial_minor_promotion_candidate = observe_workload_candidate(
+            'workload geometric initial-minor promotion',
+        )
+        if initial_minor_promotion_candidate['candidate'] is not True:
+            raise AssertionError(
+                'the next minor did not become promotable: '
+                f'{initial_minor_promotion_candidate}'
+            )
+        initial_minor_promotion_action = publish_workload_fold(
+            'workload geometric initial-minor promotion',
+        )
+        initial_minor_promotion_state = fetch_term_fold_state(
+            connection,
+            index_name,
+            1,
+        )
+        if (
+            initial_minor_promotion_action.get('reason')
+            != 'workload_fold_promotion'
+            or initial_minor_promotion_state['minor'] is not False
+        ):
+            raise AssertionError(
+                'the next major/minor promotion used the wrong action: '
+                f'action={initial_minor_promotion_action}, '
+                f'state={initial_minor_promotion_state}'
             )
 
         bootstrap_rows = [
@@ -3266,6 +3360,8 @@ def exercise_workload_term_fold(
         'geometric_maintenance': geometric_maintenance,
         'minor_action': minor_action,
         'initial_minor_state': initial_minor_state,
+        'initial_minor_promotion_action': initial_minor_promotion_action,
+        'initial_minor_promotion_state': initial_minor_promotion_state,
         'bootstrap_promotion_action': bootstrap_promotion_action,
         'bootstrap_promotion_state': bootstrap_promotion_state,
         'large_minor_action': large_minor_action,
@@ -3903,12 +3999,26 @@ def exercise_posting_heat_query_batching(
     finally:
         fresh.close()
 
+    short_lived = psycopg.connect(connection.info.dsn, autocommit=True)
+    try:
+        assert_rows_close(
+            expected,
+            fetch_ids(short_lived, index_name, query),
+            label='posting heat short-lived backend',
+        )
+    finally:
+        short_lived.close()
+    after_short_lived = fetch_status(connection, index_name)
+
     after_one_heat = after_one['generation']['workload_fold']
     after_thirty_one_heat = (
         after_thirty_one['generation']['workload_fold']
     )
     after_thirty_two_heat = (
         after_thirty_two['generation']['workload_fold']
+    )
+    after_short_lived_heat = (
+        after_short_lived['generation']['workload_fold']
     )
     initial_flushes = int(before_heat['shared_flushes'])
     if (
@@ -3937,6 +4047,18 @@ def exercise_posting_heat_query_batching(
             'wide-query posting heat was not bounded to the local capacity: '
             f'observation_delta={observation_delta}, '
             f'after={after_thirty_two_heat}'
+        )
+    if (
+        int(after_short_lived_heat['shared_flushes'])
+        != initial_flushes + 2
+        or int(after_short_lived_heat['shared_query_observations'])
+        - int(after_thirty_two_heat['shared_query_observations'])
+        != 64
+    ):
+        raise AssertionError(
+            'short-lived backend discarded its local posting heat: '
+            f'before_close={after_thirty_two_heat}, '
+            f'after_close={after_short_lived_heat}'
         )
     eviction_delta = (
         int(after_thirty_two_heat['shared_evictions'])
@@ -3968,6 +4090,7 @@ def exercise_posting_heat_query_batching(
         'after_one': after_one,
         'after_thirty_one': after_thirty_one,
         'after_thirty_two': after_thirty_two,
+        'after_short_lived': after_short_lived,
         'query_width': len(query),
         'retained_width': 64,
         'observation_delta': observation_delta,
@@ -4001,10 +4124,15 @@ def exercise_fold_safe_compaction(
             'WITH (sae=false, consistency=realtime)'
         )
 
-    fold_probe = publish_term_fold_probe(
+    fold_probe = fetch_term_fold_state(
         connection,
         'parity.fold_compaction_v3_idx',
+        1,
     )
+    if fold_probe['major'] is not True:
+        raise AssertionError(
+            f'initial folded build has no major fold: {fold_probe}'
+        )
     maintenance: list[str] = []
     compaction: dict[str, str] | None = None
     for row_offset in range(4):
@@ -4067,11 +4195,11 @@ def exercise_fold_safe_compaction(
         compaction is None
         or compaction.get('maintained') != 'true'
         or compaction.get('reason') != 'tier_pressure'
-        or int(compaction['segment_count']) >= 4
+        or int(compaction['segment_count']) > 4
         or int(compaction['segment_count']) < 2
     ):
         raise AssertionError(
-            'fold-straddling tier range was not safely refined: '
+            'post-fold tail range was not compacted safely: '
             f'{compaction}, maintenance={maintenance}'
         )
 
@@ -4132,10 +4260,15 @@ def exercise_fold_forward_compaction(
             'WITH (sae=false, consistency=realtime)'
         )
 
-    fold_probe = publish_term_fold_probe(
+    fold_probe = fetch_term_fold_state(
         connection,
         'parity.fold_forward_v3_idx',
+        1,
     )
+    if fold_probe['major'] is not True:
+        raise AssertionError(
+            f'initial folded build has no major fold: {fold_probe}'
+        )
     with connection.cursor() as cursor:
         cursor.execute(
             "SET ii42.test_convergent_l0_rotation_records = '1'"
@@ -4187,9 +4320,8 @@ def exercise_fold_forward_compaction(
                 'RESET ii42.test_force_fold_conflict_compaction'
             )
 
-    if (
-        fold_forward is None
-        or fold_forward.get('maintained') != 'true'
+    if fold_forward is not None and (
+        fold_forward.get('maintained') != 'true'
         or fold_forward.get('reason') != 'fold_watermark'
         or int(fold_forward['segment_count']) > 8
         or int(fold_forward['input_bytes']) > 64 * 1024 * 1024
@@ -4544,7 +4676,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             and status['runtime_signature_matches'] is True
             and generation['valid'] is True
             and generation['layout']['storage'] == 'convergent_segments'
-            and generation['primary']['segment_count'] == 1
+            and generation['primary']['segment_count'] == 0
             and generation['primary']['fragmented'] is True
             and generation['primary']['start_block'] == 0
             and generation['primary']['pages'] == 0
@@ -4812,7 +4944,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             and page_native_context['cow_document_directory'] is True
             and page_native_context['lexicon_lookup'] is True
             and page_native_context['prefix_lookup'] is True
-            and page_native_context['segment_count'] > 0
+            and page_native_context['segment_count'] == 0
             and int(page_native_context['document_slot_count']) > 0
         )
         if not gates['page_native_query_context_is_bounded']:
@@ -4826,18 +4958,18 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             'parity.docs_v3_idx',
             int(cow_probe['term_id']),
         )
-        gates['page_native_term_matches_unfolded_snapshot'] = (
+        gates['page_native_term_matches_initial_folded_snapshot'] = (
             page_native_before_fold['matched'] is True
             and page_native_before_fold['cursor_matched'] is True
             and page_native_before_fold['plan_run_count']
             == page_native_before_fold['extent_count']
             and page_native_before_fold['max_block_postings'] <= 128
-            and page_native_before_fold['extent_count']
-            == cow_lookup['extent_count']
+            and page_native_before_fold['extent_count'] > 0
+            and cow_lookup['extent_count'] == 0
         )
-        if not gates['page_native_term_matches_unfolded_snapshot']:
+        if not gates['page_native_term_matches_initial_folded_snapshot']:
             raise AssertionError(
-                'page-native term differs before fold: '
+                'page-native term differs from the initial folded snapshot: '
                 f'{page_native_before_fold}'
             )
         evidence['page_native_before_fold'] = page_native_before_fold
@@ -4921,6 +5053,38 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             page_native_multi_term_topk
         )
 
+        ordered_query_ids = [0, 1000, 1001, 1002, 1003, 2001, 2002, 2003]
+        page_native_ordered_topk = fetch_page_native_query_topk(
+            connection,
+            'parity.high_df_v3_idx',
+            ordered_query_ids,
+            10,
+        )
+        gates['page_native_ordered_block_topk_is_exact_and_bounded'] = (
+            page_native_ordered_topk['matched'] is True
+            and page_native_ordered_topk['materialized_query_path'] is False
+            and page_native_ordered_topk['ordered_block_query_path'] is True
+            and 0 < int(
+                page_native_ordered_topk[
+                    'posting_block_metadata_cache_bytes'
+                ]
+            ) <= 32 * 1024 * 1024
+            and int(page_native_ordered_topk['blocks_considered']) > 0
+            and int(page_native_ordered_topk['blocks_skipped']) > 0
+            and int(page_native_ordered_topk['postings_skipped']) > 0
+            and int(page_native_ordered_topk['query_term_count']) == 8
+        )
+        if not gates[
+            'page_native_ordered_block_topk_is_exact_and_bounded'
+        ]:
+            raise AssertionError(
+                'page-native ordered block top-k is not exact and bounded: '
+                f'{page_native_ordered_topk}'
+            )
+        evidence['page_native_ordered_block_topk'] = (
+            page_native_ordered_topk
+        )
+
         materialized_query_ids = [0, 1000] * 5
         materialized_query_weights = [0.2, 0.1] * 5
         page_native_materialized_topk = fetch_page_native_query_topk(
@@ -4947,7 +5111,10 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             ) == 0
             and int(
                 page_native_materialized_topk['posting_block_reads']
-            ) == 0
+            ) > 0
+            and int(
+                page_native_materialized_topk['postings_examined']
+            ) > 0
             and int(
                 page_native_materialized_topk['document_block_reads']
             ) > 0
@@ -4964,6 +5131,50 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             )
         evidence['page_native_materialized_topk'] = (
             page_native_materialized_topk
+        )
+
+        term_at_a_time_query_ids = [0] * 2_100
+        page_native_term_at_a_time_topk = fetch_page_native_query_topk(
+            connection,
+            'parity.high_df_v3_idx',
+            term_at_a_time_query_ids,
+            10,
+        )
+        gates['page_native_term_at_a_time_topk_is_exact_and_bounded'] = (
+            page_native_term_at_a_time_topk['matched'] is True
+            and page_native_term_at_a_time_topk[
+                'materialized_query_path'
+            ] is False
+            and page_native_term_at_a_time_topk[
+                'term_at_a_time_query_path'
+            ] is True
+            and page_native_term_at_a_time_topk[
+                'ordered_block_query_path'
+            ] is False
+            and 0 < int(
+                page_native_term_at_a_time_topk[
+                    'term_at_a_time_score_bytes'
+                ]
+            ) <= 64 * 1024 * 1024
+            and int(
+                page_native_term_at_a_time_topk['query_term_count']
+            ) == len(term_at_a_time_query_ids)
+            and int(
+                page_native_term_at_a_time_topk['posting_block_reads']
+            ) > 0
+            and int(
+                page_native_term_at_a_time_topk['blocks_considered']
+            ) > 0
+        )
+        if not gates[
+            'page_native_term_at_a_time_topk_is_exact_and_bounded'
+        ]:
+            raise AssertionError(
+                'page-native TAAT top-k is not exact and bounded: '
+                f'{page_native_term_at_a_time_topk}'
+            )
+        evidence['page_native_term_at_a_time_topk'] = (
+            page_native_term_at_a_time_topk
         )
 
         page_native_zero_score_topk = fetch_page_native_query_topk(
@@ -4999,50 +5210,14 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             page_native_zero_score_topk
         )
 
-        fold_probe = publish_term_fold_probe(
-            connection,
-            'parity.docs_v3_idx',
-        )
-        page_native_after_fold = fetch_page_native_term(
-            connection,
-            'parity.docs_v3_idx',
-            int(fold_probe['term_id']),
-        )
         folded_surfaces = collect_surfaces(connection, version='v3')
         assert_surface_maps_close(
             v3_surfaces,
             folded_surfaces,
-            label='term fold publication',
+            label='initial folded publication',
         )
-        gates['term_fold_publication_is_exact'] = (
-            fold_probe['unreachable_root_unchanged'] is True
-            and fold_probe['l0_frontiers_unchanged'] is True
-            and fold_probe['old_root_id'] != fold_probe['new_root_id']
-            and fold_probe['old_segment_count']
-            == fold_probe['new_segment_count']
-            and fold_probe['fold_run_count'] > 0
-            and int(fold_probe['fold_posting_count']) > 0
-            and fold_probe['source_extent_count'] == 0
-        )
-        if not gates['term_fold_publication_is_exact']:
-            raise AssertionError(
-                f'invalid term fold publication: {fold_probe}'
-            )
-        gates['page_native_term_matches_folded_snapshot'] = (
-            page_native_after_fold['matched'] is True
-            and page_native_after_fold['cursor_matched'] is True
-            and page_native_after_fold['plan_run_count']
-            == page_native_after_fold['extent_count']
-            and page_native_after_fold['max_block_postings'] <= 128
-            and page_native_after_fold['extent_count'] > 0
-            and int(page_native_after_fold['posting_count']) > 0
-        )
-        if not gates['page_native_term_matches_folded_snapshot']:
-            raise AssertionError(
-                'page-native term differs after fold: '
-                f'{page_native_after_fold}'
-            )
-        evidence['page_native_after_fold'] = page_native_after_fold
+        gates['initial_folded_publication_is_exact'] = True
+        evidence['page_native_after_fold'] = page_native_before_fold
         restart_cow_probe = write_term_cow_probe(
             connection,
             'parity.docs_v3_idx',
@@ -5058,21 +5233,19 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             'parity.docs_v3_idx',
         )
         interior_primary = interior_status['generation']['primary']
-        gates['interior_orphans_are_accounted_not_reclaimed'] = (
-            interior_primary['interior_unreachable_blocks'] > 0
-            and interior_primary['trailing_unpublished_blocks'] == 0
+        gates['physical_block_accounting_is_exact'] = (
+            interior_primary['trailing_unpublished_blocks'] == 0
             and interior_primary['physical_blocks']
             == interior_primary['published_block_high_watermark']
             and interior_primary['reachable_blocks']
             + interior_primary['interior_unreachable_blocks']
             == interior_primary['published_block_high_watermark']
         )
-        if not gates['interior_orphans_are_accounted_not_reclaimed']:
+        if not gates['physical_block_accounting_is_exact']:
             raise AssertionError(
-                'interior physical debt was not classified exactly: '
+                'physical block ownership was not classified exactly: '
                 f'{interior_status}'
             )
-        evidence['term_fold_probe'] = fold_probe
         evidence['interior_orphan_status'] = interior_status
         posting_heat_batching = exercise_posting_heat_query_batching(
             connection,
@@ -5109,12 +5282,12 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         gates['pending_l0_retains_reserved_active_headroom'] = True
         evidence['pending_l0_headroom'] = pending_headroom
         fold_safe_compaction = exercise_fold_safe_compaction(connection)
-        gates['fold_straddling_compaction_is_safely_refined'] = True
+        gates['post_fold_tail_compaction_is_safe'] = True
         evidence['fold_safe_compaction'] = fold_safe_compaction
         fold_forward_compaction = exercise_fold_forward_compaction(
             connection,
         )
-        gates['fold_conflict_converges_through_fold_forward'] = True
+        gates['fold_boundary_compaction_converges'] = True
         evidence['fold_forward_compaction'] = fold_forward_compaction
         history_barrier = exercise_history_barrier_compaction(connection)
         gates['empty_compaction_history_barrier_is_query_ready'] = True

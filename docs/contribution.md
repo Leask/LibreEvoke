@@ -27,6 +27,12 @@ make install PG_CONFIG=/path/to/pg_config
 make installcheck PG_CONFIG=/path/to/pg_config
 ```
 
+The default build is fail-closed: `pkg-config libonnxruntime` must resolve a
+usable ONNX Runtime C SDK. Set `PKG_CONFIG_PATH` when the SDK is installed in a
+non-system prefix. `II42_ENABLE_ONNXRUNTIME=0` is reserved for explicit
+lexical-only diagnostics and CI coverage; such a binary cannot serve SAE query
+encoding and must not be deployed to a query-serving PostgreSQL instance.
+
 For Homebrew PostgreSQL 18 on macOS, that often looks like:
 
 ```bash
@@ -153,8 +159,9 @@ Current workflows:
 The current release practice is:
 
 1. Merge validated changes to `main`.
-2. Bump the sole current install version with
-   `scripts/bump_extension_version.py` when a release is intended.
+2. Write and review the direct old-to-new catalog upgrade, then bump the
+   current install version with `scripts/bump_extension_version.py`. The
+   package keeps only that immediate upgrade, not historical research paths.
 3. Fast-forward or merge `main` into `release` and require CI plus the
    release-branch dry run to pass.
 4. Provision and validate the public repository before enabling source sync

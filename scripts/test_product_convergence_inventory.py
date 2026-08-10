@@ -99,6 +99,8 @@ CORE_SOURCE_PATH = REPO_ROOT / 'src/ii42_core.c'
 CORE_HEADER_PATH = REPO_ROOT / 'src/ii42_core.h'
 SEGMENTS_SOURCE_PATH = REPO_ROOT / 'src/ii42_segments.c'
 SEGMENTS_HEADER_PATH = REPO_ROOT / 'src/ii42_segments.h'
+SEGMENT_PAGES_SOURCE_PATH = REPO_ROOT / 'src/ii42_segment_pages.c'
+PAGE_QUERY_SOURCE_PATH = REPO_ROOT / 'src/ii42_page_query.c'
 DOCUMENT_COW_SOURCE_PATH = REPO_ROOT / 'src/ii42_document_cow.c'
 LIFECYCLE_SMOKE_PATH = (
     REPO_ROOT / 'scripts/test_unified_index_lifecycle_smoke.py'
@@ -125,6 +127,9 @@ PAYLOAD_HEALTH_SMOKE_PATH = (
     REPO_ROOT / 'scripts/test_payload_health_corruption_smoke.py'
 )
 SCHEMA_SMOKE_PATH = REPO_ROOT / 'scripts/test_extension_schema_smoke.py'
+CATALOG_UPGRADE_SMOKE_PATH = (
+    REPO_ROOT / 'scripts/test_extension_catalog_upgrade_temp_pg.py'
+)
 REPLICATION_SMOKE_PATH = (
     REPO_ROOT / 'scripts/test_replication_lifecycle_smoke.py'
 )
@@ -759,15 +764,21 @@ def check_install_contract(errors: list[str]) -> None:
     required_makefile_contract = (
         'II42_EXTENSION_VERSION := $(shell sed -n',
         'sql/ii42--$(II42_EXTENSION_VERSION).sql',
+        '$(wildcard sql/ii42--*--$(II42_EXTENSION_VERSION).sql)',
+        'II42_ENABLE_ONNXRUNTIME ?= 1',
+        'II42_ENABLE_ONNXRUNTIME must be 0 or 1',
+        'II42_CLEAN_ONLY_GOALS := clean clean-ii42-runtime-server',
+        '$(filter-out $(II42_CLEAN_ONLY_GOALS),$(MAKECMDGOALS))',
     )
     if not all(item in makefile for item in required_makefile_contract):
         errors.append(
-            f'{MAKEFILE_PATH.name}: current-only install SQL contract '
+            f'{MAKEFILE_PATH.name}: install and direct-upgrade SQL contract '
             'is incomplete'
         )
-    if 'wildcard sql/ii42--' in makefile:
+    if 'II42_ENABLE_ONNXRUNTIME ?= auto' in makefile:
         errors.append(
-            f'{MAKEFILE_PATH.name}: historical extension SQL is packaged'
+            f'{MAKEFILE_PATH.name}: product builds may silently omit ONNX '
+            'Runtime'
         )
     for rpath in ('-Wl,-rpath,@loader_path', r'-Wl,-rpath,\$$ORIGIN'):
         if rpath not in makefile:
@@ -783,40 +794,37 @@ def check_install_contract(errors: list[str]) -> None:
         errors.append(
             f'sql/: missing current install SQL {CURRENT_SQL_PATH.name}'
         )
-    expected_sql = {CURRENT_SQL_PATH.name}
+    direct_upgrade_sql = {
+        path.name
+        for path in (REPO_ROOT / 'sql').glob(
+            f'ii42--*--{CURRENT_VERSION}.sql'
+        )
+    }
+    if len(direct_upgrade_sql) != 1:
+        errors.append(
+            'sql/: expected one reviewed direct upgrade into the current '
+            f'version; found {sorted(direct_upgrade_sql)}'
+        )
+    expected_sql = {CURRENT_SQL_PATH.name, *direct_upgrade_sql}
     if versioned_sql != expected_sql:
         errors.append(
-            'sql/: expected only the current install SQL; found '
+            'sql/: expected only the current install SQL and its direct '
+            'upgrade; found '
             f'{sorted(versioned_sql)}'
-        )
-    retired_upgrade_paths = sorted(
-        (REPO_ROOT / 'scripts').glob('*upgrade*.py')
-    )
-    for retired_upgrade_path in retired_upgrade_paths:
-        if retired_upgrade_path.exists():
-            errors.append(
-                f'{retired_upgrade_path.relative_to(REPO_ROOT)}: retired '
-                'catalog upgrade tooling remains'
-            )
-
-    schema_smoke = SCHEMA_SMOKE_PATH.read_text(encoding='utf-8')
-    if 'upgrade_sql' in schema_smoke:
-        errors.append(
-            f'{SCHEMA_SMOKE_PATH.name}: retired upgrade SQL hook remains'
         )
 
     bump_version = BUMP_VERSION_PATH.read_text(encoding='utf-8')
     for required_bump_contract in (
         '--rename-current-sql',
+        '--upgrade-sql',
         'current_sql.rename(next_sql)',
     ):
         if required_bump_contract not in bump_version:
             errors.append(
-                f'{BUMP_VERSION_PATH.name}: current-only version bump '
+                f'{BUMP_VERSION_PATH.name}: versioned catalog bump '
                 f'misses {required_bump_contract!r}'
             )
     for retired_bump_contract in (
-        'upgrade_sql',
         '--sql-unchanged',
         '--copy-current-sql',
         'shutil.copy',
@@ -1540,6 +1548,48 @@ def check_c_contract(errors: list[str]) -> None:
         errors.append(
             f'{AM_SOURCE_PATH.name}: retired preload warning state remains'
         )
+    exit_start = source.find(
+        '\nstatic void\nii42_am_cache_shmem_exit('
+    )
+    exit_end = source.find(
+        '\n\nstatic void\nii42_am_search_state_reset(',
+        exit_start,
+    )
+    exit_block = (
+        source[exit_start:exit_end]
+        if exit_start >= 0 and exit_end > exit_start
+        else ''
+    )
+    for required in (
+        'ii42_am_local_posting_heat_query_count > 0',
+        'ii42_am_posting_heat_flush_local();',
+    ):
+        if required not in exit_block:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: short-lived backends can discard '
+                f'posting heat; missing {required!r}'
+            )
+    heat_start = source.find(
+        '\nstatic void\nii42_am_posting_heat_observe_page_native('
+    )
+    heat_end = source.find(
+        '\n\nstatic bool\nii42_am_posting_heat_candidate_snapshot(',
+        heat_start,
+    )
+    heat_block = (
+        source[heat_start:heat_end]
+        if heat_start >= 0 and heat_end > heat_start
+        else ''
+    )
+    for forbidden in (
+        'ii42_am_posting_heat_namespace',
+        'term_id >= lexical_term_limit',
+    ):
+        if forbidden in heat_block:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: page-native posting heat excludes '
+                f'semantic atoms through {forbidden!r}'
+            )
     identity_definition = 'bool\nii42_am_generation_identity_matches('
     identity_declaration = 'bool ii42_am_generation_identity_matches('
     if AM_SOURCE_PATH.read_text(encoding='utf-8').count(
@@ -1623,7 +1673,8 @@ def check_c_contract(errors: list[str]) -> None:
         '"batch submission"',
         '"batch completion"',
         '"generation publication"',
-        'response_checkout_signature',
+        'checkout_signature = ii42_am_jsonb_object_get(',
+        'builder->checkout_signature',
     )
     for contract in checkout_generation_contracts:
         if contract not in source:
@@ -1651,12 +1702,10 @@ def check_c_contract(errors: list[str]) -> None:
         errors.append(
             f'{AM_SOURCE_PATH.name}: semantic batch drain block not found'
         )
-    elif 'SPI_freetuptable(tuple_table);' not in source[
-        drain_start:drain_end
-    ]:
+    elif 'SPI_' in source[drain_start:drain_end]:
         errors.append(
-            f'{AM_SOURCE_PATH.name}: semantic batch drain retains SPI '
-            'rowsets until the complete index build ends'
+            f'{AM_SOURCE_PATH.name}: semantic batch drain regained an SPI '
+            'rowset lifetime'
         )
     for lock_contract in (
         '#define II42_LWLOCK_TRANCHE_NAME "ii42"',
@@ -2115,6 +2164,26 @@ def check_c_contract(errors: list[str]) -> None:
             errors.append(
                 f'{AM_SCHEDULER_SOURCE_PATH.name}: scheduler authority must '
                 f'own one {required!r}'
+            )
+    for forbidden in (
+        'Max(maintenance_worker_limit, UINT32_C(1))',
+        'Max(limit, UINT32_C(1))',
+    ):
+        if forbidden in scheduler_source:
+            errors.append(
+                f'{AM_SCHEDULER_SOURCE_PATH.name}: zero worker-limit '
+                f'quiesce is overridden by {forbidden!r}'
+            )
+    for required in (
+        'if (configured <= 0)',
+        'worker_limit <= 0 ||',
+        'ii42_am_scheduler_set_worker_limit((uint32) Max(newval, 0));',
+        'II42_AM_DEFAULT_MAINTENANCE_WORKER_LIMIT,\n            0,',
+    ):
+        if required not in source:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: maintenance admission quiesce '
+                f'misses {required!r}'
             )
     for required in (
         'typedef struct ii42_am_scheduler_status',
@@ -2811,8 +2880,8 @@ def check_c_contract(errors: list[str]) -> None:
             'changed from 4'
         )
     saturating_u64_functions = (
-        ('ii42_u64_saturating_add', 34, 3, 1, 4),
-        ('ii42_u64_saturating_mul', 4, 6, 0, 0),
+        ('ii42_u64_saturating_add', 39, 3, 1, 4),
+        ('ii42_u64_saturating_mul', 5, 6, 0, 0),
     )
     for function, am_callers, build_callers, meta_callers, scheduler_callers in (
         saturating_u64_functions
@@ -3637,28 +3706,38 @@ def check_c_contract(errors: list[str]) -> None:
                     f'not have one owner: {field!r}'
                 )
     rebuild_release_start = build_source.find(
-        '\nvoid\nii42_am_rebuild_output_release('
+        '\nstatic void\n'
+        'ii42_am_rebuild_output_release_materialized_sources('
     )
     rebuild_release_end = build_source.find(
+        '\nvoid\nii42_am_rebuild_output_release(',
+        rebuild_release_start,
+    )
+    public_release_end = build_source.find(
         '\n\n/* Prepare MAIN for one caller-serialized replacement',
         rebuild_release_start,
     )
-    if rebuild_release_start < 0 or rebuild_release_end < 0:
+    if (
+        rebuild_release_start < 0 or
+        rebuild_release_end < 0 or
+        public_release_end < 0
+    ):
         errors.append(
             f'{AM_BUILD_SOURCE_PATH.name}: rebuild output release not found'
         )
     else:
         rebuild_release_block = build_source[
-            rebuild_release_start:rebuild_release_end
+            rebuild_release_start:public_release_end
         ]
         for required in (
             'if (output == NULL)',
             'pfree(output->doc_tids);',
             'free(output->index_bytes);',
-            'pfree(output->segment_semantic_postings);',
+            'free(output->segment_semantic_postings);',
             'pfree(output->segment_semantic_input_fingerprints);',
             'if (output->index_valid)',
             'ii42_index_free(&output->index);',
+            'ii42_am_rebuild_output_release_materialized_sources(output);',
             'memset(output, 0, sizeof(*output));',
         ):
             if required not in rebuild_release_block:
@@ -3829,12 +3908,12 @@ def check_c_contract(errors: list[str]) -> None:
             '(rebuild_count << II42_AM_REBUILD_ID_SHIFT) | UINT64_C(1);',
             'first_segment_id = manifest_id + 1;',
             'active_l0_segment_id = first_segment_id;',
-            'first_segment_id + cleanup->payload_count;',
             'memcpy(\n            manifest->contract_hash,',
             'ii42_segment_payload_build_lexical(',
             'ii42_segment_payload_attach_semantic(',
             'ii42_segment_query_contract_build(',
             'ii42_segment_pages_write_sealed_bundle_fork(',
+            'ii42_segment_pages_write_initial_folded_bundle_fork(',
             'ii42_am_publish_rebuild_meta(',
             'PG_TRY();',
             'PG_FINALLY();',
@@ -3859,6 +3938,7 @@ def check_c_contract(errors: list[str]) -> None:
             'ii42_am_preload',
             'ii42_runtime',
             'ii42_model',
+            'ii42_segment_payload_partition_contiguous(',
             'rd_options',
             'GetConfigOption',
             'DefineCustom',
@@ -4084,6 +4164,74 @@ def check_c_contract(errors: list[str]) -> None:
                 f'{AM_SOURCE_PATH.name}: normal rebuild output does not have '
                 'one release'
             )
+        if 'ii42_am_schedule_background_maintenance(indexRelation);' not in (
+                build_common_block):
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: bulk build does not schedule '
+                'post-publication convergence'
+            )
+
+    fold_start = source.find(
+        '\nstatic ii42_am_term_structural_fold_outcome\n'
+        'ii42_am_try_term_fold('
+    )
+    fold_end = source.find(
+        '\n\nstatic ii42_am_term_structural_fold_outcome\n'
+        'ii42_am_try_structural_term_fold(',
+        fold_start,
+    )
+    fold_block = (
+        source[fold_start:fold_end]
+        if fold_start >= 0 and fold_end > fold_start
+        else ''
+    )
+    for required in (
+        'ii42_am_term_structural_fold_load_term_extents(',
+        'ii42_term_fold_bundle_advance_neutral_extents(',
+        '&cleanup->next_fold,\n                NULL,\n                &cow_result',
+        'II42_SEGMENT_COW_WRITE_PREPARED_READER_FENCE_REQUIRED',
+        'defer_fsm_handoff',
+        'UnlockRelation(index_relation, AccessExclusiveLock);',
+        'ii42_segment_pages_publish_fsm_handoff(',
+    ):
+        if required not in fold_block:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: structural term fold misses '
+                f'page-native term-local input {required!r}'
+            )
+    if (
+        '#define II42_AM_TERM_FOLD_TARGET_TAIL_EXTENTS \\\n'
+        '    II42_AM_TERM_FOLD_MAX_NEW_EXTENTS'
+    ) not in source:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: structural term fold does not retain '
+            'the bounded new-extent tail'
+        )
+    if 'ii42_segment_pages_load_payload_range(' in fold_block:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: structural term fold materializes '
+            'complete source segment payloads'
+        )
+    maintenance_counts_start = source.find(
+        '\nstatic bool\nii42_am_maintenance_result_counts('
+    )
+    maintenance_counts_end = source.find(
+        '\n\nstatic bool\n'
+        'ii42_am_convergent_semantic_completion_due(',
+        maintenance_counts_start,
+    )
+    maintenance_counts_block = (
+        source[maintenance_counts_start:maintenance_counts_end]
+        if maintenance_counts_start >= 0 and
+        maintenance_counts_end > maintenance_counts_start
+        else ''
+    )
+    if 'strstr(result_str, "maintained=true") != NULL' not in (
+            maintenance_counts_block):
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: no-progress maintenance can be counted '
+            'as successful service'
+        )
     build_empty_start = source.find('\nstatic void\nii42_ambuildempty(')
     build_empty_end = source.find(
         '\n\nstatic char *\nii42_am_compile_semantic_documents_query(',
@@ -4098,6 +4246,8 @@ def check_c_contract(errors: list[str]) -> None:
         for required in (
             'ii42_am_rebuild_output replacement;',
             'replacement.index = cleanup->index;',
+            'ii42_index_init(&cleanup->index);',
+            'ii42_am_rebuild_output_release(&replacement);',
             'ii42_index_free(&cleanup->index);',
         ):
             if required not in build_empty_block:
@@ -4105,10 +4255,14 @@ def check_c_contract(errors: list[str]) -> None:
                     f'{AM_SOURCE_PATH.name}: empty rebuild borrowed owner is '
                     f'missing {required!r}'
                 )
-        if 'ii42_am_rebuild_output_release(' in build_empty_block:
+        if (
+            build_empty_block.count(
+                'ii42_am_rebuild_output_release(&replacement);'
+            ) != 1
+        ):
             errors.append(
-                f'{AM_SOURCE_PATH.name}: empty rebuild double-releases its '
-                'borrowed index'
+                f'{AM_SOURCE_PATH.name}: empty rebuild replacement does not '
+                'have one release'
             )
     for constant in (
         'II42_AM_REBUILD_MEMORY_ESTIMATE_MULTIPLIER',
@@ -4308,7 +4462,6 @@ def check_c_contract(errors: list[str]) -> None:
             )
     meta_accounting_functions = (
         'ii42_am_segment_object_bytes_add',
-        'ii42_am_segment_manifest_object_bytes',
         'ii42_am_convergent_object_bytes',
     )
     for function in meta_accounting_functions:
@@ -4347,21 +4500,8 @@ def check_c_contract(errors: list[str]) -> None:
         accounting_block = meta_source[accounting_start:accounting_end]
         for required in (
             'return ii42_u64_saturating_add(left, right);',
-            'root->manifest.object_bytes',
-            'manifest->query_contract.object_bytes',
-            'manifest->term_directory.object_bytes',
-            'manifest->neutral_fold.object_bytes',
-            'manifest->impact_fold.object_bytes',
-            'manifest->segments[segment_index].payload_bytes',
-            'root->active_l0.payload_bytes',
-            'root->pending_l0.payload_bytes',
-            '*payload_bytes_out = payload_bytes;',
             'ii42_am_segment_read_root_from_meta(meta, &root)',
-            'ii42_segment_pages_load_sealed_manifest(',
-            'ii42_am_segment_manifest_object_bytes(',
-            'PG_TRY();',
-            'PG_FINALLY();',
-            'ii42_segment_manifest_free(&manifest);',
+            'root.published_block_high_watermark * BLCKSZ',
         ):
             if required not in accounting_block:
                 errors.append(
@@ -4378,6 +4518,7 @@ def check_c_contract(errors: list[str]) -> None:
             'GetConfigOption',
             'table_index_build_scan',
             'ii42_segment_pages_inventory_reachable',
+            'ii42_segment_pages_load_sealed_manifest(',
             'retired_range',
             'recyclable',
             'RelationGetNumberOfBlocks',
@@ -5221,6 +5362,50 @@ def check_storage_layout_boundary(errors: list[str]) -> None:
             )
 
     source = AM_SOURCE_PATH.read_text(encoding='utf-8')
+    prewarm_start = source.find(
+        '\nstatic uint64\n'
+        'ii42_am_prewarm_convergent_generation_pages('
+    )
+    prewarm_end = source.find(
+        '\n\n\nstatic void\nii42_am_rebuild_workload_from_convergent(',
+        prewarm_start,
+    )
+    if prewarm_start < 0 or prewarm_end < 0:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: bounded preload boundary not found'
+        )
+    else:
+        prewarm_block = source[prewarm_start:prewarm_end]
+        for needle in (
+            'ii42_segment_pages_load_sealed_manifest(',
+            'ii42_segment_pages_inventory_reachable(',
+            'ii42_segment_pages_load_maintenance_manifest(',
+            'ii42_segment_pages_load_query_contract(',
+            'ii42_am_prewarm_page_budget()',
+        ):
+            if needle not in prewarm_block:
+                errors.append(
+                    f'{AM_SOURCE_PATH.name}: preload scope is missing '
+                    f'{needle!r}'
+                )
+        exact_branch = prewarm_block.find(
+            'if ((uint64) physical_blocks <= page_budget)'
+        )
+        bounded_branch = prewarm_block.find('\n        else\n', exact_branch)
+        sealed_load = prewarm_block.find(
+            'ii42_segment_pages_load_sealed_manifest('
+        )
+        maintenance_load = prewarm_block.find(
+            'ii42_segment_pages_load_maintenance_manifest('
+        )
+        if not (
+            0 <= exact_branch < sealed_load < bounded_branch <
+            maintenance_load
+        ):
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: bounded preload can run the '
+                'index-sized sealed closure'
+            )
     generation_signature_start = source.find(
         '\nDatum\nii42_index_generation_signature_internal_c('
     )
@@ -5322,6 +5507,8 @@ def check_storage_layout_boundary(errors: list[str]) -> None:
         for needle in (
             '!ii42_am_meta_uses_convergent_segment_storage(&meta)',
             'goto maintenance_candidate_done;',
+            'ii42_am_convergent_structural_fold_due(',
+            'structural_fold_due ||',
         ):
             if needle not in background:
                 errors.append(
@@ -5359,6 +5546,7 @@ def check_maturity_suite(errors: list[str]) -> None:
     required = (
         'scripts/test_extension_regression_temp_pg.py',
         'scripts/test_extension_schema_smoke.py',
+        'scripts/test_extension_catalog_upgrade_temp_pg.py',
         'source-table BM25S migration smoke',
         'scripts/test_crash_recovery_smoke.py',
         'scripts/test_convergent_segment_read_smoke.py',
@@ -5392,10 +5580,17 @@ def check_maturity_suite(errors: list[str]) -> None:
                 f'{MATURITY_SUITE_PATH.name}: legacy decoded-cache gate '
                 f'remains active: {legacy_gate}'
             )
-    if re.search(r'\bupgrade\b', suite, re.IGNORECASE):
-        errors.append(
-            f'{MATURITY_SUITE_PATH.name}: retired catalog upgrade gate remains'
-        )
+    upgrade_smoke = CATALOG_UPGRADE_SMOKE_PATH.read_text(encoding='utf-8')
+    for contract in (
+        'ALTER EXTENSION ii42 UPDATE TO',
+        'catalog upgrade rebuilt the index',
+        'fresh and upgraded catalogs differ',
+    ):
+        if contract not in upgrade_smoke:
+            errors.append(
+                f'{CATALOG_UPGRADE_SMOKE_PATH.name}: missing direct upgrade '
+                f'contract {contract!r}'
+            )
     for path in sorted((REPO_ROOT / 'scripts').glob('test_*.py')):
         relative = path.relative_to(REPO_ROOT).as_posix()
         if relative not in suite:
@@ -5565,7 +5760,78 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
             f'{AM_SOURCE_PATH.name}: native semantic query contract is not '
             'the 15-column page-native contract'
         )
-
+    mapper_source = am_source.split(
+        'ii42_am_get_sae_lexical_mapper(Relation indexRelation)',
+        maxsplit=1,
+    )[-1].split(
+        'ii42_am_semantic_builder_begin(',
+        maxsplit=1,
+    )[0]
+    if 'ii42_segment_pages_load_maintenance_manifest(' not in mapper_source:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: the SAE lexical mapper must use the '
+            'bounded published-manifest loader'
+        )
+    if 'ii42_segment_pages_load_sealed_manifest(' in mapper_source:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: the SAE lexical mapper validates the '
+            'full COW closure on the query hot path'
+        )
+    page_query_source = PAGE_QUERY_SOURCE_PATH.read_text(encoding='utf-8')
+    score_block_source = page_query_source.split(
+        'ii42_page_query_score_block(',
+        maxsplit=1,
+    )[-1].split(
+        'ii42_page_query_score_streaming(',
+        maxsplit=1,
+    )[0]
+    if (
+        'ii42_segment_pages_load_query_term_block_from_record('
+        not in score_block_source
+    ):
+        errors.append(
+            f'{PAGE_QUERY_SOURCE_PATH.name}: the streaming scorer re-reads '
+            'posting block metadata already held by its cursor'
+        )
+    segment_pages_source = SEGMENT_PAGES_SOURCE_PATH.read_text(
+        encoding='utf-8'
+    )
+    for required in (
+        'ii42_segment_pages_init_preflight_fold_ref(',
+        'ii42_segment_pages_term_retirements_equal(',
+        'ii42_segment_page_reuse_arena handoff_arena;',
+        'II42_SEGMENT_COW_WRITE_PREPARED_READER_FENCE_REQUIRED',
+    ):
+        if required not in segment_pages_source:
+            errors.append(
+                f'{SEGMENT_PAGES_SOURCE_PATH.name}: term fold lacks '
+                f'append-only retirement preflight {required!r}'
+            )
+    term_fold_writer = segment_pages_source.split(
+        'ii42_segment_pages_write_cow_term_fold(',
+        maxsplit=1,
+    )[-1].split(
+        '\nii42_segment_cow_write_outcome\n'
+        'ii42_segment_pages_write_cow_neutral_fold(',
+        maxsplit=1,
+    )[0]
+    if 'ii42_segment_pages_load_sealed_manifest(' in term_fold_writer:
+        errors.append(
+            f'{SEGMENT_PAGES_SOURCE_PATH.name}: term-fold publication runs '
+            'a corpus-wide COW closure under its reader fence'
+        )
+    if 'ii42_segment_pages_load_maintenance_manifest(' not in (
+        term_fold_writer
+    ):
+        errors.append(
+            f'{SEGMENT_PAGES_SOURCE_PATH.name}: term-fold publication lacks '
+            'a bounded cold manifest identity check'
+        )
+    if 'context->page_validation_cache' not in segment_pages_source:
+        errors.append(
+            f'{SEGMENT_PAGES_SOURCE_PATH.name}: query range reads lack a '
+            'bounded per-query page validation cache'
+        )
     current_sql = CURRENT_SQL_PATH.read_text(encoding='utf-8')
     segment_smoke = (
         REPO_ROOT / 'scripts' / 'test_convergent_segment_read_smoke.py'
@@ -5738,6 +6004,7 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
         "'relation_blocks'",
         "'unified_warm_entries'",
         "'hot_fold_entries'",
+        "'document_length_entries'",
         "'hot_fold_current'",
         "'hot_fold_loading'",
     ):

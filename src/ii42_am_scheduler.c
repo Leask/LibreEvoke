@@ -197,7 +197,7 @@ ii42_am_scheduler_shmem_startup(
         ii42_scheduler->version = II42_AM_SCHEDULER_VERSION;
         pg_atomic_init_u32(
             &ii42_scheduler->maintenance_worker_limit,
-            Max(maintenance_worker_limit, UINT32_C(1))
+            maintenance_worker_limit
         );
     }
     else if (!ii42_am_scheduler_available())
@@ -239,7 +239,7 @@ ii42_am_scheduler_set_worker_limit(uint32 limit)
     }
     pg_atomic_write_u32(
         &ii42_scheduler->maintenance_worker_limit,
-        Max(limit, UINT32_C(1))
+        limit
     );
 }
 

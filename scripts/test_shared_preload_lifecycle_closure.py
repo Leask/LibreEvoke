@@ -151,6 +151,7 @@ def init_cluster(
         conf.write(f'port = {port}\n')
         conf.write("shared_preload_libraries = 'ii42'\n")
         conf.write(f"ii42.shared_runtime_size = '{cache_mb}MB'\n")
+        conf.write("ii42.prewarm_max_bytes = '1MB'\n")
         conf.write('ii42.maintenance_worker_limit = 1\n')
         conf.write("ii42.preload_timer_interval_ms = '1000ms'\n")
         conf.write("ii42.maintenance_timer_interval_ms = '1000ms'\n")
@@ -316,6 +317,77 @@ def require_extension(args: argparse.Namespace, pgdata: Path, port: int) -> None
     psql(args, pgdata, port, 'CREATE EXTENSION ii42;')
 
 
+def assert_maintenance_worker_quiesce(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+) -> None:
+    psql(
+        args,
+        pgdata,
+        port,
+        '''
+        ALTER SYSTEM SET ii42.maintenance_worker_limit = 0;
+        SELECT pg_reload_conf();
+        ''',
+    )
+    wait_for(
+        args.timeout,
+        lambda: psql(
+            args,
+            pgdata,
+            port,
+            'SHOW ii42.maintenance_worker_limit;',
+        ),
+        lambda value: value == '0',
+        'maintenance worker quiesce reload',
+    )
+    psql(
+        args,
+        pgdata,
+        port,
+        'SELECT public.ii42_index_touch_maintenance();',
+    )
+    for _ in range(10):
+        active_workers = psql(
+            args,
+            pgdata,
+            port,
+            '''
+            SELECT count(*)
+            FROM pg_stat_activity
+            WHERE backend_type = 'ii42 background';
+            ''',
+        )
+        if active_workers != '0':
+            raise AssertionError(
+                'maintenance worker launched while admission was quiesced: '
+                f'active={active_workers}'
+            )
+        time.sleep(0.1)
+
+    psql(
+        args,
+        pgdata,
+        port,
+        '''
+        ALTER SYSTEM SET ii42.maintenance_worker_limit = 1;
+        SELECT pg_reload_conf();
+        ''',
+    )
+    wait_for(
+        args.timeout,
+        lambda: psql(
+            args,
+            pgdata,
+            port,
+            'SHOW ii42.maintenance_worker_limit;',
+        ),
+        lambda value: value == '1',
+        'maintenance worker admission restore',
+    )
+
+
 def run_oversized_exact_root_case(args: argparse.Namespace) -> None:
     workdir = Path(tempfile.mkdtemp(
         prefix='ii42_shared_lifecycle_miss_',
@@ -327,6 +399,7 @@ def run_oversized_exact_root_case(args: argparse.Namespace) -> None:
     try:
         init_cluster(args, pgdata, port, cache_mb=1)
         require_extension(args, pgdata, port)
+        assert_maintenance_worker_quiesce(args, pgdata, port)
         psql(
             args,
             pgdata,
@@ -405,21 +478,38 @@ def run_oversized_exact_root_case(args: argparse.Namespace) -> None:
                 f'{state}'
             )
 
+        psql(
+            args,
+            pgdata,
+            port,
+            '''
+            CREATE INDEX docs_oversized_manual_idx
+                ON docs_oversized USING ii42 (tokens)
+                WITH (auto_preload = 0);
+            ''',
+        )
         preload_result = psql(
             args,
             pgdata,
             port,
             "SELECT public.ii42_index_preload("
-            "'docs_oversized_bm25_idx'::regclass);",
+            "'docs_oversized_manual_idx'::regclass);",
         )
         pages_match = re.search(r'pages_warmed=([0-9]+)', preload_result)
         if (
             'storage=convergent_segments' not in preload_result or
             'tier=postgres_buffer_cache' not in preload_result or
+            'prewarm_scope=bounded' not in preload_result or
+            'page_budget=128' not in preload_result or
             pages_match is None
         ):
             raise AssertionError(
-                'convergent exact root used the wrong preload tier: '
+                'convergent oversized root used the wrong preload policy: '
+                f'{preload_result}'
+            )
+        if int(pages_match.group(1)) != 128:
+            raise AssertionError(
+                'convergent oversized prewarm did not consume its page budget: '
                 f'{preload_result}'
             )
         query_index(

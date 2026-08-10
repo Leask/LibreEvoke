@@ -1,0 +1,50 @@
+from pathlib import Path
+
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def function_body(source: str, signature: str) -> str:
+    signature_offset = source.index(signature)
+    body_offset = source.index('{', signature_offset)
+    depth = 0
+
+    for offset in range(body_offset, len(source)):
+        character = source[offset]
+        if character == '{':
+            depth += 1
+        elif character == '}':
+            depth -= 1
+            if depth == 0:
+                return source[body_offset:offset + 1]
+
+    raise AssertionError(f'unterminated C function {signature}')
+
+
+def test_background_workers_defer_shutdown_outside_critical_sections() -> None:
+    am_source = (REPO_ROOT / 'src' / 'ii42_am.c').read_text(
+        encoding='utf-8',
+    )
+    semantic_source = (REPO_ROOT / 'src' / 'ii42_semantic.c').read_text(
+        encoding='utf-8',
+    )
+    workers = (
+        function_body(
+            am_source,
+            'PGDLLEXPORT void\nii42_maintenance_worker_main(Datum main_arg)',
+        ),
+        function_body(
+            am_source,
+            'PGDLLEXPORT void\nii42_maintenance_supervisor_main(Datum main_arg)',
+        ),
+        function_body(
+            semantic_source,
+            'PGDLLEXPORT void\nii42_runtime_worker_main(Datum main_arg)',
+        ),
+    )
+
+    assert '#include "tcop/tcopprot.h"' in am_source
+    assert '#include "tcop/tcopprot.h"' in semantic_source
+    for worker in workers:
+        assert 'pqsignal(SIGTERM, die);' in worker
+        assert 'bgworker_die' not in worker

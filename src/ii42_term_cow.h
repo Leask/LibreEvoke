@@ -158,6 +158,18 @@ ii42_status ii42_term_cow_tree_build(
     ii42_term_cow_tree *tree_out
 );
 
+/*
+ * Build the initial term authority directly from complete neutral folds.
+ * fold_refs contains one entry per vocabulary term; terms without postings
+ * use an all-zero ref. No immutable payload extent remains in the tree.
+ */
+ii42_status ii42_term_cow_tree_build_initial_folds(
+    const ii42_segment_manifest *manifest,
+    const ii42_segment_object_ref *lexical_catalog,
+    const ii42_segment_object_ref *fold_refs,
+    ii42_term_cow_tree *tree_out
+);
+
 ii42_status ii42_term_cow_tree_validate(
     const ii42_term_cow_tree *tree
 );
