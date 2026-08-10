@@ -1283,6 +1283,8 @@ ii42_segment_query_page_validation_cache_contains(
     BlockNumber block_number
 )
 {
+    uint32 word_index;
+    uint64 mask;
     uint32 key;
     uint32 slot;
 
@@ -1293,7 +1295,20 @@ ii42_segment_query_page_validation_cache_contains(
     key = (uint32) block_number + UINT32_C(1);
     slot = (uint32) block_number &
         (II42_SEGMENT_QUERY_PAGE_VALIDATION_CACHE_SIZE - UINT32_C(1));
-    return cache->block_keys[slot] == key;
+    if (cache->block_keys[slot] == key)
+    {
+        return true;
+    }
+    word_index = (uint32) block_number >> 6;
+    if (cache->shared_block_words == NULL ||
+        word_index >= cache->shared_block_word_count)
+    {
+        return false;
+    }
+    mask = UINT64_C(1) << ((uint32) block_number & UINT32_C(63));
+    return (pg_atomic_read_u64(
+        &cache->shared_block_words[word_index]
+    ) & mask) != 0;
 }
 
 static void
@@ -1302,6 +1317,7 @@ ii42_segment_query_page_validation_cache_record(
     BlockNumber block_number
 )
 {
+    uint32 word_index;
     uint32 slot;
 
     if (cache == NULL || block_number == InvalidBlockNumber)
@@ -1311,6 +1327,15 @@ ii42_segment_query_page_validation_cache_record(
     slot = (uint32) block_number &
         (II42_SEGMENT_QUERY_PAGE_VALIDATION_CACHE_SIZE - UINT32_C(1));
     cache->block_keys[slot] = (uint32) block_number + UINT32_C(1);
+    word_index = (uint32) block_number >> 6;
+    if (cache->shared_block_words != NULL &&
+        word_index < cache->shared_block_word_count)
+    {
+        pg_atomic_fetch_or_u64(
+            &cache->shared_block_words[word_index],
+            UINT64_C(1) << ((uint32) block_number & UINT32_C(63))
+        );
+    }
 }
 
 static void
@@ -1426,7 +1451,7 @@ ii42_segment_pages_read_range_bounded(
             UnlockReleaseBuffer(buffer);
             ereport(ERROR, (errmsg("ii42 segment page chain mismatch")));
         }
-        if (!payload_validated)
+        if (!payload_validated && !DataChecksumsEnabled())
         {
             status = ii42_segment_page_payload_validate(
                 &header,
@@ -1441,6 +1466,15 @@ ii42_segment_pages_read_range_bounded(
                     (errmsg("ii42 segment page payload checksum mismatch"))
                 );
             }
+        }
+        if (!payload_validated)
+        {
+            /*
+             * PostgreSQL already verified the complete page while reading it
+             * when data checksums are enabled. The II42 payload checksum is
+             * retained for clusters without that protection and the shared
+             * generation bitmap makes either successful validation reusable.
+             */
             ii42_segment_query_page_validation_cache_record(
                 validation_cache,
                 block_number

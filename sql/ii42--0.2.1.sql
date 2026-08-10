@@ -434,6 +434,13 @@ AS $$
                         'shared_preload_document_length_entries=([0-9]+)'
                     )
                 )[1]::int4,
+            'validated_page_entries',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_validated_page_entries=([0-9]+)'
+                    )
+                )[1]::int4,
             'hot_fold_current',
                 (
                     regexp_match(

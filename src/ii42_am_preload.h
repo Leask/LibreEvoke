@@ -12,7 +12,8 @@ typedef enum ii42_am_preload_kind
 {
     II42_AM_PRELOAD_UNIFIED_WARM = 4,
     II42_AM_PRELOAD_HOT_FOLD = 5,
-    II42_AM_PRELOAD_DOCUMENT_LENGTHS = 6
+    II42_AM_PRELOAD_DOCUMENT_LENGTHS = 6,
+    II42_AM_PRELOAD_VALIDATED_PAGES = 7
 } ii42_am_preload_kind;
 
 typedef enum ii42_am_preload_reserve_result
@@ -79,6 +80,7 @@ typedef struct ii42_am_preload_status
     uint32 unified_warm_entries;
     uint32 hot_fold_entries;
     uint32 document_length_entries;
+    uint32 validated_page_entries;
     uint64 relation_entry_evictions;
     uint64 relation_entry_eviction_bytes;
     uint64 access_clock;
@@ -119,6 +121,9 @@ bool ii42_am_preload_attach(
 );
 const void *ii42_am_preload_lease_payload(
     const ii42_am_preload_lease *lease
+);
+void *ii42_am_preload_lease_mutable_payload(
+    ii42_am_preload_lease *lease
 );
 Size ii42_am_preload_lease_payload_size(
     const ii42_am_preload_lease *lease

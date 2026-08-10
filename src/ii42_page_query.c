@@ -146,7 +146,8 @@ typedef struct ii42_page_query_cleanup
     ii42_segment_query_term *materialized_terms;
     uint32 *materialized_block_ids;
     float *term_at_a_time_scores;
-    uint32 *term_at_a_time_document_lengths;
+    const uint32 *term_at_a_time_document_lengths;
+    uint32 *term_at_a_time_owned_document_lengths;
     uint32 *term_at_a_time_document_slots;
     ii42_posting_value *term_at_a_time_values;
     size_t materialized_term_count;
@@ -3277,7 +3278,19 @@ ii42_page_query_term_at_a_time_budget(
     {
         return false;
     }
-    *bytes_out = slot_count * (sizeof(float) + sizeof(uint32));
+    *bytes_out = slot_count * sizeof(float);
+    if (context->resident_document_lengths == NULL ||
+        context->resident_document_length_count != slot_count)
+    {
+        if (!ii42_page_query_bounded_add(
+                bytes_out,
+                slot_count,
+                sizeof(uint32),
+                II42_PAGE_QUERY_TERM_AT_A_TIME_LIMIT))
+        {
+            return false;
+        }
+    }
     if (*bytes_out > UINT64_MAX -
             II42_SEGMENT_QUERY_POSTING_WINDOW *
                 (sizeof(uint32) + sizeof(ii42_posting_value)))
@@ -3307,14 +3320,15 @@ ii42_page_query_score_term_at_a_time(
     document_block_count =
         (document_slot_count + II42_SEGMENT_QUERY_BLOCK_MAX_POSTINGS - 1) >>
         context->query_contract.block_shift;
-    if (!ii42_segment_pages_load_query_document_lengths(
+    if (cleanup->term_at_a_time_owned_document_lengths != NULL &&
+        !ii42_segment_pages_load_query_document_lengths(
             index_relation,
             context,
-            cleanup->term_at_a_time_document_lengths))
+            cleanup->term_at_a_time_owned_document_lengths))
     {
         memset(&length_build, 0, sizeof(length_build));
         length_build.document_lengths =
-            cleanup->term_at_a_time_document_lengths;
+            cleanup->term_at_a_time_owned_document_lengths;
         length_build.document_slot_count = document_slot_count;
         length_build.valid = true;
         ii42_segment_pages_visit_query_document_records(
@@ -3557,6 +3571,7 @@ ii42_page_query_try_score_term_at_a_time(
     uint64 memory_bytes;
     uint64 score_bytes;
     uint64 length_bytes;
+    bool use_resident_document_lengths;
     ii42_status status;
 
     if (used_out == NULL)
@@ -3573,10 +3588,24 @@ ii42_page_query_try_score_term_at_a_time(
     }
     score_bytes = context->manifest.document_slot_count * sizeof(float);
     length_bytes = context->manifest.document_slot_count * sizeof(uint32);
+    use_resident_document_lengths =
+        context->resident_document_lengths != NULL &&
+        context->resident_document_length_count ==
+            context->manifest.document_slot_count;
     cleanup->term_at_a_time_scores = calloc(1, (size_t) score_bytes);
-    cleanup->term_at_a_time_document_lengths = malloc(
-        (size_t) length_bytes
-    );
+    if (use_resident_document_lengths)
+    {
+        cleanup->term_at_a_time_document_lengths =
+            context->resident_document_lengths;
+    }
+    else
+    {
+        cleanup->term_at_a_time_owned_document_lengths = malloc(
+            (size_t) length_bytes
+        );
+        cleanup->term_at_a_time_document_lengths =
+            cleanup->term_at_a_time_owned_document_lengths;
+    }
     cleanup->term_at_a_time_document_slots = malloc(
         II42_SEGMENT_QUERY_POSTING_WINDOW *
             sizeof(*cleanup->term_at_a_time_document_slots)
@@ -3591,16 +3620,19 @@ ii42_page_query_try_score_term_at_a_time(
         cleanup->term_at_a_time_values == NULL)
     {
         free(cleanup->term_at_a_time_scores);
-        free(cleanup->term_at_a_time_document_lengths);
+        free(cleanup->term_at_a_time_owned_document_lengths);
         free(cleanup->term_at_a_time_document_slots);
         free(cleanup->term_at_a_time_values);
         cleanup->term_at_a_time_scores = NULL;
         cleanup->term_at_a_time_document_lengths = NULL;
+        cleanup->term_at_a_time_owned_document_lengths = NULL;
         cleanup->term_at_a_time_document_slots = NULL;
         cleanup->term_at_a_time_values = NULL;
         return II42_OK;
     }
     stats->term_at_a_time_score_bytes = score_bytes;
+    stats->term_at_a_time_document_length_bytes =
+        use_resident_document_lengths ? 0 : length_bytes;
     status = ii42_page_query_score_term_at_a_time(
         index_relation,
         context,
@@ -4350,7 +4382,7 @@ ii42_page_query_cleanup_free(ii42_page_query_cleanup *cleanup)
         pfree(cleanup->materialized_block_ids);
     }
     free(cleanup->term_at_a_time_scores);
-    free(cleanup->term_at_a_time_document_lengths);
+    free(cleanup->term_at_a_time_owned_document_lengths);
     free(cleanup->term_at_a_time_document_slots);
     free(cleanup->term_at_a_time_values);
     free(cleanup->projection_document_seen);

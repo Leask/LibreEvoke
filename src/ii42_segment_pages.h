@@ -3,6 +3,8 @@
 
 #include "postgres.h"
 
+#include "port/atomics.h"
+
 #include "utils/rel.h"
 
 #include "ii42_block_ranges.h"
@@ -109,6 +111,8 @@ typedef struct ii42_segment_query_term
 typedef struct ii42_segment_query_page_validation_cache
 {
     uint32 block_keys[II42_SEGMENT_QUERY_PAGE_VALIDATION_CACHE_SIZE];
+    pg_atomic_uint64 *shared_block_words;
+    uint32 shared_block_word_count;
 } ii42_segment_query_page_validation_cache;
 
 /*

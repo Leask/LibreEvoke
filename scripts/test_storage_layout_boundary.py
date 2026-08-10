@@ -322,11 +322,6 @@ def run_boundary(
                 'balanced'
             );
         ''',
-        'runtime_signature': '''
-            SELECT ii42_index_runtime_signature_internal(
-                'docs_bm25_idx'::regclass
-            );
-        ''',
         'generation_signature': '''
             SELECT ii42_index_generation_signature_internal(
                 'docs_bm25_idx'::regclass
@@ -346,6 +341,21 @@ def run_boundary(
             name,
             sql,
             rejected,
+        )
+
+    runtime_signature = psql(
+        pg_bin,
+        socket_dir,
+        port,
+        '''
+        SELECT ii42_index_runtime_signature_internal(
+            'docs_bm25_idx'::regclass
+        );
+        ''',
+    ).stdout.strip()
+    if not runtime_signature:
+        raise AssertionError(
+            'runtime contract signature is unavailable for retired storage'
         )
 
     due_count = psql(
@@ -419,6 +429,7 @@ def run_boundary(
         'fixture_storage_version': STORAGE_GENERATION_DELTA,
         'recovered_storage_version': recovered_version,
         'rejected_boundaries': rejected,
+        'runtime_signature': runtime_signature,
         'background_due_count': int(due_count),
         'recovered_hits': int(recovered_hits),
         'recovered_insert_count': int(recovered_row),

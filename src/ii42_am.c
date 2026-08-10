@@ -32601,6 +32601,7 @@ ii42_index_runtime_state(PG_FUNCTION_ARGS)
     int shared_preload_unified_warm_entries = 0;
     int shared_preload_hot_fold_entries = 0;
     int shared_preload_document_length_entries = 0;
+    int shared_preload_validated_page_entries = 0;
     bool shared_hot_fold_current = false;
     bool shared_hot_fold_loading = false;
     Size shared_preload_reusable_bytes = 0;
@@ -32733,6 +32734,8 @@ ii42_index_runtime_state(PG_FUNCTION_ARGS)
         (int) preload_status.hot_fold_entries;
     shared_preload_document_length_entries =
         (int) preload_status.document_length_entries;
+    shared_preload_validated_page_entries =
+        (int) preload_status.validated_page_entries;
     shared_hot_fold_current = preload_status.hot_fold_current;
     shared_hot_fold_loading = preload_status.hot_fold_loading;
     shared_preload_reusable_bytes = preload_status.reusable_bytes;
@@ -32886,6 +32889,7 @@ ii42_index_runtime_state(PG_FUNCTION_ARGS)
         "shared_preload_unified_warm_entries=%d, "
         "shared_preload_hot_fold_entries=%d, "
         "shared_preload_document_length_entries=%d, "
+        "shared_preload_validated_page_entries=%d, "
         "shared_hot_fold_current=%s, "
         "shared_hot_fold_loading=%s, "
         "active_background_workers=%u, "
@@ -32964,6 +32968,7 @@ ii42_index_runtime_state(PG_FUNCTION_ARGS)
         shared_preload_unified_warm_entries,
         shared_preload_hot_fold_entries,
         shared_preload_document_length_entries,
+        shared_preload_validated_page_entries,
         shared_hot_fold_current ? "true" : "false",
         shared_hot_fold_loading ? "true" : "false",
         active_background_workers,
@@ -34998,6 +35003,8 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
             "\"materialized_query_bytes\":\"" UINT64_FORMAT "\","
             "\"term_at_a_time_query_path\":%s,"
             "\"term_at_a_time_score_bytes\":\"" UINT64_FORMAT "\","
+            "\"term_at_a_time_document_length_bytes\":\""
+                UINT64_FORMAT "\","
             "\"ordered_block_query_path\":%s,"
             "\"posting_block_metadata_reads\":\"" UINT64_FORMAT "\","
             "\"posting_block_metadata_cache_bytes\":\"" UINT64_FORMAT "\","
@@ -35025,6 +35032,7 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
             stats.materialized_query_bytes,
             stats.term_at_a_time_query_path ? "true" : "false",
             stats.term_at_a_time_score_bytes,
+            stats.term_at_a_time_document_length_bytes,
             stats.ordered_block_query_path ? "true" : "false",
             stats.posting_block_metadata_reads,
             stats.posting_block_metadata_cache_bytes,
@@ -39547,6 +39555,7 @@ typedef struct ii42_am_page_native_search_cleanup
     ii42_topk_result ranked;
     ii42_am_visibility_ctx visibility;
     ii42_am_preload_lease document_lengths_lease;
+    ii42_am_preload_lease validated_pages_lease;
     uint32_t *resolved_query_ids;
     uint32_t *expanded_query_ids;
     const char **expanded_query_tokens;
@@ -39635,6 +39644,10 @@ ii42_am_page_native_stats_accumulate(
     total->term_at_a_time_score_bytes = Max(
         total->term_at_a_time_score_bytes,
         attempt->term_at_a_time_score_bytes
+    );
+    total->term_at_a_time_document_length_bytes = Max(
+        total->term_at_a_time_document_length_bytes,
+        attempt->term_at_a_time_document_length_bytes
     );
     total->posting_block_metadata_reads = ii42_u64_saturating_add(
         total->posting_block_metadata_reads,
@@ -39785,7 +39798,7 @@ ii42_am_page_native_memory_estimate(
     {
         bytes = ii42_u64_saturating_add(
             bytes,
-            stats->term_at_a_time_score_bytes
+            stats->term_at_a_time_document_length_bytes
         );
         bytes = ii42_u64_saturating_add(
             bytes,
@@ -39801,6 +39814,100 @@ ii42_am_page_native_memory_estimate(
     );
 #undef II42_PAGE_QUERY_ADD_ARRAY
     return bytes;
+}
+
+static void
+ii42_am_attach_page_native_validation_bitmap(
+    Relation index_relation,
+    const ii42_am_meta_page *meta,
+    ii42_am_page_native_search_cleanup *cleanup
+)
+{
+    ii42_segment_query_context *context;
+    ii42_am_preload_reservation reservation;
+    ii42_am_preload_reserve_result reserve_result;
+    uint64 block_count;
+    uint64 word_count;
+    Size payload_size;
+
+    if (index_relation == NULL || meta == NULL || cleanup == NULL)
+    {
+        return;
+    }
+    context = &cleanup->context;
+    block_count = context->root.published_block_high_watermark;
+    if (context->page_validation_cache == NULL || block_count == 0)
+    {
+        return;
+    }
+    word_count = (block_count + UINT64_C(63)) >> 6;
+    if (word_count == 0 ||
+        word_count > SIZE_MAX / sizeof(pg_atomic_uint64) ||
+        word_count > UINT32_MAX)
+    {
+        return;
+    }
+    payload_size = (Size) word_count * sizeof(pg_atomic_uint64);
+    if (ii42_am_preload_attach(
+            index_relation,
+            meta,
+            II42_AM_PRELOAD_VALIDATED_PAGES,
+            &cleanup->validated_pages_lease))
+    {
+        if (ii42_am_preload_lease_payload_size(
+                &cleanup->validated_pages_lease) == payload_size)
+        {
+            context->page_validation_cache->shared_block_words =
+                ii42_am_preload_lease_mutable_payload(
+                    &cleanup->validated_pages_lease
+                );
+            context->page_validation_cache->shared_block_word_count =
+                (uint32) word_count;
+            return;
+        }
+        ii42_am_preload_lease_release(&cleanup->validated_pages_lease);
+        ii42_am_preload_retire_exact(
+            index_relation,
+            meta,
+            II42_AM_PRELOAD_VALIDATED_PAGES
+        );
+    }
+
+    reserve_result = ii42_am_preload_reserve(
+        index_relation,
+        meta,
+        II42_AM_PRELOAD_VALIDATED_PAGES,
+        payload_size,
+        &reservation
+    );
+    if (reserve_result != II42_AM_PRELOAD_RESERVE_NEW)
+    {
+        return;
+    }
+    for (uint64 word_index = 0; word_index < word_count; word_index++)
+    {
+        pg_atomic_init_u64(
+            &((pg_atomic_uint64 *)
+                ii42_am_preload_reservation_payload(
+                    &reservation
+                ))[word_index],
+            0
+        );
+    }
+    ii42_am_preload_reservation_commit(&reservation);
+    if (ii42_am_preload_attach(
+            index_relation,
+            meta,
+            II42_AM_PRELOAD_VALIDATED_PAGES,
+            &cleanup->validated_pages_lease))
+    {
+        context->page_validation_cache->shared_block_words =
+            ii42_am_preload_lease_mutable_payload(
+                &cleanup->validated_pages_lease
+            );
+        context->page_validation_cache->shared_block_word_count =
+            (uint32) word_count;
+    }
 }
 
 static void
@@ -39908,6 +40015,7 @@ ii42_am_page_native_search_cleanup_free(
     {
         return;
     }
+    ii42_am_preload_lease_release(&cleanup->validated_pages_lease);
     ii42_am_preload_lease_release(&cleanup->document_lengths_lease);
     if (cleanup->visibility_started)
     {
@@ -40220,6 +40328,11 @@ ii42_am_prepare_page_native_search_state_at_root(
         );
         if (fixed_root == NULL)
         {
+            ii42_am_attach_page_native_validation_bitmap(
+                indexRelation,
+                &meta,
+                cleanup
+            );
             ii42_am_attach_page_native_document_lengths(
                 indexRelation,
                 &meta,

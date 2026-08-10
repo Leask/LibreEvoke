@@ -520,6 +520,17 @@ def run_oversized_exact_root_case(args: argparse.Namespace) -> None:
             'docs_oversized',
             'oversized',
         )
+        state = json_state(
+            args,
+            pgdata,
+            port,
+            'docs_oversized_bm25_idx',
+        )
+        if state['shared_preload']['validated_page_entries'] < 1:
+            raise AssertionError(
+                'foreground query did not publish a validated-page bitmap: '
+                f'{state}'
+            )
         if (
             'ii42 auto_preload index could not be admitted to '
             'the shared runtime arena'

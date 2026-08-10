@@ -12,6 +12,7 @@ typedef struct ii42_page_query_stats
 {
     uint64 materialized_query_bytes;
     uint64 term_at_a_time_score_bytes;
+    uint64 term_at_a_time_document_length_bytes;
     uint64 posting_block_metadata_reads;
     uint64 posting_block_metadata_cache_bytes;
     uint64 posting_block_reads;

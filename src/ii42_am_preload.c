@@ -14,7 +14,7 @@
 #include "ii42_am_preload.h"
 
 #define II42_AM_PRELOAD_MAGIC UINT32_C(0x50323542)
-#define II42_AM_PRELOAD_VERSION 29
+#define II42_AM_PRELOAD_VERSION 30
 #define II42_AM_PRELOAD_MIN_ENTRIES 1024
 #define II42_AM_PRELOAD_MAX_ENTRIES 65536
 #define II42_AM_PRELOAD_ENTRY_TARGET_BYTES (4 * 1024 * 1024)
@@ -99,7 +99,8 @@ ii42_am_preload_kind_valid(ii42_am_preload_kind kind)
 {
     return kind == II42_AM_PRELOAD_UNIFIED_WARM ||
         kind == II42_AM_PRELOAD_HOT_FOLD ||
-        kind == II42_AM_PRELOAD_DOCUMENT_LENGTHS;
+        kind == II42_AM_PRELOAD_DOCUMENT_LENGTHS ||
+        kind == II42_AM_PRELOAD_VALIDATED_PAGES;
 }
 
 static bool
@@ -116,9 +117,14 @@ ii42_am_preload_payload_size_valid(
     {
         return payload_size >= sizeof(ii42_am_hot_fold_header);
     }
-    return kind == II42_AM_PRELOAD_DOCUMENT_LENGTHS &&
-        payload_size >= sizeof(uint32) &&
-        payload_size % sizeof(uint32) == 0;
+    if (kind == II42_AM_PRELOAD_DOCUMENT_LENGTHS)
+    {
+        return payload_size >= sizeof(uint32) &&
+            payload_size % sizeof(uint32) == 0;
+    }
+    return kind == II42_AM_PRELOAD_VALIDATED_PAGES &&
+        payload_size >= sizeof(pg_atomic_uint64) &&
+        payload_size % sizeof(pg_atomic_uint64) == 0;
 }
 
 static Size
@@ -914,6 +920,12 @@ ii42_am_preload_lease_payload(const ii42_am_preload_lease *lease)
     return lease == NULL ? NULL : lease->private_payload;
 }
 
+void *
+ii42_am_preload_lease_mutable_payload(ii42_am_preload_lease *lease)
+{
+    return lease == NULL ? NULL : (void *) lease->private_payload;
+}
+
 Size
 ii42_am_preload_lease_payload_size(const ii42_am_preload_lease *lease)
 {
@@ -1435,6 +1447,11 @@ ii42_am_preload_status_snapshot(
                          II42_AM_PRELOAD_DOCUMENT_LENGTHS)
             {
                 status_out->document_length_entries++;
+            }
+            else if (entry->generation_kind ==
+                         II42_AM_PRELOAD_VALIDATED_PAGES)
+            {
+                status_out->validated_page_entries++;
             }
             if (entry->obsolete)
             {
