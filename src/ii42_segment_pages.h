@@ -188,19 +188,21 @@ typedef struct ii42_segment_query_bmp_term
     uint64 section_size;
     uint64 super_refs_offset;
     uint64 refs_offset;
-    uint64 blocks_offset;
-    uint64 records_offset;
+    uint64 doc_deltas_offset;
     uint64 impacts_offset;
     uint32 document_count;
     uint32 block_count;
     uint32 superblock_count;
-    uint32 active_block_count;
     uint32 record_count;
     uint64 posting_count;
     uint32 first_ref;
     uint32 ref_count;
     uint32 first_super_ref;
     uint32 super_ref_count;
+    uint32 first_doc_byte;
+    uint32 first_impact;
+    uint32 first_document;
+    uint32 doc_delta_width;
     float min_impact;
     float max_impact;
     bool available;
@@ -706,33 +708,7 @@ uint32 ii42_segment_pages_load_query_bmp_super_ref_window(
     uint32 ref_capacity
 );
 
-bool ii42_segment_pages_find_query_bmp_block(
-    Relation index_relation,
-    const ii42_segment_query_context *context,
-    const ii42_segment_query_run *run,
-    uint32 block_id,
-    ii42_semantic_bmp_block *block_out
-);
-
-uint32 ii42_segment_pages_load_query_bmp_record_window(
-    Relation index_relation,
-    const ii42_segment_query_context *context,
-    const ii42_segment_query_run *run,
-    uint32 first_record_index,
-    uint32 record_limit,
-    ii42_semantic_bmp_record *records_out,
-    uint32 record_capacity
-);
-
-void ii42_segment_pages_load_query_bmp_impacts(
-    Relation index_relation,
-    const ii42_segment_query_context *context,
-    const ii42_segment_query_run *run,
-    const ii42_semantic_bmp_record *record,
-    float impacts_out[16]
-);
-
-/* Resolve one exact term record from a block-forward semantic section. */
+/* Resolve one exact term record from the sole packed semantic section. */
 bool ii42_segment_pages_load_query_bmp_record(
     Relation index_relation,
     const ii42_segment_query_context *context,

@@ -31,10 +31,12 @@ lists, and different score distributions; the BMP paper identifies precisely
 this mismatch and proposes document-range block filtering for rank-safe search.
 See [Faster Learned Sparse Retrieval with Block-Max Pruning](https://arxiv.org/abs/2405.01117).
 
-The implementation in this change is an exact structural prototype. It passes
-the current correctness and lifecycle gates, but its transitional duplicated
-payload is not eligible as the production default until the storage format is
-compacted and a representative PubMed rebuild is measured.
+The implementation now publishes one exact compact semantic authority in
+segment payload version 7 and neutral fold version 4. Local correctness and
+lifecycle gates, plus an isolated 100,000-row PubMed sidecar, pass on that
+format. A representative full PubMed rebuild is still required before claiming
+that deployment storage, build cost, and latency are solved at production
+scale.
 
 ## Production Evidence
 
@@ -94,9 +96,14 @@ equal-score ties remain exact.
 
 The structure is stored in:
 
-- segment payload version 6;
-- neutral fold version 3;
-- legacy payload and fold readers remain exact fallbacks.
+- segment payload version 7;
+- neutral fold version 4;
+- one packed impact/delta stream used by query, exact fallback, merge,
+  compaction, and fold.
+
+Semantic impacts are no longer copied into generic legacy posting runs. Version
+6 payloads and version 3 folds are rejected as rebuild-required rather than
+carried as a second runtime authority.
 
 The page-native scorer uses the BMP path only when all of the following hold:
 
@@ -104,24 +111,16 @@ The page-native scorer uses the BMP path only when all of the following hold:
 - every document slot is visible;
 - every semantic run has compatible BMP metadata;
 - the query working set remains within the existing 64 MB backend limit.
-- the query contains at least one million semantic postings.
 
 Lexical postings are accumulated exactly first. Semantic superblocks are then
 ranked by safe bounds. One seed batch of eight b256 superblocks establishes an
 initial exact kth score before the executor scans the compact b16 bounds once.
 If the seed blocks plus the remaining competitive blocks exceed 25% of all
-b16 blocks, it records a BMP fallback and runs the existing exact TAAT path.
-This is a cost guard, not an approximation. The one-million-posting floor
-prevents the metadata preflight from dominating queries whose exact scan is
-already small.
-
-Block count alone is not a sufficient cost model because a selected block can
-contain many non-query atoms. The executor therefore has a second guard: if
-the number of block-forward records read by the attempt exceeds the semantic
-query postings that exact TAAT would have accumulated plus a 4,096-record
-startup allowance, the attempt is abandoned. The additive allowance avoids
-misrouting tiny indexes while still bounding damage from dense forward blocks
-when the number of selected blocks initially appears small.
+b16 blocks, it records a BMP fallback and runs exact compressed TAAT over the
+same packed authority. This is a cost guard, not an approximation or a switch
+to a legacy representation. Active L0 surfaces use the existing exact
+streaming/projected route until maintenance seals them into the compact
+authority.
 
 Telemetry now preserves failed-attempt cost instead of hiding it:
 
@@ -172,10 +171,9 @@ atoms: it is exact and 1.43x faster on the local scalar path.
 
 ## Correctness and Lifecycle Evidence
 
-The expanded staged PostgreSQL lifecycle suite passes all 20 gates. The
-original 18 cover:
+The staged PostgreSQL lifecycle suite passes all 20 gates. They cover:
 
-- BMP versus legacy scorer versus full snapshot oracle;
+- compact scorer versus streaming fallback versus full snapshot oracle;
 - signed exact scoring;
 - insert lexical visibility before semantic completion;
 - update and delete MVCC behavior;
@@ -187,24 +185,23 @@ original 18 cover:
 - REINDEX;
 - fused and field-aware multicolumn modes.
 
-Those gates already prove the transitional v6 index recovers correctly; crash
-or restart is not a newly observed product failure. The suite now also forces
-the BMP scorer after immediate WAL recovery and compares it with both the
-legacy scorer and complete snapshot oracle. For cold restart, it captures the
-physical exact route before shutdown and requires the same BMP, ordered-block,
-TAAT, or materialized authority afterward. This distinction is necessary
-because later compaction may legitimately replace segment BMP runs with the
-COW ordered-block authority before restart. A future sole-authority format must
-pass the same gates again because it changes durable bytes and publication
-boundaries.
+The suite forces the compact scorer after immediate WAL recovery and compares
+it with both compressed fallback and the complete snapshot oracle. For cold
+restart, it captures the physical exact route before shutdown and requires an
+equivalent compact, ordered-block, TAAT, or materialized authority afterward.
+It also mutates a version 4 fold to version 3 and requires a rebuild-required
+error, proving the runtime does not silently retain the experimental authority.
 
 The C unit suite also includes randomized signed exactness, serialization
 round trips, checksum corruption, invalid reference, and invalid superblock
 metadata tests.
 
-The same unit suite passes with AddressSanitizer and UndefinedBehaviorSanitizer
-enabled. LeakSanitizer is not available on the local macOS runtime; PostgreSQL
-RSS and lifecycle behavior remain covered by the staged integration gates.
+The migration revision before the final exact-bound reader fix passed with
+AddressSanitizer and UndefinedBehaviorSanitizer enabled. The final reader fix
+passes direct C unit, isolated PostgreSQL regression, and all lifecycle gates.
+The local macOS CMake wrapper currently stalls before executing a fresh
+sanitizer binary, and LeakSanitizer is unavailable on this runtime; neither is
+reported as a current final-build sanitizer pass.
 
 ## Native FIQA Closure
 
@@ -247,10 +244,10 @@ The raw evidence is retained outside the repository:
 
 ## Single-Authority Packed Representation
 
-The current segment v6 and neutral fold v3 formats append a complete BMP copy
-to the existing term-major semantic stream. That dual format was useful for
-A/B exactness and fallback development, but it duplicates impacts and is not a
-product storage answer.
+Segment v7 and neutral fold v4 replace the experimental dual format. Semantic
+values exist once in a packed term-major impact/delta stream; b256 and b16
+metadata are skip directories over that stream. All durable publication and
+read paths now share this authority.
 
 The representation study rejected an initially attractive block-major-only
 layout. It stored exact impacts by document block and let term references point
@@ -331,12 +328,20 @@ outward-quantized bounds. A caller-owned `serialize_into` path also lets the
 publication layer write into its final immutable buffer without another
 serialized copy.
 
+The page publication caller invokes `ii42_segment_payload_serialize()`
+directly; it does not call `ii42_segment_payload_serialized_size()` first.
+Consequently the standalone size API cannot create a second publication
+prepass. Delta-width discovery remains bounded to the current term's runs
+inside the one publication operation rather than rebuilding or re-inferring
+the corpus.
+
 The direct writer removes the original 1.6-1.8x representation-oracle build
 penalty. On the current local benchmark it builds 3.2 million postings in
-54.8 ms, versus 208-224 ms for the expanded authority builder. At 12.8 million
-postings it takes 157-165 ms, versus 378-393 ms. These figures measure the
-codec layer, not PostgreSQL publication or model inference, but they establish
-that the compact format does not require a second corpus-sized build.
+238.715 ms, versus 663.822 ms for the expanded authority builder. At 12.8
+million postings it takes 743.055 ms, versus 1,485.388 ms. These figures
+measure the codec layer, not PostgreSQL publication or model inference, but
+they establish that the compact format does not require a second corpus-sized
+build.
 
 The result agrees with
 [Efficiency Optimizations for Superblock-based Sparse Retrieval](https://arxiv.org/abs/2602.02883):
@@ -347,29 +352,48 @@ corpus-sized random-write score array.
 
 ### Product Boundary
 
-This compact codec is an implemented, exact representation oracle; it is not
-yet the installed segment authority. Current segment v6/fold v3 writers still
-publish the transitional legacy-plus-BMP format. A safe product cutover needs a
-new payload/fold version in which maintenance, fold, merge, fallback and query
-all read the packed authority. Replacing only the appendix would retain the
-duplicate legacy stream and would not solve storage cost.
+The sole-authority cutover is implemented. New segment and fold publication,
+query-time BMP pruning, exact fallback, merge, compaction, and fold all consume
+the same packed stream. Generic semantic posting runs are no longer written,
+and the runtime rejects version 6 payloads and version 3 folds instead of
+translating them during queries.
 
-The next migration is therefore structural but bounded:
+Local C unit tests, isolated `pg_regress`, and the 20-gate SAE lifecycle suite
+pass. The lifecycle coverage includes CRUD, asynchronous semantic completion,
+VACUUM, crash recovery, cold restart, REINDEX, multicolumn modes, and compact
+versus streaming exact parity.
 
-1. make the packed term-major impact/delta stream the sole semantic authority
-   for new writes;
-2. make maintenance, compaction and exact fallback decode that stream while
-   query-time BMP uses its b256/b16 skip metadata;
-3. switch segment publication and fold atomically to one new format version;
-4. reject old payloads as rebuild-required rather than retaining dual runtime
-   readers or translating them during queries;
-5. rebuild a medium index out of place before any PubMed migration.
+An isolated PostgreSQL sidecar on Shadow rebuilt 100,000 real PubMed rows into
+a title-only v7 SAE index:
 
-The rebuild boundary is deliberate. Segment v6 and fold v3 are transitional
-experimental formats, not a compatibility contract worth carrying forward.
-Catalog/version detection and a controlled `REINDEX` or drop/create flow are
-required, but the installed runtime should contain only the new writer and
-reader once qualification completes.
+- build time: 937.737 seconds;
+- index size: 170,909,696 bytes;
+- public warm-query wall time, including a new `psql` process: 0.42-0.56
+  seconds across three probes;
+- insert was lexically visible before semantic inference and converged in
+  about 661 ms;
+- update, delete, maintenance, exact A/B probes, and cold restart passed.
+
+The sidecar exposed one important integration defect: outward-quantized block
+bounds were reused as exact materialized-block bounds, violating the generic
+layout validator after an update created multiple semantic runs. The reader
+now recomputes exact materialized minima and maxima from decoded impacts while
+retaining conservative quantized metadata for pruning. The repaired candidate
+passed the same update/delete/restart sequence.
+
+The compact route adaptively fell back for the tested 100,000-row title-only
+queries because more than 25% of their small, high-density b16 surface remained
+competitive. The fallback decoded the same packed authority and remained
+exact; it did not read a legacy stream. The full 8.2-million-row PubMed oracle
+predicts only 2.334% of query postings and 1.193% of document slots are
+competitive for `machine learning`, but only an out-of-place full rebuild can
+confirm that selectivity, index size, publication memory, and tail latency in
+the deployed format.
+
+The product boundary is therefore narrower now: representation authority,
+direct publication, correctness, and medium-smoke lifecycle are complete. A
+representative full rebuild and workload remain mandatory before declaring the
+deployment-cost problem solved.
 
 ## Why Not Another Cache or Hot Fold
 
@@ -385,30 +409,29 @@ make a 25-million-posting scan somewhat warmer.
 
 ## Release Gates
 
-The packed product path may become the default only after all gates pass:
+The packed product path may become the default only after the remaining gates
+pass:
 
-1. Promote the packed block-skipping codec to a new sole-authority segment
-   and fold format without duplicate semantic impacts.
-2. Rebuild one representative medium index and then PubMed out of place.
-3. Confirm exact parity for a broad query suite, including ties and negative
+1. Rebuild a representative medium or full index and then PubMed out of place.
+2. Confirm exact parity for a broad query suite, including ties and negative
    weights.
-4. Measure p50/p95/p99 hot and cold latency, metadata bytes read, postings
+3. Measure p50/p95/p99 hot and cold latency, metadata bytes read, postings
    examined, fallback rate, RSS, index bytes, build time, and maintenance
    convergence.
-5. Require that fallback queries do not materially regress the legacy TAAT
-   p95; `semantic_bmp_fallback` must expose the attempted overhead.
-6. Require one-pass publication, or bounded frame-local sizing, without a
-   second corpus-sized document-id materialization.
-7. Re-run the existing crash/restart BMP parity gates, plus replication,
-   VACUUM, fold, compaction, and REINDEX, on the new compact format. This is a
-   migration qualification requirement, not evidence of a current v6 recovery
-   defect.
+4. Require that fallback queries do not materially regress the former raw
+   TAAT p95; `semantic_bmp_fallback` must expose the attempted overhead.
+5. Confirm direct one-publication-pass construction without a second
+   corpus-sized semantic materialization. The local direct-writer gate is
+   complete; the full rebuild must verify its PostgreSQL integration.
+6. Re-run replication, VACUUM, fold, compaction, restart, and REINDEX at
+   representative scale. Local lifecycle coverage is complete; scale and
+   replica qualification remain.
 
 The exact b16 selectivity and packed block-skipping results are structural
 breakthroughs. Together they show that PubMed does not inherently require 25
 million posting accumulations and that exact pruning does not require a second
-impact copy. The remaining work is a page-native sole-authority migration and
-a representative rebuild, not another cache tweak.
+impact copy. The sole-authority migration is implemented; the remaining work
+is representative rebuild and workload qualification, not another cache tweak.
 
 ## Related Work Boundary
 

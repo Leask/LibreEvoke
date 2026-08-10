@@ -379,7 +379,7 @@ def assert_page_native_exactness_probe(
         and fallback_probe['semantic_bmp_query_path'] is False
     ):
         raise AssertionError(
-            f'{phase} semantic BMP and legacy exact scorer A/B failed: '
+            f'{phase} compact and streaming scorer A/B failed: '
             f'bmp={bmp_probe}, fallback={fallback_probe}'
         )
 
@@ -1471,7 +1471,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             fallback_probe,
             'initial publication',
         )
-        gates['semantic_bmp_and_legacy_scorers_match_exact_oracle'] = True
+        gates['compact_and_streaming_scorers_match_exact_oracle'] = True
 
         consistency_contract = run_consistency_contract_audit(
             connection,

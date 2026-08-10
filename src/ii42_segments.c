@@ -11827,7 +11827,7 @@ ii42_segment_payload_deserialize(
             &semantic_bmp
         );
         if (status != II42_OK ||
-            semantic_bmp.document_count !=
+            semantic_bmp.document_count >
                 manifest->document_slot_count)
         {
             status = II42_ERR_FORMAT;

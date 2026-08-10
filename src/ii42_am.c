@@ -35175,6 +35175,19 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
             if (mismatch_rank < cleanup->page_native.len &&
                 mismatch_rank < cleanup->oracle.len)
             {
+                uint32 actual_score_bits;
+                uint32 expected_score_bits;
+
+                memcpy(
+                    &actual_score_bits,
+                    &cleanup->page_native.scores[mismatch_rank],
+                    sizeof(actual_score_bits)
+                );
+                memcpy(
+                    &expected_score_bits,
+                    &cleanup->oracle.scores[mismatch_rank],
+                    sizeof(expected_score_bits)
+                );
                 ereport(
                     ERROR,
                     (
@@ -35182,13 +35195,20 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
                             "page-native query differs from snapshot oracle"
                         ),
                         errdetail(
-                            "rank=%zu actual=(%u,%g) expected=(%u,%g) "
+                            "rank=%zu actual=(%u,%g,0x%08x) "
+                            "expected=(%u,%g,0x%08x) "
+                            "paths=bmp:%d taat:%d ordered:%d "
                             "blocks=%llu/%llu/%llu",
                             mismatch_rank,
                             cleanup->page_native.doc_ids[mismatch_rank],
                             cleanup->page_native.scores[mismatch_rank],
+                            actual_score_bits,
                             cleanup->oracle.doc_ids[mismatch_rank],
                             cleanup->oracle.scores[mismatch_rank],
+                            expected_score_bits,
+                            stats.semantic_bmp_query_path,
+                            stats.term_at_a_time_query_path,
+                            stats.ordered_block_query_path,
                             (unsigned long long) stats.blocks_considered,
                             (unsigned long long) stats.blocks_scored,
                             (unsigned long long) stats.blocks_skipped

@@ -3156,6 +3156,21 @@ test_segment_payload_roundtrip_and_validation(void)
         II42_SEMANTIC_STATE_FLAG_COMPLETE
     );
 
+    /* Historical packed segments keep their publication high-watermark. */
+    manifest.document_slot_count++;
+    manifest.visible_document_count++;
+    manifest.total_document_length++;
+    ASSERT_STATUS_OK(ii42_segment_payload_deserialize(
+        bytes,
+        size,
+        &manifest,
+        &manifest.segments[1],
+        &restored
+    ));
+    manifest.document_slot_count--;
+    manifest.visible_document_count--;
+    manifest.total_document_length--;
+
     semantic_state.flags = II42_SEMANTIC_STATE_FLAG_QUARANTINED;
     semantic_state.failure_count = 2;
     semantic_state.error_code = 7;
