@@ -292,7 +292,12 @@ main(int argc, char **argv)
         goto cleanup_index;
     }
     clock_gettime(CLOCK_MONOTONIC, &started);
-    status = ii42_semantic_bmp_packed_index_build(&index, &packed_index);
+    status = ii42_semantic_bmp_packed_index_build_runs(
+        document_count,
+        runs,
+        term_count,
+        &packed_index
+    );
     clock_gettime(CLOCK_MONOTONIC, &finished);
     packed_build_ms = elapsed_ms(&started, &finished);
     if (status != II42_OK)

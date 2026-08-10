@@ -298,6 +298,17 @@ ii42_status ii42_semantic_bmp_packed_index_build(
     ii42_semantic_bmp_packed_index *index_out
 );
 
+/*
+ * Build the compact authority directly from term-local posting runs. This
+ * avoids constructing the expanded block-forward representation first.
+ */
+ii42_status ii42_semantic_bmp_packed_index_build_runs(
+    uint32_t document_count,
+    const ii42_semantic_bmp_run *runs,
+    size_t run_count,
+    ii42_semantic_bmp_packed_index *index_out
+);
+
 ii42_status ii42_semantic_bmp_packed_index_validate(
     const ii42_semantic_bmp_packed_index *index
 );
@@ -311,6 +322,12 @@ ii42_status ii42_semantic_bmp_packed_serialize(
     const ii42_semantic_bmp_packed_index *index,
     uint8_t **bytes_out,
     size_t *size_out
+);
+
+ii42_status ii42_semantic_bmp_packed_serialize_into(
+    const ii42_semantic_bmp_packed_index *index,
+    uint8_t *bytes,
+    size_t size
 );
 
 ii42_status ii42_semantic_bmp_packed_deserialize(

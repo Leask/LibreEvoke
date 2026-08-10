@@ -14904,6 +14904,7 @@ test_semantic_bmp_exact_signed_topk(void)
     ii42_semantic_bmp_index run_index;
     ii42_semantic_bmp_index restored;
     ii42_semantic_bmp_packed_index packed_index;
+    ii42_semantic_bmp_packed_index direct_packed_index;
     ii42_semantic_bmp_packed_index packed_restored;
     ii42_semantic_bmp_stats stats;
     ii42_semantic_bmp_stats restored_stats;
@@ -14913,19 +14914,24 @@ test_semantic_bmp_exact_signed_topk(void)
     ii42_topk_result run_result;
     ii42_topk_result restored_result;
     ii42_topk_result packed_result;
+    ii42_topk_result direct_packed_result;
     ii42_topk_result packed_restored_result;
     ii42_topk_result packed_taat_result;
     uint8_t *serialized = NULL;
     uint8_t *packed_serialized = NULL;
+    uint8_t *direct_packed_serialized = NULL;
+    uint8_t *direct_packed_buffer = NULL;
     size_t expected_size = 0;
     size_t serialized_size = 0;
     size_t packed_size = 0;
     size_t packed_serialized_size = 0;
+    size_t direct_packed_serialized_size = 0;
 
     ii42_semantic_bmp_index_init(&index);
     ii42_semantic_bmp_index_init(&run_index);
     ii42_semantic_bmp_index_init(&restored);
     ii42_semantic_bmp_packed_index_init(&packed_index);
+    ii42_semantic_bmp_packed_index_init(&direct_packed_index);
     ii42_semantic_bmp_packed_index_init(&packed_restored);
     memset(&stats, 0, sizeof(stats));
     memset(&restored_stats, 0, sizeof(restored_stats));
@@ -14935,6 +14941,7 @@ test_semantic_bmp_exact_signed_topk(void)
     memset(&run_result, 0, sizeof(run_result));
     memset(&restored_result, 0, sizeof(restored_result));
     memset(&packed_result, 0, sizeof(packed_result));
+    memset(&direct_packed_result, 0, sizeof(direct_packed_result));
     memset(&packed_restored_result, 0, sizeof(packed_restored_result));
     memset(&packed_taat_result, 0, sizeof(packed_taat_result));
     ASSERT_STATUS_OK(ii42_semantic_bmp_index_build(
@@ -15019,6 +15026,59 @@ test_semantic_bmp_exact_signed_topk(void)
         &packed_serialized_size
     ));
     ASSERT_TRUE(packed_serialized_size == packed_size);
+    ASSERT_STATUS_OK(ii42_semantic_bmp_packed_index_build_runs(
+        80,
+        runs,
+        sizeof(runs) / sizeof(runs[0]),
+        &direct_packed_index
+    ));
+    ASSERT_STATUS_OK(ii42_semantic_bmp_packed_serialize(
+        &direct_packed_index,
+        &direct_packed_serialized,
+        &direct_packed_serialized_size
+    ));
+    ASSERT_TRUE(direct_packed_serialized_size == packed_serialized_size);
+    ASSERT_TRUE(memcmp(
+        direct_packed_serialized,
+        packed_serialized,
+        packed_serialized_size
+    ) == 0);
+    direct_packed_buffer = malloc(direct_packed_serialized_size);
+    ASSERT_TRUE(direct_packed_buffer != NULL);
+    ASSERT_STATUS_OK(ii42_semantic_bmp_packed_serialize_into(
+        &direct_packed_index,
+        direct_packed_buffer,
+        direct_packed_serialized_size
+    ));
+    ASSERT_TRUE(memcmp(
+        direct_packed_buffer,
+        direct_packed_serialized,
+        direct_packed_serialized_size
+    ) == 0);
+    ASSERT_TRUE(ii42_semantic_bmp_packed_serialize_into(
+        &direct_packed_index,
+        direct_packed_buffer,
+        direct_packed_serialized_size - 1U
+    ) == II42_ERR_RANGE);
+    ASSERT_STATUS_OK(ii42_semantic_bmp_packed_topk(
+        &direct_packed_index,
+        query_ids,
+        query_weights,
+        sizeof(query_ids) / sizeof(query_ids[0]),
+        3,
+        &direct_packed_result,
+        &packed_stats
+    ));
+    ASSERT_TRUE(direct_packed_result.len == result.len);
+    for (size_t rank = 0; rank < result.len; rank++)
+    {
+        ASSERT_TRUE(
+            direct_packed_result.doc_ids[rank] == result.doc_ids[rank]
+        );
+        ASSERT_TRUE(fabsf(
+            direct_packed_result.scores[rank] - result.scores[rank]
+        ) < 1e-6f);
+    }
     ASSERT_STATUS_OK(ii42_semantic_bmp_packed_deserialize(
         packed_serialized,
         packed_serialized_size,
@@ -15127,6 +15187,9 @@ test_semantic_bmp_exact_signed_topk(void)
 
     free(serialized);
     free(packed_serialized);
+    free(direct_packed_serialized);
+    free(direct_packed_buffer);
+    ii42_topk_result_free(&direct_packed_result);
     ii42_topk_result_free(&packed_restored_result);
     ii42_topk_result_free(&packed_taat_result);
     ii42_topk_result_free(&packed_result);
@@ -15137,6 +15200,7 @@ test_semantic_bmp_exact_signed_topk(void)
     ii42_semantic_bmp_index_free(&restored);
     ii42_semantic_bmp_index_free(&index);
     ii42_semantic_bmp_packed_index_free(&packed_index);
+    ii42_semantic_bmp_packed_index_free(&direct_packed_index);
     ii42_semantic_bmp_packed_index_free(&packed_restored);
 }
 

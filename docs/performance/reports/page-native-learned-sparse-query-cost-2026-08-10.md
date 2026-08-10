@@ -322,13 +322,21 @@ includes the failed bound preflight, so it is higher than the fallback alone.
 Before product promotion, a real query trace must determine whether the 64
 superblock abandon point minimizes p95; it must not be tuned to one dataset.
 
-The representation-oracle builder currently costs about 1.6-1.8x the base BMP
-builder because it performs a sizing prepass before writing the fixed-width
-document-delta stream. That is acceptable for format validation, but not a
-product publication strategy. A production writer must collect each term's
-maximum delta and final offsets during the existing segment-generation pass,
-or use independently sized frames, so the compact format does not move query
-pressure into a second corpus-sized build pass.
+The compact codec now has a direct runs-to-packed writer. It uses a bounded
+term-local sizing pass to choose each term's fixed delta width, allocates the
+final arrays once, and writes the packed authority without first constructing
+the expanded BMP. A strict unit gate requires its serialized bytes to be
+identical to the original expanded-to-packed oracle, including checksums and
+outward-quantized bounds. A caller-owned `serialize_into` path also lets the
+publication layer write into its final immutable buffer without another
+serialized copy.
+
+The direct writer removes the original 1.6-1.8x representation-oracle build
+penalty. On the current local benchmark it builds 3.2 million postings in
+54.8 ms, versus 208-224 ms for the expanded authority builder. At 12.8 million
+postings it takes 157-165 ms, versus 378-393 ms. These figures measure the
+codec layer, not PostgreSQL publication or model inference, but they establish
+that the compact format does not require a second corpus-sized build.
 
 The result agrees with
 [Efficiency Optimizations for Superblock-based Sparse Retrieval](https://arxiv.org/abs/2602.02883):
@@ -352,9 +360,16 @@ The next migration is therefore structural but bounded:
    for new writes;
 2. make maintenance, compaction and exact fallback decode that stream while
    query-time BMP uses its b256/b16 skip metadata;
-3. switch segment publication and fold atomically to a new format version;
-4. keep current readers only for already-published indexes during qualification;
+3. switch segment publication and fold atomically to one new format version;
+4. reject old payloads as rebuild-required rather than retaining dual runtime
+   readers or translating them during queries;
 5. rebuild a medium index out of place before any PubMed migration.
+
+The rebuild boundary is deliberate. Segment v6 and fold v3 are transitional
+experimental formats, not a compatibility contract worth carrying forward.
+Catalog/version detection and a controlled `REINDEX` or drop/create flow are
+required, but the installed runtime should contain only the new writer and
+reader once qualification completes.
 
 ## Why Not Another Cache or Hot Fold
 
