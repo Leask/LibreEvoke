@@ -24,6 +24,12 @@ typedef struct ii42_am_scheduler_work_hint_token
     uint64 sequence;
 } ii42_am_scheduler_work_hint_token;
 
+typedef struct ii42_am_scheduler_database_hint_token
+{
+    Oid database_oid;
+    uint64 sequence;
+} ii42_am_scheduler_database_hint_token;
+
 typedef struct ii42_am_scheduler_semantic_result
 {
     uint32 pending;
@@ -107,6 +113,11 @@ void ii42_am_scheduler_work_hint_mark(Oid index_oid, uint8 flags);
 Oid *ii42_am_scheduler_work_hint_consume(uint8 flag, size_t *count_out);
 ii42_am_scheduler_work_hint_token *ii42_am_scheduler_work_hint_snapshot(
     uint8 flag,
+    size_t *count_out
+);
+ii42_am_scheduler_database_hint_token *
+ii42_am_scheduler_database_hint_snapshot(
+    uint8 flags,
     size_t *count_out
 );
 const ii42_am_scheduler_work_hint_token *

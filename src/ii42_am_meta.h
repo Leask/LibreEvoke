@@ -12,7 +12,7 @@
 #include "ii42_segments.h"
 
 #define II42_AM_MAGIC UINT32_C(0x53323542)
-#define II42_AM_VERSION 2
+#define II42_AM_VERSION 3
 #define II42_AM_PAGE_META 1
 
 #define II42_AM_FLAG_STALE UINT16_C(0x0001)

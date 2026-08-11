@@ -597,6 +597,28 @@ ii42_am_read_meta(
         const char *relname = RelationGetRelationName(indexRelation);
 
         UnlockReleaseBuffer(buffer);
+        if (magic == II42_AM_MAGIC &&
+            page_kind == II42_AM_PAGE_META &&
+            version != II42_AM_VERSION)
+        {
+            ereport(
+                ERROR,
+                (
+                    errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+                    errmsg(
+                        "unsupported ii42 index metapage version %u",
+                        version
+                    ),
+                    errdetail(
+                        "The current product format requires metapage "
+                        "version %u.",
+                        II42_AM_VERSION
+                    ),
+                    errhint("REINDEX the ii42 index to publish the current "
+                            "sole-authority format.")
+                )
+            );
+        }
         ereport(
             ERROR,
             (

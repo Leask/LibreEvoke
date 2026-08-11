@@ -157,6 +157,26 @@ ii42_am_scheduler_compare_work_hint_token(
     return a->index_oid < b->index_oid ? -1 : 1;
 }
 
+static int
+ii42_am_scheduler_compare_database_hint_token(
+    const void *left,
+    const void *right
+)
+{
+    const ii42_am_scheduler_database_hint_token *a = left;
+    const ii42_am_scheduler_database_hint_token *b = right;
+
+    if (a->sequence != b->sequence)
+    {
+        return a->sequence < b->sequence ? -1 : 1;
+    }
+    if (a->database_oid == b->database_oid)
+    {
+        return 0;
+    }
+    return a->database_oid < b->database_oid ? -1 : 1;
+}
+
 Size
 ii42_am_scheduler_shmem_size(void)
 {
@@ -474,6 +494,66 @@ ii42_am_scheduler_work_hint_snapshot(uint8 flag, size_t *count_out)
             count,
             sizeof(*tokens),
             ii42_am_scheduler_compare_work_hint_token
+        );
+    }
+    *count_out = count;
+    return tokens;
+}
+
+ii42_am_scheduler_database_hint_token *
+ii42_am_scheduler_database_hint_snapshot(uint8 flags, size_t *count_out)
+{
+    ii42_am_scheduler_database_hint_token *tokens;
+    const uint8 known_flags =
+        II42_AM_WORK_HINT_MAINTENANCE | II42_AM_WORK_HINT_PRELOAD;
+    size_t count = 0;
+    uint32 i;
+
+    if (count_out == NULL)
+    {
+        ereport(ERROR, (errmsg("ii42 database hint count output is required")));
+    }
+    *count_out = 0;
+    if (!ii42_am_scheduler_available())
+    {
+        return NULL;
+    }
+    if ((flags & known_flags) == 0 || (flags & (uint8) ~known_flags) != 0)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 database hint classes")));
+    }
+
+    tokens = palloc(sizeof(*tokens) * II42_AM_WORK_HINT_CAPACITY);
+    LWLockAcquire(ii42_scheduler_lock, LW_SHARED);
+    for (i = 0; i < II42_AM_WORK_HINT_CAPACITY; i++)
+    {
+        const ii42_am_scheduler_work_hint *hint =
+            &ii42_scheduler->work_hints[i];
+
+        if (!OidIsValid(hint->database_oid) ||
+            !OidIsValid(hint->index_oid) ||
+            (hint->flags & flags) == 0)
+        {
+            continue;
+        }
+        tokens[count].database_oid = hint->database_oid;
+        tokens[count].sequence = hint->sequence;
+        count++;
+    }
+    LWLockRelease(ii42_scheduler_lock);
+
+    if (count == 0)
+    {
+        pfree(tokens);
+        return NULL;
+    }
+    if (count > 1)
+    {
+        qsort(
+            tokens,
+            count,
+            sizeof(*tokens),
+            ii42_am_scheduler_compare_database_hint_token
         );
     }
     *count_out = count;

@@ -2158,6 +2158,7 @@ def check_c_contract(errors: list[str]) -> None:
         'static ii42_am_scheduler_control *ii42_scheduler = NULL;',
         'static LWLock *ii42_scheduler_lock = NULL;',
         'ii42_am_scheduler_shmem_startup(',
+        'ii42_am_scheduler_database_hint_snapshot(',
         'ii42_am_scheduler_status_snapshot(',
     ):
         if scheduler_source.count(required) != 1:
@@ -2179,6 +2180,8 @@ def check_c_contract(errors: list[str]) -> None:
         'worker_limit <= 0 ||',
         'ii42_am_scheduler_set_worker_limit((uint32) Max(newval, 0));',
         'II42_AM_DEFAULT_MAINTENANCE_WORKER_LIMIT,\n            0,',
+        'ii42_am_forget_background_launch_stamp(InvalidOid);',
+        'ii42_am_scheduler_database_hint_snapshot(',
     ):
         if required not in source:
             errors.append(
@@ -5534,7 +5537,9 @@ def check_storage_layout_boundary(errors: list[str]) -> None:
     else:
         preload = source[preload_start:preload_end]
         for needle in (
+            'ii42_am_try_read_current_meta(indexRelation, &meta)',
             '!ii42_am_meta_uses_convergent_segment_storage(&meta)',
+            '!health.rebuild_required',
             'goto auto_preload_done;',
         ):
             if needle not in preload:

@@ -209,8 +209,7 @@ ii42_page_query_collect_document_length(
         return;
     }
     if (build->next_document_slot >= build->document_slot_count ||
-        document->version.document_slot != build->next_document_slot ||
-        !ii42_page_query_document_is_live(document))
+        document->version.document_slot != build->next_document_slot)
     {
         build->valid = false;
         return;
@@ -2332,6 +2331,25 @@ ii42_page_query_block_record_matches(
     const ii42_segment_query_block *right
 )
 {
+    bool impact_bounds_match;
+
+    if (left->kind == II42_POSTING_EXTENT_SEMANTIC_IMPACT)
+    {
+        /*
+         * Compact semantic records carry outward-quantized bounds for
+         * pruning. The decoded block recomputes exact extrema, so equality
+         * is neither required nor generally possible.
+         */
+        impact_bounds_match =
+            left->min_impact <= right->record.min_impact &&
+            left->max_impact >= right->record.max_impact;
+    }
+    else
+    {
+        impact_bounds_match =
+            left->min_impact == right->record.min_impact &&
+            left->max_impact == right->record.max_impact;
+    }
     return left->posting_offset == right->source_posting_offset &&
         left->posting_count == right->record.posting_count &&
         left->block_id == right->record.block_id &&
@@ -2339,8 +2357,7 @@ ii42_page_query_block_record_matches(
         left->last_document_id == right->record.last_document_id &&
         left->min_term_frequency == right->record.min_term_frequency &&
         left->max_term_frequency == right->record.max_term_frequency &&
-        left->min_impact == right->record.min_impact &&
-        left->max_impact == right->record.max_impact &&
+        impact_bounds_match &&
         left->kind == right->record.kind;
 }
 
@@ -2676,6 +2693,9 @@ ii42_page_query_score_positive_blocks(
 {
     uint32 block_id;
     bool found;
+    uint64 initial_blocks_considered = stats->blocks_considered;
+    uint64 initial_blocks_scored = stats->blocks_scored;
+    uint64 initial_blocks_skipped = stats->blocks_skipped;
     ii42_status status;
 
     status = ii42_page_query_reset_block_cursors(
@@ -2770,8 +2790,12 @@ ii42_page_query_score_positive_blocks(
             return status;
         }
     }
-    return stats->blocks_scored + stats->blocks_skipped ==
-        stats->blocks_considered
+    return stats->blocks_considered >= initial_blocks_considered &&
+        stats->blocks_scored >= initial_blocks_scored &&
+        stats->blocks_skipped >= initial_blocks_skipped &&
+        stats->blocks_scored - initial_blocks_scored +
+            stats->blocks_skipped - initial_blocks_skipped ==
+            stats->blocks_considered - initial_blocks_considered
         ? II42_OK
         : II42_ERR_FORMAT;
 }
@@ -2932,6 +2956,9 @@ ii42_page_query_try_score_ordered_blocks(
     size_t contribution_count = 0;
     size_t block_count = 0;
     uint64 metadata_bytes;
+    uint64 initial_blocks_considered = stats->blocks_considered;
+    uint64 initial_blocks_scored = stats->blocks_scored;
+    uint64 initial_blocks_skipped = stats->blocks_skipped;
     ii42_document_cow_length_extrema global_document_extrema = {0};
     bool requires_document_extrema = false;
     ii42_status status = II42_OK;
@@ -3255,8 +3282,12 @@ ii42_page_query_try_score_ordered_blocks(
             stats->postings_skipped = UINT64_MAX;
         }
     }
-    if (stats->blocks_scored + stats->blocks_skipped !=
-        stats->blocks_considered)
+    if (stats->blocks_considered < initial_blocks_considered ||
+        stats->blocks_scored < initial_blocks_scored ||
+        stats->blocks_skipped < initial_blocks_skipped ||
+        stats->blocks_scored - initial_blocks_scored +
+            stats->blocks_skipped - initial_blocks_skipped !=
+            stats->blocks_considered - initial_blocks_considered)
     {
         status = II42_ERR_FORMAT;
         goto done;
@@ -3386,6 +3417,81 @@ ii42_page_query_score_semantic_bmp_block(
     return II42_OK;
 }
 
+#define II42_PAGE_QUERY_LIVENESS_UNKNOWN UINT8_C(0)
+#define II42_PAGE_QUERY_LIVENESS_LIVE UINT8_C(1)
+#define II42_PAGE_QUERY_LIVENESS_DEAD UINT8_C(2)
+
+static ii42_status
+ii42_page_query_load_bmp_liveness(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    ii42_page_query_cleanup *cleanup,
+    uint32 bmp_block_id,
+    uint8 *liveness,
+    ii42_page_query_stats *stats
+)
+{
+    uint32 first_document = bmp_block_id <<
+        II42_SEMANTIC_BMP_BLOCK_SHIFT;
+    uint32 document_block_id = first_document >>
+        context->query_contract.block_shift;
+
+    if (liveness[first_document] != II42_PAGE_QUERY_LIVENESS_UNKNOWN)
+    {
+        return II42_OK;
+    }
+    ii42_segment_pages_load_query_document_block(
+        index_relation,
+        context,
+        &cleanup->document_reader,
+        document_block_id,
+        &cleanup->document_block
+    );
+    stats->document_block_reads++;
+    stats->max_document_block_records = Max(
+        stats->max_document_block_records,
+        cleanup->document_block.record_count
+    );
+    for (uint32 local_slot = 0;
+         local_slot < cleanup->document_block.record_count;
+         local_slot++)
+    {
+        const ii42_document_cow_record *document =
+            &cleanup->document_block.records[local_slot];
+        uint32 document_slot =
+            cleanup->document_block.first_document_slot + local_slot;
+
+        if (document_slot >= context->manifest.document_slot_count ||
+            document->version.document_slot != document_slot)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg("invalid ii42 BMP liveness document block"),
+                    errdetail(
+                        "bmp_block=%u document_block=%u first=%u "
+                        "local=%u slot=%u record_slot=%llu slots=%llu.",
+                        bmp_block_id,
+                        document_block_id,
+                        cleanup->document_block.first_document_slot,
+                        local_slot,
+                        document_slot,
+                        (unsigned long long)
+                            document->version.document_slot,
+                        (unsigned long long)
+                            context->manifest.document_slot_count
+                    )
+                )
+            );
+        }
+        liveness[document_slot] =
+            ii42_page_query_document_is_live(document)
+            ? II42_PAGE_QUERY_LIVENESS_LIVE
+            : II42_PAGE_QUERY_LIVENESS_DEAD;
+    }
+    return II42_OK;
+}
+
 static ii42_status
 ii42_page_query_try_score_semantic_bmp(
     Relation index_relation,
@@ -3414,6 +3520,7 @@ ii42_page_query_try_score_semantic_bmp(
     ii42_posting_value *values = NULL;
     uint32 *owned_document_lengths = NULL;
     const uint32 *document_lengths = NULL;
+    uint8 *liveness = NULL;
     ii42_semantic_bmp_ref *refs = NULL;
     ii42_semantic_bmp_super_ref *super_refs = NULL;
     ii42_page_query_bmp_block *ranked_superblocks = NULL;
@@ -3425,6 +3532,7 @@ ii42_page_query_try_score_semantic_bmp(
     uint64 semantic_posting_count = 0;
     bool has_semantic = false;
     bool needs_document_lengths = false;
+    bool needs_liveness = false;
     bool pruning_initialized = false;
     bool needs_flat_fallback = false;
     ii42_status status = II42_OK;
@@ -3438,11 +3546,12 @@ ii42_page_query_try_score_semantic_bmp(
     if (ii42_test_disable_semantic_bmp ||
         document_slot_count == 0 || document_slot_count > UINT32_MAX ||
         context->root.active_l0.record_count != 0 ||
-        context->root.pending_l0.record_count != 0 ||
-        context->manifest.visible_document_count != document_slot_count)
+        context->root.pending_l0.record_count != 0)
     {
         return II42_OK;
     }
+    needs_liveness = context->manifest.visible_document_count !=
+        document_slot_count;
     block_count64 = (document_slot_count + 15) >>
         II42_SEMANTIC_BMP_BLOCK_SHIFT;
     superblock_count64 = (document_slot_count + 255) >>
@@ -3498,7 +3607,13 @@ ii42_page_query_try_score_semantic_bmp(
             II42_PAGE_QUERY_BMP_SUPER_REF_WINDOW,
             sizeof(ii42_semantic_bmp_super_ref),
             II42_PAGE_QUERY_TERM_AT_A_TIME_LIMIT
-        ))
+        ) ||
+        (needs_liveness && !ii42_page_query_bounded_add(
+            &memory_bytes,
+            document_slot_count,
+            sizeof(uint8),
+            II42_PAGE_QUERY_TERM_AT_A_TIME_LIMIT
+        )))
     {
         return II42_OK;
     }
@@ -3599,13 +3714,18 @@ ii42_page_query_try_score_semantic_bmp(
     super_refs = malloc(
         II42_PAGE_QUERY_BMP_SUPER_REF_WINDOW * sizeof(*super_refs)
     );
+    if (needs_liveness)
+    {
+        liveness = calloc((size_t) document_slot_count, sizeof(*liveness));
+    }
     if (scores == NULL || lexical_max == NULL || exact_blocks == NULL ||
         super_lexical_max == NULL || super_upper_bounds == NULL ||
         selected_superblocks == NULL || batch_upper_bounds == NULL ||
         flat_upper_bounds == NULL || ranked_superblocks == NULL ||
         ranked_batch_blocks == NULL || ranked_flat_blocks == NULL ||
         document_slots == NULL || values == NULL ||
-        refs == NULL || super_refs == NULL)
+        refs == NULL || super_refs == NULL ||
+        (needs_liveness && liveness == NULL))
     {
         status = II42_ERR_NOMEM;
         goto done;
@@ -3674,6 +3794,11 @@ ii42_page_query_try_score_semantic_bmp(
             const ii42_segment_query_run *run =
                 &term->plan.runs[run_index];
 
+            if (run->kind == II42_POSTING_EXTENT_LEXICAL_NEUTRAL &&
+                term->live_document_frequency == 0)
+            {
+                continue;
+            }
             if (run->kind == II42_POSTING_EXTENT_SEMANTIC_IMPACT)
             {
                 uint32 first_ref = 0;
@@ -3751,8 +3876,7 @@ ii42_page_query_try_score_semantic_bmp(
                     {
                         double tfc;
 
-                        if (term->live_document_frequency == 0 ||
-                            document_lengths == NULL)
+                        if (document_lengths == NULL)
                         {
                             status = II42_ERR_FORMAT;
                             goto done;
@@ -4082,6 +4206,21 @@ ii42_page_query_try_score_semantic_bmp(
             {
                 goto done;
             }
+            if (liveness != NULL)
+            {
+                status = ii42_page_query_load_bmp_liveness(
+                    index_relation,
+                    context,
+                    cleanup,
+                    ranked->block_id,
+                    liveness,
+                    stats
+                );
+                if (status != II42_OK)
+                {
+                    goto done;
+                }
+            }
             exact_blocks[ranked->block_id] = true;
             exact_block_count++;
             for (uint32 document_slot = first_document;
@@ -4090,7 +4229,10 @@ ii42_page_query_try_score_semantic_bmp(
             {
                 float score = scores[document_slot];
 
-                if (score > 0.0f)
+                if (score > 0.0f &&
+                    (liveness == NULL ||
+                     liveness[document_slot] ==
+                         II42_PAGE_QUERY_LIVENESS_LIVE))
                 {
                     status = ii42_topk_accumulator_offer(
                         &pruning_accumulator,
@@ -4279,6 +4421,21 @@ ii42_page_query_try_score_semantic_bmp(
             {
                 goto done;
             }
+            if (liveness != NULL)
+            {
+                status = ii42_page_query_load_bmp_liveness(
+                    index_relation,
+                    context,
+                    cleanup,
+                    ranked->block_id,
+                    liveness,
+                    stats
+                );
+                if (status != II42_OK)
+                {
+                    goto done;
+                }
+            }
             exact_blocks[ranked->block_id] = true;
             exact_block_count++;
             for (uint32 document_slot = first_document;
@@ -4287,7 +4444,10 @@ ii42_page_query_try_score_semantic_bmp(
             {
                 float score = scores[document_slot];
 
-                if (score > 0.0f)
+                if (score > 0.0f &&
+                    (liveness == NULL ||
+                     liveness[document_slot] ==
+                         II42_PAGE_QUERY_LIVENESS_LIVE))
                 {
                     status = ii42_topk_accumulator_offer(
                         &pruning_accumulator,
@@ -4335,7 +4495,11 @@ ii42_page_query_try_score_semantic_bmp(
                 {
                     stats->documents_examined++;
                 }
-                if (score > 0.0f && ii42_page_query_score_may_enter_topk(
+                if (score > 0.0f &&
+                    (liveness == NULL ||
+                     liveness[document_slot] ==
+                         II42_PAGE_QUERY_LIVENESS_LIVE) &&
+                    ii42_page_query_score_may_enter_topk(
                         &cleanup->accumulator,
                         score))
                 {
@@ -4354,6 +4518,9 @@ ii42_page_query_try_score_semantic_bmp(
                 float score = scores[document_slot];
 
                 if (score <= 0.0f ||
+                    (liveness != NULL &&
+                     liveness[document_slot] !=
+                         II42_PAGE_QUERY_LIVENESS_LIVE) ||
                     !ii42_page_query_score_may_enter_topk(
                         &cleanup->accumulator,
                         score))
@@ -4409,6 +4576,7 @@ done:
     free(values);
     free(document_slots);
     free(owned_document_lengths);
+    free(liveness);
     free(ranked_flat_blocks);
     free(ranked_batch_blocks);
     free(ranked_superblocks);
@@ -6021,6 +6189,7 @@ ii42_page_query_positive_topk_projected(
     PG_END_TRY();
 
 done:
+    *stats_out = stats;
     if (result_status == II42_OK)
     {
         stats.positive_topk_complete = result_out->len == k;

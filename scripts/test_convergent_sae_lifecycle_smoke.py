@@ -271,6 +271,93 @@ def fetch_runtime_status(
     return row[0]
 
 
+def fetch_maintenance_status(
+    connection: psycopg.Connection[Any],
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT ii42_index_runtime_state_json("
+            "'convergent_sae.docs_idx'::regclass)->'maintenance'"
+        )
+        row = cursor.fetchone()
+    if row is None or not isinstance(row[0], dict):
+        raise AssertionError('invalid maintenance scheduler status')
+    return row[0]
+
+
+def wait_for_worker_limit(
+    connection: psycopg.Connection[Any],
+    expected: int,
+) -> None:
+    deadline = time.monotonic() + 5.0
+    while True:
+        with connection.cursor() as cursor:
+            cursor.execute('SHOW ii42.maintenance_worker_limit')
+            observed = int(cursor.fetchone()[0])
+        if observed == expected:
+            return
+        if time.monotonic() >= deadline:
+            raise AssertionError(
+                'maintenance worker limit did not reload: '
+                f'expected={expected}, observed={observed}'
+            )
+        time.sleep(0.01)
+
+
+def run_failed_touch_retry_audit(
+    connection: psycopg.Connection[Any],
+) -> dict[str, Any]:
+    baseline = fetch_maintenance_status(connection)
+    baseline_reconciles = int(baseline['maintenance_reconcile_count'])
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'ALTER SYSTEM SET ii42.maintenance_worker_limit = 0'
+            )
+            cursor.execute('SELECT pg_reload_conf()')
+        wait_for_worker_limit(connection, 0)
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT ii42_index_touch_maintenance()')
+            blocked_touch = str(cursor.fetchone()[0])
+
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'ALTER SYSTEM SET ii42.maintenance_worker_limit = 1'
+            )
+            cursor.execute('SELECT pg_reload_conf()')
+        wait_for_worker_limit(connection, 1)
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT ii42_index_touch_maintenance()')
+            retry_touch = str(cursor.fetchone()[0])
+
+        deadline = time.monotonic() + 5.0
+        while True:
+            completed = fetch_maintenance_status(connection)
+            if (
+                int(completed['maintenance_reconcile_count'])
+                > baseline_reconciles
+            ):
+                return {
+                    'baseline': baseline,
+                    'blocked_touch': blocked_touch,
+                    'retry_touch': retry_touch,
+                    'completed': completed,
+                }
+            if time.monotonic() >= deadline:
+                raise AssertionError(
+                    'failed maintenance launch consumed the retry cooldown: '
+                    f'baseline={baseline}, completed={completed}'
+                )
+            time.sleep(0.01)
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'ALTER SYSTEM SET ii42.maintenance_worker_limit = 1'
+            )
+            cursor.execute('SELECT pg_reload_conf()')
+        wait_for_worker_limit(connection, 1)
+
+
 def fetch_hits(
     connection: psycopg.Connection[Any],
     query: str,
@@ -358,6 +445,116 @@ def fetch_page_native_exactness_probe(
     if row is None or not isinstance(row[0], dict):
         raise AssertionError('invalid semantic BMP exactness probe')
     return row[0]
+
+
+def fetch_single_atom_exactness_probes(
+    connection: psycopg.Connection[Any],
+    query: str,
+    *,
+    disable_semantic_bmp: bool,
+) -> list[dict[str, Any]]:
+    setting = 'on' if disable_semantic_bmp else 'off'
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_catalog.set_config("
+            "'ii42.test_force_semantic_bmp', 'on', false)"
+        )
+        cursor.execute(
+            "SELECT pg_catalog.set_config("
+            "'ii42.test_disable_semantic_bmp', %s, false)",
+            (setting,),
+        )
+        try:
+            cursor.execute(
+                """
+                WITH encoded AS (
+                    SELECT ii42_encode_text_internal(
+                        'convergent_sae.docs_idx'::regclass,
+                        %s
+                    ) AS value
+                ), atoms AS (
+                    SELECT
+                        atom.ordinality,
+                        atom.value::int4 AS id,
+                        weight.value::real AS weight
+                    FROM encoded
+                    CROSS JOIN LATERAL jsonb_array_elements_text(
+                        encoded.value->'atoms'
+                    ) WITH ORDINALITY AS atom(value, ordinality)
+                    JOIN LATERAL jsonb_array_elements_text(
+                        encoded.value->'weights'
+                    ) WITH ORDINALITY AS weight(value, ordinality)
+                      ON weight.ordinality = atom.ordinality
+                ), requested AS (
+                    SELECT LEAST(10, count(*))::int AS k
+                    FROM convergent_sae.docs
+                )
+                SELECT
+                    atoms.id,
+                    atoms.weight,
+                    convergent_sae.test_query_page_native_topk(
+                        'convergent_sae.docs_idx'::regclass,
+                        ARRAY[atoms.id]::int4[],
+                        ARRAY[atoms.weight]::real[],
+                        requested.k
+                    )
+                FROM atoms, requested
+                ORDER BY atoms.ordinality
+                """,
+                (query,),
+            )
+            rows = cursor.fetchall()
+        finally:
+            cursor.execute('RESET ii42.test_disable_semantic_bmp')
+            cursor.execute('RESET ii42.test_force_semantic_bmp')
+    probes = [
+        {
+            'atom': int(row[0]),
+            'weight': float(row[1]),
+            'probe': row[2],
+        }
+        for row in rows
+    ]
+    if not probes or not all(
+        isinstance(item['probe'], dict) for item in probes
+    ):
+        raise AssertionError('invalid single-atom exactness probes')
+    return probes
+
+
+def assert_single_atom_exactness_probes(
+    bmp_probes: list[dict[str, Any]],
+    fallback_probes: list[dict[str, Any]],
+) -> None:
+    if len(bmp_probes) != len(fallback_probes):
+        raise AssertionError(
+            'single-atom exactness route count mismatch: '
+            f'{len(bmp_probes)} != {len(fallback_probes)}'
+        )
+    zero_fill_seen = False
+    for bmp, fallback in zip(bmp_probes, fallback_probes):
+        if bmp['atom'] != fallback['atom']:
+            raise AssertionError(
+                'single-atom exactness route order mismatch: '
+                f'{bmp["atom"]} != {fallback["atom"]}'
+            )
+        for route in (bmp, fallback):
+            probe = route['probe']
+            if (
+                probe['matched'] is not True
+                or probe['topk_complete'] is not True
+            ):
+                raise AssertionError(
+                    'single-atom exactness probe failed: '
+                    f'{route}'
+                )
+            zero_fill_seen = zero_fill_seen or (
+                int(probe['zero_score_documents_added']) > 0
+            )
+    if not zero_fill_seen:
+        raise AssertionError(
+            'single-atom probes did not exercise zero-score completion'
+        )
 
 
 def assert_page_native_exactness_probe(
@@ -700,6 +897,58 @@ def wait_for_background_convergence(
         time.sleep(0.05)
 
 
+def wait_for_background_structural_convergence(
+    connection: psycopg.Connection[Any],
+    before_status: dict[str, Any],
+    timeout_seconds: float = 30.0,
+) -> tuple[str, list[dict[str, Any]], dict[str, Any]]:
+    before_primary = before_status['generation']['primary']
+    before_segments = int(before_primary['segment_count'])
+    before_retired_ranges = int(before_primary['retired_hint_ranges'])
+    if before_retired_ranges == 0:
+        if not is_converged(before_status):
+            raise AssertionError(
+                'structural debt disappeared before full convergence: '
+                f'{before_status}'
+            )
+        return 'already converged', [before_status], before_status
+
+    with connection.cursor() as cursor:
+        cursor.execute('SELECT ii42_index_touch_maintenance()')
+        row = cursor.fetchone()
+    if row is None:
+        raise AssertionError('structural maintenance touch returned no result')
+    touch_result = str(row[0])
+
+    observations: list[dict[str, Any]] = []
+    last_identity: tuple[int, int, int] | None = None
+    deadline = time.monotonic() + timeout_seconds
+    while True:
+        status = fetch_status(connection)
+        primary = status['generation']['primary']
+        identity = (
+            int(status['generation']['generation']),
+            int(primary['segment_count']),
+            int(primary['retired_hint_ranges']),
+        )
+        if identity != last_identity:
+            observations.append(status)
+            last_identity = identity
+        if (
+            is_converged(status)
+            and int(primary['retired_hint_ranges']) == 0
+            and int(primary['segment_count']) < before_segments
+        ):
+            return touch_result, observations, status
+        if time.monotonic() >= deadline:
+            raise AssertionError(
+                'background structural maintenance did not converge: '
+                f'touch={touch_result}, observations={observations}, '
+                f'last_status={status}'
+            )
+        time.sleep(0.05)
+
+
 def assert_initial_status(status: dict[str, Any]) -> None:
     generation = status['generation']
     completion = semantic_completion(status)
@@ -766,6 +1015,47 @@ def setup(
             "AS '$libdir/ii42', 'ii42_test_query_page_native_topk' "
             'LANGUAGE C STRICT'
         )
+
+
+def run_owner_bm25_diagnostic_contract_audit(
+    connection: psycopg.Connection[Any],
+) -> dict[str, str]:
+    rejected: dict[str, str] = {}
+    for case_name, weight_mask in (
+        ('unweighted', None),
+        ('weighted', [1.0]),
+    ):
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT count(*)
+                    FROM ii42_query_tokens(
+                        'convergent_sae.docs_idx'::regclass,
+                        ARRAY['database']::text[],
+                        10,
+                        %s::real[]
+                    )
+                    """,
+                    (weight_mask,),
+                )
+        except psycopg.Error as error:
+            message = str(error)
+            if (
+                error.sqlstate != '0A000'
+                or 'exact BM25 access is unavailable' not in message
+                or 'Use ii42_search' not in message
+            ):
+                raise AssertionError(
+                    f'unexpected {case_name} SAE diagnostic error: '
+                    f'{message}'
+                ) from error
+            rejected[case_name] = message
+        else:
+            raise AssertionError(
+                f'{case_name} exact BM25 diagnostic accepted an SAE index'
+            )
+    return rejected
 
 
 def run_consistency_contract_audit(
@@ -1456,6 +1746,14 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         gates['fresh_v3_sae_build_is_complete'] = True
         gates['default_sae_resolves_to_eventual'] = True
 
+        failed_touch_retry = run_failed_touch_retry_audit(connection)
+        gates['failed_worker_launch_does_not_consume_retry_cooldown'] = True
+
+        owner_bm25_diagnostic_contract = (
+            run_owner_bm25_diagnostic_contract_audit(connection)
+        )
+        gates['owner_bm25_diagnostics_reject_unified_sae'] = True
+
         bmp_probe = fetch_page_native_exactness_probe(
             connection,
             INITIAL_ROWS[0][1],
@@ -1535,6 +1833,24 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 f'score: {insert_immediate_score}'
             )
         gates['background_candidate_drains_sealed_semantic_debt'] = True
+
+        single_atom_bmp_probes = fetch_single_atom_exactness_probes(
+            connection,
+            INSERT_TEXT,
+            disable_semantic_bmp=False,
+        )
+        single_atom_fallback_probes = fetch_single_atom_exactness_probes(
+            connection,
+            INSERT_TEXT,
+            disable_semantic_bmp=True,
+        )
+        assert_single_atom_exactness_probes(
+            single_atom_bmp_probes,
+            single_atom_fallback_probes,
+        )
+        gates[
+            'single_atom_zero_fill_survives_incremental_publication'
+        ] = True
 
         race_maintenance = acquire_maintenance_lock(socket_dir, port)
         try:
@@ -1879,7 +2195,34 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             )
         gates['vacuum_retirements_converge_without_rebuild'] = True
 
-        completion_before_idle = semantic_completion(delete_status)
+        (
+            structural_touch,
+            structural_observations,
+            structural_status,
+        ) = wait_for_background_structural_convergence(
+            connection,
+            delete_status,
+        )
+        gates['background_reclaims_and_compacts_structural_debt'] = True
+
+        retired_slot_bmp_probe = fetch_page_native_exactness_probe(
+            connection,
+            UPDATE_TEXT,
+            disable_semantic_bmp=False,
+        )
+        retired_slot_fallback_probe = fetch_page_native_exactness_probe(
+            connection,
+            UPDATE_TEXT,
+            disable_semantic_bmp=True,
+        )
+        assert_page_native_exactness_probe(
+            retired_slot_bmp_probe,
+            retired_slot_fallback_probe,
+            'interior document retirement',
+        )
+        gates['semantic_bmp_survives_interior_document_retirement'] = True
+
+        completion_before_idle = semantic_completion(structural_status)
         telemetry_before_idle = completion_before_idle['telemetry']
         runtime_before_idle = fetch_runtime_status(connection)
         idle_maintenance = [maintain_once(connection) for _ in range(4)]
@@ -2005,6 +2348,10 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             'insert_touch': insert_touch,
             'insert_maintenance': insert_phases,
             'insert_status': insert_status,
+            'single_atom_bmp_probes': single_atom_bmp_probes,
+            'single_atom_fallback_probes': (
+                single_atom_fallback_probes
+            ),
             'race_prepare': race_prepare,
             'race_pending_status': race_pending_status,
             'race_pause': race_pause,
@@ -2045,6 +2392,13 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             'delete_pending_status': delete_pending_status,
             'delete_maintenance': delete_phases,
             'delete_status': delete_status,
+            'retired_slot_semantic_bmp_probe': retired_slot_bmp_probe,
+            'retired_slot_semantic_bmp_fallback_probe': (
+                retired_slot_fallback_probe
+            ),
+            'structural_touch': structural_touch,
+            'structural_observations': structural_observations,
+            'structural_status': structural_status,
             'idle_maintenance': idle_maintenance_evidence,
             'before_restart_semantic_bmp_probe': (
                 before_restart_bmp_probe
@@ -2059,6 +2413,10 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 restarted_fallback_probe
             ),
             'same_transaction': same_transaction,
+            'failed_touch_retry': failed_touch_retry,
+            'owner_bm25_diagnostic_contract': (
+                owner_bm25_diagnostic_contract
+            ),
         }
     except Exception:
         if log_path.is_file():

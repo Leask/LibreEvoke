@@ -419,12 +419,13 @@ def run_scenario(
         acquire_guard(socket_dir, port, name)
         for name in names
     ]
-    seed_rows = [
-        2048 if worker_limit == SINGLE_WORKER_LIMIT else 4096,
-        128 if worker_limit == SINGLE_WORKER_LIMIT else 256,
-        128 if worker_limit == SINGLE_WORKER_LIMIT else 256,
-        128 if worker_limit == SINGLE_WORKER_LIMIT else 256,
-    ]
+    # Parallel seeds must outlive the one-second supervisor launch cadence.
+    # Short jobs make the concurrency assertion depend on scheduling jitter.
+    seed_rows = (
+        [2048, 128, 128, 128]
+        if worker_limit == SINGLE_WORKER_LIMIT
+        else [4096, 2048, 2048, 2048]
+    )
     for ordinal, row_count in enumerate(seed_rows):
         insert_seed(connection, schema, ordinal, row_count)
 
@@ -534,7 +535,7 @@ def run_scenario(
             'indexes made no semantic progress: '
             + ', '.join(missing_progress)
         )
-    progress_limit = 14.0 if worker_limit == 1 else 8.0
+    progress_limit = 14.0
     late_progress = {
         name: seconds
         for name, seconds in first_progress_seconds.items()

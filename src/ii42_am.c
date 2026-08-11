@@ -3806,6 +3806,28 @@ ii42_am_prune_background_launch_stamps(
     }
 }
 
+static void
+ii42_am_forget_background_launch_stamp(Oid target_index_oid)
+{
+    ListCell *cell;
+
+    foreach (cell, ii42_am_background_launch_stamps)
+    {
+        ii42_am_background_launch_stamp *stamp = lfirst(cell);
+
+        if (stamp->target_index_oid != target_index_oid)
+        {
+            continue;
+        }
+        pfree(stamp);
+        ii42_am_background_launch_stamps = foreach_delete_current(
+            ii42_am_background_launch_stamps,
+            cell
+        );
+        return;
+    }
+}
+
 static bool
 ii42_am_background_launch_allowed(
     Oid target_index_oid,
@@ -3949,11 +3971,14 @@ ii42_am_touch_background_maintenance(void)
      * indexes moving toward convergence without letting foreground backends
      * build large local overlays.
      */
-    (void) ii42_am_launch_background_maintenance(
-        MyDatabaseId,
-        GetUserId(),
-        true
-    );
+    if (!ii42_am_launch_background_maintenance(
+            MyDatabaseId,
+            GetUserId(),
+            true))
+    {
+        /* A busy global worker slot must not suppress the next local wakeup. */
+        ii42_am_forget_background_launch_stamp(InvalidOid);
+    }
 }
 
 static void
@@ -35105,6 +35130,20 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
                     errmsg(
                         "page-native top-k is incomplete: %s",
                         ii42_strerror(status)
+                    ),
+                    errdetail(
+                        "positive_documents=%llu positive_complete=%d "
+                        "zero_added=%llu topk_complete=%d "
+                        "bmp=%d ordered=%d taat=%d.",
+                        (unsigned long long)
+                            stats.positive_document_count,
+                        stats.positive_topk_complete,
+                        (unsigned long long)
+                            stats.zero_score_documents_added,
+                        stats.topk_complete,
+                        stats.semantic_bmp_query_path,
+                        stats.ordered_block_query_path,
+                        stats.term_at_a_time_query_path
                     )
                 )
             );
@@ -38001,6 +38040,7 @@ ii42_am_convergent_structural_fold_due(
 )
 {
     ii42_segment_manifest manifest;
+    ii42_am_segment_compaction_plan compaction_plan = {0};
     ii42_term_cow_record pressure_record;
     bool due = false;
 
@@ -38017,7 +38057,18 @@ ii42_am_convergent_structural_fold_due(
             root,
             &manifest
         );
-        if (manifest.segment_count >= 2)
+        due = manifest.retired_range_count >=
+            II42_AM_RECLAIM_RETIRED_RANGE_THRESHOLD;
+        if (!due && manifest.segment_count >= 2)
+        {
+            due = ii42_am_segment_compaction_select(
+                index_relation,
+                root,
+                &manifest,
+                &compaction_plan
+            );
+        }
+        if (!due && manifest.segment_count >= 2)
         {
             due = ii42_segment_pages_find_term_extent_pressure(
                 index_relation,
@@ -38472,7 +38523,10 @@ ii42_am_try_auto_preload_index_oid(Oid index_oid)
     {
         indexRelation = index_open(index_oid, NoLock);
         ii42_am_require_index_relation(indexRelation);
-        ii42_am_read_meta(indexRelation, &meta);
+        if (!ii42_am_try_read_current_meta(indexRelation, &meta))
+        {
+            goto auto_preload_done;
+        }
         if (!ii42_am_meta_uses_convergent_segment_storage(&meta))
         {
             goto auto_preload_done;
@@ -38480,7 +38534,8 @@ ii42_am_try_auto_preload_index_oid(Oid index_oid)
 
         ii42_am_payload_health(indexRelation, &meta, &health);
         if (ii42_am_auto_preload_priority(indexRelation) > 0 &&
-            !health.corrupt)
+            !health.corrupt &&
+            !health.rebuild_required)
         {
             attempt = ii42_am_prewarm_unified_generation(
                 indexRelation,
@@ -39148,6 +39203,10 @@ ii42_maintenance_supervisor_main(Datum main_arg)
             uint64 i;
             uint64 db_count;
             Oid *db_oids = NULL;
+            Oid *scheduled_db_oids = NULL;
+            ii42_am_scheduler_database_hint_token *database_hints = NULL;
+            size_t database_hint_count = 0;
+            size_t scheduled_count = 0;
             Oid last_db_oid;
             int start = 0;
             bool allow_maintenance;
@@ -39216,25 +39275,105 @@ ii42_maintenance_supervisor_main(Datum main_arg)
                     }
                 }
 
-                for (i = 0; i < (uint64) available && db_count > 0; i++)
+                database_hints =
+                    ii42_am_scheduler_database_hint_snapshot(
+                        II42_AM_WORK_HINT_MAINTENANCE |
+                        II42_AM_WORK_HINT_PRELOAD,
+                        &database_hint_count
+                    );
+                scheduled_db_oids = palloc(
+                    sizeof(*scheduled_db_oids) * (size_t) available
+                );
+
+                for (i = 0;
+                     i < database_hint_count &&
+                     scheduled_count < (size_t) available;
+                     i++)
                 {
-                    Oid db_oid = db_oids[(start + (int) i) % (int) db_count];
+                    Oid db_oid = database_hints[i].database_oid;
+                    bool known_database = false;
+                    bool already_scheduled = false;
+                    uint64 candidate_index;
+
+                    for (candidate_index = 0;
+                         candidate_index < db_count;
+                         candidate_index++)
+                    {
+                        if (db_oids[candidate_index] == db_oid)
+                        {
+                            known_database = true;
+                            break;
+                        }
+                    }
+                    for (candidate_index = 0;
+                         candidate_index < scheduled_count;
+                         candidate_index++)
+                    {
+                        if (scheduled_db_oids[candidate_index] == db_oid)
+                        {
+                            already_scheduled = true;
+                            break;
+                        }
+                    }
+                    if (!known_database || already_scheduled)
+                    {
+                        continue;
+                    }
+                    if (!ii42_am_launch_background_maintenance(
+                            db_oid,
+                            BOOTSTRAP_SUPERUSERID,
+                            allow_maintenance))
+                    {
+                        break;
+                    }
+                    scheduled_db_oids[scheduled_count++] = db_oid;
+                    ii42_am_scheduler_set_last_maintenance_db_oid(db_oid);
+                }
+
+                for (i = 0;
+                     i < db_count &&
+                     scheduled_count < (size_t) available;
+                     i++)
+                {
+                    Oid db_oid =
+                        db_oids[(start + (int) i) % (int) db_count];
+                    bool already_scheduled = false;
+                    size_t scheduled_index;
 
                     if (!OidIsValid(db_oid))
                     {
                         continue;
                     }
-                    if (ii42_am_launch_background_maintenance(
+                    for (scheduled_index = 0;
+                         scheduled_index < scheduled_count;
+                         scheduled_index++)
+                    {
+                        if (scheduled_db_oids[scheduled_index] == db_oid)
+                        {
+                            already_scheduled = true;
+                            break;
+                        }
+                    }
+                    if (already_scheduled)
+                    {
+                        continue;
+                    }
+                    if (!ii42_am_launch_background_maintenance(
                             db_oid,
                             BOOTSTRAP_SUPERUSERID,
                             allow_maintenance))
                     {
-                        ii42_am_scheduler_set_last_maintenance_db_oid(
-                            db_oid
-                        );
+                        break;
                     }
+                    scheduled_db_oids[scheduled_count++] = db_oid;
+                    ii42_am_scheduler_set_last_maintenance_db_oid(db_oid);
                 }
 
+                if (database_hints != NULL)
+                {
+                    pfree(database_hints);
+                }
+                pfree(scheduled_db_oids);
                 if (db_oids != NULL)
                 {
                     pfree(db_oids);
@@ -40195,6 +40334,37 @@ ii42_am_attach_page_native_validation_bitmap(
     }
 }
 
+typedef struct ii42_am_document_length_build
+{
+    uint32 *lengths;
+    uint64 document_slot_count;
+    uint64 next_document_slot;
+    bool valid;
+} ii42_am_document_length_build;
+
+static void
+ii42_am_collect_document_length(
+    void *context,
+    const ii42_document_cow_record *document
+)
+{
+    ii42_am_document_length_build *build = context;
+
+    if (build == NULL || document == NULL || !build->valid)
+    {
+        return;
+    }
+    if (build->next_document_slot >= build->document_slot_count ||
+        document->version.document_slot != build->next_document_slot)
+    {
+        build->valid = false;
+        return;
+    }
+    build->lengths[build->next_document_slot] =
+        document->version.document_length;
+    build->next_document_slot++;
+}
+
 static void
 ii42_am_attach_page_native_document_lengths(
     Relation index_relation,
@@ -40218,8 +40388,7 @@ ii42_am_attach_page_native_document_lengths(
     if (document_slot_count == 0 ||
         document_slot_count > SIZE_MAX / sizeof(uint32) ||
         context->root.active_l0.record_count != 0 ||
-        context->root.pending_l0.record_count != 0 ||
-        context->manifest.visible_document_count != document_slot_count)
+        context->root.pending_l0.record_count != 0)
     {
         return;
     }
@@ -40266,6 +40435,27 @@ ii42_am_attach_page_native_document_lengths(
             context,
             ii42_am_preload_reservation_payload(&reservation)
         );
+        if (!complete)
+        {
+            ii42_segment_query_document_reader reader;
+            ii42_am_document_length_build build;
+
+            memset(&reader, 0, sizeof(reader));
+            memset(&build, 0, sizeof(build));
+            build.lengths =
+                ii42_am_preload_reservation_payload(&reservation);
+            build.document_slot_count = document_slot_count;
+            build.valid = true;
+            ii42_segment_pages_visit_query_document_records(
+                index_relation,
+                context,
+                &reader,
+                ii42_am_collect_document_length,
+                &build
+            );
+            complete = build.valid &&
+                build.next_document_slot == document_slot_count;
+        }
     }
     PG_CATCH();
     {
@@ -40845,8 +41035,52 @@ ii42_am_prepare_page_native_search_state_at_root(
                         (
                             errmsg("failed to compute page-native top-k"),
                             errdetail(
-                                "Scorer failed: %s.",
-                                ii42_strerror(status)
+                                "Scorer failed: %s; terms=%u runs=%u "
+                                "bmp_attempted=%s bmp_super_refs=%llu "
+                                "bmp_refs=%llu bmp_records=%llu "
+                                "bmp_postings=%llu bmp_fallback=%s "
+                                "bmp_path=%s materialized=%s taat=%s "
+                                "ordered=%s blocks=%llu/%llu/%llu "
+                                "document_blocks=%llu.",
+                                ii42_strerror(status),
+                                attempt_stats.query_term_count,
+                                attempt_stats.query_run_count,
+                                attempt_stats.semantic_bmp_attempted
+                                    ? "true"
+                                    : "false",
+                                (unsigned long long)
+                                    attempt_stats.
+                                        semantic_bmp_super_ref_reads,
+                                (unsigned long long)
+                                    attempt_stats.semantic_bmp_ref_reads,
+                                (unsigned long long)
+                                    attempt_stats.semantic_bmp_record_reads,
+                                (unsigned long long)
+                                    attempt_stats.
+                                        semantic_bmp_postings_examined,
+                                attempt_stats.semantic_bmp_fallback
+                                    ? "true"
+                                    : "false",
+                                attempt_stats.semantic_bmp_query_path
+                                    ? "true"
+                                    : "false",
+                                attempt_stats.materialized_query_path
+                                    ? "true"
+                                    : "false",
+                                attempt_stats.term_at_a_time_query_path
+                                    ? "true"
+                                    : "false",
+                                attempt_stats.ordered_block_query_path
+                                    ? "true"
+                                    : "false",
+                                (unsigned long long)
+                                    attempt_stats.blocks_considered,
+                                (unsigned long long)
+                                    attempt_stats.blocks_scored,
+                                (unsigned long long)
+                                    attempt_stats.blocks_skipped,
+                                (unsigned long long)
+                                    attempt_stats.document_block_reads
                             )
                         )
                     );
@@ -41476,9 +41710,9 @@ ii42_search_ids(PG_FUNCTION_ARGS)
             cleanup->query_ids = query_ids;
             ii42_am_read_meta(indexRelation, &meta);
             ii42_am_require_convergent_segment_storage(&meta);
+            ii42_am_require_exact_bm25_index(indexRelation);
             if (weight_mask == NULL)
             {
-                ii42_am_require_exact_bm25_index(indexRelation);
                 ii42_am_prepare_page_native_search_state(
                     indexRelation,
                     heapRelation,
@@ -41624,6 +41858,7 @@ ii42_search_tokens(PG_FUNCTION_ARGS)
             cleanup->query_token_len = query_len;
             ii42_am_read_meta(indexRelation, &meta);
             ii42_am_require_convergent_segment_storage(&meta);
+            ii42_am_require_exact_bm25_index(indexRelation);
             if (weight_mask == NULL &&
                 !ii42_am_field_aware_enabled(indexRelation))
             {
