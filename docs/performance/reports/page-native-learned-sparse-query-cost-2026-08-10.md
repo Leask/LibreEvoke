@@ -1005,6 +1005,8 @@ architectural. With the existing v2 codec, the median one-term object is
 separate term objects total 7,352,924 bytes, only 0.37% above the monolithic
 7,326,172-byte artifact. The small page-local overhead is therefore preferable
 to a second corpus-sized allocation or a new giant-object streaming protocol.
+The bounded term-object codec now also rejects an unexpected source authority
+or term id during attach, before its clusters can enter candidate generation.
 
 Publication itself creates a descendant manifest, so source identity cannot be
 defined as the checksum of that new root. The safe contract is a derived-only

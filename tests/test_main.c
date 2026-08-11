@@ -15674,6 +15674,9 @@ test_semantic_accelerator_geometric_builder(void)
     ii42_semantic_accelerator_owned_term first;
     ii42_semantic_accelerator_owned_term second;
     ii42_semantic_accelerator_index index;
+    ii42_semantic_accelerator_index term_object;
+    uint8_t *term_bytes = NULL;
+    size_t term_size = 0;
     uint32_t *selected_terms = NULL;
     uint32_t selected_term_count = 0;
     float actual_posting_mass = 0.0f;
@@ -15682,6 +15685,7 @@ test_semantic_accelerator_geometric_builder(void)
     ii42_semantic_accelerator_owned_term_init(&first);
     ii42_semantic_accelerator_owned_term_init(&second);
     ii42_semantic_accelerator_index_init(&index);
+    ii42_semantic_accelerator_index_init(&term_object);
     ASSERT_STATUS_OK(ii42_semantic_accelerator_select_terms(
         document_frequencies,
         5,
@@ -15779,6 +15783,38 @@ test_semantic_accelerator_geometric_builder(void)
         UINT64_C(0x89abcdef01234568)
     ));
     ASSERT_TRUE(index.document_ref_count == 6);
+    ASSERT_STATUS_OK(ii42_semantic_accelerator_term_serialize(
+        UINT64_C(0x89abcdef01234567),
+        6,
+        &first.input,
+        &term_bytes,
+        &term_size
+    ));
+    ASSERT_STATUS_OK(ii42_semantic_accelerator_term_deserialize(
+        term_bytes,
+        term_size,
+        UINT64_C(0x89abcdef01234567),
+        17,
+        &term_object
+    ));
+    ASSERT_TRUE(term_object.term_count == 1);
+    ASSERT_TRUE(term_object.document_ref_count == 6);
+    ii42_semantic_accelerator_index_free(&term_object);
+    ASSERT_TRUE(ii42_semantic_accelerator_term_deserialize(
+        term_bytes,
+        term_size,
+        UINT64_C(0x89abcdef01234568),
+        17,
+        &term_object
+    ) == II42_ERR_FORMAT);
+    ASSERT_TRUE(ii42_semantic_accelerator_term_deserialize(
+        term_bytes,
+        term_size,
+        UINT64_C(0x89abcdef01234567),
+        18,
+        &term_object
+    ) == II42_ERR_FORMAT);
+    free(term_bytes);
     ASSERT_TRUE(ii42_semantic_accelerator_build_term(
         17,
         duplicate_documents,
@@ -15789,6 +15825,7 @@ test_semantic_accelerator_geometric_builder(void)
         &second
     ) == II42_ERR_INVALID);
     ii42_semantic_accelerator_index_free(&index);
+    ii42_semantic_accelerator_index_free(&term_object);
     ii42_semantic_accelerator_owned_term_free(&second);
     ii42_semantic_accelerator_owned_term_free(&first);
 }

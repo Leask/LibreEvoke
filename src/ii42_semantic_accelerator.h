@@ -143,6 +143,23 @@ ii42_status ii42_semantic_accelerator_deserialize(
     ii42_semantic_accelerator_index *index_out
 );
 
+/* Bounded immutable-object codec used by page-native per-term publication. */
+ii42_status ii42_semantic_accelerator_term_serialize(
+    uint64_t source_root_checksum,
+    uint32_t document_count,
+    const ii42_semantic_accelerator_term_input *term,
+    uint8_t **bytes_out,
+    size_t *size_out
+);
+
+ii42_status ii42_semantic_accelerator_term_deserialize(
+    const uint8_t *bytes,
+    size_t size,
+    uint64_t expected_source_root_checksum,
+    uint32_t expected_term_id,
+    ii42_semantic_accelerator_index *index_out
+);
+
 ii42_status ii42_semantic_accelerator_topk(
     const ii42_semantic_accelerator_index *index,
     const uint32_t *query_ids,

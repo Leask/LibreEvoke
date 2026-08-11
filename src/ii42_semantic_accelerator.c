@@ -900,6 +900,79 @@ ii42_semantic_accelerator_deserialize(
     return II42_OK;
 }
 
+ii42_status
+ii42_semantic_accelerator_term_serialize(
+    uint64_t source_root_checksum,
+    uint32_t document_count,
+    const ii42_semantic_accelerator_term_input *term,
+    uint8_t **bytes_out,
+    size_t *size_out
+)
+{
+    ii42_semantic_accelerator_index index;
+    ii42_status status;
+
+    if (term == NULL || bytes_out == NULL || size_out == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    *bytes_out = NULL;
+    *size_out = 0;
+    ii42_semantic_accelerator_index_init(&index);
+    status = ii42_semantic_accelerator_index_build(
+        source_root_checksum,
+        document_count,
+        term,
+        1,
+        &index
+    );
+    if (status == II42_OK)
+    {
+        status = ii42_semantic_accelerator_serialize(
+            &index,
+            bytes_out,
+            size_out
+        );
+    }
+    ii42_semantic_accelerator_index_free(&index);
+    return status;
+}
+
+ii42_status
+ii42_semantic_accelerator_term_deserialize(
+    const uint8_t *bytes,
+    size_t size,
+    uint64_t expected_source_root_checksum,
+    uint32_t expected_term_id,
+    ii42_semantic_accelerator_index *index_out
+)
+{
+    ii42_semantic_accelerator_index index;
+    ii42_status status;
+
+    if (expected_source_root_checksum == 0 || index_out == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    ii42_semantic_accelerator_index_init(&index);
+    status = ii42_semantic_accelerator_deserialize(bytes, size, &index);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    if (!ii42_semantic_accelerator_root_matches(
+            &index,
+            expected_source_root_checksum) ||
+        index.term_count != 1 || index.terms[0].term_id != expected_term_id)
+    {
+        ii42_semantic_accelerator_index_free(&index);
+        return II42_ERR_FORMAT;
+    }
+    ii42_semantic_accelerator_index_free(index_out);
+    *index_out = index;
+    return II42_OK;
+}
+
 static float
 ii42_semantic_accelerator_cluster_score(
     const ii42_semantic_accelerator_index *index,
