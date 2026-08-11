@@ -529,6 +529,15 @@ normalization while allowing semantic BMP pruning to remain eligible under
 large-corpus or shared-arena pressure instead of immediately falling back to
 full TAAT accumulation.
 
+The coarse two-level pass also no longer reserves the flat-fallback upper-bound
+and ranking arrays before it knows that fallback is necessary. If fallback is
+entered, the upper-bound array is allocated under the same 64 MiB gate, the
+nonzero remaining blocks are counted, and the ranking array is sized to that
+count rather than every corpus block. Queries completed by normal superblock
+pruning therefore avoid approximately `0.75 * document_count` bytes of unused
+scratch space. If the actual fallback surface still exceeds the cap, the route
+fails closed to the exact streaming scorer.
+
 This is not yet a PubMed or arXiv scale closure. The extant Elm PubMed index is
 an old transitional metapage-v2/neutral-fold generation and is correctly
 rejected by the current sole-authority v3 binary. It was restored unchanged

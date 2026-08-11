@@ -3829,12 +3829,6 @@ ii42_page_query_try_score_semantic_bmp(
         ) ||
         !ii42_page_query_bounded_add(
             &memory_bytes,
-            block_count64,
-            sizeof(float) + sizeof(ii42_page_query_bmp_block),
-            II42_PAGE_QUERY_TERM_AT_A_TIME_LIMIT
-        ) ||
-        !ii42_page_query_bounded_add(
-            &memory_bytes,
             II42_SEGMENT_QUERY_POSTING_WINDOW,
             sizeof(uint32) + sizeof(ii42_posting_value),
             II42_PAGE_QUERY_TERM_AT_A_TIME_LIMIT
@@ -3963,19 +3957,12 @@ ii42_page_query_try_score_semantic_bmp(
         II42_PAGE_QUERY_BMP_SUPER_BATCH * UINT32_C(16) *
             sizeof(*batch_upper_bounds)
     );
-    flat_upper_bounds = calloc(
-        (size_t) block_count64,
-        sizeof(*flat_upper_bounds)
-    );
     ranked_superblocks = malloc(
         (size_t) superblock_count64 * sizeof(*ranked_superblocks)
     );
     ranked_batch_blocks = malloc(
         II42_PAGE_QUERY_BMP_SUPER_BATCH * UINT32_C(16) *
             sizeof(*ranked_batch_blocks)
-    );
-    ranked_flat_blocks = malloc(
-        (size_t) block_count64 * sizeof(*ranked_flat_blocks)
     );
     document_slots = malloc(
         II42_SEGMENT_QUERY_POSTING_WINDOW * sizeof(*document_slots)
@@ -3995,8 +3982,7 @@ ii42_page_query_try_score_semantic_bmp(
     if (scores == NULL || lexical_max == NULL || exact_blocks == NULL ||
         super_lexical_max == NULL || super_upper_bounds == NULL ||
         selected_superblocks == NULL || batch_upper_bounds == NULL ||
-        flat_upper_bounds == NULL || ranked_superblocks == NULL ||
-        ranked_batch_blocks == NULL || ranked_flat_blocks == NULL ||
+        ranked_superblocks == NULL || ranked_batch_blocks == NULL ||
         document_slots == NULL || values == NULL ||
         refs == NULL || super_refs == NULL || run_caches == NULL ||
         (needs_liveness && liveness == NULL))
@@ -4667,6 +4653,27 @@ ii42_page_query_try_score_semantic_bmp(
     {
         size_t ranked_flat_count = 0;
         size_t competitive_flat_count = 0;
+        uint64 fallback_memory_bytes = memory_bytes;
+
+        if (!ii42_page_query_bounded_add(
+                &fallback_memory_bytes,
+                block_count64,
+                sizeof(*flat_upper_bounds),
+                II42_PAGE_QUERY_TERM_AT_A_TIME_LIMIT))
+        {
+            stats->semantic_bmp_fallback = true;
+            status = II42_OK;
+            goto done;
+        }
+        flat_upper_bounds = calloc(
+            (size_t) block_count64,
+            sizeof(*flat_upper_bounds)
+        );
+        if (flat_upper_bounds == NULL)
+        {
+            status = II42_ERR_NOMEM;
+            goto done;
+        }
 
         for (size_t term_index = 0;
              term_index < term_count;
@@ -4733,6 +4740,50 @@ ii42_page_query_try_score_semantic_bmp(
                 }
             }
         }
+        for (uint32 block_id = 0;
+             block_id < (uint32) block_count64;
+             block_id++)
+        {
+            double combined;
+
+            if (exact_blocks[block_id])
+            {
+                continue;
+            }
+            combined = nextafter(
+                (double) lexical_max[block_id] +
+                    flat_upper_bounds[block_id],
+                INFINITY
+            );
+            if (combined <= 0.0)
+            {
+                continue;
+            }
+            ranked_flat_count++;
+        }
+        if (!ii42_page_query_bounded_add(
+                &fallback_memory_bytes,
+                ranked_flat_count,
+                sizeof(*ranked_flat_blocks),
+                II42_PAGE_QUERY_TERM_AT_A_TIME_LIMIT))
+        {
+            stats->semantic_bmp_fallback = true;
+            status = II42_OK;
+            goto done;
+        }
+        if (ranked_flat_count > 0)
+        {
+            ranked_flat_blocks = malloc(
+                ranked_flat_count * sizeof(*ranked_flat_blocks)
+            );
+            if (ranked_flat_blocks == NULL)
+            {
+                status = II42_ERR_NOMEM;
+                goto done;
+            }
+        }
+        stats->semantic_bmp_query_bytes = fallback_memory_bytes;
+        ranked_flat_count = 0;
         for (uint32 block_id = 0;
              block_id < (uint32) block_count64;
              block_id++)
