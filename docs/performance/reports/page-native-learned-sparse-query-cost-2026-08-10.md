@@ -887,9 +887,86 @@ omit query coordinates, but returns only the requested `k` documents after
 exact scoring.
 
 The module is compiled by the isolated CMake test target but is intentionally
-not linked into the PostgreSQL extension. It does not yet have the product-
-native geometric builder, exact-root fingerprint, or page-native reader. That
-boundary prevents a research format from becoming dormant installed code.
+not linked into the PostgreSQL extension. Format v2 carries the source-root
+checksum, and the first builder kernel now constructs one retained term at a
+time with deterministic centroid sampling, truncated-document assignment,
+small-cluster dissolution, and sparse maximum summaries. Its input document
+callback can be backed by external scratch, so the kernel does not require a
+corpus-wide transpose in backend memory.
+
+This closes the clustering algorithm and ownership boundary, not the product
+builder gate. A PubMed-scale builder still needs a bounded external transpose
+and a streaming section writer; collecting every owned term or serializing a
+second in-memory copy would merely move the query problem into publication.
+The module also still lacks a page-native reader. Keeping it outside PGXS
+prevents the research format from becoming dormant installed code before
+those constraints are measured.
+
+The first full FIQA C-kernel probe also rejected an important wrong product
+shape. Building all 28,893 non-empty terms at the 1,000-document cap processed
+4,987,950 document references in 174.76 seconds with 96.2 MB peak RSS. Memory
+was bounded, but the row-major artifact estimate was 169.55 MB because it
+contained 18,387,815 summary entries. That fails the derived-byte gate before
+publication and must not be repaired by hiding the bytes in shared memory.
+
+The same probe on only the 256 highest-DF terms took 8.82 seconds and estimated
+7.99 MB for 256,000 document references. Those terms cover 30.70% of FIQA's
+corpus posting mass and 88.34% of mean query top-16 posting work. This suggests
+that geometry belongs only on terms that dominate work; low-DF residual terms
+are cheaper and safer on the exact packed route.
+
+A qrels-free selector now chooses the smallest high-DF set covering a target
+fraction of corpus posting mass. At a 45% target it selects only 0.9%-1.5% of
+the vocabulary on the seven saved surfaces while covering most observed query
+work:
+
+| Surface | Selected terms | Vocabulary | Mean query-work coverage | Median |
+| --- | ---: | ---: | ---: | ---: |
+| FIQA | 552 | 1.10% | 93.98% | 95.51% |
+| NFCorpus | 630 | 1.25% | 80.74% | 88.46% |
+| SciFact | 772 | 1.54% | 87.96% | 91.52% |
+| Arguana | 520 | 1.03% | 86.12% | 89.44% |
+| SciDocs | 752 | 1.50% | 90.93% | 93.34% |
+| TREC-COVID | 669 | 1.33% | 97.50% | 97.67% |
+| Quora | 451 | 0.90% | 86.09% | 89.14% |
+
+NFCorpus and SciFact remain exact-route controls because their complete query
+work is already cheaper than geometric dispatch. For heavy surfaces, the next
+quality oracle must combine geometric candidates from selected terms with
+exact residual candidates and full-query exact completion. A partial
+accelerator is not allowed to silently ignore an unselected term inside the
+declared query budget. Terms below the public `query_cut` do not generate
+candidates, but still participate in exact completion; this is the same
+bounded contract as the existing quality oracle, not an exact-mode claim.
+
+The C builder and query implementation now close that partial-accelerator
+oracle on all 648 FIQA queries. Both rows use `query_cut=16`, a 1,000-document
+retained-list cap, `centroid_fraction=0.02`, `summary_energy=0.10`,
+`heap_factor=0.7`, an 800-document geometric heap, exact posting union for
+unselected active terms, and full-query completion. Selection is based only on
+corpus DF; qrels are used only for final reporting.
+
+| Corpus-mass target | Terms | Serialized bytes | Mean residual posting work | Mean union candidates | O@100 | Delta NDCG@10 | Delta MAP@100 | Delta Recall@100 | Delta MRR@20 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 30.7% | 256 | 7,978,428 | 11.60% | 14,946.6 | 0.998596 | +0.000000 | -0.000021 | -0.000772 | +0.000000 |
+| 45.0% | 552 | 17,602,500 | 5.99% | 8,313.4 | 0.995247 | +0.000000 | -0.000024 | -0.000909 | +0.000000 |
+
+The result separates representation quality from product cost. The 30.7% row
+examines, per query, about 24,299 summary entries, 5,941 retained document
+references, and 20,085 exact residual postings instead of 212,106 exact
+top-16 postings. This is a 4.21x reduction in primitive examinations before
+accounting for their different costs. The 45% row gives a slightly better
+4.44x work proxy and a smaller completion set, but costs 2.21x more bytes and
+has lower exact membership overlap. Neither Python/ctypes latency is a product
+number: the oracle computes a full sparse score vector to service the C exact-
+score callback. Native timing must use page-backed candidate completion.
+
+The first page-native build should therefore start near the 256-term point.
+It loses only about 5% of the 552-term work reduction, has better membership
+fidelity, and is the only measured row plausibly inside the 25% derived-byte
+gate. The 552-term point remains a candidate only after a page format with
+delta-coded summary term IDs demonstrates the byte gate against the actual
+packed root. A fixed-width row-major summary is not the final disk layout.
 
 The first product integration must be a root-versioned, disposable accelerator
 for a converged neutral fold:
@@ -1035,10 +1112,14 @@ the exact v7 authority.
 4. **Closed: isolated C format/query prototype.** Serialization, validation,
    candidate ordering, exact callback scoring, failure cleanup, C unit,
    compiler-warning, and sanitizer gates pass.
-5. **Open: bounded product builder.** Build derived clusters from a converged
-   fold with bounded memory and without model inference. Require additional
-   bytes below 25% of the packed authority on FIQA and below 15% at PubMed
-   scale; reject a second exact impact store.
+5. **In progress: bounded product builder.** The deterministic per-term C
+   kernel, source-root identity, and qrels-free high-DF term selector are
+   closed. The all-term artifact failed the FIQA byte gate and is rejected.
+   The remaining work is a bounded external transpose plus streaming writer
+   for selected terms from a converged fold, without model inference or
+   corpus-sized backend state. Require additional bytes below 25% of the
+   packed authority on FIQA and below 15% at PubMed scale; reject a second
+   exact impact store.
 6. **Open: native sidecar.** Publish the accelerator with an exact root
    fingerprint. Require exact fallback on missing, corrupt, stale, L0-active,
    or unsupported state. Validate CRUD, crash, restart, VACUUM, compaction,

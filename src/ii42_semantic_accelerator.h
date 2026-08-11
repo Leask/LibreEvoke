@@ -6,7 +6,7 @@
 
 #include "ii42_core.h"
 
-#define II42_SEMANTIC_ACCELERATOR_FORMAT_VERSION 1U
+#define II42_SEMANTIC_ACCELERATOR_FORMAT_VERSION 2U
 #define II42_SEMANTIC_ACCELERATOR_HEADER_SIZE 88U
 #define II42_SEMANTIC_ACCELERATOR_TERM_SIZE 12U
 #define II42_SEMANTIC_ACCELERATOR_CLUSTER_SIZE 20U
@@ -65,6 +65,7 @@ typedef struct ii42_semantic_accelerator_summary
 
 typedef struct ii42_semantic_accelerator_index
 {
+    uint64_t source_root_checksum;
     uint32_t document_count;
     uint32_t term_count;
     uint32_t cluster_count;
@@ -114,6 +115,7 @@ void ii42_semantic_accelerator_index_free(
 );
 
 ii42_status ii42_semantic_accelerator_index_build(
+    uint64_t source_root_checksum,
     uint32_t document_count,
     const ii42_semantic_accelerator_term_input *terms,
     uint32_t term_count,
@@ -122,6 +124,11 @@ ii42_status ii42_semantic_accelerator_index_build(
 
 ii42_status ii42_semantic_accelerator_index_validate(
     const ii42_semantic_accelerator_index *index
+);
+
+bool ii42_semantic_accelerator_root_matches(
+    const ii42_semantic_accelerator_index *index,
+    uint64_t source_root_checksum
 );
 
 ii42_status ii42_semantic_accelerator_serialize(

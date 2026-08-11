@@ -6,6 +6,7 @@
 #include "ii42_posting_heat.h"
 #include "ii42_query.h"
 #include "ii42_semantic_accelerator.h"
+#include "ii42_semantic_accelerator_builder.h"
 #include "ii42_semantic_bmp.h"
 #include "ii42_segments.h"
 #include "ii42_storage.h"
@@ -15613,6 +15614,185 @@ test_semantic_accelerator_score(
     return II42_OK;
 }
 
+typedef struct test_semantic_accelerator_documents
+{
+    ii42_semantic_accelerator_document_view documents[6];
+} test_semantic_accelerator_documents;
+
+static ii42_status
+test_semantic_accelerator_read_document(
+    void *context,
+    uint32_t document_id,
+    ii42_semantic_accelerator_document_view *view_out
+)
+{
+    const test_semantic_accelerator_documents *documents = context;
+
+    if (documents == NULL || view_out == NULL || document_id >= 6)
+    {
+        return II42_ERR_INVALID;
+    }
+    *view_out = documents->documents[document_id];
+    return II42_OK;
+}
+
+static void
+test_semantic_accelerator_geometric_builder(void)
+{
+    const uint32_t document_frequencies[] = {10, 1, 8, 0, 1};
+    const uint32_t ids_0[] = {0, 1, 4};
+    const uint32_t ids_1[] = {0, 1, 5};
+    const uint32_t ids_2[] = {0, 1, 6};
+    const uint32_t ids_3[] = {2, 3, 4};
+    const uint32_t ids_4[] = {2, 3, 5};
+    const uint32_t ids_5[] = {2, 3, 6};
+    const float impacts_0[] = {1.0f, 0.9f, 0.1f};
+    const float impacts_1[] = {0.9f, 1.0f, 0.2f};
+    const float impacts_2[] = {0.8f, 0.7f, 0.3f};
+    const float impacts_3[] = {1.0f, 0.9f, 0.1f};
+    const float impacts_4[] = {0.9f, 1.0f, 0.2f};
+    const float impacts_5[] = {0.8f, 0.7f, 0.3f};
+    const uint32_t retained_documents[] = {5, 2, 0, 4, 1, 3};
+    const uint32_t duplicate_documents[] = {0, 0};
+    test_semantic_accelerator_documents documents = {
+        .documents = {
+            {ids_0, impacts_0, 3},
+            {ids_1, impacts_1, 3},
+            {ids_2, impacts_2, 3},
+            {ids_3, impacts_3, 3},
+            {ids_4, impacts_4, 3},
+            {ids_5, impacts_5, 3}
+        }
+    };
+    ii42_semantic_accelerator_builder_options options = {
+        .centroid_fraction = 0.5f,
+        .minimum_cluster_size = 1,
+        .document_cut = 2,
+        .summary_energy = 0.7f,
+        .random_seed = 1142
+    };
+    ii42_semantic_accelerator_owned_term first;
+    ii42_semantic_accelerator_owned_term second;
+    ii42_semantic_accelerator_index index;
+    uint32_t *selected_terms = NULL;
+    uint32_t selected_term_count = 0;
+    float actual_posting_mass = 0.0f;
+    uint32_t seen = 0;
+
+    ii42_semantic_accelerator_owned_term_init(&first);
+    ii42_semantic_accelerator_owned_term_init(&second);
+    ii42_semantic_accelerator_index_init(&index);
+    ASSERT_STATUS_OK(ii42_semantic_accelerator_select_terms(
+        document_frequencies,
+        5,
+        0.75f,
+        &selected_terms,
+        &selected_term_count,
+        &actual_posting_mass
+    ));
+    ASSERT_TRUE(selected_term_count == 2);
+    ASSERT_TRUE(selected_terms[0] == 0);
+    ASSERT_TRUE(selected_terms[1] == 2);
+    ASSERT_TRUE(fabsf(actual_posting_mass - 0.9f) < 1e-6f);
+    free(selected_terms);
+    ASSERT_STATUS_OK(ii42_semantic_accelerator_build_term(
+        17,
+        retained_documents,
+        6,
+        &options,
+        test_semantic_accelerator_read_document,
+        &documents,
+        &first
+    ));
+    ASSERT_STATUS_OK(ii42_semantic_accelerator_build_term(
+        17,
+        retained_documents,
+        6,
+        &options,
+        test_semantic_accelerator_read_document,
+        &documents,
+        &second
+    ));
+    ASSERT_TRUE(first.input.term_id == 17);
+    ASSERT_TRUE(first.input.cluster_count > 0);
+    ASSERT_TRUE(first.input.cluster_count <= 3);
+    ASSERT_TRUE(first.input.cluster_count == second.input.cluster_count);
+    for (uint32_t cluster = 0;
+         cluster < first.input.cluster_count;
+         cluster++)
+    {
+        const ii42_semantic_accelerator_cluster_input *a =
+            &first.clusters[cluster];
+        const ii42_semantic_accelerator_cluster_input *b =
+            &second.clusters[cluster];
+
+        ASSERT_TRUE(a->document_count == b->document_count);
+        ASSERT_TRUE(a->summary_count == b->summary_count);
+        ASSERT_TRUE(a->document_count > 0);
+        ASSERT_TRUE(a->summary_count > 0);
+        for (uint32_t position = 0;
+             position < a->document_count;
+             position++)
+        {
+            ASSERT_TRUE(a->document_ids[position] ==
+                b->document_ids[position]);
+            if (position > 0)
+            {
+                ASSERT_TRUE(a->document_ids[position - 1U] <
+                    a->document_ids[position]);
+            }
+            seen |= UINT32_C(1) << a->document_ids[position];
+        }
+        for (uint32_t position = 0;
+             position < a->summary_count;
+             position++)
+        {
+            ASSERT_TRUE(a->summary[position].term_id ==
+                b->summary[position].term_id);
+            ASSERT_TRUE(fabsf(
+                a->summary[position].max_impact -
+                b->summary[position].max_impact
+            ) < 1e-7f);
+            if (position > 0)
+            {
+                ASSERT_TRUE(a->summary[position - 1U].term_id <
+                    a->summary[position].term_id);
+            }
+        }
+    }
+    ASSERT_TRUE(seen == UINT32_C(0x3f));
+    ASSERT_STATUS_OK(ii42_semantic_accelerator_index_build(
+        UINT64_C(0x89abcdef01234567),
+        6,
+        &first.input,
+        1,
+        &index
+    ));
+    ASSERT_TRUE(index.source_root_checksum ==
+        UINT64_C(0x89abcdef01234567));
+    ASSERT_TRUE(ii42_semantic_accelerator_root_matches(
+        &index,
+        UINT64_C(0x89abcdef01234567)
+    ));
+    ASSERT_TRUE(!ii42_semantic_accelerator_root_matches(
+        &index,
+        UINT64_C(0x89abcdef01234568)
+    ));
+    ASSERT_TRUE(index.document_ref_count == 6);
+    ASSERT_TRUE(ii42_semantic_accelerator_build_term(
+        17,
+        duplicate_documents,
+        2,
+        &options,
+        test_semantic_accelerator_read_document,
+        &documents,
+        &second
+    ) == II42_ERR_INVALID);
+    ii42_semantic_accelerator_index_free(&index);
+    ii42_semantic_accelerator_owned_term_free(&second);
+    ii42_semantic_accelerator_owned_term_free(&first);
+}
+
 static void
 test_semantic_accelerator_roundtrip_and_search(void)
 {
@@ -15700,12 +15880,15 @@ test_semantic_accelerator_roundtrip_and_search(void)
     memset(&result, 0, sizeof(result));
     memset(&restored_result, 0, sizeof(restored_result));
     ASSERT_STATUS_OK(ii42_semantic_accelerator_index_build(
+        UINT64_C(0x1020304050607080),
         6,
         terms,
         2,
         &index
     ));
     ASSERT_TRUE(index.term_count == 2);
+    ASSERT_TRUE(index.source_root_checksum ==
+        UINT64_C(0x1020304050607080));
     ASSERT_TRUE(index.cluster_count == 4);
     ASSERT_TRUE(index.document_ref_count == 8);
     ASSERT_TRUE(index.summary_count == 8);
@@ -15762,6 +15945,12 @@ test_semantic_accelerator_roundtrip_and_search(void)
         serialized,
         serialized_size,
         &restored
+    ));
+    ASSERT_TRUE(restored.source_root_checksum ==
+        index.source_root_checksum);
+    ASSERT_TRUE(ii42_semantic_accelerator_root_matches(
+        &restored,
+        index.source_root_checksum
     ));
     ASSERT_STATUS_OK(ii42_semantic_accelerator_topk(
         &restored,
@@ -15821,6 +16010,14 @@ test_semantic_accelerator_roundtrip_and_search(void)
         ASSERT_TRUE(ii42_semantic_accelerator_index_validate(&index) ==
             II42_ERR_FORMAT);
         index.clusters[0].quantum = original;
+    }
+    {
+        uint64_t original = index.source_root_checksum;
+
+        index.source_root_checksum = 0;
+        ASSERT_TRUE(ii42_semantic_accelerator_index_validate(&index) ==
+            II42_ERR_INVALID);
+        index.source_root_checksum = original;
     }
     scores.fail_document_id = 1;
     ASSERT_TRUE(ii42_semantic_accelerator_topk(
@@ -15903,6 +16100,7 @@ test_semantic_accelerator_candidate_oversampling(void)
     memset(&stats, 0, sizeof(stats));
     memset(&result, 0, sizeof(result));
     ASSERT_STATUS_OK(ii42_semantic_accelerator_index_build(
+        UINT64_C(0x1020304050607080),
         2,
         terms,
         1,
@@ -15994,6 +16192,7 @@ test_semantic_accelerator_empty_and_duplicate_query(void)
     memset(&stats, 0, sizeof(stats));
     memset(&result, 0, sizeof(result));
     ASSERT_STATUS_OK(ii42_semantic_accelerator_index_build(
+        UINT64_C(0x1020304050607080),
         0,
         NULL,
         0,
@@ -16026,6 +16225,7 @@ test_semantic_accelerator_empty_and_duplicate_query(void)
     ));
     ASSERT_TRUE(result.len == 0);
     ASSERT_STATUS_OK(ii42_semantic_accelerator_index_build(
+        UINT64_C(0x1020304050607080),
         1,
         terms,
         1,
@@ -16060,6 +16260,7 @@ main(void)
     test_semantic_bmp_exact_signed_topk();
     test_semantic_bmp_randomized_exactness();
     test_semantic_bmp_packed_adaptive_fallback();
+    test_semantic_accelerator_geometric_builder();
     test_semantic_accelerator_roundtrip_and_search();
     test_semantic_accelerator_candidate_oversampling();
     test_semantic_accelerator_empty_and_duplicate_query();

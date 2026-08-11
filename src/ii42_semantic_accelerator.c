@@ -273,7 +273,7 @@ ii42_semantic_accelerator_index_validate(
     uint32_t document_cursor = 0;
     uint32_t summary_cursor = 0;
 
-    if (index == NULL ||
+    if (index == NULL || index->source_root_checksum == 0 ||
         (index->term_count > 0 && index->terms == NULL) ||
         (index->cluster_count > 0 && index->clusters == NULL) ||
         (index->document_ref_count > 0 && index->document_ids == NULL) ||
@@ -362,8 +362,19 @@ ii42_semantic_accelerator_index_validate(
     return II42_OK;
 }
 
+bool
+ii42_semantic_accelerator_root_matches(
+    const ii42_semantic_accelerator_index *index,
+    uint64_t source_root_checksum
+)
+{
+    return index != NULL && source_root_checksum != 0 &&
+        index->source_root_checksum == source_root_checksum;
+}
+
 ii42_status
 ii42_semantic_accelerator_index_build(
+    uint64_t source_root_checksum,
     uint32_t document_count,
     const ii42_semantic_accelerator_term_input *terms,
     uint32_t term_count,
@@ -378,7 +389,8 @@ ii42_semantic_accelerator_index_build(
     uint32_t document_cursor = 0;
     uint32_t summary_cursor = 0;
 
-    if (index_out == NULL || (term_count > 0 && terms == NULL))
+    if (source_root_checksum == 0 || index_out == NULL ||
+        (term_count > 0 && terms == NULL))
     {
         return II42_ERR_INVALID;
     }
@@ -426,6 +438,7 @@ ii42_semantic_accelerator_index_build(
     {
         return II42_ERR_RANGE;
     }
+    index.source_root_checksum = source_root_checksum;
     index.document_count = document_count;
     index.term_count = term_count;
     index.cluster_count = (uint32_t) cluster_count;
@@ -658,6 +671,10 @@ ii42_semantic_accelerator_serialize(
     ii42_semantic_accelerator_write_u64(bytes + 48, documents_offset);
     ii42_semantic_accelerator_write_u64(bytes + 56, summaries_offset);
     ii42_semantic_accelerator_write_u64(bytes + 64, total_size);
+    ii42_semantic_accelerator_write_u64(
+        bytes + 80,
+        index->source_root_checksum
+    );
     for (uint32_t index_position = 0;
          index_position < index->term_count;
          index_position++)
@@ -758,6 +775,7 @@ ii42_semantic_accelerator_deserialize(
     uint64_t summaries_offset;
     uint64_t total_size;
     uint64_t checksum;
+    uint64_t source_root_checksum;
 
     if (bytes == NULL || index_out == NULL ||
         size < II42_SEMANTIC_ACCELERATOR_HEADER_SIZE ||
@@ -783,14 +801,12 @@ ii42_semantic_accelerator_deserialize(
     checksum = ii42_semantic_accelerator_read_u64(
         bytes + II42_SEMANTIC_ACCELERATOR_CHECKSUM_OFFSET
     );
+    source_root_checksum = ii42_semantic_accelerator_read_u64(bytes + 80);
     if (total_size != size || checksum !=
             ii42_semantic_accelerator_checksum(bytes, size) ||
         bytes[28] != 0 || bytes[29] != 0 ||
         bytes[30] != 0 || bytes[31] != 0 ||
-        bytes[80] != 0 || bytes[81] != 0 ||
-        bytes[82] != 0 || bytes[83] != 0 ||
-        bytes[84] != 0 || bytes[85] != 0 ||
-        bytes[86] != 0 || bytes[87] != 0 ||
+        source_root_checksum == 0 ||
         terms_offset != II42_SEMANTIC_ACCELERATOR_HEADER_SIZE ||
         clusters_offset != terms_offset +
             (uint64_t) term_count * II42_SEMANTIC_ACCELERATOR_TERM_SIZE ||
@@ -806,6 +822,7 @@ ii42_semantic_accelerator_deserialize(
         return II42_ERR_FORMAT;
     }
     ii42_semantic_accelerator_index_init(&index);
+    index.source_root_checksum = source_root_checksum;
     index.document_count = document_count;
     index.term_count = term_count;
     index.cluster_count = cluster_count;

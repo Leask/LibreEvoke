@@ -93,6 +93,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--candidate-multiplier', type=int, action='append')
     parser.add_argument('--n-postings', type=int)
     parser.add_argument('--target-posting-mass', type=float)
+    parser.add_argument('--accelerated-posting-mass', type=float)
     parser.add_argument('--minimum-n-postings', type=int, default=1000)
     parser.add_argument('--centroid-fraction', type=float, default=0.1)
     parser.add_argument('--summary-energy', type=float, default=0.4)
@@ -345,6 +346,54 @@ def retained_posting_mass(
     )
 
 
+def select_accelerated_terms(
+    documents: sparse.csr_matrix,
+    target_mass: float,
+) -> tuple[np.ndarray, np.ndarray, float]:
+    """Select the smallest deterministic high-DF term prefix."""
+    if not 0.0 < target_mass <= 1.0:
+        raise ValueError('accelerated posting mass must be in (0, 1]')
+    document_frequencies = np.bincount(
+        documents.indices,
+        minlength=documents.shape[1],
+    ).astype(np.uint64, copy=False)
+    posting_count = int(document_frequencies.sum())
+    selected = np.zeros(documents.shape[1], dtype=np.bool_)
+    if posting_count == 0:
+        return selected, document_frequencies, 1.0
+    term_ids = np.flatnonzero(document_frequencies)
+    descending_frequencies = -document_frequencies[term_ids].astype(
+        np.int64,
+    )
+    order = np.lexsort((term_ids, descending_frequencies))
+    ordered_terms = term_ids[order]
+    cumulative = np.cumsum(
+        document_frequencies[ordered_terms],
+        dtype=np.uint64,
+    )
+    target_postings = math.ceil(target_mass * posting_count)
+    selected_count = int(np.searchsorted(cumulative, target_postings)) + 1
+    selected[ordered_terms[:selected_count]] = True
+    actual_mass = float(cumulative[selected_count - 1] / posting_count)
+    return selected, document_frequencies, actual_mass
+
+
+def residual_document_offsets(
+    documents: sparse.csc_matrix,
+    components: np.ndarray,
+) -> np.ndarray:
+    posting_lists = [
+        documents.indices[
+            documents.indptr[int(component)] :
+            documents.indptr[int(component) + 1]
+        ]
+        for component in components
+    ]
+    if not posting_lists:
+        return np.empty(0, dtype=np.int64)
+    return np.unique(np.concatenate(posting_lists))
+
+
 def exact_rankings(
     documents: sparse.csr_matrix,
     queries: sparse.csr_matrix,
@@ -441,6 +490,9 @@ def evaluate_variant(
     query_cut: int,
     heap_factor: float,
     search_knn: int,
+    accelerated_terms: np.ndarray | None = None,
+    document_frequencies: np.ndarray | None = None,
+    documents_csc: sparse.csc_matrix | None = None,
 ) -> dict[str, Any]:
     from seismic import get_seismic_string
 
@@ -452,28 +504,99 @@ def evaluate_variant(
     overlaps: list[float] = []
     coverages: list[float] = []
     full_coverage_queries = 0
+    accelerated_work_ratios: list[float] = []
+    residual_work_ratios: list[float] = []
+    accelerator_candidate_counts: list[int] = []
+    union_candidate_counts: list[int] = []
     external_rankings: dict[str, list[tuple[str, float]]] = {}
     for query_offset, query_id in enumerate(query_ids):
         start = int(queries.indptr[query_offset])
         end = int(queries.indptr[query_offset + 1])
+        query_components = queries.indices[start:end]
+        query_values = np.asarray(
+            queries.data[start:end],
+            dtype=np.float32,
+        )
+        residual_offsets = np.empty(0, dtype=np.int64)
+        if accelerated_terms is None:
+            accelerated_positions = np.ones(
+                len(query_components),
+                dtype=np.bool_,
+            )
+        else:
+            if document_frequencies is None or documents_csc is None:
+                raise ValueError('partial acceleration requires DF and CSC')
+            top_count = min(query_cut, len(query_components))
+            top_positions = np.argsort(-query_values, kind='stable')[:top_count]
+            active_positions = np.zeros(
+                len(query_components),
+                dtype=np.bool_,
+            )
+            active_positions[top_positions] = True
+            accelerated_positions = np.zeros(
+                len(query_components),
+                dtype=np.bool_,
+            )
+            accelerated_positions[top_positions] = accelerated_terms[
+                query_components[top_positions]
+            ]
+            residual_offsets = residual_document_offsets(
+                documents_csc,
+                query_components[
+                    active_positions & ~accelerated_positions
+                ],
+            )
+            exact_work = int(
+                document_frequencies[
+                    query_components[active_positions]
+                ].sum()
+            )
+            accelerated_work = int(
+                document_frequencies[
+                    query_components[accelerated_positions]
+                ].sum()
+            )
+            accelerated_ratio = (
+                accelerated_work / exact_work if exact_work else 0.0
+            )
+            accelerated_work_ratios.append(accelerated_ratio)
+            residual_work_ratios.append(1.0 - accelerated_ratio)
+        accelerated_components = query_components[accelerated_positions]
         components = np.asarray(
-            [str(int(value)) for value in queries.indices[start:end]],
+            [str(int(value)) for value in accelerated_components],
             dtype=string_type,
         )
-        values = np.asarray(queries.data[start:end], dtype=np.float32)
+        values = query_values[accelerated_positions]
         started = time.perf_counter()
-        hits = index.search(
-            query_id=query_id,
-            query_components=components,
-            query_values=values,
-            k=search_k,
-            query_cut=min(query_cut, len(components)),
-            heap_factor=heap_factor,
-            n_knn=search_knn,
-            sorted=True,
-        )
+        if len(components):
+            search_query_cut = (
+                len(components)
+                if accelerated_terms is not None
+                else min(query_cut, len(components))
+            )
+            hits = index.search(
+                query_id=query_id,
+                query_components=components,
+                query_values=values,
+                k=search_k,
+                query_cut=search_query_cut,
+                heap_factor=heap_factor,
+                n_knn=search_knn,
+                sorted=True,
+            )
+        else:
+            hits = []
         searched = time.perf_counter()
-        document_offsets = list(dict.fromkeys(int(hit[2]) for hit in hits))
+        accelerator_offsets = np.asarray(
+            list(dict.fromkeys(int(hit[2]) for hit in hits)),
+            dtype=np.int64,
+        )
+        document_offsets = np.union1d(
+            accelerator_offsets,
+            residual_offsets,
+        ).astype(np.int64, copy=False)
+        accelerator_candidate_counts.append(len(accelerator_offsets))
+        union_candidate_counts.append(len(document_offsets))
         candidate_scores = documents[document_offsets] @ (
             queries.getrow(query_offset).transpose()
         )
@@ -531,6 +654,21 @@ def evaluate_variant(
         'candidate_k': search_k,
         'mean_exact_topk_candidate_coverage': statistics.fmean(coverages),
         'full_coverage_queries': full_coverage_queries,
+        'partial_acceleration': accelerated_terms is not None,
+        'mean_accelerated_posting_ratio': (
+            statistics.fmean(accelerated_work_ratios)
+            if accelerated_work_ratios
+            else 1.0
+        ),
+        'mean_residual_posting_ratio': (
+            statistics.fmean(residual_work_ratios)
+            if residual_work_ratios
+            else 0.0
+        ),
+        'mean_accelerator_candidates': statistics.fmean(
+            accelerator_candidate_counts
+        ),
+        'mean_union_candidates': statistics.fmean(union_candidate_counts),
         'metrics': metrics_summary(external_rankings, qrels),
     }
 
@@ -572,6 +710,20 @@ def main() -> int:
             args.n_postings,
         )
     qrels = load_qrels(args.qrels_json)
+    accelerated_terms = None
+    document_frequencies = None
+    documents_csc = None
+    accelerated_posting_mass = None
+    if args.accelerated_posting_mass is not None:
+        (
+            accelerated_terms,
+            document_frequencies,
+            accelerated_posting_mass,
+        ) = select_accelerated_terms(
+            documents,
+            args.accelerated_posting_mass,
+        )
+        documents_csc = documents.tocsc()
     documents_sha256 = file_digest(args.documents_npz)
     queries_sha256 = file_digest(args.queries_npz)
 
@@ -648,6 +800,9 @@ def main() -> int:
                         query_cut,
                         heap_factor,
                         search_knn,
+                        accelerated_terms,
+                        document_frequencies,
+                        documents_csc,
                     )
                     variants.append(variant)
                     print(json.dumps(variant, sort_keys=True), flush=True)
@@ -672,6 +827,15 @@ def main() -> int:
             'summary_energy': args.summary_energy,
             'doc_cut': args.doc_cut,
             'build_knn': args.build_knn,
+            'accelerated_posting_mass_target': (
+                args.accelerated_posting_mass
+            ),
+            'accelerated_posting_mass_actual': accelerated_posting_mass,
+            'accelerated_term_count': (
+                int(accelerated_terms.sum())
+                if accelerated_terms is not None
+                else None
+            ),
         },
         'variants': variants,
     }

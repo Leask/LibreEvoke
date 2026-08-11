@@ -50,3 +50,49 @@ def test_empty_posting_surface_has_stable_policy() -> None:
         1.0,
     )
     assert MODULE.retained_posting_mass(documents, 100) == 1.0
+
+
+def test_accelerated_terms_cover_smallest_high_df_prefix() -> None:
+    documents = sparse.csr_matrix(
+        np.asarray(
+            [
+                [1, 1, 1, 0, 0],
+                [1, 0, 1, 0, 1],
+                [1, 0, 1, 0, 0],
+                [1, 0, 0, 0, 1],
+            ],
+            dtype=np.float32,
+        )
+    )
+
+    selected, frequencies, actual_mass = MODULE.select_accelerated_terms(
+        documents,
+        0.5,
+    )
+
+    assert frequencies.tolist() == [4, 1, 3, 0, 2]
+    assert np.flatnonzero(selected).tolist() == [0, 2]
+    assert actual_mass == 0.7
+
+
+def test_residual_offsets_union_exact_posting_lists() -> None:
+    documents = sparse.csc_matrix(
+        np.asarray(
+            [
+                [1, 1, 1, 0, 0],
+                [1, 0, 1, 0, 1],
+                [1, 0, 1, 0, 0],
+                [1, 0, 0, 0, 1],
+            ],
+            dtype=np.float32,
+        )
+    )
+
+    assert MODULE.residual_document_offsets(
+        documents,
+        np.asarray([1, 4]),
+    ).tolist() == [0, 1, 3]
+    assert MODULE.residual_document_offsets(
+        documents,
+        np.asarray([], dtype=np.int64),
+    ).tolist() == []
