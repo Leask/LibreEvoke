@@ -258,6 +258,107 @@ document frequency of individual terms. Therefore a model can satisfy an
 average sparsity pressure while concentrating mass in a small number of very
 expensive terms.
 
+#### Post-v3 deployment evidence and training constraint
+
+The sole-authority v3 rebuild makes this concern measurable in the product
+engine rather than only in an offline simulator. On the complete 57,638-document
+FiQA corpus, 30 warm public `ii42_search(...)` calls ranged from 48.191 ms to
+492.260 ms. Fast queries decoded 66,932-207,239 postings and scored 746-6,337
+documents. Slow queries decoded 379,087-691,470 postings and scored
+52,698-56,854 documents. Query encoding remained about 34-38 ms; exact
+high-DF accumulation dominated the tail.
+
+This is consistent with published learned-sparse evidence:
+
+- [DF-FLOPS](https://arxiv.org/abs/2505.15070) shows that ordinary FLOPS
+  controls row sparsity but not term-level document frequency, and reports an
+  approximately 10x production-engine latency reduction from directly
+  penalizing high-DF terms.
+- [Guided Traversal](https://arxiv.org/abs/2204.11314) reports average posting
+  lengths of 21K-72K for WordPiece learned-sparse terms versus 100-178 for
+  word-level sparse terms, and attributes poor dynamic pruning to broad,
+  high-impact learned terms.
+- [Block-Max Pruning](https://arxiv.org/abs/2405.01117) demonstrates that
+  learned-sparse-specific block filtering can accelerate safe retrieval, but
+  only when block bounds separate competitive from noncompetitive regions.
+- [Seismic](https://arxiv.org/abs/2404.18812) obtains much larger gains from
+  geometrically cohesive blocks and summary vectors, but its admission is
+  approximate rather than an exact product replacement.
+- [GPUSparse](https://arxiv.org/abs/2606.26441) shows that exhaustive exact
+  sparse accumulation can instead be made bandwidth-efficient on a GPU. That
+  is useful adjacent evidence, not the default PostgreSQL single-query path.
+
+Future training must therefore treat corpus DF as a first-class checkpoint
+gate, not a post-training observation. Every candidate checkpoint must report:
+
+1. maximum and upper-percentile per-atom DF;
+2. mean, p95, and maximum decoded postings per query;
+3. touched-document fraction and exact BMP fallback rate;
+4. native p50/p95 latency on held-out corpora;
+5. retrieval metrics and row-level regressions at the same checkpoint.
+
+Lower training loss, lower mean nnz, or better teacher fit cannot promote a
+checkpoint when high-DF mass or native p95 traversal grows. DF-aware training
+is authorized only after a query-time or static-pruning oracle identifies the
+specific expensive atoms and demonstrates a quality/cost Pareto. A global
+stopword-like deletion is not sufficient evidence because a high-frequency
+atom may still be salient for a subset of queries.
+
+Before any retraining, the product engine should test three model-free controls
+in order: query-time DF contribution auditing, a hidden DF-threshold sweep with
+quality gates, and improved exact block summaries or lexical-guided admission.
+Only the first is exact by definition. Threshold pruning and guided traversal
+must remain experimental unless their broader retrieval loss is explicitly
+accepted; they must not silently replace the exact v3 default.
+
+##### Model-free query-DF oracle
+
+A hidden query-time control was added with a product-preserving default. It
+drops a complete query atom only when its stable-root raw document frequency
+exceeds a configured corpus ratio. The control is disabled whenever an active
+or pending mutable projection exists, so it cannot change lexical-first CRUD or
+snapshot behavior. At the default ratio of `1.0`, no atom is removed and the
+exact product path is unchanged.
+
+A 50-query FiQA canary established the quality/cost frontier. Ratios below
+`0.35` reduced latency further but lost substantial Recall@100. Ratio `0.50`
+was the only canary point that preserved Recall while improving all four
+ranking metrics:
+
+| Max DF ratio | NDCG@10 | MAP@100 | Recall@100 | MRR@20 | p50 ms | p95 ms |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1.00 | 0.317326 | 0.275095 | 0.696024 | 0.350517 | 391.957 | 468.958 |
+| 0.50 | 0.325717 | 0.283967 | 0.696024 | 0.365116 | 340.470 | 418.103 |
+| 0.35 | 0.325541 | 0.283639 | 0.693524 | 0.359554 | 314.784 | 370.668 |
+| 0.30 | 0.327799 | 0.282749 | 0.668524 | 0.360792 | 318.021 | 368.745 |
+| 0.20 | 0.328669 | 0.289775 | 0.649635 | 0.353554 | 277.445 | 311.779 |
+| 0.12 | 0.322111 | 0.280820 | 0.645357 | 0.377674 | 232.222 | 263.995 |
+
+The complete official 648-query FiQA surface then compared exact `1.0` with
+the sole surviving `0.50` candidate:
+
+| Policy | NDCG@10 | MAP@100 | Recall@100 | MRR@20 | p50 ms | p95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Exact default | 0.334180 | 0.279181 | 0.618778 | 0.417735 | 375.532 | 454.391 |
+| DF ratio 0.50 | 0.338530 | 0.282510 | 0.624560 | 0.424597 | 341.030 | 421.573 |
+
+This is a real positive Pareto on FiQA: p50 fell 9.2%, p95 fell 7.2%, and all
+reported retrieval metrics increased. One slow query removed four of 56 atoms
+and reduced decoded postings from 691,470 to 526,010. It is not row-safe,
+however: 8 of 648 queries lost Recall@100 while 16 improved, and the remaining
+624 were unchanged. The official FiQA judgments were also used to select the
+threshold, so this result is a representation oracle rather than an unbiased
+promotion result.
+
+Consequently `0.50` remains a hidden, checkpoint-specific research candidate.
+It may be promoted only after a fixed-threshold shared15 or broader held-out
+run shows macro improvement without unacceptable dataset-row regression. The
+result does establish a concrete future-training requirement: the current
+checkpoint places measurable retrieval noise in corpus-majority atoms, while
+some high-DF atoms remain necessary for individual-query coverage. Future
+DF-aware training must suppress that noise without implementing a universal
+stopword deletion.
+
 ### 2. Local Training Surfaces Do Not Determine Global Retrieval Behavior
 
 InfoNCE, candidate-set KL, pairwise losses, and reconstruction objectives are

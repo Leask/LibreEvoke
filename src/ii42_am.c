@@ -4261,6 +4261,23 @@ ii42_am_init_gucs(void)
             NULL,
             NULL
         );
+        DefineCustomRealVariable(
+            "ii42.test_query_max_df_ratio",
+            "Sets a hidden query-time document-frequency limit.",
+            "This A/B hook prunes query atoms whose stable-root document "
+            "frequency exceeds the configured corpus ratio. The default "
+            "value 1.0 preserves exact product behavior; mutable snapshots "
+            "are never pruned.",
+            &ii42_test_query_max_df_ratio,
+            1.0,
+            0.0,
+            1.0,
+            PGC_USERSET,
+            GUC_NOT_IN_SAMPLE,
+            NULL,
+            NULL,
+            NULL
+        );
         ii42_am_workspace_gucs_initialized = true;
     }
 
@@ -35288,6 +35305,8 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
             "\"semantic_bmp_record_reads\":\"" UINT64_FORMAT "\","
             "\"semantic_bmp_postings_examined\":\""
                 UINT64_FORMAT "\","
+            "\"query_df_pruned_postings\":\"" UINT64_FORMAT "\","
+            "\"query_df_pruned_term_count\":%u,"
             "\"ordered_block_query_path\":%s,"
             "\"posting_block_metadata_reads\":\"" UINT64_FORMAT "\","
             "\"posting_block_metadata_cache_bytes\":\"" UINT64_FORMAT "\","
@@ -35324,6 +35343,8 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
             stats.semantic_bmp_ref_reads,
             stats.semantic_bmp_record_reads,
             stats.semantic_bmp_postings_examined,
+            stats.query_df_pruned_postings,
+            stats.query_df_pruned_term_count,
             stats.ordered_block_query_path ? "true" : "false",
             stats.posting_block_metadata_reads,
             stats.posting_block_metadata_cache_bytes,
@@ -40096,6 +40117,10 @@ ii42_am_page_native_stats_accumulate(
         total->semantic_bmp_postings_examined,
         attempt->semantic_bmp_postings_examined
     );
+    total->query_df_pruned_postings = ii42_u64_saturating_add(
+        total->query_df_pruned_postings,
+        attempt->query_df_pruned_postings
+    );
     total->documents_examined = ii42_u64_saturating_add(
         total->documents_examined,
         attempt->documents_examined
@@ -40122,6 +40147,10 @@ ii42_am_page_native_stats_accumulate(
     );
     total->query_term_count = attempt->query_term_count;
     total->query_run_count = attempt->query_run_count;
+    total->query_df_pruned_term_count = Max(
+        total->query_df_pruned_term_count,
+        attempt->query_df_pruned_term_count
+    );
     total->max_document_block_records = Max(
         total->max_document_block_records,
         attempt->max_document_block_records

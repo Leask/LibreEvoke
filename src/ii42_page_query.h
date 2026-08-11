@@ -27,6 +27,7 @@ typedef struct ii42_page_query_stats
     uint64 semantic_bmp_ref_reads;
     uint64 semantic_bmp_record_reads;
     uint64 semantic_bmp_postings_examined;
+    uint64 query_df_pruned_postings;
     uint64 documents_examined;
     uint64 positive_document_count;
     uint64 zero_score_documents_added;
@@ -35,6 +36,7 @@ typedef struct ii42_page_query_stats
     uint64 zero_score_heap_peak;
     uint32 query_term_count;
     uint32 query_run_count;
+    uint32 query_df_pruned_term_count;
     uint32 max_document_block_records;
     float nonoccurrence_base_score;
     bool materialized_query_path;
@@ -49,6 +51,7 @@ typedef struct ii42_page_query_stats
 
 extern bool ii42_test_disable_semantic_bmp;
 extern bool ii42_test_force_semantic_bmp;
+extern double ii42_test_query_max_df_ratio;
 
 #define II42_PAGE_QUERY_COST_LEVEL_COUNT 5
 

@@ -242,6 +242,48 @@ The raw evidence is retained outside the repository:
 /tmp/ii42-fiqa-public-search-ab-min-work-v3-20260810.json
 ```
 
+### Query-local coarse-directory reuse
+
+The page-native scorer now decodes each selected term run's b256 references
+once per query. Superblock admission, b16 bound expansion, and exact record
+resolution share that query-local directory instead of rereading the same
+packed b256 metadata in each phase. The cache is bounded by the existing
+64 MB query-working-set gate. A query whose complete directory would exceed
+the gate retains the prior bounded streaming reader instead of abandoning BMP
+or allocating index-sized backend state. The durable format, publication path,
+and lifecycle are unchanged.
+
+An isolated v7 NFCorpus index with 2,063 real documents was used for a direct
+old/new binary comparison. Four corpus queries produced byte-identical top-100
+document and score hashes under forced BMP and exact fallback. Three queries
+used BMP; one crossed the existing 25% work guard and fell back exactly.
+
+| Query | Old BMP median | Cached BMP median | Change |
+| --- | ---: | ---: | ---: |
+| PLAIN-1008 | 13.202 ms | 13.023 ms | -1.4% |
+| PLAIN-1018 | 10.806 ms | 10.109 ms | -6.5% |
+| PLAIN-102 | 16.007 ms | 14.480 ms | -9.5% |
+| PLAIN-1028, guarded fallback | 21.817 ms | 19.338 ms | -11.4% |
+
+This removes one verified source of repeated metadata work, but it does not
+make latency corpus-size invariant. For the earlier FIQA trace, the exact
+scorer still examined 14,631 semantic postings and 4,641 exact records,
+compared with 380 postings and 281 records for NFCorpus. Remaining ratios must
+therefore be attributed primarily to useful posting and record work, not to
+the eliminated b256 rereads. A batch-local fine-reference cache was also
+tested and rejected: page validation already makes those reads cheap, while
+the extra lookup and memory traffic made the FIQA scorer slower.
+
+The complete FIQA product index was also checked with the same ten-query,
+three-repeat workload after one warm-up query and a PostgreSQL restart for each
+binary. The prior streaming binary measured p50 219.699 ms and p95 478.505 ms;
+the bounded cache measured p50 221.444 ms and p95 459.700 ms. The p50 result is
+noise-level and does not justify a broad latency claim, while the 3.9% p95
+reduction is directionally consistent with the NFCorpus result. All ten
+queries separately matched the complete snapshot oracle at top 100. The cache
+is therefore retained as a bounded exact metadata optimization, not presented
+as the solution to high-DF posting work.
+
 ## Single-Authority Packed Representation
 
 Segment v7 and neutral fold v4 replace the experimental dual format. Semantic
@@ -392,8 +434,66 @@ the deployed format.
 
 The product boundary is therefore narrower now: representation authority,
 direct publication, correctness, and medium-smoke lifecycle are complete. A
-representative full rebuild and workload remain mandatory before declaring the
+large PubMed rebuild and workload remain mandatory before declaring the
 deployment-cost problem solved.
+
+#### Sole-authority FIQA rebuild
+
+The installed PostgreSQL 18 extension subsequently rebuilt the complete FIQA
+corpus directly into the product format, without first publishing or retaining
+a legacy posting authority:
+
+- 57,638 source documents;
+- metapage storage version 3, segment payload version 7, and fold version 4;
+- 500.67 seconds to build with one validated remote CUDA/fp16 accelerator and
+  two local CoreML workers;
+- 221,872,128 bytes immediately after publication, compared with 387,301,376
+  bytes for the earlier dual-format experiment, a 42.7% reduction;
+- 27,084 reachable blocks, no delta records, and no trailing unpublished
+  blocks immediately after publication;
+- valid, query-ready, runtime-signature-matched, and semantically converged
+  status before and after a PostgreSQL restart.
+
+The build-time improvement over the earlier 854.04-second run is not attributed
+to the format alone because the runtime topology differed. The size result is
+directly comparable and closes the duplicate-authority storage objection for
+this corpus.
+
+The full index also passed an explicit mutable-lifecycle probe. An inserted
+document was visible through lexical atoms before semantic completion. A
+same-transaction update to another lexically representable document was
+visible at rank 15 before commit. A semantic-only update became visible after
+the asynchronous worker completed, the old version disappeared, and deletion
+was immediately hidden by the MVCC overlay. VACUUM reclaimed retired pages,
+semantic pending work returned to zero, and the source table returned to
+57,638 rows. Short churn windows can still raise the stable document-slot high
+watermark until compaction removes all posting and event residency; the fixed
+live-set lifecycle gate separately requires and observes a plateau after
+repeated convergence cycles.
+
+One exact page-native diagnostic used 53 query atoms. The compact executor
+examined 6,892 semantic postings before the 25% work guard selected exact
+packed TAAT. The fallback decoded 514,978 postings and scored 56,769 document
+slots. Its top-k matched the complete snapshot oracle. Both routes consumed the
+same v7 packed stream.
+
+Ten representative FIQA-style queries were each run three times through the
+public `ii42_search(...)` entrypoint after restart. The warm end-to-end
+distribution was:
+
+| Samples | p50 | p95 | Minimum | Maximum |
+| ---: | ---: | ---: | ---: | ---: |
+| 30 | 220.744 ms | 484.820 ms | 48.191 ms | 492.260 ms |
+
+The first post-restart query took 968.243 ms while the local query compiler was
+loaded. Per-query warm medians ranged from 48.457 ms to 491.031 ms. The range
+tracks useful work rather than model inference alone: fast queries scored
+746-6,337 documents and decoded 66,932-207,239 postings, while the slowest
+queries scored 52,698-56,854 documents and decoded 379,087-691,470 postings.
+For the 53-atom diagnostic, warm query encoding took 34-38 ms and the native
+scorer took 327-330 ms. The remaining tail-latency problem is therefore
+high-document-frequency exact accumulation, not a compatibility reader or a
+second posting authority.
 
 ## Why Not Another Cache or Hot Fold
 
@@ -412,17 +512,16 @@ make a 25-million-posting scan somewhat warmer.
 The packed product path may become the default only after the remaining gates
 pass:
 
-1. Rebuild a representative medium or full index and then PubMed out of place.
+1. The complete FIQA rebuild is closed; rebuild PubMed out of place.
 2. Confirm exact parity for a broad query suite, including ties and negative
    weights.
-3. Measure p50/p95/p99 hot and cold latency, metadata bytes read, postings
-   examined, fallback rate, RSS, index bytes, build time, and maintenance
-   convergence.
+3. FIQA p50/p95, postings, index bytes, build time, restart, and maintenance
+   evidence are closed. Add p99, controlled cold-cache measurements, and the
+   same matrix at PubMed scale.
 4. Require that fallback queries do not materially regress the former raw
    TAAT p95; `semantic_bmp_fallback` must expose the attempted overhead.
-5. Confirm direct one-publication-pass construction without a second
-   corpus-sized semantic materialization. The local direct-writer gate is
-   complete; the full rebuild must verify its PostgreSQL integration.
+5. Direct one-publication-pass PostgreSQL integration is closed on complete
+   FIQA. Requalify publication RSS and duration on PubMed.
 6. Re-run replication, VACUUM, fold, compaction, restart, and REINDEX at
    representative scale. Local lifecycle coverage is complete; scale and
    replica qualification remain.

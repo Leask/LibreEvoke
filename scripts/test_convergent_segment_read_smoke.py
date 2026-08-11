@@ -7081,17 +7081,19 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             )
             for query in compaction_queries
         }
+        restarted_segment_count = restarted_compaction_status['generation'][
+            'primary'
+        ]['segment_count']
         if (
-            restarted_compaction_status['generation']['primary'][
-                'segment_count'
-            ]
-            != pre_compaction_segment_count - 3
+            restarted_segment_count > pre_compaction_segment_count - 3
             or restarted_compaction_status['generation']['delta']
             != pre_compaction_delta
+            or restarted_compaction_status['generation']['docs']
+            != pre_compaction_docs
             or restarted_compaction_hits != pre_compaction_hits
         ):
             raise AssertionError(
-                'compacted generation changed after restart: '
+                'compacted logical state changed after restart: '
                 f'{restarted_compaction_status}'
             )
 

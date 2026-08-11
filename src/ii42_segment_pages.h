@@ -248,6 +248,18 @@ typedef struct ii42_segment_query_block
     ii42_posting_extent view;
 } ii42_segment_query_block;
 
+/* Query-local decoded view over one packed semantic super reference. */
+typedef struct ii42_segment_query_bmp_cached_super_ref
+{
+    uint32 superblock_id;
+    uint32 first_ref;
+    uint32 first_impact;
+    uint16 ref_count;
+    uint16 reserved;
+    float min_impact;
+    float max_impact;
+} ii42_segment_query_bmp_cached_super_ref;
+
 /* One global document block aligned to the posting block contract. */
 typedef struct ii42_segment_query_document_block
 {
@@ -708,12 +720,35 @@ uint32 ii42_segment_pages_load_query_bmp_super_ref_window(
     uint32 ref_capacity
 );
 
+/* Decode coarse bounds and exact-impact offsets for query-local reuse. */
+uint32 ii42_segment_pages_load_query_bmp_cached_super_ref_window(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_segment_query_term_plan *plan,
+    uint32 run_index,
+    uint32 first_ref_index,
+    ii42_segment_query_bmp_cached_super_ref *refs_out,
+    uint32 ref_capacity
+);
+
 /* Resolve one exact term record from the sole packed semantic section. */
 bool ii42_segment_pages_load_query_bmp_record(
     Relation index_relation,
     const ii42_segment_query_context *context,
     const ii42_segment_query_term_plan *plan,
     uint32 run_index,
+    uint32 block_id,
+    ii42_semantic_bmp_record *record_out,
+    float impacts_out[16]
+);
+
+/* Resolve an exact record through an already decoded super reference. */
+bool ii42_segment_pages_load_query_bmp_cached_record(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_segment_query_term_plan *plan,
+    uint32 run_index,
+    const ii42_segment_query_bmp_cached_super_ref *super_ref,
     uint32 block_id,
     ii42_semantic_bmp_record *record_out,
     float impacts_out[16]

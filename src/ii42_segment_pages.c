@@ -6084,13 +6084,13 @@ ii42_segment_pages_load_query_term_posting_window(
 }
 
 uint32
-ii42_segment_pages_load_query_bmp_super_ref_window(
+ii42_segment_pages_load_query_bmp_cached_super_ref_window(
     Relation index_relation,
     const ii42_segment_query_context *context,
     const ii42_segment_query_term_plan *plan,
     uint32 run_index,
     uint32 first_ref_index,
-    ii42_semantic_bmp_super_ref *refs_out,
+    ii42_segment_query_bmp_cached_super_ref *refs_out,
     uint32 ref_capacity
 )
 {
@@ -6174,12 +6174,58 @@ ii42_segment_pages_load_query_bmp_super_ref_window(
         }
         refs_out[ref_index].superblock_id = packed.superblock_id;
         refs_out[ref_index].first_ref = packed.first_ref;
+        refs_out[ref_index].first_impact = packed.first_impact;
         refs_out[ref_index].ref_count = packed.ref_count;
         refs_out[ref_index].reserved = 0;
         refs_out[ref_index].min_impact = packed.min_impact;
         refs_out[ref_index].max_impact = packed.max_impact;
     }
     pfree(bytes);
+    return ref_count;
+}
+
+uint32
+ii42_segment_pages_load_query_bmp_super_ref_window(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_segment_query_term_plan *plan,
+    uint32 run_index,
+    uint32 first_ref_index,
+    ii42_semantic_bmp_super_ref *refs_out,
+    uint32 ref_capacity
+)
+{
+    ii42_segment_query_bmp_cached_super_ref *cached_refs;
+    uint32 ref_count;
+
+    if (refs_out == NULL || ref_capacity == 0 ||
+        ref_capacity > MaxAllocSize / sizeof(*cached_refs))
+    {
+        ereport(ERROR, (errmsg("invalid ii42 semantic BMP super ref load")));
+    }
+    cached_refs = palloc((Size) ref_capacity * sizeof(*cached_refs));
+    ref_count = ii42_segment_pages_load_query_bmp_cached_super_ref_window(
+        index_relation,
+        context,
+        plan,
+        run_index,
+        first_ref_index,
+        cached_refs,
+        ref_capacity
+    );
+    for (uint32 ref_index = 0; ref_index < ref_count; ref_index++)
+    {
+        refs_out[ref_index].superblock_id =
+            cached_refs[ref_index].superblock_id;
+        refs_out[ref_index].first_ref = cached_refs[ref_index].first_ref;
+        refs_out[ref_index].ref_count = cached_refs[ref_index].ref_count;
+        refs_out[ref_index].reserved = 0;
+        refs_out[ref_index].min_impact =
+            cached_refs[ref_index].min_impact;
+        refs_out[ref_index].max_impact =
+            cached_refs[ref_index].max_impact;
+    }
+    pfree(cached_refs);
     return ref_count;
 }
 
@@ -6392,6 +6438,121 @@ ii42_segment_pages_load_query_bmp_ref_window(
         );
     }
     return output_count;
+}
+
+bool
+ii42_segment_pages_load_query_bmp_cached_record(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_segment_query_term_plan *plan,
+    uint32 run_index,
+    const ii42_segment_query_bmp_cached_super_ref *super_ref,
+    uint32 block_id,
+    ii42_semantic_bmp_record *record_out,
+    float impacts_out[16]
+)
+{
+    const ii42_segment_query_run *run;
+    const ii42_segment_query_bmp_term *bmp;
+    uint8 ref_bytes[16 * II42_SEMANTIC_BMP_PACKED_REF_SIZE];
+    uint8 impact_bytes[16 * sizeof(uint32)];
+    ii42_status status;
+
+    if (index_relation == NULL || context == NULL || plan == NULL ||
+        super_ref == NULL || record_out == NULL || impacts_out == NULL ||
+        run_index >= plan->run_count)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 cached semantic BMP record")));
+    }
+    run = &plan->runs[run_index];
+    bmp = &run->semantic_bmp;
+    if (run->kind != II42_POSTING_EXTENT_SEMANTIC_IMPACT ||
+        !bmp->available || block_id >= bmp->block_count ||
+        super_ref->superblock_id != (block_id >> UINT32_C(4)) ||
+        super_ref->first_ref < bmp->first_ref ||
+        super_ref->ref_count > bmp->ref_count -
+            (super_ref->first_ref - bmp->first_ref) ||
+        super_ref->first_impact < bmp->first_impact ||
+        super_ref->first_impact - bmp->first_impact > bmp->posting_count)
+    {
+        return false;
+    }
+    ii42_segment_pages_read_query_range(
+        index_relation,
+        context,
+        &run->ref,
+        (Size) (bmp->refs_offset +
+            (uint64) super_ref->first_ref *
+                II42_SEMANTIC_BMP_PACKED_REF_SIZE),
+        (Size) super_ref->ref_count *
+            II42_SEMANTIC_BMP_PACKED_REF_SIZE,
+        ref_bytes
+    );
+    record_out->first_impact = super_ref->first_impact;
+    for (uint32 child = 0; child < super_ref->ref_count; child++)
+    {
+        ii42_semantic_bmp_packed_ref packed;
+        uint32 impact_count;
+
+        status = ii42_semantic_bmp_packed_ref_decode(
+            ref_bytes + (Size) child *
+                II42_SEMANTIC_BMP_PACKED_REF_SIZE,
+            II42_SEMANTIC_BMP_PACKED_REF_SIZE,
+            bmp->min_impact,
+            bmp->max_impact,
+            &packed
+        );
+        if (status != II42_OK)
+        {
+            ii42_segment_pages_report_codec_error(
+                "cached semantic BMP record",
+                status
+            );
+        }
+        impact_count =
+            ii42_segment_pages_mask_count(packed.document_mask);
+        if (packed.local_block_id != (block_id & UINT32_C(15)))
+        {
+            record_out->first_impact += impact_count;
+            continue;
+        }
+        if (record_out->first_impact < bmp->first_impact ||
+            impact_count > bmp->posting_count -
+                (record_out->first_impact - bmp->first_impact))
+        {
+            ii42_segment_pages_report_codec_error(
+                "cached semantic BMP impact range",
+                II42_ERR_FORMAT
+            );
+        }
+        record_out->term_id = plan->term_id;
+        record_out->document_mask = packed.document_mask;
+        record_out->impact_count = (uint16) impact_count;
+        ii42_segment_pages_read_query_range(
+            index_relation,
+            context,
+            &run->ref,
+            (Size) (bmp->impacts_offset +
+                (uint64) record_out->first_impact * sizeof(uint32)),
+            (Size) impact_count * sizeof(uint32),
+            impact_bytes
+        );
+        status = ii42_semantic_bmp_impacts_decode(
+            impact_bytes,
+            (Size) impact_count * sizeof(uint32),
+            impact_count,
+            impacts_out
+        );
+        if (status != II42_OK)
+        {
+            ii42_segment_pages_report_codec_error(
+                "cached semantic BMP impacts",
+                status
+            );
+        }
+        return true;
+    }
+    return false;
 }
 
 bool
