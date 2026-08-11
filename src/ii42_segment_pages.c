@@ -6083,6 +6083,268 @@ ii42_segment_pages_load_query_term_posting_window(
     return posting_count;
 }
 
+void
+ii42_segment_query_posting_cursor_init(
+    ii42_segment_query_posting_cursor *cursor
+)
+{
+    if (cursor != NULL)
+    {
+        memset(cursor, 0, sizeof(*cursor));
+    }
+}
+
+static uint32
+ii42_segment_pages_read_packed_delta(
+    const uint8 *bytes,
+    uint32 width
+)
+{
+    if (width == 1)
+    {
+        return bytes[0];
+    }
+    if (width == 2)
+    {
+        return ii42_segment_pages_read_u16_le(bytes);
+    }
+    if (width == 4)
+    {
+        return ii42_segment_pages_read_u32_le(bytes);
+    }
+    ii42_segment_pages_report_codec_error(
+        "packed semantic document delta",
+        II42_ERR_FORMAT
+    );
+    return 0;
+}
+
+uint32
+ii42_segment_pages_load_query_term_posting_stream_window(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_segment_query_term_plan *plan,
+    uint32 run_index,
+    ii42_segment_query_posting_cursor *cursor,
+    uint32 *document_slots_out,
+    ii42_posting_value *values_out,
+    uint32 posting_capacity
+)
+{
+    const ii42_segment_query_run *run;
+    const ii42_segment_query_bmp_term *bmp;
+    uint64 first_posting_index;
+    uint32 posting_count;
+
+    if (index_relation == NULL || context == NULL || plan == NULL ||
+        cursor == NULL || document_slots_out == NULL || values_out == NULL ||
+        posting_capacity == 0 ||
+        posting_capacity > II42_SEGMENT_QUERY_POSTING_WINDOW ||
+        run_index >= plan->run_count)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 query posting stream load")));
+    }
+    run = &plan->runs[run_index];
+    first_posting_index = cursor->next_posting_index;
+    if (first_posting_index >= run->posting_count)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 query posting stream offset")));
+    }
+    posting_count = (uint32) Min(
+        (uint64) posting_capacity,
+        run->posting_count - first_posting_index
+    );
+    if (run->kind != II42_POSTING_EXTENT_SEMANTIC_IMPACT)
+    {
+        uint32 loaded = ii42_segment_pages_load_query_term_posting_window(
+            index_relation,
+            context,
+            plan,
+            run_index,
+            first_posting_index,
+            document_slots_out,
+            values_out,
+            posting_capacity
+        );
+
+        if (loaded == 0 || loaded > posting_count)
+        {
+            ii42_segment_pages_report_codec_error(
+                "query posting stream window",
+                II42_ERR_FORMAT
+            );
+        }
+        cursor->previous_document_slot = document_slots_out[loaded - 1];
+        cursor->have_previous_document = true;
+        cursor->next_posting_index += loaded;
+        return loaded;
+    }
+
+    bmp = &run->semantic_bmp;
+    if (!bmp->available || bmp->posting_count != run->posting_count ||
+        bmp->document_count > context->manifest.document_slot_count ||
+        (bmp->posting_count == 1 && bmp->doc_delta_width != 0) ||
+        (bmp->posting_count > 1 && bmp->doc_delta_width != 1 &&
+         bmp->doc_delta_width != 2 && bmp->doc_delta_width != 4) ||
+        (first_posting_index == 0 && cursor->have_previous_document) ||
+        (first_posting_index > 0 && !cursor->have_previous_document))
+    {
+        ii42_segment_pages_report_codec_error(
+            "packed semantic posting stream",
+            II42_ERR_FORMAT
+        );
+    }
+    {
+        uint64 delta_count = posting_count;
+        uint64 first_delta_index;
+        uint64 delta_byte_offset;
+        uint64 delta_byte_count;
+        uint32 document_slot;
+        uint8 *delta_bytes = (uint8 *) values_out;
+
+        if (first_posting_index == 0)
+        {
+            delta_count--;
+            first_delta_index = 0;
+            document_slot = bmp->first_document;
+        }
+        else
+        {
+            first_delta_index = first_posting_index - 1;
+            document_slot = cursor->previous_document_slot;
+        }
+        if (delta_count > 0 &&
+            (bmp->doc_delta_width == 0 ||
+             delta_count > UINT64_MAX / bmp->doc_delta_width ||
+             first_delta_index > UINT64_MAX / bmp->doc_delta_width))
+        {
+            ii42_segment_pages_report_codec_error(
+                "packed semantic document delta range",
+                II42_ERR_RANGE
+            );
+        }
+        delta_byte_count = delta_count * bmp->doc_delta_width;
+        delta_byte_offset = first_delta_index * bmp->doc_delta_width;
+        if (bmp->doc_deltas_offset > SIZE_MAX - bmp->first_doc_byte ||
+            bmp->doc_deltas_offset + bmp->first_doc_byte >
+                SIZE_MAX - delta_byte_offset ||
+            delta_byte_count > MaxAllocSize)
+        {
+            ii42_segment_pages_report_codec_error(
+                "packed semantic document delta range",
+                II42_ERR_RANGE
+            );
+        }
+        if (delta_byte_count > 0)
+        {
+            ii42_segment_pages_read_query_range(
+                index_relation,
+                context,
+                &run->ref,
+                (Size) (bmp->doc_deltas_offset + bmp->first_doc_byte +
+                    delta_byte_offset),
+                (Size) delta_byte_count,
+                delta_bytes
+            );
+        }
+        for (uint32 posting_index = 0;
+             posting_index < posting_count;
+             posting_index++)
+        {
+            if (!(first_posting_index == 0 && posting_index == 0))
+            {
+                uint64 delta_index = first_posting_index == 0
+                    ? posting_index - 1
+                    : posting_index;
+                uint32 delta = ii42_segment_pages_read_packed_delta(
+                    delta_bytes + delta_index * bmp->doc_delta_width,
+                    bmp->doc_delta_width
+                );
+                if (delta == 0 || document_slot >= bmp->document_count ||
+                    delta > bmp->document_count - 1 - document_slot)
+                {
+                    ii42_segment_pages_report_codec_error(
+                        "packed semantic document delta",
+                        II42_ERR_FORMAT
+                    );
+                }
+                document_slot += delta;
+            }
+            if (document_slot >= bmp->document_count ||
+                (posting_index > 0 &&
+                 document_slots_out[posting_index - 1] >= document_slot))
+            {
+                ii42_segment_pages_report_codec_error(
+                    "packed semantic document stream",
+                    II42_ERR_FORMAT
+                );
+            }
+            document_slots_out[posting_index] = document_slot;
+        }
+    }
+    {
+        uint64 first_impact;
+        uint64 impact_byte_offset;
+        Size impact_bytes = (Size) posting_count * sizeof(uint32);
+
+        if (bmp->first_impact > UINT64_MAX - first_posting_index)
+        {
+            ii42_segment_pages_report_codec_error(
+                "packed semantic impact stream range",
+                II42_ERR_RANGE
+            );
+        }
+        first_impact = bmp->first_impact + first_posting_index;
+        if (first_impact > UINT64_MAX / sizeof(uint32) ||
+            bmp->impacts_offset > SIZE_MAX -
+                first_impact * sizeof(uint32))
+        {
+            ii42_segment_pages_report_codec_error(
+                "packed semantic impact stream range",
+                II42_ERR_RANGE
+            );
+        }
+        impact_byte_offset = bmp->impacts_offset +
+            first_impact * sizeof(uint32);
+        ii42_segment_pages_read_query_range(
+            index_relation,
+            context,
+            &run->ref,
+            (Size) impact_byte_offset,
+            impact_bytes,
+            (uint8 *) values_out
+        );
+        for (uint32 posting_index = 0;
+             posting_index < posting_count;
+             posting_index++)
+        {
+            uint8 *impact_bytes_at = (uint8 *) values_out +
+                (Size) posting_index * sizeof(uint32);
+            uint32 impact_bits =
+                ii42_segment_pages_read_u32_le(impact_bytes_at);
+
+            memcpy(
+                &values_out[posting_index].impact,
+                &impact_bits,
+                sizeof(impact_bits)
+            );
+            if (!isfinite(values_out[posting_index].impact) ||
+                values_out[posting_index].impact == 0.0f)
+            {
+                ii42_segment_pages_report_codec_error(
+                    "packed semantic impact stream",
+                    II42_ERR_FORMAT
+                );
+            }
+        }
+    }
+    cursor->previous_document_slot =
+        document_slots_out[posting_count - 1];
+    cursor->have_previous_document = true;
+    cursor->next_posting_index += posting_count;
+    return posting_count;
+}
+
 uint32
 ii42_segment_pages_load_query_bmp_cached_super_ref_window(
     Relation index_relation,
