@@ -5,6 +5,7 @@
 #include "ii42_prefix_cow.h"
 #include "ii42_posting_heat.h"
 #include "ii42_query.h"
+#include "ii42_semantic_accelerator.h"
 #include "ii42_semantic_bmp.h"
 #include "ii42_segments.h"
 #include "ii42_storage.h"
@@ -15564,6 +15565,493 @@ test_semantic_bmp_packed_adaptive_fallback(void)
     free(postings);
 }
 
+typedef struct test_semantic_accelerator_scores
+{
+    float scores[6][3];
+    uint32_t fail_document_id;
+    bool return_nan;
+} test_semantic_accelerator_scores;
+
+static ii42_status
+test_semantic_accelerator_score(
+    void *context,
+    uint32_t document_id,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_count,
+    float *score_out
+)
+{
+    const test_semantic_accelerator_scores *scores = context;
+    float score = 0.0f;
+
+    if (scores == NULL || score_out == NULL || document_id >= 6)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (document_id == scores->fail_document_id)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (scores->return_nan)
+    {
+        *score_out = NAN;
+        return II42_OK;
+    }
+    for (size_t query_index = 0;
+         query_index < query_count;
+         query_index++)
+    {
+        if (query_ids[query_index] >= 3)
+        {
+            return II42_ERR_INVALID;
+        }
+        score += query_weights[query_index] *
+            scores->scores[document_id][query_ids[query_index]];
+    }
+    *score_out = score;
+    return II42_OK;
+}
+
+static void
+test_semantic_accelerator_roundtrip_and_search(void)
+{
+    const uint32_t term0_cluster0_documents[] = {1, 0};
+    const uint32_t term0_cluster1_documents[] = {2, 4};
+    const uint32_t term1_cluster0_documents[] = {3, 1};
+    const uint32_t term1_cluster1_documents[] = {4, 5};
+    const ii42_semantic_accelerator_summary_input summary_a[] = {
+        {0, 1.0f}, {1, 0.8f}
+    };
+    const ii42_semantic_accelerator_summary_input summary_b[] = {
+        {0, 0.8f}, {1, 1.0f}
+    };
+    const ii42_semantic_accelerator_summary_input summary_c[] = {
+        {0, 0.9f}, {1, 2.0f}
+    };
+    const ii42_semantic_accelerator_summary_input summary_d[] = {
+        {0, 0.2f}, {1, 1.0f}
+    };
+    const ii42_semantic_accelerator_cluster_input term0_clusters[] = {
+        {
+            term0_cluster0_documents,
+            2,
+            summary_a,
+            2
+        },
+        {
+            term0_cluster1_documents,
+            2,
+            summary_b,
+            2
+        }
+    };
+    const ii42_semantic_accelerator_cluster_input term1_clusters[] = {
+        {
+            term1_cluster0_documents,
+            2,
+            summary_c,
+            2
+        },
+        {
+            term1_cluster1_documents,
+            2,
+            summary_d,
+            2
+        }
+    };
+    const ii42_semantic_accelerator_term_input terms[] = {
+        {0, term0_clusters, 2},
+        {1, term1_clusters, 2}
+    };
+    const uint32_t query_ids[] = {0, 1};
+    const float query_weights[] = {1.0f, 0.5f};
+    const uint32_t expected_ids[] = {1, 0, 3};
+    const float expected_scores[] = {1.3f, 1.0f, 1.0f};
+    test_semantic_accelerator_scores scores = {
+        .scores = {
+            {1.0f, 0.0f, 0.0f},
+            {0.9f, 0.8f, 0.0f},
+            {0.8f, 0.0f, 0.0f},
+            {0.0f, 2.0f, 0.0f},
+            {0.2f, 1.0f, 0.0f},
+            {0.0f, 0.1f, 0.0f}
+        },
+        .fail_document_id = UINT32_MAX
+    };
+    ii42_semantic_accelerator_options options = {
+        .query_cut = 2,
+        .candidate_multiplier = 1,
+        .heap_factor = 1.0f
+    };
+    ii42_semantic_accelerator_index index;
+    ii42_semantic_accelerator_index restored;
+    ii42_semantic_accelerator_stats stats;
+    ii42_semantic_accelerator_stats restored_stats;
+    ii42_topk_result result;
+    ii42_topk_result restored_result;
+    uint8_t *serialized = NULL;
+    size_t serialized_size = 0;
+
+    ii42_semantic_accelerator_index_init(&index);
+    ii42_semantic_accelerator_index_init(&restored);
+    memset(&stats, 0, sizeof(stats));
+    memset(&restored_stats, 0, sizeof(restored_stats));
+    memset(&result, 0, sizeof(result));
+    memset(&restored_result, 0, sizeof(restored_result));
+    ASSERT_STATUS_OK(ii42_semantic_accelerator_index_build(
+        6,
+        terms,
+        2,
+        &index
+    ));
+    ASSERT_TRUE(index.term_count == 2);
+    ASSERT_TRUE(index.cluster_count == 4);
+    ASSERT_TRUE(index.document_ref_count == 8);
+    ASSERT_TRUE(index.summary_count == 8);
+    for (uint32_t cluster_index = 0;
+         cluster_index < index.cluster_count;
+         cluster_index++)
+    {
+        const ii42_semantic_accelerator_cluster *cluster =
+            &index.clusters[cluster_index];
+
+        for (uint32_t offset = 0;
+             offset < cluster->summary_count;
+             offset++)
+        {
+            const ii42_semantic_accelerator_summary *summary =
+                &index.summaries[cluster->first_summary + offset];
+            float decoded = summary->quantized_impact * cluster->quantum;
+            const ii42_semantic_accelerator_summary_input *source =
+                terms[cluster_index / 2].clusters[cluster_index % 2].summary;
+
+            ASSERT_TRUE(decoded + 1e-7f >= source[offset].max_impact);
+        }
+    }
+    ASSERT_STATUS_OK(ii42_semantic_accelerator_topk(
+        &index,
+        query_ids,
+        query_weights,
+        2,
+        3,
+        &options,
+        test_semantic_accelerator_score,
+        &scores,
+        &result,
+        &stats
+    ));
+    ASSERT_TRUE(result.len == 3);
+    for (size_t rank = 0; rank < result.len; rank++)
+    {
+        ASSERT_TRUE(result.doc_ids[rank] == expected_ids[rank]);
+        ASSERT_TRUE(fabsf(result.scores[rank] - expected_scores[rank]) <
+            1e-6f);
+    }
+    ASSERT_TRUE(stats.clusters_opened == 3);
+    ASSERT_TRUE(stats.clusters_skipped == 1);
+    ASSERT_TRUE(stats.documents_scored == 5);
+    ASSERT_TRUE(stats.duplicate_documents_skipped == 1);
+    ASSERT_STATUS_OK(ii42_semantic_accelerator_serialize(
+        &index,
+        &serialized,
+        &serialized_size
+    ));
+    ASSERT_TRUE(serialized_size > II42_SEMANTIC_ACCELERATOR_HEADER_SIZE);
+    ASSERT_STATUS_OK(ii42_semantic_accelerator_deserialize(
+        serialized,
+        serialized_size,
+        &restored
+    ));
+    ASSERT_STATUS_OK(ii42_semantic_accelerator_topk(
+        &restored,
+        query_ids,
+        query_weights,
+        2,
+        3,
+        &options,
+        test_semantic_accelerator_score,
+        &scores,
+        &restored_result,
+        &restored_stats
+    ));
+    ASSERT_TRUE(restored_result.len == result.len);
+    for (size_t rank = 0; rank < result.len; rank++)
+    {
+        ASSERT_TRUE(restored_result.doc_ids[rank] == result.doc_ids[rank]);
+        ASSERT_TRUE(fabsf(
+            restored_result.scores[rank] - result.scores[rank]
+        ) < 1e-6f);
+    }
+    serialized[serialized_size - 1U] ^= UINT8_C(1);
+    ASSERT_TRUE(ii42_semantic_accelerator_deserialize(
+        serialized,
+        serialized_size,
+        &restored
+    ) == II42_ERR_FORMAT);
+    serialized[serialized_size - 1U] ^= UINT8_C(1);
+    {
+        float negative_weight = -1.0f;
+
+        ASSERT_TRUE(ii42_semantic_accelerator_topk(
+            &index,
+            query_ids,
+            &negative_weight,
+            1,
+            3,
+            &options,
+            test_semantic_accelerator_score,
+            &scores,
+            &restored_result,
+            &restored_stats
+        ) == II42_ERR_INVALID);
+    }
+    {
+        uint32_t original = index.terms[1].first_cluster;
+
+        index.terms[1].first_cluster = original - 1U;
+        ASSERT_TRUE(ii42_semantic_accelerator_index_validate(&index) ==
+            II42_ERR_FORMAT);
+        index.terms[1].first_cluster = original;
+    }
+    {
+        float original = index.clusters[0].quantum;
+
+        index.clusters[0].quantum = 0.0f;
+        ASSERT_TRUE(ii42_semantic_accelerator_index_validate(&index) ==
+            II42_ERR_FORMAT);
+        index.clusters[0].quantum = original;
+    }
+    scores.fail_document_id = 1;
+    ASSERT_TRUE(ii42_semantic_accelerator_topk(
+        &index,
+        query_ids,
+        query_weights,
+        2,
+        3,
+        &options,
+        test_semantic_accelerator_score,
+        &scores,
+        &restored_result,
+        &restored_stats
+    ) == II42_ERR_INVALID);
+    ASSERT_TRUE(restored_result.len == 0);
+    scores.fail_document_id = UINT32_MAX;
+    scores.return_nan = true;
+    ASSERT_TRUE(ii42_semantic_accelerator_topk(
+        &index,
+        query_ids,
+        query_weights,
+        2,
+        3,
+        &options,
+        test_semantic_accelerator_score,
+        &scores,
+        &restored_result,
+        &restored_stats
+    ) == II42_ERR_FORMAT);
+    ASSERT_TRUE(restored_result.len == 0);
+    free(serialized);
+    ii42_topk_result_free(&restored_result);
+    ii42_topk_result_free(&result);
+    ii42_semantic_accelerator_index_free(&restored);
+    ii42_semantic_accelerator_index_free(&index);
+}
+
+static void
+test_semantic_accelerator_candidate_oversampling(void)
+{
+    const uint32_t first_documents[] = {0};
+    const uint32_t second_documents[] = {1};
+    const ii42_semantic_accelerator_summary_input first_summary[] = {
+        {0, 0.9f}
+    };
+    const ii42_semantic_accelerator_summary_input second_summary[] = {
+        {0, 0.1f}
+    };
+    const ii42_semantic_accelerator_cluster_input clusters[] = {
+        {first_documents, 1, first_summary, 1},
+        {second_documents, 1, second_summary, 1}
+    };
+    const ii42_semantic_accelerator_term_input terms[] = {
+        {0, clusters, 2}
+    };
+    const uint32_t query_ids[] = {0, 1};
+    const float query_weights[] = {1.0f, 0.5f};
+    test_semantic_accelerator_scores scores = {
+        .scores = {
+            {0.9f, 0.0f, 0.0f},
+            {0.1f, 2.0f, 0.0f}
+        },
+        .fail_document_id = UINT32_MAX
+    };
+    ii42_semantic_accelerator_options narrow = {
+        .query_cut = 1,
+        .candidate_multiplier = 1,
+        .heap_factor = 1.0f
+    };
+    ii42_semantic_accelerator_options oversampled = {
+        .query_cut = 1,
+        .candidate_multiplier = 2,
+        .heap_factor = 1.0f
+    };
+    ii42_semantic_accelerator_index index;
+    ii42_semantic_accelerator_stats stats;
+    ii42_topk_result result;
+
+    ii42_semantic_accelerator_index_init(&index);
+    memset(&stats, 0, sizeof(stats));
+    memset(&result, 0, sizeof(result));
+    ASSERT_STATUS_OK(ii42_semantic_accelerator_index_build(
+        2,
+        terms,
+        1,
+        &index
+    ));
+    ASSERT_STATUS_OK(ii42_semantic_accelerator_topk(
+        &index,
+        query_ids,
+        query_weights,
+        2,
+        1,
+        &narrow,
+        test_semantic_accelerator_score,
+        &scores,
+        &result,
+        &stats
+    ));
+    ASSERT_TRUE(result.len == 1);
+    ASSERT_TRUE(result.doc_ids[0] == 0);
+    ASSERT_TRUE(stats.clusters_opened == 1);
+    ii42_topk_result_free(&result);
+    ASSERT_STATUS_OK(ii42_semantic_accelerator_topk(
+        &index,
+        query_ids,
+        query_weights,
+        2,
+        1,
+        &oversampled,
+        test_semantic_accelerator_score,
+        &scores,
+        &result,
+        &stats
+    ));
+    ASSERT_TRUE(result.len == 1);
+    ASSERT_TRUE(result.doc_ids[0] == 1);
+    ASSERT_TRUE(stats.clusters_opened == 2);
+    ii42_topk_result_free(&result);
+    oversampled.candidate_multiplier = 0;
+    ASSERT_TRUE(ii42_semantic_accelerator_topk(
+        &index,
+        query_ids,
+        query_weights,
+        2,
+        1,
+        &oversampled,
+        test_semantic_accelerator_score,
+        &scores,
+        &result,
+        &stats
+    ) == II42_ERR_INVALID);
+    ii42_semantic_accelerator_index_free(&index);
+}
+
+static void
+test_semantic_accelerator_empty_and_duplicate_query(void)
+{
+    const uint32_t documents[] = {0};
+    const ii42_semantic_accelerator_summary_input summary[] = {
+        {0, 1.0f}
+    };
+    const ii42_semantic_accelerator_cluster_input clusters[] = {
+        {documents, 1, summary, 1}
+    };
+    const ii42_semantic_accelerator_term_input terms[] = {
+        {0, clusters, 1}
+    };
+    const uint32_t query_ids[] = {0, 0};
+    const float query_weights[] = {0.25f, 0.75f};
+    test_semantic_accelerator_scores scores = {
+        .scores = {{1.0f, 0.0f, 0.0f}},
+        .fail_document_id = UINT32_MAX
+    };
+    ii42_semantic_accelerator_options options = {
+        .query_cut = 2,
+        .candidate_multiplier = 1,
+        .heap_factor = 0.0f
+    };
+    ii42_semantic_accelerator_index empty;
+    ii42_semantic_accelerator_index index;
+    ii42_semantic_accelerator_index restored;
+    ii42_semantic_accelerator_stats stats;
+    ii42_topk_result result;
+    uint8_t *bytes = NULL;
+    size_t size = 0;
+
+    ii42_semantic_accelerator_index_init(&empty);
+    ii42_semantic_accelerator_index_init(&index);
+    ii42_semantic_accelerator_index_init(&restored);
+    memset(&stats, 0, sizeof(stats));
+    memset(&result, 0, sizeof(result));
+    ASSERT_STATUS_OK(ii42_semantic_accelerator_index_build(
+        0,
+        NULL,
+        0,
+        &empty
+    ));
+    ASSERT_STATUS_OK(ii42_semantic_accelerator_serialize(
+        &empty,
+        &bytes,
+        &size
+    ));
+    ASSERT_TRUE(size == II42_SEMANTIC_ACCELERATOR_HEADER_SIZE);
+    ASSERT_STATUS_OK(ii42_semantic_accelerator_deserialize(
+        bytes,
+        size,
+        &restored
+    ));
+    free(bytes);
+    bytes = NULL;
+    ASSERT_STATUS_OK(ii42_semantic_accelerator_topk(
+        &restored,
+        NULL,
+        NULL,
+        0,
+        0,
+        &options,
+        test_semantic_accelerator_score,
+        &scores,
+        &result,
+        &stats
+    ));
+    ASSERT_TRUE(result.len == 0);
+    ASSERT_STATUS_OK(ii42_semantic_accelerator_index_build(
+        1,
+        terms,
+        1,
+        &index
+    ));
+    ASSERT_STATUS_OK(ii42_semantic_accelerator_topk(
+        &index,
+        query_ids,
+        query_weights,
+        2,
+        1,
+        &options,
+        test_semantic_accelerator_score,
+        &scores,
+        &result,
+        &stats
+    ));
+    ASSERT_TRUE(result.len == 1);
+    ASSERT_TRUE(result.doc_ids[0] == 0);
+    ASSERT_TRUE(fabsf(result.scores[0] - 1.0f) < 1e-6f);
+    ii42_topk_result_free(&result);
+    ii42_semantic_accelerator_index_free(&restored);
+    ii42_semantic_accelerator_index_free(&index);
+    ii42_semantic_accelerator_index_free(&empty);
+}
+
 int
 main(void)
 {
@@ -15572,6 +16060,9 @@ main(void)
     test_semantic_bmp_exact_signed_topk();
     test_semantic_bmp_randomized_exactness();
     test_semantic_bmp_packed_adaptive_fallback();
+    test_semantic_accelerator_roundtrip_and_search();
+    test_semantic_accelerator_candidate_oversampling();
+    test_semantic_accelerator_empty_and_duplicate_query();
     test_block_range_inventory_classifies_physical_debt();
     test_segment_page_header_roundtrip_and_validation();
     test_active_l0_header_and_frontier_validation();

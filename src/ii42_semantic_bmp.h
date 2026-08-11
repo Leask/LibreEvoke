@@ -141,7 +141,30 @@ typedef struct ii42_semantic_bmp_stats
     uint64_t forward_records_examined;
     uint64_t postings_examined;
     uint64_t adaptive_fallbacks;
+    uint64_t seed_documents_offered;
+    uint64_t approximate_prune_events;
+    uint64_t norm_bound_reductions;
+    float max_approximate_skipped_bound;
+    float final_kth_score;
 } ii42_semantic_bmp_stats;
+
+/* Exact document scores used only to establish an initial top-k threshold. */
+typedef struct ii42_semantic_bmp_seed
+{
+    uint32_t document_id;
+    float score;
+} ii42_semantic_bmp_seed;
+
+/* Optional exact Hölder bounds used by the representation oracle. */
+typedef struct ii42_semantic_bmp_norm_bounds
+{
+    const float *block_max_l1;
+    const float *block_max_l2;
+    const float *superblock_max_l1;
+    const float *superblock_max_l2;
+    uint32_t block_count;
+    uint32_t superblock_count;
+} ii42_semantic_bmp_norm_bounds;
 
 typedef struct ii42_semantic_bmp_packed_term
 {
@@ -419,6 +442,49 @@ ii42_status ii42_semantic_bmp_packed_topk(
     const float *query_weights,
     size_t query_count,
     size_t k,
+    ii42_topk_result *result_out,
+    ii42_semantic_bmp_stats *stats_out
+);
+
+/*
+ * Run the same exact packed traversal after offering exact, unique seed
+ * scores. Seed document IDs may be unordered; the executor suppresses their
+ * later block offers so each document appears at most once in the result.
+ */
+ii42_status ii42_semantic_bmp_packed_topk_seeded(
+    const ii42_semantic_bmp_packed_index *index,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_count,
+    size_t k,
+    const ii42_semantic_bmp_seed *seeds,
+    size_t seed_count,
+    ii42_topk_result *result_out,
+    ii42_semantic_bmp_stats *stats_out
+);
+
+/* Experimental oracle for measuring bounded top-k boundary trade-offs. */
+ii42_status ii42_semantic_bmp_packed_topk_seeded_bounded(
+    const ii42_semantic_bmp_packed_index *index,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_count,
+    size_t k,
+    const ii42_semantic_bmp_seed *seeds,
+    size_t seed_count,
+    float max_boundary_error,
+    ii42_topk_result *result_out,
+    ii42_semantic_bmp_stats *stats_out
+);
+
+/* Experimental exact traversal with block-level norm-envelope bounds. */
+ii42_status ii42_semantic_bmp_packed_topk_norm(
+    const ii42_semantic_bmp_packed_index *index,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_count,
+    size_t k,
+    const ii42_semantic_bmp_norm_bounds *norm_bounds,
     ii42_topk_result *result_out,
     ii42_semantic_bmp_stats *stats_out
 );

@@ -8,6 +8,9 @@
 #include "ii42_core.h"
 #include "ii42_segment_pages.h"
 
+#define II42_PAGE_QUERY_BMP_DEFAULT_SUPER_BATCH UINT32_C(1)
+#define II42_PAGE_QUERY_BMP_SUPER_BATCH UINT32_C(8)
+
 typedef struct ii42_page_query_stats
 {
     uint64 materialized_query_bytes;
@@ -28,6 +31,8 @@ typedef struct ii42_page_query_stats
     uint64 semantic_bmp_record_reads;
     uint64 semantic_bmp_postings_examined;
     uint64 query_df_pruned_postings;
+    uint64 query_error_budget_pruned_postings;
+    uint64 query_impact_floor_omitted_postings;
     uint64 documents_examined;
     uint64 positive_document_count;
     uint64 zero_score_documents_added;
@@ -37,12 +42,16 @@ typedef struct ii42_page_query_stats
     uint32 query_term_count;
     uint32 query_run_count;
     uint32 query_df_pruned_term_count;
+    uint32 query_error_budget_pruned_term_count;
     uint32 max_document_block_records;
+    double query_semantic_total_absolute_bound;
+    double query_semantic_omitted_absolute_bound;
     float nonoccurrence_base_score;
     bool materialized_query_path;
     bool term_at_a_time_query_path;
     bool ordered_block_query_path;
     bool semantic_bmp_attempted;
+    bool semantic_bmp_admission_skipped;
     bool semantic_bmp_fallback;
     bool semantic_bmp_query_path;
     bool positive_topk_complete;
@@ -52,6 +61,11 @@ typedef struct ii42_page_query_stats
 extern bool ii42_test_disable_semantic_bmp;
 extern bool ii42_test_force_semantic_bmp;
 extern double ii42_test_query_max_df_ratio;
+extern int ii42_test_query_semantic_work_target_postings;
+extern double ii42_test_query_semantic_error_budget_ratio;
+extern double ii42_test_query_semantic_impact_floor_ratio;
+extern double ii42_test_query_semantic_min_support_ratio;
+extern int ii42_test_query_semantic_bmp_super_batch;
 
 #define II42_PAGE_QUERY_COST_LEVEL_COUNT 5
 

@@ -390,6 +390,7 @@ def fetch_page_native_exactness_probe(
     query: str,
     *,
     disable_semantic_bmp: bool,
+    error_budget_ratio: float = 0.0,
 ) -> dict[str, Any]:
     setting = 'on' if disable_semantic_bmp else 'off'
     with connection.cursor() as cursor:
@@ -401,6 +402,11 @@ def fetch_page_native_exactness_probe(
             "SELECT pg_catalog.set_config("
             "'ii42.test_disable_semantic_bmp', %s, false)",
             (setting,),
+        )
+        cursor.execute(
+            "SELECT pg_catalog.set_config("
+            "'ii42.test_query_semantic_error_budget_ratio', %s, false)",
+            (str(error_budget_ratio),),
         )
         try:
             cursor.execute(
@@ -440,6 +446,9 @@ def fetch_page_native_exactness_probe(
             )
             row = cursor.fetchone()
         finally:
+            cursor.execute(
+                'RESET ii42.test_query_semantic_error_budget_ratio'
+            )
             cursor.execute('RESET ii42.test_disable_semantic_bmp')
             cursor.execute('RESET ii42.test_force_semantic_bmp')
     if row is None or not isinstance(row[0], dict):
@@ -578,6 +587,28 @@ def assert_page_native_exactness_probe(
         raise AssertionError(
             f'{phase} compact and streaming scorer A/B failed: '
             f'bmp={bmp_probe}, fallback={fallback_probe}'
+        )
+
+
+def assert_page_native_error_budget_probe(
+    probe: dict[str, Any],
+    ratio: float,
+) -> None:
+    total_bound = float(probe['query_semantic_total_absolute_bound'])
+    omitted_bound = float(probe['query_semantic_omitted_absolute_bound'])
+    tolerance = max(1e-12, abs(total_bound) * 1e-12)
+
+    if not (
+        probe['topk_complete'] is True
+        and int(probe['query_error_budget_pruned_term_count']) > 0
+        and int(probe['query_error_budget_pruned_postings']) > 0
+        and total_bound > 0.0
+        and omitted_bound > 0.0
+        and omitted_bound <= ratio * total_bound + tolerance
+    ):
+        raise AssertionError(
+            'semantic error-budget contract failed: '
+            f'ratio={ratio}, probe={probe}'
         )
 
 
@@ -1771,6 +1802,29 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         )
         gates['compact_and_streaming_scorers_match_exact_oracle'] = True
 
+        error_budget_ratio = 1.0
+        error_budget_probe = fetch_page_native_exactness_probe(
+            connection,
+            INITIAL_ROWS[0][1],
+            disable_semantic_bmp=False,
+            error_budget_ratio=error_budget_ratio,
+        )
+        assert_page_native_error_budget_probe(
+            error_budget_probe,
+            error_budget_ratio,
+        )
+        post_budget_exact_probe = fetch_page_native_exactness_probe(
+            connection,
+            INITIAL_ROWS[0][1],
+            disable_semantic_bmp=False,
+        )
+        if post_budget_exact_probe['matched'] is not True:
+            raise AssertionError(
+                'resetting the semantic error budget did not restore exact '
+                f'parity: {post_budget_exact_probe}'
+            )
+        gates['query_semantic_error_budget_is_bounded'] = True
+
         consistency_contract = run_consistency_contract_audit(
             connection,
             model_path,
@@ -2338,6 +2392,10 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             'initial_status': initial_status,
             'semantic_bmp_probe': bmp_probe,
             'semantic_bmp_fallback_probe': fallback_probe,
+            'semantic_error_budget_probe': error_budget_probe,
+            'post_semantic_error_budget_exact_probe': (
+                post_budget_exact_probe
+            ),
             'consistency_contract': consistency_contract,
             'multicolumn_contract': multicolumn_contract,
             'reindexed_status': reindexed_status,

@@ -4782,6 +4782,106 @@ typedef struct ii42_semantic_bmp_packed_score_ref
     uint16_t reserved;
 } ii42_semantic_bmp_packed_score_ref;
 
+static int
+ii42_semantic_bmp_compare_seeds(const void *left, const void *right)
+{
+    const ii42_semantic_bmp_seed *a = left;
+    const ii42_semantic_bmp_seed *b = right;
+
+    return (a->document_id > b->document_id) -
+        (a->document_id < b->document_id);
+}
+
+static bool
+ii42_semantic_bmp_seed_contains(
+    const ii42_semantic_bmp_seed *seeds,
+    size_t seed_count,
+    uint32_t document_id
+)
+{
+    size_t low = 0;
+    size_t high = seed_count;
+
+    while (low < high)
+    {
+        size_t middle = low + (high - low) / 2U;
+
+        if (seeds[middle].document_id < document_id)
+        {
+            low = middle + 1U;
+        }
+        else
+        {
+            high = middle;
+        }
+    }
+    return low < seed_count && seeds[low].document_id == document_id;
+}
+
+static bool
+ii42_semantic_bmp_bound_is_prunable(
+    float upper_bound,
+    float threshold,
+    float max_boundary_error
+)
+{
+    double relaxed_threshold;
+
+    if (max_boundary_error <= 0.0f)
+    {
+        return upper_bound < threshold;
+    }
+    relaxed_threshold = (double) threshold + max_boundary_error;
+    return (double) upper_bound <= relaxed_threshold;
+}
+
+static void
+ii42_semantic_bmp_note_approximate_skip(
+    ii42_semantic_bmp_stats *stats,
+    float upper_bound,
+    float threshold
+)
+{
+    if (upper_bound < threshold)
+    {
+        return;
+    }
+    stats->approximate_prune_events++;
+    if (upper_bound > stats->max_approximate_skipped_bound)
+    {
+        stats->max_approximate_skipped_bound = upper_bound;
+    }
+}
+
+static float
+ii42_semantic_bmp_norm_envelope(
+    float current_bound,
+    double query_l2,
+    double query_linf,
+    float max_document_l1,
+    float max_document_l2,
+    ii42_semantic_bmp_stats *stats
+)
+{
+    double l2_bound = query_l2 * max_document_l2;
+    double l1_bound = query_linf * max_document_l1;
+    double norm_bound = fmin(l2_bound, l1_bound);
+    float conservative;
+
+    if (!isfinite(norm_bound) || norm_bound > FLT_MAX)
+    {
+        return current_bound;
+    }
+    conservative = nextafterf((float) nextafter(norm_bound, INFINITY),
+                              INFINITY);
+    if (conservative < current_bound)
+    {
+        stats->norm_bound_reductions++;
+        return conservative;
+    }
+    return current_bound;
+}
+
 static ii42_status
 ii42_semantic_bmp_packed_score_block(
     const ii42_semantic_bmp_packed_index *index,
@@ -4789,6 +4889,8 @@ ii42_semantic_bmp_packed_score_block(
     const ii42_semantic_bmp_query_term *query_terms,
     const ii42_semantic_bmp_packed_score_ref *score_refs,
     uint32_t first_score_ref,
+    const ii42_semantic_bmp_seed *seeds,
+    size_t seed_count,
     ii42_topk_accumulator *accumulator,
     ii42_semantic_bmp_stats *stats
 )
@@ -4850,6 +4952,14 @@ ii42_semantic_bmp_packed_score_block(
         {
             continue;
         }
+        if (ii42_semantic_bmp_seed_contains(
+                seeds,
+                seed_count,
+                document_id
+            ))
+        {
+            continue;
+        }
         status = ii42_topk_accumulator_offer(
             accumulator,
             score,
@@ -4865,18 +4975,23 @@ ii42_semantic_bmp_packed_score_block(
     return II42_OK;
 }
 
-ii42_status
-ii42_semantic_bmp_packed_topk(
+static ii42_status
+ii42_semantic_bmp_packed_topk_internal(
     const ii42_semantic_bmp_packed_index *index,
     const uint32_t *query_ids,
     const float *query_weights,
     size_t query_count,
     size_t k,
+    const ii42_semantic_bmp_seed *seeds,
+    size_t seed_count,
+    float max_boundary_error,
+    const ii42_semantic_bmp_norm_bounds *norm_bounds,
     ii42_topk_result *result_out,
     ii42_semantic_bmp_stats *stats_out
 )
 {
     ii42_semantic_bmp_query_term *query_terms = NULL;
+    ii42_semantic_bmp_seed *ordered_seeds = NULL;
     ii42_semantic_bmp_packed_score_ref *score_refs = NULL;
     ii42_semantic_bmp_ranked_block *ranked_superblocks = NULL;
     float *super_upper_bounds = NULL;
@@ -4884,6 +4999,9 @@ ii42_semantic_bmp_packed_topk(
     ii42_semantic_bmp_stats stats;
     size_t unique_query_count = 0;
     size_t ranked_superblock_count = 0;
+    double query_l2_squared = 0.0;
+    double query_l2 = 0.0;
+    double query_linf = 0.0;
     bool fallback_to_taat = false;
     ii42_status status = II42_OK;
 
@@ -4891,6 +5009,16 @@ ii42_semantic_bmp_packed_topk(
     memset(&stats, 0, sizeof(stats));
     if (index == NULL || result_out == NULL || stats_out == NULL ||
         (query_count > 0 && query_ids == NULL) ||
+        (seed_count > 0 && seeds == NULL) ||
+        !isfinite(max_boundary_error) || max_boundary_error < 0.0f ||
+        (norm_bounds != NULL &&
+         (norm_bounds->block_count != index->block_count ||
+          norm_bounds->superblock_count != index->superblock_count ||
+          norm_bounds->block_max_l1 == NULL ||
+          norm_bounds->block_max_l2 == NULL ||
+          norm_bounds->superblock_max_l1 == NULL ||
+          norm_bounds->superblock_max_l2 == NULL)) ||
+        seed_count > SIZE_MAX / sizeof(*ordered_seeds) ||
         query_count > SIZE_MAX / sizeof(*query_terms) ||
         k > index->document_count)
     {
@@ -4908,6 +5036,38 @@ ii42_semantic_bmp_packed_topk(
     if (k == 0 || query_count == 0)
     {
         return II42_OK;
+    }
+    if (seed_count > 0)
+    {
+        ordered_seeds = malloc(seed_count * sizeof(*ordered_seeds));
+        if (ordered_seeds == NULL)
+        {
+            status = II42_ERR_NOMEM;
+            goto cleanup;
+        }
+        memcpy(ordered_seeds, seeds, seed_count * sizeof(*ordered_seeds));
+        qsort(
+            ordered_seeds,
+            seed_count,
+            sizeof(*ordered_seeds),
+            ii42_semantic_bmp_compare_seeds
+        );
+        for (size_t seed_index = 0;
+             seed_index < seed_count;
+             seed_index++)
+        {
+            if (ordered_seeds[seed_index].document_id >=
+                    index->document_count ||
+                !isfinite(ordered_seeds[seed_index].score) ||
+                ordered_seeds[seed_index].score <= 0.0f ||
+                (seed_index > 0 &&
+                 ordered_seeds[seed_index - 1U].document_id ==
+                    ordered_seeds[seed_index].document_id))
+            {
+                status = II42_ERR_INVALID;
+                goto cleanup;
+            }
+        }
     }
     query_terms = malloc(query_count * sizeof(*query_terms));
     super_upper_bounds = calloc(
@@ -4962,6 +5122,16 @@ ii42_semantic_bmp_packed_topk(
             query_terms[unique_query_count++] = query_terms[query_index];
         }
     }
+    for (size_t query_index = 0;
+         query_index < unique_query_count;
+         query_index++)
+    {
+        double absolute_weight = fabs((double) query_terms[query_index].weight);
+
+        query_l2_squared += absolute_weight * absolute_weight;
+        query_linf = fmax(query_linf, absolute_weight);
+    }
+    query_l2 = sqrt(query_l2_squared);
     if (unique_query_count > SIZE_MAX / 16U / sizeof(*score_refs))
     {
         status = II42_ERR_RANGE;
@@ -5047,6 +5217,27 @@ ii42_semantic_bmp_packed_topk(
          superblock_id < index->superblock_count;
          superblock_id++)
     {
+        if (norm_bounds != NULL)
+        {
+            float max_l1 = norm_bounds->superblock_max_l1[superblock_id];
+            float max_l2 = norm_bounds->superblock_max_l2[superblock_id];
+
+            if (!isfinite(max_l1) || max_l1 < 0.0f ||
+                !isfinite(max_l2) || max_l2 < 0.0f)
+            {
+                status = II42_ERR_INVALID;
+                goto cleanup;
+            }
+            super_upper_bounds[superblock_id] =
+                ii42_semantic_bmp_norm_envelope(
+                    super_upper_bounds[superblock_id],
+                    query_l2,
+                    query_linf,
+                    max_l1,
+                    max_l2,
+                    &stats
+                );
+        }
         if (super_upper_bounds[superblock_id] > 0.0f)
         {
             ranked_superblocks[ranked_superblock_count].block_id =
@@ -5068,6 +5259,22 @@ ii42_semantic_bmp_packed_topk(
     {
         goto cleanup;
     }
+    for (size_t seed_index = 0;
+         seed_index < seed_count;
+         seed_index++)
+    {
+        status = ii42_topk_accumulator_offer(
+            &accumulator,
+            ordered_seeds[seed_index].score,
+            ordered_seeds[seed_index].document_id,
+            ordered_seeds[seed_index].document_id
+        );
+        if (status != II42_OK)
+        {
+            goto cleanup;
+        }
+        stats.seed_documents_offered++;
+    }
     for (size_t super_rank = 0;
          super_rank < ranked_superblock_count;
          super_rank++)
@@ -5087,14 +5294,27 @@ ii42_semantic_bmp_packed_topk(
 
         if (super_rank >= II42_SEMANTIC_BMP_MAX_UNPRUNED_SUPERBLOCKS &&
             accumulator.len == accumulator.capacity &&
-            ranked_super->upper_bound >= accumulator.heap[0].score)
+            !ii42_semantic_bmp_bound_is_prunable(
+                ranked_super->upper_bound,
+                accumulator.heap[0].score,
+                max_boundary_error
+            ))
         {
             fallback_to_taat = true;
             break;
         }
         if (accumulator.len == accumulator.capacity &&
-            ranked_super->upper_bound < accumulator.heap[0].score)
+            ii42_semantic_bmp_bound_is_prunable(
+                ranked_super->upper_bound,
+                accumulator.heap[0].score,
+                max_boundary_error
+            ))
         {
+            ii42_semantic_bmp_note_approximate_skip(
+                &stats,
+                ranked_super->upper_bound,
+                accumulator.heap[0].score
+            );
             stats.superblocks_skipped =
                 ranked_superblock_count - super_rank;
             break;
@@ -5254,6 +5474,27 @@ ii42_semantic_bmp_packed_topk(
 
             if (block_id < index->block_count && child_bounds[child] > 0.0f)
             {
+                if (norm_bounds != NULL)
+                {
+                    float max_l1 = norm_bounds->block_max_l1[block_id];
+                    float max_l2 = norm_bounds->block_max_l2[block_id];
+
+                    if (!isfinite(max_l1) || max_l1 < 0.0f ||
+                        !isfinite(max_l2) || max_l2 < 0.0f)
+                    {
+                        status = II42_ERR_INVALID;
+                        goto cleanup;
+                    }
+                    child_bounds[child] =
+                        ii42_semantic_bmp_norm_envelope(
+                            child_bounds[child],
+                            query_l2,
+                            query_linf,
+                            max_l1,
+                            max_l2,
+                            &stats
+                        );
+                }
                 ranked_children[ranked_child_count].block_id = block_id;
                 ranked_children[ranked_child_count].upper_bound =
                     child_bounds[child];
@@ -5275,8 +5516,17 @@ ii42_semantic_bmp_packed_topk(
                 &ranked_children[child_rank];
 
             if (accumulator.len == accumulator.capacity &&
-                ranked->upper_bound < accumulator.heap[0].score)
+                ii42_semantic_bmp_bound_is_prunable(
+                    ranked->upper_bound,
+                    accumulator.heap[0].score,
+                    max_boundary_error
+                ))
             {
+                ii42_semantic_bmp_note_approximate_skip(
+                    &stats,
+                    ranked->upper_bound,
+                    accumulator.heap[0].score
+                );
                 stats.blocks_skipped +=
                     ranked_child_count - child_rank;
                 break;
@@ -5287,6 +5537,8 @@ ii42_semantic_bmp_packed_topk(
                 query_terms,
                 score_refs,
                 score_ref_heads[ranked->block_id & UINT32_C(15)],
+                ordered_seeds,
+                seed_count,
                 &accumulator,
                 &stats
             );
@@ -5304,6 +5556,7 @@ ii42_semantic_bmp_packed_topk(
         free(ranked_superblocks);
         free(score_refs);
         free(query_terms);
+        free(ordered_seeds);
         status = ii42_semantic_bmp_packed_taat_topk(
             index,
             query_ids,
@@ -5318,6 +5571,10 @@ ii42_semantic_bmp_packed_topk(
             stats_out->adaptive_fallbacks = 1;
         }
         return status;
+    }
+    if (accumulator.len == accumulator.capacity)
+    {
+        stats.final_kth_score = accumulator.heap[0].score;
     }
     status = ii42_topk_accumulator_finish(
         &accumulator,
@@ -5339,5 +5596,116 @@ cleanup:
     free(ranked_superblocks);
     free(score_refs);
     free(query_terms);
+    free(ordered_seeds);
     return status;
+}
+
+ii42_status
+ii42_semantic_bmp_packed_topk(
+    const ii42_semantic_bmp_packed_index *index,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_count,
+    size_t k,
+    ii42_topk_result *result_out,
+    ii42_semantic_bmp_stats *stats_out
+)
+{
+    return ii42_semantic_bmp_packed_topk_internal(
+        index,
+        query_ids,
+        query_weights,
+        query_count,
+        k,
+        NULL,
+        0,
+        0.0f,
+        NULL,
+        result_out,
+        stats_out
+    );
+}
+
+ii42_status
+ii42_semantic_bmp_packed_topk_seeded(
+    const ii42_semantic_bmp_packed_index *index,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_count,
+    size_t k,
+    const ii42_semantic_bmp_seed *seeds,
+    size_t seed_count,
+    ii42_topk_result *result_out,
+    ii42_semantic_bmp_stats *stats_out
+)
+{
+    return ii42_semantic_bmp_packed_topk_internal(
+        index,
+        query_ids,
+        query_weights,
+        query_count,
+        k,
+        seeds,
+        seed_count,
+        0.0f,
+        NULL,
+        result_out,
+        stats_out
+    );
+}
+
+ii42_status
+ii42_semantic_bmp_packed_topk_seeded_bounded(
+    const ii42_semantic_bmp_packed_index *index,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_count,
+    size_t k,
+    const ii42_semantic_bmp_seed *seeds,
+    size_t seed_count,
+    float max_boundary_error,
+    ii42_topk_result *result_out,
+    ii42_semantic_bmp_stats *stats_out
+)
+{
+    return ii42_semantic_bmp_packed_topk_internal(
+        index,
+        query_ids,
+        query_weights,
+        query_count,
+        k,
+        seeds,
+        seed_count,
+        max_boundary_error,
+        NULL,
+        result_out,
+        stats_out
+    );
+}
+
+ii42_status
+ii42_semantic_bmp_packed_topk_norm(
+    const ii42_semantic_bmp_packed_index *index,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_count,
+    size_t k,
+    const ii42_semantic_bmp_norm_bounds *norm_bounds,
+    ii42_topk_result *result_out,
+    ii42_semantic_bmp_stats *stats_out
+)
+{
+    return ii42_semantic_bmp_packed_topk_internal(
+        index,
+        query_ids,
+        query_weights,
+        query_count,
+        k,
+        NULL,
+        0,
+        0.0f,
+        norm_bounds,
+        result_out,
+        stats_out
+    );
 }

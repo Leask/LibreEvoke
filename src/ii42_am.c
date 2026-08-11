@@ -4263,15 +4263,102 @@ ii42_am_init_gucs(void)
         );
         DefineCustomRealVariable(
             "ii42.test_query_max_df_ratio",
-            "Sets a hidden query-time document-frequency limit.",
-            "This A/B hook prunes query atoms whose stable-root document "
-            "frequency exceeds the configured corpus ratio. The default "
-            "value 1.0 preserves exact product behavior; mutable snapshots "
-            "are never pruned.",
+            "Sets a hidden semantic document-frequency limit.",
+            "This A/B hook prunes semantic-only query atoms whose stable-"
+            "root document frequency exceeds the configured corpus ratio. "
+            "Lexical atoms are always preserved. The default value 1.0 "
+            "preserves exact product behavior; mutable snapshots are never "
+            "pruned.",
             &ii42_test_query_max_df_ratio,
             1.0,
             0.0,
             1.0,
+            PGC_USERSET,
+            GUC_NOT_IN_SAMPLE,
+            NULL,
+            NULL,
+            NULL
+        );
+        DefineCustomIntVariable(
+            "ii42.test_query_semantic_work_target_postings",
+            "Sets a hidden semantic posting-work activation target.",
+            "The semantic DF A/B route remains exact while planned semantic "
+            "postings do not exceed this target. Zero applies only the DF "
+            "ratio gate. Lexical atoms and mutable snapshots are never "
+            "pruned.",
+            &ii42_test_query_semantic_work_target_postings,
+            0,
+            0,
+            INT_MAX,
+            PGC_USERSET,
+            GUC_NOT_IN_SAMPLE,
+            NULL,
+            NULL,
+            NULL
+        );
+        DefineCustomRealVariable(
+            "ii42.test_query_semantic_error_budget_ratio",
+            "Sets a hidden relative semantic score-error budget.",
+            "This A/B hook omits semantic-only query atoms while the sum "
+            "of their conservative absolute contribution bounds remains "
+            "within the configured fraction of the query's total bound. "
+            "The default 0.0 preserves exact product behavior; lexical "
+            "atoms and mutable snapshots are never pruned.",
+            &ii42_test_query_semantic_error_budget_ratio,
+            0.0,
+            0.0,
+            1.0,
+            PGC_USERSET,
+            GUC_NOT_IN_SAMPLE,
+            NULL,
+            NULL,
+            NULL
+        );
+        DefineCustomRealVariable(
+            "ii42.test_query_semantic_impact_floor_ratio",
+            "Sets a hidden relative semantic impact-tail floor.",
+            "This A/B oracle keeps every semantic query atom but omits "
+            "postings whose absolute impact is no greater than the "
+            "configured fraction of that immutable run's maximum absolute "
+            "impact. The ratio gives a conservative per-document score "
+            "error bound. The default 0.0 preserves exact behavior.",
+            &ii42_test_query_semantic_impact_floor_ratio,
+            0.0,
+            0.0,
+            1.0,
+            PGC_USERSET,
+            GUC_NOT_IN_SAMPLE,
+            NULL,
+            NULL,
+            NULL
+        );
+        DefineCustomRealVariable(
+            "ii42.test_query_semantic_min_support_ratio",
+            "Sets a hidden semantic query-atom support floor.",
+            "When the semantic score-error A/B budget is enabled, retain "
+            "at least this fraction of eligible semantic query atoms. The "
+            "default 0.0 leaves the standalone error-budget oracle "
+            "unchanged; exact product behavior remains the default.",
+            &ii42_test_query_semantic_min_support_ratio,
+            0.0,
+            0.0,
+            1.0,
+            PGC_USERSET,
+            GUC_NOT_IN_SAMPLE,
+            NULL,
+            NULL,
+            NULL
+        );
+        DefineCustomIntVariable(
+            "ii42.test_query_semantic_bmp_super_batch",
+            "Sets the hidden semantic BMP seed-superblock batch size.",
+            "This exact A/B hook measures how much failed BMP preflight "
+            "work is required to establish an initial top-k threshold. The "
+            "default minimizes failed preflight before exact fallback.",
+            &ii42_test_query_semantic_bmp_super_batch,
+            (int) II42_PAGE_QUERY_BMP_DEFAULT_SUPER_BATCH,
+            1,
+            (int) II42_PAGE_QUERY_BMP_SUPER_BATCH,
             PGC_USERSET,
             GUC_NOT_IN_SAMPLE,
             NULL,
@@ -35038,12 +35125,13 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
 {
     Oid index_oid = PG_GETARG_OID(0);
     ArrayType *query_array = PG_GETARG_ARRAYTYPE_P(1);
-    ArrayType *weight_array = PG_NARGS() == 4
+    ArrayType *weight_array = PG_NARGS() >= 4
         ? PG_GETARG_ARRAYTYPE_P(2)
         : NULL;
-    int32 requested_k = PG_NARGS() == 4
+    int32 requested_k = PG_NARGS() >= 4
         ? PG_GETARG_INT32(3)
         : PG_GETARG_INT32(2);
+    bool skip_oracle = PG_NARGS() >= 5 && PG_GETARG_BOOL(4);
     ii42_am_test_page_query_topk_cleanup *cleanup;
     ii42_page_query_stats stats;
     ii42_am_meta_page meta;
@@ -35166,84 +35254,118 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
             );
         }
 
-        ii42_segment_pages_load_sealed_snapshot(
-            cleanup->index_relation,
-            &root,
-            &cleanup->snapshot
-        );
-        status = ii42_scores_from_weighted_ids_mixed_retired(
-            &cleanup->snapshot.index_metadata,
-            &cleanup->snapshot.corpus_stats,
-            cleanup->snapshot.read_view.terms,
-            cleanup->snapshot.read_view.vocab_size,
-            cleanup->snapshot.retired_document_ids,
-            cleanup->snapshot.retired_document_count,
-            cleanup->query_ids,
-            cleanup->query_weights,
-            query_len,
-            NULL,
-            &cleanup->oracle_scores
-        );
-        if (status == II42_OK)
+        if (!skip_oracle)
         {
-            status = ii42_topk_with_tie_breaks(
-                cleanup->oracle_scores,
-                cleanup->snapshot.index_metadata.num_docs,
-                (size_t) requested_k,
-                true,
-                cleanup->snapshot.document_tie_break_keys,
-                &cleanup->oracle
+            ii42_segment_pages_load_sealed_snapshot(
+                cleanup->index_relation,
+                &root,
+                &cleanup->snapshot
             );
-        }
-        if (status != II42_OK)
-        {
-            ereport(
-                ERROR,
-                (
-                    errmsg(
-                        "failed to run page-native query oracle: %s",
-                        ii42_strerror(status)
+            status = ii42_scores_from_weighted_ids_mixed_retired(
+                &cleanup->snapshot.index_metadata,
+                &cleanup->snapshot.corpus_stats,
+                cleanup->snapshot.read_view.terms,
+                cleanup->snapshot.read_view.vocab_size,
+                cleanup->snapshot.retired_document_ids,
+                cleanup->snapshot.retired_document_count,
+                cleanup->query_ids,
+                cleanup->query_weights,
+                query_len,
+                NULL,
+                &cleanup->oracle_scores
+            );
+            if (status == II42_OK)
+            {
+                status = ii42_topk_with_tie_breaks(
+                    cleanup->oracle_scores,
+                    cleanup->snapshot.index_metadata.num_docs,
+                    (size_t) requested_k,
+                    true,
+                    cleanup->snapshot.document_tie_break_keys,
+                    &cleanup->oracle
+                );
+            }
+            if (status != II42_OK)
+            {
+                ereport(
+                    ERROR,
+                    (
+                        errmsg(
+                            "failed to run page-native query oracle: %s",
+                            ii42_strerror(status)
+                        )
                     )
-                )
-            );
-        }
-        if (cleanup->page_native.len != cleanup->oracle.len)
-        {
-            matched = false;
-        }
-        for (size_t rank = 0;
-             matched && rank < cleanup->page_native.len;
-             rank++)
-        {
-            if (cleanup->page_native.doc_ids[rank] !=
-                    cleanup->oracle.doc_ids[rank] ||
-                memcmp(
-                    &cleanup->page_native.scores[rank],
-                    &cleanup->oracle.scores[rank],
-                    sizeof(float)) != 0)
+                );
+            }
+            if (cleanup->page_native.len != cleanup->oracle.len)
             {
                 matched = false;
-                mismatch_rank = rank;
             }
-        }
-        if (!matched)
-        {
-            if (mismatch_rank < cleanup->page_native.len &&
-                mismatch_rank < cleanup->oracle.len)
+            for (size_t rank = 0;
+                 matched && rank < cleanup->page_native.len;
+                 rank++)
             {
-                uint32 actual_score_bits;
-                uint32 expected_score_bits;
+                if (cleanup->page_native.doc_ids[rank] !=
+                        cleanup->oracle.doc_ids[rank] ||
+                    memcmp(
+                        &cleanup->page_native.scores[rank],
+                        &cleanup->oracle.scores[rank],
+                        sizeof(float)) != 0)
+                {
+                    matched = false;
+                    mismatch_rank = rank;
+                }
+            }
+            if (!matched &&
+                ii42_test_query_max_df_ratio >= 1.0 &&
+                ii42_test_query_semantic_error_budget_ratio <= 0.0 &&
+                ii42_test_query_semantic_impact_floor_ratio <= 0.0)
+            {
+                if (mismatch_rank < cleanup->page_native.len &&
+                    mismatch_rank < cleanup->oracle.len)
+                {
+                    uint32 actual_score_bits;
+                    uint32 expected_score_bits;
 
-                memcpy(
-                    &actual_score_bits,
-                    &cleanup->page_native.scores[mismatch_rank],
-                    sizeof(actual_score_bits)
-                );
-                memcpy(
-                    &expected_score_bits,
-                    &cleanup->oracle.scores[mismatch_rank],
-                    sizeof(expected_score_bits)
-                );
+                    memcpy(
+                        &actual_score_bits,
+                        &cleanup->page_native.scores[mismatch_rank],
+                        sizeof(actual_score_bits)
+                    );
+                    memcpy(
+                        &expected_score_bits,
+                        &cleanup->oracle.scores[mismatch_rank],
+                        sizeof(expected_score_bits)
+                    );
+                    ereport(
+                        ERROR,
+                        (
+                            errmsg(
+                                "page-native query differs from snapshot "
+                                "oracle"
+                            ),
+                            errdetail(
+                                "rank=%zu actual=(%u,%g,0x%08x) "
+                                "expected=(%u,%g,0x%08x) "
+                                "paths=bmp:%d taat:%d ordered:%d "
+                                "blocks=%llu/%llu/%llu",
+                                mismatch_rank,
+                                cleanup->page_native.doc_ids[mismatch_rank],
+                                cleanup->page_native.scores[mismatch_rank],
+                                actual_score_bits,
+                                cleanup->oracle.doc_ids[mismatch_rank],
+                                cleanup->oracle.scores[mismatch_rank],
+                                expected_score_bits,
+                                stats.semantic_bmp_query_path,
+                                stats.term_at_a_time_query_path,
+                                stats.ordered_block_query_path,
+                                (unsigned long long) stats.blocks_considered,
+                                (unsigned long long) stats.blocks_scored,
+                                (unsigned long long) stats.blocks_skipped
+                            )
+                        )
+                    );
+                }
                 ereport(
                     ERROR,
                     (
@@ -35251,38 +35373,13 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
                             "page-native query differs from snapshot oracle"
                         ),
                         errdetail(
-                            "rank=%zu actual=(%u,%g,0x%08x) "
-                            "expected=(%u,%g,0x%08x) "
-                            "paths=bmp:%d taat:%d ordered:%d "
-                            "blocks=%llu/%llu/%llu",
-                            mismatch_rank,
-                            cleanup->page_native.doc_ids[mismatch_rank],
-                            cleanup->page_native.scores[mismatch_rank],
-                            actual_score_bits,
-                            cleanup->oracle.doc_ids[mismatch_rank],
-                            cleanup->oracle.scores[mismatch_rank],
-                            expected_score_bits,
-                            stats.semantic_bmp_query_path,
-                            stats.term_at_a_time_query_path,
-                            stats.ordered_block_query_path,
-                            (unsigned long long) stats.blocks_considered,
-                            (unsigned long long) stats.blocks_scored,
-                            (unsigned long long) stats.blocks_skipped
+                            "result lengths actual=%zu expected=%zu",
+                            cleanup->page_native.len,
+                            cleanup->oracle.len
                         )
                     )
                 );
             }
-            ereport(
-                ERROR,
-                (
-                    errmsg("page-native query differs from snapshot oracle"),
-                    errdetail(
-                        "result lengths actual=%zu expected=%zu",
-                        cleanup->page_native.len,
-                        cleanup->oracle.len
-                    )
-                )
-            );
         }
 
         initStringInfo(&json);
@@ -35297,6 +35394,7 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
             "\"term_at_a_time_document_length_bytes\":\""
                 UINT64_FORMAT "\","
             "\"semantic_bmp_attempted\":%s,"
+            "\"semantic_bmp_admission_skipped\":%s,"
             "\"semantic_bmp_fallback\":%s,"
             "\"semantic_bmp_query_path\":%s,"
             "\"semantic_bmp_query_bytes\":\"" UINT64_FORMAT "\","
@@ -35307,6 +35405,13 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
                 UINT64_FORMAT "\","
             "\"query_df_pruned_postings\":\"" UINT64_FORMAT "\","
             "\"query_df_pruned_term_count\":%u,"
+            "\"query_error_budget_pruned_postings\":\""
+                UINT64_FORMAT "\","
+            "\"query_error_budget_pruned_term_count\":%u,"
+            "\"query_impact_floor_omitted_postings\":\""
+                UINT64_FORMAT "\","
+            "\"query_semantic_total_absolute_bound\":%.17g,"
+            "\"query_semantic_omitted_absolute_bound\":%.17g,"
             "\"ordered_block_query_path\":%s,"
             "\"posting_block_metadata_reads\":\"" UINT64_FORMAT "\","
             "\"posting_block_metadata_cache_bytes\":\"" UINT64_FORMAT "\","
@@ -35325,7 +35430,8 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
             "\"zero_score_heap_peak\":\"" UINT64_FORMAT "\","
             "\"max_document_block_records\":%u,"
             "\"positive_topk_complete\":%s,"
-            "\"topk_complete\":true,\"matched\":true}",
+            "\"topk_complete\":true,\"matched\":%s,"
+            "\"page_native_doc_ids\":[",
             query_len,
             requested_k,
             stats.query_term_count,
@@ -35336,6 +35442,7 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
             stats.term_at_a_time_score_bytes,
             stats.term_at_a_time_document_length_bytes,
             stats.semantic_bmp_attempted ? "true" : "false",
+            stats.semantic_bmp_admission_skipped ? "true" : "false",
             stats.semantic_bmp_fallback ? "true" : "false",
             stats.semantic_bmp_query_path ? "true" : "false",
             stats.semantic_bmp_query_bytes,
@@ -35345,6 +35452,11 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
             stats.semantic_bmp_postings_examined,
             stats.query_df_pruned_postings,
             stats.query_df_pruned_term_count,
+            stats.query_error_budget_pruned_postings,
+            stats.query_error_budget_pruned_term_count,
+            stats.query_impact_floor_omitted_postings,
+            stats.query_semantic_total_absolute_bound,
+            stats.query_semantic_omitted_absolute_bound,
             stats.ordered_block_query_path ? "true" : "false",
             stats.posting_block_metadata_reads,
             stats.posting_block_metadata_cache_bytes,
@@ -35362,8 +35474,22 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
             stats.zero_score_cow_records_examined,
             stats.zero_score_heap_peak,
             stats.max_document_block_records,
-            stats.positive_topk_complete ? "true" : "false"
+            stats.positive_topk_complete ? "true" : "false",
+            matched ? "true" : "false"
         );
+        for (size_t rank = 0; rank < cleanup->page_native.len; rank++)
+        {
+            if (rank != 0)
+            {
+                appendStringInfoChar(&json, ',');
+            }
+            appendStringInfo(
+                &json,
+                "%u",
+                cleanup->page_native.doc_ids[rank]
+            );
+        }
+        appendStringInfoString(&json, "]}");
         result = DirectFunctionCall1(
             jsonb_in,
             CStringGetDatum(json.data)
@@ -40121,6 +40247,14 @@ ii42_am_page_native_stats_accumulate(
         total->query_df_pruned_postings,
         attempt->query_df_pruned_postings
     );
+    total->query_error_budget_pruned_postings = Max(
+        total->query_error_budget_pruned_postings,
+        attempt->query_error_budget_pruned_postings
+    );
+    total->query_impact_floor_omitted_postings = Max(
+        total->query_impact_floor_omitted_postings,
+        attempt->query_impact_floor_omitted_postings
+    );
     total->documents_examined = ii42_u64_saturating_add(
         total->documents_examined,
         attempt->documents_examined
@@ -40151,6 +40285,18 @@ ii42_am_page_native_stats_accumulate(
         total->query_df_pruned_term_count,
         attempt->query_df_pruned_term_count
     );
+    total->query_error_budget_pruned_term_count = Max(
+        total->query_error_budget_pruned_term_count,
+        attempt->query_error_budget_pruned_term_count
+    );
+    total->query_semantic_total_absolute_bound = Max(
+        total->query_semantic_total_absolute_bound,
+        attempt->query_semantic_total_absolute_bound
+    );
+    total->query_semantic_omitted_absolute_bound = Max(
+        total->query_semantic_omitted_absolute_bound,
+        attempt->query_semantic_omitted_absolute_bound
+    );
     total->max_document_block_records = Max(
         total->max_document_block_records,
         attempt->max_document_block_records
@@ -40169,6 +40315,9 @@ ii42_am_page_native_stats_accumulate(
     total->semantic_bmp_attempted =
         total->semantic_bmp_attempted ||
         attempt->semantic_bmp_attempted;
+    total->semantic_bmp_admission_skipped =
+        total->semantic_bmp_admission_skipped ||
+        attempt->semantic_bmp_admission_skipped;
     total->semantic_bmp_fallback =
         total->semantic_bmp_fallback ||
         attempt->semantic_bmp_fallback;

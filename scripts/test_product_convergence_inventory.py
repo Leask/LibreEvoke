@@ -1044,7 +1044,6 @@ def check_c_contract(errors: list[str]) -> None:
     options_source = AM_OPTIONS_SOURCE_PATH.read_text(encoding='utf-8')
     options_header = AM_OPTIONS_HEADER_PATH.read_text(encoding='utf-8')
     preload_source = AM_PRELOAD_SOURCE_PATH.read_text(encoding='utf-8')
-    preload_header = AM_PRELOAD_HEADER_PATH.read_text(encoding='utf-8')
     reclamation_source = AM_RECLAMATION_SOURCE_PATH.read_text(
         encoding='utf-8'
     )
@@ -1056,9 +1055,6 @@ def check_c_contract(errors: list[str]) -> None:
     scan_source = AM_SCAN_SOURCE_PATH.read_text(encoding='utf-8')
     scan_header = AM_SCAN_HEADER_PATH.read_text(encoding='utf-8')
     sql_source = AM_SQL_SOURCE_PATH.read_text(encoding='utf-8')
-    test_support_source = AM_TEST_SUPPORT_SOURCE_PATH.read_text(
-        encoding='utf-8'
-    )
     test_support_header = AM_TEST_SUPPORT_HEADER_PATH.read_text(
         encoding='utf-8'
     )
@@ -1074,7 +1070,6 @@ def check_c_contract(errors: list[str]) -> None:
     storage_header = STORAGE_HEADER_PATH.read_text(encoding='utf-8')
     query_source = QUERY_SOURCE_PATH.read_text(encoding='utf-8')
     query_header = QUERY_HEADER_PATH.read_text(encoding='utf-8')
-    core_source = CORE_SOURCE_PATH.read_text(encoding='utf-8')
     core_header = CORE_HEADER_PATH.read_text(encoding='utf-8')
     segments_source = SEGMENTS_SOURCE_PATH.read_text(encoding='utf-8')
     segments_header = SEGMENTS_HEADER_PATH.read_text(encoding='utf-8')
@@ -2883,7 +2878,7 @@ def check_c_contract(errors: list[str]) -> None:
             'changed from 4'
         )
     saturating_u64_functions = (
-        ('ii42_u64_saturating_add', 44, 3, 1, 4),
+        ('ii42_u64_saturating_add', 45, 3, 1, 4),
         ('ii42_u64_saturating_mul', 5, 6, 0, 0),
     )
     for function, am_callers, build_callers, meta_callers, scheduler_callers in (

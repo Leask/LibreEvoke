@@ -1,6 +1,8 @@
 #include "ii42_semantic_bmp.h"
 
+#include <float.h>
 #include <inttypes.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,7 +12,21 @@
 #define DEFAULT_TERM_COUNT UINT32_C(64)
 #define DEFAULT_POSTING_STRIDE UINT32_C(20)
 #define DEFAULT_TOP_K 100U
+#define DEFAULT_PREFIX_COUNT 32U
 #define BENCHMARK_REPETITIONS 5U
+
+typedef struct semantic_prefix_entry
+{
+    uint32_t document_id;
+    float impact;
+} semantic_prefix_entry;
+
+typedef struct semantic_term_prefix
+{
+    semantic_prefix_entry *lowest;
+    semantic_prefix_entry *highest;
+    uint32_t count;
+} semantic_term_prefix;
 
 static double
 elapsed_ms(const struct timespec *start, const struct timespec *end)
@@ -44,6 +60,435 @@ posting_impact(uint32_t term_id, uint32_t posting_index)
     value *= UINT32_C(0x7feb352d);
     value ^= value >> 15;
     return 0.01f + (float) (value % UINT32_C(9901)) / 10000.0f;
+}
+
+static int
+compare_prefix_entry(const void *left, const void *right)
+{
+    const semantic_prefix_entry *a = left;
+    const semantic_prefix_entry *b = right;
+
+    if (a->impact < b->impact)
+    {
+        return -1;
+    }
+    if (a->impact > b->impact)
+    {
+        return 1;
+    }
+    return (a->document_id > b->document_id) -
+        (a->document_id < b->document_id);
+}
+
+static int
+compare_u32(const void *left, const void *right)
+{
+    uint32_t a = *(const uint32_t *) left;
+    uint32_t b = *(const uint32_t *) right;
+
+    return (a > b) - (a < b);
+}
+
+static int
+compare_seed_score_desc(const void *left, const void *right)
+{
+    const ii42_semantic_bmp_seed *a = left;
+    const ii42_semantic_bmp_seed *b = right;
+
+    if (a->score > b->score)
+    {
+        return -1;
+    }
+    if (a->score < b->score)
+    {
+        return 1;
+    }
+    return (a->document_id > b->document_id) -
+        (a->document_id < b->document_id);
+}
+
+static double
+topk_overlap(
+    const ii42_topk_result *expected,
+    const ii42_topk_result *actual
+)
+{
+    size_t matches = 0;
+
+    if (expected->len == 0)
+    {
+        return actual->len == 0 ? 1.0 : 0.0;
+    }
+    for (size_t expected_index = 0;
+         expected_index < expected->len;
+         expected_index++)
+    {
+        for (size_t actual_index = 0;
+             actual_index < actual->len;
+             actual_index++)
+        {
+            if (expected->doc_ids[expected_index] ==
+                actual->doc_ids[actual_index])
+            {
+                matches++;
+                break;
+            }
+        }
+    }
+    return (double) matches / (double) expected->len;
+}
+
+static ii42_status
+build_term_prefixes(
+    const ii42_semantic_bmp_run *runs,
+    uint32_t term_count,
+    uint32_t prefix_count,
+    semantic_term_prefix **prefixes_out,
+    uint64_t *bytes_out
+)
+{
+    semantic_term_prefix *prefixes = NULL;
+    semantic_prefix_entry *storage = NULL;
+    semantic_prefix_entry *scratch = NULL;
+    uint64_t storage_count;
+    uint64_t max_postings = 0;
+
+    if (prefixes_out == NULL || bytes_out == NULL || prefix_count == 0)
+    {
+        return II42_ERR_INVALID;
+    }
+    *prefixes_out = NULL;
+    *bytes_out = 0;
+    storage_count = (uint64_t) term_count * prefix_count * UINT64_C(2);
+    if (storage_count > SIZE_MAX / sizeof(*storage))
+    {
+        return II42_ERR_RANGE;
+    }
+    for (uint32_t term_id = 0; term_id < term_count; term_id++)
+    {
+        if (runs[term_id].posting_count > max_postings)
+        {
+            max_postings = runs[term_id].posting_count;
+        }
+    }
+    if (max_postings > SIZE_MAX / sizeof(*scratch))
+    {
+        return II42_ERR_RANGE;
+    }
+    prefixes = calloc(term_count, sizeof(*prefixes));
+    storage = malloc((size_t) storage_count * sizeof(*storage));
+    scratch = malloc((size_t) max_postings * sizeof(*scratch));
+    if (prefixes == NULL || storage == NULL || scratch == NULL)
+    {
+        free(scratch);
+        free(storage);
+        free(prefixes);
+        return II42_ERR_NOMEM;
+    }
+    for (uint32_t term_id = 0; term_id < term_count; term_id++)
+    {
+        const ii42_semantic_bmp_run *run = &runs[term_id];
+        uint32_t retained = run->posting_count < prefix_count
+            ? (uint32_t) run->posting_count
+            : prefix_count;
+        semantic_term_prefix *prefix = &prefixes[term_id];
+
+        prefix->lowest = storage +
+            (size_t) term_id * prefix_count * UINT32_C(2);
+        prefix->highest = prefix->lowest + prefix_count;
+        prefix->count = retained;
+        for (uint64_t posting_index = 0;
+             posting_index < run->posting_count;
+             posting_index++)
+        {
+            scratch[posting_index].document_id =
+                run->local_document_ids[posting_index];
+            scratch[posting_index].impact =
+                run->values[posting_index].impact;
+        }
+        qsort(
+            scratch,
+            (size_t) run->posting_count,
+            sizeof(*scratch),
+            compare_prefix_entry
+        );
+        memcpy(
+            prefix->lowest,
+            scratch,
+            retained * sizeof(*scratch)
+        );
+        memcpy(
+            prefix->highest,
+            scratch + run->posting_count - retained,
+            retained * sizeof(*scratch)
+        );
+    }
+    free(scratch);
+    *prefixes_out = prefixes;
+    *bytes_out = storage_count * sizeof(*storage) +
+        (uint64_t) term_count * sizeof(*prefixes);
+    return II42_OK;
+}
+
+static bool
+find_run_impact(
+    const ii42_semantic_bmp_run *run,
+    uint32_t document_id,
+    float *impact_out
+)
+{
+    uint64_t low = 0;
+    uint64_t high = run->posting_count;
+
+    while (low < high)
+    {
+        uint64_t middle = low + (high - low) / UINT64_C(2);
+        uint32_t candidate = run->local_document_ids[middle];
+
+        if (candidate < document_id)
+        {
+            low = middle + UINT64_C(1);
+        }
+        else
+        {
+            high = middle;
+        }
+    }
+    if (low >= run->posting_count ||
+        run->local_document_ids[low] != document_id)
+    {
+        return false;
+    }
+    *impact_out = run->values[low].impact;
+    return true;
+}
+
+static ii42_status
+prepare_exact_seeds(
+    const semantic_term_prefix *prefixes,
+    const ii42_semantic_bmp_run *runs,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_count,
+    uint32_t *candidate_ids,
+    size_t candidate_capacity,
+    ii42_semantic_bmp_seed *seeds,
+    size_t *seed_count_out,
+    uint64_t *lookup_count_out
+)
+{
+    size_t candidate_count = 0;
+    size_t unique_count = 0;
+    size_t seed_count = 0;
+    uint64_t lookup_count = 0;
+
+    for (size_t query_index = 0; query_index < query_count; query_index++)
+    {
+        const semantic_term_prefix *prefix =
+            &prefixes[query_ids[query_index]];
+        const semantic_prefix_entry *entries = query_weights[query_index] < 0
+            ? prefix->lowest
+            : prefix->highest;
+
+        if (prefix->count > candidate_capacity - candidate_count)
+        {
+            return II42_ERR_RANGE;
+        }
+        for (uint32_t offset = 0; offset < prefix->count; offset++)
+        {
+            candidate_ids[candidate_count++] = entries[offset].document_id;
+        }
+    }
+    qsort(candidate_ids, candidate_count, sizeof(*candidate_ids), compare_u32);
+    for (size_t index = 0; index < candidate_count; index++)
+    {
+        if (unique_count == 0 ||
+            candidate_ids[unique_count - 1U] != candidate_ids[index])
+        {
+            candidate_ids[unique_count++] = candidate_ids[index];
+        }
+    }
+    for (size_t candidate_index = 0;
+         candidate_index < unique_count;
+         candidate_index++)
+    {
+        uint32_t document_id = candidate_ids[candidate_index];
+        float score = 0.0f;
+
+        for (size_t query_index = 0;
+             query_index < query_count;
+             query_index++)
+        {
+            float impact;
+
+            lookup_count++;
+            if (find_run_impact(
+                    &runs[query_ids[query_index]],
+                    document_id,
+                    &impact
+                ))
+            {
+                score += query_weights[query_index] * impact;
+            }
+        }
+        if (score > 0.0f)
+        {
+            seeds[seed_count].document_id = document_id;
+            seeds[seed_count].score = score;
+            seed_count++;
+        }
+    }
+    *seed_count_out = seed_count;
+    *lookup_count_out = lookup_count;
+    return II42_OK;
+}
+
+static ii42_status
+candidate_topk_from_seeds(
+    const ii42_semantic_bmp_seed *seeds,
+    size_t seed_count,
+    size_t top_k,
+    ii42_topk_result *result_out
+)
+{
+    size_t result_count = seed_count < top_k ? seed_count : top_k;
+
+    ii42_topk_result_free(result_out);
+    if (result_count == 0)
+    {
+        return II42_OK;
+    }
+    result_out->doc_ids = malloc(
+        result_count * sizeof(*result_out->doc_ids)
+    );
+    result_out->scores = malloc(
+        result_count * sizeof(*result_out->scores)
+    );
+    if (result_out->doc_ids == NULL || result_out->scores == NULL)
+    {
+        ii42_topk_result_free(result_out);
+        return II42_ERR_NOMEM;
+    }
+    for (size_t rank = 0; rank < result_count; rank++)
+    {
+        result_out->doc_ids[rank] = seeds[rank].document_id;
+        result_out->scores[rank] = seeds[rank].score;
+    }
+    result_out->len = result_count;
+    return II42_OK;
+}
+
+static void
+free_norm_bounds(ii42_semantic_bmp_norm_bounds *bounds)
+{
+    free((void *) bounds->block_max_l1);
+    free((void *) bounds->block_max_l2);
+    free((void *) bounds->superblock_max_l1);
+    free((void *) bounds->superblock_max_l2);
+    memset(bounds, 0, sizeof(*bounds));
+}
+
+static float
+outward_float(double value)
+{
+    if (value > FLT_MAX)
+    {
+        return INFINITY;
+    }
+    return nextafterf((float) nextafter(value, INFINITY), INFINITY);
+}
+
+static ii42_status
+build_norm_bounds(
+    uint32_t document_count,
+    const ii42_semantic_bmp_run *runs,
+    uint32_t term_count,
+    ii42_semantic_bmp_norm_bounds *bounds_out,
+    uint64_t *bytes_out
+)
+{
+    double *document_l1 = NULL;
+    double *document_l2_squared = NULL;
+    float *block_l1 = NULL;
+    float *block_l2 = NULL;
+    float *super_l1 = NULL;
+    float *super_l2 = NULL;
+    uint32_t block_count = (document_count + UINT32_C(15)) >> 4U;
+    uint32_t superblock_count = (document_count + UINT32_C(255)) >> 8U;
+
+    memset(bounds_out, 0, sizeof(*bounds_out));
+    document_l1 = calloc(document_count, sizeof(*document_l1));
+    document_l2_squared = calloc(
+        document_count,
+        sizeof(*document_l2_squared)
+    );
+    block_l1 = calloc(block_count, sizeof(*block_l1));
+    block_l2 = calloc(block_count, sizeof(*block_l2));
+    super_l1 = calloc(superblock_count, sizeof(*super_l1));
+    super_l2 = calloc(superblock_count, sizeof(*super_l2));
+    if (document_l1 == NULL || document_l2_squared == NULL ||
+        block_l1 == NULL || block_l2 == NULL || super_l1 == NULL ||
+        super_l2 == NULL)
+    {
+        free(document_l1);
+        free(document_l2_squared);
+        free(block_l1);
+        free(block_l2);
+        free(super_l1);
+        free(super_l2);
+        return II42_ERR_NOMEM;
+    }
+    for (uint32_t term_id = 0; term_id < term_count; term_id++)
+    {
+        const ii42_semantic_bmp_run *run = &runs[term_id];
+
+        for (uint64_t posting_index = 0;
+             posting_index < run->posting_count;
+             posting_index++)
+        {
+            uint32_t document_id = run->local_document_ids[posting_index];
+            double impact = run->values[posting_index].impact;
+
+            document_l1[document_id] += fabs(impact);
+            document_l2_squared[document_id] += impact * impact;
+        }
+    }
+    for (uint32_t document_id = 0;
+         document_id < document_count;
+         document_id++)
+    {
+        uint32_t block_id = document_id >> 4U;
+        float l1 = outward_float(document_l1[document_id]);
+        float l2 = outward_float(sqrt(document_l2_squared[document_id]));
+
+        block_l1[block_id] = fmaxf(block_l1[block_id], l1);
+        block_l2[block_id] = fmaxf(block_l2[block_id], l2);
+    }
+    for (uint32_t block_id = 0; block_id < block_count; block_id++)
+    {
+        uint32_t superblock_id = block_id >> 4U;
+
+        super_l1[superblock_id] = fmaxf(
+            super_l1[superblock_id],
+            block_l1[block_id]
+        );
+        super_l2[superblock_id] = fmaxf(
+            super_l2[superblock_id],
+            block_l2[block_id]
+        );
+    }
+    free(document_l1);
+    free(document_l2_squared);
+    bounds_out->block_max_l1 = block_l1;
+    bounds_out->block_max_l2 = block_l2;
+    bounds_out->superblock_max_l1 = super_l1;
+    bounds_out->superblock_max_l2 = super_l2;
+    bounds_out->block_count = block_count;
+    bounds_out->superblock_count = superblock_count;
+    *bytes_out = (
+        (uint64_t) block_count + superblock_count
+    ) * sizeof(float) * UINT64_C(2);
+    return II42_OK;
 }
 
 static int
@@ -102,6 +547,8 @@ main(int argc, char **argv)
     uint32_t query_term_count = 0;
     uint32_t posting_stride = DEFAULT_POSTING_STRIDE;
     size_t top_k = DEFAULT_TOP_K;
+    uint32_t prefix_count = DEFAULT_PREFIX_COUNT;
+    double boundary_error_ratio = 0.0;
     const char *distribution = "uniform";
     uint64_t postings_per_term;
     uint64_t posting_count;
@@ -115,20 +562,52 @@ main(int argc, char **argv)
     uint64_t *tie_breaks = NULL;
     ii42_semantic_bmp_index index;
     ii42_semantic_bmp_packed_index packed_index;
+    ii42_semantic_bmp_norm_bounds norm_bounds = {0};
+    semantic_term_prefix *prefixes = NULL;
+    uint32_t *seed_candidate_ids = NULL;
+    ii42_semantic_bmp_seed *seeds = NULL;
+    uint64_t prefix_bytes = 0;
+    uint64_t norm_bound_bytes = 0;
+    uint64_t seed_lookup_count = 0;
+    size_t seed_count = 0;
     ii42_topk_result expected;
     ii42_topk_result actual;
     ii42_topk_result packed_actual;
     ii42_topk_result packed_taat_actual;
+    ii42_topk_result candidate_actual;
+    ii42_topk_result seeded_actual;
+    ii42_topk_result oracle_seeded_actual;
+    ii42_topk_result bounded_actual;
+    ii42_topk_result oracle_bounded_actual;
+    ii42_topk_result norm_actual;
     ii42_semantic_bmp_stats stats;
     ii42_semantic_bmp_stats packed_stats;
     ii42_semantic_bmp_stats packed_taat_stats;
+    ii42_semantic_bmp_stats seeded_stats;
+    ii42_semantic_bmp_stats oracle_seeded_stats;
+    ii42_semantic_bmp_stats bounded_stats;
+    ii42_semantic_bmp_stats oracle_bounded_stats;
+    ii42_semantic_bmp_stats norm_stats;
     struct timespec started;
     struct timespec finished;
     double build_ms;
+    double prefix_build_ms;
+    double norm_build_ms;
     double taat_ms[BENCHMARK_REPETITIONS];
     double bmp_ms[BENCHMARK_REPETITIONS];
     double packed_ms[BENCHMARK_REPETITIONS];
     double packed_taat_ms[BENCHMARK_REPETITIONS];
+    double candidate_ms[BENCHMARK_REPETITIONS];
+    double seeded_ms[BENCHMARK_REPETITIONS];
+    double oracle_seeded_ms[BENCHMARK_REPETITIONS];
+    double bounded_ms[BENCHMARK_REPETITIONS];
+    double bounded_overlap = 0.0;
+    double candidate_overlap = 0.0;
+    double oracle_bounded_overlap = 0.0;
+    double oracle_bounded_ms[BENCHMARK_REPETITIONS];
+    double norm_ms[BENCHMARK_REPETITIONS];
+    float boundary_error = 0.0f;
+    float oracle_boundary_error = 0.0f;
     double packed_build_ms;
     uint64_t bound_directory_bytes;
     uint64_t term_major_exact_bytes;
@@ -173,6 +652,22 @@ main(int argc, char **argv)
     else
     {
         query_term_count = term_count;
+    }
+    if (argc > 7)
+    {
+        prefix_count = parse_u32(argv[7], "prefix count");
+    }
+    if (argc > 8)
+    {
+        char *end = NULL;
+
+        boundary_error_ratio = strtod(argv[8], &end);
+        if (argv[8][0] == '\0' || end == NULL || *end != '\0' ||
+            !isfinite(boundary_error_ratio) || boundary_error_ratio < 0.0)
+        {
+            fprintf(stderr, "invalid boundary error ratio: %s\n", argv[8]);
+            return EXIT_FAILURE;
+        }
     }
     if (query_term_count > term_count)
     {
@@ -263,15 +758,79 @@ main(int argc, char **argv)
         }
     }
 
+    if ((uint64_t) query_term_count * prefix_count >
+        SIZE_MAX / sizeof(*seed_candidate_ids))
+    {
+        fprintf(stderr, "seed candidate count exceeds address space\n");
+        status = II42_ERR_RANGE;
+        goto cleanup;
+    }
+    seed_candidate_ids = malloc(
+        (size_t) query_term_count * prefix_count *
+        sizeof(*seed_candidate_ids)
+    );
+    seeds = malloc(
+        (size_t) query_term_count * prefix_count * sizeof(*seeds)
+    );
+    if (seed_candidate_ids == NULL || seeds == NULL)
+    {
+        fprintf(stderr, "seed oracle allocation failed\n");
+        status = II42_ERR_NOMEM;
+        goto cleanup;
+    }
+    clock_gettime(CLOCK_MONOTONIC, &started);
+    status = build_term_prefixes(
+        runs,
+        term_count,
+        prefix_count,
+        &prefixes,
+        &prefix_bytes
+    );
+    clock_gettime(CLOCK_MONOTONIC, &finished);
+    prefix_build_ms = elapsed_ms(&started, &finished);
+    if (status != II42_OK)
+    {
+        fprintf(stderr, "semantic prefix build failed: %s\n",
+                ii42_strerror(status));
+        goto cleanup;
+    }
+    clock_gettime(CLOCK_MONOTONIC, &started);
+    status = build_norm_bounds(
+        document_count,
+        runs,
+        term_count,
+        &norm_bounds,
+        &norm_bound_bytes
+    );
+    clock_gettime(CLOCK_MONOTONIC, &finished);
+    norm_build_ms = elapsed_ms(&started, &finished);
+    if (status != II42_OK)
+    {
+        fprintf(stderr, "semantic norm bounds build failed: %s\n",
+                ii42_strerror(status));
+        goto cleanup;
+    }
+
     ii42_semantic_bmp_index_init(&index);
     ii42_semantic_bmp_packed_index_init(&packed_index);
     memset(&expected, 0, sizeof(expected));
     memset(&actual, 0, sizeof(actual));
     memset(&packed_actual, 0, sizeof(packed_actual));
     memset(&packed_taat_actual, 0, sizeof(packed_taat_actual));
+    memset(&candidate_actual, 0, sizeof(candidate_actual));
+    memset(&seeded_actual, 0, sizeof(seeded_actual));
+    memset(&oracle_seeded_actual, 0, sizeof(oracle_seeded_actual));
+    memset(&bounded_actual, 0, sizeof(bounded_actual));
+    memset(&oracle_bounded_actual, 0, sizeof(oracle_bounded_actual));
+    memset(&norm_actual, 0, sizeof(norm_actual));
     memset(&stats, 0, sizeof(stats));
     memset(&packed_stats, 0, sizeof(packed_stats));
     memset(&packed_taat_stats, 0, sizeof(packed_taat_stats));
+    memset(&seeded_stats, 0, sizeof(seeded_stats));
+    memset(&oracle_seeded_stats, 0, sizeof(oracle_seeded_stats));
+    memset(&bounded_stats, 0, sizeof(bounded_stats));
+    memset(&oracle_bounded_stats, 0, sizeof(oracle_bounded_stats));
+    memset(&norm_stats, 0, sizeof(norm_stats));
     clock_gettime(CLOCK_MONOTONIC, &started);
     status = ii42_semantic_bmp_index_build_runs(
         document_count,
@@ -431,6 +990,186 @@ main(int argc, char **argv)
             goto cleanup_index;
         }
 
+        ii42_topk_result_free(&norm_actual);
+        memset(&norm_stats, 0, sizeof(norm_stats));
+        clock_gettime(CLOCK_MONOTONIC, &started);
+        status = ii42_semantic_bmp_packed_topk_norm(
+            &packed_index,
+            query_ids,
+            query_weights,
+            query_term_count,
+            top_k,
+            &norm_bounds,
+            &norm_actual,
+            &norm_stats
+        );
+        clock_gettime(CLOCK_MONOTONIC, &finished);
+        norm_ms[repetition] = elapsed_ms(&started, &finished);
+        if (status != II42_OK || !same_topk(&expected, &norm_actual))
+        {
+            fprintf(stderr, "norm-bound packed BMP differs from exact TAAT\n");
+            if (status == II42_OK)
+            {
+                status = II42_ERR_FORMAT;
+            }
+            goto cleanup_index;
+        }
+
+        ii42_topk_result_free(&seeded_actual);
+        memset(&seeded_stats, 0, sizeof(seeded_stats));
+        clock_gettime(CLOCK_MONOTONIC, &started);
+        status = prepare_exact_seeds(
+            prefixes,
+            runs,
+            query_ids,
+            query_weights,
+            query_term_count,
+            seed_candidate_ids,
+            (size_t) query_term_count * prefix_count,
+            seeds,
+            &seed_count,
+            &seed_lookup_count
+        );
+        if (status == II42_OK)
+        {
+            qsort(
+                seeds,
+                seed_count,
+                sizeof(*seeds),
+                compare_seed_score_desc
+            );
+            status = candidate_topk_from_seeds(
+                seeds,
+                seed_count,
+                top_k,
+                &candidate_actual
+            );
+        }
+        clock_gettime(CLOCK_MONOTONIC, &finished);
+        candidate_ms[repetition] = elapsed_ms(&started, &finished);
+        if (status != II42_OK)
+        {
+            fprintf(stderr, "candidate-only rerank failed\n");
+            goto cleanup_index;
+        }
+        candidate_overlap = topk_overlap(&expected, &candidate_actual);
+        if (status == II42_OK)
+        {
+            status = ii42_semantic_bmp_packed_topk_seeded(
+                &packed_index,
+                query_ids,
+                query_weights,
+                query_term_count,
+                top_k,
+                seeds,
+                seed_count,
+                &seeded_actual,
+                &seeded_stats
+            );
+        }
+        clock_gettime(CLOCK_MONOTONIC, &finished);
+        seeded_ms[repetition] = elapsed_ms(&started, &finished);
+        if (status != II42_OK || !same_topk(&expected, &seeded_actual))
+        {
+            fprintf(stderr, "seeded packed BMP differs from exact TAAT\n");
+            if (status == II42_OK)
+            {
+                status = II42_ERR_FORMAT;
+            }
+            goto cleanup_index;
+        }
+
+        boundary_error = seed_count >= top_k
+            ? (float) (boundary_error_ratio * seeds[top_k - 1U].score)
+            : 0.0f;
+        ii42_topk_result_free(&bounded_actual);
+        memset(&bounded_stats, 0, sizeof(bounded_stats));
+        clock_gettime(CLOCK_MONOTONIC, &started);
+        status = ii42_semantic_bmp_packed_topk_seeded_bounded(
+            &packed_index,
+            query_ids,
+            query_weights,
+            query_term_count,
+            top_k,
+            seeds,
+            seed_count,
+            boundary_error,
+            &bounded_actual,
+            &bounded_stats
+        );
+        clock_gettime(CLOCK_MONOTONIC, &finished);
+        bounded_ms[repetition] = elapsed_ms(&started, &finished);
+        if (status != II42_OK)
+        {
+            fprintf(stderr, "bounded seeded packed BMP failed\n");
+            goto cleanup_index;
+        }
+        bounded_overlap = topk_overlap(&expected, &bounded_actual);
+
+        ii42_topk_result_free(&oracle_seeded_actual);
+        memset(&oracle_seeded_stats, 0, sizeof(oracle_seeded_stats));
+        for (size_t rank = 0; rank < expected.len; rank++)
+        {
+            seeds[rank].document_id = expected.doc_ids[rank];
+            seeds[rank].score = expected.scores[rank];
+        }
+        clock_gettime(CLOCK_MONOTONIC, &started);
+        status = ii42_semantic_bmp_packed_topk_seeded(
+            &packed_index,
+            query_ids,
+            query_weights,
+            query_term_count,
+            top_k,
+            seeds,
+            expected.len,
+            &oracle_seeded_actual,
+            &oracle_seeded_stats
+        );
+        clock_gettime(CLOCK_MONOTONIC, &finished);
+        oracle_seeded_ms[repetition] = elapsed_ms(&started, &finished);
+        if (status != II42_OK ||
+            !same_topk(&expected, &oracle_seeded_actual))
+        {
+            fprintf(stderr, "oracle-seeded BMP differs from exact TAAT\n");
+            if (status == II42_OK)
+            {
+                status = II42_ERR_FORMAT;
+            }
+            goto cleanup_index;
+        }
+
+        oracle_boundary_error = expected.len >= top_k
+            ? (float) (
+                boundary_error_ratio * expected.scores[top_k - 1U]
+            )
+            : 0.0f;
+        ii42_topk_result_free(&oracle_bounded_actual);
+        memset(&oracle_bounded_stats, 0, sizeof(oracle_bounded_stats));
+        clock_gettime(CLOCK_MONOTONIC, &started);
+        status = ii42_semantic_bmp_packed_topk_seeded_bounded(
+            &packed_index,
+            query_ids,
+            query_weights,
+            query_term_count,
+            top_k,
+            seeds,
+            expected.len,
+            oracle_boundary_error,
+            &oracle_bounded_actual,
+            &oracle_bounded_stats
+        );
+        clock_gettime(CLOCK_MONOTONIC, &finished);
+        oracle_bounded_ms[repetition] = elapsed_ms(&started, &finished);
+        if (status != II42_OK)
+        {
+            fprintf(stderr, "oracle-bounded packed BMP failed\n");
+            goto cleanup_index;
+        }
+        oracle_bounded_overlap = topk_overlap(
+            &expected,
+            &oracle_bounded_actual
+        );
+
         ii42_topk_result_free(&packed_taat_actual);
         memset(&packed_taat_stats, 0, sizeof(packed_taat_stats));
         clock_gettime(CLOCK_MONOTONIC, &started);
@@ -479,6 +1218,42 @@ main(int argc, char **argv)
         packed_taat_ms,
         BENCHMARK_REPETITIONS,
         sizeof(*packed_taat_ms),
+        compare_double
+    );
+    qsort(
+        candidate_ms,
+        BENCHMARK_REPETITIONS,
+        sizeof(*candidate_ms),
+        compare_double
+    );
+    qsort(
+        seeded_ms,
+        BENCHMARK_REPETITIONS,
+        sizeof(*seeded_ms),
+        compare_double
+    );
+    qsort(
+        oracle_seeded_ms,
+        BENCHMARK_REPETITIONS,
+        sizeof(*oracle_seeded_ms),
+        compare_double
+    );
+    qsort(
+        bounded_ms,
+        BENCHMARK_REPETITIONS,
+        sizeof(*bounded_ms),
+        compare_double
+    );
+    qsort(
+        oracle_bounded_ms,
+        BENCHMARK_REPETITIONS,
+        sizeof(*oracle_bounded_ms),
+        compare_double
+    );
+    qsort(
+        norm_ms,
+        BENCHMARK_REPETITIONS,
+        sizeof(*norm_ms),
         compare_double
     );
     bound_directory_bytes =
@@ -534,6 +1309,42 @@ main(int argc, char **argv)
         "  \"serialized_bytes_per_posting\": %.3f,\n"
         "  \"build_ms\": %.3f,\n"
         "  \"packed_build_ms\": %.3f,\n"
+        "  \"prefix_count\": %u,\n"
+        "  \"prefix_bytes\": %" PRIu64 ",\n"
+        "  \"prefix_build_ms\": %.3f,\n"
+        "  \"norm_bound_bytes\": %" PRIu64 ",\n"
+        "  \"norm_build_ms\": %.3f,\n"
+        "  \"norm_median_ms\": %.3f,\n"
+        "  \"norm_postings_examined\": %" PRIu64 ",\n"
+        "  \"norm_adaptive_fallbacks\": %" PRIu64 ",\n"
+        "  \"norm_bound_reductions\": %" PRIu64 ",\n"
+        "  \"seed_candidates\": %zu,\n"
+        "  \"seed_exact_lookups\": %" PRIu64 ",\n"
+        "  \"candidate_only_median_ms\": %.3f,\n"
+        "  \"candidate_only_overlap_at_k\": %.6f,\n"
+        "  \"seeded_median_ms\": %.3f,\n"
+        "  \"seeded_postings_examined\": %" PRIu64 ",\n"
+        "  \"seeded_adaptive_fallbacks\": %" PRIu64 ",\n"
+        "  \"oracle_seeded_median_ms\": %.3f,\n"
+        "  \"oracle_seeded_postings_examined\": %" PRIu64 ",\n"
+        "  \"oracle_seeded_adaptive_fallbacks\": %" PRIu64 ",\n"
+        "  \"boundary_error_ratio\": %.6f,\n"
+        "  \"boundary_error\": %.9g,\n"
+        "  \"bounded_median_ms\": %.3f,\n"
+        "  \"bounded_overlap_at_k\": %.6f,\n"
+        "  \"bounded_postings_examined\": %" PRIu64 ",\n"
+        "  \"bounded_adaptive_fallbacks\": %" PRIu64 ",\n"
+        "  \"bounded_approximate_prune_events\": %" PRIu64 ",\n"
+        "  \"bounded_max_skipped_bound\": %.9g,\n"
+        "  \"bounded_final_kth_score\": %.9g,\n"
+        "  \"exact_kth_score\": %.9g,\n"
+        "  \"oracle_boundary_error\": %.9g,\n"
+        "  \"oracle_bounded_median_ms\": %.3f,\n"
+        "  \"oracle_bounded_overlap_at_k\": %.6f,\n"
+        "  \"oracle_bounded_postings_examined\": %" PRIu64 ",\n"
+        "  \"oracle_bounded_adaptive_fallbacks\": %" PRIu64 ",\n"
+        "  \"oracle_bounded_approximate_prune_events\": %" PRIu64 ",\n"
+        "  \"oracle_bounded_max_skipped_bound\": %.9g,\n"
         "  \"taat_median_ms\": %.3f,\n"
         "  \"bmp_median_ms\": %.3f,\n"
         "  \"speedup\": %.3f,\n"
@@ -600,6 +1411,42 @@ main(int argc, char **argv)
             : (double) serialized_size / (double) index.posting_count,
         build_ms,
         packed_build_ms,
+        prefix_count,
+        prefix_bytes,
+        prefix_build_ms,
+        norm_bound_bytes,
+        norm_build_ms,
+        norm_ms[BENCHMARK_REPETITIONS / 2],
+        norm_stats.postings_examined,
+        norm_stats.adaptive_fallbacks,
+        norm_stats.norm_bound_reductions,
+        seed_count,
+        seed_lookup_count,
+        candidate_ms[BENCHMARK_REPETITIONS / 2],
+        candidate_overlap,
+        seeded_ms[BENCHMARK_REPETITIONS / 2],
+        seeded_stats.postings_examined,
+        seeded_stats.adaptive_fallbacks,
+        oracle_seeded_ms[BENCHMARK_REPETITIONS / 2],
+        oracle_seeded_stats.postings_examined,
+        oracle_seeded_stats.adaptive_fallbacks,
+        boundary_error_ratio,
+        boundary_error,
+        bounded_ms[BENCHMARK_REPETITIONS / 2],
+        bounded_overlap,
+        bounded_stats.postings_examined,
+        bounded_stats.adaptive_fallbacks,
+        bounded_stats.approximate_prune_events,
+        bounded_stats.max_approximate_skipped_bound,
+        bounded_stats.final_kth_score,
+        expected.len >= top_k ? expected.scores[top_k - 1U] : 0.0f,
+        oracle_boundary_error,
+        oracle_bounded_ms[BENCHMARK_REPETITIONS / 2],
+        oracle_bounded_overlap,
+        oracle_bounded_stats.postings_examined,
+        oracle_bounded_stats.adaptive_fallbacks,
+        oracle_bounded_stats.approximate_prune_events,
+        oracle_bounded_stats.max_approximate_skipped_bound,
         taat_ms[BENCHMARK_REPETITIONS / 2],
         bmp_ms[BENCHMARK_REPETITIONS / 2],
         taat_ms[BENCHMARK_REPETITIONS / 2] /
@@ -640,6 +1487,12 @@ main(int argc, char **argv)
 
 cleanup_index:
     free(packed_serialized);
+    ii42_topk_result_free(&candidate_actual);
+    ii42_topk_result_free(&norm_actual);
+    ii42_topk_result_free(&oracle_bounded_actual);
+    ii42_topk_result_free(&bounded_actual);
+    ii42_topk_result_free(&oracle_seeded_actual);
+    ii42_topk_result_free(&seeded_actual);
     ii42_topk_result_free(&packed_taat_actual);
     ii42_topk_result_free(&packed_actual);
     ii42_topk_result_free(&actual);
@@ -647,6 +1500,14 @@ cleanup_index:
     ii42_semantic_bmp_index_free(&index);
     ii42_semantic_bmp_packed_index_free(&packed_index);
 cleanup:
+    free_norm_bounds(&norm_bounds);
+    if (prefixes != NULL)
+    {
+        free(prefixes[0].lowest);
+    }
+    free(prefixes);
+    free(seeds);
+    free(seed_candidate_ids);
     free(tie_breaks);
     free(scores);
     free(query_weights);

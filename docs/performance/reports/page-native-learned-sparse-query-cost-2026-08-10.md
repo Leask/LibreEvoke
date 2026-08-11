@@ -10,7 +10,33 @@ postings and writes scores for almost six million documents. Keeping pages hot
 removes page faults, but does not remove the decoding, multiplication, branch,
 or random score-array write work.
 
-The viable exact path is a block-forward learned-sparse executor:
+The packed v7 posting stream and its BMP directories remain the sole exact
+authority. They close duplicate storage and make selective exact pruning
+possible, but they cannot make a non-selective high-DF query cheap. Fixed DF
+pruning, fixed query-term cuts, and a corpus-global sparse IVF were evaluated
+and rejected: they removed logical postings without reducing the number of
+documents touched enough to improve latency, or they lost most of the exact
+top-100 candidates.
+
+The first route that materially changes this cost is a **per-term geometric
+candidate accelerator** derived from the exact packed authority. It groups a
+posting list into geometrically cohesive document clusters, ranks sparse
+cluster summaries for the complete query, and exact-scores only the selected
+documents from the packed stream. A fixed per-list cap initially failed at
+larger corpus sizes. Replacing it with a qrels-free 45% retained-posting-mass
+target, a minimum cap of 1,000, and eight-way exact candidate completion
+closes that scale defect.
+
+The shared graph-free quality candidate (`query_cut=16`, `heap_factor=0.7`)
+has 0.99837 mean top-100 overlap on seven BEIR surfaces. Macro NDCG@10 is
+unchanged, MAP@100 changes by +0.000050, Recall@100 by +0.000007, and MRR@20
+by less than +0.000001. Its geometric-mean speedup is 7.0x on the four
+surfaces with at least 25,000 documents. NFCorpus and SciFact are too cheap to
+benefit and must remain on the exact route. This is still an explicit bounded
+mode, not a replacement for the exact default, and the timings are from the
+external representation oracle rather than PostgreSQL.
+
+The exact path remains a block-forward learned-sparse executor:
 
 ```text
 query lexical terms
@@ -31,12 +57,13 @@ lists, and different score distributions; the BMP paper identifies precisely
 this mismatch and proposes document-range block filtering for rank-safe search.
 See [Faster Learned Sparse Retrieval with Block-Max Pruning](https://arxiv.org/abs/2405.01117).
 
-The implementation now publishes one exact compact semantic authority in
+The implementation publishes one exact compact semantic authority in
 segment payload version 7 and neutral fold version 4. Local correctness and
 lifecycle gates, plus an isolated 100,000-row PubMed sidecar, pass on that
-format. A representative full PubMed rebuild is still required before claiming
-that deployment storage, build cost, and latency are solved at production
-scale.
+format. The geometric accelerator is currently a checksummed C candidate-index
+prototype plus an external representation oracle. It is deliberately excluded
+from the PostgreSQL runtime until the fold-derived builder, root identity,
+failure-closed exact fallback, and mutable lifecycle are complete.
 
 ## Production Evidence
 
@@ -171,7 +198,7 @@ atoms: it is exact and 1.43x faster on the local scalar path.
 
 ## Correctness and Lifecycle Evidence
 
-The staged PostgreSQL lifecycle suite passes all 20 gates. They cover:
+The staged PostgreSQL lifecycle suite passes all 26 gates. They cover:
 
 - compact scorer versus streaming fallback versus full snapshot oracle;
 - signed exact scoring;
@@ -196,12 +223,10 @@ The C unit suite also includes randomized signed exactness, serialization
 round trips, checksum corruption, invalid reference, and invalid superblock
 metadata tests.
 
-The migration revision before the final exact-bound reader fix passed with
-AddressSanitizer and UndefinedBehaviorSanitizer enabled. The final reader fix
-passes direct C unit, isolated PostgreSQL regression, and all lifecycle gates.
-The local macOS CMake wrapper currently stalls before executing a fresh
-sanitizer binary, and LeakSanitizer is unavailable on this runtime; neither is
-reported as a current final-build sanitizer pass.
+The current C unit binary passes with AddressSanitizer and
+UndefinedBehaviorSanitizer enabled. LeakSanitizer is unavailable on this macOS
+runtime, so leak detection is not claimed from that run. Direct C unit,
+isolated PostgreSQL regression, and all lifecycle gates pass separately.
 
 ## Native FIQA Closure
 
@@ -400,7 +425,7 @@ the same packed stream. Generic semantic posting runs are no longer written,
 and the runtime rejects version 6 payloads and version 3 folds instead of
 translating them during queries.
 
-Local C unit tests, isolated `pg_regress`, and the 20-gate SAE lifecycle suite
+Local C unit tests, isolated `pg_regress`, and the 26-gate SAE lifecycle suite
 pass. The lifecycle coverage includes CRUD, asynchronous semantic completion,
 VACUUM, crash recovery, cold restart, REINDEX, multicolumn modes, and compact
 versus streaming exact parity.
@@ -517,7 +542,7 @@ stream reader measured 116.845 ms p50 and 149.176 ms p95, so the useful claim
 is the approximately 120-150 ms warm band rather than a difference between
 those two noisy local samples. The prior v7 reader reported 220.744 ms p50 and
 484.820 ms p95. Build, C unit tests, the 83-gate page-native parity suite, and
-the 25-gate SAE CRUD/restart/crash lifecycle suite all pass.
+the current 26-gate SAE CRUD/restart/crash lifecycle suite all pass.
 
 The BMP admission gate also no longer requires a complete query-local
 document-length vector. If a resident shared vector exists, it is reused. If a
@@ -546,6 +571,498 @@ BMP fallback rates require an out-of-place v3 rebuild; translating the old
 index or weakening the runtime contract would reintroduce the compatibility
 debt removed by the product cutover.
 
+#### Bounded query-adaptive semantic-term pruning
+
+The shipped P2.1 checkpoint does not currently provide a useful negative-
+posting optimization. Its query weights and published semantic document
+impacts are nonnegative, and zero-impact atoms are not stored. The compact
+codec and exact executor retain signed support for future checkpoints and
+correctness tests, but removing nonpositive values from the current product
+index would remove no work.
+
+A static DF or contribution threshold is also the wrong product contract. It
+does not quantify the accumulated score error, and the same threshold can
+remove a very different fraction of a short and a long query. The replacement
+diagnostic uses an explicit per-query error budget. For each semantic-only
+term `i` and immutable run `r`, it computes the conservative contribution
+bound:
+
+```text
+b_i = sum_r max(abs(q_i * min_impact_i,r),
+                abs(q_i * max_impact_i,r))
+T(q) = sum_i b_i
+E(q) = sum_{i omitted} b_i <= epsilon * T(q)
+```
+
+The triangle inequality then gives the executable contract for every
+document `d`:
+
+```text
+abs(score_exact(q, d) - score_approx(q, d)) <= E(q)
+```
+
+Eligible terms are ordered by logical postings saved per unit of absolute
+error bound. Lexical terms are never omitted. Missing or incompatible BMP
+metadata fails closed, and any mutable L0 projection disables approximation.
+The hidden `ii42.test_query_semantic_error_budget_ratio` A/B control defaults
+to zero, so the public product path remains exact.
+
+Three fixed budgets were evaluated, without a threshold search. Full qrels
+results on all 648 FIQA queries were:
+
+| Error budget | NDCG@10 | MAP@100 | Recall@100 | MRR@20 |
+| --- | ---: | ---: | ---: | ---: |
+| exact | 0.334180 | 0.279181 | 0.618778 | 0.417735 |
+| 0.5% | 0.334696 | 0.279619 | 0.617888 | 0.418207 |
+| 2% | 0.336143 | 0.280106 | 0.625094 | 0.421730 |
+| 5% | 0.337618 | 0.280321 | 0.624966 | 0.424250 |
+
+The corresponding 323-query NFCorpus results were:
+
+| Error budget | NDCG@10 | MAP@100 | Recall@100 | MRR@20 |
+| --- | ---: | ---: | ---: | ---: |
+| exact | 0.346492 | 0.175056 | 0.292635 | 0.559095 |
+| 0.5% | 0.346777 | 0.175088 | 0.292867 | 0.559441 |
+| 2% | 0.345918 | 0.175194 | 0.294300 | 0.557722 |
+| 5% | 0.346419 | 0.175690 | 0.296691 | 0.558988 |
+
+Macro quality is not enough to promote the route. At 0.5%, FIQA had 17 NDCG
+gains and 14 losses; three queries lost Recall and none gained it. NFCorpus had
+six NDCG gains and eight losses, with four Recall gains and six losses. The
+larger budgets improve macro Recall on both surfaces but increase query-level
+movement and retain material worst-case harm.
+
+An alternating 64-query sample measured end-to-end latency and exact-result
+overlap under the same process and cache state:
+
+| Surface | Budget | Median latency ratio | Mean O@10 | Mean O@100 | Minimum O@100 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| FIQA | 0.5% | 0.990 | 0.994 | 0.991 | 0.970 |
+| FIQA | 2% | 0.978 | 0.966 | 0.972 | 0.930 |
+| FIQA | 5% | 0.968 | 0.931 | 0.947 | 0.890 |
+| NFCorpus | 0.5% | 1.055 | 0.994 | 0.995 | 0.980 |
+| NFCorpus | 2% | 0.960 | 0.978 | 0.980 | 0.920 |
+| NFCorpus | 5% | 0.967 | 0.948 | 0.959 | 0.850 |
+
+The low-single-digit speed signal is real on FIQA but not yet robust on the
+small NFCorpus surface, where planning overhead can exceed saved traversal.
+On a 20-query FIQA telemetry sample, 0.5% omitted 3.65 atoms and 34,545 logical
+postings on average, but reduced actually decoded BMP postings by only about
+11%. Existing BMP block pruning had already avoided most logical postings.
+
+The strongest observed harm pattern was support loss, not absolute score
+budget. At 0.5%, the FIQA NDCG-harm sample omitted 7.3% of query atoms versus
+4.3% for the benefit sample. NFCorpus separated more strongly at 14.6% versus
+6.2%. Harm queries were also shorter on both surfaces. The omitted-bound ratio
+was effectively identical between groups, so `epsilon` alone cannot express a
+safe query policy.
+
+The next product-shaped policy must therefore solve a constrained work
+problem rather than spend the complete error budget on every query:
+
+1. Keep the absolute score-error contract above.
+2. Add a semantic-support retention floor so short queries cannot lose a
+   disproportionate number of atoms.
+3. Add an estimated posting-work target and remain exact when a query is
+   already below it.
+4. For queries that cross the work target, oversample approximate candidates,
+   rerank them with all query atoms, and use `E(q)` plus the candidate boundary
+   margin to certify exact top-k membership when possible.
+
+This is a bounded approximation foundation, not a promoted product default.
+It still requires large-index PubMed/ArXiv cost validation and broader qrels
+validation. Exact remains the default; a query that cannot satisfy both the
+quality constraints and the work target must report that fact rather than
+silently opening the error budget further.
+
+## High-Concurrency Large-Index Direction
+
+### Diagnosis
+
+The remaining product problem is not the absence of a pruning primitive. The
+current executor already has exact b256/b16 bounds, an adaptive TAAT fallback,
+a corpus-independent semantic score-error bound, posting-heat telemetry, and
+root-scoped hot folds. The missing capability is a query-global control plane
+that combines those primitives into one budgeted execution decision.
+
+| Existing capability | Remaining gap |
+| --- | --- |
+| Exact BMP block bounds | No strong exact initial top-k threshold for difficult queries |
+| Term-level absolute error budget | No support floor, candidate completion, or top-k certificate |
+| Per-query 64 MiB memory guard | No cross-backend CPU/posting/memory admission |
+| BMP uses a `float scores[document_count]` scratch array | Memory is capped per backend but remains O(corpus x concurrency) |
+| Posting heat and lexical-impact hot folds | Single-term terminal path only; no semantic impact-prefix seed |
+| Path and posting telemetry | No calibrated pre-execution work estimate or query-class routing |
+
+The 0.5% pruning experiment reinforces this diagnosis. It removed 34,545
+logical FIQA postings per query but only around 11% of the postings that BMP
+would actually decode. Spending a term-level error budget after block pruning
+has already removed most of the same work cannot produce a large speedup. It
+also harms short queries by removing too much support. Further tuning of one
+global epsilon is therefore not the next step.
+
+This behavior is expected for learned sparse indexes. The weight distribution
+reduces normal DaaT skipping opportunities and makes score-at-a-time access
+more competitive, especially for predictable tail latency
+([Wacky Weights](https://arxiv.org/abs/2110.11540)). BMP instead evaluates
+small document ranges in decreasing upper-bound order and can stop safely when
+the heap threshold exceeds the next range bound
+([BMP](https://arxiv.org/abs/2405.01117)). Superblock Pruning and its newer
+lightweight variant show that a coarse first level can reduce child-bound
+work, but they also show that fixed approximate parameters can be fragile
+under index/model drift
+([SP](https://arxiv.org/abs/2504.17045),
+[LSP](https://arxiv.org/abs/2602.02883)).
+
+Two adjacent results identify the missing bridge. Top-k threshold estimation
+has been demonstrated directly on learned sparse indexes
+([Beyond Quantile Methods](https://arxiv.org/abs/2412.10701)). SPRAWL obtains
+a strong candidate set by reading a bounded impact-ordered prefix and then
+completing candidate scores with exact lookups; pair prefixes improve the
+moderate-budget regime, while full score completion is important for quality
+([SPRAWL](https://www.pinecone.io/research/SIGIR25c.pdf)). II42 can test the
+same principle without introducing a second authority. The current hot-fold
+payload is lexical-impact-only, so it cannot directly supply P2 semantic
+candidates. Its root-versioned shared-cache lifecycle and posting-heat policy
+can be reused for a semantic prefix derived from the compact v7 authority.
+
+### Rejected local controls
+
+The first experiments tested whether the current physical order could be kept
+and the work controlled only by thresholds.
+
+- A fixed DF policy removed 31.5% of logical postings, but reduced documents
+  touched by only 2.7%. Serial latency did not improve, and concurrency
+  throughput did not scale.
+- Keeping only the strongest 16 semantic query terms reduced logical posting
+  work by 40.5%, but still examined 97.5% of the documents and changed p50 from
+  94.1 ms to 107.4 ms. Direct top-100 overlap was only 0.8573.
+- Oversampling 400 candidates after the 16-term cut recovered 0.9990 of the
+  exact top-100 candidates. This proves that exact candidate completion is
+  viable, but it did not make candidate generation cheap because the retained
+  posting lists still covered almost the complete corpus.
+- The measured FIQA concurrency ceiling was about 42.5 QPS at both 8 and 32
+  workers. Increasing concurrency from 8 to 32 raised p95 from about 203 ms to
+  719 ms without increasing throughput. Admission can bound this queueing, but
+  only less work per query can raise the ceiling.
+
+A corpus-global sparse IVF was then tested to determine whether ordinary
+vector clustering was enough. At about 400 candidates it covered only 0.2918
+of the exact top 100; at about 4,000 candidates it covered 0.7897. Making the
+sparse summaries exact restored top-100 parity, but required opening a median
+46,703 of 57,638 FIQA documents and took about 200 ms. The failure is
+structural: one global partition does not preserve the query-term-local
+geometry needed by learned sparse vectors.
+
+### Per-term geometric candidate oracle
+
+The next oracle used the organization introduced by
+[Seismic](https://arxiv.org/abs/2404.18812): prune each inverted list to a
+bounded candidate surface, partition that list into geometrically cohesive
+document clusters, attach sparse maximum summaries, rank clusters for the full
+query, and complete candidate scores through a forward lookup. Ordering the
+clusters by their summary score follows the improvement later evaluated by
+[SeismicWave](https://arxiv.org/abs/2408.04443).
+
+The fixed Space-C build used `n_postings=1000`, `centroid_fraction=0.02`,
+`summary_energy=0.10`, `doc_cut=15`, and a 400-document candidate heap. These
+are shared settings, not dataset-specific tuning. Inputs are saved M1914 CSR
+surfaces; they represent the product checkpoint but are not byte-for-byte
+timings of the installed PostgreSQL v7 reader.
+
+The broader run exposed one scale error in that nominally shared setting.
+`n_postings` is a per-list absolute cap, so it retains radically different
+fractions of each corpus posting surface:
+
+| Surface | Docs | Retained at 1,000 | Retained at 2,000 | Retained at 3,500 |
+| --- | ---: | ---: | ---: | ---: |
+| FIQA | 57,638 | 45.45% | 60.31% | 72.34% |
+| NFCorpus | 3,633 | 97.15% | 99.63% | 100.00% |
+| SciFact | 5,183 | 97.38% | 99.63% | 100.00% |
+| Arguana | 8,674 | 83.49% | 93.84% | 98.05% |
+| SciDocs | 25,657 | 70.77% | 84.82% | 93.24% |
+| TREC-COVID | 171,331 | 30.28% | 44.14% | 56.78% |
+| Quora | 522,931 | 23.18% | 33.10% | 42.76% |
+
+This explains why increasing query cut improves Quora/TREC overlap only
+partially: documents removed at build time cannot be recovered at query time.
+The product builder must select pruning from a corpus-level retained-posting
+mass and derived-byte budget, not a fixed list length. This is still a global,
+qrels-free rule; it does not tune a dataset's ranking metrics. The 45% retained-
+mass region is a validated representation-oracle point, not yet a promoted
+product constant.
+
+The quality preset uses `query_cut=16` and `heap_factor=0.7`:
+
+| Surface | Docs | Exact p50 | Geometric p50 | Speed | O@100 | Delta NDCG@10 | Delta MAP@100 | Delta Recall@100 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| FIQA | 57,638 | 23.111 ms | 3.304 ms | 7.0x | 0.996605 | +0.000080 | +0.000082 | -0.000600 |
+| NFCorpus | 3,633 | 1.217 ms | 0.573 ms | 2.1x | 0.997492 | +0.000021 | +0.000040 | +0.000086 |
+| SciFact | 5,183 | 1.640 ms | 0.816 ms | 2.0x | 0.999433 | +0.000000 | -0.000003 | +0.000000 |
+| Arguana | 8,674 | 3.280 ms | 1.093 ms | 3.0x | 0.999500 | -0.000022 | -0.000024 | +0.000000 |
+| SciDocs | 25,657 | 6.074 ms | 1.274 ms | 4.8x | 0.999510 | +0.000038 | +0.000053 | +0.000000 |
+| TREC-COVID | 171,331 | 41.991 ms | 1.998 ms | 21.0x | 0.971200 | -0.002075 | +0.000195 | +0.000498 |
+| Quora | 522,931 | 63.930 ms | 0.823 ms | 77.7x | 0.962371 | -0.000226 | -0.000254 | -0.000981 |
+
+The seven-surface macro comparison separates the speed/quality policies:
+
+| Preset | Query cut | Heap factor | Geometric mean speed | Mean O@100 | Delta NDCG@10 | Delta MAP@100 | Delta Recall@100 | Delta MRR@20 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| fast | 10 | 1.0 | 11.35x | 0.971663 | -0.000455 | -0.000461 | -0.001548 | -0.000453 |
+| balanced-fast | 10 | 0.7 | 8.89x | 0.983671 | -0.000375 | -0.000194 | -0.000850 | -0.000063 |
+| balanced | 12 | 0.7 | 8.04x | 0.985908 | -0.000361 | -0.000118 | -0.000489 | -0.000055 |
+| quality | 16 | 0.7 | 6.84x | 0.989445 | -0.000312 | +0.000013 | -0.000143 | -0.000027 |
+
+TREC-COVID and Quora are the important stop signals. TREC Recall and MAP are
+preserved by the quality preset, but NDCG@10 and exact-result overlap remain
+visibly worse. Quora quality metrics move by less than 0.001, but its exact
+membership overlap is only 0.96237. No preset may therefore be described as
+exact or silently selected by the executor. `exact` remains the default;
+`quality`, `balanced`, and `fast` are caller-visible bounded policies with
+independently reported telemetry.
+
+### Scale-aware candidate completion
+
+The fixed-cap failure has a single cause: build-time pruning removed documents
+that a deeper query cut could never recover. Increasing `query_cut` to 24 or
+32 improved overlap only partially on TREC-COVID and Quora. Increasing the
+per-list cap recovered overlap, but an absolute cap retained 97% of NFCorpus
+postings and only 23% of Quora postings. A shared absolute cap is therefore
+not a coherent cross-corpus policy.
+
+The replacement builder selects the smallest per-list cap that retains 45%
+of the complete corpus posting mass, with a minimum cap of 1,000 so inexpensive
+surfaces are not needlessly pruned. It uses no qrels or dataset identity. The
+query candidate uses `query_cut=16`, `heap_factor=0.7`, and exact completion of
+up to `8 * k` candidates. The reported latency includes both candidate search
+and completion against the original sparse authority.
+
+| Surface | Docs | Cap | Retained mass | Exact p50 | Candidate p50 | Speed | O@100 | Delta NDCG@10 | Delta MAP@100 | Delta Recall@100 | Delta MRR@20 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| FIQA | 57,638 | 1,000 | 45.45% | 16.473 ms | 3.480 ms | 4.73x | 0.997593 | +0.000000 | +0.000005 | -0.000600 | +0.000006 |
+| NFCorpus | 3,633 | 1,000 | 97.15% | 0.805 ms | 1.051 ms | 0.77x | 0.999845 | +0.000000 | +0.000000 | +0.000000 | +0.000000 |
+| SciFact | 5,183 | 1,000 | 97.38% | 1.158 ms | 1.390 ms | 0.83x | 0.999967 | +0.000000 | +0.000000 | +0.000000 | +0.000000 |
+| Arguana | 8,674 | 1,000 | 83.49% | 2.298 ms | 1.795 ms | 1.28x | 0.999793 | +0.000000 | +0.000000 | +0.000000 | +0.000000 |
+| SciDocs | 25,657 | 1,000 | 70.77% | 6.014 ms | 2.736 ms | 2.20x | 0.999940 | +0.000000 | +0.000000 | +0.000000 | +0.000000 |
+| TREC-COVID | 171,331 | 2,081 | 45.01% | 41.998 ms | 4.580 ms | 9.17x | 0.995000 | +0.000000 | +0.000347 | +0.000749 | +0.000000 |
+| Quora | 522,931 | 3,943 | 45.00% | 64.605 ms | 2.572 ms | 25.12x | 0.996434 | +0.000018 | -0.000004 | -0.000100 | -0.000003 |
+
+Across all seven rows, mean O@100 is 0.998367. The all-row geometric-mean
+speedup is 2.95x; the four rows with at least 25,000 documents give 7.00x.
+The negative speedup on NFCorpus and SciFact is a required routing signal, not
+a failed representation result. The product executor must compare estimated
+exact work with bounded candidate work and select exact whenever the query is
+already cheap.
+
+SeismicWave's 10-neighbor graph was also evaluated rather than assumed. It
+adds about 1.15 MB on FIQA, 3.86 MB on TREC-COVID, and 12.42 MB on Quora. For
+the quality candidate it changes TREC-COVID O@100 from 0.9950 to 0.9988 and
+Quora from 0.996434 to 0.998951, while adding about 0.47 ms and 0.65 ms p50.
+The graph is a real quality extension, but the graph-free candidate already
+passes the representation-oracle quality gates. The first product slice will
+therefore omit the graph and its publication lifecycle. It remains eligible
+only if native validation exposes row-level harm that candidate completion
+alone cannot repair.
+
+The standalone Seismic index includes its own forward score store. Space-C
+used about 171 MB on FIQA, 96 MB on SciDocs, and 296 MB on TREC-COVID. II42
+must not copy that score authority: the product accelerator may store only
+cluster summaries and candidate document references, while exact candidate
+scores come from the existing packed v7 stream. A DotVByte variant reduced the
+large FIQA oracle by only 2.5% while lowering O@100 from 0.99938 to 0.99071
+under the tested setting; that trade is rejected for the first product slice.
+
+### Native prototype and lifecycle boundary
+
+`ii42_semantic_accelerator` is a focused C prototype of the derived metadata
+and query algorithm. It has a checksummed little-endian format, sorted term
+directory, contiguous cluster/document/summary ownership, outward-quantized
+maximum summaries, bounded document deduplication, and an exact-score callback.
+Unit coverage includes round trip, corruption, malformed ranges, conservative
+quantization, duplicate query terms, negative-query rejection, callback
+failure, non-finite scores, and candidate oversampling. Every selected term
+now visits clusters in decreasing summary-score order. The candidate
+multiplier keeps a lower intermediate heap threshold when sparse summaries
+omit query coordinates, but returns only the requested `k` documents after
+exact scoring.
+
+The module is compiled by the isolated CMake test target but is intentionally
+not linked into the PostgreSQL extension. It does not yet have the product-
+native geometric builder, exact-root fingerprint, or page-native reader. That
+boundary prevents a research format from becoming dormant installed code.
+
+The first product integration must be a root-versioned, disposable accelerator
+for a converged neutral fold:
+
+1. Build from already completed semantic postings; never rerun model inference.
+2. Use bounded external scratch or shards to derive document geometry without
+   transposing a PubMed-sized fold into backend memory.
+3. Keep L0 and unconverged segments on the exact packed route.
+4. Discard the accelerator on root mismatch, corruption, crash, or failed
+   publication; exact v7 remains immediately queryable.
+5. Let compaction/fold replace the derived accelerator atomically with its root
+   rather than maintaining a second mutation lifecycle.
+
+This follows the convergent-index contract: short-lived mutations may be
+slower but exact, while the worker progressively restores the high-performance
+fold. It also avoids the failure of corpus-global IVF by constructing geometry
+inside each posting list, where the useful locality was observed.
+
+### Exact/certified executor boundary
+
+The following progressive executor remains the route for callers that require
+an exact or per-query certified result. The geometric accelerator changes the
+candidate order and average work, but it does not remove the need for this
+contract when approximation is unacceptable. It has four cooperating stages.
+
+1. **Estimate work before scoring.** Use metadata already available after term
+   planning: query terms and runs, logical postings, super references, mutable
+   L0 presence, requested `k`, resident metadata state, and required scratch
+   bytes. Start with a calibrated monotone linear cost model, not a learned
+   gate:
+
+   ```text
+   W_hat(q) = c_s * super_refs + c_b * candidate_blocks
+            + c_p * decoded_postings + c_d * exact_doc_lookups
+   ```
+
+   Coefficients are host-level microbenchmark constants. They describe units
+   of CPU work, not relevance, and can be recalibrated without dataset-specific
+   ranking tuning.
+
+2. **Seed an exact threshold.** Merge a bounded number of high-impact semantic
+   entries from a root-current derived prefix. Complete every selected document
+   with exact lookups against all query terms, then insert those exact scores
+   into the top-k heap. The resulting threshold is a real lower bound on the
+   final kth score, not a prediction. A weak seed costs some lookups but cannot
+   change results. A strong seed lets BMP skip uncompetitive blocks immediately.
+   The first implementation is a read-only oracle; product publication is
+   allowed only after it proves useful. Lexical scores may guide candidate
+   order, but must not be an unsafe semantic skipping threshold: unconstrained
+   BM25 guidance is known to lose relevance when lexical and learned scores are
+   misaligned
+   ([Dual Skipping Guidance](https://arxiv.org/abs/2204.11154),
+   [2GTI](https://arxiv.org/abs/2305.01203)).
+
+3. **Traverse progressively and keep a residual ledger.** Continue normal BMP
+   in decreasing block-bound order. Exact mode stops only at the existing
+   rank-safe condition. Bounded mode additionally enforces both the absolute
+   score-error budget `E(q)` and a semantic support-retention floor. It keeps
+   an oversampled candidate heap and completes those candidates exactly. If
+   `tau_k` is the exact kth candidate score, `U_next` is the maximum retained-
+   term bound of any unvisited block, and `rho_L` is the approximate score at
+   the oversampled candidate boundary, then the returned top-k is certified
+   exact whenever:
+
+   ```text
+   tau_k > max(U_next + E(q), rho_L + E(q))
+   ```
+
+   The first term bounds unseen blocks. The second bounds scored documents
+   outside the candidate set. If the certificate fails, the executor either
+   continues exactly or follows an explicit caller policy; it must not silently
+   widen epsilon. The oracle may initially retain the current corpus-sized
+   score array. Product promotion additionally requires block-local b16 score
+   accumulation plus a bounded candidate table so selected-block execution no
+   longer reserves one float per corpus document in every PostgreSQL backend.
+
+4. **Admit concurrent work by cost, not query count.** Reserve shared semantic
+   work units and query-memory bytes before the expensive phase. Cheap queries
+   can run concurrently; one predicted 25-million-posting query cannot consume
+   the same reservation as a small query. At stage boundaries, a query tops up
+   its reservation from observed work. If capacity is unavailable it waits in
+   an interruptible, aging queue, uses only a caller-declared bounded mode, or
+   respects `statement_timeout`. BM25-only queries use a separate lexical
+   budget so semantic overload cannot regress the BM25 baseline. Response-time
+   admission with separate query classes and starvation protection follows the
+   same systems principle evaluated by
+   [Bouncer](https://arxiv.org/abs/2312.15123).
+
+The public quality contract should expose mathematically meaningful controls,
+not an estimated overlap promise:
+
+| Mode | Contract |
+| --- | --- |
+| `exact` | Byte-identical top-k; work may queue or reach `statement_timeout` |
+| `certified` | May prune aggressively, but returns only after the exact top-k certificate passes; otherwise continues exact |
+| `bounded` | Explicit maximum score-error ratio, minimum support ratio, work target, and unresolved-result policy |
+
+`Recall@k` and overlap remain validation metrics, not per-query guarantees. A
+score-error bound alone does not imply a recall bound when the kth score margin
+is small.
+
+### Physical-layout boundary
+
+The experiments change the physical-layout priority. Consecutive document-ID
+blocks and query-term cuts retain too much corpus coverage. A global IVF loses
+the term-local neighborhoods. Per-term geometric clusters preserve those
+neighborhoods and are now the first bounded-mode layout to productize.
+
+This does not change the durable authority. The accelerator is equivalent to
+a root-scoped hot fold: optional, derived, immutable after publication, and
+rebuildable from the exact packed stream. The exact path never depends on it.
+The mutable index therefore does not need to update geometric clusters in the
+foreground. New lexical data is immediately visible; semantic completion and
+normal segment convergence remain exact; a later fold can replace the
+accelerator atomically.
+
+An impact-prefix seed remains useful for `certified` mode because it can raise
+the exact heap threshold without changing results. It is no longer expected to
+solve bounded high-DF candidate generation by itself. Pair-prefix caches are
+deprioritized: they add combinatorial publication and invalidation cost before
+the simpler per-term geometry has been tested natively.
+
+SeismicWave's kNN expansion is also not part of the first slice. The completed
+oracle proves that it can recover neighbors after cluster pruning, but the
+graph-free eight-way completion already passes the seven-surface gate. The
+graph would add another root-scoped publication artifact before native evidence
+requires it. Document-ordered topical segments remain a later SLA option supported
+by [Anytime Ranking](https://arxiv.org/abs/2104.08976), not a reason to reorder
+the exact v7 authority.
+
+### Phased evidence gates
+
+1. **Closed: local control audit.** Fixed DF pruning and fixed query cuts do not
+   reduce touched documents or latency enough. Do not reopen them without a new
+   physical ordering.
+2. **Closed: global IVF audit.** It cannot provide both small candidate sets
+   and high exact-top-100 coverage. Do not tune its cluster count further.
+3. **Closed: cross-surface representation oracle.** Per-term geometry with a
+   45% posting-mass target, minimum cap 1,000, query cut 16, heap factor 0.7,
+   and eight-way exact completion passes the shared quality gate on FIQA,
+   NFCorpus, SciFact, Arguana, SciDocs, TREC-COVID, and the 522,931-document
+   Quora surface. Cheap-query routing remains mandatory.
+4. **Closed: isolated C format/query prototype.** Serialization, validation,
+   candidate ordering, exact callback scoring, failure cleanup, C unit,
+   compiler-warning, and sanitizer gates pass.
+5. **Open: bounded product builder.** Build derived clusters from a converged
+   fold with bounded memory and without model inference. Require additional
+   bytes below 25% of the packed authority on FIQA and below 15% at PubMed
+   scale; reject a second exact impact store.
+6. **Open: native sidecar.** Publish the accelerator with an exact root
+   fingerprint. Require exact fallback on missing, corrupt, stale, L0-active,
+   or unsupported state. Validate CRUD, crash, restart, VACUUM, compaction,
+   fold, and REINDEX without adding a mutation lifecycle.
+7. **Open: native quality/work closure.** Require the quality preset to retain
+   at least 99% mean O@100, macro Recall@100 within 0.001, no material NDCG or
+   MRR regression, at least 3x lower semantic kernel p50, and at least 2x lower
+   p95 on the heavy-query decile. Report every row; macro gains cannot hide a
+   TREC-like loss.
+8. **Open: high-concurrency closure.** Run mixed BM25/SAE load at concurrency
+   1/8/32 with cancellation. Require bounded RSS, no starvation, no more than
+   5% BM25-only p99 regression, and materially higher SAE throughput than the
+   current approximately 42.5-QPS FIQA ceiling.
+9. **Open: PubMed/ArXiv scale.** Build out of place, then measure index bytes,
+   fold duration/RSS, cold/hot p50/p95/p99, candidates, clusters opened, exact
+   lookups, and fallback rate. A result that only moves work from query to an
+   unbounded publication pass is rejected.
+
+These gates preserve unique failure attribution. Failure at gate 5 is a
+builder or representation-cost problem. Failure at gate 7 is a candidate
+quality problem. Passing per-query work but failing gate 8 is a scheduler or
+shared-resource problem. No new model training is justified until these engine
+causes have been resolved independently.
+
 ## Why Not Another Cache or Hot Fold
 
 Hot fold and OS page-cache prefetch remain useful secondary optimizations:
@@ -560,28 +1077,28 @@ make a 25-million-posting scan somewhat warmer.
 
 ## Release Gates
 
-The packed product path may become the default only after the remaining gates
-pass:
+The packed v7 stream is the exact default and does not depend on the geometric
+accelerator. Its remaining release work is representative PubMed/ArXiv
+rebuild, replica qualification, and p99/RSS measurement rather than another
+format migration.
 
-1. The complete FIQA rebuild is closed; rebuild PubMed out of place.
-2. Confirm exact parity for a broad query suite, including ties and negative
-   weights.
-3. FIQA p50/p95, postings, index bytes, build time, restart, and maintenance
-   evidence are closed. Add p99, controlled cold-cache measurements, and the
-   same matrix at PubMed scale.
-4. Require that fallback queries do not materially regress the former raw
-   TAAT p95; `semantic_bmp_fallback` must expose the attempted overhead.
-5. Direct one-publication-pass PostgreSQL integration is closed on complete
-   FIQA. Requalify publication RSS and duration on PubMed.
-6. Re-run replication, VACUUM, fold, compaction, restart, and REINDEX at
-   representative scale. Local lifecycle coverage is complete; scale and
-   replica qualification remain.
+The bounded geometric path may be installed only after gates 5-9 above pass.
+Even then:
 
-The exact b16 selectivity and packed block-skipping results are structural
-breakthroughs. Together they show that PubMed does not inherently require 25
-million posting accumulations and that exact pruning does not require a second
-impact copy. The sole-authority migration is implemented; the remaining work
-is representative rebuild and workload qualification, not another cache tweak.
+- `exact` remains the default mode;
+- `quality`, `balanced`, and `fast` require an explicit index or query policy;
+- every bounded result reports the selected policy, clusters opened,
+  candidates exact-scored, and whether exact fallback was used;
+- root mismatch or lifecycle uncertainty always falls back to exact;
+- no dataset-specific preset or silent auto-tuning is permitted.
+
+The exact b16 selectivity and packed block-skipping results remain structural
+improvements: exact pruning does not require a second impact copy. The newer
+oracle adds the missing high-DF result: when consecutive document ranges are
+not selective, term-local geometry can reduce candidate work by multiples at
+a small, measurable quality cost. The next task is to carry that derived
+metadata through the convergent fold lifecycle, not to add another cache or
+loss function.
 
 ## Related Work Boundary
 
@@ -595,10 +1112,22 @@ is representative rebuild and workload qualification, not another cache tweak.
 - [Approximate Cluster-Based Sparse Retrieval](https://arxiv.org/abs/2404.08896)
   supports segmented bounds, but its approximate controls are not enabled in
   this exact product path.
-- [Seismic](https://arxiv.org/abs/2404.18812) combines aggressive static
-  pruning with forward scoring. Static relevance loss is outside the current
-  exactness contract, but its forward-index separation reinforces the need to
-  stop random score-array writes over the full corpus.
+- [Seismic](https://arxiv.org/abs/2404.18812) is the basis for per-term
+  geometric clusters, sparse maximum summaries, static posting pruning, and
+  candidate score completion. The
+  [official implementation](https://github.com/TusKANNy/seismic) is used only
+  as the external representation oracle; II42 must retain its own root and
+  lifecycle contract.
+- [SeismicWave](https://arxiv.org/abs/2408.04443) supports ordered cluster
+  traversal and optional kNN expansion. Only ordered traversal is present in
+  the first C prototype; graph expansion remains behind a separate memory and
+  maintenance gate.
+- [Bridging Dense and Sparse MIPS](https://arxiv.org/abs/2309.09013) motivates
+  sparse IVF and cluster pruning, but the FIQA audit rejects one corpus-global
+  IVF as the II42 product structure.
+- [Anytime Ranking](https://arxiv.org/abs/2104.08976) supports query-time
+  latency/quality policies over document-ordered topical ranges. II42 exposes
+  a bounded policy instead of pretending that an approximate route is exact.
 - The [official BMP implementation](https://github.com/pisa-engine/BMP) is the
   closest implementation reference. II42 must still adapt the design to
   PostgreSQL MVCC, convergent segments, folds, and exact fallback.
