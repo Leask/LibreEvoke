@@ -968,6 +968,18 @@ gate. The 552-term point remains a candidate only after a page format with
 delta-coded summary term IDs demonstrates the byte gate against the actual
 packed root. A fixed-width row-major summary is not the final disk layout.
 
+The same C path passes a larger TREC-COVID check without changing the policy.
+At 171,331 documents, the 30.7% selector chooses 305 terms and produces a
+7,326,172-byte artifact in 8.30 seconds. It contains 305,000 retained document
+references and 747,723 summaries. Across all 50 queries, exact residual union
+retains 0.9926 mean O@100 and exact-top-100 candidate coverage; 49 queries have
+complete candidate coverage. NDCG@10 and MRR@20 are unchanged, MAP@100 changes
+by +0.000095, and Recall@100 changes by +0.000292. The primitive work proxy is
+about 18,421 summaries, 6,617 retained references, and 36,106 residual exact
+postings per query versus 685,128 exact top-16 postings, an 11.21x reduction.
+This is not native latency, but it rejects the hypothesis that the FIQA result
+was caused only by its smaller corpus.
+
 The first product integration must be a root-versioned, disposable accelerator
 for a converged neutral fold:
 
@@ -979,6 +991,29 @@ for a converged neutral fold:
    publication; exact v7 remains immediately queryable.
 5. Let compaction/fold replace the derived accelerator atomically with its root
    rather than maintaining a second mutation lifecycle.
+
+The physical publication should use one bounded immutable page object per
+selected term plus one small directory object. A query reads only the objects
+for accelerated query terms. This reuses the existing checksummed object-page
+reader, keeps build memory bounded by one retained term, and avoids serializing
+a corpus-sized second copy. The directory binds every object to the exact
+authority from which it was derived.
+
+TREC-COVID confirms that this decomposition is practical rather than merely
+architectural. With the existing v2 codec, the median one-term object is
+24,268 bytes, p95 is 29,278 bytes, and the maximum is 33,004 bytes. The 305
+separate term objects total 7,352,924 bytes, only 0.37% above the monolithic
+7,326,172-byte artifact. The small page-local overhead is therefore preferable
+to a second corpus-sized allocation or a new giant-object streaming protocol.
+
+Publication itself creates a descendant manifest, so source identity cannot be
+defined as the checksum of that new root. The safe contract is a derived-only
+descendant: its directory records the parent authority identity, and the new
+manifest is allowed to add only the accelerator reference. Any later CRUD or
+ordinary maintenance manifest clears that reference. The exact packed path
+remains authoritative and immediately queryable until a worker publishes a
+new accelerator after convergence. This makes staleness fail closed without
+teaching foreground mutation code how to update clusters.
 
 This follows the convergent-index contract: short-lived mutations may be
 slower but exact, while the worker progressively restores the high-performance
@@ -1114,7 +1149,8 @@ the exact v7 authority.
    compiler-warning, and sanitizer gates pass.
 5. **In progress: bounded product builder.** The deterministic per-term C
    kernel, source-root identity, and qrels-free high-DF term selector are
-   closed. The all-term artifact failed the FIQA byte gate and is rejected.
+   closed. The selective C path now passes FIQA and TREC-COVID quality/work
+   gates. The all-term artifact failed the FIQA byte gate and is rejected.
    The remaining work is a bounded external transpose plus streaming writer
    for selected terms from a converged fold, without model inference or
    corpus-sized backend state. Require additional bytes below 25% of the
