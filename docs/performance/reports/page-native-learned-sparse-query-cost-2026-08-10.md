@@ -495,6 +495,48 @@ scorer took 327-330 ms. The remaining tail-latency problem is therefore
 high-document-frequency exact accumulation, not a compatibility reader or a
 second posting authority.
 
+#### Exact packed-stream follow-up
+
+The exact fallback originally reconstructed every 16-document semantic block
+through separate BMP metadata and record range loads. That retained exactness,
+but turned a high-DF fallback into millions of small page-range operations.
+The v7 reader now keeps a query-pinned cursor over the canonical packed term
+stream and decodes document deltas and contiguous impacts in bounded windows.
+It does not materialize a second posting authority and does not change the
+segment, fold, scoring, or lifecycle contract.
+
+On the same local FIQA v3 index, ten real FIQA queries with two warm samples
+each produced the following end-to-end distribution after this change:
+
+| Samples | p50 | p95 | Minimum | Maximum |
+| ---: | ---: | ---: | ---: | ---: |
+| 20 | 125.984 ms | 151.139 ms | 76.113 ms | 158.926 ms |
+
+All repeated top-100 result hashes were stable. A preceding run of the same
+stream reader measured 116.845 ms p50 and 149.176 ms p95, so the useful claim
+is the approximately 120-150 ms warm band rather than a difference between
+those two noisy local samples. The prior v7 reader reported 220.744 ms p50 and
+484.820 ms p95. Build, C unit tests, the 83-gate page-native parity suite, and
+the 25-gate SAE CRUD/restart/crash lifecycle suite all pass.
+
+The BMP admission gate also no longer requires a complete query-local
+document-length vector. If a resident shared vector exists, it is reused. If a
+query-local vector still fits inside the fixed 64 MiB exact-query working-set
+limit, the existing contiguous path remains selected. Only when that vector
+would push BMP over the limit does the lexical prepass read document lengths
+from query-pinned document blocks in posting order. This preserves exact BM25
+normalization while allowing semantic BMP pruning to remain eligible under
+large-corpus or shared-arena pressure instead of immediately falling back to
+full TAAT accumulation.
+
+This is not yet a PubMed or arXiv scale closure. The extant Elm PubMed index is
+an old transitional metapage-v2/neutral-fold generation and is correctly
+rejected by the current sole-authority v3 binary. It was restored unchanged
+after a compatibility probe. Representative latency, RSS, posting counts, and
+BMP fallback rates require an out-of-place v3 rebuild; translating the old
+index or weakening the runtime contract would reintroduce the compatibility
+debt removed by the product cutover.
+
 ## Why Not Another Cache or Hot Fold
 
 Hot fold and OS page-cache prefetch remain useful secondary optimizations:

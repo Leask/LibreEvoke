@@ -3771,6 +3771,8 @@ ii42_page_query_try_score_semantic_bmp(
     bool pruning_initialized = false;
     bool needs_flat_fallback = false;
     bool cache_super_refs = false;
+    bool lexical_document_block_loaded = false;
+    bool materialize_document_lengths = false;
     ii42_status status = II42_OK;
 
     if (used_out == NULL || stats == NULL)
@@ -3910,6 +3912,23 @@ ii42_page_query_try_score_semantic_bmp(
     {
         return II42_OK;
     }
+    if (needs_document_lengths &&
+        (context->resident_document_lengths == NULL ||
+         context->resident_document_length_count != document_slot_count))
+    {
+        uint64 materialized_memory_bytes = memory_bytes;
+
+        materialize_document_lengths = ii42_page_query_bounded_add(
+            &materialized_memory_bytes,
+            document_slot_count,
+            sizeof(uint32),
+            II42_PAGE_QUERY_TERM_AT_A_TIME_LIMIT
+        );
+        if (materialize_document_lengths)
+        {
+            memory_bytes = materialized_memory_bytes;
+        }
+    }
     {
         uint64 cached_memory_bytes = memory_bytes;
 
@@ -3922,20 +3941,6 @@ ii42_page_query_try_score_semantic_bmp(
         if (cache_super_refs)
         {
             memory_bytes = cached_memory_bytes;
-        }
-    }
-    if (needs_document_lengths &&
-        (context->resident_document_lengths == NULL ||
-         context->resident_document_length_count != document_slot_count))
-    {
-        if (!ii42_page_query_bounded_add(
-                &memory_bytes,
-                document_slot_count,
-                sizeof(uint32),
-                II42_PAGE_QUERY_TERM_AT_A_TIME_LIMIT
-            ))
-        {
-            return II42_OK;
         }
     }
     stats->semantic_bmp_query_bytes = memory_bytes;
@@ -4085,7 +4090,7 @@ ii42_page_query_try_score_semantic_bmp(
         {
             document_lengths = context->resident_document_lengths;
         }
-        else
+        else if (materialize_document_lengths)
         {
             ii42_page_query_document_length_build length_build;
 
@@ -4256,17 +4261,37 @@ ii42_page_query_try_score_semantic_bmp(
                     if (run->kind ==
                             II42_POSTING_EXTENT_LEXICAL_NEUTRAL)
                     {
+                        const ii42_document_cow_record *document = NULL;
+                        uint32 document_length;
                         double tfc;
 
-                        if (document_lengths == NULL)
+                        if (document_lengths != NULL)
                         {
-                            status = II42_ERR_FORMAT;
-                            goto done;
+                            document_length =
+                                document_lengths[document_slot];
+                        }
+                        else
+                        {
+                            status = ii42_page_query_load_document(
+                                index_relation,
+                                context,
+                                document_slot,
+                                cleanup,
+                                &lexical_document_block_loaded,
+                                &document,
+                                stats
+                            );
+                            if (status != II42_OK)
+                            {
+                                goto done;
+                            }
+                            document_length =
+                                document->version.document_length;
                         }
                         tfc = ii42_score_tfc(
                             context->query_contract.params.method,
                             (double) values[posting_index].term_frequency,
-                            (double) document_lengths[document_slot],
+                            (double) document_length,
                             average_document_length,
                             context->query_contract.params.k1,
                             context->query_contract.params.b,
@@ -4305,7 +4330,6 @@ ii42_page_query_try_score_semantic_bmp(
             }
         }
     }
-
     for (uint32 block_id = 0;
          block_id < (uint32) block_count64;
          block_id++)
