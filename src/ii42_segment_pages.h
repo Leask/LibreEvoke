@@ -248,6 +248,14 @@ typedef struct ii42_segment_query_block
     ii42_posting_extent view;
 } ii42_segment_query_block;
 
+/* Sequential state for streaming one immutable term run exactly once. */
+typedef struct ii42_segment_query_posting_cursor
+{
+    uint64 next_posting_index;
+    uint32 previous_document_slot;
+    bool have_previous_document;
+} ii42_segment_query_posting_cursor;
+
 /* One global document block aligned to the posting block contract. */
 typedef struct ii42_segment_query_document_block
 {
@@ -681,6 +689,25 @@ uint32 ii42_segment_pages_load_query_term_posting_window(
     const ii42_segment_query_term_plan *plan,
     uint32 run_index,
     uint64 first_posting_index,
+    uint32 *document_slots_out,
+    ii42_posting_value *values_out,
+    uint32 posting_capacity
+);
+
+void ii42_segment_query_posting_cursor_init(
+    ii42_segment_query_posting_cursor *cursor
+);
+
+/*
+ * Stream the next bounded posting window. Packed semantic runs use their
+ * canonical term-major document deltas and shared impact array directly.
+ */
+uint32 ii42_segment_pages_load_query_term_posting_stream_window(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_segment_query_term_plan *plan,
+    uint32 run_index,
+    ii42_segment_query_posting_cursor *cursor,
     uint32 *document_slots_out,
     ii42_posting_value *values_out,
     uint32 posting_capacity

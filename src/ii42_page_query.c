@@ -4529,30 +4529,35 @@ ii42_page_query_score_term_at_a_time(
         {
             const ii42_segment_query_run *run =
                 &term->plan.runs[run_index];
-            uint64 first_posting_index = 0;
+            ii42_segment_query_posting_cursor posting_cursor;
             uint32 previous_document_slot = 0;
             bool have_previous_document = false;
 
+            ii42_segment_query_posting_cursor_init(&posting_cursor);
             stats->posting_block_reads += run->block_count;
-            while (first_posting_index < run->posting_count)
+            while (posting_cursor.next_posting_index < run->posting_count)
             {
+                uint64 first_posting_index =
+                    posting_cursor.next_posting_index;
                 uint32 posting_count;
 
                 CHECK_FOR_INTERRUPTS();
                 posting_count =
-                    ii42_segment_pages_load_query_term_posting_window(
+                    ii42_segment_pages_load_query_term_posting_stream_window(
                         index_relation,
                         context,
                         &term->plan,
                         run_index,
-                        first_posting_index,
+                        &posting_cursor,
                         cleanup->term_at_a_time_document_slots,
                         cleanup->term_at_a_time_values,
                         II42_SEGMENT_QUERY_POSTING_WINDOW
                     );
                 if (posting_count == 0 ||
                     posting_count >
-                        run->posting_count - first_posting_index)
+                        run->posting_count - first_posting_index ||
+                    posting_cursor.next_posting_index !=
+                        first_posting_index + posting_count)
                 {
                     return II42_ERR_FORMAT;
                 }
@@ -4621,7 +4626,6 @@ ii42_page_query_score_term_at_a_time(
                         return II42_ERR_FORMAT;
                     }
                 }
-                first_posting_index += posting_count;
             }
         }
     }
