@@ -83,6 +83,7 @@ typedef struct ii42_semantic_accelerator_options
 {
     uint32_t query_cut;
     uint32_t candidate_multiplier;
+    uint32_t document_shift;
     float heap_factor;
 } ii42_semantic_accelerator_options;
 
@@ -95,6 +96,7 @@ typedef struct ii42_semantic_accelerator_stats
     uint64_t document_refs_examined;
     uint64_t documents_scored;
     uint64_t duplicate_documents_skipped;
+    bool block_major_query;
 } ii42_semantic_accelerator_stats;
 
 typedef ii42_status (*ii42_semantic_accelerator_score_cb)(
@@ -162,6 +164,25 @@ ii42_status ii42_semantic_accelerator_term_deserialize(
 
 ii42_status ii42_semantic_accelerator_topk(
     const ii42_semantic_accelerator_index *index,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_count,
+    size_t k,
+    const ii42_semantic_accelerator_options *options,
+    ii42_semantic_accelerator_score_cb score_document,
+    void *score_context,
+    ii42_topk_result *result_out,
+    ii42_semantic_accelerator_stats *stats_out
+);
+
+/*
+ * Search independently stored per-term objects without reconstructing one
+ * corpus-sized accelerator in backend memory. Every index must be bound to
+ * the same source authority and document-slot space.
+ */
+ii42_status ii42_semantic_accelerator_topk_many(
+    const ii42_semantic_accelerator_index *const *indexes,
+    size_t index_count,
     const uint32_t *query_ids,
     const float *query_weights,
     size_t query_count,

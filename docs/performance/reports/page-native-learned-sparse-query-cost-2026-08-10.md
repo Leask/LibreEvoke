@@ -1,6 +1,6 @@
 # Page-Native Learned-Sparse Query Cost
 
-Date: 2026-08-10
+Date: 2026-08-10, implementation status updated 2026-08-11
 
 ## Decision
 
@@ -57,13 +57,15 @@ lists, and different score distributions; the BMP paper identifies precisely
 this mismatch and proposes document-range block filtering for rank-safe search.
 See [Faster Learned Sparse Retrieval with Block-Max Pruning](https://arxiv.org/abs/2405.01117).
 
-The implementation publishes one exact compact semantic authority in
-segment payload version 7 and neutral fold version 4. Local correctness and
-lifecycle gates, plus an isolated 100,000-row PubMed sidecar, pass on that
-format. The geometric accelerator is currently a checksummed C candidate-index
-prototype plus an external representation oracle. It is deliberately excluded
-from the PostgreSQL runtime until the fold-derived builder, root identity,
-failure-closed exact fallback, and mutable lifecycle are complete.
+The implementation publishes one exact compact semantic authority in segment
+payload version 7 and neutral fold version 4. Local correctness and lifecycle
+gates, plus an isolated 100,000-row PubMed sidecar, pass on that format. The
+geometric accelerator is now integrated into the PostgreSQL page-native path
+as disposable, root-scoped derived data. The packed stream remains the sole
+score authority. Missing, corrupt, stale, L0-active, memory-blocked, or
+unsupported accelerator state fails closed to the exact packed executor.
+Native FIQA and PubMed/ArXiv latency gates remain open; integration is not a
+scale qualification by itself.
 
 ## Production Evidence
 
@@ -874,10 +876,10 @@ under the tested setting; that trade is rejected for the first product slice.
 
 ### Native prototype and lifecycle boundary
 
-`ii42_semantic_accelerator` is a focused C prototype of the derived metadata
-and query algorithm. It has a checksummed little-endian format, sorted term
-directory, contiguous cluster/document/summary ownership, outward-quantized
-maximum summaries, bounded document deduplication, and an exact-score callback.
+`ii42_semantic_accelerator` is the derived metadata and query module used by
+the PostgreSQL extension. It has checksummed little-endian term, directory,
+and forward formats; sorted term ownership; outward-quantized maximum
+summaries; bounded document deduplication; and an exact-score callback.
 Unit coverage includes round trip, corruption, malformed ranges, conservative
 quantization, duplicate query terms, negative-query rejection, callback
 failure, non-finite scores, and candidate oversampling. Every selected term
@@ -886,21 +888,24 @@ multiplier keeps a lower intermediate heap threshold when sparse summaries
 omit query coordinates, but returns only the requested `k` documents after
 exact scoring.
 
-The module is compiled by the isolated CMake test target but is intentionally
-not linked into the PostgreSQL extension. Format v2 carries the source-root
-checksum, and the first builder kernel now constructs one retained term at a
-time with deterministic centroid sampling, truncated-document assignment,
-small-cluster dissolution, and sparse maximum summaries. Its input document
-callback can be backed by external scratch, so the kernel does not require a
-corpus-wide transpose in backend memory.
+The module is linked by both CMake and PGXS. Manifest v13 binds a derived
+directory to the exact source authority. Publication streams one immutable
+object per accelerated term and bounded forward chunk rather than building a
+second serialized corpus copy. Query execution loads only selected term
+objects and required forward chunks. A block-major route groups selected-term
+clusters by forward chunk, opens each chunk once, and exact-scores candidates
+from the unified additive contribution stream. Strictly increasing query atom
+IDs use a linear sparse merge; arbitrary query order retains the exact
+binary-search scorer.
 
-This closes the clustering algorithm and ownership boundary, not the product
-builder gate. A PubMed-scale builder still needs a bounded external transpose
-and a streaming section writer; collecting every owned term or serializing a
-second in-memory copy would merely move the query problem into publication.
-The module also still lacks a page-native reader. Keeping it outside PGXS
-prevents the research format from becoming dormant installed code before
-those constraints are measured.
+The maintenance worker builds the accelerator only from a sealed, converged
+root, without rerunning the encoder. Before loading the sealed snapshot it
+estimates workspace from physical postings, logical postings, and document
+slots, and applies `ii42.maintenance_rebuild_memory_budget`. An insufficient
+budget returns `accelerator_memory_budget`, leaves the exact root readable,
+does not busy-loop an immediate work hint, and is retried by periodic
+reconciliation after capacity changes. A successful root change invalidates
+the derived reference atomically; later convergence republishes it.
 
 The first full FIQA C-kernel probe also rejected an important wrong product
 shape. Building all 28,893 non-empty terms at the 1,000-document cap processed
@@ -980,24 +985,120 @@ postings per query versus 685,128 exact top-16 postings, an 11.21x reduction.
 This is not native latency, but it rejects the hypothesis that the FIQA result
 was caused only by its smaller corpus.
 
-The first product integration must be a root-versioned, disposable accelerator
-for a converged neutral fold:
+#### Cohesive block-metadata side oracle
+
+A second metadata level helps only when its children are cohesive under the
+same score geometry used by the query. Three controls make this boundary
+explicit.
+
+- A 13-level source-order hierarchy on the Shadow ArXiv root had an
+  oracle-selected median sparse-metadata ratio of 0.5316, but the hard
+  `machine learning` query still required 0.9544. Fixed hierarchy levels also
+  regressed high-DF queries. Source order is not semantic locality.
+- Exact coordinate-maximum block bounds examined 99.996% of FIQA postings;
+  exact centroid-radius bounds examined 100%. The summaries are safe, but the
+  union of active sparse coordinates and broad cluster radii makes them
+  noncompetitive.
+- Equal-budget global SimHash grouping reduced summary hits by 9.69% but
+  increased posting work by 5.83%, with unchanged top-100 quality. Hash
+  proximity is therefore not a sufficient construction objective.
+
+The positive control uses true term-local centroid grouping, as in
+[Seismic](https://arxiv.org/abs/2404.18812): rank cohesive block summaries,
+retain a fixed candidate set, and then exact-score those documents from the
+complete vector. It is an approximate candidate route with exact completion,
+not a safe block upper bound. A current-source side oracle produced the
+following results:
+
+| Surface | Candidate search p50 | Exact completion p50 | Total p50 | Exact p50 | Mean O@100 | Official metrics |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| FIQA | 2.75 ms | 20.36 ms | 23.01 ms | 23.92 ms | 0.999844 | NDCG/MAP/Recall/MRR equal |
+| TREC-COVID | 4.92 ms | 39.78 ms | 44.62 ms | 55.39 ms | 0.997800 | NDCG/MRR equal; MAP/Recall do not regress |
+
+FIQA p95 is worse than exact, so the product router must still select exact on
+cheap work. TREC-COVID gives the first same-policy positive crossover. The
+standalone sidecar sizes are diagnostic and are not acceptable as another
+stored score authority.
+
+This experiment also exposed an implementation mismatch. The reusable C term
+builder already implemented centroid geometry, but the page-native maintenance
+producer grouped documents by source document block. The producer now streams
+the existing forward transpose into the scalable term-local centroid builder
+and serializes its result. Publication remains one root-derived accelerator
+directory under the existing worker, directory CAS, root invalidation, and
+retirement paths. No second lifecycle or encoder pass was added. The complete
+mutable SAE lifecycle passes all 34 gates after this change.
+
+#### Native FIQA geometric-accelerator closure
+
+The complete 57,638-document FIQA root was then used for a page-native A/B
+without rebuilding the corpus. The old query binary and the current
+block-major binary read the same published accelerator, so this comparison
+isolates query execution rather than encoder or builder changes. Each row is
+the distribution across the 32 evaluation queries with three repetitions.
+
+| Route | Old p50 | Current p50 | Current p95 | Mean O@100 | Minimum O@100 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| exact packed | - | 61.488 ms | 65.860 ms | 1.000000 | 1.000000 |
+| accelerator exact completion (`h0`) | 5,219.894 ms | 634.352 ms | 660.714 ms | 1.000000 | 1.000000 |
+| bounded (`h0.7`) | 415.646 ms | 341.335 ms | 363.269 ms | 0.999375 | 0.990000 |
+| bounded (`h1.0`) | 411.860 ms | 340.856 ms | 351.000 ms | 0.999375 | 0.990000 |
+
+The implementation change is substantial: exact accelerator completion is
+8.23x faster at p50 and 11.23x faster at p95 than the old term-major callback
+path. It opens each forward block once, linearly merges sorted query atoms,
+and avoids exact-scoring a document again through the residual surface. The
+bounded route improves by about 18% at p50 and 17% at p95.
+
+This is nevertheless a negative product-routing result for FIQA. Its native
+exact route examines only about 212,000 query postings and completes in about
+62 ms. Accelerator `h0` remains 10.3x slower, while the bounded route remains
+5.55x slower. The residual union still covers about 70,879 postings and 31,122
+documents across every one of the 15 forward chunks. Geometry cannot amortize
+that fixed candidate-completion work on this control surface.
+
+The resulting rule is structural rather than dataset-specific: estimate the
+exact packed work first and do not admit the accelerator when the complete
+query is already cheaper than its cluster, forward-chunk, and residual work.
+FIQA closes as the cheap-query exact-route control. No further heap-factor or
+FIQA-specific tuning is justified. PubMed/ArXiv qualification must establish
+the opposite side of the crossover on high-DF queries before this accelerator
+can become a product route.
+
+The retained raw A/B evidence is outside the repository:
+
+```text
+/Volumes/Betty/Tmp/ii42-fiqa-accelerator-v8.json
+/Volumes/Betty/Tmp/ii42-fiqa-accelerator-v15-reuse.json
+/tmp/ii42-product-v15-rss-smoke.json
+```
+
+The product integration is a root-versioned, disposable accelerator for a
+converged neutral fold:
 
 1. Build from already completed semantic postings; never rerun model inference.
-2. Use bounded external scratch or shards to derive document geometry without
-   transposing a PubMed-sized fold into backend memory.
+2. Admit publication before loading the sealed snapshot and stream page
+   objects with bounded serialized buffers. Large builders may use a generous
+   explicit maintenance budget, but may not create unbounded backend state.
 3. Keep L0 and unconverged segments on the exact packed route.
 4. Discard the accelerator on root mismatch, corruption, crash, or failed
    publication; exact v7 remains immediately queryable.
 5. Let compaction/fold replace the derived accelerator atomically with its root
    rather than maintaining a second mutation lifecycle.
 
-The physical publication should use one bounded immutable page object per
-selected term plus one small directory object. A query reads only the objects
-for accelerated query terms. This reuses the existing checksummed object-page
-reader, keeps build memory bounded by one retained term, and avoids serializing
-a corpus-sized second copy. The directory binds every object to the exact
-authority from which it was derived.
+Physical publication uses one bounded immutable page object per selected term,
+bounded document-major forward chunks, and one small directory object. A query
+reads only the objects for accelerated query terms and the forward chunks that
+contain exact-scored candidates. This reuses the checksummed object-page
+reader and avoids serializing a corpus-sized second in-memory copy. The
+directory binds every object to the exact authority from which it was derived.
+The native executor aggregates selected clusters by forward block, loads each
+forward chunk once, and linearly merges sorted query atoms with each candidate
+row. Query validation is performed once rather than once per candidate. A
+query-local scored-document bitmap also prevents residual terms from scoring a
+document a second time after the accelerator already computed its complete
+unified score. These are exact work reductions; they do not change candidate
+selection or score order.
 
 TREC-COVID confirms that this decomposition is practical rather than merely
 architectural. With the existing v2 codec, the median one-term object is
@@ -1149,38 +1250,44 @@ the exact v7 authority.
 4. **Closed: isolated C format/query prototype.** Serialization, validation,
    candidate ordering, exact callback scoring, failure cleanup, C unit,
    compiler-warning, and sanitizer gates pass.
-5. **In progress: bounded product builder.** The deterministic per-term C
-   kernel, source-root identity, and qrels-free high-DF term selector are
-   closed. The selective C path now passes FIQA and TREC-COVID quality/work
-   gates. The all-term artifact failed the FIQA byte gate and is rejected.
-   The remaining work is a bounded external transpose plus streaming writer
-   for selected terms from a converged fold, without model inference or
-   corpus-sized backend state. Require additional bytes below 25% of the
-   packed authority on FIQA and below 15% at PubMed scale; reject a second
-   exact impact store.
-6. **Open: native sidecar.** Publish the accelerator with an exact root
-   fingerprint. Require exact fallback on missing, corrupt, stale, L0-active,
-   or unsupported state. Validate CRUD, crash, restart, VACUUM, compaction,
-   fold, and REINDEX without adding a mutation lifecycle.
-7. **Open: native quality/work closure.** Require the quality preset to retain
-   at least 99% mean O@100, macro Recall@100 within 0.001, no material NDCG or
-   MRR regression, at least 3x lower semantic kernel p50, and at least 2x lower
-   p95 on the heavy-query decile. Report every row; macro gains cannot hide a
-   TREC-like loss.
+5. **Closed: root-derived product builder.** The deterministic per-term C
+   kernel, qrels-free high-DF selector, compact forward transpose, streaming
+   object writer, root fingerprint, and pre-snapshot memory admission are
+   integrated. Build time, final bytes, and publication workspace are capacity
+   planning telemetry, not quality gates. The hard constraints are bounded by
+   an explicit maintenance budget, no model reinference, and no second mutable
+   score authority.
+6. **Closed locally: native lifecycle.** Missing, corrupt, stale, L0-active,
+   unsupported, and memory-blocked states fall back exactly. Local semantic
+   CRUD, invalidation, worker convergence, republish without inference,
+   restart, VACUUM/reclamation, and REINDEX gates pass. Replica and large-root
+   evidence remain part of gates 8 and 9 rather than this local closure.
+7. **Closed for the FIQA control; scale crossover remains open.** Native FIQA
+   retains exact top-k in `h0`, and the bounded preset retains 0.999375 mean
+   O@100. The block-major executor materially reduces accelerator work, but
+   both routes lose to the approximately 62 ms exact packed query because the
+   control surface is too cheap. The product rule is therefore to reject the
+   accelerator before scoring on low estimated exact work. Gate 9 must show at
+   least 3x lower semantic kernel p50 and at least 2x lower p95 on the
+   high-DF heavy-query decile before promotion. Report every row; macro gains
+   cannot hide a TREC-like loss.
 8. **Open: high-concurrency closure.** Run mixed BM25/SAE load at concurrency
    1/8/32 with cancellation. Require bounded RSS, no starvation, no more than
    5% BM25-only p99 regression, and materially higher SAE throughput than the
    current approximately 42.5-QPS FIQA ceiling.
-9. **Open: PubMed/ArXiv scale.** Build out of place, then measure index bytes,
-   fold duration/RSS, cold/hot p50/p95/p99, candidates, clusters opened, exact
-   lookups, and fallback rate. A result that only moves work from query to an
-   unbounded publication pass is rejected.
+9. **Open: PubMed/ArXiv scale.** Build out of place, then measure build time,
+   index bytes, publication peak RSS versus the configured admission estimate,
+   cold/hot p50/p95/p99, candidates, clusters opened, exact lookups, forward
+   chunk reads, and fallback rate. Larger storage or a slower one-time build is
+   acceptable when query latency improves and lifecycle bounds remain
+   explicit. Unbounded publication memory, query-sized backend state, or an
+   unreadable exact root is rejected.
 
-These gates preserve unique failure attribution. Failure at gate 5 is a
-builder or representation-cost problem. Failure at gate 7 is a candidate
-quality problem. Passing per-query work but failing gate 8 is a scheduler or
-shared-resource problem. No new model training is justified until these engine
-causes have been resolved independently.
+These gates preserve unique failure attribution. A future regression at gate
+5 is a builder or publication-memory problem. Failure at gate 7 is a native
+candidate, exact-scoring, or routing problem. Passing per-query work but
+failing gate 8 is a scheduler or shared-resource problem. No new model training
+is justified until these engine causes have been resolved independently.
 
 ## Why Not Another Cache or Hot Fold
 
@@ -1193,6 +1300,53 @@ Hot fold and OS page-cache prefetch remain useful secondary optimizations:
 None changes the mathematical amount of score accumulation. They should be
 applied after the exact executor reduces competitive work. Otherwise they only
 make a 25-million-posting scan somewhat warmer.
+
+## Large-Scale Build and Query Gate
+
+The bounded-execution implementation sequence is tracked in
+[Semantic Accelerator Bounded Execution](../semantic-accelerator-bounded-execution.md).
+It treats SeismicWave-style neighbor expansion as optional metadata inside the
+existing root-derived accelerator publication, not as another index authority
+or mutation lifecycle.
+
+The next PubMed/ArXiv build must use an isolated out-of-place index and the
+normal convergent lifecycle. It is not necessary to minimize index bytes or
+one-time build duration before query qualification. The required sequence is:
+
+1. Set `ii42.maintenance_rebuild_memory_budget` to a deliberate host budget.
+   Record the estimator, PostgreSQL backend peak RSS, runtime-server peak RSS,
+   elapsed encoder time, and accelerator publication time separately. The
+   product benchmark samples the build backend and runtime workers during
+   `CREATE INDEX`, reporting initial, final, and peak RSS per process.
+2. Complete the semantic root once. Accelerator publication must consume the
+   existing postings and must not increase the runtime encoder run counter.
+3. Confirm the published source manifest and authority checksum, restart
+   PostgreSQL, and repeat exact query probes. The derived path may be dropped
+   or rebuilt; the exact root must remain readable throughout.
+4. Run cold and hot query matrices for exact packed, accelerator `h0`, and the
+   explicit bounded preset. `h0` must be byte-identical to exact top-k. Report
+   p50/p95/p99, postings, documents scored, clusters opened/skipped, residual
+   postings/documents, forward chunk reads, fallback, and overlap.
+5. Apply insert, update, and delete batches. The first query after mutation
+   must be exact, the stale accelerator must be unreachable, and normal worker
+   convergence must republish without model inference for unchanged completed
+   documents.
+6. Exercise cancellation during publication, crash/restart before and after
+   manifest CAS, VACUUM/reclamation, and a root race. No orphan may remain
+   reachable and no busy-loop may follow a memory-admission block.
+
+Large-scale promotion requires query-time work and p95 improvement on the
+heavy semantic queries. Build duration and derived bytes are reported for
+operations planning, but they do not veto a faster exact or bounded query
+path. Peak publication memory exceeding the configured budget, loss of exact
+fallback, or unpredictable worker retry behavior does veto promotion.
+
+The current candidate is therefore ready for an isolated large-root build,
+not for default query routing. The 83-gate page-native suite and 31-gate SAE
+lifecycle suite pass locally. A product benchmark smoke also verifies that
+build RSS is sampled separately for the PostgreSQL backend and each runtime
+worker. The FIQA control requires exact routing; only representative PubMed or
+ArXiv high-DF evidence can promote the accelerator.
 
 ## Release Gates
 

@@ -36,6 +36,18 @@ typedef struct ii42_semantic_accelerator_owned_term
     ii42_semantic_accelerator_summary_input *summaries;
 } ii42_semantic_accelerator_owned_term;
 
+/*
+ * Conservatively estimate the peak workspace required to derive the
+ * disposable accelerator from one converged exact root. Physical postings
+ * account for decoded source payloads; logical postings account for the
+ * forward transpose and selected-term views.
+ */
+uint64_t ii42_semantic_accelerator_workspace_estimate(
+    uint64_t physical_posting_count,
+    uint64_t logical_posting_count,
+    uint64_t document_count
+);
+
 /* Initialize every owned term before passing it to build. */
 
 void ii42_semantic_accelerator_owned_term_init(

@@ -6,6 +6,7 @@
 #include "utils/memutils.h"
 
 #include "ii42_am_build.h"
+#include "ii42_am_accelerator.h"
 #include "ii42_am_meta.h"
 #include "ii42_segment_pages.h"
 
@@ -369,9 +370,10 @@ ii42_am_publish_replacement_segments(
             );
         }
         /*
-         * Payloads and the query contract now own every value needed by the
-         * page writer. Drop the corpus-sized source index, semantic posting
-         * map, TID map, and fingerprints before serialized publication.
+         * The immutable payload and query contract now own everything needed
+         * by the page writer. Release corpus-sized rebuild sources before any
+         * page publication. The derived accelerator is built later by the
+         * convergence worker from the sealed exact root.
          */
         ii42_am_rebuild_output_release_materialized_sources(replacement);
         if (replacement->num_docs == 0)

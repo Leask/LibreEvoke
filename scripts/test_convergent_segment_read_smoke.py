@@ -379,6 +379,14 @@ def setup(connection: psycopg.Connection[Any]) -> None:
             'LANGUAGE C STRICT'
         )
         cursor.execute(
+            'CREATE FUNCTION '
+            'parity.test_semantic_accelerator_publish(regclass) '
+            'RETURNS jsonb '
+            "AS '$libdir/ii42', "
+            "'ii42_test_semantic_accelerator_publish' "
+            'LANGUAGE C STRICT'
+        )
+        cursor.execute(
             'CREATE FUNCTION parity.test_query_term_plan_stats('
             'regclass, int4) RETURNS jsonb '
             "AS '$libdir/ii42', 'ii42_test_query_term_plan_stats' "
@@ -5088,6 +5096,10 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             10,
         )
         block_cost_levels = page_native_block_cost['levels']
+        hierarchy = page_native_block_cost['hierarchy']
+        hierarchy_levels = page_native_block_cost['hierarchy_levels']
+        optimal_sparse = hierarchy['optimal_sparse']
+        optimal_dense = hierarchy['optimal_dense']
         gates['page_native_block_cost_oracle_is_bounded'] = (
             int(page_native_block_cost['query_terms']) == 2
             and int(page_native_block_cost['query_runs']) == 2
@@ -5104,6 +5116,21 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 and 0.0 <= float(level['document_fraction']) <= 1.0
                 for level in block_cost_levels
             )
+            and len(hierarchy_levels) > len(block_cost_levels)
+            and int(hierarchy['nodes_read']) > 0
+            and int(hierarchy['sparse_term_hits']) > 0
+            and int(hierarchy['dense_term_probes'])
+            >= int(hierarchy['sparse_term_hits'])
+            and int(hierarchy['leaf_blocks'])
+            == int(block_cost_levels[0]['competitive_blocks'])
+            and int(hierarchy['leaf_postings'])
+            == int(block_cost_levels[0]['competitive_postings'])
+            and int(optimal_sparse['term_hits'])
+            <= int(block_cost_levels[0]['touched_term_blocks'])
+            and (int(optimal_sparse['level_mask']) & 1) == 1
+            and int(optimal_dense['term_probes'])
+            <= int(hierarchy_levels[0]['block_count']) * 2
+            and (int(optimal_dense['level_mask']) & 1) == 1
         )
         if not gates['page_native_block_cost_oracle_is_bounded']:
             raise AssertionError(

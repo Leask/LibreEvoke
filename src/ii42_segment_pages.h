@@ -10,7 +10,10 @@
 #include "ii42_block_ranges.h"
 #include "ii42_document_cow.h"
 #include "ii42_lexicon_cow.h"
+#include "ii42_semantic_accelerator.h"
+#include "ii42_semantic_accelerator_directory.h"
 #include "ii42_semantic_bmp.h"
+#include "ii42_semantic_forward.h"
 #include "ii42_segments.h"
 #include "ii42_term_cow.h"
 
@@ -30,6 +33,37 @@ typedef struct ii42_segment_cow_result
     uint32 fsm_handoff_range_count;
     uint32 fsm_handoff_block_count;
 } ii42_segment_cow_result;
+
+typedef struct ii42_semantic_accelerator_term_artifact
+{
+    uint32 term_id;
+    const uint8 *bytes;
+    Size size;
+} ii42_semantic_accelerator_term_artifact;
+
+/*
+ * The producer owns artifact bytes until the next call. This keeps publication
+ * memory bounded by one immutable term object instead of the complete corpus.
+ */
+typedef ii42_status (*ii42_semantic_accelerator_artifact_producer)(
+    void *context,
+    uint32 artifact_index,
+    ii42_semantic_accelerator_term_artifact *artifact_out
+);
+
+typedef struct ii42_semantic_forward_artifact
+{
+    uint32 first_document;
+    uint32 document_count;
+    const uint8 *bytes;
+    Size size;
+} ii42_semantic_forward_artifact;
+
+typedef ii42_status (*ii42_semantic_forward_artifact_producer)(
+    void *context,
+    uint32 artifact_index,
+    ii42_semantic_forward_artifact *artifact_out
+);
 
 typedef enum ii42_segment_cow_write_outcome
 {
@@ -634,6 +668,95 @@ void ii42_segment_pages_load_query_context(
     ii42_segment_query_context *context_out
 );
 
+/* Load and authenticate the derived accelerator bound to this exact root. */
+void ii42_segment_pages_load_semantic_accelerator_directory(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    ii42_semantic_accelerator_directory *directory_out
+);
+
+/* Load one checked per-term accelerator object from a published directory. */
+void ii42_segment_pages_load_semantic_accelerator_term(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    const ii42_semantic_accelerator_directory *directory,
+    uint32 term_id,
+    ii42_semantic_accelerator_index *index_out
+);
+
+/* Load one exact document-major completion chunk. */
+void ii42_segment_pages_load_semantic_accelerator_forward(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    const ii42_semantic_accelerator_directory *directory,
+    uint32 document_id,
+    ii42_semantic_forward_chunk *chunk_out
+);
+
+/* Score one forward row through checked object-range reads. */
+void ii42_segment_pages_score_semantic_accelerator_forward_row(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    const ii42_semantic_accelerator_directory *directory,
+    uint32 document_id,
+    const uint32 *query_ids,
+    const float *query_weights,
+    size_t query_count,
+    bool query_is_sorted,
+    float *score_out,
+    uint64 *bytes_read_out
+);
+
+/*
+ * Write a derived-only child manifest. The caller publishes result_out only
+ * after rechecking that build_root is still current.
+ */
+void ii42_segment_pages_write_semantic_accelerator(
+    Relation index_relation,
+    const ii42_segment_read_root *build_root,
+    const ii42_segment_manifest *old_manifest,
+    const ii42_semantic_accelerator_term_artifact *artifacts,
+    uint32 artifact_count,
+    ii42_segment_manifest *next_manifest,
+    ii42_segment_cow_result *result_out
+);
+
+/* Streaming form used by large REINDEX and maintenance publications. */
+void ii42_segment_pages_write_semantic_accelerator_stream_fork(
+    Relation index_relation,
+    ForkNumber fork_number,
+    const ii42_segment_read_root *build_root,
+    const ii42_segment_manifest *old_manifest,
+    uint32 artifact_count,
+    ii42_semantic_accelerator_artifact_producer produce_artifact,
+    void *producer_context,
+    ii42_segment_manifest *next_manifest,
+    ii42_segment_cow_result *result_out
+);
+
+/* Product form: geometric term objects plus complete exact forward chunks. */
+ii42_segment_cow_write_outcome
+ii42_segment_pages_write_semantic_accelerator_complete_stream_fork(
+    Relation index_relation,
+    ForkNumber fork_number,
+    const ii42_segment_read_root *build_root,
+    const ii42_segment_manifest *old_manifest,
+    uint32 artifact_count,
+    ii42_semantic_accelerator_artifact_producer produce_artifact,
+    void *producer_context,
+    uint32 forward_chunk_count,
+    uint32 forward_document_shift,
+    ii42_semantic_forward_artifact_producer produce_forward,
+    void *forward_context,
+    ii42_segment_page_reuse_arena *reuse_arena,
+    ii42_segment_manifest *next_manifest,
+    ii42_segment_cow_result *result_out
+);
+
 /* Resolve only fixed-size run metadata for one immutable query term. */
 void ii42_segment_pages_load_query_term_plan(
     Relation index_relation,
@@ -723,6 +846,27 @@ uint32 ii42_segment_pages_load_query_term_posting_stream_window(
     uint32 *document_slots_out,
     ii42_posting_value *values_out,
     uint32 posting_capacity
+);
+
+/*
+ * Decode one packed semantic window directly into the query score array.
+ * The caller supplies bounded scratch storage for document deltas and impacts;
+ * no decoded posting window is materialized.
+ */
+uint32 ii42_segment_pages_accumulate_query_semantic_stream_window(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_segment_query_term_plan *plan,
+    uint32 run_index,
+    ii42_segment_query_posting_cursor *cursor,
+    uint8 *delta_scratch,
+    uint8 *impact_scratch,
+    uint32 posting_capacity,
+    float query_weight,
+    float *scores,
+    uint64 score_count,
+    double absolute_impact_floor,
+    uint64 *omitted_postings
 );
 
 /* Read compact semantic block references without touching exact impacts. */

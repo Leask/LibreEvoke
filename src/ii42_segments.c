@@ -7,11 +7,11 @@
 #include <string.h>
 
 #define II42_SEGMENT_MANIFEST_MAGIC UINT32_C(0x4D534932)
-#define II42_SEGMENT_MANIFEST_HEADER_SIZE 544U
+#define II42_SEGMENT_MANIFEST_HEADER_SIZE 592U
 #define II42_SEGMENT_DESCRIPTOR_SIZE 120U
 #define II42_SEGMENT_RETIRED_RANGE_SIZE 8U
 #define II42_SEGMENT_OBJECT_REF_SIZE 48U
-#define II42_SEGMENT_CHECKSUM_OFFSET 536U
+#define II42_SEGMENT_CHECKSUM_OFFSET 584U
 #define II42_QUERY_CONTRACT_MAGIC UINT32_C(0x43514932)
 #define II42_QUERY_CONTRACT_VERSION UINT16_C(3)
 #define II42_QUERY_CONTRACT_HEADER_SIZE 96U
@@ -57,7 +57,8 @@
      II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY |                  \
      II42_SEGMENT_MANIFEST_FLAG_DOCUMENT_DIRECTORY |                  \
      II42_SEGMENT_MANIFEST_FLAG_LEXICON_LOOKUP |                       \
-     II42_SEGMENT_MANIFEST_FLAG_PREFIX_LOOKUP)
+     II42_SEGMENT_MANIFEST_FLAG_PREFIX_LOOKUP |                        \
+     II42_SEGMENT_MANIFEST_FLAG_SEMANTIC_ACCELERATOR)
 
 #define II42_SEGMENT_KNOWN_FLAGS                                       \
     (II42_SEGMENT_FLAG_SEALED |                                       \
@@ -93,6 +94,16 @@
 _Static_assert(
     sizeof(ii42_posting_value) == sizeof(uint32_t),
     "segment posting values must remain exactly four bytes"
+);
+
+static void ii42_serialize_object_ref(
+    uint8_t *bytes,
+    const ii42_segment_object_ref *ref
+);
+
+static void ii42_serialize_descriptor(
+    uint8_t *bytes,
+    const ii42_segment_descriptor *segment
 );
 
 bool
@@ -337,7 +348,7 @@ static bool
 ii42_segment_object_kind_valid(ii42_segment_object_kind kind)
 {
     return kind >= II42_SEGMENT_OBJECT_MANIFEST &&
-           kind <= II42_SEGMENT_OBJECT_PREFIX_LOOKUP;
+           kind <= II42_SEGMENT_OBJECT_SEMANTIC_ACCELERATOR_FORWARD;
 }
 
 static bool
@@ -372,6 +383,28 @@ ii42_flag_matches_object_ref(
         ref->object_kind == expected_kind &&
         ref->object_id == manifest_id &&
         ref->owner_manifest_id == manifest_id &&
+        ii42_segment_object_ref_validate(ref, UINT32_MAX) == II42_OK;
+}
+
+static bool
+ii42_flag_matches_inherited_object_ref(
+    uint32_t flags,
+    uint32_t flag,
+    const ii42_segment_object_ref *ref,
+    ii42_segment_object_kind expected_kind,
+    uint64_t manifest_id
+)
+{
+    bool has_flag = (flags & flag) != 0;
+
+    if (!has_flag)
+    {
+        return ii42_segment_object_ref_is_absent(ref);
+    }
+    return ref != NULL &&
+        ref->object_kind == expected_kind &&
+        ref->object_id == ref->owner_manifest_id &&
+        ref->owner_manifest_id <= manifest_id &&
         ii42_segment_object_ref_validate(ref, UINT32_MAX) == II42_OK;
 }
 
@@ -2024,11 +2057,15 @@ ii42_segment_manifest_build_identity(
     if (build_root == NULL || old_manifest == NULL ||
         next_manifest == NULL ||
         build_root->root_id != old_manifest->manifest_id ||
-        build_root->next_segment_id <= old_manifest->manifest_id)
+        build_root->next_segment_id <= old_manifest->manifest_id ||
+        (old_manifest->flags &
+         II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY) == 0 ||
+        old_manifest->doc_frequencies != NULL)
     {
         return II42_ERR_INVALID;
     }
-    next_manifest->flags = old_manifest->flags;
+    next_manifest->flags = old_manifest->flags &
+        ~II42_SEGMENT_MANIFEST_FLAG_SEMANTIC_ACCELERATOR;
     next_manifest->manifest_id = build_root->next_segment_id;
     next_manifest->parent_manifest_id = old_manifest->manifest_id;
     next_manifest->max_sequence = old_manifest->max_sequence;
@@ -2056,6 +2093,11 @@ ii42_segment_manifest_build_identity(
         old_manifest->document_directory;
     next_manifest->lexicon_lookup = old_manifest->lexicon_lookup;
     next_manifest->prefix_lookup = old_manifest->prefix_lookup;
+    memset(
+        &next_manifest->semantic_accelerator_directory,
+        0,
+        sizeof(next_manifest->semantic_accelerator_directory)
+    );
     next_manifest->lexicon_hash_seed =
         old_manifest->lexicon_hash_seed;
     memcpy(
@@ -2084,6 +2126,170 @@ ii42_segment_manifest_build_identity(
     return II42_OK;
 }
 
+static uint64_t
+ii42_manifest_authority_u32(uint64_t checksum, uint32_t value)
+{
+    uint8_t bytes[sizeof(value)];
+
+    ii42_write_u32_le(bytes, value);
+    return ii42_checksum_update(checksum, bytes, sizeof(bytes));
+}
+
+static uint64_t
+ii42_manifest_authority_u64(uint64_t checksum, uint64_t value)
+{
+    uint8_t bytes[sizeof(value)];
+
+    ii42_write_u64_le(bytes, value);
+    return ii42_checksum_update(checksum, bytes, sizeof(bytes));
+}
+
+static uint64_t
+ii42_manifest_authority_object_ref(
+    uint64_t checksum,
+    const ii42_segment_object_ref *ref
+)
+{
+    uint8_t bytes[II42_SEGMENT_OBJECT_REF_SIZE] = {0};
+
+    ii42_serialize_object_ref(bytes, ref);
+    return ii42_checksum_update(checksum, bytes, sizeof(bytes));
+}
+
+ii42_status
+ii42_segment_manifest_authority_checksum(
+    const ii42_segment_manifest *manifest,
+    uint64_t *checksum_out
+)
+{
+    uint64_t checksum = UINT64_C(14695981039346656037);
+    uint32_t index;
+    ii42_status status;
+
+    if (checksum_out == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    *checksum_out = 0;
+    status = ii42_segment_manifest_validate(manifest);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+
+    checksum = ii42_manifest_authority_u32(
+        checksum,
+        manifest->flags &
+            ~II42_SEGMENT_MANIFEST_FLAG_SEMANTIC_ACCELERATOR
+    );
+    checksum = ii42_manifest_authority_u64(checksum, manifest->max_sequence);
+    checksum = ii42_manifest_authority_u64(
+        checksum,
+        manifest->statistics_epoch
+    );
+    checksum = ii42_manifest_authority_u64(
+        checksum,
+        manifest->visible_document_count
+    );
+    checksum = ii42_manifest_authority_u64(
+        checksum,
+        manifest->document_slot_count
+    );
+    checksum = ii42_manifest_authority_u64(
+        checksum,
+        manifest->total_document_length
+    );
+    checksum = ii42_manifest_authority_u64(
+        checksum,
+        manifest->reclaim_before_sequence
+    );
+    checksum = ii42_manifest_authority_u64(
+        checksum,
+        manifest->neutral_fold_coverage
+    );
+    checksum = ii42_manifest_authority_u64(
+        checksum,
+        manifest->impact_fold_coverage
+    );
+    checksum = ii42_manifest_authority_u64(
+        checksum,
+        manifest->impact_statistics_epoch
+    );
+    checksum = ii42_manifest_authority_u32(checksum, manifest->vocab_size);
+    checksum = ii42_manifest_authority_object_ref(
+        checksum,
+        &manifest->query_contract
+    );
+    checksum = ii42_manifest_authority_object_ref(
+        checksum,
+        &manifest->term_directory
+    );
+    checksum = ii42_manifest_authority_object_ref(
+        checksum,
+        &manifest->neutral_fold
+    );
+    checksum = ii42_manifest_authority_object_ref(
+        checksum,
+        &manifest->impact_fold
+    );
+    checksum = ii42_manifest_authority_object_ref(
+        checksum,
+        &manifest->document_directory
+    );
+    checksum = ii42_manifest_authority_object_ref(
+        checksum,
+        &manifest->lexicon_lookup
+    );
+    checksum = ii42_manifest_authority_object_ref(
+        checksum,
+        &manifest->prefix_lookup
+    );
+    checksum = ii42_manifest_authority_u64(
+        checksum,
+        manifest->lexicon_hash_seed
+    );
+    checksum = ii42_checksum_update(
+        checksum,
+        manifest->contract_hash,
+        sizeof(manifest->contract_hash)
+    );
+    checksum = ii42_manifest_authority_u32(checksum, manifest->segment_count);
+    for (index = 0; index < manifest->segment_count; index++)
+    {
+        uint8_t bytes[II42_SEGMENT_DESCRIPTOR_SIZE] = {0};
+
+        ii42_serialize_descriptor(bytes, &manifest->segments[index]);
+        checksum = ii42_checksum_update(checksum, bytes, sizeof(bytes));
+    }
+    if ((manifest->flags &
+         II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY) == 0)
+    {
+        for (index = 0; index < manifest->vocab_size; index++)
+        {
+            checksum = ii42_manifest_authority_u32(
+                checksum,
+                manifest->doc_frequencies[index]
+            );
+        }
+    }
+    *checksum_out = checksum == 0 ? UINT64_MAX : checksum;
+    return II42_OK;
+}
+
+bool
+ii42_segment_manifest_semantic_accelerator_eligible(
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest
+)
+{
+    return root != NULL && manifest != NULL &&
+        root->root_id == manifest->manifest_id &&
+        (manifest->flags &
+         II42_SEGMENT_MANIFEST_FLAG_SEMANTIC_ACCELERATOR) != 0 &&
+        root->active_l0.record_count == 0 &&
+        root->pending_l0.record_count == 0;
+}
+
 ii42_status
 ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
 {
@@ -2091,6 +2297,7 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
     bool has_flat_term_directory;
     bool has_lexicon_lookup;
     bool has_prefix_lookup;
+    bool has_semantic_accelerator;
     uint32_t i;
 
     if (manifest == NULL)
@@ -2146,6 +2353,9 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
     has_prefix_lookup =
         (manifest->flags &
          II42_SEGMENT_MANIFEST_FLAG_PREFIX_LOOKUP) != 0;
+    has_semantic_accelerator =
+        (manifest->flags &
+         II42_SEGMENT_MANIFEST_FLAG_SEMANTIC_ACCELERATOR) != 0;
     if ((has_flat_term_directory && has_cow_term_directory) ||
         (has_cow_term_directory &&
          manifest->doc_frequencies != NULL) ||
@@ -2164,13 +2374,13 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
         ii42_segment_object_ref_validate(
             &manifest->query_contract,
             UINT32_MAX) != II42_OK ||
-        !ii42_flag_matches_object_ref(
+        !ii42_flag_matches_inherited_object_ref(
             manifest->flags,
             II42_SEGMENT_MANIFEST_FLAG_NEUTRAL_FOLD,
             &manifest->neutral_fold,
             II42_SEGMENT_OBJECT_NEUTRAL_FOLD,
             manifest->manifest_id) ||
-        !ii42_flag_matches_object_ref(
+        !ii42_flag_matches_inherited_object_ref(
             manifest->flags,
             II42_SEGMENT_MANIFEST_FLAG_IMPACT_FOLD,
             &manifest->impact_fold,
@@ -2223,6 +2433,21 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
         (!has_prefix_lookup &&
          !ii42_segment_object_ref_is_absent(
              &manifest->prefix_lookup)))
+    {
+        return II42_ERR_FORMAT;
+    }
+    if ((has_semantic_accelerator &&
+         ((manifest->flags & II42_SEGMENT_MANIFEST_FLAG_SAE) == 0 ||
+          manifest->parent_manifest_id == 0 ||
+          !ii42_flag_matches_object_ref(
+              manifest->flags,
+              II42_SEGMENT_MANIFEST_FLAG_SEMANTIC_ACCELERATOR,
+              &manifest->semantic_accelerator_directory,
+              II42_SEGMENT_OBJECT_SEMANTIC_ACCELERATOR_DIRECTORY,
+              manifest->manifest_id))) ||
+        (!has_semantic_accelerator &&
+         !ii42_segment_object_ref_is_absent(
+             &manifest->semantic_accelerator_directory)))
     {
         return II42_ERR_FORMAT;
     }
@@ -2332,7 +2557,28 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
             &manifest->prefix_lookup) ||
         ii42_segment_object_refs_overlap(
             &manifest->lexicon_lookup,
-            &manifest->prefix_lookup))
+            &manifest->prefix_lookup) ||
+        ii42_segment_object_refs_overlap(
+            &manifest->query_contract,
+            &manifest->semantic_accelerator_directory) ||
+        ii42_segment_object_refs_overlap(
+            &manifest->term_directory,
+            &manifest->semantic_accelerator_directory) ||
+        ii42_segment_object_refs_overlap(
+            &manifest->neutral_fold,
+            &manifest->semantic_accelerator_directory) ||
+        ii42_segment_object_refs_overlap(
+            &manifest->impact_fold,
+            &manifest->semantic_accelerator_directory) ||
+        ii42_segment_object_refs_overlap(
+            &manifest->document_directory,
+            &manifest->semantic_accelerator_directory) ||
+        ii42_segment_object_refs_overlap(
+            &manifest->lexicon_lookup,
+            &manifest->semantic_accelerator_directory) ||
+        ii42_segment_object_refs_overlap(
+            &manifest->prefix_lookup,
+            &manifest->semantic_accelerator_directory))
     {
         return II42_ERR_FORMAT;
     }
@@ -2431,7 +2677,12 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
                 segment->start_block,
                 segment->block_count,
                 manifest->prefix_lookup.start_block,
-                manifest->prefix_lookup.page_count))
+                manifest->prefix_lookup.page_count) ||
+            ii42_block_ranges_overlap(
+                segment->start_block,
+                segment->block_count,
+                manifest->semantic_accelerator_directory.start_block,
+                manifest->semantic_accelerator_directory.page_count))
         {
             return II42_ERR_FORMAT;
         }
@@ -2455,18 +2706,19 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
     {
         const ii42_block_range *range =
             &manifest->retired_ranges[i];
-        const ii42_segment_object_ref *owned_refs[7] = {
+        const ii42_segment_object_ref *owned_refs[8] = {
             &manifest->query_contract,
             &manifest->term_directory,
             &manifest->neutral_fold,
             &manifest->impact_fold,
             &manifest->document_directory,
             &manifest->lexicon_lookup,
-            &manifest->prefix_lookup
+            &manifest->prefix_lookup,
+            &manifest->semantic_accelerator_directory
         };
 
         for (uint32_t owned_index = 0;
-             owned_index < 7;
+             owned_index < 8;
              owned_index++)
         {
             if (ii42_block_ranges_overlap(
@@ -2540,7 +2792,7 @@ ii42_segment_manifest_validate_published(
     uint32_t published_block_high_watermark
 )
 {
-    const ii42_segment_object_ref *owned_refs[7];
+    const ii42_segment_object_ref *owned_refs[8];
     ii42_status status;
     uint32_t i;
 
@@ -2572,7 +2824,8 @@ ii42_segment_manifest_validate_published(
     owned_refs[4] = &manifest->document_directory;
     owned_refs[5] = &manifest->lexicon_lookup;
     owned_refs[6] = &manifest->prefix_lookup;
-    for (i = 0; i < 7; i++)
+    owned_refs[7] = &manifest->semantic_accelerator_directory;
+    for (i = 0; i < 8; i++)
     {
         if (ii42_segment_object_ref_is_absent(owned_refs[i]))
         {
@@ -2615,7 +2868,7 @@ ii42_segment_manifest_validate_published(
         {
             return II42_ERR_FORMAT;
         }
-        for (owned_index = 0; owned_index < 7; owned_index++)
+        for (owned_index = 0; owned_index < 8; owned_index++)
         {
             if (!ii42_segment_object_ref_is_absent(
                     owned_refs[owned_index]) &&
@@ -2835,6 +3088,10 @@ ii42_segment_manifest_serialize(
     ii42_write_u32_le(bytes + 464, manifest->retired_range_count);
     ii42_write_u64_le(bytes + 472, retired_range_offset);
     ii42_serialize_object_ref(bytes + 480, &manifest->prefix_lookup);
+    ii42_serialize_object_ref(
+        bytes + 528,
+        &manifest->semantic_accelerator_directory
+    );
 
     for (i = 0; i < manifest->segment_count; i++)
     {
@@ -3099,7 +3356,7 @@ ii42_segment_manifest_deserialize(
         ii42_read_u32_le(bytes + 412) != 0 ||
         ii42_read_u32_le(bytes + 468) != 0 ||
         ii42_read_u32_le(bytes + 484) != 0 ||
-        ii42_read_u64_le(bytes + 528) != 0)
+        ii42_read_u64_le(bytes + 576) != 0)
     {
         return II42_ERR_FORMAT;
     }
@@ -3162,6 +3419,10 @@ ii42_segment_manifest_deserialize(
     ii42_deserialize_object_ref(
         bytes + 480,
         &manifest.prefix_lookup
+    );
+    ii42_deserialize_object_ref(
+        bytes + 528,
+        &manifest.semantic_accelerator_directory
     );
     manifest.lexicon_hash_seed = ii42_read_u64_le(bytes + 456);
     manifest.retired_range_count = ii42_read_u32_le(bytes + 464);

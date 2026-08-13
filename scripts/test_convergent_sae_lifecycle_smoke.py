@@ -390,9 +390,11 @@ def fetch_page_native_exactness_probe(
     query: str,
     *,
     disable_semantic_bmp: bool,
+    disable_fused_semantic_taat: bool = False,
     error_budget_ratio: float = 0.0,
 ) -> dict[str, Any]:
     setting = 'on' if disable_semantic_bmp else 'off'
+    fused_setting = 'on' if disable_fused_semantic_taat else 'off'
     with connection.cursor() as cursor:
         cursor.execute(
             "SELECT pg_catalog.set_config("
@@ -402,6 +404,11 @@ def fetch_page_native_exactness_probe(
             "SELECT pg_catalog.set_config("
             "'ii42.test_disable_semantic_bmp', %s, false)",
             (setting,),
+        )
+        cursor.execute(
+            "SELECT pg_catalog.set_config("
+            "'ii42.test_disable_fused_semantic_taat', %s, false)",
+            (fused_setting,),
         )
         cursor.execute(
             "SELECT pg_catalog.set_config("
@@ -449,10 +456,100 @@ def fetch_page_native_exactness_probe(
             cursor.execute(
                 'RESET ii42.test_query_semantic_error_budget_ratio'
             )
+            cursor.execute('RESET ii42.test_disable_fused_semantic_taat')
             cursor.execute('RESET ii42.test_disable_semantic_bmp')
             cursor.execute('RESET ii42.test_force_semantic_bmp')
     if row is None or not isinstance(row[0], dict):
         raise AssertionError('invalid semantic BMP exactness probe')
+    return row[0]
+
+
+def fetch_semantic_accelerator_probe(
+    connection: psycopg.Connection[Any],
+    query: str,
+    *,
+    heap_factor: float,
+    bound_residual_candidates: bool = False,
+    seed_bmp: bool = False,
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_catalog.set_config("
+            "'ii42.test_force_semantic_accelerator', 'on', false)"
+        )
+        cursor.execute(
+            "SELECT pg_catalog.set_config("
+            "'ii42.test_semantic_accelerator_heap_factor', %s, false)",
+            (str(heap_factor),),
+        )
+        cursor.execute(
+            "SELECT pg_catalog.set_config("
+            "'ii42.test_semantic_accelerator_bound_residual_candidates', "
+            "%s, false)",
+            ('on' if bound_residual_candidates else 'off',),
+        )
+        cursor.execute(
+            "SELECT pg_catalog.set_config("
+            "'ii42.test_semantic_accelerator_seed_bmp', %s, false)",
+            ('on' if seed_bmp else 'off',),
+        )
+        cursor.execute(
+            "SELECT pg_catalog.set_config("
+            "'ii42.test_force_semantic_bmp', %s, false)",
+            ('on' if seed_bmp else 'off',),
+        )
+        try:
+            cursor.execute(
+                """
+                WITH encoded AS (
+                    SELECT ii42_encode_text_internal(
+                        'convergent_sae.docs_idx'::regclass,
+                        %s
+                    ) AS value
+                ), atoms AS (
+                    SELECT
+                        array_agg(atom.value::int4 ORDER BY atom.ordinality)
+                            AS ids,
+                        array_agg(weight.value::real ORDER BY weight.ordinality)
+                            AS weights
+                    FROM encoded
+                    CROSS JOIN LATERAL jsonb_array_elements_text(
+                        encoded.value->'atoms'
+                    ) WITH ORDINALITY AS atom(value, ordinality)
+                    JOIN LATERAL jsonb_array_elements_text(
+                        encoded.value->'weights'
+                    ) WITH ORDINALITY AS weight(value, ordinality)
+                      ON weight.ordinality = atom.ordinality
+                ), requested AS (
+                    SELECT LEAST(10, count(*))::int AS k
+                    FROM convergent_sae.docs
+                )
+                SELECT convergent_sae.test_query_page_native_topk(
+                    'convergent_sae.docs_idx'::regclass,
+                    atoms.ids,
+                    atoms.weights,
+                    requested.k
+                )
+                FROM atoms, requested
+                """,
+                (query,),
+            )
+            row = cursor.fetchone()
+        finally:
+            cursor.execute('RESET ii42.test_force_semantic_bmp')
+            cursor.execute(
+                'RESET ii42.test_semantic_accelerator_seed_bmp'
+            )
+            cursor.execute(
+                'RESET '
+                'ii42.test_semantic_accelerator_bound_residual_candidates'
+            )
+            cursor.execute(
+                'RESET ii42.test_semantic_accelerator_heap_factor'
+            )
+            cursor.execute('RESET ii42.test_force_semantic_accelerator')
+    if row is None or not isinstance(row[0], dict):
+        raise AssertionError('invalid semantic accelerator probe')
     return row[0]
 
 
@@ -696,6 +793,18 @@ def semantic_completion(status: dict[str, Any]) -> dict[str, Any]:
     return completion
 
 
+def semantic_accelerator_is_ready(status: dict[str, Any]) -> bool:
+    accelerator = status['generation']['semantic_accelerator']
+    return (
+        accelerator['present'] is True
+        and accelerator['eligible'] is True
+        and accelerator['state'] == 'ready'
+        and accelerator['forward_complete'] is True
+        and int(accelerator['term_count']) > 0
+        and int(accelerator['forward_chunk_count']) > 0
+    )
+
+
 def is_converged(status: dict[str, Any]) -> bool:
     delta = status['generation']['delta']
     completion = semantic_completion(status)
@@ -708,6 +817,7 @@ def is_converged(status: dict[str, Any]) -> bool:
         and int(delta['records']) == 0
         and int(delta['active']['records']) == 0
         and int(delta['pending']['records']) == 0
+        and semantic_accelerator_is_ready(status)
     )
 
 
@@ -763,6 +873,62 @@ def maintain_once(connection: psycopg.Connection[Any]) -> str:
     if row is None:
         raise AssertionError('maintenance returned no result')
     return str(row[0])
+
+
+def configure_maintenance_budget(
+    connection: psycopg.Connection[Any],
+    value: str | None,
+) -> str:
+    with connection.cursor() as cursor:
+        if value is None:
+            cursor.execute(
+                'ALTER SYSTEM RESET ii42.maintenance_rebuild_memory_budget'
+            )
+        else:
+            cursor.execute(
+                'ALTER SYSTEM SET ii42.maintenance_rebuild_memory_budget '
+                f'= {sql_literal(value)}'
+            )
+        cursor.execute('SELECT pg_reload_conf()')
+        if cursor.fetchone() != (True,):
+            raise AssertionError('PostgreSQL did not reload maintenance budget')
+
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SHOW ii42.maintenance_rebuild_memory_budget'
+            )
+            row = cursor.fetchone()
+        if row is not None:
+            current = str(row[0])
+            if (value is None and current != '1MB') or current == value:
+                return current
+        time.sleep(0.05)
+    raise AssertionError(
+        'maintenance budget did not reload: '
+        f'expected={value}, observed={row}'
+    )
+
+
+def maintain_until_accelerator_budget_blocked(
+    connection: psycopg.Connection[Any],
+    *,
+    max_rounds: int = 24,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    phases: list[dict[str, Any]] = []
+
+    for _ in range(max_rounds):
+        result = maintain_once(connection)
+        status = fetch_status(connection)
+        phases.append({'result': result, 'status': status})
+        if 'reason=accelerator_memory_budget' in result:
+            return phases, status
+        time.sleep(0.01)
+    raise AssertionError(
+        'semantic accelerator did not reach its memory admission gate: '
+        f'{phases}'
+    )
 
 
 def wait_for_extension_pause(
@@ -936,12 +1102,7 @@ def wait_for_background_structural_convergence(
     before_primary = before_status['generation']['primary']
     before_segments = int(before_primary['segment_count'])
     before_retired_ranges = int(before_primary['retired_hint_ranges'])
-    if before_retired_ranges == 0:
-        if not is_converged(before_status):
-            raise AssertionError(
-                'structural debt disappeared before full convergence: '
-                f'{before_status}'
-            )
+    if before_retired_ranges <= 1 and is_converged(before_status):
         return 'already converged', [before_status], before_status
 
     with connection.cursor() as cursor:
@@ -967,7 +1128,10 @@ def wait_for_background_structural_convergence(
             last_identity = identity
         if (
             is_converged(status)
-            and int(primary['retired_hint_ranges']) == 0
+            # The final derived-accelerator root retires its source manifest.
+            # Keeping that single range below the normal reclaim threshold
+            # avoids a reclaim/republish loop while bounding physical drift.
+            and int(primary['retired_hint_ranges']) <= 1
             and int(primary['segment_count']) < before_segments
         ):
             return touch_result, observations, status
@@ -1044,6 +1208,14 @@ def setup(
             'CREATE FUNCTION convergent_sae.test_query_page_native_topk('
             'regclass, int4[], real[], int4) RETURNS jsonb '
             "AS '$libdir/ii42', 'ii42_test_query_page_native_topk' "
+            'LANGUAGE C STRICT'
+        )
+        cursor.execute(
+            'CREATE FUNCTION '
+            'convergent_sae.test_semantic_accelerator_publish(regclass) '
+            'RETURNS jsonb '
+            "AS '$libdir/ii42', "
+            "'ii42_test_semantic_accelerator_publish' "
             'LANGUAGE C STRICT'
         )
 
@@ -1795,12 +1967,33 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             INITIAL_ROWS[0][1],
             disable_semantic_bmp=True,
         )
+        legacy_stream_probe = fetch_page_native_exactness_probe(
+            connection,
+            INITIAL_ROWS[0][1],
+            disable_semantic_bmp=True,
+            disable_fused_semantic_taat=True,
+        )
         assert_page_native_exactness_probe(
             bmp_probe,
             fallback_probe,
             'initial publication',
         )
         gates['compact_and_streaming_scorers_match_exact_oracle'] = True
+        if not (
+            fallback_probe['term_at_a_time_query_path'] is True
+            and legacy_stream_probe['term_at_a_time_query_path'] is True
+            and fallback_probe['matched'] is True
+            and legacy_stream_probe['matched'] is True
+            and fallback_probe['page_native_doc_ids'] ==
+                legacy_stream_probe['page_native_doc_ids']
+            and fallback_probe['postings_examined'] ==
+                legacy_stream_probe['postings_examined']
+        ):
+            raise AssertionError(
+                'fused semantic TAAT parity failed: '
+                f'fused={fallback_probe}, legacy={legacy_stream_probe}'
+            )
+        gates['fused_semantic_taat_matches_materialized_stream'] = True
 
         error_budget_ratio = 1.0
         error_budget_probe = fetch_page_native_exactness_probe(
@@ -1842,8 +2035,11 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         pre_reindex_hits = fetch_hits(connection, INITIAL_ROWS[0][1])
         with connection.cursor() as cursor:
             cursor.execute('REINDEX INDEX convergent_sae.docs_idx')
-        reindexed_status = fetch_status(connection)
         reindexed_hits = fetch_hits(connection, INITIAL_ROWS[0][1])
+        reindex_maintenance, reindexed_status = maintain_until_converged(
+            connection,
+            expected_docs=len(INITIAL_ROWS),
+        )
         assert_initial_status(reindexed_status)
         if not same_hits(pre_reindex_hits, reindexed_hits):
             raise AssertionError(
@@ -1851,6 +2047,118 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 f'{pre_reindex_hits} != {reindexed_hits}'
             )
         gates['default_sae_reindex_preserves_rows_and_scores'] = True
+
+        accelerator_status = fetch_status(connection)
+        accelerator_hits = fetch_hits(connection, INITIAL_ROWS[0][1])
+        accelerator_state = accelerator_status['generation'][
+            'semantic_accelerator'
+        ]
+        if not (
+            accelerator_state['present'] is True
+            and accelerator_state['eligible'] is True
+            and accelerator_state['state'] == 'ready'
+            and int(accelerator_state['term_count']) > 0
+            and accelerator_state['forward_complete'] is True
+            and int(accelerator_state['forward_chunk_count']) > 0
+            and int(accelerator_state['bytes']) > 0
+            and same_hits(reindexed_hits, accelerator_hits)
+        ):
+            raise AssertionError(
+                'semantic accelerator publication changed authority: '
+                f'status={accelerator_state}, '
+                f'hits={accelerator_hits}'
+            )
+        gates['semantic_accelerator_publication_is_derived_only'] = True
+
+        accelerator_exact_probe = fetch_semantic_accelerator_probe(
+            connection,
+            INITIAL_ROWS[0][1],
+            heap_factor=0.0,
+        )
+        if not (
+            accelerator_exact_probe['matched'] is True
+            and accelerator_exact_probe[
+                'semantic_accelerator_attempted'
+            ] is True
+            and accelerator_exact_probe[
+                'semantic_accelerator_fallback'
+            ] is False
+            and accelerator_exact_probe[
+                'semantic_accelerator_query_path'
+            ] is True
+            and int(
+                accelerator_exact_probe['accelerator_forward_chunk_reads']
+            ) > 0
+            and int(
+                accelerator_exact_probe['accelerator_clusters_opened']
+            ) > 0
+            and int(
+                accelerator_exact_probe[
+                    'accelerator_document_refs_examined'
+                ]
+            ) > 0
+        ):
+            raise AssertionError(
+                'full-cluster accelerator route is not exact: '
+                f'{accelerator_exact_probe}'
+            )
+        gates['semantic_accelerator_full_cluster_route_is_exact'] = True
+
+        accelerator_bounded_probe = fetch_semantic_accelerator_probe(
+            connection,
+            INITIAL_ROWS[0][1],
+            heap_factor=0.7,
+            bound_residual_candidates=True,
+        )
+        if not (
+            accelerator_bounded_probe[
+                'semantic_accelerator_attempted'
+            ] is True
+            and accelerator_bounded_probe[
+                'semantic_accelerator_fallback'
+            ] is False
+            and accelerator_bounded_probe[
+                'semantic_accelerator_query_path'
+            ] is True
+            and accelerator_bounded_probe[
+                'semantic_accelerator_residual_candidates_bounded'
+            ] is True
+            and accelerator_bounded_probe['positive_topk_complete'] is True
+        ):
+            raise AssertionError(
+                'bounded accelerator residual candidate canary is invalid: '
+                f'{accelerator_bounded_probe}'
+            )
+        gates['semantic_accelerator_residual_candidate_canary_is_bounded'] = (
+            True
+        )
+
+        accelerator_seed_probe = fetch_semantic_accelerator_probe(
+            connection,
+            INITIAL_ROWS[0][1],
+            heap_factor=0.7,
+            bound_residual_candidates=True,
+            seed_bmp=True,
+        )
+        if not (
+            accelerator_seed_probe['matched'] is True
+            and accelerator_seed_probe[
+                'semantic_accelerator_attempted'
+            ] is True
+            and accelerator_seed_probe[
+                'semantic_accelerator_fallback'
+            ] is False
+            and accelerator_seed_probe[
+                'semantic_accelerator_query_path'
+            ] is False
+            and accelerator_seed_probe['semantic_bmp_attempted'] is True
+            and accelerator_seed_probe['semantic_bmp_query_path'] is True
+        ):
+            raise AssertionError(
+                'accelerator-seeded BMP did not preserve exact results: '
+                f'{accelerator_seed_probe}'
+            )
+        gates['semantic_accelerator_can_seed_exact_bmp'] = True
 
         maintenance_guard = acquire_maintenance_lock(socket_dir, port)
         with connection.cursor() as cursor:
@@ -1860,11 +2168,60 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             )
         insert_pending_status = fetch_status(connection)
         assert_pending_lexical_status(insert_pending_status)
+        insert_accelerator_state = insert_pending_status['generation'][
+            'semantic_accelerator'
+        ]
+        if not (
+            insert_accelerator_state['present'] is True
+            and insert_accelerator_state['eligible'] is False
+            and insert_accelerator_state['state'] == 'exact_fallback_l0'
+        ):
+            raise AssertionError(
+                'semantic accelerator did not fail closed for L0: '
+                f'{insert_accelerator_state}'
+            )
         insert_immediate_hits = fetch_hits(connection, INSERT_TEXT)
         insert_immediate_score = score_for_id(insert_immediate_hits, 4)
+        gates['semantic_accelerator_mutation_invalidates_derived_path'] = True
         gates['insert_is_lexically_visible_before_inference'] = True
+        configured_budget = configure_maintenance_budget(connection, '1MB')
+        if configured_budget != '1MB':
+            raise AssertionError(
+                f'invalid accelerator test budget: {configured_budget}'
+            )
         release_maintenance_lock(maintenance_guard)
         maintenance_guard = None
+
+        (
+            accelerator_budget_phases,
+            accelerator_budget_status,
+        ) = maintain_until_accelerator_budget_blocked(connection)
+        blocked_completion = semantic_completion(accelerator_budget_status)
+        blocked_accelerator = accelerator_budget_status['generation'][
+            'semantic_accelerator'
+        ]
+        if not (
+            blocked_completion['converged'] is True
+            and int(blocked_completion['pending']) == 0
+            and blocked_accelerator['state'] != 'ready'
+        ):
+            raise AssertionError(
+                'accelerator budget gate did not preserve a converged exact '
+                f'root: {accelerator_budget_status}'
+            )
+        blocked_exact_probe = fetch_page_native_exactness_probe(
+            connection,
+            INITIAL_ROWS[0][1],
+            disable_semantic_bmp=False,
+        )
+        if blocked_exact_probe['matched'] is not True:
+            raise AssertionError(
+                'accelerator budget gate changed exact query results: '
+                f'{blocked_exact_probe}'
+            )
+        runtime_after_accelerator_block = fetch_runtime_status(connection)
+        gates['semantic_accelerator_memory_budget_preserves_exact_root'] = True
+        configure_maintenance_budget(connection, None)
 
         (
             insert_touch,
@@ -1874,6 +2231,47 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             connection,
             expected_docs=4,
         )
+        insert_converged_accelerator = insert_status['generation'][
+            'semantic_accelerator'
+        ]
+        runtime_after_accelerator_rebuild = fetch_runtime_status(connection)
+        if int(runtime_after_accelerator_rebuild['runtime_runs']) != int(
+            runtime_after_accelerator_block['runtime_runs']
+        ):
+            raise AssertionError(
+                'derived accelerator rebuild reran semantic inference: '
+                f'before={runtime_after_accelerator_block}, '
+                f'after={runtime_after_accelerator_rebuild}'
+            )
+        if not semantic_accelerator_is_ready(insert_status):
+            raise AssertionError(
+                'semantic accelerator did not rebuild after convergence: '
+                f'{insert_converged_accelerator}'
+            )
+        accelerator_rebuilt_probe = fetch_semantic_accelerator_probe(
+            connection,
+            INITIAL_ROWS[0][1],
+            heap_factor=0.0,
+        )
+        if not (
+            accelerator_rebuilt_probe['matched'] is True
+            and accelerator_rebuilt_probe[
+                'semantic_accelerator_attempted'
+            ] is True
+            and accelerator_rebuilt_probe[
+                'semantic_accelerator_fallback'
+            ] is False
+            and accelerator_rebuilt_probe[
+                'semantic_accelerator_query_path'
+            ] is True
+        ):
+            raise AssertionError(
+                'rebuilt accelerator did not preserve exact results: '
+                f'{accelerator_rebuilt_probe}'
+            )
+        gates[
+            'semantic_accelerator_rebuilds_after_convergence_without_inference'
+        ] = True
         insert_complete_hits = fetch_hits(connection, INSERT_TEXT)
         insert_complete_score = score_for_id(insert_complete_hits, 4)
         if math.isclose(
@@ -2398,10 +2796,16 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             ),
             'consistency_contract': consistency_contract,
             'multicolumn_contract': multicolumn_contract,
+            'reindex_maintenance': reindex_maintenance,
             'reindexed_status': reindexed_status,
             'reindexed_hits': reindexed_hits,
+            'accelerator_status': accelerator_status,
+            'accelerator_hits': accelerator_hits,
             'insert_pending_status': insert_pending_status,
             'insert_immediate_hits': insert_immediate_hits,
+            'accelerator_budget_phases': accelerator_budget_phases,
+            'accelerator_budget_status': accelerator_budget_status,
+            'accelerator_budget_exact_probe': blocked_exact_probe,
             'insert_complete_hits': insert_complete_hits,
             'insert_touch': insert_touch,
             'insert_maintenance': insert_phases,

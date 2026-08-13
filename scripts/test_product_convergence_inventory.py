@@ -2675,10 +2675,10 @@ def check_c_contract(errors: list[str]) -> None:
         'ii42_am_reparent_pinned_maintenances': 1,
         'ii42_am_clear_pinned_maintenances': 2,
         'ii42_am_maintenance_tracking_enabled': 5,
-        'ii42_am_eventual_policy_enabled': 6,
+        'ii42_am_eventual_policy_enabled': 8,
         'ii42_am_automatic_policy_enabled': 1,
         'ii42_am_foreground_maintenance_enabled': 1,
-        'ii42_am_maintenance_codec_error': 16,
+        'ii42_am_maintenance_codec_error': 15,
     }
     maintenance_meta_callers = {
         'ii42_am_lock_append': 2,
@@ -2878,7 +2878,7 @@ def check_c_contract(errors: list[str]) -> None:
             'changed from 4'
         )
     saturating_u64_functions = (
-        ('ii42_u64_saturating_add', 45, 3, 1, 4),
+        ('ii42_u64_saturating_add', 57, 3, 1, 4),
         ('ii42_u64_saturating_mul', 5, 6, 0, 0),
     )
     for function, am_callers, build_callers, meta_callers, scheduler_callers in (

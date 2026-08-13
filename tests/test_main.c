@@ -7,11 +7,14 @@
 #include "ii42_query.h"
 #include "ii42_semantic_accelerator.h"
 #include "ii42_semantic_accelerator_builder.h"
+#include "ii42_semantic_accelerator_directory.h"
 #include "ii42_semantic_bmp.h"
+#include "ii42_semantic_forward.h"
 #include "ii42_segments.h"
 #include "ii42_storage.h"
 #include "ii42_term_cow.h"
 #include "ii42_text.h"
+#include "ii42_weighted_space_saving.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -99,6 +102,29 @@ static uint64_t
 test_term_cow_checksum(const uint8_t *bytes, size_t size)
 {
     const size_t checksum_offset = 56;
+    uint64_t checksum = UINT64_C(14695981039346656037);
+
+    for (size_t index = 0; index < size; index++)
+    {
+        uint8_t value =
+            index >= checksum_offset &&
+            index < checksum_offset + sizeof(uint64_t)
+                ? 0
+                : bytes[index];
+
+        checksum ^= value;
+        checksum *= UINT64_C(1099511628211);
+    }
+    return checksum;
+}
+
+static uint64_t
+test_semantic_accelerator_directory_checksum(
+    const uint8_t *bytes,
+    size_t size
+)
+{
+    const size_t checksum_offset = 64;
     uint64_t checksum = UINT64_C(14695981039346656037);
 
     for (size_t index = 0; index < size; index++)
@@ -1521,7 +1547,7 @@ test_segment_manifest_roundtrip_and_validation(void)
         &size
     ));
     ASSERT_TRUE(bytes != NULL);
-    ASSERT_TRUE(size > 544);
+    ASSERT_TRUE(size > 592);
     ASSERT_STATUS_OK(ii42_segment_manifest_deserialize(
         bytes,
         size,
@@ -1758,7 +1784,7 @@ test_cow_segment_manifest_roundtrip_and_validation(void)
     ));
     ASSERT_TRUE(
         size ==
-        544 +
+        592 +
         (size_t) manifest.segment_count * 120 +
         (size_t) manifest.retired_range_count * 8
     );
@@ -1805,6 +1831,414 @@ test_cow_segment_manifest_roundtrip_and_validation(void)
     free(bytes);
     ii42_segment_manifest_free(&manifest);
     ii42_segment_manifest_free(&restored);
+}
+
+static void
+test_semantic_accelerator_manifest_lifecycle(void)
+{
+    ii42_segment_manifest manifest;
+    ii42_segment_manifest restored;
+    ii42_segment_manifest descendant;
+    ii42_segment_read_root root = {0};
+    uint8_t *bytes = NULL;
+    size_t size = 0;
+    uint64_t before_checksum;
+    uint64_t after_checksum;
+
+    initialize_test_segment_manifest(&manifest);
+    ii42_segment_manifest_init(&restored);
+    ii42_segment_manifest_init(&descendant);
+    manifest.flags &= ~II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY;
+    manifest.flags |= II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY;
+    free(manifest.doc_frequencies);
+    manifest.doc_frequencies = NULL;
+    manifest.flags |= II42_SEGMENT_MANIFEST_FLAG_SEMANTIC_ACCELERATOR;
+    initialize_test_object_ref(
+        &manifest.semantic_accelerator_directory,
+        II42_SEGMENT_OBJECT_SEMANTIC_ACCELERATOR_DIRECTORY,
+        62,
+        1,
+        manifest.manifest_id,
+        manifest.manifest_id
+    );
+    ASSERT_STATUS_OK(ii42_segment_manifest_validate(&manifest));
+    ASSERT_STATUS_OK(ii42_segment_manifest_authority_checksum(
+        &manifest,
+        &before_checksum
+    ));
+    ASSERT_STATUS_OK(ii42_segment_manifest_serialize(
+        &manifest,
+        &bytes,
+        &size
+    ));
+    ASSERT_STATUS_OK(ii42_segment_manifest_deserialize(
+        bytes,
+        size,
+        &restored
+    ));
+    ASSERT_TRUE(ii42_segment_object_ref_equal(
+        &manifest.semantic_accelerator_directory,
+        &restored.semantic_accelerator_directory
+    ));
+    ASSERT_STATUS_OK(ii42_segment_manifest_authority_checksum(
+        &restored,
+        &after_checksum
+    ));
+    ASSERT_TRUE(before_checksum == after_checksum);
+
+    root.root_id = manifest.manifest_id;
+    root.next_segment_id = manifest.manifest_id + 1;
+    ASSERT_STATUS_OK(ii42_segment_manifest_build_identity(
+        &root,
+        &manifest,
+        &descendant
+    ));
+    ASSERT_TRUE(
+        (descendant.flags &
+         II42_SEGMENT_MANIFEST_FLAG_SEMANTIC_ACCELERATOR) == 0
+    );
+    ASSERT_TRUE(
+        descendant.semantic_accelerator_directory.object_kind ==
+        II42_SEGMENT_OBJECT_INVALID
+    );
+    ASSERT_TRUE(descendant.retired_range_count == 0);
+    ASSERT_TRUE(descendant.retired_ranges == NULL);
+    ASSERT_STATUS_OK(ii42_segment_manifest_authority_checksum(
+        &descendant,
+        &after_checksum
+    ));
+    ASSERT_TRUE(before_checksum == after_checksum);
+
+    ASSERT_TRUE(ii42_segment_manifest_semantic_accelerator_eligible(
+        &root,
+        &manifest
+    ));
+    root.active_l0.record_count = 1;
+    ASSERT_TRUE(!ii42_segment_manifest_semantic_accelerator_eligible(
+        &root,
+        &manifest
+    ));
+    root.active_l0.record_count = 0;
+    root.pending_l0.record_count = 1;
+    ASSERT_TRUE(!ii42_segment_manifest_semantic_accelerator_eligible(
+        &root,
+        &manifest
+    ));
+
+    free(bytes);
+    ii42_segment_manifest_free(&descendant);
+    ii42_segment_manifest_free(&restored);
+    ii42_segment_manifest_free(&manifest);
+}
+
+static void
+test_semantic_accelerator_directory_roundtrip(void)
+{
+    ii42_semantic_accelerator_directory directory;
+    ii42_semantic_accelerator_directory restored;
+    uint8_t *bytes = NULL;
+    size_t size = 0;
+
+    ii42_semantic_accelerator_directory_init(&directory);
+    ii42_semantic_accelerator_directory_init(&restored);
+    directory.source_manifest_id = 41;
+    directory.source_authority_checksum = UINT64_C(0x1020304050607080);
+    directory.owner_manifest_id = 42;
+    directory.document_count = 1000;
+    directory.vocab_size = 128;
+    directory.term_count = 2;
+    directory.forward_chunk_count = 2;
+    directory.forward_document_shift = 9;
+    directory.builder_policy_id =
+        II42_SEMANTIC_ACCELERATOR_CURRENT_POLICY;
+    directory.retained_document_cap =
+        II42_SEMANTIC_ACCELERATOR_RETAINED_DOCUMENT_CAP;
+    directory.terms = calloc(directory.term_count, sizeof(*directory.terms));
+    directory.forward_chunks = calloc(
+        directory.forward_chunk_count,
+        sizeof(*directory.forward_chunks)
+    );
+    ASSERT_TRUE(directory.terms != NULL && directory.forward_chunks != NULL);
+    directory.terms[0].term_id = 7;
+    initialize_test_object_ref(
+        &directory.terms[0].term_object,
+        II42_SEGMENT_OBJECT_SEMANTIC_ACCELERATOR_TERM,
+        90,
+        3,
+        directory.terms[0].term_id + 1,
+        UINT64_C(0x107)
+    );
+    directory.terms[0].term_object.owner_manifest_id =
+        directory.owner_manifest_id;
+    directory.terms[1].term_id = 29;
+    initialize_test_object_ref(
+        &directory.terms[1].term_object,
+        II42_SEGMENT_OBJECT_SEMANTIC_ACCELERATOR_TERM,
+        100,
+        2,
+        directory.terms[1].term_id + 1,
+        UINT64_C(0x129)
+    );
+    directory.terms[1].term_object.owner_manifest_id =
+        directory.owner_manifest_id;
+    directory.forward_chunks[0].first_document = 0;
+    directory.forward_chunks[0].document_count = 512;
+    initialize_test_object_ref(
+        &directory.forward_chunks[0].forward_object,
+        II42_SEGMENT_OBJECT_SEMANTIC_ACCELERATOR_FORWARD,
+        110,
+        4,
+        1,
+        UINT64_C(0x201)
+    );
+    directory.forward_chunks[0].forward_object.owner_manifest_id =
+        directory.owner_manifest_id;
+    directory.forward_chunks[1].first_document = 512;
+    directory.forward_chunks[1].document_count = 488;
+    initialize_test_object_ref(
+        &directory.forward_chunks[1].forward_object,
+        II42_SEGMENT_OBJECT_SEMANTIC_ACCELERATOR_FORWARD,
+        120,
+        4,
+        2,
+        UINT64_C(0x202)
+    );
+    directory.forward_chunks[1].forward_object.owner_manifest_id =
+        directory.owner_manifest_id;
+
+    ASSERT_STATUS_OK(ii42_semantic_accelerator_directory_validate(
+        &directory
+    ));
+    ASSERT_STATUS_OK(ii42_semantic_accelerator_directory_serialize(
+        &directory,
+        &bytes,
+        &size
+    ));
+    ASSERT_STATUS_OK(ii42_semantic_accelerator_directory_deserialize(
+        bytes,
+        size,
+        &restored
+    ));
+    ASSERT_TRUE(restored.source_manifest_id == 41);
+    ASSERT_TRUE(restored.owner_manifest_id == 42);
+    ASSERT_TRUE(restored.term_count == 2);
+    ASSERT_TRUE(restored.forward_chunk_count == 2);
+    ASSERT_TRUE(ii42_semantic_accelerator_directory_is_current(&restored));
+    ASSERT_TRUE(
+        restored.retained_document_cap ==
+        II42_SEMANTIC_ACCELERATOR_RETAINED_DOCUMENT_CAP
+    );
+    ASSERT_TRUE(ii42_semantic_accelerator_directory_has_complete_forward(
+        &restored
+    ));
+    ASSERT_TRUE(
+        ii42_semantic_accelerator_directory_find(&restored, 29) != NULL
+    );
+    ASSERT_TRUE(
+        ii42_semantic_accelerator_directory_find(&restored, 8) == NULL
+    );
+    ASSERT_TRUE(
+        ii42_semantic_accelerator_directory_find_forward(
+            &restored,
+            700
+        ) == &restored.forward_chunks[1]
+    );
+
+    test_write_u16_le(bytes + 4, 2);
+    memset(bytes + 72, 0, 8);
+    test_write_u64_le(bytes + 64, 0);
+    test_write_u64_le(
+        bytes + 64,
+        test_semantic_accelerator_directory_checksum(bytes, size)
+    );
+    ASSERT_STATUS_OK(ii42_semantic_accelerator_directory_deserialize(
+        bytes,
+        size,
+        &restored
+    ));
+    ASSERT_TRUE(restored.builder_policy_id == 0);
+    ASSERT_TRUE(restored.retained_document_cap == 0);
+    ASSERT_TRUE(!ii42_semantic_accelerator_directory_is_current(&restored));
+    ASSERT_TRUE(!ii42_semantic_accelerator_directory_has_complete_forward(
+        &restored
+    ));
+
+    bytes[size - 1] ^= 0x01U;
+    ASSERT_TRUE(ii42_semantic_accelerator_directory_deserialize(
+        bytes,
+        size,
+        &restored
+    ) == II42_ERR_FORMAT);
+
+    free(bytes);
+    ii42_semantic_accelerator_directory_free(&restored);
+    ii42_semantic_accelerator_directory_free(&directory);
+}
+
+static void
+test_semantic_forward_chunk_roundtrip(void)
+{
+    const uint32_t row_offsets[] = {0, 3, 4, 6};
+    const uint32_t term_ids[] = {2, 7, 7, 7, 1, 9};
+    const double contributions[] = {
+        0.5,
+        1.0,
+        -0.25,
+        2.0,
+        3.0,
+        4.0
+    };
+    const uint8_t operations[] = {
+        II42_SEMANTIC_FORWARD_FLOAT_IMPACT,
+        II42_SEMANTIC_FORWARD_DOUBLE_PRODUCT,
+        II42_SEMANTIC_FORWARD_FLOAT_IMPACT,
+        II42_SEMANTIC_FORWARD_FLOAT_IMPACT,
+        II42_SEMANTIC_FORWARD_DOUBLE_PRODUCT,
+        II42_SEMANTIC_FORWARD_FLOAT_IMPACT
+    };
+    const uint32_t query_ids[] = {1, 7, 9};
+    const float query_weights[] = {1.0f, 2.0f, 0.5f};
+    const uint32_t ordered_query_ids[] = {7, 2, 7};
+    const float ordered_query_weights[] = {2.0f, 3.0f, -1.0f};
+    ii42_semantic_forward_chunk chunk;
+    ii42_semantic_forward_chunk restored;
+    ii42_semantic_forward_header header;
+    uint8_t *bytes = NULL;
+    size_t size = 0;
+    float score = 0.0f;
+
+    ii42_semantic_forward_chunk_init(&chunk);
+    ii42_semantic_forward_chunk_init(&restored);
+    chunk.source_authority_checksum = UINT64_C(0x1122334455667788);
+    chunk.first_document = 100;
+    chunk.document_count = 3;
+    chunk.posting_count = 6;
+    chunk.row_offsets = (uint32_t *) row_offsets;
+    chunk.term_ids = (uint32_t *) term_ids;
+    chunk.operations = (uint8_t *) operations;
+    chunk.contributions = (double *) contributions;
+    ASSERT_STATUS_OK(ii42_semantic_forward_chunk_serialize(
+        &chunk,
+        &bytes,
+        &size
+    ));
+    ASSERT_STATUS_OK(ii42_semantic_forward_header_deserialize(
+        bytes,
+        ii42_semantic_forward_header_size(),
+        size,
+        chunk.source_authority_checksum,
+        &header
+    ));
+    ASSERT_TRUE(header.first_document == chunk.first_document);
+    ASSERT_TRUE(header.document_count == chunk.document_count);
+    ASSERT_TRUE(header.posting_count == chunk.posting_count);
+    ASSERT_TRUE(
+        header.row_offsets_offset == ii42_semantic_forward_header_size()
+    );
+    ASSERT_TRUE(
+        header.term_ids_offset == header.row_offsets_offset +
+            ((size_t) chunk.document_count + 1U) * sizeof(uint32_t)
+    );
+    ASSERT_STATUS_OK(ii42_semantic_forward_chunk_deserialize(
+        bytes,
+        size,
+        chunk.source_authority_checksum,
+        &restored
+    ));
+    ASSERT_STATUS_OK(ii42_semantic_forward_chunk_score(
+        &restored,
+        100,
+        query_ids,
+        query_weights,
+        3,
+        &score
+    ));
+    ASSERT_TRUE(fabsf(score - 1.5f) < 1e-6f);
+    ASSERT_STATUS_OK(ii42_semantic_forward_chunk_score_sorted(
+        &restored,
+        100,
+        query_ids,
+        query_weights,
+        3,
+        &score
+    ));
+    ASSERT_TRUE(fabsf(score - 1.5f) < 1e-6f);
+    ASSERT_STATUS_OK(ii42_semantic_forward_chunk_score(
+        &restored,
+        101,
+        query_ids,
+        query_weights,
+        3,
+        &score
+    ));
+    ASSERT_TRUE(fabsf(score - 4.0f) < 1e-6f);
+    ASSERT_STATUS_OK(ii42_semantic_forward_chunk_score(
+        &restored,
+        102,
+        query_ids,
+        query_weights,
+        3,
+        &score
+    ));
+    ASSERT_TRUE(fabsf(score - 5.0f) < 1e-6f);
+    ASSERT_STATUS_OK(ii42_semantic_forward_chunk_score(
+        &restored,
+        100,
+        ordered_query_ids,
+        ordered_query_weights,
+        3,
+        &score
+    ));
+    ASSERT_TRUE(fabsf(score - 2.25f) < 1e-6f);
+    ASSERT_STATUS_OK(ii42_semantic_forward_score_row_sorted(
+        restored.term_ids,
+        restored.operations,
+        restored.contributions,
+        restored.row_offsets[1] - restored.row_offsets[0],
+        query_ids,
+        query_weights,
+        3,
+        &score
+    ));
+    ASSERT_TRUE(fabsf(score - 1.5f) < 1e-6f);
+    ASSERT_STATUS_OK(ii42_semantic_forward_score_row(
+        restored.term_ids,
+        restored.operations,
+        restored.contributions,
+        restored.row_offsets[1] - restored.row_offsets[0],
+        ordered_query_ids,
+        ordered_query_weights,
+        3,
+        &score
+    ));
+    ASSERT_TRUE(fabsf(score - 2.25f) < 1e-6f);
+    bytes[4] ^= UINT8_C(0x01);
+    ASSERT_TRUE(ii42_semantic_forward_header_deserialize(
+        bytes,
+        ii42_semantic_forward_header_size(),
+        size,
+        chunk.source_authority_checksum,
+        &header
+    ) == II42_ERR_FORMAT);
+    bytes[4] ^= UINT8_C(0x01);
+    ASSERT_TRUE(ii42_semantic_forward_header_deserialize(
+        bytes,
+        ii42_semantic_forward_header_size(),
+        size - 1U,
+        chunk.source_authority_checksum,
+        &header
+    ) == II42_ERR_FORMAT);
+    bytes[size - 1U] ^= UINT8_C(0x01);
+    ASSERT_TRUE(ii42_semantic_forward_chunk_deserialize(
+        bytes,
+        size,
+        chunk.source_authority_checksum,
+        &restored
+    ) == II42_ERR_FORMAT);
+
+    free(bytes);
+    ii42_semantic_forward_chunk_free(&restored);
+    ii42_semantic_forward_chunk_init(&chunk);
 }
 
 static void
@@ -15641,10 +16075,10 @@ test_semantic_accelerator_geometric_builder(void)
 {
     const uint32_t document_frequencies[] = {10, 1, 8, 0, 1};
     const uint32_t ids_0[] = {0, 1, 4};
-    const uint32_t ids_1[] = {0, 1, 5};
+    const uint32_t ids_1[] = {2, 3, 5};
     const uint32_t ids_2[] = {0, 1, 6};
     const uint32_t ids_3[] = {2, 3, 4};
-    const uint32_t ids_4[] = {2, 3, 5};
+    const uint32_t ids_4[] = {0, 1, 5};
     const uint32_t ids_5[] = {2, 3, 6};
     const float impacts_0[] = {1.0f, 0.9f, 0.1f};
     const float impacts_1[] = {0.9f, 1.0f, 0.2f};
@@ -15729,17 +16163,23 @@ test_semantic_accelerator_geometric_builder(void)
             &first.clusters[cluster];
         const ii42_semantic_accelerator_cluster_input *b =
             &second.clusters[cluster];
+        bool even_document_cluster;
 
         ASSERT_TRUE(a->document_count == b->document_count);
         ASSERT_TRUE(a->summary_count == b->summary_count);
         ASSERT_TRUE(a->document_count > 0);
         ASSERT_TRUE(a->summary_count > 0);
+        even_document_cluster = (a->document_ids[0] & 1U) == 0;
         for (uint32_t position = 0;
              position < a->document_count;
              position++)
         {
             ASSERT_TRUE(a->document_ids[position] ==
                 b->document_ids[position]);
+            ASSERT_TRUE(
+                ((a->document_ids[position] & 1U) == 0) ==
+                even_document_cluster
+            );
             if (position > 0)
             {
                 ASSERT_TRUE(a->document_ids[position - 1U] <
@@ -15903,19 +16343,33 @@ test_semantic_accelerator_roundtrip_and_search(void)
     };
     ii42_semantic_accelerator_index index;
     ii42_semantic_accelerator_index restored;
+    ii42_semantic_accelerator_index term_indexes[2];
+    const ii42_semantic_accelerator_index *term_index_refs[2];
     ii42_semantic_accelerator_stats stats;
     ii42_semantic_accelerator_stats restored_stats;
+    ii42_semantic_accelerator_stats split_stats;
+    ii42_semantic_accelerator_stats block_stats;
     ii42_topk_result result;
     ii42_topk_result restored_result;
+    ii42_topk_result split_result;
+    ii42_topk_result block_result;
     uint8_t *serialized = NULL;
     size_t serialized_size = 0;
 
     ii42_semantic_accelerator_index_init(&index);
     ii42_semantic_accelerator_index_init(&restored);
+    ii42_semantic_accelerator_index_init(&term_indexes[0]);
+    ii42_semantic_accelerator_index_init(&term_indexes[1]);
+    term_index_refs[0] = &term_indexes[0];
+    term_index_refs[1] = &term_indexes[1];
     memset(&stats, 0, sizeof(stats));
     memset(&restored_stats, 0, sizeof(restored_stats));
+    memset(&split_stats, 0, sizeof(split_stats));
+    memset(&block_stats, 0, sizeof(block_stats));
     memset(&result, 0, sizeof(result));
     memset(&restored_result, 0, sizeof(restored_result));
+    memset(&split_result, 0, sizeof(split_result));
+    memset(&block_result, 0, sizeof(block_result));
     ASSERT_STATUS_OK(ii42_semantic_accelerator_index_build(
         UINT64_C(0x1020304050607080),
         6,
@@ -15972,6 +16426,42 @@ test_semantic_accelerator_roundtrip_and_search(void)
     ASSERT_TRUE(stats.clusters_skipped == 1);
     ASSERT_TRUE(stats.documents_scored == 5);
     ASSERT_TRUE(stats.duplicate_documents_skipped == 1);
+    ASSERT_STATUS_OK(ii42_semantic_accelerator_index_build(
+        index.source_root_checksum,
+        index.document_count,
+        &terms[0],
+        1,
+        &term_indexes[0]
+    ));
+    ASSERT_STATUS_OK(ii42_semantic_accelerator_index_build(
+        index.source_root_checksum,
+        index.document_count,
+        &terms[1],
+        1,
+        &term_indexes[1]
+    ));
+    ASSERT_STATUS_OK(ii42_semantic_accelerator_topk_many(
+        term_index_refs,
+        2,
+        query_ids,
+        query_weights,
+        2,
+        3,
+        &options,
+        test_semantic_accelerator_score,
+        &scores,
+        &split_result,
+        &split_stats
+    ));
+    ASSERT_TRUE(split_result.len == result.len);
+    for (size_t rank = 0; rank < result.len; rank++)
+    {
+        ASSERT_TRUE(split_result.doc_ids[rank] == result.doc_ids[rank]);
+        ASSERT_TRUE(fabsf(
+            split_result.scores[rank] - result.scores[rank]
+        ) < 1e-6f);
+    }
+    ASSERT_TRUE(split_stats.documents_scored == stats.documents_scored);
     ASSERT_STATUS_OK(ii42_semantic_accelerator_serialize(
         &index,
         &serialized,
@@ -16008,6 +16498,38 @@ test_semantic_accelerator_roundtrip_and_search(void)
         ASSERT_TRUE(fabsf(
             restored_result.scores[rank] - result.scores[rank]
         ) < 1e-6f);
+    }
+    {
+        ii42_semantic_accelerator_options block_options = options;
+
+        block_options.document_shift = 3;
+        block_options.heap_factor = 0.0f;
+        ASSERT_STATUS_OK(ii42_semantic_accelerator_topk_many(
+            term_index_refs,
+            2,
+            query_ids,
+            query_weights,
+            2,
+            3,
+            &block_options,
+            test_semantic_accelerator_score,
+            &scores,
+            &block_result,
+            &block_stats
+        ));
+        ASSERT_TRUE(block_result.len == result.len);
+        for (size_t rank = 0; rank < result.len; rank++)
+        {
+            ASSERT_TRUE(block_result.doc_ids[rank] == result.doc_ids[rank]);
+            ASSERT_TRUE(fabsf(
+                block_result.scores[rank] - result.scores[rank]
+            ) < 1e-6f);
+        }
+        ASSERT_TRUE(block_stats.clusters_opened == 4);
+        ASSERT_TRUE(block_stats.clusters_skipped == 0);
+        ASSERT_TRUE(block_stats.documents_scored == 6);
+        ASSERT_TRUE(block_stats.duplicate_documents_skipped == 2);
+        ASSERT_TRUE(block_stats.block_major_query);
     }
     serialized[serialized_size - 1U] ^= UINT8_C(1);
     ASSERT_TRUE(ii42_semantic_accelerator_deserialize(
@@ -16086,8 +16608,12 @@ test_semantic_accelerator_roundtrip_and_search(void)
     ) == II42_ERR_FORMAT);
     ASSERT_TRUE(restored_result.len == 0);
     free(serialized);
+    ii42_topk_result_free(&block_result);
+    ii42_topk_result_free(&split_result);
     ii42_topk_result_free(&restored_result);
     ii42_topk_result_free(&result);
+    ii42_semantic_accelerator_index_free(&term_indexes[1]);
+    ii42_semantic_accelerator_index_free(&term_indexes[0]);
     ii42_semantic_accelerator_index_free(&restored);
     ii42_semantic_accelerator_index_free(&index);
 }
@@ -16289,6 +16815,75 @@ test_semantic_accelerator_empty_and_duplicate_query(void)
     ii42_semantic_accelerator_index_free(&empty);
 }
 
+static void
+test_semantic_accelerator_workspace_estimate(void)
+{
+    uint64_t fixed = UINT64_C(64) * 1024 * 1024;
+    uint64_t estimate = ii42_semantic_accelerator_workspace_estimate(
+        100,
+        80,
+        10
+    );
+
+    ASSERT_TRUE(
+        estimate == fixed + UINT64_C(100) * 8 +
+            UINT64_C(80) * 28 + UINT64_C(10) * 96
+    );
+    ASSERT_TRUE(
+        ii42_semantic_accelerator_workspace_estimate(
+            UINT64_MAX,
+            UINT64_MAX,
+            UINT64_MAX
+        ) == UINT64_MAX
+    );
+}
+
+static void
+test_weighted_space_saving_bounds(void)
+{
+    ii42_weighted_space_saving summary;
+    double exact[256] = {0};
+    uint32_t state = UINT32_C(0x12345678);
+
+    ii42_weighted_space_saving_init_empty(&summary);
+    ASSERT_STATUS_OK(ii42_weighted_space_saving_init(&summary, 16));
+    for (size_t update = 0; update < 10000; update++)
+    {
+        uint32_t item;
+        double weight;
+
+        state = state * UINT32_C(1664525) + UINT32_C(1013904223);
+        item = (state >> 16) & UINT32_C(255);
+        weight = (double) ((state & UINT32_C(7)) + 1U) / 8.0;
+        exact[item] += weight;
+        ASSERT_STATUS_OK(ii42_weighted_space_saving_offer(
+            &summary,
+            item,
+            weight
+        ));
+    }
+    ASSERT_TRUE(summary.len == 16);
+    ASSERT_TRUE(summary.replacements > 0);
+    ASSERT_TRUE(summary.maximum_error <= summary.total_weight / 16.0);
+    for (size_t index = 0; index < summary.len; index++)
+    {
+        const ii42_weighted_space_saving_counter *counter =
+            &summary.counters[index];
+
+        ASSERT_TRUE(counter->estimate + 1e-9 >= exact[counter->item]);
+        ASSERT_TRUE(
+            counter->estimate - counter->error <=
+                exact[counter->item] + 1e-9
+        );
+        ASSERT_TRUE(summary.heap[counter->heap_position] == index);
+    }
+    ASSERT_TRUE(
+        ii42_weighted_space_saving_offer(&summary, 1, 0.0) ==
+            II42_ERR_INVALID
+    );
+    ii42_weighted_space_saving_free(&summary);
+}
+
 int
 main(void)
 {
@@ -16301,6 +16896,8 @@ main(void)
     test_semantic_accelerator_roundtrip_and_search();
     test_semantic_accelerator_candidate_oversampling();
     test_semantic_accelerator_empty_and_duplicate_query();
+    test_semantic_accelerator_workspace_estimate();
+    test_weighted_space_saving_bounds();
     test_block_range_inventory_classifies_physical_debt();
     test_segment_page_header_roundtrip_and_validation();
     test_active_l0_header_and_frontier_validation();
@@ -16308,6 +16905,9 @@ main(void)
     test_segment_read_root_validation();
     test_segment_manifest_roundtrip_and_validation();
     test_cow_segment_manifest_roundtrip_and_validation();
+    test_semantic_accelerator_manifest_lifecycle();
+    test_semantic_accelerator_directory_roundtrip();
+    test_semantic_forward_chunk_roundtrip();
     test_segment_manifest_published_closure();
     test_segment_query_contract_roundtrip();
     test_lexical_catalog_roundtrip_and_validation();

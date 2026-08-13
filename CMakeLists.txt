@@ -96,6 +96,9 @@ add_library(
     src/ii42_query.c
     src/ii42_semantic_accelerator.c
     src/ii42_semantic_accelerator_builder.c
+    src/ii42_semantic_accelerator_directory.c
+    src/ii42_semantic_forward.c
+    src/ii42_weighted_space_saving.c
     src/ii42_semantic_bmp.c
     src/ii42_segments.c
     src/ii42_term_cow.c

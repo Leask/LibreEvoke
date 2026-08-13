@@ -120,6 +120,30 @@ an automatic rebuild-like action exceeds
 `ii42.maintenance_rebuild_memory_budget`, it preserves the readable root and
 reports a blocker instead of forcing host swap.
 
+The semantic query accelerator is disposable derived data, not another
+mutation lifecycle. A worker may publish it only after lexical and semantic
+segments have converged and L0 is empty. Publication reads existing completed
+postings and never reruns the encoder. The worker estimates its snapshot,
+transpose, document, and summary workspace before loading the sealed snapshot;
+if the estimate exceeds the same maintenance budget it reports
+`accelerator_memory_budget`, leaves the exact root queryable, and relies on
+normal periodic reconciliation rather than an immediate retry loop. Any root
+mutation clears the accelerator reference atomically. Later convergence may
+derive a replacement for the new root.
+
+The accelerator directory records a builder-policy identity and its retained-
+document bound. The current term-local centroid policy retains at most 1,000
+documents per selected term. A missing or older identity is reported as
+`stale_policy`, is excluded from approximate execution, and is replaced by the
+same worker path. The old directory and children enter the normal manifest
+retirement inventory after replacement. If a fragmented legacy artifact
+cannot fit in that bounded inventory, publication briefly takes the existing
+reader fence and transfers its old page ranges through the normal FSM handoff.
+Small and current artifacts stay on the ordinary lock-light path. Initial
+`CREATE INDEX` and `REINDEX` publish only the exact root; they do not retain
+corpus-sized build sources to construct this disposable artifact
+synchronously.
+
 ## Restart And Replication
 
 WAL carries relation pages and root publication. Restart rebuilds disposable

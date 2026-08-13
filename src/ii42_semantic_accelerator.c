@@ -21,6 +21,18 @@ typedef struct ii42_semantic_accelerator_ranked_cluster
     float score;
 } ii42_semantic_accelerator_ranked_cluster;
 
+typedef struct ii42_semantic_accelerator_block_ref
+{
+    const ii42_semantic_accelerator_index *index;
+    const ii42_semantic_accelerator_cluster *cluster;
+} ii42_semantic_accelerator_block_ref;
+
+typedef struct ii42_semantic_accelerator_ranked_block
+{
+    uint32_t block_id;
+    float score;
+} ii42_semantic_accelerator_ranked_block;
+
 static void
 ii42_semantic_accelerator_write_u16(uint8_t *bytes, uint16_t value)
 {
@@ -177,6 +189,27 @@ ii42_semantic_accelerator_compare_cluster_score(
     }
     return (a->cluster_index > b->cluster_index) -
         (a->cluster_index < b->cluster_index);
+}
+
+static int
+ii42_semantic_accelerator_compare_block_score(
+    const void *left,
+    const void *right
+)
+{
+    const ii42_semantic_accelerator_ranked_block *a = left;
+    const ii42_semantic_accelerator_ranked_block *b = right;
+
+    if (a->score > b->score)
+    {
+        return -1;
+    }
+    if (a->score < b->score)
+    {
+        return 1;
+    }
+    return (a->block_id > b->block_id) -
+        (a->block_id < b->block_id);
 }
 
 static const ii42_semantic_accelerator_term *
@@ -1001,9 +1034,331 @@ ii42_semantic_accelerator_cluster_score(
     return score > FLT_MAX ? INFINITY : (float) score;
 }
 
+static ii42_status
+ii42_semantic_accelerator_topk_blocks(
+    const ii42_semantic_accelerator_index *const *indexes,
+    size_t index_count,
+    const ii42_semantic_accelerator_query_term *query,
+    size_t query_count,
+    const ii42_semantic_accelerator_query_term *selected,
+    size_t selected_count,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t original_query_count,
+    size_t k,
+    size_t candidate_capacity,
+    const ii42_semantic_accelerator_options *options,
+    ii42_semantic_accelerator_score_cb score_document,
+    void *score_context,
+    ii42_topk_result *result_out,
+    ii42_semantic_accelerator_stats *stats,
+    bool *supported_out
+)
+{
+    ii42_semantic_accelerator_block_ref *refs = NULL;
+    ii42_semantic_accelerator_ranked_block *ranked = NULL;
+    uint32_t *ref_counts = NULL;
+    uint32_t *ref_offsets = NULL;
+    uint32_t *ref_cursors = NULL;
+    float *block_scores = NULL;
+    uint8_t *visited = NULL;
+    ii42_topk_accumulator topk;
+    uint32_t documents_per_block;
+    uint32_t block_count;
+    uint64_t total_refs = 0;
+    ii42_status status = II42_OK;
+
+    memset(&topk, 0, sizeof(topk));
+    *supported_out = false;
+    if (options->document_shift == 0 || options->document_shift > 30)
+    {
+        return II42_OK;
+    }
+    documents_per_block = UINT32_C(1) << options->document_shift;
+    block_count = (uint32_t) (
+        ((uint64_t) indexes[0]->document_count + documents_per_block - 1U) /
+        documents_per_block
+    );
+    ref_counts = calloc(block_count, sizeof(*ref_counts));
+    ref_offsets = calloc((size_t) block_count + 1U, sizeof(*ref_offsets));
+    ref_cursors = calloc(block_count, sizeof(*ref_cursors));
+    block_scores = calloc(block_count, sizeof(*block_scores));
+    ranked = calloc(block_count, sizeof(*ranked));
+    if (ref_counts == NULL || ref_offsets == NULL || ref_cursors == NULL ||
+        block_scores == NULL || ranked == NULL)
+    {
+        status = II42_ERR_NOMEM;
+        goto cleanup;
+    }
+    for (size_t selected_index = 0;
+         selected_index < selected_count;
+         selected_index++)
+    {
+        const ii42_semantic_accelerator_index *index = NULL;
+        const ii42_semantic_accelerator_term *term = NULL;
+
+        if (selected[selected_index].weight == 0.0f)
+        {
+            continue;
+        }
+        for (size_t index_position = 0;
+             index_position < index_count;
+             index_position++)
+        {
+            term = ii42_semantic_accelerator_find_term(
+                indexes[index_position],
+                selected[selected_index].term_id
+            );
+            if (term != NULL)
+            {
+                index = indexes[index_position];
+                break;
+            }
+        }
+        if (term == NULL)
+        {
+            continue;
+        }
+        for (uint32_t offset = 0; offset < term->cluster_count; offset++)
+        {
+            const ii42_semantic_accelerator_cluster *cluster =
+                &index->clusters[term->first_cluster + offset];
+            uint32_t first_document;
+            uint32_t last_document;
+            uint32_t block;
+            float score;
+
+            if (cluster->document_count == 0)
+            {
+                goto cleanup;
+            }
+            first_document = index->document_ids[cluster->first_document];
+            last_document = index->document_ids[
+                cluster->first_document + cluster->document_count - 1U
+            ];
+            block = first_document >> options->document_shift;
+            if (block >= block_count ||
+                last_document >> options->document_shift != block ||
+                ref_counts[block] == UINT32_MAX)
+            {
+                goto cleanup;
+            }
+            score = ii42_semantic_accelerator_cluster_score(
+                index,
+                cluster,
+                query,
+                query_count,
+                stats
+            );
+            if (!isfinite(score))
+            {
+                status = II42_ERR_RANGE;
+                goto cleanup;
+            }
+            block_scores[block] = block_scores[block] > FLT_MAX - score
+                ? FLT_MAX
+                : block_scores[block] + score;
+            ref_counts[block]++;
+            total_refs++;
+            if (total_refs > SIZE_MAX / sizeof(*refs))
+            {
+                status = II42_ERR_RANGE;
+                goto cleanup;
+            }
+        }
+    }
+    if (total_refs == 0)
+    {
+        goto cleanup;
+    }
+    refs = malloc((size_t) total_refs * sizeof(*refs));
+    if (refs == NULL)
+    {
+        status = II42_ERR_NOMEM;
+        goto cleanup;
+    }
+    for (uint32_t block = 0; block < block_count; block++)
+    {
+        if (UINT32_MAX - ref_offsets[block] < ref_counts[block])
+        {
+            status = II42_ERR_RANGE;
+            goto cleanup;
+        }
+        ref_offsets[block + 1U] = ref_offsets[block] + ref_counts[block];
+        ref_cursors[block] = ref_offsets[block];
+        ranked[block].block_id = block;
+        ranked[block].score = block_scores[block];
+    }
+    for (size_t selected_index = 0;
+         selected_index < selected_count;
+         selected_index++)
+    {
+        const ii42_semantic_accelerator_index *index = NULL;
+        const ii42_semantic_accelerator_term *term = NULL;
+
+        if (selected[selected_index].weight == 0.0f)
+        {
+            continue;
+        }
+        for (size_t index_position = 0;
+             index_position < index_count;
+             index_position++)
+        {
+            term = ii42_semantic_accelerator_find_term(
+                indexes[index_position],
+                selected[selected_index].term_id
+            );
+            if (term != NULL)
+            {
+                index = indexes[index_position];
+                break;
+            }
+        }
+        if (term == NULL)
+        {
+            continue;
+        }
+        for (uint32_t offset = 0; offset < term->cluster_count; offset++)
+        {
+            const ii42_semantic_accelerator_cluster *cluster =
+                &index->clusters[term->first_cluster + offset];
+            uint32_t first_document =
+                index->document_ids[cluster->first_document];
+            uint32_t block = first_document >> options->document_shift;
+            uint32_t cursor = ref_cursors[block]++;
+
+            refs[cursor].index = index;
+            refs[cursor].cluster = cluster;
+        }
+    }
+    qsort(ranked, block_count, sizeof(*ranked),
+        ii42_semantic_accelerator_compare_block_score);
+    visited = calloc(
+        ((size_t) indexes[0]->document_count + 7U) / 8U,
+        1
+    );
+    if (visited == NULL)
+    {
+        status = II42_ERR_NOMEM;
+        goto cleanup;
+    }
+    status = ii42_topk_accumulator_init(&topk, candidate_capacity);
+    if (status != II42_OK)
+    {
+        goto cleanup;
+    }
+    for (uint32_t ranked_index = 0;
+         ranked_index < block_count;
+         ranked_index++)
+    {
+        uint32_t block = ranked[ranked_index].block_id;
+        bool skip;
+
+        if (ref_counts[block] == 0)
+        {
+            continue;
+        }
+        stats->clusters_considered += ref_counts[block];
+        skip = topk.len == topk.capacity &&
+            ranked[ranked_index].score <
+                options->heap_factor * topk.heap[0].score;
+        if (skip)
+        {
+            stats->clusters_skipped += ref_counts[block];
+            continue;
+        }
+        stats->clusters_opened += ref_counts[block];
+        for (uint32_t ref_index = ref_offsets[block];
+             ref_index < ref_offsets[block + 1U];
+             ref_index++)
+        {
+            const ii42_semantic_accelerator_block_ref *ref =
+                &refs[ref_index];
+
+            for (uint32_t document_offset = 0;
+                 document_offset < ref->cluster->document_count;
+                 document_offset++)
+            {
+                uint32_t document_id = ref->index->document_ids[
+                    ref->cluster->first_document + document_offset
+                ];
+                uint8_t bit =
+                    (uint8_t) (UINT8_C(1) << (document_id & 7U));
+                uint8_t *slot = &visited[document_id >> 3];
+                float score;
+
+                stats->document_refs_examined++;
+                if ((*slot & bit) != 0)
+                {
+                    stats->duplicate_documents_skipped++;
+                    continue;
+                }
+                *slot |= bit;
+                status = score_document(
+                    score_context,
+                    document_id,
+                    query_ids,
+                    query_weights,
+                    original_query_count,
+                    &score
+                );
+                if (status != II42_OK)
+                {
+                    goto cleanup;
+                }
+                if (!isfinite(score))
+                {
+                    status = II42_ERR_FORMAT;
+                    goto cleanup;
+                }
+                stats->documents_scored++;
+                if (score > 0.0f)
+                {
+                    status = ii42_topk_accumulator_offer(
+                        &topk,
+                        score,
+                        document_id,
+                        document_id
+                    );
+                    if (status != II42_OK)
+                    {
+                        goto cleanup;
+                    }
+                }
+            }
+        }
+    }
+    status = ii42_topk_accumulator_finish(&topk, true, result_out);
+    if (status == II42_OK && result_out->len > k)
+    {
+        result_out->len = k;
+    }
+    if (status == II42_OK)
+    {
+        stats->block_major_query = true;
+        *supported_out = true;
+    }
+
+cleanup:
+    if (status != II42_OK)
+    {
+        ii42_topk_result_free(result_out);
+    }
+    ii42_topk_accumulator_free(&topk);
+    free(visited);
+    free(block_scores);
+    free(ref_cursors);
+    free(ref_offsets);
+    free(ref_counts);
+    free(ranked);
+    free(refs);
+    return status;
+}
+
 ii42_status
-ii42_semantic_accelerator_topk(
-    const ii42_semantic_accelerator_index *index,
+ii42_semantic_accelerator_topk_many(
+    const ii42_semantic_accelerator_index *const *indexes,
+    size_t index_count,
     const uint32_t *query_ids,
     const float *query_weights,
     size_t query_count,
@@ -1025,21 +1380,43 @@ ii42_semantic_accelerator_topk(
     size_t selected_count;
     size_t candidate_capacity;
     size_t visited_bytes;
+    uint32_t document_count;
+    uint64_t source_root_checksum;
     ii42_status status = II42_OK;
 
     memset(&topk, 0, sizeof(topk));
     memset(&stats, 0, sizeof(stats));
-    if (index == NULL || result_out == NULL || stats_out == NULL ||
+    if (indexes == NULL || index_count == 0 || indexes[0] == NULL ||
+        result_out == NULL || stats_out == NULL ||
         options == NULL || score_document == NULL ||
         (query_count > 0 &&
          (query_ids == NULL || query_weights == NULL)) ||
         options->query_cut == 0 || options->candidate_multiplier == 0 ||
         !isfinite(options->heap_factor) ||
-        options->heap_factor < 0.0f || options->heap_factor > 1.0f ||
-        k > index->document_count ||
-        ii42_semantic_accelerator_index_validate(index) != II42_OK)
+        options->heap_factor < 0.0f || options->heap_factor > 1.0f)
     {
         return II42_ERR_INVALID;
+    }
+    document_count = indexes[0]->document_count;
+    source_root_checksum = indexes[0]->source_root_checksum;
+    if (k > document_count)
+    {
+        return II42_ERR_INVALID;
+    }
+    for (size_t index_position = 0;
+         index_position < index_count;
+         index_position++)
+    {
+        const ii42_semantic_accelerator_index *index =
+            indexes[index_position];
+
+        if (index == NULL ||
+            index->document_count != document_count ||
+            index->source_root_checksum != source_root_checksum ||
+            ii42_semantic_accelerator_index_validate(index) != II42_OK)
+        {
+            return II42_ERR_INVALID;
+        }
     }
     memset(result_out, 0, sizeof(*result_out));
     memset(stats_out, 0, sizeof(*stats_out));
@@ -1110,17 +1487,51 @@ ii42_semantic_accelerator_topk(
         : options->query_cut;
     if (k > SIZE_MAX / options->candidate_multiplier)
     {
-        candidate_capacity = index->document_count;
+        candidate_capacity = document_count;
     }
     else
     {
         candidate_capacity = k * options->candidate_multiplier;
-        if (candidate_capacity > index->document_count)
+        if (candidate_capacity > document_count)
         {
-            candidate_capacity = index->document_count;
+            candidate_capacity = document_count;
         }
     }
-    visited_bytes = ((size_t) index->document_count + 7U) / 8U;
+    if (options->document_shift > 0)
+    {
+        bool block_major_supported = false;
+
+        status = ii42_semantic_accelerator_topk_blocks(
+            indexes,
+            index_count,
+            query,
+            unique_count,
+            selected,
+            selected_count,
+            query_ids,
+            query_weights,
+            query_count,
+            k,
+            candidate_capacity,
+            options,
+            score_document,
+            score_context,
+            result_out,
+            &stats,
+            &block_major_supported
+        );
+        if (status != II42_OK)
+        {
+            goto cleanup;
+        }
+        if (block_major_supported)
+        {
+            *stats_out = stats;
+            goto cleanup;
+        }
+        memset(&stats, 0, sizeof(stats));
+    }
+    visited_bytes = ((size_t) document_count + 7U) / 8U;
     visited = calloc(visited_bytes, 1);
     if (visited_bytes > 0 && visited == NULL)
     {
@@ -1136,13 +1547,24 @@ ii42_semantic_accelerator_topk(
          selected_index < selected_count;
          selected_index++)
     {
-        const ii42_semantic_accelerator_term *term =
-            ii42_semantic_accelerator_find_term(
-                index,
-                selected[selected_index].term_id
-            );
+        const ii42_semantic_accelerator_index *index = NULL;
+        const ii42_semantic_accelerator_term *term = NULL;
         ii42_semantic_accelerator_ranked_cluster *replacement;
 
+        for (size_t index_position = 0;
+             index_position < index_count;
+             index_position++)
+        {
+            term = ii42_semantic_accelerator_find_term(
+                indexes[index_position],
+                selected[selected_index].term_id
+            );
+            if (term != NULL)
+            {
+                index = indexes[index_position];
+                break;
+            }
+        }
         if (term == NULL || selected[selected_index].weight == 0.0f)
         {
             continue;
@@ -1266,4 +1688,35 @@ cleanup:
     free(selected);
     free(query);
     return status;
+}
+
+ii42_status
+ii42_semantic_accelerator_topk(
+    const ii42_semantic_accelerator_index *index,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_count,
+    size_t k,
+    const ii42_semantic_accelerator_options *options,
+    ii42_semantic_accelerator_score_cb score_document,
+    void *score_context,
+    ii42_topk_result *result_out,
+    ii42_semantic_accelerator_stats *stats_out
+)
+{
+    const ii42_semantic_accelerator_index *indexes[1] = {index};
+
+    return ii42_semantic_accelerator_topk_many(
+        indexes,
+        1,
+        query_ids,
+        query_weights,
+        query_count,
+        k,
+        options,
+        score_document,
+        score_context,
+        result_out,
+        stats_out
+    );
 }

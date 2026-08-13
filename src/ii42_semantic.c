@@ -108,6 +108,7 @@ char *ii42_runtime_accelerators = NULL;
 char *ii42_control_database = NULL;
 ii42_runtime_service_control *ii42_runtime_service = NULL;
 LWLock *ii42_runtime_service_lock = NULL;
+static volatile sig_atomic_t ii42_runtime_worker_got_sighup = false;
 
 static uint32 ii42_runtime_service_configured_workers(void);
 static uint32 ii42_runtime_service_pending_document_requests_locked(void);
@@ -3180,15 +3181,15 @@ ii42_ort_cache_session(
                 "SetIntraOpNumThreads"
             );
         }
-        if (document_mode &&
-            strcmp(active_provider, "cpu") == 0 &&
-            !ii42_onnxruntime_document_cpu_mem_arena)
+        if (document_mode && !ii42_onnxruntime_document_cpu_mem_arena)
         {
             /*
              * Document completion sees dynamic batch and sequence shapes.
-             * Retaining their high-water allocations in the CPU arena can
-             * pin several GiB in a long-lived runtime worker. Query sessions
-             * retain the arena because foreground latency is more important.
+             * Every execution provider can leave shape and fallback nodes on
+             * CPU. Retaining those high-water allocations in the CPU arena
+             * can pin several GiB in a long-lived runtime worker. Query
+             * sessions retain the arena because foreground latency is more
+             * important.
              */
             ii42_ort_check(
                 ort,
@@ -4961,6 +4962,19 @@ ii42_runtime_service_signal_backend(
     }
     SetLatch(&proc->procLatch);
     return true;
+}
+
+static void
+ii42_runtime_worker_sighup(SIGNAL_ARGS)
+{
+    int save_errno = errno;
+
+    ii42_runtime_worker_got_sighup = true;
+    if (MyProc != NULL)
+    {
+        SetLatch(&MyProc->procLatch);
+    }
+    errno = save_errno;
 }
 
 static bool
@@ -11713,6 +11727,7 @@ ii42_runtime_worker_main(Datum main_arg)
     ii42_runtime_service_worker *worker;
 
     pqsignal(SIGTERM, die);
+    pqsignal(SIGHUP, ii42_runtime_worker_sighup);
     BackgroundWorkerUnblockSignals();
     BackgroundWorkerInitializeConnection(
         ii42_control_database,
@@ -11824,6 +11839,11 @@ ii42_runtime_worker_main(Datum main_arg)
         uint64 runtime_us = 0;
 
         CHECK_FOR_INTERRUPTS();
+        if (ii42_runtime_worker_got_sighup)
+        {
+            ii42_runtime_worker_got_sighup = false;
+            ProcessConfigFile(PGC_SIGHUP);
+        }
         ResetLatch(&MyProc->procLatch);
         if (!ii42_runtime_service_available())
         {

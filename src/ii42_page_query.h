@@ -33,6 +33,18 @@ typedef struct ii42_page_query_stats
     uint64 query_df_pruned_postings;
     uint64 query_error_budget_pruned_postings;
     uint64 query_impact_floor_omitted_postings;
+    uint64 accelerator_forward_chunk_reads;
+    uint64 accelerator_forward_row_reads;
+    uint64 accelerator_forward_bytes;
+    uint64 accelerator_clusters_opened;
+    uint64 accelerator_clusters_skipped;
+    uint64 accelerator_document_refs_examined;
+    uint64 accelerator_documents_scored;
+    uint64 accelerator_residual_postings;
+    uint64 accelerator_residual_documents;
+    uint64 accelerator_residual_summary_capacity;
+    uint64 accelerator_residual_summary_counters;
+    uint64 accelerator_residual_summary_replacements;
     uint64 documents_examined;
     uint64 positive_document_count;
     uint64 zero_score_documents_added;
@@ -46,6 +58,8 @@ typedef struct ii42_page_query_stats
     uint32 max_document_block_records;
     double query_semantic_total_absolute_bound;
     double query_semantic_omitted_absolute_bound;
+    double accelerator_residual_summary_total_weight;
+    double accelerator_residual_summary_maximum_error;
     float nonoccurrence_base_score;
     bool materialized_query_path;
     bool term_at_a_time_query_path;
@@ -54,20 +68,37 @@ typedef struct ii42_page_query_stats
     bool semantic_bmp_admission_skipped;
     bool semantic_bmp_fallback;
     bool semantic_bmp_query_path;
+    bool semantic_accelerator_attempted;
+    bool semantic_accelerator_fallback;
+    bool semantic_accelerator_query_path;
+    bool semantic_accelerator_block_major;
+    bool semantic_accelerator_residual_candidates_bounded;
+    bool semantic_accelerator_residual_candidates_accumulated;
+    bool semantic_accelerator_residual_candidates_summarized;
     bool positive_topk_complete;
     bool topk_complete;
 } ii42_page_query_stats;
 
 extern bool ii42_test_disable_semantic_bmp;
 extern bool ii42_test_force_semantic_bmp;
+extern bool ii42_test_disable_fused_semantic_taat;
 extern double ii42_test_query_max_df_ratio;
 extern int ii42_test_query_semantic_work_target_postings;
 extern double ii42_test_query_semantic_error_budget_ratio;
 extern double ii42_test_query_semantic_impact_floor_ratio;
 extern double ii42_test_query_semantic_min_support_ratio;
 extern int ii42_test_query_semantic_bmp_super_batch;
+extern bool ii42_test_force_semantic_accelerator;
+extern bool ii42_test_semantic_accelerator_seed_bmp;
+extern double ii42_test_semantic_accelerator_heap_factor;
+extern int ii42_test_semantic_accelerator_candidate_multiplier;
+extern bool ii42_test_semantic_accelerator_bound_residual_candidates;
+extern bool ii42_test_semantic_accelerator_accumulate_residual_candidates;
+extern bool ii42_test_semantic_accelerator_summarize_residual_candidates;
+extern int ii42_test_semantic_accelerator_summary_multiplier;
 
-#define II42_PAGE_QUERY_COST_LEVEL_COUNT 5
+#define II42_PAGE_QUERY_COST_BASE_LEVEL_COUNT 5
+#define II42_PAGE_QUERY_COST_LEVEL_COUNT 13
 
 typedef struct ii42_page_query_cost_level
 {
@@ -81,11 +112,26 @@ typedef struct ii42_page_query_cost_level
     uint8 block_shift;
 } ii42_page_query_cost_level;
 
+typedef struct ii42_page_query_cost_plan
+{
+    uint64 nodes_read;
+    uint64 sparse_term_hits;
+    uint64 dense_term_probes;
+    uint16 level_mask;
+} ii42_page_query_cost_plan;
+
 typedef struct ii42_page_query_cost_audit
 {
     ii42_page_query_cost_level levels[II42_PAGE_QUERY_COST_LEVEL_COUNT];
     uint64 document_slot_count;
     uint64 query_postings;
+    uint64 hierarchy_nodes_read;
+    uint64 hierarchy_sparse_term_hits;
+    uint64 hierarchy_dense_term_probes;
+    uint64 hierarchy_leaf_blocks;
+    uint64 hierarchy_leaf_postings;
+    ii42_page_query_cost_plan optimal_sparse_plan;
+    ii42_page_query_cost_plan optimal_dense_plan;
     uint32 query_term_count;
     uint32 query_run_count;
     float kth_score;

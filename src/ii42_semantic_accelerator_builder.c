@@ -5,6 +5,66 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define II42_ACCELERATOR_WORKSPACE_FIXED_BYTES \
+    (UINT64_C(64) * 1024 * 1024)
+#define II42_ACCELERATOR_PHYSICAL_POSTING_BYTES UINT64_C(8)
+#define II42_ACCELERATOR_LOGICAL_POSTING_BYTES UINT64_C(28)
+#define II42_ACCELERATOR_DOCUMENT_BYTES UINT64_C(96)
+
+static uint64_t
+ii42_accelerator_workspace_add(uint64_t left, uint64_t right)
+{
+    return left > UINT64_MAX - right ? UINT64_MAX : left + right;
+}
+
+static uint64_t
+ii42_accelerator_workspace_mul(uint64_t left, uint64_t right)
+{
+    return left != 0 && right > UINT64_MAX / left
+        ? UINT64_MAX
+        : left * right;
+}
+
+uint64_t
+ii42_semantic_accelerator_workspace_estimate(
+    uint64_t physical_posting_count,
+    uint64_t logical_posting_count,
+    uint64_t document_count
+)
+{
+    uint64_t bytes = II42_ACCELERATOR_WORKSPACE_FIXED_BYTES;
+
+    /*
+     * A sealed snapshot decodes physical document ids and posting values.
+     * Logical postings additionally coexist in the 16-byte forward transpose,
+     * selected-document arrays, and bounded serialization scratch. Document
+     * offsets, cursors, liveness, metadata, and block summaries are covered
+     * by the per-document reserve. The estimate intentionally overstates a
+     * simple root so optional maintenance cannot force the host into swap.
+     */
+    bytes = ii42_accelerator_workspace_add(
+        bytes,
+        ii42_accelerator_workspace_mul(
+            physical_posting_count,
+            II42_ACCELERATOR_PHYSICAL_POSTING_BYTES
+        )
+    );
+    bytes = ii42_accelerator_workspace_add(
+        bytes,
+        ii42_accelerator_workspace_mul(
+            logical_posting_count,
+            II42_ACCELERATOR_LOGICAL_POSTING_BYTES
+        )
+    );
+    return ii42_accelerator_workspace_add(
+        bytes,
+        ii42_accelerator_workspace_mul(
+            document_count,
+            II42_ACCELERATOR_DOCUMENT_BYTES
+        )
+    );
+}
+
 typedef struct ii42_accelerator_builder_pair
 {
     uint32_t term_id;
@@ -23,6 +83,13 @@ typedef struct ii42_accelerator_builder_frequency
     uint32_t term_id;
     uint32_t document_frequency;
 } ii42_accelerator_builder_frequency;
+
+typedef struct ii42_accelerator_builder_centroid_posting
+{
+    uint32_t term_id;
+    uint32_t cluster;
+    float impact;
+} ii42_accelerator_builder_centroid_posting;
 
 static int
 ii42_accelerator_builder_compare_u32(const void *left, const void *right)
@@ -104,6 +171,24 @@ ii42_accelerator_builder_compare_frequency(
         : a->term_id > b->term_id ? 1 : 0;
 }
 
+static int
+ii42_accelerator_builder_compare_centroid_posting(
+    const void *left,
+    const void *right
+)
+{
+    const ii42_accelerator_builder_centroid_posting *a = left;
+    const ii42_accelerator_builder_centroid_posting *b = right;
+
+    if (a->term_id != b->term_id)
+    {
+        return a->term_id < b->term_id ? -1 : 1;
+    }
+    return a->cluster < b->cluster
+        ? -1
+        : a->cluster > b->cluster ? 1 : 0;
+}
+
 static uint64_t
 ii42_accelerator_builder_mix64(uint64_t value)
 {
@@ -134,38 +219,152 @@ ii42_accelerator_builder_validate_view(
     return II42_OK;
 }
 
-static float
-ii42_accelerator_builder_dot(
-    const uint32_t *left_ids,
-    const float *left_impacts,
-    uint32_t left_count,
-    const uint32_t *right_ids,
-    const float *right_impacts,
-    uint32_t right_count
+static size_t
+ii42_accelerator_builder_centroid_lower_bound(
+    const ii42_accelerator_builder_centroid_posting *postings,
+    size_t posting_count,
+    uint32_t term_id
 )
 {
-    uint32_t left = 0;
-    uint32_t right = 0;
-    double score = 0.0;
+    size_t left = 0;
+    size_t right = posting_count;
 
-    while (left < left_count && right < right_count)
+    while (left < right)
     {
-        if (left_ids[left] < right_ids[right])
+        size_t middle = left + (right - left) / 2U;
+
+        if (postings[middle].term_id < term_id)
         {
-            left++;
-        }
-        else if (left_ids[left] > right_ids[right])
-        {
-            right++;
+            left = middle + 1U;
         }
         else
         {
-            score += (double) left_impacts[left] * right_impacts[right];
-            left++;
-            right++;
+            right = middle;
         }
     }
-    return (float) score;
+    return left;
+}
+
+static ii42_status
+ii42_accelerator_builder_assign_documents(
+    const uint32_t *document_indexes,
+    uint32_t document_count,
+    const uint32_t *centroid_documents,
+    uint32_t centroid_count,
+    const uint32_t *top_ids,
+    const float *top_impacts,
+    const uint32_t *top_counts,
+    uint32_t document_cut,
+    uint32_t *assignments
+)
+{
+    ii42_accelerator_builder_centroid_posting *postings = NULL;
+    double *scores = NULL;
+    uint32_t *epochs = NULL;
+    uint32_t *touched = NULL;
+    size_t posting_count = 0;
+    size_t posting_capacity;
+    uint32_t epoch = 1;
+
+    if (document_indexes == NULL || document_count == 0 ||
+        centroid_documents == NULL || centroid_count == 0 ||
+        top_ids == NULL || top_impacts == NULL || top_counts == NULL ||
+        document_cut == 0 || assignments == NULL ||
+        centroid_count > SIZE_MAX / document_cut)
+    {
+        return II42_ERR_INVALID;
+    }
+    posting_capacity = (size_t) centroid_count * document_cut;
+    postings = malloc(posting_capacity * sizeof(*postings));
+    scores = calloc(centroid_count, sizeof(*scores));
+    epochs = calloc(centroid_count, sizeof(*epochs));
+    touched = malloc((size_t) centroid_count * sizeof(*touched));
+    if (postings == NULL || scores == NULL || epochs == NULL ||
+        touched == NULL)
+    {
+        free(postings);
+        free(scores);
+        free(epochs);
+        free(touched);
+        return II42_ERR_NOMEM;
+    }
+    for (uint32_t cluster = 0; cluster < centroid_count; cluster++)
+    {
+        uint32_t centroid = centroid_documents[cluster];
+        size_t offset = (size_t) centroid * document_cut;
+
+        for (uint32_t item = 0; item < top_counts[centroid]; item++)
+        {
+            postings[posting_count].term_id = top_ids[offset + item];
+            postings[posting_count].cluster = cluster;
+            postings[posting_count].impact = top_impacts[offset + item];
+            posting_count++;
+        }
+    }
+    qsort(
+        postings,
+        posting_count,
+        sizeof(*postings),
+        ii42_accelerator_builder_compare_centroid_posting
+    );
+    for (uint32_t input = 0; input < document_count; input++)
+    {
+        uint32_t document = document_indexes[input];
+        size_t document_offset = (size_t) document * document_cut;
+        uint32_t touched_count = 0;
+        uint32_t best_cluster = 0;
+        double best_score = -1.0;
+
+        if (epoch == 0)
+        {
+            memset(epochs, 0, (size_t) centroid_count * sizeof(*epochs));
+            epoch = 1;
+        }
+        for (uint32_t item = 0; item < top_counts[document]; item++)
+        {
+            uint32_t term_id = top_ids[document_offset + item];
+            float document_impact = top_impacts[document_offset + item];
+            size_t position = ii42_accelerator_builder_centroid_lower_bound(
+                postings,
+                posting_count,
+                term_id
+            );
+
+            while (position < posting_count &&
+                postings[position].term_id == term_id)
+            {
+                uint32_t cluster = postings[position].cluster;
+
+                if (epochs[cluster] != epoch)
+                {
+                    epochs[cluster] = epoch;
+                    scores[cluster] = 0.0;
+                    touched[touched_count++] = cluster;
+                }
+                scores[cluster] +=
+                    (double) document_impact * postings[position].impact;
+                position++;
+            }
+        }
+        for (uint32_t item = 0; item < touched_count; item++)
+        {
+            uint32_t cluster = touched[item];
+
+            if (scores[cluster] > best_score ||
+                (scores[cluster] == best_score && cluster < best_cluster))
+            {
+                best_score = scores[cluster];
+                best_cluster = cluster;
+            }
+        }
+        assignments[input] = best_cluster;
+        epoch++;
+    }
+    free(postings);
+    free(scores);
+    free(epochs);
+    free(touched);
+    return II42_OK;
 }
 
 static ii42_status
@@ -405,12 +604,16 @@ ii42_semantic_accelerator_build_term(
     uint32_t *top_ids = NULL;
     float *top_impacts = NULL;
     uint32_t *top_counts = NULL;
+    uint32_t *document_indexes = NULL;
     ii42_accelerator_builder_seed *seeds = NULL;
     uint32_t *centroid_documents = NULL;
     uint32_t *assignments = NULL;
     uint32_t *cluster_sizes = NULL;
     uint32_t *survivors = NULL;
     uint32_t *survivor_map = NULL;
+    uint32_t *surviving_centroids = NULL;
+    uint32_t *reassign_documents = NULL;
+    uint32_t *reassign_assignments = NULL;
     uint32_t *cluster_offsets = NULL;
     uint32_t *cluster_cursors = NULL;
     uint32_t *summary_offsets = NULL;
@@ -423,6 +626,7 @@ ii42_semantic_accelerator_build_term(
     ii42_semantic_accelerator_owned_term result;
     uint32_t initial_cluster_count;
     uint32_t survivor_count = 0;
+    uint32_t reassign_count = 0;
     size_t document_bytes;
     size_t top_slots;
     size_t top_id_bytes;
@@ -467,10 +671,14 @@ ii42_semantic_accelerator_build_term(
     top_ids = malloc(top_id_bytes);
     top_impacts = malloc(top_impact_bytes);
     top_counts = calloc(document_count, sizeof(*top_counts));
+    document_indexes = malloc(
+        (size_t) document_count * sizeof(*document_indexes)
+    );
     seeds = malloc((size_t) document_count * sizeof(*seeds));
     assignments = malloc((size_t) document_count * sizeof(*assignments));
     if (sorted_documents == NULL || top_ids == NULL || top_impacts == NULL ||
-        top_counts == NULL || seeds == NULL || assignments == NULL)
+        top_counts == NULL || document_indexes == NULL || seeds == NULL ||
+        assignments == NULL)
     {
         status = II42_ERR_NOMEM;
         goto cleanup;
@@ -559,6 +767,7 @@ ii42_semantic_accelerator_build_term(
             ((uint64_t) options->random_seed << 32U) ^
             ((uint64_t) term_id << 1U) ^ sorted_documents[document_index]
         );
+        document_indexes[document_index] = document_index;
     }
     initial_cluster_count = (uint32_t) floorf(
         options->centroid_fraction * document_count
@@ -598,39 +807,26 @@ ii42_semantic_accelerator_build_term(
         centroid_documents[cluster] = seeds[cluster].document_index;
         survivor_map[cluster] = UINT32_MAX;
     }
+    status = ii42_accelerator_builder_assign_documents(
+        document_indexes,
+        document_count,
+        centroid_documents,
+        initial_cluster_count,
+        top_ids,
+        top_impacts,
+        top_counts,
+        options->document_cut,
+        assignments
+    );
+    if (status != II42_OK)
+    {
+        goto cleanup;
+    }
     for (uint32_t document_index = 0;
          document_index < document_count;
          document_index++)
     {
-        uint32_t best_cluster = 0;
-        float best_score = -1.0f;
-        size_t document_offset =
-            (size_t) document_index * options->document_cut;
-
-        for (uint32_t cluster = 0;
-             cluster < initial_cluster_count;
-             cluster++)
-        {
-            uint32_t centroid = centroid_documents[cluster];
-            size_t centroid_offset =
-                (size_t) centroid * options->document_cut;
-            float score = ii42_accelerator_builder_dot(
-                &top_ids[document_offset],
-                &top_impacts[document_offset],
-                top_counts[document_index],
-                &top_ids[centroid_offset],
-                &top_impacts[centroid_offset],
-                top_counts[centroid]
-            );
-
-            if (score > best_score)
-            {
-                best_score = score;
-                best_cluster = cluster;
-            }
-        }
-        assignments[document_index] = best_cluster;
-        cluster_sizes[best_cluster]++;
+        cluster_sizes[assignments[document_index]]++;
     }
     for (uint32_t cluster = 0; cluster < initial_cluster_count; cluster++)
     {
@@ -657,7 +853,55 @@ ii42_semantic_accelerator_build_term(
         survivors[0] = largest;
         survivor_count = 1;
     }
+    surviving_centroids = malloc(
+        (size_t) survivor_count * sizeof(*surviving_centroids)
+    );
+    reassign_documents = malloc(
+        (size_t) document_count * sizeof(*reassign_documents)
+    );
+    reassign_assignments = malloc(
+        (size_t) document_count * sizeof(*reassign_assignments)
+    );
+    if (surviving_centroids == NULL || reassign_documents == NULL ||
+        reassign_assignments == NULL)
+    {
+        status = II42_ERR_NOMEM;
+        goto cleanup;
+    }
+    for (uint32_t cluster = 0; cluster < survivor_count; cluster++)
+    {
+        surviving_centroids[cluster] =
+            centroid_documents[survivors[cluster]];
+    }
+    for (uint32_t document_index = 0;
+         document_index < document_count;
+         document_index++)
+    {
+        if (survivor_map[assignments[document_index]] == UINT32_MAX)
+        {
+            reassign_documents[reassign_count++] = document_index;
+        }
+    }
+    if (reassign_count > 0)
+    {
+        status = ii42_accelerator_builder_assign_documents(
+            reassign_documents,
+            reassign_count,
+            surviving_centroids,
+            survivor_count,
+            top_ids,
+            top_impacts,
+            top_counts,
+            options->document_cut,
+            reassign_assignments
+        );
+        if (status != II42_OK)
+        {
+            goto cleanup;
+        }
+    }
     memset(cluster_sizes, 0, (size_t) survivor_count * sizeof(*cluster_sizes));
+    reassign_count = 0;
     for (uint32_t document_index = 0;
          document_index < document_count;
          document_index++)
@@ -667,33 +911,7 @@ ii42_semantic_accelerator_build_term(
 
         if (output_cluster == UINT32_MAX)
         {
-            float best_score = -1.0f;
-            size_t document_offset =
-                (size_t) document_index * options->document_cut;
-
-            output_cluster = 0;
-            for (uint32_t candidate = 0;
-                 candidate < survivor_count;
-                 candidate++)
-            {
-                uint32_t centroid = centroid_documents[survivors[candidate]];
-                size_t centroid_offset =
-                    (size_t) centroid * options->document_cut;
-                float score = ii42_accelerator_builder_dot(
-                    &top_ids[document_offset],
-                    &top_impacts[document_offset],
-                    top_counts[document_index],
-                    &top_ids[centroid_offset],
-                    &top_impacts[centroid_offset],
-                    top_counts[centroid]
-                );
-
-                if (score > best_score)
-                {
-                    best_score = score;
-                    output_cluster = candidate;
-                }
-            }
+            output_cluster = reassign_assignments[reassign_count++];
         }
         assignments[document_index] = output_cluster;
         cluster_sizes[output_cluster]++;
@@ -865,12 +1083,16 @@ cleanup:
     free(top_ids);
     free(top_impacts);
     free(top_counts);
+    free(document_indexes);
     free(seeds);
     free(centroid_documents);
     free(assignments);
     free(cluster_sizes);
     free(survivors);
     free(survivor_map);
+    free(surviving_centroids);
+    free(reassign_documents);
+    free(reassign_assignments);
     free(cluster_offsets);
     free(cluster_cursors);
     free(summary_offsets);

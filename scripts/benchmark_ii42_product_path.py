@@ -42,6 +42,80 @@ RUNTIME_COUNTERS = (
 )
 
 
+def process_rss_snapshot(pids: list[int]) -> dict[int, int]:
+    if not pids:
+        return {}
+    result = run([
+        'ps',
+        '-o',
+        'pid=,rss=',
+        '-p',
+        ','.join(str(pid) for pid in pids),
+    ], check=False)
+    if result.returncode != 0:
+        return {}
+    snapshot: dict[int, int] = {}
+    for line in result.stdout.splitlines():
+        fields = line.split()
+        if len(fields) != 2:
+            continue
+        try:
+            snapshot[int(fields[0])] = int(fields[1]) * 1024
+        except ValueError:
+            continue
+    return snapshot
+
+
+def runtime_worker_pids(status: dict[str, Any]) -> list[int]:
+    workers = status.get('workers')
+    if not isinstance(workers, list):
+        return []
+    return sorted({
+        int(worker['pid'])
+        for worker in workers
+        if isinstance(worker, dict) and int(worker.get('pid', 0)) > 0
+    })
+
+
+def sample_process_rss(
+    pids: list[int],
+    stop: threading.Event,
+    samples: dict[int, list[int]],
+) -> None:
+    while not stop.wait(2.0):
+        for pid, rss in process_rss_snapshot(pids).items():
+            samples[pid].append(rss)
+
+
+def summarize_process_rss(
+    samples: dict[int, list[int]],
+    runtime_pids: set[int],
+    backend_pid: int,
+) -> dict[str, Any]:
+    processes: dict[str, Any] = {}
+    combined_peak = 0
+
+    for pid, values in samples.items():
+        if not values:
+            continue
+        role = 'backend' if pid == backend_pid else 'runtime_worker'
+        peak = max(values)
+        combined_peak += peak
+        processes[str(pid)] = {
+            'role': role,
+            'samples': len(values),
+            'initial_bytes': values[0],
+            'peak_bytes': peak,
+            'final_bytes': values[-1],
+        }
+    return {
+        'backend_pid': backend_pid,
+        'runtime_worker_pids': sorted(runtime_pids),
+        'combined_individual_peak_upper_bound_bytes': combined_peak,
+        'processes': processes,
+    }
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description='Benchmark II-42 BM25 and semantic-enabled index paths.',
@@ -53,6 +127,62 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--docs', type=int, default=10_000)
     parser.add_argument('--corpus-jsonl', type=Path)
     parser.add_argument('--corpus-limit', type=int)
+    parser.add_argument('--query-jsonl', type=Path)
+    parser.add_argument('--qrels-tsv', type=Path)
+    parser.add_argument('--query-limit', type=int, default=64)
+    parser.add_argument(
+        '--accelerator-heap-factor',
+        type=float,
+        action='append',
+        dest='accelerator_heap_factors',
+        help=(
+            'Hidden semantic-accelerator A/B factor. Repeat for multiple '
+            'routes. Zero opens every cluster and must remain exact.'
+        ),
+    )
+    parser.add_argument(
+        '--accelerator-candidate-multiplier',
+        type=int,
+        default=16,
+    )
+    parser.add_argument(
+        '--accelerator-bound-residual-candidates',
+        action='store_true',
+        help=(
+            'Add A/B routes with a bounded residual per-term candidate '
+            'surface. Full-query candidate scoring remains exact.'
+        ),
+    )
+    parser.add_argument(
+        '--accelerator-accumulate-residual-candidates',
+        action='store_true',
+        help=(
+            'Add the hidden exact cross-term residual candidate oracle. '
+            'This is a diagnostic route, not a product memory model.'
+        ),
+    )
+    parser.add_argument(
+        '--accelerator-telemetry-query-limit',
+        type=int,
+        help=(
+            'Collect expensive per-route accelerator telemetry for only '
+            'the first N queries. Latency and quality still cover all '
+            'queries.'
+        ),
+    )
+    parser.add_argument(
+        '--accelerator-summarize-residual-candidates',
+        action='store_true',
+        help=(
+            'Replace the corpus-sized exact residual accumulator with the '
+            'hidden weighted Space-Saving A/B summary.'
+        ),
+    )
+    parser.add_argument(
+        '--accelerator-summary-multiplier',
+        type=int,
+        default=4,
+    )
     parser.add_argument('--repeats', type=int, default=12)
     parser.add_argument('--concurrency', type=int, default=8)
     parser.add_argument('--shared-cache-mb', type=int, default=512)
@@ -173,6 +303,533 @@ def query_latency(
     summary = summarize_ms(values)
     summary['sample_rows'] = rows[:3] if rows else []
     return summary
+
+
+def load_query_texts(path: Path, limit: int) -> list[tuple[str, str]]:
+    queries: list[tuple[str, str]] = []
+    with path.open('r', encoding='utf-8') as handle:
+        for line_no, line in enumerate(handle, start=1):
+            if len(queries) >= limit:
+                break
+            stripped = line.strip()
+            if not stripped:
+                continue
+            try:
+                record = json.loads(stripped)
+            except json.JSONDecodeError as exc:
+                raise ValueError(
+                    f'invalid query JSONL at {path}:{line_no}: {exc}'
+                ) from exc
+            query_id = pick_text(
+                record,
+                ('id', '_id', 'query_id', 'qid'),
+            )
+            query_text = pick_text(
+                record,
+                ('text', 'query', 'question', 'title'),
+            )
+            if query_id is not None and query_text is not None:
+                queries.append((query_id, query_text))
+    if not queries:
+        raise ValueError(f'no usable queries loaded from {path}')
+    return queries
+
+
+def load_qrels(path: Path) -> dict[str, dict[str, float]]:
+    qrels: dict[str, dict[str, float]] = {}
+    with path.open(encoding='utf-8') as handle:
+        header = handle.readline().rstrip('\n').split('\t')
+        expected = ['query-id', 'corpus-id', 'score']
+        if header != expected:
+            raise ValueError(
+                f'unsupported qrels header in {path}: {header!r}'
+            )
+        for line_number, line in enumerate(handle, start=2):
+            fields = line.rstrip('\n').split('\t')
+            if len(fields) != 3:
+                raise ValueError(
+                    f'invalid qrels row {path}:{line_number}'
+                )
+            query_id, document_id, score_text = fields
+            score = float(score_text)
+            if score > 0.0:
+                qrels.setdefault(query_id, {})[document_id] = score
+    if not qrels:
+        raise ValueError(f'no positive qrels loaded from {path}')
+    return qrels
+
+
+def retrieval_metrics_for_query(
+    ranking: list[str],
+    relevant: dict[str, float],
+) -> dict[str, float]:
+    dcg = 0.0
+    for rank, document_id in enumerate(ranking[:10], start=1):
+        relevance = relevant.get(document_id, 0.0)
+        dcg += (2.0 ** relevance - 1.0) / math.log2(rank + 1.0)
+    ideal = sorted(relevant.values(), reverse=True)[:10]
+    idcg = sum(
+        (2.0 ** relevance - 1.0) / math.log2(rank + 1.0)
+        for rank, relevance in enumerate(ideal, start=1)
+    )
+
+    hits = 0
+    precision_sum = 0.0
+    first_relevant_rank: int | None = None
+    for rank, document_id in enumerate(ranking[:100], start=1):
+        if document_id not in relevant:
+            continue
+        hits += 1
+        precision_sum += hits / rank
+        if first_relevant_rank is None and rank <= 20:
+            first_relevant_rank = rank
+    return {
+        'ndcg_at_10': dcg / idcg if idcg > 0.0 else 0.0,
+        'map_at_100': precision_sum / min(len(relevant), 100),
+        'recall_at_100': hits / len(relevant),
+        'mrr_at_20': (
+            1.0 / first_relevant_rank
+            if first_relevant_rank is not None
+            else 0.0
+        ),
+    }
+
+
+def retrieval_metrics(
+    rankings: dict[str, list[str]],
+    qrels: dict[str, dict[str, float]],
+) -> dict[str, float | int]:
+    query_metrics = [
+        retrieval_metrics_for_query(ranking, qrels[query_id])
+        for query_id, ranking in rankings.items()
+        if query_id in qrels and qrels[query_id]
+    ]
+    if not query_metrics:
+        raise ValueError('no benchmark query has matching positive qrels')
+    return {
+        'query_count': len(query_metrics),
+        **{
+            key: statistics.fmean(row[key] for row in query_metrics)
+            for key in (
+                'ndcg_at_10',
+                'map_at_100',
+                'recall_at_100',
+                'mrr_at_20',
+            )
+        },
+    }
+
+
+def configure_accelerator_route(
+    cur: psycopg.Cursor[Any],
+    heap_factor: float | None,
+    candidate_multiplier: int,
+    bound_residual_candidates: bool = False,
+    accumulate_residual_candidates: bool = False,
+    summarize_residual_candidates: bool = False,
+    summary_multiplier: int = 4,
+) -> None:
+    cur.execute(
+        "SELECT pg_catalog.set_config("
+        "'ii42.test_force_semantic_accelerator', %s, false)",
+        ('off' if heap_factor is None else 'on',),
+    )
+    cur.execute(
+        "SELECT pg_catalog.set_config("
+        "'ii42.test_semantic_accelerator_bound_residual_candidates', "
+        "%s, false)",
+        ('on' if bound_residual_candidates else 'off',),
+    )
+    cur.execute(
+        "SELECT pg_catalog.set_config("
+        "'ii42.test_semantic_accelerator_accumulate_residual_candidates', "
+        "%s, false)",
+        ('on' if accumulate_residual_candidates else 'off',),
+    )
+    cur.execute(
+        "SELECT pg_catalog.set_config("
+        "'ii42.test_semantic_accelerator_summarize_residual_candidates', "
+        "%s, false)",
+        ('on' if summarize_residual_candidates else 'off',),
+    )
+    cur.execute(
+        "SELECT pg_catalog.set_config("
+        "'ii42.test_semantic_accelerator_summary_multiplier', %s, false)",
+        (str(summary_multiplier),),
+    )
+    if heap_factor is not None:
+        cur.execute(
+            "SELECT pg_catalog.set_config("
+            "'ii42.test_semantic_accelerator_heap_factor', %s, false)",
+            (str(heap_factor),),
+        )
+        cur.execute(
+            "SELECT pg_catalog.set_config("
+            "'ii42.test_semantic_accelerator_candidate_multiplier', "
+            "%s, false)",
+            (str(candidate_multiplier),),
+        )
+
+
+def fetch_accelerator_hits(
+    cur: psycopg.Cursor[Any],
+    query_text: str,
+    top_k: int,
+) -> tuple[list[tuple[str, float]], float]:
+    started = time.perf_counter()
+    cur.execute(
+        """
+        SELECT source.id, hit.score::float8
+        FROM ii42_search(
+            'bench.docs_body_semantic_idx'::regclass,
+            %s,
+            %s
+        ) AS hit
+        JOIN bench.docs AS source ON source.ctid = hit.ctid
+        ORDER BY hit.score DESC, source.id
+        LIMIT %s
+        """,
+        (query_text, top_k, top_k),
+    )
+    rows = [(str(row[0]), float(row[1])) for row in cur.fetchall()]
+    return rows, (time.perf_counter() - started) * 1000.0
+
+
+def fetch_accelerator_telemetry(
+    cur: psycopg.Cursor[Any],
+    query_text: str,
+    top_k: int,
+    skip_oracle: bool,
+) -> dict[str, Any]:
+    cur.execute(
+        """
+        WITH encoded AS (
+            SELECT ii42_encode_text_internal(
+                'bench.docs_body_semantic_idx'::regclass,
+                %s
+            ) AS value
+        ), atoms AS (
+            SELECT
+                array_agg(atom.value::int4 ORDER BY atom.ordinality) AS ids,
+                array_agg(weight.value::real ORDER BY weight.ordinality)
+                    AS weights
+            FROM encoded
+            CROSS JOIN LATERAL jsonb_array_elements_text(
+                encoded.value->'atoms'
+            ) WITH ORDINALITY AS atom(value, ordinality)
+            JOIN LATERAL jsonb_array_elements_text(
+                encoded.value->'weights'
+            ) WITH ORDINALITY AS weight(value, ordinality)
+              ON weight.ordinality = atom.ordinality
+        )
+        SELECT bench.test_query_page_native_topk(
+            'bench.docs_body_semantic_idx'::regclass,
+            atoms.ids,
+            atoms.weights,
+            %s,
+            %s
+        )
+        FROM atoms
+        """,
+        (query_text, top_k, skip_oracle),
+    )
+    row = cur.fetchone()
+    if row is None or not isinstance(row[0], dict):
+        raise AssertionError('invalid semantic accelerator telemetry')
+    telemetry = dict(row[0])
+    telemetry.pop('hits', None)
+    return telemetry
+
+
+def result_overlap(
+    baseline: list[tuple[str, float]],
+    candidate: list[tuple[str, float]],
+) -> float:
+    baseline_ids = {row[0] for row in baseline}
+    candidate_ids = {row[0] for row in candidate}
+    if not baseline_ids:
+        return 1.0 if not candidate_ids else 0.0
+    return len(baseline_ids & candidate_ids) / len(baseline_ids)
+
+
+def benchmark_semantic_accelerator(
+    cur: psycopg.Cursor[Any],
+    query_path: Path,
+    query_limit: int,
+    repeats: int,
+    heap_factors: list[float],
+    candidate_multiplier: int,
+    include_bounded_residual: bool,
+    include_accumulated_residual: bool = False,
+    include_summarized_residual: bool = False,
+    include_full_accelerator: bool = True,
+    include_per_term_residual: bool = True,
+    qrels: dict[str, dict[str, float]] | None = None,
+    telemetry_query_limit: int | None = None,
+    summary_multiplier: int = 4,
+    top_k: int = 100,
+) -> dict[str, Any]:
+    queries = load_query_texts(query_path, query_limit)
+    cur.execute(
+        "SELECT ii42_index_status("
+        "'bench.docs_body_semantic_idx'::regclass)"
+    )
+    status = cur.fetchone()[0]
+    accelerator_status = status['generation']['semantic_accelerator']
+    if (
+        accelerator_status.get('state') != 'ready'
+        or not accelerator_status.get('forward_complete')
+    ):
+        raise RuntimeError(
+            'semantic accelerator is not ready after index publication: '
+            f'{accelerator_status}'
+        )
+    cur.execute(
+        """
+        CREATE OR REPLACE FUNCTION bench.test_query_page_native_topk(
+            regclass,
+            int4[],
+            real[],
+            int4,
+            bool
+        ) RETURNS jsonb
+        AS '$libdir/ii42', 'ii42_test_query_page_native_topk'
+        LANGUAGE C STRICT
+        """
+    )
+    route_options: dict[str, tuple[float | None, bool, bool, bool]] = {
+        'exact': (None, False, False, False),
+    }
+    for heap_factor in heap_factors:
+        if include_full_accelerator:
+            route_options[f'accelerator_h{heap_factor:g}'] = (
+                heap_factor,
+                False,
+                False,
+                False,
+            )
+        if include_bounded_residual and heap_factor > 0.0:
+            if include_per_term_residual:
+                route_options[
+                    f'accelerator_h{heap_factor:g}_bounded_residual'
+                ] = (heap_factor, True, False, False)
+            if include_accumulated_residual:
+                route_options[
+                    f'accelerator_h{heap_factor:g}_accumulated_residual'
+                ] = (heap_factor, True, True, False)
+            if include_summarized_residual:
+                route_options[
+                    f'accelerator_h{heap_factor:g}_summarized_residual'
+                ] = (heap_factor, True, True, True)
+    route_latencies: dict[str, list[float]] = {
+        route: [] for route in route_options
+    }
+    route_overlaps: dict[str, list[float]] = {
+        route: [] for route in route_options if route != 'exact'
+    }
+    route_exact: dict[str, bool] = {
+        route: True for route in route_options if route != 'exact'
+    }
+    reference_routes = {
+        route: route.replace(
+            '_summarized_residual',
+            '_accumulated_residual',
+        )
+        for route in route_options
+        if route.endswith('_summarized_residual')
+    }
+    route_reference_overlaps: dict[str, list[float]] = {
+        route: [] for route in reference_routes
+    }
+    route_rankings: dict[str, dict[str, list[str]]] = {
+        route: {} for route in route_options
+    }
+    query_rows: list[dict[str, Any]] = []
+
+    for query_index, (query_id, query_text) in enumerate(queries):
+        route_results: dict[str, list[tuple[str, float]]] = {}
+        per_query_latencies: dict[str, list[float]] = {
+            route: [] for route in route_options
+        }
+        route_names = list(route_options)
+        for route, route_option in route_options.items():
+            (
+                heap_factor,
+                bound_residual,
+                accumulate_residual,
+                summarize_residual,
+            ) = route_option
+            configure_accelerator_route(
+                cur,
+                heap_factor,
+                candidate_multiplier,
+                bound_residual,
+                accumulate_residual,
+                summarize_residual,
+                summary_multiplier,
+            )
+            fetch_accelerator_hits(cur, query_text, top_k)
+        for repeat_index in range(repeats):
+            offset = (query_index + repeat_index) % len(route_names)
+            ordered_routes = route_names[offset:] + route_names[:offset]
+            for route in ordered_routes:
+                (
+                    heap_factor,
+                    bound_residual,
+                    accumulate_residual,
+                    summarize_residual,
+                ) = route_options[route]
+                configure_accelerator_route(
+                    cur,
+                    heap_factor,
+                    candidate_multiplier,
+                    bound_residual,
+                    accumulate_residual,
+                    summarize_residual,
+                    summary_multiplier,
+                )
+                rows, latency_ms = fetch_accelerator_hits(
+                    cur,
+                    query_text,
+                    top_k,
+                )
+                route_results[route] = rows
+                route_latencies[route].append(latency_ms)
+                per_query_latencies[route].append(latency_ms)
+
+        baseline = route_results['exact']
+        query_route_rows: dict[str, Any] = {}
+        for route, rows in route_results.items():
+            route_rankings[route][query_id] = [row[0] for row in rows]
+            overlap = 1.0 if route == 'exact' else result_overlap(
+                baseline,
+                rows,
+            )
+            if route != 'exact':
+                route_overlaps[route].append(overlap)
+                route_exact[route] = route_exact[route] and rows == baseline
+            (
+                heap_factor,
+                bound_residual,
+                accumulate_residual,
+                summarize_residual,
+            ) = route_options[route]
+            telemetry = None
+            if (
+                telemetry_query_limit is None or
+                query_index < telemetry_query_limit
+            ):
+                configure_accelerator_route(
+                    cur,
+                    heap_factor,
+                    candidate_multiplier,
+                    bound_residual,
+                    accumulate_residual,
+                    summarize_residual,
+                    summary_multiplier,
+                )
+                try:
+                    telemetry = fetch_accelerator_telemetry(
+                        cur,
+                        query_text,
+                        top_k,
+                        heap_factor not in (None, 0.0),
+                    )
+                except Exception as error:
+                    raise RuntimeError(
+                        'semantic accelerator telemetry failed for '
+                        f'query={query_id!r} route={route!r} '
+                        f'text={query_text!r}'
+                    ) from error
+            query_route_rows[route] = {
+                'latency': summarize_ms(per_query_latencies[route]),
+                'overlap_at_k': overlap,
+                'exact': rows == baseline,
+                'telemetry': telemetry,
+            }
+            reference_route = reference_routes.get(route)
+            if reference_route is not None:
+                reference_overlap = result_overlap(
+                    route_results[reference_route],
+                    rows,
+                )
+                route_reference_overlaps[route].append(reference_overlap)
+                query_route_rows[route].update({
+                    'reference_route': reference_route,
+                    'overlap_at_k_vs_reference': reference_overlap,
+                })
+            relevant = qrels.get(query_id) if qrels is not None else None
+            if relevant:
+                query_route_rows[route]['retrieval_metrics'] = (
+                    retrieval_metrics_for_query(
+                        route_rankings[route][query_id],
+                        relevant,
+                    )
+                )
+        query_rows.append({
+            'query_id': query_id,
+            'query_text': query_text,
+            'routes': query_route_rows,
+        })
+
+    configure_accelerator_route(
+        cur,
+        None,
+        candidate_multiplier,
+        False,
+        False,
+        False,
+        summary_multiplier,
+    )
+    exact_p50 = summarize_ms(route_latencies['exact'])['p50_ms']
+    routes: dict[str, Any] = {}
+    for route, values in route_latencies.items():
+        latency = summarize_ms(values)
+        routes[route] = {
+            'latency': latency,
+            'speedup_vs_exact': exact_p50 / latency['p50_ms'],
+        }
+        if route != 'exact':
+            overlaps = route_overlaps[route]
+            routes[route].update({
+                'mean_overlap_at_k': statistics.fmean(overlaps),
+                'minimum_overlap_at_k': min(overlaps),
+                'all_results_exact': route_exact[route],
+            })
+        reference_route = reference_routes.get(route)
+        if reference_route is not None:
+            reference_overlaps = route_reference_overlaps[route]
+            routes[route].update({
+                'reference_route': reference_route,
+                'mean_overlap_at_k_vs_reference': statistics.fmean(
+                    reference_overlaps
+                ),
+                'minimum_overlap_at_k_vs_reference': min(
+                    reference_overlaps
+                ),
+            })
+        if qrels is not None:
+            routes[route]['retrieval_metrics'] = retrieval_metrics(
+                route_rankings[route],
+                qrels,
+            )
+    return {
+        'query_jsonl': str(query_path),
+        'query_count': len(queries),
+        'top_k': top_k,
+        'repeats': repeats,
+        'candidate_multiplier': candidate_multiplier,
+        'includes_bounded_residual_routes': include_bounded_residual,
+        'includes_accumulated_residual_routes': include_accumulated_residual,
+        'includes_summarized_residual_routes': include_summarized_residual,
+        'includes_full_accelerator_routes': include_full_accelerator,
+        'includes_per_term_residual_routes': include_per_term_residual,
+        'telemetry_query_limit': telemetry_query_limit,
+        'summary_multiplier': summary_multiplier,
+        'status': accelerator_status,
+        'routes': routes,
+        'queries': query_rows,
+    }
 
 
 def explain(
@@ -310,7 +967,10 @@ def load_jsonl_docs(
                     raise ValueError(
                         f'invalid JSONL at {path}:{line_no}: {exc}'
                     ) from exc
-                doc_id = pick_text(record, ('id', 'doc_id', 'paper_id', 'pmid'))
+                doc_id = pick_text(
+                    record,
+                    ('id', '_id', 'doc_id', 'paper_id', 'pmid'),
+                )
                 title = pick_text(record, ('title', 'name', 'heading')) or ''
                 body = pick_text(
                     record,
@@ -515,15 +1175,44 @@ def setup_semantic(
     escaped_path = str(model_path).replace("'", "''")
     cur.execute('SELECT ii42_runtime_service_status()')
     runtime_before_index = cur.fetchone()[0]
-    results['index_seconds'] = timed(cur, 'create unified SAE index', f"""
-        CREATE INDEX docs_body_semantic_idx
-        ON bench.docs
-        USING ii42 (body)
-        WITH (
-            sae = true,
-            model_path = '{escaped_path}'
+    cur.execute('SELECT pg_backend_pid()')
+    backend_pid = int(cur.fetchone()[0])
+    runtime_pids = set(runtime_worker_pids(runtime_before_index))
+    monitored_pids = sorted(runtime_pids | {backend_pid})
+    rss_samples = {pid: [] for pid in monitored_pids}
+    for pid, rss in process_rss_snapshot(monitored_pids).items():
+        rss_samples[pid].append(rss)
+    rss_stop = threading.Event()
+    rss_thread = threading.Thread(
+        target=sample_process_rss,
+        args=(monitored_pids, rss_stop, rss_samples),
+        daemon=True,
+    )
+    rss_thread.start()
+    try:
+        results['index_seconds'] = timed(
+            cur,
+            'create unified SAE index',
+            f"""
+                CREATE INDEX docs_body_semantic_idx
+                ON bench.docs
+                USING ii42 (body)
+                WITH (
+                    sae = true,
+                    model_path = '{escaped_path}'
+                )
+            """,
         )
-    """)
+    finally:
+        rss_stop.set()
+        rss_thread.join()
+        for pid, rss in process_rss_snapshot(monitored_pids).items():
+            rss_samples[pid].append(rss)
+    results['index_process_rss'] = summarize_process_rss(
+        rss_samples,
+        runtime_pids,
+        backend_pid,
+    )
     cur.execute('SELECT ii42_runtime_service_status()')
     runtime_after_index = cur.fetchone()[0]
     results['index_runtime_phase'] = runtime_phase_summary(
@@ -785,6 +1474,20 @@ def validate_benchmark_results(
                     f'runtime reported nonzero {counter} after concurrency'
                 )
 
+        accelerator = results.get('semantic_accelerator')
+        if accelerator is not None:
+            full_cluster = accelerator.get('routes', {}).get(
+                'accelerator_h0'
+            )
+            if full_cluster is None:
+                errors.append(
+                    'semantic accelerator exact-route evidence is missing'
+                )
+            elif not full_cluster.get('all_results_exact'):
+                errors.append(
+                    'semantic accelerator full-cluster route is not exact'
+                )
+
     return {
         'passed': not errors,
         'errors': errors,
@@ -843,6 +1546,29 @@ def main() -> int:
         raise ValueError(
             '--onnxruntime-intra-op-threads must be between 0 and 256'
         )
+    if args.query_limit <= 0:
+        raise ValueError('--query-limit must be positive')
+    if args.accelerator_candidate_multiplier <= 0:
+        raise ValueError(
+            '--accelerator-candidate-multiplier must be positive'
+        )
+    if args.query_jsonl is not None:
+        args.query_jsonl = args.query_jsonl.expanduser().resolve()
+        if not args.query_jsonl.is_file():
+            raise FileNotFoundError(
+                f'query JSONL was not found: {args.query_jsonl}'
+            )
+        if args.accelerator_heap_factors is None:
+            args.accelerator_heap_factors = [0.0, 0.7, 1.0]
+        if 0.0 not in args.accelerator_heap_factors:
+            args.accelerator_heap_factors.insert(0, 0.0)
+        if any(
+            factor < 0.0 or factor > 1.0
+            for factor in args.accelerator_heap_factors
+        ):
+            raise ValueError(
+                '--accelerator-heap-factor must be between zero and one'
+            )
     if args.extension_libdir is not None:
         args.extension_libdir = args.extension_libdir.resolve()
         extension_libraries = [
@@ -930,6 +1656,41 @@ def main() -> int:
                         model_path=args.model_path,
                         repeats=args.repeats,
                     )
+                    if args.query_jsonl is not None:
+                        results['semantic_accelerator'] = (
+                            benchmark_semantic_accelerator(
+                                cur,
+                                query_path=args.query_jsonl,
+                                query_limit=args.query_limit,
+                                repeats=args.repeats,
+                                heap_factors=(
+                                    args.accelerator_heap_factors
+                                ),
+                                candidate_multiplier=(
+                                    args.accelerator_candidate_multiplier
+                                ),
+                                include_bounded_residual=(
+                                    args.accelerator_bound_residual_candidates
+                                ),
+                                include_accumulated_residual=(
+                                    args.accelerator_accumulate_residual_candidates
+                                ),
+                                include_summarized_residual=(
+                                    args.accelerator_summarize_residual_candidates
+                                ),
+                                qrels=(
+                                    load_qrels(args.qrels_tsv)
+                                    if args.qrels_tsv is not None
+                                    else None
+                                ),
+                                telemetry_query_limit=(
+                                    args.accelerator_telemetry_query_limit
+                                ),
+                                summary_multiplier=(
+                                    args.accelerator_summary_multiplier
+                                ),
+                            )
+                        )
         if not args.skip_semantic:
             concurrency_rows = run_concurrent_semantic_queries(
                 dsn,

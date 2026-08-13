@@ -1190,6 +1190,94 @@ def run_concurrent_runtime_queries(socket_dir: Path, port: int) -> None:
         raise AssertionError(f'concurrent queries did not complete: {status}')
 
 
+def run_runtime_batch_cap_reload_probe(
+    socket_dir: Path,
+    port: int,
+    model_path: Path,
+) -> None:
+    dsn = f'host={socket_dir} port={port} dbname=postgres'
+
+    def fetch_status(cursor: psycopg.Cursor[object]) -> dict[str, object]:
+        cursor.execute('SELECT ii42_runtime_service_status()')
+        row = cursor.fetchone()
+        if row is None:
+            raise AssertionError('runtime status returned no row')
+        return dict(row[0])
+
+    def wait_batch_cap(
+        cursor: psycopg.Cursor[object],
+        expected: int,
+    ) -> dict[str, object]:
+        deadline = time.monotonic() + 15.0
+        last_status: dict[str, object] = {}
+        while time.monotonic() < deadline:
+            last_status = fetch_status(cursor)
+            if (
+                int(last_status.get('max_supported_batch_size', -1))
+                    == expected
+                and int(last_status.get('worker_count_ready', 0))
+                    == int(last_status.get('worker_count_configured', -1))
+                and last_status.get('ready_for_text_encoding') is True
+            ):
+                return last_status
+            time.sleep(0.1)
+        raise AssertionError(
+            f'runtime batch cap did not reload to {expected}: '
+            f'{last_status}'
+        )
+
+    def encode_document_batch(cursor: psycopg.Cursor[object], count: int) -> None:
+        texts = [
+            (
+                f'runtime batch reload row {row} '
+                + ('semantic reload sentinel ' * 24)
+            )
+            for row in range(count)
+        ]
+        cursor.execute(
+            'SELECT ii42_runtime_service_document_atoms_batch(%s, %s)',
+            (str(model_path), texts),
+        )
+        result = cursor.fetchone()[0]
+        if (
+            not isinstance(result, dict)
+            or len(list(result.get('results', []))) != count
+        ):
+            raise AssertionError(f'batch reload encode failed: {result}')
+
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "ALTER SYSTEM SET ii42.runtime_max_batch_size = '2'",
+            )
+            cursor.execute('SELECT pg_reload_conf()')
+            low_status = wait_batch_cap(cursor, 2)
+            workers = [
+                item
+                for item in list(low_status.get('workers', []))
+                if isinstance(item, dict) and int(item.get('pid', 0)) > 0
+            ]
+            if not workers:
+                raise AssertionError(f'no runtime workers found: {low_status}')
+            for worker in workers:
+                cursor.execute(
+                    'SELECT pg_terminate_backend(%s)',
+                    (int(worker['pid']),),
+                )
+            low_status = wait_batch_cap(cursor, 2)
+            encode_document_batch(cursor, 2)
+
+            cursor.execute(
+                "ALTER SYSTEM SET ii42.runtime_max_batch_size = '4'",
+            )
+            cursor.execute('SELECT pg_reload_conf()')
+            wait_batch_cap(cursor, 4)
+            encode_document_batch(cursor, 4)
+
+            cursor.execute('ALTER SYSTEM RESET ii42.runtime_max_batch_size')
+            cursor.execute('SELECT pg_reload_conf()')
+
+
 def run_parallel_worker_probe(
     socket_dir: Path,
     port: int,
@@ -2311,7 +2399,10 @@ def run_semantic_product_contract_probe(
                     )::int8,
                     (
                         status#>>'{generation,posting,bytes}'
-                    )::int8
+                    )::int8,
+                    (
+                        status#>>'{generation,primary,physical_blocks}'
+                    )::int8 * current_setting('block_size')::int8
                 FROM ii42_index_details(
                     'docs_body_idx'::regclass
                 ) AS details
@@ -2322,18 +2413,25 @@ def run_semantic_product_contract_probe(
                 ) AS current_status
                 """
             )
-            reported_bytes, primary_bytes, posting_bytes = cursor.fetchone()
+            (
+                reported_bytes,
+                primary_bytes,
+                posting_bytes,
+                physical_bytes,
+            ) = cursor.fetchone()
             if (
                 reported_bytes <= 0
-                or reported_bytes != primary_bytes
+                or reported_bytes < primary_bytes
+                or reported_bytes > physical_bytes
                 or posting_bytes <= 0
                 or posting_bytes > primary_bytes
             ):
                 raise AssertionError(
-                    'SAE index_bytes does not report the authoritative v3 '
-                    f'primary payload: details={reported_bytes} '
+                    'SAE index_bytes does not bound the authoritative v3 '
+                    f'working set: details={reported_bytes} '
                     f'primary={primary_bytes} '
-                    f'posting={posting_bytes}'
+                    f'posting={posting_bytes} '
+                    f'physical={physical_bytes}'
                 )
 
             cursor.execute(
@@ -3805,6 +3903,11 @@ def main() -> None:
                 run_low_memory_semantic_completion_probe(socket_dir, port)
                 run_maintenance_lock_contention_probe(socket_dir, port)
                 run_semantic_generation_reuse_probe(socket_dir, port)
+                run_runtime_batch_cap_reload_probe(
+                    socket_dir,
+                    port,
+                    model_path,
+                )
                 run_concurrent_runtime_queries(socket_dir, port)
                 run_parallel_worker_probe(
                     socket_dir,

@@ -99,7 +99,8 @@ build, but may fall back to the scalar scoring path on this machine.)
 endif
 
 OBJS = \
-    src/ii42_am.o \
+	src/ii42_am.o \
+	src/ii42_am_accelerator.o \
     src/ii42_am_build.o \
     src/ii42_am_hot_fold.o \
     src/ii42_am_maintenance.o \
@@ -115,6 +116,11 @@ OBJS = \
     src/ii42_pg.o \
     src/ii42_pg_common.o \
     src/ii42_semantic.o \
+    src/ii42_semantic_accelerator.o \
+    src/ii42_semantic_accelerator_builder.o \
+    src/ii42_semantic_accelerator_directory.o \
+    src/ii42_semantic_forward.o \
+    src/ii42_weighted_space_saving.o \
     src/ii42_semantic_bmp.o \
     src/ii42_block_ranges.o \
     src/ii42_core.o \

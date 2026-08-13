@@ -7,7 +7,7 @@
 #include "ii42_block_ranges.h"
 #include "ii42_core.h"
 
-#define II42_SEGMENT_MANIFEST_VERSION UINT16_C(12)
+#define II42_SEGMENT_MANIFEST_VERSION UINT16_C(13)
 #define II42_SEGMENT_MANIFEST_MAX_SEGMENTS UINT32_C(1024)
 #define II42_SEGMENT_MANIFEST_MAX_RETIRED_RANGES UINT32_C(64)
 #define II42_TERM_DIRECTORY_LEGACY_MAX_EXTENTS_PER_TERM UINT32_C(32)
@@ -41,6 +41,8 @@
 #define II42_SEGMENT_MANIFEST_FLAG_DOCUMENT_DIRECTORY UINT32_C(0x0020)
 #define II42_SEGMENT_MANIFEST_FLAG_LEXICON_LOOKUP UINT32_C(0x0040)
 #define II42_SEGMENT_MANIFEST_FLAG_PREFIX_LOOKUP UINT32_C(0x0080)
+#define II42_SEGMENT_MANIFEST_FLAG_SEMANTIC_ACCELERATOR \
+    UINT32_C(0x0100)
 
 #define II42_SEGMENT_FLAG_SEALED UINT32_C(0x0002)
 #define II42_SEGMENT_FLAG_LEXICAL UINT32_C(0x0004)
@@ -83,7 +85,10 @@ typedef enum ii42_segment_object_kind
     II42_SEGMENT_OBJECT_LEXICAL_CATALOG = 7,
     II42_SEGMENT_OBJECT_DOCUMENT_DIRECTORY = 8,
     II42_SEGMENT_OBJECT_LEXICON_LOOKUP = 9,
-    II42_SEGMENT_OBJECT_PREFIX_LOOKUP = 10
+    II42_SEGMENT_OBJECT_PREFIX_LOOKUP = 10,
+    II42_SEGMENT_OBJECT_SEMANTIC_ACCELERATOR_DIRECTORY = 11,
+    II42_SEGMENT_OBJECT_SEMANTIC_ACCELERATOR_TERM = 12,
+    II42_SEGMENT_OBJECT_SEMANTIC_ACCELERATOR_FORWARD = 13
 } ii42_segment_object_kind;
 
 typedef enum ii42_l0_record_kind
@@ -298,6 +303,7 @@ typedef struct ii42_segment_manifest
     ii42_segment_object_ref document_directory;
     ii42_segment_object_ref lexicon_lookup;
     ii42_segment_object_ref prefix_lookup;
+    ii42_segment_object_ref semantic_accelerator_directory;
     uint64_t lexicon_hash_seed;
     uint8_t contract_hash[II42_SEGMENT_CONTRACT_HASH_BYTES];
     ii42_block_range *retired_ranges;
@@ -749,6 +755,24 @@ ii42_status ii42_segment_manifest_build_identity(
     const ii42_segment_read_root *build_root,
     const ii42_segment_manifest *old_manifest,
     ii42_segment_manifest *next_manifest
+);
+
+/*
+ * Fingerprint the exact query authority while excluding manifest identity and
+ * derived accelerators. A derived-only child must retain this value exactly.
+ */
+ii42_status ii42_segment_manifest_authority_checksum(
+    const ii42_segment_manifest *manifest,
+    uint64_t *checksum_out
+);
+
+/*
+ * A derived accelerator is query-visible only for a fully converged root.
+ * Linked L0 is always authoritative, so any frontier forces exact fallback.
+ */
+bool ii42_segment_manifest_semantic_accelerator_eligible(
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest
 );
 
 ii42_status ii42_segment_manifest_validate(
