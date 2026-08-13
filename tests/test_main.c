@@ -16822,15 +16822,18 @@ test_semantic_accelerator_workspace_estimate(void)
     uint64_t estimate = ii42_semantic_accelerator_workspace_estimate(
         100,
         80,
-        10
+        10,
+        1000
     );
 
     ASSERT_TRUE(
         estimate == fixed + UINT64_C(100) * 8 +
-            UINT64_C(80) * 28 + UINT64_C(10) * 96
+            UINT64_C(80) * 28 + UINT64_C(10) * 96 +
+            UINT64_C(1000) * 4
     );
     ASSERT_TRUE(
         ii42_semantic_accelerator_workspace_estimate(
+            UINT64_MAX,
             UINT64_MAX,
             UINT64_MAX,
             UINT64_MAX

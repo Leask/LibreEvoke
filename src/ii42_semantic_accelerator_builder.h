@@ -40,12 +40,14 @@ typedef struct ii42_semantic_accelerator_owned_term
  * Conservatively estimate the peak workspace required to derive the
  * disposable accelerator from one converged exact root. Physical postings
  * account for decoded source payloads; logical postings account for the
- * forward transpose and selected-term views.
+ * forward transpose and selected-term views. Source object bytes provide a
+ * conservative floor when COW fold postings are absent from raw extents.
  */
 uint64_t ii42_semantic_accelerator_workspace_estimate(
     uint64_t physical_posting_count,
     uint64_t logical_posting_count,
-    uint64_t document_count
+    uint64_t document_count,
+    uint64_t source_object_bytes
 );
 
 /* Initialize every owned term before passing it to build. */

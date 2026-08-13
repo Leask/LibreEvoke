@@ -38252,6 +38252,91 @@ typedef enum ii42_am_accelerator_maintenance_outcome
     II42_AM_ACCELERATOR_MAINTENANCE_PUBLISHED
 } ii42_am_accelerator_maintenance_outcome;
 
+static uint64
+ii42_am_accelerator_bytes_add(uint64 left, uint64 right)
+{
+    return left > UINT64_MAX - right ? UINT64_MAX : left + right;
+}
+
+static uint64
+ii42_am_accelerator_artifact_bytes(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest
+)
+{
+    ii42_semantic_accelerator_directory directory;
+    uint64 artifact_bytes = 0;
+
+    if ((manifest->flags &
+         II42_SEGMENT_MANIFEST_FLAG_SEMANTIC_ACCELERATOR) == 0)
+    {
+        return 0;
+    }
+    ii42_semantic_accelerator_directory_init(&directory);
+    PG_TRY();
+    {
+        ii42_segment_pages_load_semantic_accelerator_directory(
+            index_relation,
+            root,
+            manifest,
+            &directory
+        );
+        artifact_bytes =
+            manifest->semantic_accelerator_directory.object_bytes;
+        for (uint32 term = 0; term < directory.term_count; term++)
+        {
+            artifact_bytes = ii42_am_accelerator_bytes_add(
+                artifact_bytes,
+                directory.terms[term].term_object.object_bytes
+            );
+        }
+        for (uint32 chunk = 0;
+             chunk < directory.forward_chunk_count;
+             chunk++)
+        {
+            artifact_bytes = ii42_am_accelerator_bytes_add(
+                artifact_bytes,
+                directory.forward_chunks[chunk]
+                    .forward_object.object_bytes
+            );
+        }
+    }
+    PG_FINALLY();
+    {
+        ii42_semantic_accelerator_directory_free(&directory);
+    }
+    PG_END_TRY();
+    return artifact_bytes;
+}
+
+static uint64
+ii42_am_accelerator_source_object_bytes(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest
+)
+{
+    uint64 source_bytes =
+        (uint64) root->published_block_high_watermark * BLCKSZ;
+    uint64 excluded_bytes = ii42_am_accelerator_artifact_bytes(
+        index_relation,
+        root,
+        manifest
+    );
+
+    for (uint32 range = 0; range < manifest->retired_range_count; range++)
+    {
+        excluded_bytes = ii42_am_accelerator_bytes_add(
+            excluded_bytes,
+            (uint64) manifest->retired_ranges[range].block_count * BLCKSZ
+        );
+    }
+    return excluded_bytes >= source_bytes
+        ? 0
+        : source_bytes - excluded_bytes;
+}
+
 static bool
 ii42_am_accelerator_memory_admitted(
     Relation index_relation,
@@ -38267,6 +38352,7 @@ ii42_am_accelerator_memory_admitted(
     ii42_term_cow_fold_state *fold_states = NULL;
     uint64 physical_posting_count = 0;
     uint64 logical_posting_count = 0;
+    uint64 source_object_bytes = 0;
     uint64 estimated_bytes = 0;
     uint64 budget_bytes = 0;
     bool admitted = true;
@@ -38308,11 +38394,17 @@ ii42_am_accelerator_memory_admitted(
                 directory.extents[extent_index].posting_count
             );
         }
+        source_object_bytes = ii42_am_accelerator_source_object_bytes(
+            index_relation,
+            root,
+            manifest
+        );
         estimated_bytes =
             ii42_semantic_accelerator_workspace_estimate(
                 physical_posting_count,
                 logical_posting_count,
-                manifest->document_slot_count
+                manifest->document_slot_count,
+                source_object_bytes
             );
         if (ii42_maintenance_rebuild_memory_budget_mb > 0)
         {
