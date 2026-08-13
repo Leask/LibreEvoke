@@ -10128,8 +10128,7 @@ ii42_segment_pages_forward_read_u64(const uint8 *bytes)
 void
 ii42_segment_pages_score_semantic_accelerator_forward_row(
     Relation index_relation,
-    const ii42_segment_read_root *root,
-    const ii42_segment_manifest *manifest,
+    const ii42_segment_query_context *context,
     const ii42_semantic_accelerator_directory *directory,
     uint32 document_id,
     const uint32 *query_ids,
@@ -10158,16 +10157,19 @@ ii42_segment_pages_score_semantic_accelerator_forward_row(
     uint64 bytes_read;
     ii42_status status;
 
-    if (index_relation == NULL || root == NULL || manifest == NULL ||
+    if (index_relation == NULL || context == NULL ||
         directory == NULL || query_ids == NULL || query_weights == NULL ||
         score_out == NULL || bytes_read_out == NULL ||
-        !ii42_segment_manifest_semantic_accelerator_eligible(root, manifest))
+        !ii42_segment_manifest_semantic_accelerator_eligible(
+            &context->root,
+            &context->manifest
+        ))
     {
         ereport(ERROR, (errmsg("invalid ii42 semantic forward row score")));
     }
     *bytes_read_out = 0;
     status = ii42_segment_manifest_authority_checksum(
-        manifest,
+        &context->manifest,
         &authority_checksum
     );
     entry = ii42_semantic_accelerator_directory_find_forward(
@@ -10175,13 +10177,15 @@ ii42_segment_pages_score_semantic_accelerator_forward_row(
         document_id
     );
     if (status != II42_OK || entry == NULL ||
-        directory->source_manifest_id != manifest->parent_manifest_id ||
+        directory->source_manifest_id !=
+            context->manifest.parent_manifest_id ||
         directory->source_authority_checksum != authority_checksum ||
-        directory->owner_manifest_id != manifest->manifest_id ||
-        directory->document_count != manifest->document_slot_count ||
+        directory->owner_manifest_id != context->manifest.manifest_id ||
+        directory->document_count !=
+            context->manifest.document_slot_count ||
         ii42_segment_object_ref_validate(
             &entry->forward_object,
-            root->published_block_high_watermark) != II42_OK)
+            context->root.published_block_high_watermark) != II42_OK)
     {
         ii42_segment_pages_report_codec_error(
             "semantic accelerator forward row reference",
@@ -10189,8 +10193,9 @@ ii42_segment_pages_score_semantic_accelerator_forward_row(
         );
     }
     header_bytes = palloc(header_size);
-    ii42_segment_pages_read_range(
+    ii42_segment_pages_read_query_range(
         index_relation,
+        context,
         &entry->forward_object,
         0,
         header_size,
@@ -10217,8 +10222,9 @@ ii42_segment_pages_score_semantic_accelerator_forward_row(
         );
     }
     row = document_id - header.first_document;
-    ii42_segment_pages_read_range(
+    ii42_segment_pages_read_query_range(
         index_relation,
+        context,
         &entry->forward_object,
         header.row_offsets_offset + (Size) row * sizeof(uint32),
         sizeof(row_offset_bytes),
@@ -10247,22 +10253,25 @@ ii42_segment_pages_score_semantic_accelerator_forward_row(
         contributions = palloc(
             (Size) posting_count * sizeof(*contributions)
         );
-        ii42_segment_pages_read_range(
+        ii42_segment_pages_read_query_range(
             index_relation,
+            context,
             &entry->forward_object,
             header.term_ids_offset + (Size) row_start * sizeof(uint32),
             (Size) posting_count * sizeof(uint32),
             term_bytes
         );
-        ii42_segment_pages_read_range(
+        ii42_segment_pages_read_query_range(
             index_relation,
+            context,
             &entry->forward_object,
             header.operations_offset + (Size) row_start,
             posting_count,
             operation_bytes
         );
-        ii42_segment_pages_read_range(
+        ii42_segment_pages_read_query_range(
             index_relation,
+            context,
             &entry->forward_object,
             header.contributions_offset +
                 (Size) row_start * sizeof(double),

@@ -699,8 +699,7 @@ void ii42_segment_pages_load_semantic_accelerator_forward(
 /* Score one forward row through checked object-range reads. */
 void ii42_segment_pages_score_semantic_accelerator_forward_row(
     Relation index_relation,
-    const ii42_segment_read_root *root,
-    const ii42_segment_manifest *manifest,
+    const ii42_segment_query_context *context,
     const ii42_semantic_accelerator_directory *directory,
     uint32 document_id,
     const uint32 *query_ids,

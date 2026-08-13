@@ -6795,6 +6795,15 @@ ii42_page_query_compare_accelerator_term(
     return (a->term_id > b->term_id) - (a->term_id < b->term_id);
 }
 
+static int
+ii42_page_query_compare_document_id(const void *left, const void *right)
+{
+    const uint32 a = *(const uint32 *) left;
+    const uint32 b = *(const uint32 *) right;
+
+    return (a > b) - (a < b);
+}
+
 static ii42_status
 ii42_page_query_score_forward_document(
     void *context,
@@ -6825,8 +6834,7 @@ ii42_page_query_score_forward_document(
 
         ii42_segment_pages_score_semantic_accelerator_forward_row(
             score_context->index_relation,
-            &score_context->query_context->root,
-            &score_context->query_context->manifest,
+            score_context->query_context,
             score_context->directory,
             document_id,
             score_context->query_ids,
@@ -7598,6 +7606,18 @@ ii42_page_query_try_semantic_accelerator(
             {
                 goto cleanup;
             }
+
+            /*
+             * Candidate scores have served their only purpose once the
+             * bounded set is selected. Complete rows in physical document
+             * order so offset and column pages are consumed monotonically.
+             */
+            qsort(
+                residual_candidate_result.doc_ids,
+                residual_candidate_result.len,
+                sizeof(*residual_candidate_result.doc_ids),
+                ii42_page_query_compare_document_id
+            );
             for (size_t candidate_index = 0;
                  candidate_index < residual_candidate_result.len;
                  candidate_index++)
