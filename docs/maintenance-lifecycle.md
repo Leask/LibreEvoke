@@ -132,11 +132,12 @@ mutation clears the accelerator reference atomically. Later convergence may
 derive a replacement for the new root.
 
 The accelerator directory records a builder-policy identity and its retained-
-document bound. The current term-local centroid policy retains at most 1,000
-documents per selected term. A missing or older identity is reported as
-`stale_policy`, is excluded from approximate execution, and is replaced by the
-same worker path. The old directory and children enter the normal manifest
-retirement inventory after replacement. If a fragmented legacy artifact
+document bound. Retained-impact policy 2 keeps at most 64 seed documents per
+selected term. This is a bounded candidate surface, not a copy of each source
+posting list. A missing or older identity is reported as `stale_policy`, is
+excluded from approximate execution, and is replaced by the same worker path.
+The old directory and children enter the normal manifest retirement inventory
+after replacement. If a fragmented legacy artifact
 cannot fit in that bounded inventory, publication briefly takes the existing
 reader fence and transfers its old page ranges through the normal FSM handoff.
 Small and current artifacts stay on the ordinary lock-light path. Initial

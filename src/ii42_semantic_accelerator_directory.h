@@ -8,9 +8,17 @@
 
 #define II42_SEMANTIC_ACCELERATOR_POLICY_TERM_LOCAL_CENTROID_V1 \
     UINT32_C(1)
+#define II42_SEMANTIC_ACCELERATOR_POLICY_RETAINED_IMPACT_V2 \
+    UINT32_C(2)
 #define II42_SEMANTIC_ACCELERATOR_CURRENT_POLICY \
-    II42_SEMANTIC_ACCELERATOR_POLICY_TERM_LOCAL_CENTROID_V1
-#define II42_SEMANTIC_ACCELERATOR_RETAINED_DOCUMENT_CAP UINT32_C(1000)
+    II42_SEMANTIC_ACCELERATOR_POLICY_RETAINED_IMPACT_V2
+
+/*
+ * The retained surface is a candidate seed, not a posting-list replica.
+ * ArXiv scale evidence rejected widening this cap to 128: it increased the
+ * derived artifact without repairing cross-term tail misses.
+ */
+#define II42_SEMANTIC_ACCELERATOR_RETAINED_DOCUMENT_CAP UINT32_C(64)
 
 typedef struct ii42_semantic_accelerator_directory_entry
 {

@@ -32,13 +32,13 @@ term-local builder was connected to the existing derived-accelerator worker.
 The new path remains a hidden A/B route; default exact query behavior is
 unchanged.
 
-The first scale canary is explicitly versioned as builder policy `1`. It uses
-the validated 1,000-document retained-list cap per selected term and records
-that cap in directory wire version 3. Older directories remain readable only
-for retirement and are reported as `stale_policy`; they cannot enter the A/B
-query route. This cap is not a promoted cross-corpus default. ArXiv is the next
-qualification surface that decides whether policy `1` is useful at scale or
-must be replaced by the corpus-mass policy described below.
+The staged scale canary is versioned as retained-impact builder policy `2`.
+It keeps at most 64 seed documents per selected term and records that cap in
+directory wire version 3. The cap deliberately bounds the derived candidate
+surface; it is not intended to reproduce each source posting list. Policy 1's
+1,000-document cap remains historical oracle evidence, not a readable runtime
+fallback. Older directories are reported as `stale_policy` and cannot enter
+the hidden A/B query route. Exact packed scoring remains the product default.
 
 ## Invariants
 
