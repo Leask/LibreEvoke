@@ -1,6 +1,6 @@
 # Semantic Accelerator Bounded Execution
 
-Date: 2026-08-12
+Date: 2026-08-12; scale closure updated 2026-08-13
 
 ## Goal
 
@@ -10,8 +10,8 @@ lifecycle. Index bytes and one-time build duration are capacity telemetry.
 Query p95/p99, bounded RSS, predictable convergence, and measurable quality
 loss are the promotion gates.
 
-The exact packed route remains the default until a representative PubMed or
-ArXiv workload passes all gates below.
+The exact packed route remains the default. Representative Hotpot and ArXiv
+scale work closed the accelerator and query-admission promotion gates below.
 
 ## Current Execution Status
 
@@ -23,9 +23,10 @@ ArXiv workload passes all gates below.
 | A.1 exact cross-term oracle | retained diagnostic | Cross-term accumulation preserves official FIQA metrics but uses a corpus-sized score array. |
 | A.1 weighted residual summary | retained hidden A/B | A 2x summary is the balanced point; final scoring remains exact. |
 | A.2 30% versus 45% geometry | closed | The 45% surface increased term objects and lowered overlap; retain 30%. |
-| A.3 cohesive block metadata | retained hidden A/B | Term-local centroid grouping passes the side oracle; source-order hierarchy and SimHash do not. |
-| D integrated neighbors | deferred | Add only for a measured large-corpus loss that is cheaper to recover than candidate widening. |
-| E large-corpus routing | next | FIQA routes exact; PubMed/ArXiv must prove a native speedup before promotion. |
+| A.3 cohesive block metadata | retained diagnostic | Term-local grouping is lifecycle-safe, but scale coverage does not pass promotion. |
+| B query-aware error budget | closed | Conservative admission saves too little decoded work before quality-tail loss. |
+| D integrated neighbors | closed | Weak scale anchors and residual-dominated work leave no lower-work recovery case. |
+| E large-corpus routing | closed | Geometry plus exact residual completion does not beat exact packed scoring at scale. |
 
 The current staged binary passes all 34 mutable SAE lifecycle gates after the
 term-local builder was connected to the existing derived-accelerator worker.
@@ -273,30 +274,45 @@ authority, or retirement path. All 34 mutable SAE lifecycle gates pass,
 including mutation invalidation and rebuild after convergence without model
 inference.
 
-Gate A.3 remains native scale qualification: retain the new grouping only if
-the same fixed policy improves representative ArXiv or PubMed high-DF latency
-while meeting the declared row-level quality floors. Cheap or uncertain
-queries continue on exact packed scoring.
+Gate A.3 did not pass native scale qualification. The grouping remains useful
+as a bounded diagnostic surface under the existing derived-data lifecycle, but
+it is not a promoted query route. Cheap or uncertain queries remain on exact
+packed scoring.
 
 ## Phase B: Bounded Support And Error Contract
 
-Residual-free generation was only a canary. Product bounded mode must
-constrain which query atoms may stop generating candidates.
+Residual-free generation was only a canary. The bounded admission diagnostic
+constrains which semantic-only query atoms may be omitted from approximate
+scoring while retaining an explicit per-document score-error bound.
 
 1. Reuse the conservative per-term absolute score bound already implemented
    by the semantic error-budget diagnostic.
-2. Add a minimum retained semantic-support ratio, with a stricter floor for
-   short queries.
-3. Apply the omission only to candidate generation. Candidate completion still
-   uses every query atom.
-4. Refuse bounded execution when the estimated exact packed work is already
-   cheaper, the top-k margin is unresolved, or the support/error contract
-   cannot be met.
-5. Define fixed `quality`, `balanced`, and `fast` contracts by error/support and
-   work limits, not by dataset-specific heap factors.
+2. Order eligible terms by logical postings saved per unit of absolute error.
+3. Apply omission after term-plan metadata is available and before the posting
+   stream is opened. Lexical terms, mutable L0 projections, and missing bounds
+   fail closed to exact execution.
+4. Measure decoded postings and top-k movement; do not infer speed from logical
+   DF alone.
+5. Add support floors or exact certification only if the unrestricted oracle
+   first produces a material speed margin.
 
 Gate B: each preset must have a monotone quality/work curve and preserve its
 declared per-query bound. Otherwise retain only exact routing.
+
+### Phase B result
+
+The complete native ArXiv A/B used 150 fixed cross-domain queries. Relative to
+the exact route, error budgets of 0.10%, 0.25%, and 0.50% reduced mean decoded
+postings by `2.2%`, `4.6%`, and `6.4%`. Their p50 latency ratios were `0.994`,
+`0.984`, and `0.992`; p95 ratios were `0.979`, `0.989`, and `0.989`.
+
+Quality movement arrives before a useful speed margin. Mean/minimum O@100 was
+`0.9985/0.98` at 0.10%, `0.9950/0.97` at 0.25%, and `0.9890/0.94` at 0.50%.
+The best p50 improvement was only `1.6%`, and the best p95 improvement was
+`2.1%`. This fails the material-speed gate. A semantic-support floor can only
+retain more terms and reduce these already-small savings, so no follow-up sweep
+is justified. Keep the controls hidden and exact packed scoring as the only
+product route.
 
 ## Phase C: Fine-Grained Forward Completion
 
@@ -396,6 +412,12 @@ Gate D: enable neighbors only if they recover a failing bounded row by at
 least 50% of its O@100 loss at lower total work than widening the base
 candidate heap. Otherwise omit graph metadata.
 
+Phase D closes without a product implementation. The scale audit found weak
+base-anchor coverage and residual evidence that approaches a corpus scan on
+Hotpot. Neighbor expansion can only add candidates reachable from those weak
+anchors; it does not eliminate the missing residual score mass. There is no
+measured lower-work recovery case that meets Gate D.
+
 ## Phase E: Routing And Scale Qualification
 
 1. Calibrate a monotone host-level work estimate from postings, clusters,
@@ -411,14 +433,44 @@ of at least 2x, bounded backend/runtime RSS, less than 5% BM25-only p99
 regression, and predictable worker completion without busy loops. Exact remains
 available for every query and remains the default until this gate passes.
 
+### Phase E result
+
+The scale run separates fast geometry from total retrieval cost. On the
+5.23-million-document Hotpot surface, Seismic search took about `11 ms`, but
+its 800 geometry candidates covered only `0.3023` of exact top-100 membership.
+Their qrels Recall@100 was `0.4250`, versus `0.8750` for exact. Restoring exact
+coverage required a mean residual union of 662,400 documents and about
+`1,285 ms` p50 end to end, slower than the approximately `898 ms` exact route.
+
+Touche has a friendlier distribution. Increasing selected geometry from 30%
+to 45% raised geometry-only O@100 from `0.5373` to `0.7694` and reduced the
+residual union from 83,204 to 43,662 documents. Geometry-only Recall@100 still
+reached only `0.3755`, versus `0.4715` exact. This cannot qualify a global
+policy, and the warm `61.4 ms` replay is not comparable to a differently cached
+exact run.
+
+The native ArXiv cap control reached the same boundary. Increasing retained
+documents per term from 64 to 1,000 changed mean/minimum O@100 only from about
+`0.9920/0.72` to `0.9927/0.75`, while p50 worsened from about `140-143` to
+`162.9 ms`. Cap expansion is rejected. A seeded-BMP canary was exact only after
+its admission guard fell back to packed scoring and was slower than exact; a
+forced path exposed an invalid stream format and remains rejected.
+
+Phase E therefore closes accelerator geometry as a promoted product route.
+Policy 2/cap64 remains a bounded, root-derived diagnostic surface under the
+existing lifecycle. It is not a second score authority and does not change the
+exact packed default. Graph metadata is not justified: it would expand anchors
+whose cross-corpus coverage is already too weak, without removing the residual
+evidence that dominates total work.
+
 ## Execution Order And Stop Rules
 
-Implement and commit each phase independently. Phase A closed the pure
-residual-free route, Phase C removed its completion-I/O blocker, A.1 retained a
-bounded weighted summary, A.2 rejected the 45% surface, and A.3 retained only
-term-local centroid-cohesive grouping. The next gate is E on a representative
-PubMed or ArXiv root. Do not build graph metadata unless that run exposes a
-bounded candidate-coverage loss that neighbor expansion can repair at lower
-work than widening from `balanced` toward `quality`. Do not change the encoder
-or retrain the model during this engine study. Stop a phase when its structural
-gate fails; do not replace a failed gate with another threshold sweep.
+Phase A closed the pure residual-free route, Phase C removed its completion-I/O
+blocker, A.1 retained bounded summary machinery, A.2 rejected the 45% surface,
+and A.3 retained term-local grouping only as a lifecycle-safe diagnostic.
+Phase E closes geometry promotion at scale, and Phase B closes query-aware atom
+admission after its native large-index A/B. Do not build graph metadata, expand
+caps, add support-floor grids, or run another threshold sweep to replace these
+failed structural gates. The next relevant experiment belongs in model
+training and must control observed corpus DF directly. Exact packed scoring
+remains the product route throughout.

@@ -81,11 +81,12 @@ def mean_metric(rows: list[dict[str, float]], name: str) -> float:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--documents-npz', type=Path, required=True)
-    parser.add_argument('--queries-npz', type=Path, required=True)
-    parser.add_argument('--document-ids', type=Path, required=True)
-    parser.add_argument('--query-ids', type=Path, required=True)
-    parser.add_argument('--qrels-json', type=Path, required=True)
+    parser.add_argument('--dataset-root', type=Path)
+    parser.add_argument('--documents-npz', type=Path)
+    parser.add_argument('--queries-npz', type=Path)
+    parser.add_argument('--document-ids', type=Path)
+    parser.add_argument('--query-ids', type=Path)
+    parser.add_argument('--qrels-json', type=Path)
     parser.add_argument('--run-dir', type=Path, required=True)
     parser.add_argument('--doc-limit', type=int, default=0)
     parser.add_argument('--query-limit', type=int, default=0)
@@ -108,6 +109,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--query-cut', type=int, action='append')
     parser.add_argument('--heap-factor', type=float, action='append')
     parser.add_argument('--reuse-documents', action='store_true')
+    parser.add_argument('--reuse-index', action='store_true')
     parser.add_argument('--exact-cache', type=Path)
     parser.add_argument('--output', type=Path)
     return parser.parse_args()
@@ -149,6 +151,82 @@ def file_digest(path: Path) -> str:
         while chunk := source.read(1024 * 1024):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def files_digest(paths: list[Path]) -> str:
+    digest = hashlib.sha256()
+
+    for path in paths:
+        digest.update(str(path.name).encode('utf-8'))
+        digest.update(b'\0')
+        digest.update(file_digest(path).encode('ascii'))
+        digest.update(b'\0')
+    return digest.hexdigest()
+
+
+def load_dataset_root(
+    root: Path,
+    doc_limit: int,
+    query_limit: int,
+) -> tuple[
+    sparse.csr_matrix,
+    sparse.csr_matrix,
+    list[str],
+    list[str],
+    dict[str, dict[str, float]],
+    str,
+    str,
+]:
+    manifest_path = root / 'manifest.json'
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+    document_matrices: list[sparse.csr_matrix] = []
+    document_ids: list[str] = []
+    document_paths: list[Path] = []
+    remaining = doc_limit
+
+    for shard in manifest['documents']['shards']:
+        if doc_limit > 0 and remaining <= 0:
+            break
+        matrix_path = root / shard['matrix']
+        ids_path = root / shard['ids']
+        matrix = load_csr(matrix_path)
+        ids = load_ids(ids_path, 0)
+
+        if matrix.shape[0] != len(ids):
+            raise ValueError(f'shard matrix and ID counts differ: {matrix_path}')
+        if doc_limit > 0 and matrix.shape[0] > remaining:
+            matrix = matrix[:remaining].tocsr()
+            ids = ids[:remaining]
+        document_matrices.append(matrix)
+        document_ids.extend(ids)
+        document_paths.extend((matrix_path, ids_path))
+        if doc_limit > 0:
+            remaining -= matrix.shape[0]
+    if not document_matrices:
+        raise ValueError('dataset root contains no document shards')
+    documents = sparse.vstack(
+        document_matrices,
+        format='csr',
+        dtype=np.float32,
+    )
+    query_matrix_path = root / manifest['queries']['matrix']
+    query_ids_path = root / manifest['queries']['ids']
+    qrels_path = root / manifest['queries']['qrels']
+    queries = load_csr(query_matrix_path)
+    query_ids = load_ids(query_ids_path, query_limit)
+    if query_limit > 0:
+        queries = queries[:query_limit].tocsr()
+    if queries.shape[0] != len(query_ids):
+        raise ValueError('query matrix and ID counts differ')
+    return (
+        documents,
+        queries,
+        document_ids,
+        query_ids,
+        load_qrels(qrels_path),
+        files_digest(document_paths),
+        files_digest([query_matrix_path, query_ids_path]),
+    )
 
 
 def save_exact_cache(
@@ -442,6 +520,15 @@ def build_index(
         'dotvbyte': SeismicIndexDotVByte,
     }[args.index_variant]
 
+    index_base = args.run_dir / 'index'
+    index_path = index_base.with_name(index_base.name + '.index.seismic')
+    if args.reuse_index:
+        if not index_path.is_file():
+            raise FileNotFoundError(f'no reusable index: {index_path}')
+        started = time.perf_counter()
+        index = index_class.load(str(index_path))
+        return index, time.perf_counter() - started, index_path.stat().st_size
+
     started = time.perf_counter()
     index = index_class.build(
         str(documents_path),
@@ -452,9 +539,7 @@ def build_index(
         load_content=False,
     )
     build_seconds = time.perf_counter() - started
-    index_base = args.run_dir / 'index'
     index.save(str(index_base))
-    index_path = index_base.with_name(index_base.name + '.index.seismic')
     return index, build_seconds, index_path.stat().st_size
 
 
@@ -501,14 +586,21 @@ def evaluate_variant(
     latencies: list[float] = []
     search_latencies: list[float] = []
     completion_latencies: list[float] = []
+    accelerator_completion_latencies: list[float] = []
     overlaps: list[float] = []
+    accelerator_coverages: list[float] = []
     coverages: list[float] = []
+    full_accelerator_coverage_queries = 0
     full_coverage_queries = 0
     accelerated_work_ratios: list[float] = []
     residual_work_ratios: list[float] = []
     accelerator_candidate_counts: list[int] = []
     union_candidate_counts: list[int] = []
     external_rankings: dict[str, list[tuple[str, float]]] = {}
+    accelerator_external_rankings: dict[
+        str,
+        list[tuple[str, float]],
+    ] = {}
     for query_offset, query_id in enumerate(query_ids):
         start = int(queries.indptr[query_offset])
         end = int(queries.indptr[query_offset + 1])
@@ -617,9 +709,15 @@ def evaluate_variant(
         exact_set = set(exact[query_id])
         topk_set = set(ranked_document_offsets[: args.k])
         candidate_set = set(document_offsets)
+        accelerator_set = set(accelerator_offsets)
         overlaps.append(len(topk_set & exact_set) / len(exact_set))
+        accelerator_coverage = len(accelerator_set & exact_set) / len(
+            exact_set
+        )
         coverage = len(candidate_set & exact_set) / len(exact_set)
+        accelerator_coverages.append(accelerator_coverage)
         coverages.append(coverage)
+        full_accelerator_coverage_queries += accelerator_coverage == 1.0
         full_coverage_queries += coverage == 1.0
         external_rankings[query_id] = [
             (
@@ -629,6 +727,30 @@ def evaluate_variant(
             for offset in rescored_offsets[: args.k]
         ]
         completed = time.perf_counter()
+        accelerator_completion_started = time.perf_counter()
+        accelerator_scores = documents[accelerator_offsets] @ (
+            queries.getrow(query_offset).transpose()
+        )
+        exact_accelerator_scores = np.asarray(
+            accelerator_scores.toarray()
+        ).reshape(-1)
+        accelerator_order = sorted(
+            range(len(accelerator_offsets)),
+            key=lambda offset: (
+                -float(exact_accelerator_scores[offset]),
+                accelerator_offsets[offset],
+            ),
+        )
+        accelerator_external_rankings[query_id] = [
+            (
+                document_ids[accelerator_offsets[offset]],
+                float(exact_accelerator_scores[offset]),
+            )
+            for offset in accelerator_order[: args.k]
+        ]
+        accelerator_completion_latencies.append(
+            (time.perf_counter() - accelerator_completion_started) * 1000.0
+        )
         search_latencies.append((searched - started) * 1000.0)
         completion_latencies.append((completed - searched) * 1000.0)
         latencies.append((completed - started) * 1000.0)
@@ -650,10 +772,20 @@ def evaluate_variant(
             'p50': statistics.median(completion_latencies),
             'p95': percentile(completion_latencies, 0.95),
         },
+        'accelerator_exact_completion_latency_ms': {
+            'p50': statistics.median(accelerator_completion_latencies),
+            'p95': percentile(accelerator_completion_latencies, 0.95),
+        },
         'mean_topk_overlap': statistics.fmean(overlaps),
         'candidate_k': search_k,
         'mean_exact_topk_candidate_coverage': statistics.fmean(coverages),
         'full_coverage_queries': full_coverage_queries,
+        'mean_accelerator_exact_topk_candidate_coverage': (
+            statistics.fmean(accelerator_coverages)
+        ),
+        'full_accelerator_coverage_queries': (
+            full_accelerator_coverage_queries
+        ),
         'partial_acceleration': accelerated_terms is not None,
         'mean_accelerated_posting_ratio': (
             statistics.fmean(accelerated_work_ratios)
@@ -669,6 +801,10 @@ def evaluate_variant(
             accelerator_candidate_counts
         ),
         'mean_union_candidates': statistics.fmean(union_candidate_counts),
+        'accelerator_exact_completion_metrics': metrics_summary(
+            accelerator_external_rankings,
+            qrels,
+        ),
         'metrics': metrics_summary(external_rankings, qrels),
     }
 
@@ -681,14 +817,49 @@ def main() -> int:
     if any(value <= 0 for value in candidate_multipliers):
         raise ValueError('candidate multiplier must be positive')
     args.run_dir.mkdir(parents=True, exist_ok=True)
-    documents = load_csr(args.documents_npz)
-    queries = load_csr(args.queries_npz)
-    if args.doc_limit > 0:
-        documents = documents[: args.doc_limit]
-    if args.query_limit > 0:
-        queries = queries[: args.query_limit]
-    document_ids = load_ids(args.document_ids, args.doc_limit)
-    query_ids = load_ids(args.query_ids, args.query_limit)
+    explicit_inputs = (
+        args.documents_npz,
+        args.queries_npz,
+        args.document_ids,
+        args.query_ids,
+        args.qrels_json,
+    )
+    if args.dataset_root is not None and any(
+        path is not None for path in explicit_inputs
+    ):
+        raise ValueError(
+            'choose dataset-root or explicit NPZ/ID/qrels inputs, not both'
+        )
+    if args.dataset_root is not None:
+        (
+            documents,
+            queries,
+            document_ids,
+            query_ids,
+            qrels,
+            documents_sha256,
+            queries_sha256,
+        ) = load_dataset_root(
+            args.dataset_root,
+            args.doc_limit,
+            args.query_limit,
+        )
+    else:
+        if any(path is None for path in explicit_inputs):
+            raise ValueError(
+                'explicit input mode requires NPZ, ID, and qrels paths'
+            )
+        documents = load_csr(args.documents_npz)
+        queries = load_csr(args.queries_npz)
+        if args.doc_limit > 0:
+            documents = documents[: args.doc_limit]
+        if args.query_limit > 0:
+            queries = queries[: args.query_limit]
+        document_ids = load_ids(args.document_ids, args.doc_limit)
+        query_ids = load_ids(args.query_ids, args.query_limit)
+        qrels = load_qrels(args.qrels_json)
+        documents_sha256 = file_digest(args.documents_npz)
+        queries_sha256 = file_digest(args.queries_npz)
     if documents.shape[0] != len(document_ids):
         raise ValueError('document vector and ID counts differ')
     if queries.shape[0] != len(query_ids):
@@ -709,7 +880,6 @@ def main() -> int:
             documents,
             args.n_postings,
         )
-    qrels = load_qrels(args.qrels_json)
     accelerated_terms = None
     document_frequencies = None
     documents_csc = None
@@ -724,9 +894,6 @@ def main() -> int:
             args.accelerated_posting_mass,
         )
         documents_csc = documents.tocsc()
-    documents_sha256 = file_digest(args.documents_npz)
-    queries_sha256 = file_digest(args.queries_npz)
-
     documents_path = args.run_dir / 'documents.jsonl'
     conversion_seconds = write_document_vectors(
         documents_path,
@@ -807,8 +974,20 @@ def main() -> int:
                     variants.append(variant)
                     print(json.dumps(variant, sort_keys=True), flush=True)
     result = {
-        'documents_npz': str(args.documents_npz),
-        'queries_npz': str(args.queries_npz),
+        'schema': 'ii42_seismic_npz_oracle_v2',
+        'dataset_root': (
+            str(args.dataset_root) if args.dataset_root is not None else None
+        ),
+        'documents_npz': (
+            str(args.documents_npz)
+            if args.documents_npz is not None
+            else None
+        ),
+        'queries_npz': (
+            str(args.queries_npz)
+            if args.queries_npz is not None
+            else None
+        ),
         'document_count': documents.shape[0],
         'query_count': queries.shape[0],
         'conversion_seconds': conversion_seconds,
