@@ -29,12 +29,11 @@ typedef struct ii42_semantic_forward_header
     uint64_t source_authority_checksum;
     size_t object_size;
     size_t row_offsets_offset;
-    size_t term_ids_offset;
-    size_t operations_offset;
-    size_t contributions_offset;
+    size_t row_data_offset;
     uint32_t first_document;
     uint32_t document_count;
     uint32_t posting_count;
+    uint32_t quantization_bits;
 } ii42_semantic_forward_header;
 
 void ii42_semantic_forward_chunk_init(
@@ -99,6 +98,17 @@ ii42_status ii42_semantic_forward_score_row(
     const float *query_weights,
     size_t query_count,
     float *score_out
+);
+
+/* Score one v4 delta-varint/int8 row without materializing it. */
+ii42_status ii42_semantic_forward_score_serialized_row_sorted(
+    const uint8_t *bytes,
+    size_t size,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_count,
+    float *score_out,
+    uint32_t *posting_count_out
 );
 
 /*

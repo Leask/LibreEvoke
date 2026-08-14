@@ -1,0 +1,84 @@
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = (ROOT / 'src' / 'ii42_am.c').read_text(encoding='utf-8')
+CONTROL = (ROOT / 'ii42.control').read_text(encoding='utf-8')
+
+
+def current_sql() -> str:
+    version = re.search(
+        r"default_version = '([^']+)'",
+        CONTROL,
+    )
+    assert version is not None
+    return (ROOT / 'sql' / f'ii42--{version.group(1)}.sql').read_text(
+        encoding='utf-8',
+    )
+
+
+def c_function(name: str, next_name: str) -> str:
+    start = SOURCE.index(f'\n{name}(')
+    end = SOURCE.index(f'\n{next_name}(', start)
+    return SOURCE[start:end]
+
+
+def test_product_status_uses_bounded_generation_reader() -> None:
+    sql = current_sql()
+
+    assert (
+        "AS 'MODULE_PATHNAME', "
+        "'ii42_index_generation_readiness_internal_c'"
+    ) in sql
+    assert 'generation := ii42_index_generation_status_internal(' in sql
+    assert 'CREATE FUNCTION ii42_index_generation_audit_internal(' in sql
+
+
+def test_bounded_reader_does_not_walk_relation_sized_diagnostics() -> None:
+    readiness = c_function(
+        'ii42_am_convergent_generation_readiness_datum',
+        'ii42_am_convergent_generation_audit_datum',
+    )
+
+    assert 'ii42_segment_pages_load_maintenance_manifest(' in readiness
+    assert 'ii42_segment_pages_load_document_summary(' in readiness
+    assert '"diagnostics_complete\\\":false' in readiness
+    for forbidden in (
+        'ii42_segment_pages_load_sealed_manifest(',
+        'ii42_segment_pages_inventory_reachable(',
+        'ii42_segment_pages_count_recyclable_markers(',
+        'ii42_segment_pages_load_semantic_accelerator_directory(',
+    ):
+        assert forbidden not in readiness
+
+
+def test_bounded_reader_reports_missing_accelerator_as_absent() -> None:
+    readiness = c_function(
+        'ii42_am_convergent_generation_readiness_datum',
+        'ii42_am_convergent_generation_audit_datum',
+    )
+
+    assert 'accelerator_present && accelerator_eligible' in readiness
+    assert (
+        'accelerator_state = accelerator_present\n'
+        '                ? "exact_fallback_l0"\n'
+        '                : "absent";'
+    ) in readiness
+
+
+def test_deep_audit_retains_complete_storage_validation() -> None:
+    audit = c_function(
+        'ii42_am_convergent_generation_audit_datum',
+        'ii42_am_generation_audit_datum',
+    )
+
+    for required in (
+        'ii42_segment_pages_load_sealed_manifest(',
+        'ii42_segment_pages_inventory_reachable(',
+        'ii42_segment_pages_count_recyclable_markers(',
+        'ii42_segment_pages_load_semantic_accelerator_directory(',
+    ):
+        assert required in audit

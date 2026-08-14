@@ -102,13 +102,21 @@ ii42_index_details(index_name regclass) RETURNS SETOF record
 - `ii42_index_options(...)` reports effective type, source shape, reloptions,
   and semantic configuration.
 - `ii42_index_status(...)` is the application readiness surface. Check
-  `query_ready` and `blocker` rather than interpreting internal counters.
+  `query_ready` and `blocker` rather than interpreting internal counters. Its
+  generation projection is bounded to root metadata even on relation-sized
+  indexes; `diagnostics_complete=false` and null reachability/reclaim fields
+  mean that no full storage walk was requested. A semantic accelerator reports
+  authenticated fixed-header metadata and `directory_bytes`; aggregate
+  artifact `bytes` remains null because calculating it requires walking every
+  child reference.
 - `ii42_index_details(...)` exposes operator-oriented root, mutation,
   maintenance, and builder details.
 
-These functions enforce access to the indexed table. Deep semantic status also
-validates server-local model artifacts under the guarded extension-owner
-boundary; callers cannot supply arbitrary paths.
+These functions enforce access to the indexed table. Status also validates
+server-local model artifacts under the guarded extension-owner boundary;
+callers cannot supply arbitrary paths. Complete COW closure, reachability,
+reclaim-marker, and accelerator-directory validation is an explicit deep audit,
+not part of ordinary readiness polling.
 
 ### Maintain
 

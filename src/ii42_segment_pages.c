@@ -9848,6 +9848,67 @@ ii42_segment_pages_validate_accelerator_child_ref(
 }
 
 void
+ii42_segment_pages_load_semantic_accelerator_summary(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    ii42_semantic_accelerator_directory_summary *summary_out
+)
+{
+    uint8 bytes[II42_SEMANTIC_ACCELERATOR_DIRECTORY_HEADER_SIZE];
+    uint64 authority_checksum = 0;
+    ii42_semantic_accelerator_directory_summary summary;
+    ii42_status status;
+
+    if (index_relation == NULL || root == NULL || manifest == NULL ||
+        summary_out == NULL ||
+        (manifest->flags &
+         II42_SEGMENT_MANIFEST_FLAG_SEMANTIC_ACCELERATOR) == 0)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 accelerator summary load")));
+    }
+    memset(&summary, 0, sizeof(summary));
+    ii42_segment_pages_read_range(
+        index_relation,
+        &manifest->semantic_accelerator_directory,
+        0,
+        sizeof(bytes),
+        bytes
+    );
+    status = ii42_semantic_accelerator_directory_summary_deserialize(
+        bytes,
+        sizeof(bytes),
+        &summary
+    );
+    if (status == II42_OK)
+    {
+        status = ii42_segment_manifest_authority_checksum(
+            manifest,
+            &authority_checksum
+        );
+    }
+    if (status == II42_OK &&
+        (summary.source_manifest_id != manifest->parent_manifest_id ||
+         summary.source_authority_checksum != authority_checksum ||
+         summary.owner_manifest_id != manifest->manifest_id ||
+         summary.document_count != manifest->document_slot_count ||
+         summary.vocab_size != manifest->vocab_size ||
+         summary.total_size !=
+             manifest->semantic_accelerator_directory.object_bytes))
+    {
+        status = II42_ERR_FORMAT;
+    }
+    if (status != II42_OK)
+    {
+        ii42_segment_pages_report_codec_error(
+            "semantic accelerator summary",
+            status
+        );
+    }
+    *summary_out = summary;
+}
+
+void
 ii42_segment_pages_load_semantic_accelerator_directory(
     Relation index_relation,
     const ii42_segment_read_root *root,
@@ -10113,20 +10174,8 @@ ii42_segment_pages_forward_read_u32(const uint8 *bytes)
         ((uint32) bytes[3] << 24);
 }
 
-static uint64
-ii42_segment_pages_forward_read_u64(const uint8 *bytes)
-{
-    uint64 value = 0;
-
-    for (Size index = 0; index < sizeof(value); index++)
-    {
-        value |= (uint64) bytes[index] << (index * 8);
-    }
-    return value;
-}
-
-void
-ii42_segment_pages_score_semantic_accelerator_forward_row(
+static void
+ii42_segment_pages_score_semantic_accelerator_forward_row_internal(
     Relation index_relation,
     const ii42_segment_query_context *context,
     const ii42_semantic_accelerator_directory *directory,
@@ -10144,11 +10193,7 @@ ii42_segment_pages_score_semantic_accelerator_forward_row(
     uint64 authority_checksum = 0;
     uint8 *header_bytes = NULL;
     uint8 row_offset_bytes[8];
-    uint8 *term_bytes = NULL;
-    uint8 *operation_bytes = NULL;
-    uint8 *contribution_bytes = NULL;
-    uint32 *term_ids = NULL;
-    double *contributions = NULL;
+    uint8 *row_bytes = NULL;
     uint32 row;
     uint32 row_start;
     uint32 row_end;
@@ -10234,106 +10279,67 @@ ii42_segment_pages_score_semantic_accelerator_forward_row(
     row_end = ii42_segment_pages_forward_read_u32(
         row_offset_bytes + sizeof(uint32)
     );
-    if (row_start > row_end || row_end > header.posting_count)
+    if (row_start > row_end ||
+        row_end > header.object_size - header.row_data_offset)
     {
         ii42_segment_pages_report_codec_error(
             "semantic accelerator forward row offsets",
             II42_ERR_FORMAT
         );
     }
-    posting_count = row_end - row_start;
-    if (posting_count > 0)
+    posting_count = 0;
+    if (row_end > row_start)
     {
-        term_bytes = palloc((Size) posting_count * sizeof(uint32));
-        operation_bytes = palloc((Size) posting_count * sizeof(uint8));
-        contribution_bytes = palloc(
-            (Size) posting_count * sizeof(double)
-        );
-        term_ids = palloc((Size) posting_count * sizeof(*term_ids));
-        contributions = palloc(
-            (Size) posting_count * sizeof(*contributions)
-        );
+        row_bytes = palloc((Size) row_end - row_start);
         ii42_segment_pages_read_query_range(
             index_relation,
             context,
             &entry->forward_object,
-            header.term_ids_offset + (Size) row_start * sizeof(uint32),
-            (Size) posting_count * sizeof(uint32),
-            term_bytes
+            header.row_data_offset + row_start,
+            (Size) row_end - row_start,
+            row_bytes
         );
-        ii42_segment_pages_read_query_range(
-            index_relation,
-            context,
-            &entry->forward_object,
-            header.operations_offset + (Size) row_start,
-            posting_count,
-            operation_bytes
+    }
+    if (query_is_sorted)
+    {
+        status = ii42_semantic_forward_score_serialized_row_sorted(
+            row_bytes,
+            (Size) row_end - row_start,
+            query_ids,
+            query_weights,
+            query_count,
+            score_out,
+            &posting_count
         );
-        ii42_segment_pages_read_query_range(
-            index_relation,
-            context,
-            &entry->forward_object,
-            header.contributions_offset +
-                (Size) row_start * sizeof(double),
-            (Size) posting_count * sizeof(double),
-            contribution_bytes
-        );
-        for (uint32 posting = 0; posting < posting_count; posting++)
-        {
-            uint64 bits;
+    }
+    else
+    {
+        ii42_semantic_forward_chunk chunk;
 
-            term_ids[posting] = ii42_segment_pages_forward_read_u32(
-                term_bytes + (Size) posting * sizeof(uint32)
-            );
-            bits = ii42_segment_pages_forward_read_u64(
-                contribution_bytes + (Size) posting * sizeof(double)
-            );
-            memcpy(&contributions[posting], &bits, sizeof(bits));
-        }
-    }
-    status = query_is_sorted
-        ? ii42_semantic_forward_score_row_sorted(
-            term_ids,
-            operation_bytes,
-            contributions,
-            posting_count,
-            query_ids,
-            query_weights,
-            query_count,
-            score_out
-        )
-        : ii42_semantic_forward_score_row(
-            term_ids,
-            operation_bytes,
-            contributions,
-            posting_count,
+        ii42_semantic_forward_chunk_init(&chunk);
+        ii42_segment_pages_load_semantic_accelerator_forward(
+            index_relation,
+            &context->root,
+            &context->manifest,
+            directory,
+            document_id,
+            &chunk
+        );
+        status = ii42_semantic_forward_chunk_score(
+            &chunk,
+            document_id,
             query_ids,
             query_weights,
             query_count,
             score_out
         );
+        ii42_semantic_forward_chunk_free(&chunk);
+    }
     bytes_read = (uint64) header_size + sizeof(row_offset_bytes) +
-        (uint64) posting_count *
-            (sizeof(uint32) + sizeof(uint8) + sizeof(double));
-    if (contributions != NULL)
+        (uint64) row_end - row_start;
+    if (row_bytes != NULL)
     {
-        pfree(contributions);
-    }
-    if (term_ids != NULL)
-    {
-        pfree(term_ids);
-    }
-    if (contribution_bytes != NULL)
-    {
-        pfree(contribution_bytes);
-    }
-    if (operation_bytes != NULL)
-    {
-        pfree(operation_bytes);
-    }
-    if (term_bytes != NULL)
-    {
-        pfree(term_bytes);
+        pfree(row_bytes);
     }
     if (status != II42_OK)
     {
@@ -10343,6 +10349,34 @@ ii42_segment_pages_score_semantic_accelerator_forward_row(
         );
     }
     *bytes_read_out = bytes_read;
+}
+
+void
+ii42_segment_pages_score_semantic_accelerator_forward_row(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_semantic_accelerator_directory *directory,
+    uint32 document_id,
+    const uint32 *query_ids,
+    const float *query_weights,
+    size_t query_count,
+    bool query_is_sorted,
+    float *score_out,
+    uint64 *bytes_read_out
+)
+{
+    ii42_segment_pages_score_semantic_accelerator_forward_row_internal(
+        index_relation,
+        context,
+        directory,
+        document_id,
+        query_ids,
+        query_weights,
+        query_count,
+        query_is_sorted,
+        score_out,
+        bytes_read_out
+    );
 }
 
 ii42_segment_cow_write_outcome

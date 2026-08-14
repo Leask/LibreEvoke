@@ -1742,6 +1742,38 @@ A "fold" always means layer 2. A cache hit always means layer 3. Calling a
 durable fragment a delta, or calling a volatile warmed page a fold, would
 recreate ambiguous lifecycle authority and is forbidden.
 
+### Derived semantic query accelerator
+
+Large semantic posting lists may also use one disposable, root-derived query
+accelerator. It is outside the three exact read-shape layers above: the packed
+unified posting stream remains the sole score authority and exact fallback.
+The accelerator has no SQL object, mutation path, encoder run, generation, or
+worker of its own. The normal maintenance worker derives it only after lexical
+and semantic convergence, records the exact source-root checksum in the same
+manifest, and publishes the directory, term geometry, and forward rows in one
+atomic root transition.
+
+Current policy 3 uses compact v4 signed-int8 forward rows, at most 64 seed
+documents per selected term, a `0.7` cluster heap factor, `64x` candidate
+headroom, bounded residual candidates, and cross-term residual accumulation.
+Every retained candidate is scored from its complete unified forward row.
+The accepted bounded route is therefore the default when its policy and root
+identity are current; a caller may explicitly request the packed exact route.
+
+Any active or pending L0, root mutation, stale policy, corrupt child, missing
+forward closure, unsupported query shape, negative query weight, or memory
+admission failure selects exact packed scoring. Root successors clear the
+accelerator reference, while retirement and deep reachability include its
+directory and every term and forward child. The worker may later rebuild it
+from already encoded postings; unchanged documents are never inferred again.
+
+Exact cross-term residual accumulation requires one float per document and is
+bounded by the 64 MiB query working set, or about 16.8 million document slots.
+Larger roots with residual terms currently fail closed to packed exact scoring.
+Summary, graph, sketch, DF-pruning, and semantic-error-budget variants remain
+diagnostic until their broader row-level quality and native cost gates pass;
+they are not implicit parts of the product route.
+
 ### Major/minor fold and exact-tail operating model
 
 The normal steady state is not "base plus temporary delta" and does not require
@@ -1995,7 +2027,11 @@ query contract, immutable payloads, recursive term and document COW objects,
 embedded lexical-catalog and fold references, and every linked active or
 pending L0 page. Exact duplicate immutable references are deduplicated;
 partial physical overlap fails closed. Status exposes physical, reachable,
-interior-unreachable, and trailing-unpublished block counts.
+interior-unreachable, and trailing-unpublished block counts only through the
+explicit deep generation audit. Routine `ii42_index_status(...)` reads bounded
+root metadata and marks deep-only fields null with
+`diagnostics_complete=false`; monitoring therefore remains independent of the
+50 GB or larger relation size.
 
 Trailing cleanup uses a nonblocking relation `AccessExclusiveLock` as an
 old-reader fence. After obtaining it, the worker re-reads the metapage and
@@ -2074,7 +2110,7 @@ translated.
 - existing `psql_bm25s` or current II-42 indexes are upgraded by `REINDEX` or
   explicit rebuild into the new format;
 - SQL API and reloptions remain stable;
-- status reports `rebuild_required` for an old physical format;
+- operational and status surfaces reject an old physical format;
 - old upgrade-only functions and compatibility shims are not retained.
 
 ## Performance Contract

@@ -1,6 +1,6 @@
 # Semantic Accelerator Bounded Execution
 
-Date: 2026-08-12; scale closure updated 2026-08-13
+Date: 2026-08-12; v4 product route updated 2026-08-13
 
 ## Goal
 
@@ -10,8 +10,11 @@ lifecycle. Index bytes and one-time build duration are capacity telemetry.
 Query p95/p99, bounded RSS, predictable convergence, and measurable quality
 loss are the promotion gates.
 
-The exact packed route remains the default. Representative Hotpot and ArXiv
-scale work closed the accelerator and query-admission promotion gates below.
+The current product route uses the root-derived policy 3 v4 int8 accelerator
+when it is current and eligible. Exact packed scoring remains authoritative
+and is selected automatically when the derived route is unavailable or stale.
+Representative Hotpot and ArXiv work that led to this final route is retained
+below.
 
 ## Current Execution Status
 
@@ -27,19 +30,21 @@ scale work closed the accelerator and query-admission promotion gates below.
 | B query-aware error budget | closed | Conservative admission saves too little decoded work before quality-tail loss. |
 | D integrated neighbors | closed | Weak scale anchors and residual-dominated work leave no lower-work recovery case. |
 | E large-corpus routing | closed | Geometry plus exact residual completion does not beat exact packed scoring at scale. |
+| F compact v4 forward route | promoted | Int8 direct-row scoring plus bounded cross-term residuals beats exact on ArXiv under the accepted overlap floor. |
 
-The current staged binary passes all 34 mutable SAE lifecycle gates after the
-term-local builder was connected to the existing derived-accelerator worker.
-The new path remains a hidden A/B route; default exact query behavior is
-unchanged.
+The current staged binary passes all 36 mutable SAE lifecycle gates after the
+compact writer and default route were connected to the existing
+derived-accelerator worker. These include default-route telemetry, exact
+fallback, CRUD invalidation, worker rebuild, REINDEX, VACUUM, and restart.
 
-The staged scale canary is versioned as retained-impact builder policy `2`.
-It keeps at most 64 seed documents per selected term and records that cap in
-directory wire version 3. The cap deliberately bounds the derived candidate
-surface; it is not intended to reproduce each source posting list. Policy 1's
-1,000-document cap remains historical oracle evidence, not a readable runtime
-fallback. Older directories are reported as `stale_policy` and cannot enter
-the hidden A/B query route. Exact packed scoring remains the product default.
+The current format is compact-forward-int8 builder policy `3`. It keeps at
+most 64 seed documents per selected term, uses delta-varint term IDs and one
+signed int8 contribution per row entry, and records the cap in directory wire
+version 3. The cap deliberately bounds the derived candidate surface; it is
+not intended to reproduce each source posting list. Policies 1 and 2 are
+historical evidence, not readable runtime fallbacks. Older directories are
+reported as `stale_policy`, rebuilt by normal maintenance, and cannot enter
+the default accelerator route.
 
 ## Invariants
 
@@ -456,21 +461,44 @@ documents per term from 64 to 1,000 changed mean/minimum O@100 only from about
 its admission guard fell back to packed scoring and was slower than exact; a
 forced path exposed an invalid stream format and remains rejected.
 
-Phase E therefore closes accelerator geometry as a promoted product route.
-Policy 2/cap64 remains a bounded, root-derived diagnostic surface under the
-existing lifecycle. It is not a second score authority and does not change the
-exact packed default. Graph metadata is not justified: it would expand anchors
-whose cross-corpus coverage is already too weak, without removing the residual
-evidence that dominates total work.
+Phase E closed policy 2 geometry as a promoted product route. The later compact
+v4 forward result below supersedes that executor decision without changing the
+single-authority or lifecycle conclusion. Graph metadata remains unjustified:
+it would expand anchors whose cross-corpus coverage is already too weak,
+without removing the residual evidence that dominates total work.
+
+### Phase F result
+
+Policy 3 replaces the legacy fixed-width forward object with direct compact
+rows: one float32 scale, delta-varint term IDs, and signed int8 contributions.
+On Shadow ArXiv, cross-term64 reduced exact packed p50/p95 from
+`213.78/275.78 ms` to `139.17/161.28 ms`; mean/minimum O@100 were
+`0.9826/0.92`. The independent TREC-50 surface measured `136.51/153.34 ms`
+with `0.9834/0.92` overlap. The artifact rebuilt from the immutable root in
+2 minutes 21 seconds without document inference.
+
+This qualifies policy 3 cross-term64 as the default derived executor. The
+packed root remains the sole score authority and exact fallback. Mutation,
+staleness, unsupported formats, memory admission failure, or active L0 debt
+must never use the approximate route.
+
+Deployment qualification repeated both fixed surfaces through the installed
+Shadow binary without route overrides. Cross-domain 150 measured
+`138.83/163.71 ms` p50/p95 with `0.9826/0.92` mean/minimum O@100, versus
+`215.22/272.56 ms` exact. TREC 50 measured `134.50/153.27 ms` with
+`0.9834/0.92`, versus `218.88/272.28 ms` exact. The current ArXiv policy-3
+artifact was accepted after deployment, proving that promotion is a query-code
+upgrade when the artifact is already current rather than a mandatory corpus or
+encoder rebuild.
 
 ## Execution Order And Stop Rules
 
 Phase A closed the pure residual-free route, Phase C removed its completion-I/O
 blocker, A.1 retained bounded summary machinery, A.2 rejected the 45% surface,
 and A.3 retained term-local grouping only as a lifecycle-safe diagnostic.
-Phase E closes geometry promotion at scale, and Phase B closes query-aware atom
-admission after its native large-index A/B. Do not build graph metadata, expand
-caps, add support-floor grids, or run another threshold sweep to replace these
-failed structural gates. The next relevant experiment belongs in model
-training and must control observed corpus DF directly. Exact packed scoring
-remains the product route throughout.
+Phase E closed the legacy-forward route; Phase F promoted compact v4
+cross-term64. Do not build graph metadata, expand caps, add support-floor grids,
+or run another threshold sweep to replace these structural gates. Further
+engine work must compare against the promoted route, while model training must
+control observed corpus DF directly. Exact packed scoring remains the automatic
+fallback and qualification reference.

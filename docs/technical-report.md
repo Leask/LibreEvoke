@@ -105,9 +105,17 @@ exact top-k set.
 These two ideas are central to the present project:
 
 - sparse storage remains the core representation
-- exact top-k remains the default contract
+- the packed root remains the exact score authority and fail-closed fallback
+- a current policy-3 compact accelerator is the default bounded query path
 - the retrieval hot path is still designed around sparse access rather
   than SQL/SPI execution
+
+The bounded default is a derived view of the same root, not a second index or
+score authority. Mutation debt, a stale or unsupported artifact, an active L0,
+or failed memory admission automatically returns execution to packed exact
+scoring. The current Shadow ArXiv qualification measures mean/minimum O@100 of
+`0.9826/0.92` on the fixed cross-domain surface and `0.9834/0.92` on TREC 50;
+the packed route remains the qualification oracle and automatic safety path.
 
 ### 2.3 Variant support and non-occurrence adjustments
 

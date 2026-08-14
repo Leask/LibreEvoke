@@ -656,6 +656,37 @@ def validate_index(db, idx, index_name):
     validate_catalog_index(db, idx, index_name)
 
 
+def current_generation_ready(db, idx):
+    schema = extension_schema(db)
+    if not schema:
+        raise RuntimeError(f'ii42 extension schema is unavailable in {db}')
+
+    index_regclass = qname(idx['schema_name'], idx['index_name'])
+    state_function = qname(schema, 'ii42_index_runtime_state_json')
+    sql = (
+        "SELECT COALESCE("
+        "state->'generation'->>'storage' = 'convergent_segments' "
+        "AND state->'generation'->>'payload_health' = 'ok' "
+        "AND NOT (state->'generation'->>'rebuild_required')::boolean, "
+        "false) "
+        "FROM (SELECT "
+        f'{state_function}({sql_literal(index_regclass)}::regclass) AS state'
+        ") generation_state;"
+    )
+    try:
+        out, _ = psql(db, sql)
+    except RuntimeError as exc:
+        message = str(exc)
+        unsupported_markers = (
+            'unsupported ii42 index metapage version',
+            'unsupported ii42 index storage layout',
+        )
+        if any(marker in message for marker in unsupported_markers):
+            return False
+        raise
+    return out == 't'
+
+
 def target_index_ready(db, idx, action, runtime_precision):
     semantic = action in SEMANTIC_ACTIONS
     if not semantic:
@@ -682,7 +713,9 @@ def target_index_ready(db, idx, action, runtime_precision):
         f"AND c.relname = {index_literal};"
     )
     out, _ = psql(db, sql)
-    return out == 't'
+    if out != 't':
+        return False
+    return current_generation_ready(db, idx)
 
 
 def drop_leftover_temp(db, idx, temp_name):

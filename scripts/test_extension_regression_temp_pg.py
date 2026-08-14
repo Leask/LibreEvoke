@@ -88,6 +88,9 @@ def run_regression(
     config_lines = [
         "shared_preload_libraries = 'ii42'",
         'max_worker_processes = 16',
+        # Keep golden SQL output independent of background convergence timing.
+        # Dedicated lifecycle tests exercise the maintenance workers.
+        'ii42.maintenance_worker_limit = 0',
     ]
     if extension_libdir is not None:
         libdir = str(extension_libdir).replace("'", "''")

@@ -35,12 +35,12 @@ double ii42_test_query_semantic_impact_floor_ratio = 0.0;
 double ii42_test_query_semantic_min_support_ratio = 0.0;
 int ii42_test_query_semantic_bmp_super_batch =
     (int) II42_PAGE_QUERY_BMP_DEFAULT_SUPER_BATCH;
-bool ii42_test_force_semantic_accelerator = false;
+bool ii42_semantic_accelerator_disabled = false;
 bool ii42_test_semantic_accelerator_seed_bmp = false;
-double ii42_test_semantic_accelerator_heap_factor = 1.0;
-int ii42_test_semantic_accelerator_candidate_multiplier = 16;
-bool ii42_test_semantic_accelerator_bound_residual_candidates = false;
-bool ii42_test_semantic_accelerator_accumulate_residual_candidates = false;
+double ii42_semantic_accelerator_heap_factor = 0.7;
+int ii42_semantic_accelerator_candidate_multiplier = 64;
+bool ii42_semantic_accelerator_bound_residual_candidates = true;
+bool ii42_semantic_accelerator_accumulate_residual_candidates = true;
 bool ii42_test_semantic_accelerator_summarize_residual_candidates = false;
 int ii42_test_semantic_accelerator_summary_multiplier = 4;
 
@@ -1607,11 +1607,11 @@ ii42_page_query_load_document(
     if (!*document_block_loaded ||
         cleanup->document_block.block_id != block_id)
     {
-        if (*document_block_loaded &&
-            cleanup->document_block.block_id > block_id)
-        {
-            return II42_ERR_FORMAT;
-        }
+        /*
+         * Ranked accelerator and BMP candidates can revisit immutable
+         * document blocks out of order. The COW reader supports arbitrary
+         * block loads; only the cached block identity determines a hit.
+         */
         ii42_segment_pages_load_query_document_block(
             index_relation,
             context,
@@ -2001,8 +2001,9 @@ typedef struct ii42_page_query_error_budget_candidate
 } ii42_page_query_error_budget_candidate;
 
 static bool
-ii42_page_query_semantic_term_absolute_bound(
-    const ii42_page_query_term *term,
+ii42_page_query_semantic_plan_absolute_bound(
+    const ii42_segment_query_term_plan *plan,
+    float query_weight,
     double *bound_out,
     uint64 *postings_out
 )
@@ -2012,10 +2013,10 @@ ii42_page_query_semantic_term_absolute_bound(
     uint64 postings = 0;
 
     for (uint32 run_index = 0;
-         run_index < term->plan.run_count;
+         run_index < plan->run_count;
          run_index++)
     {
-        ii42_posting_extent_kind kind = term->plan.runs[run_index].kind;
+        ii42_posting_extent_kind kind = plan->runs[run_index].kind;
 
         if (kind == II42_POSTING_EXTENT_LEXICAL_NEUTRAL ||
             kind == II42_POSTING_EXTENT_LEXICAL_IMPACT)
@@ -2026,23 +2027,19 @@ ii42_page_query_semantic_term_absolute_bound(
         {
             continue;
         }
-        if (!term->plan.runs[run_index].semantic_bmp.available)
+        if (!plan->runs[run_index].semantic_bmp.available)
         {
             return false;
         }
         semantic_seen = true;
         bound += Max(
             fabs(
-                (double) term->query_weight *
-                (double) term->plan.runs[
-                    run_index
-                ].semantic_bmp.min_impact
+                (double) query_weight *
+                (double) plan->runs[run_index].semantic_bmp.min_impact
             ),
             fabs(
-                (double) term->query_weight *
-                (double) term->plan.runs[
-                    run_index
-                ].semantic_bmp.max_impact
+                (double) query_weight *
+                (double) plan->runs[run_index].semantic_bmp.max_impact
             )
         );
         if (!isfinite(bound))
@@ -2050,13 +2047,13 @@ ii42_page_query_semantic_term_absolute_bound(
             return false;
         }
         if (postings > UINT64_MAX -
-            term->plan.runs[run_index].posting_count)
+            plan->runs[run_index].posting_count)
         {
             postings = UINT64_MAX;
         }
         else
         {
-            postings += term->plan.runs[run_index].posting_count;
+            postings += plan->runs[run_index].posting_count;
         }
     }
     if (semantic_seen && bound_out != NULL)
@@ -2068,6 +2065,21 @@ ii42_page_query_semantic_term_absolute_bound(
         *postings_out = postings;
     }
     return semantic_seen;
+}
+
+static bool
+ii42_page_query_semantic_term_absolute_bound(
+    const ii42_page_query_term *term,
+    double *bound_out,
+    uint64 *postings_out
+)
+{
+    return ii42_page_query_semantic_plan_absolute_bound(
+        &term->plan,
+        term->query_weight,
+        bound_out,
+        postings_out
+    );
 }
 
 static int
@@ -6765,6 +6777,141 @@ typedef struct ii42_page_query_accelerator_term
     bool accelerated;
 } ii42_page_query_accelerator_term;
 
+static size_t
+ii42_page_query_apply_accelerator_error_budget(
+    ii42_page_query_accelerator_term *terms,
+    size_t term_count,
+    ii42_page_query_stats *stats
+)
+{
+    ii42_page_query_error_budget_candidate *candidates;
+    bool *omit;
+    size_t candidate_count = 0;
+    size_t omitted_count = 0;
+    size_t omit_limit;
+    size_t retained = 0;
+    double total_bound = 0.0;
+    double omitted_bound = 0.0;
+    double budget;
+
+    if (terms == NULL || stats == NULL || term_count == 0 ||
+        ii42_test_query_semantic_error_budget_ratio <= 0.0)
+    {
+        return term_count;
+    }
+    candidates = palloc(sizeof(*candidates) * term_count);
+    omit = palloc0(sizeof(*omit) * term_count);
+    for (size_t term_index = 0;
+         term_index < term_count;
+         term_index++)
+    {
+        double bound;
+        uint64 postings;
+
+        if (terms[term_index].accelerated)
+        {
+            continue;
+        }
+        if (!ii42_page_query_semantic_plan_absolute_bound(
+                &terms[term_index].plan,
+                terms[term_index].weight,
+                &bound,
+                &postings))
+        {
+            continue;
+        }
+        if (!isfinite(total_bound + bound))
+        {
+            pfree(omit);
+            pfree(candidates);
+            return term_count;
+        }
+        total_bound += bound;
+        candidates[candidate_count].term_index = term_index;
+        candidates[candidate_count].absolute_bound = bound;
+        candidates[candidate_count].postings = postings;
+        candidate_count++;
+    }
+    if (candidate_count == 0 || total_bound == 0.0)
+    {
+        pfree(omit);
+        pfree(candidates);
+        return term_count;
+    }
+    budget = ii42_test_query_semantic_error_budget_ratio * total_bound;
+    omit_limit = candidate_count;
+    if (ii42_test_query_semantic_min_support_ratio > 0.0)
+    {
+        size_t retain_count = (size_t) ceil(
+            ii42_test_query_semantic_min_support_ratio *
+            (double) candidate_count
+        );
+
+        retain_count = Min(retain_count, candidate_count);
+        omit_limit = candidate_count - retain_count;
+    }
+    qsort(
+        candidates,
+        candidate_count,
+        sizeof(*candidates),
+        ii42_page_query_compare_error_budget_candidates
+    );
+    for (size_t candidate_index = 0;
+         candidate_index < candidate_count;
+         candidate_index++)
+    {
+        const ii42_page_query_error_budget_candidate *candidate =
+            &candidates[candidate_index];
+        double next_omitted_bound =
+            omitted_bound + candidate->absolute_bound;
+
+        if (omitted_count >= omit_limit)
+        {
+            break;
+        }
+        if (!isfinite(next_omitted_bound) || next_omitted_bound > budget)
+        {
+            continue;
+        }
+        omit[candidate->term_index] = true;
+        omitted_count++;
+        omitted_bound = next_omitted_bound;
+        if (stats->query_error_budget_pruned_term_count < UINT32_MAX)
+        {
+            stats->query_error_budget_pruned_term_count++;
+        }
+        if (stats->query_error_budget_pruned_postings >
+            UINT64_MAX - candidate->postings)
+        {
+            stats->query_error_budget_pruned_postings = UINT64_MAX;
+        }
+        else
+        {
+            stats->query_error_budget_pruned_postings +=
+                candidate->postings;
+        }
+    }
+    stats->query_semantic_total_absolute_bound = total_bound;
+    stats->query_semantic_omitted_absolute_bound = omitted_bound;
+    for (size_t term_index = 0;
+         term_index < term_count;
+         term_index++)
+    {
+        if (omit[term_index])
+        {
+            continue;
+        }
+        if (retained != term_index)
+        {
+            terms[retained] = terms[term_index];
+        }
+        retained++;
+    }
+    pfree(omit);
+    pfree(candidates);
+    return retained;
+}
+
 typedef struct ii42_page_query_forward_score_context
 {
     Relation index_relation;
@@ -6972,6 +7119,14 @@ ii42_page_query_try_semantic_accelerator(
     size_t residual_candidate_capacity = 0;
     size_t residual_candidates_per_term = 0;
     size_t residual_summary_capacity = 0;
+    uint64 initial_error_budget_pruned_postings =
+        stats->query_error_budget_pruned_postings;
+    uint32 initial_error_budget_pruned_term_count =
+        stats->query_error_budget_pruned_term_count;
+    double initial_semantic_total_absolute_bound =
+        stats->query_semantic_total_absolute_bound;
+    double initial_semantic_omitted_absolute_bound =
+        stats->query_semantic_omitted_absolute_bound;
     double average_document_length;
     double base_score = 0.0;
     bool bound_residual_candidates = false;
@@ -6980,11 +7135,17 @@ ii42_page_query_try_semantic_accelerator(
     ii42_status status = II42_OK;
 
     *used_out = false;
-    if (!ii42_test_force_semantic_accelerator)
+    if (ii42_semantic_accelerator_disabled)
     {
         return II42_OK;
     }
     stats->semantic_accelerator_attempted = true;
+    if (ii42_semantic_accelerator_heap_factor <= 0.0)
+    {
+        /* The compact forward stream is bounded-approximate, never exact. */
+        stats->semantic_accelerator_fallback = true;
+        return II42_OK;
+    }
     if (projection != NULL || query_len == 0 || k == 0 ||
         ii42_method_requires_nonoccurrence(
             context->query_contract.params.method) ||
@@ -7030,9 +7191,6 @@ ii42_page_query_try_semantic_accelerator(
         }
         terms[term_count].term_id = query_ids[query_index];
         terms[term_count].weight = weight;
-        ordered_ids[ordered_count] = query_ids[query_index];
-        ordered_weights[ordered_count] = weight;
-        ordered_count++;
         term_count++;
     }
     if (term_count == 0)
@@ -7082,6 +7240,31 @@ ii42_page_query_try_semantic_accelerator(
         stats->semantic_accelerator_fallback = true;
         goto cleanup;
     }
+    for (size_t term_index = 0; term_index < term_count; term_index++)
+    {
+        ii42_segment_pages_load_query_term_plan(
+            index_relation,
+            context,
+            terms[term_index].term_id,
+            &terms[term_index].plan
+        );
+        terms[term_index].accelerated =
+            ii42_semantic_accelerator_directory_find(
+                &directory,
+                terms[term_index].term_id
+            ) != NULL;
+    }
+    term_count = ii42_page_query_apply_accelerator_error_budget(
+        terms,
+        term_count,
+        stats
+    );
+    if (term_count == 0)
+    {
+        stats->semantic_accelerator_fallback = true;
+        goto cleanup;
+    }
+
     owned_indexes = calloc(term_count, sizeof(*owned_indexes));
     indexes = calloc(term_count, sizeof(*indexes));
     if (owned_indexes == NULL || indexes == NULL)
@@ -7098,12 +7281,9 @@ ii42_page_query_try_semantic_accelerator(
 
         canonical_ids[term_index] = terms[term_index].term_id;
         canonical_weights[term_index] = terms[term_index].weight;
-        ii42_segment_pages_load_query_term_plan(
-            index_relation,
-            context,
-            terms[term_index].term_id,
-            &terms[term_index].plan
-        );
+        ordered_ids[ordered_count] = terms[term_index].term_id;
+        ordered_weights[ordered_count] = terms[term_index].weight;
+        ordered_count++;
         for (uint32 run_index = 0;
              run_index < terms[term_index].plan.run_count;
              run_index++)
@@ -7146,9 +7326,7 @@ ii42_page_query_try_semantic_accelerator(
 
             base_score += terms[term_index].weight * nonoccurrence;
         }
-        if (ii42_semantic_accelerator_directory_find(
-                &directory,
-                terms[term_index].term_id) != NULL)
+        if (terms[term_index].accelerated)
         {
             ii42_semantic_accelerator_index_init(
                 &owned_indexes[index_count]
@@ -7162,7 +7340,6 @@ ii42_page_query_try_semantic_accelerator(
                 &owned_indexes[index_count]
             );
             indexes[index_count] = &owned_indexes[index_count];
-            terms[term_index].accelerated = true;
             index_count++;
         }
     }
@@ -7202,12 +7379,12 @@ ii42_page_query_try_semantic_accelerator(
     score_context.base_score = (float) base_score;
     options.query_cut = term_count;
     options.candidate_multiplier =
-        (uint32) ii42_test_semantic_accelerator_candidate_multiplier;
+        (uint32) ii42_semantic_accelerator_candidate_multiplier;
     options.document_shift = directory.forward_document_shift;
     options.heap_factor =
-        (float) ii42_test_semantic_accelerator_heap_factor;
+        (float) ii42_semantic_accelerator_heap_factor;
     score_context.direct_rows =
-        ii42_test_semantic_accelerator_bound_residual_candidates &&
+        ii42_semantic_accelerator_bound_residual_candidates &&
         options.heap_factor > 0.0f;
     status = ii42_semantic_accelerator_topk_many(
         indexes,
@@ -7233,7 +7410,7 @@ ii42_page_query_try_semantic_accelerator(
      * Every retained candidate still receives its complete unified score.
      */
     bound_residual_candidates =
-        ii42_test_semantic_accelerator_bound_residual_candidates &&
+        ii42_semantic_accelerator_bound_residual_candidates &&
         options.heap_factor > 0.0f;
     stats->semantic_accelerator_residual_candidates_bounded =
         bound_residual_candidates;
@@ -7258,7 +7435,7 @@ ii42_page_query_try_semantic_accelerator(
             (residual_candidate_capacity + residual_term_count - 1U) /
             residual_term_count;
         accumulate_residual_candidates =
-            ii42_test_semantic_accelerator_accumulate_residual_candidates;
+            ii42_semantic_accelerator_accumulate_residual_candidates;
         summarize_residual_candidates =
             accumulate_residual_candidates &&
             ii42_test_semantic_accelerator_summarize_residual_candidates;
@@ -7559,10 +7736,17 @@ ii42_page_query_try_semantic_accelerator(
                 {
                     const ii42_weighted_space_saving_counter *counter =
                         &residual_summary.counters[counter_index];
+                    float candidate_score;
 
+                    if (counter->estimate > FLT_MAX)
+                    {
+                        status = II42_ERR_RANGE;
+                        goto cleanup;
+                    }
+                    candidate_score = (float) counter->estimate;
                     status = ii42_topk_accumulator_offer(
                         &residual_candidate_topk,
-                        (float) counter->estimate,
+                        candidate_score,
                         counter->item,
                         counter->item
                     );
@@ -7606,7 +7790,6 @@ ii42_page_query_try_semantic_accelerator(
             {
                 goto cleanup;
             }
-
             /*
              * Candidate scores have served their only purpose once the
              * bounded set is selected. Complete rows in physical document
@@ -7806,6 +7989,17 @@ ii42_page_query_try_semantic_accelerator(
     *used_out = true;
 
 cleanup:
+    if (!*used_out)
+    {
+        stats->query_error_budget_pruned_postings =
+            initial_error_budget_pruned_postings;
+        stats->query_error_budget_pruned_term_count =
+            initial_error_budget_pruned_term_count;
+        stats->query_semantic_total_absolute_bound =
+            initial_semantic_total_absolute_bound;
+        stats->query_semantic_omitted_absolute_bound =
+            initial_semantic_omitted_absolute_bound;
+    }
     if (status != II42_OK)
     {
         ii42_topk_result_free(result_out);

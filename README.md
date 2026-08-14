@@ -133,7 +133,7 @@ Build the PostgreSQL 18 image used by the release workflow:
 
 ```bash
 scripts/build_release_docker_image.sh \
-    --version 0.2.1 \
+    --version 0.2.2 \
     --image-tag ii42:local-pg18
 
 docker run -d \

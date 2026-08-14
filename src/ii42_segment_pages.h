@@ -676,6 +676,14 @@ void ii42_segment_pages_load_semantic_accelerator_directory(
     ii42_semantic_accelerator_directory *directory_out
 );
 
+/* Read only the authenticated first-page accelerator metadata. */
+void ii42_segment_pages_load_semantic_accelerator_summary(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    ii42_semantic_accelerator_directory_summary *summary_out
+);
+
 /* Load one checked per-term accelerator object from a published directory. */
 void ii42_segment_pages_load_semantic_accelerator_term(
     Relation index_relation,

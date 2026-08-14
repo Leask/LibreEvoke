@@ -1936,6 +1936,7 @@ test_semantic_accelerator_directory_roundtrip(void)
 {
     ii42_semantic_accelerator_directory directory;
     ii42_semantic_accelerator_directory restored;
+    ii42_semantic_accelerator_directory_summary summary;
     uint8_t *bytes = NULL;
     size_t size = 0;
 
@@ -2014,6 +2015,33 @@ test_semantic_accelerator_directory_roundtrip(void)
         &bytes,
         &size
     ));
+    ASSERT_STATUS_OK(
+        ii42_semantic_accelerator_directory_summary_deserialize(
+            bytes,
+            II42_SEMANTIC_ACCELERATOR_DIRECTORY_HEADER_SIZE,
+            &summary
+        )
+    );
+    ASSERT_TRUE(summary.source_manifest_id == 41);
+    ASSERT_TRUE(summary.owner_manifest_id == 42);
+    ASSERT_TRUE(summary.document_count == 1000);
+    ASSERT_TRUE(summary.term_count == 2);
+    ASSERT_TRUE(summary.forward_chunk_count == 2);
+    ASSERT_TRUE(
+        ii42_semantic_accelerator_directory_summary_is_current(&summary)
+    );
+    ASSERT_TRUE(
+        ii42_semantic_accelerator_directory_summary_has_complete_forward(
+            &summary
+        )
+    );
+    ASSERT_TRUE(
+        ii42_semantic_accelerator_directory_summary_deserialize(
+            bytes,
+            II42_SEMANTIC_ACCELERATOR_DIRECTORY_HEADER_SIZE - 1,
+            &summary
+        ) == II42_ERR_INVALID
+    );
     ASSERT_STATUS_OK(ii42_semantic_accelerator_directory_deserialize(
         bytes,
         size,
@@ -2045,24 +2073,23 @@ test_semantic_accelerator_directory_roundtrip(void)
     );
 
     test_write_u16_le(bytes + 4, 2);
-    memset(bytes + 72, 0, 8);
     test_write_u64_le(bytes + 64, 0);
     test_write_u64_le(
         bytes + 64,
         test_semantic_accelerator_directory_checksum(bytes, size)
     );
-    ASSERT_STATUS_OK(ii42_semantic_accelerator_directory_deserialize(
+    ASSERT_TRUE(ii42_semantic_accelerator_directory_deserialize(
         bytes,
         size,
         &restored
-    ));
-    ASSERT_TRUE(restored.builder_policy_id == 0);
-    ASSERT_TRUE(restored.retained_document_cap == 0);
-    ASSERT_TRUE(!ii42_semantic_accelerator_directory_is_current(&restored));
-    ASSERT_TRUE(!ii42_semantic_accelerator_directory_has_complete_forward(
-        &restored
-    ));
+    ) == II42_ERR_FORMAT);
 
+    test_write_u16_le(bytes + 4, 3);
+    test_write_u64_le(bytes + 64, 0);
+    test_write_u64_le(
+        bytes + 64,
+        test_semantic_accelerator_directory_checksum(bytes, size)
+    );
     bytes[size - 1] ^= 0x01U;
     ASSERT_TRUE(ii42_semantic_accelerator_directory_deserialize(
         bytes,
@@ -2106,6 +2133,7 @@ test_semantic_forward_chunk_roundtrip(void)
     uint8_t *bytes = NULL;
     size_t size = 0;
     float score = 0.0f;
+    uint32_t serialized_posting_count = 0;
 
     ii42_semantic_forward_chunk_init(&chunk);
     ii42_semantic_forward_chunk_init(&restored);
@@ -2136,9 +2164,25 @@ test_semantic_forward_chunk_roundtrip(void)
         header.row_offsets_offset == ii42_semantic_forward_header_size()
     );
     ASSERT_TRUE(
-        header.term_ids_offset == header.row_offsets_offset +
+        header.row_data_offset == header.row_offsets_offset +
             ((size_t) chunk.document_count + 1U) * sizeof(uint32_t)
     );
+    ASSERT_TRUE(header.quantization_bits == 8);
+    ASSERT_TRUE(size < 158);
+    ASSERT_STATUS_OK(ii42_semantic_forward_score_serialized_row_sorted(
+        bytes + header.row_data_offset +
+            test_read_u32_le(bytes + header.row_offsets_offset),
+        test_read_u32_le(
+            bytes + header.row_offsets_offset + sizeof(uint32_t)
+        ) - test_read_u32_le(bytes + header.row_offsets_offset),
+        query_ids,
+        query_weights,
+        3,
+        &score,
+        &serialized_posting_count
+    ));
+    ASSERT_TRUE(serialized_posting_count == 3);
+    ASSERT_TRUE(fabsf(score - 1.5f) < 1e-2f);
     ASSERT_STATUS_OK(ii42_semantic_forward_chunk_deserialize(
         bytes,
         size,
@@ -2153,7 +2197,7 @@ test_semantic_forward_chunk_roundtrip(void)
         3,
         &score
     ));
-    ASSERT_TRUE(fabsf(score - 1.5f) < 1e-6f);
+    ASSERT_TRUE(fabsf(score - 1.5f) < 1e-2f);
     ASSERT_STATUS_OK(ii42_semantic_forward_chunk_score_sorted(
         &restored,
         100,
@@ -2162,7 +2206,7 @@ test_semantic_forward_chunk_roundtrip(void)
         3,
         &score
     ));
-    ASSERT_TRUE(fabsf(score - 1.5f) < 1e-6f);
+    ASSERT_TRUE(fabsf(score - 1.5f) < 1e-2f);
     ASSERT_STATUS_OK(ii42_semantic_forward_chunk_score(
         &restored,
         101,
@@ -2171,7 +2215,7 @@ test_semantic_forward_chunk_roundtrip(void)
         3,
         &score
     ));
-    ASSERT_TRUE(fabsf(score - 4.0f) < 1e-6f);
+    ASSERT_TRUE(fabsf(score - 4.0f) < 1e-2f);
     ASSERT_STATUS_OK(ii42_semantic_forward_chunk_score(
         &restored,
         102,
@@ -2180,7 +2224,7 @@ test_semantic_forward_chunk_roundtrip(void)
         3,
         &score
     ));
-    ASSERT_TRUE(fabsf(score - 5.0f) < 1e-6f);
+    ASSERT_TRUE(fabsf(score - 5.0f) < 1e-2f);
     ASSERT_STATUS_OK(ii42_semantic_forward_chunk_score(
         &restored,
         100,
@@ -2189,7 +2233,7 @@ test_semantic_forward_chunk_roundtrip(void)
         3,
         &score
     ));
-    ASSERT_TRUE(fabsf(score - 2.25f) < 1e-6f);
+    ASSERT_TRUE(fabsf(score - 2.25f) < 1e-2f);
     ASSERT_STATUS_OK(ii42_semantic_forward_score_row_sorted(
         restored.term_ids,
         restored.operations,
@@ -2200,7 +2244,7 @@ test_semantic_forward_chunk_roundtrip(void)
         3,
         &score
     ));
-    ASSERT_TRUE(fabsf(score - 1.5f) < 1e-6f);
+    ASSERT_TRUE(fabsf(score - 1.5f) < 1e-2f);
     ASSERT_STATUS_OK(ii42_semantic_forward_score_row(
         restored.term_ids,
         restored.operations,
@@ -2211,7 +2255,7 @@ test_semantic_forward_chunk_roundtrip(void)
         3,
         &score
     ));
-    ASSERT_TRUE(fabsf(score - 2.25f) < 1e-6f);
+    ASSERT_TRUE(fabsf(score - 2.25f) < 1e-2f);
     bytes[4] ^= UINT8_C(0x01);
     ASSERT_TRUE(ii42_semantic_forward_header_deserialize(
         bytes,

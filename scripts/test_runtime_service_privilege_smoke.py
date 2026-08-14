@@ -469,6 +469,7 @@ def privilege_sql(model_path: Path) -> str:
             'ii42_index_runtime_signature_internal(regclass)',
             'ii42_index_generation_signature_internal(regclass)',
             'ii42_index_generation_status_internal(regclass)',
+            'ii42_index_generation_audit_internal(regclass)',
             'ii42_encode_text_internal(regclass,text)',
             'ii42_encode_document_batch_internal(regclass,text[])',
             'ii42_index_semantic_query_native_internal('

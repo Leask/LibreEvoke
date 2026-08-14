@@ -1,0 +1,95 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+AM = (ROOT / 'src' / 'ii42_am.c').read_text(encoding='utf-8')
+DIRECTORY = (
+    ROOT / 'src' / 'ii42_semantic_accelerator_directory.h'
+).read_text(encoding='utf-8')
+PAGE_QUERY = (ROOT / 'src' / 'ii42_page_query.c').read_text(
+    encoding='utf-8',
+)
+SEGMENTS = (ROOT / 'src' / 'ii42_segments.c').read_text(
+    encoding='utf-8',
+)
+SEGMENT_PAGES = (ROOT / 'src' / 'ii42_segment_pages.c').read_text(
+    encoding='utf-8',
+)
+
+
+def test_promoted_accelerator_policy_is_the_product_default() -> None:
+    for required in (
+        '#define II42_SEMANTIC_ACCELERATOR_POLICY_COMPACT_FORWARD_INT8',
+        'II42_SEMANTIC_ACCELERATOR_POLICY_COMPACT_FORWARD_INT8',
+        'II42_SEMANTIC_ACCELERATOR_RETAINED_DOCUMENT_CAP UINT32_C(64)',
+    ):
+        assert required in DIRECTORY
+
+    for required in (
+        'bool ii42_semantic_accelerator_disabled = false;',
+        'double ii42_semantic_accelerator_heap_factor = 0.7;',
+        'int ii42_semantic_accelerator_candidate_multiplier = 64;',
+        'bool ii42_semantic_accelerator_bound_residual_candidates = true;',
+        'bool ii42_semantic_accelerator_accumulate_residual_candidates = true;',
+        'score_context.direct_rows =',
+        'ii42_semantic_accelerator_bound_residual_candidates &&',
+    ):
+        assert required in PAGE_QUERY
+
+    for required in (
+        '"ii42.test_disable_semantic_accelerator"',
+        '&ii42_semantic_accelerator_disabled',
+        '&ii42_semantic_accelerator_heap_factor',
+        '&ii42_semantic_accelerator_candidate_multiplier',
+        '&ii42_semantic_accelerator_bound_residual_candidates',
+        '&ii42_semantic_accelerator_accumulate_residual_candidates',
+    ):
+        assert required in AM
+
+
+def test_unqualified_lossy_routes_remain_disabled_by_default() -> None:
+    for required in (
+        'bool ii42_test_semantic_accelerator_seed_bmp = false;',
+        'bool ii42_test_semantic_accelerator_summarize_residual_candidates = '
+        'false;',
+        'double ii42_test_query_max_df_ratio = 1.0;',
+        'double ii42_test_query_semantic_error_budget_ratio = 0.0;',
+        'double ii42_test_query_semantic_impact_floor_ratio = 0.0;',
+    ):
+        assert required in PAGE_QUERY
+
+
+def test_root_successors_invalidate_derived_accelerator() -> None:
+    identity_start = SEGMENTS.index(
+        '\nii42_segment_manifest_build_identity(',
+    )
+    identity_end = SEGMENTS.index(
+        '\nstatic uint64_t\nii42_manifest_authority_u32(',
+        identity_start,
+    )
+    identity = SEGMENTS[identity_start:identity_end]
+
+    assert '~II42_SEGMENT_MANIFEST_FLAG_SEMANTIC_ACCELERATOR' in identity
+    assert '&next_manifest->semantic_accelerator_directory' in identity
+    assert 'memset(' in identity
+
+
+def test_retirement_and_reachability_own_every_accelerator_child() -> None:
+    for required in (
+        'old_manifest->semantic_accelerator_directory.start_block',
+        'accelerator_directory.terms[',
+        'accelerator_directory.forward_chunks[',
+        'ii42_segment_pages_inventory_add_object_ref(',
+    ):
+        assert required in SEGMENT_PAGES
+
+
+def test_large_root_residual_workspace_fails_closed() -> None:
+    for required in (
+        'II42_PAGE_QUERY_TERM_AT_A_TIME_LIMIT / sizeof(float)',
+        'stats->semantic_accelerator_fallback = true;',
+        'ii42_test_semantic_accelerator_summarize_residual_candidates',
+    ):
+        assert required in PAGE_QUERY

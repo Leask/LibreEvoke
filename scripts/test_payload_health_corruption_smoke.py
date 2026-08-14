@@ -184,14 +184,14 @@ def run_smoke(
         CREATE EXTENSION ii42;
         CREATE TABLE docs (
             id int primary key,
-            tokens text[] not null
+            body text not null
         );
         INSERT INTO docs
-        SELECT gs, ARRAY['health', 'payload', 'doc', gs::text]
+        SELECT gs, pg_catalog.format('health payload doc %s', gs)
         FROM generate_series(1, 2000) gs;
         CREATE INDEX docs_bm25_idx
-            ON docs USING ii42 (tokens)
-            WITH (consistency = 'eventual');
+            ON docs USING ii42 (body)
+            WITH (sae = false, consistency = 'eventual');
         SELECT pg_relation_filepath('docs_bm25_idx'::regclass);
         CHECKPOINT;
         ''',
@@ -201,7 +201,7 @@ def run_smoke(
         args,
         pgdata,
         port,
-        "SELECT public.ii42_index_generation_status_internal("
+        "SELECT public.ii42_index_generation_audit_internal("
         "'docs_bm25_idx')::text;",
     )
     if healthy_generation.get('valid') is not True:
@@ -272,7 +272,7 @@ def run_smoke(
         args,
         pgdata,
         port,
-        "SELECT public.ii42_index_generation_status_internal("
+        "SELECT public.ii42_index_generation_audit_internal("
         "'docs_bm25_idx')::text;",
     )
     if generation.get('diagnostics_complete') is not False:
@@ -324,11 +324,10 @@ def run_smoke(
         port,
         '''
         SELECT count(*)
-        FROM public.ii42_query_tokens(
+        FROM public.ii42_search(
             'docs_bm25_idx'::regclass,
-            ARRAY['health'],
-            10,
-            NULL
+            'health',
+            10
         );
         ''',
         check=False,
@@ -372,11 +371,10 @@ def run_smoke(
         port,
         '''
         SELECT count(*)
-        FROM public.ii42_query_tokens(
+        FROM public.ii42_search(
             'docs_bm25_idx'::regclass,
-            ARRAY['health'],
-            10,
-            NULL
+            'health',
+            10
         );
         ''',
     ).stdout.strip()
@@ -387,7 +385,7 @@ def run_smoke(
         args,
         pgdata,
         port,
-        "SELECT public.ii42_index_generation_status_internal("
+        "SELECT public.ii42_index_generation_audit_internal("
         "'docs_bm25_idx')::text;",
     )
     if repaired_generation.get('valid') is not True:

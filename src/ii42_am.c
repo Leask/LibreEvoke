@@ -793,11 +793,15 @@ static void ii42_am_cache_build_sorted_vocab(
     ii42_am_cache_entry *entry
 );
 static bool ii42_am_semantic_signature_valid(const char *signature);
-static Datum ii42_am_generation_status_datum(
+static Datum ii42_am_generation_audit_datum(
     Relation indexRelation,
     const ii42_am_meta_page *meta
 );
-static Datum ii42_am_convergent_generation_status_datum(
+static Datum ii42_am_convergent_generation_audit_datum(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta
+);
+static Datum ii42_am_convergent_generation_readiness_datum(
     Relation indexRelation,
     const ii42_am_meta_page *meta
 );
@@ -817,7 +821,8 @@ Datum ii42_index_runtime_state(PG_FUNCTION_ARGS);
 Datum ii42_index_try_maintenance_lock(PG_FUNCTION_ARGS);
 Datum ii42_index_maintenance_unlock(PG_FUNCTION_ARGS);
 Datum ii42_index_maintenance_lock_held(PG_FUNCTION_ARGS);
-Datum ii42_index_generation_status_internal_c(PG_FUNCTION_ARGS);
+Datum ii42_index_generation_audit_internal_c(PG_FUNCTION_ARGS);
+Datum ii42_index_generation_readiness_internal_c(PG_FUNCTION_ARGS);
 Datum ii42_index_semantic_quarantine_internal_c(PG_FUNCTION_ARGS);
 Datum ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS);
 Datum ii42_index_shared_preload_resident(PG_FUNCTION_ARGS);
@@ -1267,6 +1272,7 @@ static bool ii42_am_try_maintenance_worker_slot(int *slot_out);
 static void ii42_am_release_maintenance_worker_slot(int slot);
 static int ii42_am_maintenance_worker_due_indexes(void);
 static bool ii42_am_maintenance_result_counts(text *result);
+static bool ii42_am_maintenance_result_defers_to_reconcile(text *result);
 static void ii42_am_append_convergent_l0_upsert(
     Relation indexRelation,
     Datum *values,
@@ -4244,7 +4250,8 @@ ii42_am_init_gucs(void)
         DefineCustomBoolVariable(
             "ii42.test_disable_semantic_bmp",
             "Disables semantic BMP scoring for exact A/B tests.",
-            "This hidden test hook forces the legacy exact page-native scorer.",
+            "This hidden test hook forces the packed exact page-native "
+            "scorer.",
             &ii42_test_disable_semantic_bmp,
             false,
             PGC_USERSET,
@@ -4279,11 +4286,12 @@ ii42_am_init_gucs(void)
             NULL
         );
         DefineCustomBoolVariable(
-            "ii42.test_force_semantic_accelerator",
-            "Forces the derived semantic accelerator A/B query route.",
-            "The route is admitted only for a complete immutable authority; "
-            "otherwise the exact page-native scorer remains authoritative.",
-            &ii42_test_force_semantic_accelerator,
+            "ii42.test_disable_semantic_accelerator",
+            "Disables the default derived semantic accelerator query route.",
+            "This hidden A/B hook forces the exact page-native scorer. "
+            "Normal queries use a current accelerator and fall back to exact "
+            "scoring when the derived artifact is unavailable or stale.",
+            &ii42_semantic_accelerator_disabled,
             false,
             PGC_USERSET,
             GUC_NOT_IN_SAMPLE,
@@ -4307,11 +4315,11 @@ ii42_am_init_gucs(void)
         );
         DefineCustomRealVariable(
             "ii42.test_semantic_accelerator_heap_factor",
-            "Sets the hidden accelerator cluster-pruning factor.",
+            "Overrides the accelerator cluster-pruning factor for A/B tests.",
             "A value of 0 opens every cluster. A value of 1 applies the "
             "stored block-summary threshold.",
-            &ii42_test_semantic_accelerator_heap_factor,
-            1.0,
+            &ii42_semantic_accelerator_heap_factor,
+            0.7,
             0.0,
             1.0,
             PGC_USERSET,
@@ -4322,10 +4330,10 @@ ii42_am_init_gucs(void)
         );
         DefineCustomIntVariable(
             "ii42.test_semantic_accelerator_candidate_multiplier",
-            "Sets hidden accelerator candidate heap headroom.",
+            "Overrides accelerator candidate headroom for A/B tests.",
             "Larger values delay cluster pruning and trade work for recall.",
-            &ii42_test_semantic_accelerator_candidate_multiplier,
-            16,
+            &ii42_semantic_accelerator_candidate_multiplier,
+            64,
             1,
             1024,
             PGC_USERSET,
@@ -4336,12 +4344,12 @@ ii42_am_init_gucs(void)
         );
         DefineCustomBoolVariable(
             "ii42.test_semantic_accelerator_bound_residual_candidates",
-            "Bounds residual posting candidates in accelerator A/B.",
+            "Overrides bounded residual candidates for A/B tests.",
             "Residual terms retain a bounded per-term candidate surface. "
             "Full-query forward scoring remains exact for generated "
             "candidates, and h0 always retains the complete residual union.",
-            &ii42_test_semantic_accelerator_bound_residual_candidates,
-            false,
+            &ii42_semantic_accelerator_bound_residual_candidates,
+            true,
             PGC_USERSET,
             GUC_NOT_IN_SAMPLE,
             NULL,
@@ -4350,12 +4358,12 @@ ii42_am_init_gucs(void)
         );
         DefineCustomBoolVariable(
             "ii42.test_semantic_accelerator_accumulate_residual_candidates",
-            "Accumulates residual candidates across query terms in A/B.",
+            "Overrides cross-term residual accumulation for A/B tests.",
             "This hidden oracle isolates candidate-summary quality. It is "
             "admitted only with bounded residual candidates and within the "
             "existing query working-set limit.",
-            &ii42_test_semantic_accelerator_accumulate_residual_candidates,
-            false,
+            &ii42_semantic_accelerator_accumulate_residual_candidates,
+            true,
             PGC_USERSET,
             GUC_NOT_IN_SAMPLE,
             NULL,
@@ -4413,7 +4421,7 @@ ii42_am_init_gucs(void)
             "This A/B hook prunes semantic-only query atoms whose stable-"
             "root document frequency exceeds the configured corpus ratio. "
             "Lexical atoms are always preserved. The default value 1.0 "
-            "preserves exact product behavior; mutable snapshots are never "
+            "disables this pruning oracle; mutable snapshots are never "
             "pruned.",
             &ii42_test_query_max_df_ratio,
             1.0,
@@ -4448,8 +4456,8 @@ ii42_am_init_gucs(void)
             "This A/B hook omits semantic-only query atoms while the sum "
             "of their conservative absolute contribution bounds remains "
             "within the configured fraction of the query's total bound. "
-            "The default 0.0 preserves exact product behavior; lexical "
-            "atoms and mutable snapshots are never pruned.",
+            "The default 0.0 disables this pruning oracle; lexical atoms "
+            "and mutable snapshots are never pruned.",
             &ii42_test_query_semantic_error_budget_ratio,
             0.0,
             0.0,
@@ -4467,7 +4475,7 @@ ii42_am_init_gucs(void)
             "postings whose absolute impact is no greater than the "
             "configured fraction of that immutable run's maximum absolute "
             "impact. The ratio gives a conservative per-document score "
-            "error bound. The default 0.0 preserves exact behavior.",
+            "error bound. The default 0.0 disables this oracle.",
             &ii42_test_query_semantic_impact_floor_ratio,
             0.0,
             0.0,
@@ -4484,7 +4492,7 @@ ii42_am_init_gucs(void)
             "When the semantic score-error A/B budget is enabled, retain "
             "at least this fraction of eligible semantic query atoms. The "
             "default 0.0 leaves the standalone error-budget oracle "
-            "unchanged; exact product behavior remains the default.",
+            "unchanged.",
             &ii42_test_query_semantic_min_support_ratio,
             0.0,
             0.0,
@@ -10092,7 +10100,457 @@ ii42_am_corrupt_generation_status_datum(
 }
 
 static Datum
-ii42_am_convergent_generation_status_datum(
+ii42_am_convergent_generation_readiness_datum(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta
+)
+{
+    ii42_am_payload_health_state health;
+    ii42_am_convergent_mutation_debt debt;
+    ii42_segment_read_root root;
+    ii42_segment_manifest manifest;
+    ii42_semantic_accelerator_directory_summary accelerator_summary;
+    uint8 runtime_hash[II42_SEGMENT_CONTRACT_HASH_BYTES];
+    char contract_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
+    uint64 retired_hint_blocks = 0;
+    uint64 delta_records;
+    uint64 delta_bytes;
+    uint64 delta_pages;
+    uint64 authoritative_live_documents;
+    uint64 semantic_pending;
+    uint64 sealed_semantic_pending;
+    uint64 posting_heat_flushes;
+    uint64 posting_heat_query_observations;
+    uint64 posting_heat_evictions;
+    ii42_posting_heat_summary posting_heat;
+    int64 semantic_earliest_retry_after;
+    uint32 delta_start_block;
+    bool requested_sae;
+    bool manifest_sae;
+    bool semantic_completion_enabled;
+    bool semantic_actionable;
+    bool semantic_pending_exact;
+    bool semantic_converged;
+    bool posting_heat_available;
+    bool contract_matches;
+    bool document_summary_matches;
+    bool layout_matches;
+    bool generation_valid;
+    bool accelerator_present;
+    bool accelerator_eligible;
+    bool accelerator_policy_current;
+    bool accelerator_forward_complete;
+    const char *requested_mode;
+    const char *physical_mode;
+    const char *primary_role;
+    const char *posting_role;
+    const char *health_reason;
+    const char *accelerator_state;
+    char *semantic_telemetry_json = NULL;
+    StringInfoData json;
+    Datum result = (Datum) 0;
+
+    if (indexRelation == NULL || meta == NULL ||
+        !ii42_am_meta_uses_convergent_segment_storage(meta))
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 convergent generation metadata is required"))
+        );
+    }
+    ii42_am_payload_health(indexRelation, meta, &health);
+    if (health.corrupt)
+    {
+        return ii42_am_corrupt_generation_status_datum(
+            indexRelation,
+            meta,
+            &health
+        );
+    }
+    if (ii42_am_segment_read_root_from_meta(meta, &root) != II42_OK)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 convergent segment root")));
+    }
+
+    ii42_segment_manifest_init(&manifest);
+    memset(&accelerator_summary, 0, sizeof(accelerator_summary));
+    PG_TRY();
+    {
+        /*
+         * Product readiness must stay proportional to generation metadata,
+         * not relation size.  Complete COW closure, reachability, reclaim and
+         * accelerator-directory validation remain the responsibility of
+         * ii42_index_generation_audit_internal().
+         */
+        ii42_segment_pages_load_maintenance_manifest(
+            indexRelation,
+            &root,
+            &manifest
+        );
+        ii42_am_runtime_contract_hash(indexRelation, runtime_hash);
+        contract_matches = memcmp(
+            runtime_hash,
+            manifest.contract_hash,
+            sizeof(runtime_hash)
+        ) == 0;
+        ii42_am_contract_hash_signature(
+            manifest.contract_hash,
+            contract_signature
+        );
+        for (uint32 range_index = 0;
+             range_index < manifest.retired_range_count;
+             range_index++)
+        {
+            retired_hint_blocks = ii42_am_segment_object_bytes_add(
+                retired_hint_blocks,
+                manifest.retired_ranges[range_index].block_count
+            );
+        }
+        delta_records =
+            (uint64) root.active_l0.record_count +
+            (uint64) root.pending_l0.record_count;
+        delta_bytes = ii42_am_segment_object_bytes_add(
+            root.active_l0.payload_bytes,
+            root.pending_l0.payload_bytes
+        );
+        delta_pages =
+            (uint64) root.active_l0.page_count +
+            (uint64) root.pending_l0.page_count;
+        ii42_am_convergent_mutation_debt_read(
+            indexRelation,
+            meta,
+            &debt
+        );
+        if (debt.records != delta_records || debt.bytes != delta_bytes)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 linked L0 debt identity mismatch"))
+            );
+        }
+        delta_start_block = root.active_l0.head_block != 0
+            ? root.active_l0.head_block
+            : root.pending_l0.head_block;
+        ii42_segment_pages_load_document_summary(
+            indexRelation,
+            &root,
+            &manifest,
+            &authoritative_live_documents,
+            &sealed_semantic_pending,
+            &semantic_earliest_retry_after
+        );
+        requested_sae = ii42_am_sae_enabled(indexRelation);
+        manifest_sae =
+            (manifest.flags & II42_SEGMENT_MANIFEST_FLAG_SAE) != 0;
+        semantic_completion_enabled = requested_sae &&
+            ii42_am_eventual_policy_enabled(indexRelation);
+        semantic_pending = requested_sae
+            ? ii42_am_segment_object_bytes_add(
+                  sealed_semantic_pending,
+                  debt.upserts
+              )
+            : 0;
+        semantic_actionable = requested_sae &&
+            sealed_semantic_pending > 0 &&
+            semantic_earliest_retry_after <= GetCurrentTimestamp();
+        semantic_pending_exact = !requested_sae || delta_records == 0;
+        semantic_converged = !requested_sae ||
+            (semantic_pending == 0 && delta_records == 0);
+        accelerator_present =
+            (manifest.flags &
+             II42_SEGMENT_MANIFEST_FLAG_SEMANTIC_ACCELERATOR) != 0;
+        accelerator_eligible =
+            ii42_segment_manifest_semantic_accelerator_eligible(
+                &root,
+                &manifest
+            );
+        accelerator_policy_current = false;
+        accelerator_forward_complete = false;
+        if (accelerator_present)
+        {
+            ii42_segment_pages_load_semantic_accelerator_summary(
+                indexRelation,
+                &root,
+                &manifest,
+                &accelerator_summary
+            );
+            accelerator_policy_current =
+                ii42_semantic_accelerator_directory_summary_is_current(
+                    &accelerator_summary
+                );
+            accelerator_forward_complete =
+                ii42_semantic_accelerator_directory_summary_has_complete_forward(
+                    &accelerator_summary
+                );
+        }
+        if (accelerator_present && !accelerator_policy_current)
+        {
+            accelerator_state = "stale_policy";
+        }
+        else if (accelerator_present && accelerator_eligible &&
+                 accelerator_forward_complete)
+        {
+            accelerator_state = "ready";
+        }
+        else if (accelerator_present && accelerator_eligible)
+        {
+            accelerator_state = "candidate_only";
+        }
+        else
+        {
+            accelerator_state = accelerator_present
+                ? "exact_fallback_l0"
+                : "absent";
+        }
+        semantic_telemetry_json = ii42_am_semantic_telemetry_json(
+            RelationGetRelid(indexRelation),
+            semantic_completion_enabled
+        );
+        posting_heat_available = ii42_am_scheduler_available();
+        ii42_am_posting_heat_summary_snapshot(
+            RelationGetRelid(indexRelation),
+            root.root_id,
+            &posting_heat,
+            &posting_heat_flushes,
+            &posting_heat_query_observations,
+            &posting_heat_evictions
+        );
+        requested_mode = requested_sae ? "semantic" : "bm25";
+        physical_mode = manifest_sae ? "semantic" : "bm25";
+        primary_role = manifest_sae ? "unified_posting" : "bm25";
+        posting_role = manifest_sae ? "unified_posting" : "none";
+        document_summary_matches =
+            authoritative_live_documents ==
+                manifest.visible_document_count;
+        layout_matches = requested_sae == manifest_sae;
+        generation_valid =
+            layout_matches &&
+            document_summary_matches &&
+            manifest.visible_document_count == meta->num_docs;
+        if (!layout_matches)
+        {
+            health_reason = "layout_mismatch";
+        }
+        else if (!document_summary_matches)
+        {
+            health_reason = "document_authority_mismatch";
+        }
+        else if (manifest.visible_document_count != meta->num_docs)
+        {
+            health_reason = "document_count_mismatch";
+        }
+        else
+        {
+            health_reason = health.reason;
+        }
+
+        initStringInfo(&json);
+        appendStringInfo(
+            &json,
+            "{\"generation_id\":\"%u/%u/" UINT64_FORMAT "\","
+            "\"generation\":" UINT64_FORMAT ",\"cache_epoch\":%u,"
+            "\"atomic\":true,\"valid\":%s,"
+            "\"diagnostics_complete\":false,"
+            "\"diagnostics_scope\":\"readiness\","
+            "\"contract_signature\":\"%s\","
+            "\"runtime_contract_matches\":%s,"
+            "\"health\":\"%s\",\"health_reason\":\"%s\","
+            "\"layout\":{\"requested\":\"%s\","
+            "\"physical\":\"%s\",\"storage\":"
+            "\"convergent_segments\",\"matches\":%s},"
+            "\"docs\":" UINT64_FORMAT ","
+            "\"docs_scope\":\"sealed_generation\","
+            "\"sealed_docs\":" UINT64_FORMAT ","
+            "\"document_slot_high_watermark\":" UINT64_FORMAT ","
+            "\"reusable_document_slot_cursor\":%u,"
+            "\"rebuilds\":" UINT64_FORMAT ","
+            "\"primary\":{\"role\":\"%s\","
+            "\"storage\":\"convergent_segments\","
+            "\"fragmented\":true,\"start_block\":0,\"pages\":0,"
+            "\"manifest_start_block\":%u,\"manifest_pages\":%u,"
+            "\"published_block_high_watermark\":%u,"
+            "\"physical_blocks\":%u,\"reachable_blocks\":null,"
+            "\"interior_unreachable_blocks\":null,"
+            "\"trailing_unpublished_blocks\":null,"
+            "\"retired_hint_ranges\":%u,"
+            "\"retired_hint_blocks\":" UINT64_FORMAT ","
+            "\"recyclable_marker_blocks\":null,"
+            "\"reachable_ranges\":null,"
+            "\"observed_references\":null,"
+            "\"tid_bytes\":0,\"identity\":\"segment_versions\","
+            "\"payload_bytes\":null,\"bytes\":null,"
+            "\"segment_count\":%u},"
+            "\"posting\":{\"role\":\"%s\",\"present\":%s,"
+            "\"valid\":%s,\"active\":%s,\"reason\":\"%s\","
+            "\"record_count\":" UINT64_FORMAT ","
+            "\"bytes\":null,\"pages\":0,\"start_block\":0,"
+            "\"signature\":\"%s\"},"
+            "\"delta\":{\"records\":" UINT64_FORMAT ","
+            "\"bytes\":" UINT64_FORMAT ",\"upserts\":%u,"
+            "\"retirements\":%u,\"pages\":" UINT64_FORMAT ","
+            "\"start_block\":%u,"
+            "\"active\":{\"segment_id\":" UINT64_FORMAT ","
+            "\"records\":%u,\"bytes\":" UINT64_FORMAT
+            ",\"pages\":%u},"
+            "\"pending\":{\"segment_id\":" UINT64_FORMAT ","
+            "\"records\":%u,\"bytes\":" UINT64_FORMAT
+            ",\"pages\":%u},"
+            "\"semantic_completion\":{\"enabled\":%s,"
+            "\"pending\":" UINT64_FORMAT ","
+            "\"sealed_pending\":" UINT64_FORMAT ","
+            "\"unsealed_upserts\":%u,\"pending_exact\":%s,"
+            "\"actionable\":%s,\"converged\":%s,"
+            "\"telemetry\":%s}},"
+            "\"semantic_accelerator\":{\"present\":%s,"
+            "\"eligible\":%s,\"state\":\"%s\","
+            "\"source_manifest_id\":\"" UINT64_FORMAT "\","
+            "\"builder_policy_id\":%u,"
+            "\"retained_document_cap\":%u,"
+            "\"term_count\":%u,\"forward_complete\":%s,"
+            "\"forward_chunk_count\":%u,"
+            "\"forward_document_shift\":%u,"
+            "\"directory_bytes\":" UINT64_FORMAT ","
+            "\"bytes\":null},"
+            "\"workload_fold\":{\"telemetry_available\":%s,"
+            "\"entries\":%u,\"total_query_heat\":" UINT64_FORMAT ","
+            "\"shared_flushes\":" UINT64_FORMAT ","
+            "\"shared_query_observations\":" UINT64_FORMAT ","
+            "\"shared_evictions\":" UINT64_FORMAT ","
+            "\"candidate\":%s,\"term_id\":%u,"
+            "\"query_heat\":" UINT64_FORMAT ","
+            "\"root_heat\":" UINT64_FORMAT ",\"extents\":%u,"
+            "\"impact_specialization_ready\":%s,"
+            "\"hot_cache_republish_ready\":%s,"
+            "\"blocks\":%u,\"postings\":" UINT64_FORMAT ","
+            "\"blocks_considered\":" UINT64_FORMAT ","
+            "\"blocks_scored\":" UINT64_FORMAT ","
+            "\"blocks_skipped\":" UINT64_FORMAT ","
+            "\"postings_scored\":" UINT64_FORMAT "}}",
+            indexRelation->rd_locator.relNumber,
+            meta->cache_epoch,
+            root.root_id,
+            root.root_id,
+            meta->cache_epoch,
+            generation_valid ? "true" : "false",
+            contract_signature,
+            contract_matches ? "true" : "false",
+            health.status,
+            health_reason,
+            requested_mode,
+            physical_mode,
+            layout_matches ? "true" : "false",
+            manifest.visible_document_count,
+            manifest.visible_document_count,
+            root.next_document_slot,
+            root.reusable_document_slot_cursor,
+            meta->rebuild_count,
+            primary_role,
+            root.manifest.start_block,
+            root.manifest.page_count,
+            root.published_block_high_watermark,
+            ii42_am_relation_nblocks(indexRelation),
+            manifest.retired_range_count,
+            retired_hint_blocks,
+            manifest.segment_count,
+            posting_role,
+            manifest_sae ? "true" : "false",
+            manifest_sae && generation_valid ? "true" : "false",
+            manifest_sae && generation_valid ? "true" : "false",
+            manifest_sae
+                ? (generation_valid ? "ok" : health_reason)
+                : "absent",
+            manifest_sae ? manifest.visible_document_count : 0,
+            manifest_sae ? contract_signature : "",
+            delta_records,
+            delta_bytes,
+            debt.upserts,
+            debt.retirements,
+            delta_pages,
+            delta_start_block,
+            root.active_l0.segment_id,
+            root.active_l0.record_count,
+            root.active_l0.payload_bytes,
+            root.active_l0.page_count,
+            root.pending_l0.segment_id,
+            root.pending_l0.record_count,
+            root.pending_l0.payload_bytes,
+            root.pending_l0.page_count,
+            semantic_completion_enabled ? "true" : "false",
+            semantic_pending,
+            sealed_semantic_pending,
+            requested_sae ? debt.upserts : 0,
+            semantic_pending_exact ? "true" : "false",
+            semantic_actionable ? "true" : "false",
+            semantic_converged ? "true" : "false",
+            semantic_telemetry_json,
+            accelerator_present ? "true" : "false",
+            accelerator_eligible ? "true" : "false",
+            accelerator_state,
+            accelerator_present
+                ? accelerator_summary.source_manifest_id
+                : 0,
+            accelerator_present
+                ? accelerator_summary.builder_policy_id
+                : 0,
+            accelerator_present
+                ? accelerator_summary.retained_document_cap
+                : 0,
+            accelerator_present ? accelerator_summary.term_count : 0,
+            accelerator_forward_complete ? "true" : "false",
+            accelerator_present
+                ? accelerator_summary.forward_chunk_count
+                : 0,
+            accelerator_present
+                ? accelerator_summary.forward_document_shift
+                : 0,
+            accelerator_present ? accelerator_summary.total_size : 0,
+            posting_heat_available ? "true" : "false",
+            posting_heat.entry_count,
+            posting_heat.total_query_heat,
+            posting_heat_flushes,
+            posting_heat_query_observations,
+            posting_heat_evictions,
+            posting_heat.candidate_found ? "true" : "false",
+            posting_heat.candidate.term_id,
+            posting_heat.candidate.query_heat,
+            posting_heat.candidate.root_heat,
+            posting_heat.candidate.last_extent_count,
+            posting_heat.candidate.impact_specialization_ready
+                ? "true"
+                : "false",
+            posting_heat.candidate.hot_cache_republish_ready
+                ? "true"
+                : "false",
+            posting_heat.candidate.last_block_count,
+            posting_heat.candidate.last_posting_count,
+            posting_heat.candidate.blocks_considered,
+            posting_heat.candidate.blocks_scored,
+            posting_heat.candidate.blocks_skipped,
+            posting_heat.candidate.postings_scored
+        );
+        result = DirectFunctionCall1(
+            jsonb_in,
+            CStringGetDatum(json.data)
+        );
+        pfree(json.data);
+        pfree(semantic_telemetry_json);
+        semantic_telemetry_json = NULL;
+    }
+    PG_FINALLY();
+    {
+        if (semantic_telemetry_json != NULL)
+        {
+            pfree(semantic_telemetry_json);
+        }
+        ii42_segment_manifest_free(&manifest);
+    }
+    PG_END_TRY();
+
+    return result;
+}
+
+static Datum
+ii42_am_convergent_generation_audit_datum(
     Relation indexRelation,
     const ii42_am_meta_page *meta
 )
@@ -10392,6 +10850,8 @@ ii42_am_convergent_generation_status_datum(
             "{\"generation_id\":\"%u/%u/" UINT64_FORMAT "\","
             "\"generation\":" UINT64_FORMAT ",\"cache_epoch\":%u,"
             "\"atomic\":true,\"valid\":%s,"
+            "\"diagnostics_complete\":true,"
+            "\"diagnostics_scope\":\"deep_audit\","
             "\"contract_signature\":\"%s\","
             "\"runtime_contract_matches\":%s,"
             "\"health\":\"%s\",\"health_reason\":\"%s\","
@@ -10600,7 +11060,7 @@ ii42_am_convergent_generation_status_datum(
 }
 
 static Datum
-ii42_am_generation_status_datum(
+ii42_am_generation_audit_datum(
     Relation indexRelation,
     const ii42_am_meta_page *meta
 )
@@ -10610,7 +11070,7 @@ ii42_am_generation_status_datum(
         ereport(ERROR, (errmsg("ii42 generation metadata is required")));
     }
     ii42_am_require_convergent_segment_storage(meta);
-    return ii42_am_convergent_generation_status_datum(indexRelation, meta);
+    return ii42_am_convergent_generation_audit_datum(indexRelation, meta);
 }
 
 static uint64
@@ -17583,16 +18043,15 @@ ii42_am_require_exact_bm25_index(Relation indexRelation)
 
     ii42_am_read_meta(indexRelation, &meta);
     ii42_am_require_convergent_segment_storage(&meta);
-    if (!ii42_am_sae_enabled(indexRelation) &&
-        (meta.flags &
-         (II42_AM_FLAG_CORRUPT | II42_AM_FLAG_REBUILD_REQUIRED)) == 0)
+    if (!ii42_am_sae_enabled(indexRelation))
     {
         /*
          * Manual consistency deliberately keeps serving the last published
          * exact BM25 root while reporting stale state. A stale flag therefore
          * cannot be used as evidence that a convergent root is a semantic-only
-         * unified payload. The normal cache loader validates the checked root
-         * before any query consumes it.
+         * unified payload. Corrupt and rebuild-required roots also continue to
+         * the normal checked-root loader so callers receive the precise payload
+         * health reason before any query consumes the root.
          */
         return;
     }
@@ -32987,117 +33446,6 @@ ii42_runtime_cache_clear(PG_FUNCTION_ARGS)
     PG_RETURN_INT32(cleared);
 }
 
-static text *
-ii42_am_runtime_state_unsupported_format(
-    Relation indexRelation,
-    const char *reason
-)
-{
-    bool sae_enabled = ii42_am_sae_enabled(indexRelation);
-    int auto_preload_priority = ii42_am_auto_preload_priority(indexRelation);
-    uint32 relation_blocks = ii42_am_relation_nblocks(indexRelation);
-    char *state;
-    text *result;
-
-    state = psprintf(
-        "ii42_index_runtime_state("
-        "cache_epoch=0, "
-        "sae_enabled=%s, "
-        "storage=unsupported_format, "
-        "shared_preload_configured_mb=%d, "
-        "shared_preload_available=%s, "
-        "shared_preload_arena_size=0, "
-        "shared_preload_used=0, "
-        "shared_preload_free_bytes=0, "
-        "shared_preload_candidate_bytes=0, "
-        "shared_preload_entry_capacity=0, "
-        "shared_preload_hash_capacity=0, "
-        "shared_preload_test_registry_fill=%d, "
-        "shared_preload_candidate_fits_empty=false, "
-        "shared_preload_has_free_slot=false, "
-        "shared_preload_has_reusable_slot=false, "
-        "shared_preload_has_evictable_relation=false, "
-        "shared_preload_admission_state=unsupported_format, "
-        "shared_preload_entries=0, "
-        "shared_preload_ready_entries=0, "
-        "shared_preload_obsolete_entries=0, "
-        "shared_preload_reusable_entries=0, "
-        "shared_preload_reusable_bytes=0, "
-        "shared_preload_refcounted_entries=0, "
-        "shared_preload_unified_warm_entries=0, "
-        "shared_preload_hot_fold_entries=0, "
-        "shared_preload_document_length_entries=0, "
-        "shared_preload_validated_page_entries=0, "
-        "shared_hot_fold_current=false, "
-        "shared_hot_fold_loading=false, "
-        "active_background_workers=0, "
-        "active_preload_workers=0, "
-        "active_index_maintenance_workers=0, "
-        "pending_maintenance_worker_launches=0, "
-        "shared_preload_relation_entry_evictions=0, "
-        "shared_preload_relation_entry_eviction_bytes=0, "
-        "shared_preload_access_clock=0, "
-        "maintenance_cycle_age_ms=-1, "
-        "work_hint_sequence=0, "
-        "work_hint_overflows=0, "
-        "work_hints_consumed=0, "
-        "pending_maintenance_hint_entries=0, "
-        "pending_preload_hint_entries=0, "
-        "maintenance_reconcile_age_ms=-1, "
-        "preload_reconcile_age_ms=-1, "
-        "maintenance_reconcile_requested=false, "
-        "preload_reconcile_requested=false, "
-        "maintenance_reconcile_running=false, "
-        "preload_reconcile_running=false, "
-        "maintenance_reconcile_count=0, "
-        "maintenance_reconcile_last_rows=0, "
-        "maintenance_reconcile_last_duration_us=0, "
-        "maintenance_reconcile_max_duration_us=0, "
-        "maintenance_last_served_index_oid=0, "
-        "maintenance_service_count=0, "
-        "preload_reconcile_count=0, "
-        "preload_reconcile_last_rows=0, "
-        "preload_reconcile_last_duration_us=0, "
-        "preload_reconcile_max_duration_us=0, "
-        "shared_preload_resident=false, "
-        "shared_preload_loading=false, "
-        "pending_writes=0, "
-        "pending_deletes=0, "
-        "delta_records=0, "
-        "delta_bytes=0, "
-        "flags=0x%x, "
-        "relation_blocks=%u, "
-        "payload_health=unsupported_format, "
-        "payload_health_reason=%s, "
-        "payload_expected_bytes=0, "
-        "payload_capacity_bytes=0, "
-        "rebuild_required=true, "
-        "rebuild_admitted=true, "
-        "rebuild_builder=semantic_stream, "
-        "standard_estimated_bytes=0, "
-        "compact_estimated_bytes=0, "
-        "spill_estimated_bytes=0, "
-        "rebuild_budget_bytes=0, "
-        "docs=0, "
-        "auto_preload_priority=%d, "
-        "locator=%u/%u/%u)",
-        sae_enabled ? "true" : "false",
-        ii42_am_preload_configured_mb(),
-        ii42_am_preload_available() ? "true" : "false",
-        ii42_am_preload_test_registry_fill(),
-        (unsigned int) II42_AM_FLAG_REBUILD_REQUIRED,
-        relation_blocks,
-        reason != NULL ? reason : "unsupported_format",
-        auto_preload_priority,
-        indexRelation->rd_locator.spcOid,
-        indexRelation->rd_locator.dbOid,
-        indexRelation->rd_locator.relNumber
-    );
-    result = cstring_to_text(state);
-    pfree(state);
-    return result;
-}
-
 PG_FUNCTION_INFO_V1(ii42_index_runtime_state);
 Datum
 ii42_index_runtime_state(PG_FUNCTION_ARGS)
@@ -33183,15 +33531,7 @@ ii42_index_runtime_state(PG_FUNCTION_ARGS)
     indexRelation = index_open(index_oid, AccessShareLock);
     ii42_am_require_index_relation(indexRelation);
     ii42_am_require_index_read(indexRelation);
-    if (!ii42_am_try_read_current_meta(indexRelation, &meta))
-    {
-        result = ii42_am_runtime_state_unsupported_format(
-            indexRelation,
-            "unsupported_or_invalid_metapage"
-        );
-        index_close(indexRelation, AccessShareLock);
-        PG_RETURN_TEXT_P(result);
-    }
+    ii42_am_read_meta(indexRelation, &meta);
     ii42_am_require_convergent_segment_storage(&meta);
     ii42_am_payload_health(indexRelation, &meta, &health);
     sae_enabled = ii42_am_sae_enabled(indexRelation);
@@ -35992,7 +36332,7 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
                 ii42_test_query_max_df_ratio >= 1.0 &&
                 ii42_test_query_semantic_error_budget_ratio <= 0.0 &&
                 ii42_test_query_semantic_impact_floor_ratio <= 0.0 &&
-                !ii42_test_semantic_accelerator_bound_residual_candidates)
+                !ii42_semantic_accelerator_bound_residual_candidates)
             {
                 if (mismatch_rank < cleanup->page_native.len &&
                     mismatch_rank < cleanup->oracle.len)
@@ -37525,9 +37865,9 @@ ii42_handler(PG_FUNCTION_ARGS)
     PG_RETURN_POINTER(amroutine);
 }
 
-PG_FUNCTION_INFO_V1(ii42_index_generation_status_internal_c);
+PG_FUNCTION_INFO_V1(ii42_index_generation_audit_internal_c);
 Datum
-ii42_index_generation_status_internal_c(PG_FUNCTION_ARGS)
+ii42_index_generation_audit_internal_c(PG_FUNCTION_ARGS)
 {
     Oid index_oid = PG_GETARG_OID(0);
     Relation indexRelation;
@@ -37541,7 +37881,38 @@ ii42_index_generation_status_internal_c(PG_FUNCTION_ARGS)
         ii42_am_require_index_relation(indexRelation);
         ii42_am_require_index_read(indexRelation);
         ii42_am_read_meta(indexRelation, &meta);
-        result = ii42_am_generation_status_datum(indexRelation, &meta);
+        result = ii42_am_generation_audit_datum(indexRelation, &meta);
+    }
+    PG_FINALLY();
+    {
+        index_close(indexRelation, AccessShareLock);
+    }
+    PG_END_TRY();
+
+    PG_RETURN_DATUM(result);
+}
+
+PG_FUNCTION_INFO_V1(ii42_index_generation_readiness_internal_c);
+Datum
+ii42_index_generation_readiness_internal_c(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    Relation indexRelation;
+    ii42_am_meta_page meta;
+    Datum result;
+
+    ii42_init_reloptions();
+    indexRelation = index_open(index_oid, AccessShareLock);
+    PG_TRY();
+    {
+        ii42_am_require_index_relation(indexRelation);
+        ii42_am_require_index_read(indexRelation);
+        ii42_am_read_meta(indexRelation, &meta);
+        ii42_am_require_convergent_segment_storage(&meta);
+        result = ii42_am_convergent_generation_readiness_datum(
+            indexRelation,
+            &meta
+        );
     }
     PG_FINALLY();
     {
@@ -39282,6 +39653,25 @@ ii42_am_maintenance_result_counts(text *result)
 }
 
 static bool
+ii42_am_maintenance_result_defers_to_reconcile(text *result)
+{
+    char *result_str;
+    bool deferred;
+
+    if (result == NULL)
+    {
+        return false;
+    }
+
+    result_str = text_to_cstring(result);
+    deferred =
+        strstr(result_str, "maintained=false") != NULL &&
+        strstr(result_str, "reason=accelerator_memory_budget") != NULL;
+    pfree(result_str);
+    return deferred;
+}
+
+static bool
 ii42_am_convergent_semantic_completion_due(
     Relation index_relation,
     const ii42_segment_read_root *root
@@ -40342,9 +40732,12 @@ ii42_am_maintenance_worker_due_indexes(void)
         Oid index_oid = candidates[i].index_oid;
         text *result;
         bool counted;
+        bool deferred_to_reconcile;
 
         result = ii42_am_try_maintain_index_oid(index_oid);
         counted = ii42_am_maintenance_result_counts(result);
+        deferred_to_reconcile =
+            ii42_am_maintenance_result_defers_to_reconcile(result);
         if (counted)
         {
             maintained++;
@@ -40357,6 +40750,19 @@ ii42_am_maintenance_worker_due_indexes(void)
                     candidates[i].hint_sequence
                 );
             }
+        }
+        else if (deferred_to_reconcile && candidates[i].hinted)
+        {
+            /*
+             * The index remains exact and queryable. Avoid relaunching the
+             * same memory-blocked optional build from a sticky hint; normal
+             * catalog reconciliation will reconsider it later.
+             */
+            ii42_am_work_hint_clear_if_unchanged(
+                index_oid,
+                II42_AM_WORK_HINT_MAINTENANCE,
+                candidates[i].hint_sequence
+            );
         }
         if (result != NULL)
         {

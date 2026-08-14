@@ -88,7 +88,9 @@ The lifecycle gate must prove:
 10. A failed build or model-contract mismatch preserves the previous readable
     root and fails closed.
 11. `ii42_index_status(...)` exposes readiness, semantic debt, convergence,
-    artifact validity, and blockers.
+    artifact validity, and blockers without a relation-sized storage walk.
+    Explicit deep audit gates separately validate COW closure, reachability,
+    reclaim markers, and derived accelerator objects.
 12. `ii42_index_drop(...)` removes the complete index lifecycle without an
     external cleanup step.
 

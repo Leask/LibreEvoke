@@ -431,8 +431,8 @@ def configure_accelerator_route(
 ) -> None:
     cur.execute(
         "SELECT pg_catalog.set_config("
-        "'ii42.test_force_semantic_accelerator', %s, false)",
-        ('off' if heap_factor is None else 'on',),
+        "'ii42.test_disable_semantic_accelerator', %s, false)",
+        ('on' if heap_factor is None else 'off',),
     )
     cur.execute(
         "SELECT pg_catalog.set_config("

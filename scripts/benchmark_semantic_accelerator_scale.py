@@ -26,10 +26,23 @@ class Route(NamedTuple):
     summarize_residual: bool
     summary_multiplier: int
     seed_bmp: bool
+    error_budget: float = 0.0
+    use_session_defaults: bool = False
 
 
 ROUTES = (
     Route('exact', None, 16, False, False, False, 2, False),
+    Route(
+        'default',
+        0.7,
+        64,
+        True,
+        True,
+        False,
+        2,
+        False,
+        use_session_defaults=True,
+    ),
     Route('forced_bmp', None, 16, False, False, False, 2, False),
     Route('term_budget001', None, 16, False, False, False, 2, False),
     Route('term_budget0025', None, 16, False, False, False, 2, False),
@@ -37,6 +50,7 @@ ROUTES = (
     Route('accelerator_h0', 0.0, 16, False, False, False, 2, False),
     Route('per_term', 0.7, 72, True, False, False, 2, False),
     Route('cross_term16', 0.7, 16, True, True, False, 2, False),
+    Route('cross_term24', 0.7, 24, True, True, False, 2, False),
     Route('cross_term32', 0.7, 32, True, True, False, 2, False),
     Route(
         'cross_term32_seed_bmp',
@@ -75,6 +89,24 @@ def parse_args() -> argparse.Namespace:
         choices=tuple(route.name for route in ROUTES),
         dest='routes',
         help='Route to benchmark. Repeat to select multiple routes.',
+    )
+    parser.add_argument(
+        '--error-budget',
+        action='append',
+        type=float,
+        dest='error_budgets',
+        help=(
+            'Custom semantic error-budget ratio. Repeat to benchmark '
+            'multiple ratios; for example, 0.01 means 1%%.'
+        ),
+    )
+    parser.add_argument(
+        '--combine-error-budget-with-route',
+        action='store_true',
+        help=(
+            'Clone each explicitly selected non-exact route for every '
+            'error budget instead of adding standalone term-budget routes.'
+        ),
     )
     parser.add_argument('--output', type=Path)
     return parser.parse_args()
@@ -123,14 +155,10 @@ def bind_probe(cursor: psycopg.Cursor[Any]) -> None:
 
 
 def configure_route(cursor: psycopg.Cursor[Any], route: Route) -> None:
-    error_budget = {
-        'term_budget001': 0.001,
-        'term_budget0025': 0.0025,
-        'term_budget005': 0.005,
-    }.get(route.name, 0.0)
+    error_budget = effective_error_budget(route)
     settings = {
-        'ii42.test_force_semantic_accelerator': (
-            'off' if route.heap_factor is None else 'on'
+        'ii42.test_disable_semantic_accelerator': (
+            'on' if route.heap_factor is None else 'off'
         ),
         'ii42.test_semantic_accelerator_heap_factor': str(
             route.heap_factor or 0.0
@@ -156,14 +184,76 @@ def configure_route(cursor: psycopg.Cursor[Any], route: Route) -> None:
         'ii42.test_force_semantic_bmp': (
             'on' if route.seed_bmp or route.name == 'forced_bmp' else 'off'
         ),
+        'ii42.test_disable_semantic_bmp': (
+            'on' if error_budget > 0.0 else 'off'
+        ),
         'ii42.test_query_max_df_ratio': '1',
         'ii42.test_query_semantic_work_target_postings': '0',
         'ii42.test_query_semantic_error_budget_ratio': str(error_budget),
         'ii42.test_query_semantic_impact_floor_ratio': '0',
         'ii42.test_query_semantic_min_support_ratio': '0',
     }
+    if route.use_session_defaults:
+        for name in settings:
+            cursor.execute(f'RESET {name}')
+        return
     for name, value in settings.items():
         cursor.execute('SELECT set_config(%s, %s, false)', (name, value))
+
+
+def effective_error_budget(route: Route) -> float:
+    return route.error_budget or {
+        'term_budget001': 0.001,
+        'term_budget0025': 0.0025,
+        'term_budget005': 0.005,
+    }.get(route.name, 0.0)
+
+
+def select_routes(
+    selected_names: set[str],
+    error_budgets: list[float] | None,
+    combine_error_budget: bool,
+) -> tuple[Route, ...]:
+    routes = [route for route in ROUTES if route.name in selected_names]
+    seen_budgets = {effective_error_budget(route) for route in routes}
+
+    for budget in error_budgets or ():
+        if not 0.0 < budget <= 1.0:
+            raise ValueError('error budgets must be in the interval (0, 1]')
+        label = format(budget, '.8g').replace('.', 'p')
+        if combine_error_budget:
+            bases = [
+                route
+                for route in routes
+                if route.name != 'exact' and
+                not route.use_session_defaults and
+                effective_error_budget(route) == 0
+            ]
+            for base in bases:
+                routes.append(
+                    base._replace(
+                        name=f'{base.name}_budget_{label}',
+                        error_budget=budget,
+                    )
+                )
+            continue
+        if budget in seen_budgets:
+            continue
+        routes.append(
+            Route(
+                f'term_budget_{label}',
+                None,
+                16,
+                False,
+                False,
+                False,
+                2,
+                False,
+                budget,
+            )
+        )
+        seen_budgets.add(budget)
+    return tuple(routes)
 
 
 def encode_query(
@@ -274,8 +364,17 @@ def main() -> int:
         texts = list(args.queries or DEFAULT_QUERIES)[:args.query_limit]
     if not texts:
         raise SystemExit('no queries selected')
+    if args.combine_error_budget_with_route and args.routes is None:
+        raise SystemExit('combined budgets require explicit routes')
     selected_names = set(args.routes or (route.name for route in ROUTES))
-    routes = tuple(route for route in ROUTES if route.name in selected_names)
+    try:
+        routes = select_routes(
+            selected_names,
+            args.error_budgets,
+            args.combine_error_budget_with_route,
+        )
+    except ValueError as error:
+        raise SystemExit(str(error)) from error
     if not routes or routes[0].name != 'exact':
         raise SystemExit('the exact route must be selected as the reference')
 
@@ -357,6 +456,7 @@ def main() -> int:
         'warmups': args.warmups,
         'routes': {
             route.name: {
+                'error_budget_ratio': effective_error_budget(route),
                 'latency_ms': summarize(route_latencies[route.name]),
                 'mean_overlap_at_k': (
                     1.0

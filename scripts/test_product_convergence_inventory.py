@@ -138,6 +138,7 @@ SOURCE_MIGRATION_SMOKE_PATH = (
 )
 MATURITY_SUITE_PATH = REPO_ROOT / 'scripts/run_product_maturity_suite.py'
 BUMP_VERSION_PATH = REPO_ROOT / 'scripts/bump_extension_version.py'
+REBUILD_INDEXES_PATH = REPO_ROOT / 'scripts/rebuild_ii42_indexes.py'
 PRIVILEGE_SMOKE_PATH = (
     REPO_ROOT / 'scripts/test_runtime_service_privilege_smoke.py'
 )
@@ -551,7 +552,10 @@ def check_sql_contract(errors: list[str]) -> None:
         'model-backed search',
         'CREATE FUNCTION ii42_index_generation_status_internal(',
         "AS 'MODULE_PATHNAME', "
-        "'ii42_index_generation_status_internal_c'",
+        "'ii42_index_generation_readiness_internal_c'",
+        'CREATE FUNCTION ii42_index_generation_audit_internal(',
+        "AS 'MODULE_PATHNAME', "
+        "'ii42_index_generation_audit_internal_c'",
         "'payload_owner', 'index_relation'",
         "'lifecycle', 'postgresql_index'",
         "WHEN sae_enabled THEN 'semantic'",
@@ -573,6 +577,8 @@ def check_sql_contract(errors: list[str]) -> None:
         'ii42_checkout_manifest_signature_internal(',
         'REVOKE EXECUTE ON FUNCTION ii42_index_options_internal(',
         'REVOKE EXECUTE ON FUNCTION ii42_index_runtime_signature_internal(',
+        'REVOKE EXECUTE ON FUNCTION ii42_index_generation_status_internal(',
+        'REVOKE EXECUTE ON FUNCTION ii42_index_generation_audit_internal(',
         'REVOKE EXECUTE ON FUNCTION ii42_index_generation_signature_internal(',
         'REVOKE EXECUTE ON FUNCTION ii42_encode_text_internal(',
         'REVOKE EXECUTE ON FUNCTION ii42_encode_document_batch_internal(',
@@ -2675,7 +2681,7 @@ def check_c_contract(errors: list[str]) -> None:
         'ii42_am_reparent_pinned_maintenances': 1,
         'ii42_am_clear_pinned_maintenances': 2,
         'ii42_am_maintenance_tracking_enabled': 5,
-        'ii42_am_eventual_policy_enabled': 8,
+        'ii42_am_eventual_policy_enabled': 9,
         'ii42_am_automatic_policy_enabled': 1,
         'ii42_am_foreground_maintenance_enabled': 1,
         'ii42_am_maintenance_codec_error': 15,
@@ -4230,6 +4236,51 @@ def check_c_contract(errors: list[str]) -> None:
             f'{AM_SOURCE_PATH.name}: no-progress maintenance can be counted '
             'as successful service'
         )
+    defer_result_start = source.find(
+        '\nstatic bool\n'
+        'ii42_am_maintenance_result_defers_to_reconcile('
+    )
+    defer_result_end = source.find(
+        '\n\nstatic bool\n'
+        'ii42_am_convergent_semantic_completion_due(',
+        defer_result_start,
+    )
+    defer_result_block = (
+        source[defer_result_start:defer_result_end]
+        if defer_result_start >= 0 and defer_result_end > defer_result_start
+        else ''
+    )
+    for required in (
+        'strstr(result_str, "maintained=false") != NULL',
+        'strstr(result_str, "reason=accelerator_memory_budget") != NULL',
+    ):
+        if required not in defer_result_block:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: memory-blocked accelerator hints '
+                f'miss periodic-reconcile classifier {required!r}'
+            )
+    worker_start = source.find(
+        '\nstatic int\nii42_am_maintenance_worker_due_indexes('
+    )
+    worker_end = source.find(
+        '\n\nPGDLLEXPORT void\nii42_maintenance_worker_main(',
+        worker_start,
+    )
+    worker_block = (
+        source[worker_start:worker_end]
+        if worker_start >= 0 and worker_end > worker_start
+        else ''
+    )
+    for required in (
+        'ii42_am_maintenance_result_defers_to_reconcile(result)',
+        'else if (deferred_to_reconcile && candidates[i].hinted)',
+        'ii42_am_work_hint_clear_if_unchanged(',
+    ):
+        if required not in worker_block:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: memory-blocked accelerator hint '
+                f'can busy-loop without {required!r}'
+            )
     build_empty_start = source.find('\nstatic void\nii42_ambuildempty(')
     build_empty_end = source.find(
         '\n\nstatic char *\nii42_am_compile_semantic_documents_query(',
@@ -5438,8 +5489,8 @@ def check_storage_layout_boundary(errors: list[str]) -> None:
             )
     diagnostic_boundaries = (
         (
-            '\nstatic Datum\nii42_am_convergent_generation_status_datum(',
-            '\nstatic Datum\nii42_am_generation_status_datum(',
+            '\nstatic Datum\nii42_am_convergent_generation_audit_datum(',
+            '\nstatic Datum\nii42_am_generation_audit_datum(',
             (
                 'ii42_segment_pages_load_sealed_manifest(',
                 'ii42_am_convergent_mutation_debt_read(',
@@ -5606,6 +5657,8 @@ def check_maturity_suite(errors: list[str]) -> None:
 def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
     forbidden = (
         'ii42.test_legacy_v2_build',
+        'ii42_am_runtime_state_unsupported_format',
+        'storage=unsupported_format',
         'CREATE FUNCTION ii42_index_semantic_query_internal(',
         'ii42_index_semantic_query_internal',
         'SaeUnifiedDeltaCache',
@@ -6033,7 +6086,26 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
         errors.append(
             'benchmark_convergent_query_states.py: retired materialized '
             'control naming remains'
-        )
+            )
+
+
+def check_rebuild_runner_storage_contract(errors: list[str]) -> None:
+    runner = REBUILD_INDEXES_PATH.read_text(encoding='utf-8')
+    required = (
+        'def current_generation_ready(db, idx):',
+        "state->'generation'->>'storage' = 'convergent_segments'",
+        "state->'generation'->>'payload_health' = 'ok'",
+        "state->'generation'->>'rebuild_required'",
+        'unsupported ii42 index metapage version',
+        'unsupported ii42 index storage layout',
+        'return current_generation_ready(db, idx)',
+    )
+    for contract in required:
+        if contract not in runner:
+            errors.append(
+                f'{REBUILD_INDEXES_PATH.name}: missing current-storage '
+                f'ready contract {contract!r}'
+            )
 
 
 def check_replication_smoke(errors: list[str]) -> None:
@@ -6703,6 +6775,7 @@ def main() -> int:
     check_storage_layout_boundary(errors)
     check_maturity_suite(errors)
     check_arch3_legacy_runtime_absent(errors)
+    check_rebuild_runner_storage_contract(errors)
     check_replication_smoke(errors)
     check_source_migration_smoke(errors)
     check_privilege_smoke(errors)

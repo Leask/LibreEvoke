@@ -154,8 +154,9 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix='ii42-catalog-upgrade-') as raw:
         root = Path(raw)
         data = root / 'data'
-        extension_dir = root / 'extension'
-        extension_dir.mkdir()
+        extension_root = root / 'share'
+        extension_dir = extension_root / 'extension'
+        extension_dir.mkdir(parents=True)
         control = (REPO_ROOT / 'ii42.control').read_text(encoding='utf-8')
         (extension_dir / 'ii42.control').write_text(
             control,
@@ -184,7 +185,7 @@ def main() -> int:
             handle.write(f'port = {port}\n')
             handle.write("listen_addresses = '127.0.0.1'\n")
             handle.write(
-                f"extension_control_path = '{extension_dir}:$system'\n"
+                f"extension_control_path = '{extension_root}'\n"
             )
             if extension_libdir is not None:
                 handle.write(
@@ -205,6 +206,23 @@ def main() -> int:
         try:
             run([str(pg_bin / 'createdb'), '-p', str(port), 'upgraded'])
             run([str(pg_bin / 'createdb'), '-p', str(port), 'fresh'])
+            available_versions = psql(
+                pg_bin,
+                port,
+                'upgraded',
+                """
+SELECT version
+FROM pg_catalog.pg_available_extension_versions
+WHERE name = 'ii42'
+ORDER BY version;
+""",
+            ).splitlines()
+            for required_version in (previous_version, current_version):
+                if required_version not in available_versions:
+                    raise RuntimeError(
+                        'staged ii42 version is unavailable: '
+                        f'{required_version}; available={available_versions}'
+                    )
             upgraded = psql(
                 pg_bin,
                 port,
@@ -238,6 +256,8 @@ DECLARE
     before_results jsonb;
     after_filenode oid;
     after_results jsonb;
+    product_status jsonb;
+    generation_audit jsonb;
 BEGIN
     SELECT filenode, results
     INTO before_filenode, before_results
@@ -259,6 +279,34 @@ BEGIN
     END IF;
     IF before_results IS DISTINCT FROM after_results THEN
         RAISE EXCEPTION 'catalog upgrade changed BM25 results';
+    END IF;
+    product_status := ext.ii42_index_status('docs_idx'::regclass);
+    IF NOT COALESCE((product_status->>'query_ready')::boolean, false)
+        OR COALESCE(
+            (
+                product_status#>>
+                    '{{generation,diagnostics_complete}}'
+            )::boolean,
+            true
+        )
+        OR product_status#>>'{{generation,diagnostics_scope}}'
+            IS DISTINCT FROM 'readiness'
+        OR product_status#>'{{generation,primary,reachable_blocks}}'
+            IS DISTINCT FROM 'null'::jsonb
+    THEN
+        RAISE EXCEPTION
+            'catalog upgrade did not install bounded product status: %',
+            product_status;
+    END IF;
+    generation_audit :=
+        ext.ii42_index_generation_audit_internal('docs_idx'::regclass);
+    IF NOT COALESCE((generation_audit->>'valid')::boolean, false)
+        OR generation_audit#>'{{primary,reachable_blocks}}' IS NULL
+        OR generation_audit#>'{{primary,reachable_blocks}}' = 'null'::jsonb
+    THEN
+        RAISE EXCEPTION
+            'catalog upgrade lost explicit deep generation audit: %',
+            generation_audit;
     END IF;
 END;
 $$;

@@ -195,12 +195,14 @@ def test_extension_catalog_contract_fails_closed(monkeypatch):
         raise AssertionError('incomplete extension catalog passed preflight')
 
 
-def test_ready_check_uses_catalog_not_heavy_status(monkeypatch):
+def test_ready_check_requires_catalog_and_current_generation(monkeypatch):
     runner = load_runner()
     statements = []
 
     def fake_psql(_db, sql, timeout=None):
         statements.append(sql)
+        if 'FROM pg_extension e' in sql:
+            return 'ii42_ext', 0.0
         return 't', 0.0
 
     monkeypatch.setattr(runner, 'psql', fake_psql)
@@ -211,11 +213,63 @@ def test_ready_check_uses_catalog_not_heavy_status(monkeypatch):
         'reindex_current_sae',
         'fp16',
     )
-    sql = statements[0]
-    assert 'ii42_index_status' not in sql
-    assert 'indisvalid' in sql
-    assert 'indisready' in sql
-    assert 'runtime_precision=%' in sql
+    assert len(statements) == 3
+    assert all('ii42_index_status' not in sql for sql in statements)
+    assert 'indisvalid' in statements[0]
+    assert 'indisready' in statements[0]
+    assert 'runtime_precision=%' in statements[0]
+    assert 'ii42_index_runtime_state_json' in statements[2]
+    assert "'convergent_segments'" in statements[2]
+    assert "'payload_health' = 'ok'" in statements[2]
+    assert "'rebuild_required'" in statements[2]
+
+
+def test_ready_check_rebuilds_unsupported_physical_generation(monkeypatch):
+    runner = load_runner()
+
+    def fake_psql(_db, sql, timeout=None):
+        if 'FROM pg_extension e' in sql:
+            return 'ii42_ext', 0.0
+        if 'ii42_index_runtime_state_json' in sql:
+            raise RuntimeError(
+                'psql failed in postgres: ERROR: unsupported ii42 index '
+                'metapage version 2'
+            )
+        return 't', 0.0
+
+    monkeypatch.setattr(runner, 'psql', fake_psql)
+
+    assert not runner.target_index_ready(
+        'postgres',
+        semantic_index(),
+        'reindex_current_sae',
+        'fp16',
+    )
+
+
+def test_ready_check_propagates_unrelated_generation_error(monkeypatch):
+    runner = load_runner()
+
+    def fake_psql(_db, sql, timeout=None):
+        if 'FROM pg_extension e' in sql:
+            return 'ii42_ext', 0.0
+        if 'ii42_index_runtime_state_json' in sql:
+            raise RuntimeError('psql failed in postgres: connection lost')
+        return 't', 0.0
+
+    monkeypatch.setattr(runner, 'psql', fake_psql)
+
+    try:
+        runner.target_index_ready(
+            'postgres',
+            semantic_index(),
+            'reindex_current_sae',
+            'fp16',
+        )
+    except RuntimeError as exc:
+        assert 'connection lost' in str(exc)
+    else:
+        raise AssertionError('unrelated generation error was ignored')
 
 
 def test_semantic_runtime_preflight_requires_local_query_runtime(monkeypatch):

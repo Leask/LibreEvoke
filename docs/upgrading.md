@@ -61,8 +61,8 @@ Reset every explicitly stored BM25-only scoring, tokenizer, field, and delta
 option before enabling SAE. `runtime_precision` defaults to `fp16`; set
 `runtime_precision = fp32` only when the deployment must build and query the
 index through the fp32 runtime path. Until `REINDEX` publishes a matching
-checked root, status reports a physical-layout mismatch and
-`ii42_search(...)` fails closed. Keeping the reloption change and rebuild in
+checked root, operational and status surfaces reject the unsupported physical
+format. Keeping the reloption change and rebuild in
 one transaction avoids exposing a committed `sae=true` catalog entry before the
 matching physical generation exists.
 

@@ -132,10 +132,13 @@ mutation clears the accelerator reference atomically. Later convergence may
 derive a replacement for the new root.
 
 The accelerator directory records a builder-policy identity and its retained-
-document bound. Retained-impact policy 2 keeps at most 64 seed documents per
-selected term. This is a bounded candidate surface, not a copy of each source
-posting list. A missing or older identity is reported as `stale_policy`, is
-excluded from approximate execution, and is replaced by the same worker path.
+document bound. Current policy 3 stores compact v4 signed-int8 forward rows
+and keeps at most 64 seed documents per selected term. The default query path
+uses a `0.7` cluster heap factor, `64x` candidate headroom, bounded residual
+candidates, and cross-term residual accumulation before direct-row scoring.
+This is a bounded candidate surface, not a copy of each source posting list.
+A missing or older identity is reported as `stale_policy`, is excluded from
+approximate execution, and is replaced by the same worker path.
 The old directory and children enter the normal manifest retirement inventory
 after replacement. If a fragmented legacy artifact
 cannot fit in that bounded inventory, publication briefly takes the existing
@@ -144,6 +147,13 @@ Small and current artifacts stay on the ordinary lock-light path. Initial
 `CREATE INDEX` and `REINDEX` publish only the exact root; they do not retain
 corpus-sized build sources to construct this disposable artifact
 synchronously.
+
+Cross-term accumulation uses a dense float workspace and is admitted only
+inside the 64 MiB query working-set bound (about 16.8 million document slots).
+Larger roots or allocation failure automatically use the exact packed scorer.
+The bounded summary, graph, sketch, DF-pruning, and semantic-error-budget
+variants remain diagnostics because their row-level loss has not passed the
+product gate; they are not silently stacked into the default route.
 
 ## Restart And Replication
 
@@ -171,6 +181,12 @@ SELECT ii42_index_drop('docs_search_idx'::regclass);
 Use `try_maintain` for unattended work and `maintain` when waiting is allowed.
 The built-in worker already handles automatic policies; an external scheduler
 is optional.
+
+`ii42_index_status(...)` is safe for routine readiness polling and does not walk
+the full relation. Storage qualification uses the extension-owner-only
+`ii42_index_generation_audit_internal(...)` explicitly; its cost is
+proportional to index size and it should not be placed in dashboards or health
+checks.
 
 ## Qualification
 

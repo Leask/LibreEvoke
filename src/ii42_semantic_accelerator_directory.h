@@ -6,12 +6,10 @@
 
 #include "ii42_segments.h"
 
-#define II42_SEMANTIC_ACCELERATOR_POLICY_TERM_LOCAL_CENTROID_V1 \
-    UINT32_C(1)
-#define II42_SEMANTIC_ACCELERATOR_POLICY_RETAINED_IMPACT_V2 \
-    UINT32_C(2)
+#define II42_SEMANTIC_ACCELERATOR_POLICY_COMPACT_FORWARD_INT8 \
+    UINT32_C(3)
 #define II42_SEMANTIC_ACCELERATOR_CURRENT_POLICY \
-    II42_SEMANTIC_ACCELERATOR_POLICY_RETAINED_IMPACT_V2
+    II42_SEMANTIC_ACCELERATOR_POLICY_COMPACT_FORWARD_INT8
 
 /*
  * The retained surface is a candidate seed, not a posting-list replica.
@@ -19,6 +17,7 @@
  * derived artifact without repairing cross-term tail misses.
  */
 #define II42_SEMANTIC_ACCELERATOR_RETAINED_DOCUMENT_CAP UINT32_C(64)
+#define II42_SEMANTIC_ACCELERATOR_DIRECTORY_HEADER_SIZE 80U
 
 typedef struct ii42_semantic_accelerator_directory_entry
 {
@@ -48,6 +47,21 @@ typedef struct ii42_semantic_accelerator_directory
     ii42_semantic_accelerator_directory_entry *terms;
     ii42_semantic_accelerator_forward_entry *forward_chunks;
 } ii42_semantic_accelerator_directory;
+
+typedef struct ii42_semantic_accelerator_directory_summary
+{
+    uint64_t source_manifest_id;
+    uint64_t source_authority_checksum;
+    uint64_t owner_manifest_id;
+    uint64_t total_size;
+    uint32_t document_count;
+    uint32_t vocab_size;
+    uint32_t term_count;
+    uint32_t forward_chunk_count;
+    uint32_t forward_document_shift;
+    uint32_t builder_policy_id;
+    uint32_t retained_document_cap;
+} ii42_semantic_accelerator_directory_summary;
 
 void ii42_semantic_accelerator_directory_init(
     ii42_semantic_accelerator_directory *directory
@@ -92,6 +106,20 @@ ii42_status ii42_semantic_accelerator_directory_deserialize(
     const uint8_t *bytes,
     size_t size,
     ii42_semantic_accelerator_directory *directory_out
+);
+
+ii42_status ii42_semantic_accelerator_directory_summary_deserialize(
+    const uint8_t *bytes,
+    size_t size,
+    ii42_semantic_accelerator_directory_summary *summary_out
+);
+
+bool ii42_semantic_accelerator_directory_summary_is_current(
+    const ii42_semantic_accelerator_directory_summary *summary
+);
+
+bool ii42_semantic_accelerator_directory_summary_has_complete_forward(
+    const ii42_semantic_accelerator_directory_summary *summary
 );
 
 #endif
