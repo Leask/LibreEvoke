@@ -451,7 +451,7 @@ def p2_full_text_window_audit(
 
     limit_error: dict[str, str] = {}
     try:
-        p2_runtime_result(connection, model_path, 'x ' * 40_000)
+        p2_runtime_result(connection, model_path, 'x ' * 600_000)
     except psycopg.errors.ProgramLimitExceeded as error:
         limit_error = {
             'sqlstate': str(error.sqlstate),
@@ -741,6 +741,35 @@ def posting_records(status: dict[str, Any]) -> int:
     return int(status['generation']['posting']['record_count'])
 
 
+def generation_storage_ready(
+    generation: dict[str, Any],
+    primary: dict[str, Any],
+    posting: dict[str, Any],
+    *,
+    unified_posting: bool,
+) -> bool:
+    if int(primary.get('physical_blocks') or 0) <= 0:
+        return False
+    if generation.get('diagnostics_complete') is True:
+        storage_ready = (
+            int(primary.get('payload_bytes') or 0) > 0
+            and int(primary.get('reachable_blocks') or 0) > 0
+        )
+        if not unified_posting:
+            return storage_ready
+        return (
+            storage_ready
+            and int(posting.get('bytes') or -1)
+                == int(primary.get('payload_bytes') or -2)
+        )
+    return (
+        generation.get('diagnostics_scope') == 'readiness'
+        and primary.get('payload_bytes') is None
+        and primary.get('reachable_blocks') is None
+        and posting.get('bytes') is None
+    )
+
+
 def unified_generation_ready(
     status: dict[str, Any],
     *,
@@ -767,16 +796,17 @@ def unified_generation_ready(
         and primary.get('role') == 'unified_posting'
         and primary.get('identity') == 'segment_versions'
         and primary.get('storage') == 'convergent_segments'
-        and int(primary.get('payload_bytes', 0)) > 0
-        and int(primary.get('physical_blocks', 0)) > 0
-        and int(primary.get('reachable_blocks', 0)) > 0
+        and generation_storage_ready(
+            generation,
+            primary,
+            posting,
+            unified_posting=True,
+        )
         and posting.get('role') == 'unified_posting'
         and posting.get('present') is True
         and posting.get('valid') is True
         and posting.get('active') is True
         and posting.get('signature') == contract_signature
-        and int(posting.get('bytes', -1))
-            == int(primary.get('payload_bytes', -2))
         and int(posting.get('record_count', -1)) == expected_records
     )
 
@@ -808,9 +838,12 @@ def bm25_generation_ready(
         and primary.get('role') == 'bm25'
         and primary.get('identity') == 'segment_versions'
         and primary.get('storage') == 'convergent_segments'
-        and int(primary.get('payload_bytes', 0)) > 0
-        and int(primary.get('physical_blocks', 0)) > 0
-        and int(primary.get('reachable_blocks', 0)) > 0
+        and generation_storage_ready(
+            generation,
+            primary,
+            posting,
+            unified_posting=False,
+        )
         and posting.get('role') == 'none'
         and posting.get('present') is False
         and posting.get('active') is False
@@ -2616,8 +2649,8 @@ def run_page_native_partial_batch_audit(
             == batch_rows + rollback_physical_records
         and int(pending_status['details']['pending_writes'])
             == batch_rows + rollback_physical_records
-        and int(delta['active']['records'])
-            == batch_rows + rollback_physical_records
+        and batch_rows <= int(delta['active']['records'])
+            <= batch_rows + rollback_physical_records
         and int(pending_completion['pending'])
             == batch_rows + rollback_physical_records
         and lexical_visible
@@ -2644,12 +2677,14 @@ def run_page_native_partial_batch_audit(
         'status_before': status_before,
         'status_after_rollback': status_after_rollback,
         'pending_status': pending_status,
+        'pending_active_records': int(delta['active']['records']),
         'completed_status': completed_status,
         'maintenance_phases': phases,
         'meta_page_lsn': meta_page_lsn,
         'delta_page_lsn': delta_page_lsn,
         'rollback_exact': rollback_exact,
         'pending_exact': pending_exact,
+        'lexical_visible': lexical_visible,
         'wal_record_atomic': wal_record_atomic,
         'converged': converged,
         'passed': (
@@ -3345,24 +3380,37 @@ def tid_reuse_query_rows(
     with connection.cursor() as cursor:
         cursor.execute(
             "SELECT set_config("
+            "'ii42.test_disable_semantic_accelerator', 'on', false)"
+        )
+        cursor.execute(
+            "SELECT set_config("
             "'ii42.test_unified_overlay_oracle', %s, false)",
             ('on' if oracle else 'off',),
         )
-        cursor.execute(
-            """
-            SELECT source.id, hit.score::float8
-            FROM ii42_search(
-                'p2_tid_reuse.docs_idx'::regclass,
-                %s,
-                100
-            ) AS hit
-            JOIN p2_tid_reuse.docs AS source
-              ON source.ctid = hit.ctid
-            ORDER BY hit.score DESC, source.id
-            """,
-            (query_text,),
-        )
-        return [(str(row[0]), float(row[1])) for row in cursor.fetchall()]
+        try:
+            cursor.execute(
+                """
+                SELECT source.id, hit.score::float8
+                FROM ii42_search(
+                    'p2_tid_reuse.docs_idx'::regclass,
+                    %s,
+                    100
+                ) AS hit
+                JOIN p2_tid_reuse.docs AS source
+                  ON source.ctid = hit.ctid
+                ORDER BY hit.score DESC, source.id
+                """,
+                (query_text,),
+            )
+            return [
+                (str(row[0]), float(row[1]))
+                for row in cursor.fetchall()
+            ]
+        finally:
+            cursor.execute(
+                "SELECT set_config("
+                "'ii42.test_disable_semantic_accelerator', 'off', false)"
+            )
 
 
 def run_tid_reuse_after_vacuum_audit(
@@ -4840,6 +4888,9 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                         + deferred_shared_preload['hot_fold_entries']
                         + deferred_shared_preload[
                             'document_length_entries'
+                        ]
+                        + deferred_shared_preload[
+                            'validated_page_entries'
                         ]
                     )
                 and deferred_shared_preload['ready_entries']

@@ -15,6 +15,7 @@ import psycopg
 from test_unified_index_lifecycle_smoke import (
     configure_cluster,
     connect,
+    extension_control_root,
     restart_cluster,
     run,
     sql_literal,
@@ -766,7 +767,7 @@ def main() -> None:
             args.extension_libdir.expanduser().resolve()
         )
     if args.extension_control_dir is not None:
-        args.extension_control_dir = (
+        args.extension_control_dir = extension_control_root(
             args.extension_control_dir.expanduser().resolve()
         )
     if not (args.model_path / 'manifest.json').is_file():

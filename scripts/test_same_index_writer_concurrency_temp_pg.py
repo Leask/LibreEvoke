@@ -251,6 +251,31 @@ def fetch_json(
     return dict(row[0])
 
 
+def fetch_deep_status(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT ii42_index_status(%s::regclass), '
+            'ii42_index_generation_audit_internal(%s::regclass)',
+            (index_name, index_name),
+        )
+        row = cursor.fetchone()
+    if (
+        row is None
+        or not isinstance(row[0], dict)
+        or not isinstance(row[1], dict)
+    ):
+        raise AssertionError(f'invalid deep status for {index_name}')
+    status = dict(row[0])
+    generation = status.get('generation')
+    if not isinstance(generation, dict):
+        raise AssertionError(f'invalid generation for {index_name}')
+    status['generation'] = generation | dict(row[1])
+    return status
+
+
 def model_status(
     connection: psycopg.Connection[Any],
 ) -> dict[str, Any]:
@@ -879,10 +904,9 @@ def exercise_retired_page_reader_fence(
                     )
                 ) == 0:
                     break
-            pressure_status = fetch_json(
+            pressure_status = fetch_deep_status(
                 maintenance_connection,
-                'SELECT ii42_index_status(%s::regclass)',
-                (index_name,),
+                index_name,
             )
             pressure_primary = pressure_status.get('generation', {}).get(
                 'primary',
@@ -1006,10 +1030,9 @@ def exercise_retired_page_reader_fence(
         )
         normal_ids = query_ids(maintenance_connection)
         oracle_ids = query_ids(maintenance_connection, oracle=True)
-        final_status = fetch_json(
+        final_status = fetch_deep_status(
             maintenance_connection,
-            'SELECT ii42_index_status(%s::regclass)',
-            (index_name,),
+            index_name,
         )
         final_primary = final_status.get('generation', {}).get(
             'primary',
@@ -1069,10 +1092,9 @@ def exercise_retired_page_reader_fence(
     with connect(socket_dir, port, autocommit=True) as connection:
         restarted_ids = query_ids(connection)
         restarted_oracle_ids = query_ids(connection, oracle=True)
-        restarted_status = fetch_json(
+        restarted_status = fetch_deep_status(
             connection,
-            'SELECT ii42_index_status(%s::regclass)',
-            (index_name,),
+            index_name,
         )
         restarted_primary = restarted_status.get('generation', {}).get(
             'primary',
@@ -1106,10 +1128,9 @@ def exercise_retired_page_reader_fence(
             (int(fields.get('reused_blocks', '0')) for fields in reuse_fields),
             default=0,
         )
-        reuse_status = fetch_json(
+        reuse_status = fetch_deep_status(
             connection,
-            'SELECT ii42_index_status(%s::regclass)',
-            (index_name,),
+            index_name,
         )
         reuse_ids = query_ids(connection)
         reuse_oracle_ids = query_ids(connection, oracle=True)

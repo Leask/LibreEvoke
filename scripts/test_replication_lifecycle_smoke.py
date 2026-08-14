@@ -249,6 +249,35 @@ def generation_cache_state(
     return row[0]
 
 
+def generation_storage_ready(
+    generation: dict[str, Any],
+    primary: dict[str, Any],
+    posting: dict[str, Any],
+    *,
+    unified_posting: bool,
+) -> bool:
+    if int(primary.get('physical_blocks') or 0) <= 0:
+        return False
+    if generation.get('diagnostics_complete') is True:
+        storage_ready = (
+            int(primary.get('payload_bytes') or 0) > 0
+            and int(primary.get('reachable_blocks') or 0) > 0
+        )
+        if not unified_posting:
+            return storage_ready
+        return (
+            storage_ready
+            and int(posting.get('bytes') or -1)
+                == int(primary.get('payload_bytes') or -2)
+        )
+    return (
+        generation.get('diagnostics_scope') == 'readiness'
+        and primary.get('payload_bytes') is None
+        and primary.get('reachable_blocks') is None
+        and posting.get('bytes') is None
+    )
+
+
 def generation_ready(
     conn: psycopg.Connection[Any],
     name: str,
@@ -281,18 +310,26 @@ def generation_ready(
         if (
             primary_state.get('role') != 'unified_posting'
             or primary_state.get('identity') != 'segment_versions'
-            or int(primary_state.get('payload_bytes', 0)) <= 0
+            or not generation_storage_ready(
+                generation,
+                primary_state,
+                posting_state,
+                unified_posting=True,
+            )
             or posting_state.get('role') != 'unified_posting'
             or posting_state.get('active') is not True
             or posting_state.get('valid') is not True
             or int(posting_state.get('record_count', -1)) != docs
-            or int(posting_state.get('bytes', -1))
-            != int(primary_state.get('payload_bytes', -2))
         ):
             return None
     elif (
         primary_state.get('role') != 'bm25'
-        or int(primary_state.get('payload_bytes', 0)) <= 0
+        or not generation_storage_ready(
+            generation,
+            primary_state,
+            posting_state,
+            unified_posting=False,
+        )
         or posting_state.get('present') is not False
     ):
         return None
