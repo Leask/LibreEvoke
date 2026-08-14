@@ -226,6 +226,20 @@ ii42_page_query_l0_find_document(
 );
 
 /*
+ * Optional exact candidate restriction. The bitmap is indexed by the stable
+ * document slot in the pinned root. Corpus statistics remain global; only
+ * membership in the ranking competition changes.
+ */
+typedef struct ii42_page_query_filter
+{
+    const uint8 *allowed_document_bitmap;
+    bool (*allows_document)(void *context, uint32 document_slot);
+    void *allows_document_context;
+    uint64 document_slot_count;
+    uint64 allowed_document_count;
+} ii42_page_query_filter;
+
+/*
  * Produce exact positive-score top-k candidates from immutable v3 runs.
  * Memory is proportional to query runs plus k, never corpus cardinality.
  * A false positive_topk_complete means zero-score authority is still needed.
@@ -253,6 +267,19 @@ ii42_status ii42_page_query_positive_topk_projected(
     ii42_page_query_stats *stats_out
 );
 
+ii42_status ii42_page_query_positive_topk_filtered(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_page_query_l0_projection *projection,
+    const ii42_page_query_filter *filter,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_len,
+    size_t k,
+    ii42_topk_result *result_out,
+    ii42_page_query_stats *stats_out
+);
+
 /* Exact positive ranking plus bounded born-sequence zero-score completion. */
 ii42_status ii42_page_query_topk(
     Relation index_relation,
@@ -269,6 +296,19 @@ ii42_status ii42_page_query_topk_projected(
     Relation index_relation,
     const ii42_segment_query_context *context,
     const ii42_page_query_l0_projection *projection,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_len,
+    size_t k,
+    ii42_topk_result *result_out,
+    ii42_page_query_stats *stats_out
+);
+
+ii42_status ii42_page_query_topk_filtered(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_page_query_l0_projection *projection,
+    const ii42_page_query_filter *filter,
     const uint32_t *query_ids,
     const float *query_weights,
     size_t query_len,

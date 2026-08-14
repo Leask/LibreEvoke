@@ -397,6 +397,41 @@ def fetch_hits(
                 )
 
 
+def fetch_filtered_hits(
+    connection: psycopg.Connection[Any],
+    query: str,
+    allowed_ids: list[int],
+    *,
+    limit: int = 100,
+) -> list[tuple[int, float]]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            WITH allowed AS MATERIALIZED (
+                SELECT array_agg(ctid ORDER BY id)::tid[] AS tids
+                FROM convergent_sae.docs
+                WHERE id = ANY (%s::int4[])
+            )
+            SELECT source.id, hit.score::float8
+            FROM allowed
+            CROSS JOIN LATERAL ii42_search(
+                'convergent_sae.docs_idx'::regclass,
+                %s,
+                allowed.tids,
+                %s
+            ) AS hit
+            JOIN convergent_sae.docs AS source
+              ON source.ctid = hit.ctid
+            ORDER BY hit.score DESC, source.id
+            """,
+            (allowed_ids, query, limit),
+        )
+        return [
+            (int(row[0]), float(row[1]))
+            for row in cursor.fetchall()
+        ]
+
+
 def fetch_page_native_exactness_probe(
     connection: psycopg.Connection[Any],
     query: str,
@@ -1541,6 +1576,44 @@ def run_multicolumn_sae_contract_audit(
         case_name: dict(rows)
         for case_name, rows in weighted_field_hits.items()
     }
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            WITH allowed AS MATERIALIZED (
+                SELECT array_agg(ctid)::tid[] AS tids
+                FROM convergent_multicol.docs
+                WHERE id = 2
+            )
+            SELECT source.id, hit.score::float8
+            FROM allowed
+            CROSS JOIN LATERAL ii42_search(
+                'convergent_multicol.docs_field_idx'::regclass,
+                'database maintenance',
+                ARRAY['title', 'body']::text[],
+                ARRAY[2.0, 3.0]::real[],
+                allowed.tids,
+                1
+            ) AS hit
+            JOIN convergent_multicol.docs AS source
+              ON source.ctid = hit.ctid
+            ORDER BY hit.score DESC, source.id
+            """
+        )
+        filtered_field_hits = [
+            (int(row[0]), float(row[1]))
+            for row in cursor.fetchall()
+        ]
+    expected_filtered_field_hits = [
+        hit for hit in weighted_field_hits['weighted'] if hit[0] == 2
+    ]
+    if not same_hits(
+        expected_filtered_field_hits,
+        filtered_field_hits,
+    ):
+        raise AssertionError(
+            'field-aware TID-filtered top-k changed weighted scores: '
+            f'{expected_filtered_field_hits} != {filtered_field_hits}'
+        )
     for document_id in set(score_maps['weighted']):
         expected_score = (
             2.0 * score_maps['title'].get(document_id, 0.0)
@@ -2067,6 +2140,40 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 f'parity: {post_budget_exact_probe}'
             )
         gates['query_semantic_error_budget_is_bounded'] = True
+
+        filtered_allowed_ids = [1, 3]
+        filtered_full_hits = fetch_hits(
+            connection,
+            INITIAL_ROWS[0][1],
+            exact=True,
+        )
+        expected_filtered_hits = [
+            hit
+            for hit in filtered_full_hits
+            if hit[0] in filtered_allowed_ids
+        ]
+        filtered_hits = fetch_filtered_hits(
+            connection,
+            INITIAL_ROWS[0][1],
+            filtered_allowed_ids,
+            limit=len(filtered_allowed_ids),
+        )
+        empty_filtered_hits = fetch_filtered_hits(
+            connection,
+            INITIAL_ROWS[0][1],
+            [],
+            limit=2,
+        )
+        if (
+            not same_hits(expected_filtered_hits, filtered_hits)
+            or empty_filtered_hits
+        ):
+            raise AssertionError(
+                'TID-filtered top-k differs from the exact subset ranking: '
+                f'expected={expected_filtered_hits}, got={filtered_hits}, '
+                f'empty={empty_filtered_hits}'
+            )
+        gates['tid_filter_is_exact_within_the_allowed_snapshot'] = True
 
         consistency_contract = run_consistency_contract_audit(
             connection,

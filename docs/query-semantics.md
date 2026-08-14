@@ -141,9 +141,44 @@ Semantic-enabled search does not accept `weight_mask`.
 
 ## Filtering
 
-Join and filter source rows in the same statement when the filter is not a
-security boundary. Remember that filtering after top-k can return fewer than
-`k` rows because the filter did not participate in candidate traversal.
+SAE-enabled indexes support exact filtered top-k over a TID set. Build the set
+from the indexed table in the same statement and snapshot, then pass it to the
+`tid[]` overload:
+
+```sql
+WITH allowed AS MATERIALIZED (
+    SELECT COALESCE(array_agg(ctid), ARRAY[]::tid[]) AS tids
+    FROM docs
+    WHERE publish_date >= DATE '2026-01-01'
+      AND category = 'cs.LG'
+)
+SELECT source.id, source.body, hit.score
+FROM allowed
+CROSS JOIN LATERAL ii42_search(
+    'docs_body_idx'::regclass,
+    'graph retrieval',
+    allowed.tids,
+    20
+) AS hit
+JOIN docs AS source ON source.ctid = hit.ctid
+ORDER BY hit.score DESC, source.id;
+```
+
+The scorer accumulates only documents in `allowed.tids`, so `k` is selected
+inside the filtered corpus rather than globally and then reduced by `WHERE`.
+This first filtered contract is intended for selective predicates and
+document-local chunk search. Query memory is proportional to the TID array
+plus a bounded decision cache, never corpus cardinality. Very broad sets still
+pay to materialize their TIDs; persistent scope postings are a later same-index
+optimization, not a separate lifecycle.
+
+For an SAE-enabled field-aware index, use the overload with field names,
+weights, TIDs, and `k`. The field weights are applied before subset top-k.
+
+Heap TIDs are statement-local physical identities. Do not cache them across
+`VACUUM FULL`, `CLUSTER`, table rewrites, or similar physical rewrites. A null
+or empty TID set returns no rows; use the ordinary overload for unfiltered
+search. Pure BM25 filtered top-k is not exposed by this beta contract.
 
 Row-level security is unsupported. Filtering an already ranked top-k result
 cannot guarantee complete or non-leaking RLS semantics. Use a non-RLS search

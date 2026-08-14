@@ -540,7 +540,7 @@ def check_sql_contract(errors: list[str]) -> None:
 
     for name in REQUIRED_PRODUCT_FUNCTIONS:
         count = function_definition_count(sql, name)
-        expected_count = 2 if name == 'ii42_search' else 1
+        expected_count = 4 if name == 'ii42_search' else 1
         if count != expected_count:
             errors.append(
                 f'{CURRENT_SQL_PATH.name}: expected {expected_count} '
@@ -602,7 +602,7 @@ def check_sql_contract(errors: list[str]) -> None:
         "onnx_result->>'checkout_signature'",
         "'runtime_signature', runtime_signature",
         "encoded->>'runtime_signature'",
-        "'$1, $2, $3, $4, $5, $6, $7) AS q '",
+        "'$1, $2, $3, $4, $5, $6, $7, $8, $9) AS q '",
         'ii42_index_runtime_signature_internal(index_name)',
         'ii42 model checkout changed during query encoding',
         'ii42 model checkout changed during batch encoding',
@@ -2884,7 +2884,7 @@ def check_c_contract(errors: list[str]) -> None:
             'changed from 4'
         )
     saturating_u64_functions = (
-        ('ii42_u64_saturating_add', 57, 3, 1, 4),
+        ('ii42_u64_saturating_add', 59, 3, 1, 4),
         ('ii42_u64_saturating_mul', 5, 6, 0, 0),
     )
     for function, am_callers, build_callers, meta_callers, scheduler_callers in (

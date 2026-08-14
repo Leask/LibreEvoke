@@ -192,6 +192,7 @@ typedef struct ii42_page_query_cleanup
     ii42_segment_query_document_reader document_reader;
     ii42_segment_query_document_block document_block;
     ii42_topk_accumulator accumulator;
+    const ii42_page_query_filter *filter;
 } ii42_page_query_cleanup;
 
 typedef struct ii42_page_query_zero_candidate
@@ -217,6 +218,56 @@ ii42_page_query_document_is_live(
         (record->version.flags &
          II42_DOCUMENT_VERSION_FLAG_ABORTED_HOLE) == 0 &&
         record->retirement.retirement_sequence == 0;
+}
+
+static bool
+ii42_page_query_document_allowed(
+    const ii42_page_query_filter *filter,
+    uint32 document_slot
+)
+{
+    uint8 mask;
+
+    if (filter == NULL)
+    {
+        return true;
+    }
+    if (filter->allows_document != NULL)
+    {
+        return filter->allows_document(
+            filter->allows_document_context,
+            document_slot
+        );
+    }
+    if ((uint64) document_slot >= filter->document_slot_count)
+    {
+        return false;
+    }
+    mask = (uint8) (UINT8_C(1) << (document_slot & UINT32_C(7)));
+    return (filter->allowed_document_bitmap[document_slot >> 3] & mask) != 0;
+}
+
+static ii42_status
+ii42_page_query_offer(
+    const ii42_page_query_cleanup *cleanup,
+    ii42_topk_accumulator *accumulator,
+    float score,
+    uint32 document_slot,
+    uint64 tie_break_key
+)
+{
+    if (!ii42_page_query_document_allowed(
+            cleanup == NULL ? NULL : cleanup->filter,
+            document_slot))
+    {
+        return II42_OK;
+    }
+    return ii42_topk_accumulator_offer(
+        accumulator,
+        score,
+        document_slot,
+        tie_break_key
+    );
 }
 
 static void
@@ -3096,7 +3147,8 @@ ii42_page_query_score_block(
             continue;
         }
         stats->positive_document_count++;
-        status = ii42_topk_accumulator_offer(
+        status = ii42_page_query_offer(
+            cleanup,
             &cleanup->accumulator,
             scores[local_slot],
             document_slot,
@@ -4809,7 +4861,8 @@ ii42_page_query_try_score_semantic_bmp(
              result_index < seed->len;
              result_index++)
         {
-            status = ii42_topk_accumulator_offer(
+            status = ii42_page_query_offer(
+                cleanup,
                 &pruning_accumulator,
                 seed->scores[result_index],
                 seed->doc_ids[result_index],
@@ -5077,7 +5130,8 @@ ii42_page_query_try_score_semantic_bmp(
                      liveness[document_slot] ==
                          II42_PAGE_QUERY_LIVENESS_LIVE))
                 {
-                    status = ii42_topk_accumulator_offer(
+                    status = ii42_page_query_offer(
+                        cleanup,
                         &pruning_accumulator,
                         score,
                         document_slot,
@@ -5364,7 +5418,8 @@ ii42_page_query_try_score_semantic_bmp(
                      liveness[document_slot] ==
                          II42_PAGE_QUERY_LIVENESS_LIVE))
                 {
-                    status = ii42_topk_accumulator_offer(
+                    status = ii42_page_query_offer(
+                        cleanup,
                         &pruning_accumulator,
                         score,
                         document_slot,
@@ -5460,7 +5515,8 @@ ii42_page_query_try_score_semantic_bmp(
                     continue;
                 }
                 stats->positive_document_count++;
-                status = ii42_topk_accumulator_offer(
+                status = ii42_page_query_offer(
+                    cleanup,
                     &cleanup->accumulator,
                     score,
                     document_slot,
@@ -5511,7 +5567,8 @@ ii42_page_query_try_score_semantic_bmp(
                     continue;
                 }
                 stats->positive_document_count++;
-                status = ii42_topk_accumulator_offer(
+                status = ii42_page_query_offer(
+                    cleanup,
                     &cleanup->accumulator,
                     score,
                     document_slot,
@@ -5905,7 +5962,8 @@ ii42_page_query_score_term_at_a_time(
                 continue;
             }
             stats->positive_document_count++;
-            status = ii42_topk_accumulator_offer(
+            status = ii42_page_query_offer(
+                cleanup,
                 &cleanup->accumulator,
                 score,
                 document_slot,
@@ -6335,7 +6393,8 @@ ii42_page_query_score_materialized_block(
             return II42_ERR_FORMAT;
         }
         stats->positive_document_count++;
-        status = ii42_topk_accumulator_offer(
+        status = ii42_page_query_offer(
+            cleanup,
             &cleanup->accumulator,
             scores[local_slot],
             (uint32) document->version.document_slot,
@@ -6652,7 +6711,8 @@ ii42_page_query_score_positive_documents(
         if (live && score > 0.0f)
         {
             stats->positive_document_count++;
-            status = ii42_topk_accumulator_offer(
+            status = ii42_page_query_offer(
+                cleanup,
                 &cleanup->accumulator,
                 score,
                 document_slot,
@@ -6717,7 +6777,8 @@ ii42_page_query_score_remaining_l0_documents(
             continue;
         }
         stats->positive_document_count++;
-        status = ii42_topk_accumulator_offer(
+        status = ii42_page_query_offer(
+            cleanup,
             &cleanup->accumulator,
             score,
             document->document_slot,
@@ -8035,10 +8096,11 @@ cleanup:
 }
 
 ii42_status
-ii42_page_query_positive_topk_projected(
+ii42_page_query_positive_topk_filtered(
     Relation index_relation,
     const ii42_segment_query_context *context,
     const ii42_page_query_l0_projection *projection,
+    const ii42_page_query_filter *filter,
     const uint32_t *query_ids,
     const float *query_weights,
     size_t query_len,
@@ -8074,6 +8136,14 @@ ii42_page_query_positive_topk_projected(
         stats_out == NULL || (query_len > 0 && query_ids == NULL) ||
         query_len > UINT32_MAX ||
         k > visible_document_count ||
+        (filter != NULL &&
+         ((filter->allowed_document_bitmap == NULL &&
+           filter->allows_document == NULL) ||
+          filter->document_slot_count !=
+              context->manifest.document_slot_count ||
+          filter->allowed_document_count >
+              filter->document_slot_count ||
+          k > filter->allowed_document_count)) ||
         (projection != NULL && projection->term_count != query_len))
     {
         return II42_ERR_INVALID;
@@ -8090,6 +8160,7 @@ ii42_page_query_positive_topk_projected(
     {
         return II42_ERR_FORMAT;
     }
+    if (filter == NULL)
     {
         bool accelerator_used = false;
 
@@ -8130,6 +8201,7 @@ ii42_page_query_positive_topk_projected(
 
     term_capacity = query_len > 0 ? query_len : 1;
     cleanup = palloc0(sizeof(*cleanup));
+    cleanup->filter = filter;
     cleanup->terms = calloc(
         term_capacity,
         sizeof(*cleanup->terms)
@@ -8557,6 +8629,33 @@ done:
 }
 
 ii42_status
+ii42_page_query_positive_topk_projected(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_page_query_l0_projection *projection,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_len,
+    size_t k,
+    ii42_topk_result *result_out,
+    ii42_page_query_stats *stats_out
+)
+{
+    return ii42_page_query_positive_topk_filtered(
+        index_relation,
+        context,
+        projection,
+        NULL,
+        query_ids,
+        query_weights,
+        query_len,
+        k,
+        result_out,
+        stats_out
+    );
+}
+
+ii42_status
 ii42_page_query_positive_topk(
     Relation index_relation,
     const ii42_segment_query_context *context,
@@ -8639,10 +8738,139 @@ ii42_page_query_free_zero_work(
 }
 
 static ii42_status
+ii42_page_query_complete_filtered_zero_scores(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_page_query_l0_projection *projection,
+    const ii42_page_query_filter *filter,
+    size_t k,
+    ii42_topk_result *result,
+    ii42_page_query_stats *stats
+)
+{
+    ii42_page_query_zero_candidate *candidates = NULL;
+    size_t candidate_capacity;
+    size_t candidate_count = 0;
+    uint32 *doc_ids;
+    float *scores;
+
+    if (result->len >= k)
+    {
+        stats->topk_complete = true;
+        return II42_OK;
+    }
+    if (filter->allowed_document_count > (uint64) SIZE_MAX ||
+        filter->allowed_document_count >
+            MaxAllocSize / sizeof(*candidates))
+    {
+        return II42_ERR_RANGE;
+    }
+    candidate_capacity = (size_t) filter->allowed_document_count;
+    if (candidate_capacity > 0)
+    {
+        candidates = palloc(sizeof(*candidates) * candidate_capacity);
+    }
+    for (uint64 document_slot = 0;
+         document_slot < filter->document_slot_count;
+         document_slot++)
+    {
+        const ii42_page_query_l0_document *projected_document;
+        ii42_document_cow_record record;
+        uint64 born_sequence;
+        bool live;
+
+        if ((document_slot & II42_PAGE_QUERY_INTERRUPT_MASK) == 0)
+        {
+            CHECK_FOR_INTERRUPTS();
+        }
+        if (!ii42_page_query_document_allowed(
+                filter,
+                (uint32) document_slot) ||
+            ii42_page_query_result_contains(
+                result,
+                (uint32) document_slot))
+        {
+            continue;
+        }
+        projected_document = ii42_page_query_l0_find_document(
+            projection,
+            (uint32) document_slot
+        );
+        if (projected_document != NULL &&
+            projected_document->shadows_immutable)
+        {
+            live = projected_document->live;
+            born_sequence = projected_document->born_sequence;
+        }
+        else
+        {
+            ii42_segment_pages_load_document_record(
+                index_relation,
+                &context->root,
+                &context->manifest,
+                document_slot,
+                &record
+            );
+            live = ii42_page_query_document_is_live(&record);
+            born_sequence = record.version.born_sequence;
+        }
+        if (!live)
+        {
+            continue;
+        }
+        if (candidate_count >= candidate_capacity)
+        {
+            ii42_page_query_free_zero_work(NULL, candidates);
+            return II42_ERR_FORMAT;
+        }
+        candidates[candidate_count].born_sequence = born_sequence;
+        candidates[candidate_count].document_slot = (uint32) document_slot;
+        candidate_count++;
+    }
+    if (candidate_count > 1)
+    {
+        qsort(
+            candidates,
+            candidate_count,
+            sizeof(*candidates),
+            ii42_page_query_cmp_zero_candidate
+        );
+    }
+
+    doc_ids = realloc(result->doc_ids, sizeof(*doc_ids) * k);
+    if (doc_ids == NULL)
+    {
+        ii42_page_query_free_zero_work(NULL, candidates);
+        return II42_ERR_NOMEM;
+    }
+    result->doc_ids = doc_ids;
+    scores = realloc(result->scores, sizeof(*scores) * k);
+    if (scores == NULL)
+    {
+        ii42_page_query_free_zero_work(NULL, candidates);
+        return II42_ERR_NOMEM;
+    }
+    result->scores = scores;
+    for (size_t index = 0;
+         index < candidate_count && result->len < k;
+         index++)
+    {
+        result->doc_ids[result->len] = candidates[index].document_slot;
+        result->scores[result->len] = stats->nonoccurrence_base_score;
+        result->len++;
+        stats->zero_score_documents_added++;
+    }
+    stats->topk_complete = result->len == k;
+    ii42_page_query_free_zero_work(NULL, candidates);
+    return stats->topk_complete ? II42_OK : II42_ERR_FORMAT;
+}
+
+static ii42_status
 ii42_page_query_complete_zero_scores(
     Relation index_relation,
     const ii42_segment_query_context *context,
     const ii42_page_query_l0_projection *projection,
+    const ii42_page_query_filter *filter,
     size_t k,
     ii42_topk_result *result,
     ii42_page_query_stats *stats
@@ -8664,6 +8892,19 @@ ii42_page_query_complete_zero_scores(
     size_t candidate_count = 0;
     uint32 *doc_ids;
     float *scores;
+
+    if (filter != NULL)
+    {
+        return ii42_page_query_complete_filtered_zero_scores(
+            index_relation,
+            context,
+            projection,
+            filter,
+            k,
+            result,
+            stats
+        );
+    }
 
     if (result->len >= k)
     {
@@ -8805,10 +9046,11 @@ ii42_page_query_complete_zero_scores(
 }
 
 ii42_status
-ii42_page_query_topk_projected(
+ii42_page_query_topk_filtered(
     Relation index_relation,
     const ii42_segment_query_context *context,
     const ii42_page_query_l0_projection *projection,
+    const ii42_page_query_filter *filter,
     const uint32_t *query_ids,
     const float *query_weights,
     size_t query_len,
@@ -8817,10 +9059,11 @@ ii42_page_query_topk_projected(
     ii42_page_query_stats *stats_out
 )
 {
-    ii42_status status = ii42_page_query_positive_topk_projected(
+    ii42_status status = ii42_page_query_positive_topk_filtered(
         index_relation,
         context,
         projection,
+        filter,
         query_ids,
         query_weights,
         query_len,
@@ -8842,6 +9085,7 @@ ii42_page_query_topk_projected(
         index_relation,
         context,
         projection,
+        filter,
         k,
         result_out,
         stats_out
@@ -8851,6 +9095,33 @@ ii42_page_query_topk_projected(
         ii42_topk_result_free(result_out);
     }
     return status;
+}
+
+ii42_status
+ii42_page_query_topk_projected(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_page_query_l0_projection *projection,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_len,
+    size_t k,
+    ii42_topk_result *result_out,
+    ii42_page_query_stats *stats_out
+)
+{
+    return ii42_page_query_topk_filtered(
+        index_relation,
+        context,
+        projection,
+        NULL,
+        query_ids,
+        query_weights,
+        query_len,
+        k,
+        result_out,
+        stats_out
+    );
 }
 
 ii42_status

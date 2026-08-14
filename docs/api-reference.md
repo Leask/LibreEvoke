@@ -55,6 +55,32 @@ ii42_search(
 RETURNS SETOF ii42_result_hit
 ```
 
+SAE-enabled indexes expose exact subset-ranking overloads:
+
+```sql
+ii42_search(
+    index_name regclass,
+    query_text text,
+    allowed_tids tid[],
+    k int4 DEFAULT 10
+)
+
+ii42_search(
+    index_name regclass,
+    query_text text,
+    field_names text[],
+    field_weights real[],
+    allowed_tids tid[],
+    k int4 DEFAULT 10
+)
+```
+
+These overloads compute top-k inside `allowed_tids`; they are not post-filter
+wrappers. Generate TIDs from the indexed table in the same SQL statement and
+snapshot. Null and empty sets return no rows. Do not persist TIDs across table
+rewrites. The first beta reserves this contract for SAE-enabled unified
+indexes; pure BM25 continues to use PostgreSQL's ordinary predicate path.
+
 The default overload searches all fields with weight `1.0`. The field-aware
 overload searches the selected unique fields and applies each weight to the
 field's complete unified contribution:
@@ -88,8 +114,9 @@ semantic-enabled field-aware index because they scale complete field-local
 lexical and semantic evidence after model encoding.
 
 The caller needs `SELECT` on the indexed table. `ii42_search(...)` rejects
-row-level-security tables and partitioned parent indexes because post-filtered
-or independently ranked child top-k results would not be exact.
+row-level-security tables and partitioned parent indexes. An explicit TID set
+provides exact subset ranking, but it is not an RLS policy boundary and cannot
+combine independently ranked child corpora into one global top-k.
 
 ### Inspect
 

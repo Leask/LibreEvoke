@@ -130,7 +130,8 @@ Routine maintenance is incremental. Whole-corpus derivation belongs to
    partitioned-parent shapes;
 2. reads the index options and selects BM25 or semantic encoding;
 3. pins the relation, snapshot, checked root, and visible linked-L0 frontier;
-4. opens page-native posting cursors;
+4. opens page-native posting cursors and, for the SAE `tid[]` overload,
+   applies the statement-local membership predicate before accumulation;
 5. accumulates exact scores and returns `(ctid, doc_id, score)` ordered by
    rank.
 
@@ -165,8 +166,12 @@ state in an application backend.
 - A standby replays relation pages and may prewarm them, but performs no
   primary-side durable maintenance while in recovery.
 - Runtime/model contract mismatch fails readiness and search closed.
-- Row-level security and globally ranked partitioned-parent search are not
-  supported because post-filtering independent top-k results is not exact.
+- SAE subset ranking is exact when the caller supplies TIDs from the same
+  indexed relation and statement snapshot. TID membership is query scratch,
+  not another durable index or lifecycle.
+- Row-level security and globally ranked partitioned-parent search remain
+  unsupported. A caller-supplied TID set is not an RLS policy boundary, and
+  independently ranked children cannot provide one global corpus top-k.
 
 ## Public Authority
 

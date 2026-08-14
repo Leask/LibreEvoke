@@ -265,7 +265,7 @@ SELECT ii42_index_drop('docs_semantic_text_idx'::regclass);
 | Model or artifact mismatch | Run `ii42_index_status(...)`; verify checkout files and digests on every primary and standby, then `REINDEX` if the contract changed. |
 | Multicolumn creation is rejected | Use homogeneous `text`, `varchar`, `text[]`, or `varchar[]` columns. |
 | `field_aware` creation is rejected | Use more than one homogeneous `text`, `varchar`, `text[]`, or `varchar[]` column. |
-| A joined query returns fewer than `k` rows | A SQL filter applied after index top-k may remove hits; it did not participate in candidate traversal. |
+| A joined query returns fewer than `k` rows | A SQL filter applied after index top-k did not participate in ranking. On SAE indexes, build a selective `tid[]` set and call the exact filtered `ii42_search(...)` overload. |
 | Search is rejected on an RLS table or partitioned parent | These shapes cannot provide a safe, globally exact `ii42_search(...)` result in the current release. |
 
 ## Next Reading

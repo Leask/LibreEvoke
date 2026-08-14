@@ -418,6 +418,13 @@ def setup(connection: psycopg.Connection[Any]) -> None:
             'LANGUAGE C STRICT'
         )
         cursor.execute(
+            'CREATE FUNCTION parity.test_query_page_native_topk_filtered('
+            'regclass, int4[], real[], int4, boolean, int4[]) '
+            'RETURNS jsonb '
+            "AS '$libdir/ii42', 'ii42_test_query_page_native_topk' "
+            'LANGUAGE C STRICT'
+        )
+        cursor.execute(
             'CREATE FUNCTION parity.test_query_block_cost('
             'regclass, int4[], real[], int4) RETURNS jsonb '
             "AS '$libdir/ii42', 'ii42_test_query_block_cost' "
@@ -809,13 +816,23 @@ def fetch_status(
 ) -> dict[str, Any]:
     with connection.cursor() as cursor:
         cursor.execute(
-            'SELECT ii42_index_status(%s::regclass)',
-            (index_name,),
+            'SELECT ii42_index_status(%s::regclass), '
+            'ii42_index_generation_audit_internal(%s::regclass)',
+            (index_name, index_name),
         )
         row = cursor.fetchone()
-    if row is None or not isinstance(row[0], dict):
+    if (
+        row is None
+        or not isinstance(row[0], dict)
+        or not isinstance(row[1], dict)
+    ):
         raise AssertionError(f'invalid status for {index_name}')
-    return row[0]
+    status = row[0]
+    readiness_generation = status.get('generation')
+    if not isinstance(readiness_generation, dict):
+        raise AssertionError(f'invalid readiness generation for {index_name}')
+    status['generation'] = readiness_generation | row[1]
+    return status
 
 
 def write_term_cow_probe(
@@ -1027,9 +1044,18 @@ def fetch_page_native_query_topk(
     query_ids: list[int],
     k: int,
     query_weights: list[float] | None = None,
+    allowed_doc_ids: list[int] | None = None,
 ) -> dict[str, Any]:
     with connection.cursor() as cursor:
-        if query_weights is None:
+        if allowed_doc_ids is not None:
+            weights = query_weights or [1.0] * len(query_ids)
+            cursor.execute(
+                'SELECT parity.test_query_page_native_topk_filtered('
+                '%s::regclass, %s::int4[], %s::real[], %s, true, '
+                '%s::int4[])',
+                (index_name, query_ids, weights, k, allowed_doc_ids),
+            )
+        elif query_weights is None:
             cursor.execute(
                 'SELECT parity.test_query_page_native_topk('
                 '%s::regclass, %s::int4[], %s)',
@@ -2243,6 +2269,29 @@ def exercise_structural_term_fold(
         [1],
         5,
     )
+    page_native_all = fetch_page_native_query_topk(
+        connection,
+        'parity.structural_v3_idx',
+        [1],
+        9,
+    )
+    allowed_doc_ids = [
+        page_native_all['page_native_doc_ids'][0],
+        page_native_all['page_native_doc_ids'][4],
+        page_native_all['page_native_doc_ids'][7],
+    ]
+    filtered_topk = fetch_page_native_query_topk(
+        connection,
+        'parity.structural_v3_idx',
+        [1],
+        2,
+        allowed_doc_ids=allowed_doc_ids,
+    )
+    expected_filtered = [
+        document_id
+        for document_id in page_native_all['page_native_doc_ids']
+        if document_id in allowed_doc_ids
+    ][:2]
     if (
         int(page_native_term['plan_run_count']) <= 1
         or page_native_topk['matched'] is not True
@@ -2261,10 +2310,14 @@ def exercise_structural_term_fold(
         + int(term_plan_stats['payload_runs'])
         != int(term_plan_stats['run_count'])
         or int(page_native_topk['max_document_block_records']) > 128
+        or filtered_topk['filtered'] is not True
+        or int(filtered_topk['allowed_document_count']) != 3
+        or filtered_topk['page_native_doc_ids'] != expected_filtered
     ):
         raise AssertionError(
             'page-native multi-run top-k differs from snapshot: '
-            f'term={page_native_term}, topk={page_native_topk}'
+            f'term={page_native_term}, topk={page_native_topk}, '
+            f'filtered={filtered_topk}, expected={expected_filtered}'
         )
     return {
         'maintenance': maintenance,
@@ -2276,6 +2329,7 @@ def exercise_structural_term_fold(
         'page_native_term': page_native_term,
         'term_plan_stats': term_plan_stats,
         'page_native_topk': page_native_topk,
+        'filtered_topk': filtered_topk,
     }
 
 

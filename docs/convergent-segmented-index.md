@@ -132,6 +132,9 @@ whole-corpus rewrite.
   bounded query or transaction scratch.
 - BM25 and semantic-enabled indexes expose the same search, status,
   maintenance, and drop APIs.
+- Exact SAE filtered top-k accepts statement-local heap TIDs and applies
+  membership inside the same page-native scorer. It adds bounded query scratch
+  but no durable payload, publication step, worker, or reclamation authority.
 
 ## Current Beta Boundaries
 
@@ -140,7 +143,10 @@ The first beta deliberately keeps the following limits:
 - semantic-enabled mutation is eventual-only; pure BM25 retains realtime,
   eventual, and manual policies;
 - partitioned-parent global ranking is unsupported;
-- row-level security is unsupported because post-filtered top-k is not exact;
+- row-level security is unsupported because a caller-supplied TID set is not
+  an enforceable policy boundary;
+- the first filtered-top-k API materializes a selective TID set; broad,
+  persistent scope metadata requires a future same-root posting optimization;
 - PostgreSQL parallel heap build, parallel AM scan, and parallel VACUUM
   discovery are future scale work, not correctness dependencies;
 - physical standbys replay relation state but must provision the same external

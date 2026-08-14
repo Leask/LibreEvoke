@@ -7,7 +7,7 @@ for contracts, privileges, and examples.
 
 | Function | Purpose |
 | --- | --- |
-| `ii42_search(...)` | Search either index mode; its field-aware overload selects and weights whole fields. |
+| `ii42_search(...)` | Search either index mode; field-aware overloads select and weight whole fields, and SAE `tid[]` overloads provide exact subset top-k. |
 | `ii42_index_options(regclass)` | Report effective index configuration. |
 | `ii42_index_status(regclass)` | Report query readiness and blocker state. |
 | `ii42_index_details(regclass)` | Report operator-level physical and maintenance state. |

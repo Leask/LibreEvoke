@@ -816,6 +816,17 @@ static void ii42_am_read_weighted_query_arrays(
     float **query_weights_out,
     size_t *query_len_out
 );
+static void ii42_am_read_document_filter(
+    ArrayType *document_ids_array,
+    uint64 document_slot_count,
+    uint8 **bitmap_out,
+    ii42_page_query_filter *filter_out
+);
+static void ii42_am_read_tid_filter(
+    ArrayType *tids_array,
+    uint64 **tid_keys_out,
+    size_t *tid_count_out
+);
 Datum ii42_runtime_cache_clear(PG_FUNCTION_ARGS);
 Datum ii42_index_runtime_state(PG_FUNCTION_ARGS);
 Datum ii42_index_try_maintenance_lock(PG_FUNCTION_ARGS);
@@ -903,6 +914,27 @@ static void ii42_am_prepare_page_native_search_state_at_root(
     size_t query_len,
     bool numeric_source,
     size_t requested_k,
+    Snapshot visibility_snapshot,
+    const ii42_segment_read_root *fixed_root,
+    ii42_segment_read_root *used_root_out,
+    ii42_search_state *state_out,
+    ii42_am_page_native_search_trace *trace_out
+);
+static void ii42_am_prepare_page_native_filtered_search_state_at_root(
+    Relation indexRelation,
+    Relation heapRelation,
+    Oid expected_source_type,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    const char *const *query_tokens,
+    const bool *query_prefixes,
+    const bool *query_prefix_expanded,
+    size_t query_len,
+    bool numeric_source,
+    size_t requested_k,
+    const ii42_page_query_filter *filter,
+    const uint64 *allowed_tid_keys,
+    size_t allowed_tid_count,
     Snapshot visibility_snapshot,
     const ii42_segment_read_root *fixed_root,
     ii42_segment_read_root *used_root_out,
@@ -36085,6 +36117,9 @@ typedef struct ii42_am_test_page_query_topk_cleanup
     uint32_t *query_ids;
     float *query_weights;
     uint32_t *oracle_query_ids;
+    uint8 *allowed_document_bitmap;
+    ii42_page_query_filter filter;
+    bool filter_active;
     size_t oracle_query_len;
     char **query_tokens;
     size_t query_token_len;
@@ -36111,6 +36146,11 @@ ii42_am_test_page_query_topk_cleanup_free(
     }
     free(cleanup->oracle_query_ids);
     cleanup->oracle_query_ids = NULL;
+    if (cleanup->allowed_document_bitmap != NULL)
+    {
+        pfree(cleanup->allowed_document_bitmap);
+        cleanup->allowed_document_bitmap = NULL;
+    }
     ii42_am_free_query_tokens(
         cleanup->query_tokens,
         cleanup->query_token_len
@@ -36144,6 +36184,9 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
         ? PG_GETARG_INT32(3)
         : PG_GETARG_INT32(2);
     bool skip_oracle = PG_NARGS() >= 5 && PG_GETARG_BOOL(4);
+    ArrayType *filter_array = PG_NARGS() >= 6 && !PG_ARGISNULL(5)
+        ? PG_GETARG_ARRAYTYPE_P(5)
+        : NULL;
     ii42_am_test_page_query_topk_cleanup *cleanup;
     ii42_page_query_stats stats;
     ii42_am_meta_page meta;
@@ -36229,9 +36272,29 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
                 &query_len
             );
         }
-        status = ii42_page_query_topk(
+        if (filter_array != NULL)
+        {
+            ii42_am_read_document_filter(
+                filter_array,
+                cleanup->context.manifest.document_slot_count,
+                &cleanup->allowed_document_bitmap,
+                &cleanup->filter
+            );
+            cleanup->filter_active = true;
+            if ((uint64) requested_k >
+                cleanup->filter.allowed_document_count)
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("filtered page-native k exceeds candidate count"))
+                );
+            }
+        }
+        status = ii42_page_query_topk_filtered(
             cleanup->index_relation,
             &cleanup->context,
+            NULL,
+            cleanup->filter_active ? &cleanup->filter : NULL,
             cleanup->query_ids,
             cleanup->query_weights,
             query_len,
@@ -36402,6 +36465,7 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
         appendStringInfo(
             &json,
             "{\"query_len\":%zu,\"k\":%d,"
+            "\"filtered\":%s,\"allowed_document_count\":\"%llu\","
             "\"query_term_count\":%u,\"query_run_count\":%u,"
             "\"materialized_query_path\":%s,"
             "\"materialized_query_bytes\":\"" UINT64_FORMAT "\","
@@ -36477,6 +36541,8 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
             "\"page_native_doc_ids\":[",
             query_len,
             requested_k,
+            cleanup->filter_active ? "true" : "false",
+            (unsigned long long) cleanup->filter.allowed_document_count,
             stats.query_term_count,
             stats.query_run_count,
             stats.materialized_query_path ? "true" : "false",
@@ -41389,6 +41455,12 @@ typedef struct ii42_am_native_semantic_query_cleanup
     float *query_weights;
     int *field_indexes;
     float *field_weights;
+    uint8 *allowed_document_bitmap;
+    uint64 *allowed_tid_keys;
+    ii42_page_query_filter filter;
+    bool filter_active;
+    bool tid_filter_active;
+    size_t allowed_tid_count;
     size_t num_fields;
 } ii42_am_native_semantic_query_cleanup;
 
@@ -41421,6 +41493,16 @@ ii42_am_native_semantic_query_cleanup_free(
     {
         pfree(cleanup->field_weights);
         cleanup->field_weights = NULL;
+    }
+    if (cleanup->allowed_document_bitmap != NULL)
+    {
+        pfree(cleanup->allowed_document_bitmap);
+        cleanup->allowed_document_bitmap = NULL;
+    }
+    if (cleanup->allowed_tid_keys != NULL)
+    {
+        pfree(cleanup->allowed_tid_keys);
+        cleanup->allowed_tid_keys = NULL;
     }
     if (cleanup->heap_relation != NULL)
     {
@@ -41543,6 +41625,181 @@ ii42_am_read_weighted_query_arrays(
     *query_ids_out = query_ids;
     *query_weights_out = query_weights;
     *query_len_out = (size_t) id_count;
+}
+
+static void
+ii42_am_read_document_filter(
+    ArrayType *document_ids_array,
+    uint64 document_slot_count,
+    uint8 **bitmap_out,
+    ii42_page_query_filter *filter_out
+)
+{
+    Datum *datums = NULL;
+    bool *nulls = NULL;
+    Size bitmap_bytes;
+    int item_count = 0;
+
+    if (ARR_NDIM(document_ids_array) != 0 &&
+        ARR_NDIM(document_ids_array) != 1)
+    {
+        ereport(
+            ERROR,
+            (errmsg("allowed document ids must be one-dimensional"))
+        );
+    }
+    if (document_slot_count > ((uint64) MaxAllocSize * UINT64_C(8)))
+    {
+        ereport(ERROR, (errmsg("ii42 document filter is too large")));
+    }
+    bitmap_bytes = (Size) ((document_slot_count + UINT64_C(7)) /
+        UINT64_C(8));
+    *bitmap_out = palloc0(Max(bitmap_bytes, (Size) 1));
+    memset(filter_out, 0, sizeof(*filter_out));
+    deconstruct_array(
+        document_ids_array,
+        INT4OID,
+        4,
+        true,
+        TYPALIGN_INT,
+        &datums,
+        &nulls,
+        &item_count
+    );
+    for (int item_index = 0; item_index < item_count; item_index++)
+    {
+        int32 document_id;
+        uint8 mask;
+        uint8 *byte;
+
+        if (nulls != NULL && nulls[item_index])
+        {
+            ereport(
+                ERROR,
+                (errmsg("allowed document ids must not contain nulls"))
+            );
+        }
+        document_id = DatumGetInt32(datums[item_index]);
+        if (document_id < 0 ||
+            (uint64) document_id >= document_slot_count)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg("allowed document id is outside the active root"),
+                    errdetail("Document id: %d.", document_id)
+                )
+            );
+        }
+        byte = &(*bitmap_out)[
+            ((uint32) document_id) >> 3
+        ];
+        mask = (uint8) (UINT8_C(1) <<
+            (((uint32) document_id) & UINT32_C(7)));
+        if ((*byte & mask) == 0)
+        {
+            *byte |= mask;
+            filter_out->allowed_document_count++;
+        }
+    }
+    filter_out->allowed_document_bitmap = *bitmap_out;
+    filter_out->document_slot_count = document_slot_count;
+    if (datums != NULL)
+    {
+        pfree(datums);
+    }
+    if (nulls != NULL)
+    {
+        pfree(nulls);
+    }
+}
+
+static uint64
+ii42_am_tid_filter_key(const ItemPointerData *tid)
+{
+    return ((uint64) ItemPointerGetBlockNumber(tid) << 16) |
+        (uint64) ItemPointerGetOffsetNumber(tid);
+}
+
+static int
+ii42_am_compare_u64(const void *left, const void *right)
+{
+    uint64 a = *(const uint64 *) left;
+    uint64 b = *(const uint64 *) right;
+
+    return a < b ? -1 : a > b ? 1 : 0;
+}
+
+static void
+ii42_am_read_tid_filter(
+    ArrayType *tids_array,
+    uint64 **tid_keys_out,
+    size_t *tid_count_out
+)
+{
+    Datum *datums = NULL;
+    bool *nulls = NULL;
+    uint64 *keys = NULL;
+    size_t unique_count = 0;
+    int item_count = 0;
+
+    *tid_keys_out = NULL;
+    *tid_count_out = 0;
+    if (ARR_NDIM(tids_array) != 0 && ARR_NDIM(tids_array) != 1)
+    {
+        ereport(ERROR, (errmsg("allowed TIDs must be one-dimensional")));
+    }
+    deconstruct_array(
+        tids_array,
+        TIDOID,
+        6,
+        false,
+        TYPALIGN_SHORT,
+        &datums,
+        &nulls,
+        &item_count
+    );
+    if ((size_t) item_count > MaxAllocSize / sizeof(*keys))
+    {
+        ereport(ERROR, (errmsg("allowed TID filter is too large")));
+    }
+    keys = palloc(sizeof(*keys) * (size_t) Max(item_count, 1));
+    for (int item_index = 0; item_index < item_count; item_index++)
+    {
+        ItemPointer tid;
+
+        if (nulls != NULL && nulls[item_index])
+        {
+            ereport(ERROR, (errmsg("allowed TIDs must not contain nulls")));
+        }
+        tid = DatumGetItemPointer(datums[item_index]);
+        if (!ItemPointerIsValid(tid))
+        {
+            ereport(ERROR, (errmsg("allowed TIDs must be valid")));
+        }
+        keys[item_index] = ii42_am_tid_filter_key(tid);
+    }
+    if (item_count > 1)
+    {
+        qsort(keys, (size_t) item_count, sizeof(*keys), ii42_am_compare_u64);
+    }
+    for (int item_index = 0; item_index < item_count; item_index++)
+    {
+        if (unique_count == 0 || keys[unique_count - 1] != keys[item_index])
+        {
+            keys[unique_count++] = keys[item_index];
+        }
+    }
+    if (datums != NULL)
+    {
+        pfree(datums);
+    }
+    if (nulls != NULL)
+    {
+        pfree(nulls);
+    }
+    *tid_keys_out = keys;
+    *tid_count_out = unique_count;
 }
 
 static void
@@ -41705,8 +41962,42 @@ typedef struct ii42_am_page_native_search_cleanup
     const char **expanded_query_tokens;
     ii42_am_page_native_l0_prefix_term *l0_prefix_terms;
     size_t l0_prefix_term_count;
+    struct
+    {
+        Relation index_relation;
+        const ii42_segment_query_context *context;
+        const ii42_page_query_l0_projection *projection;
+        const uint64 *keys;
+        size_t key_count;
+        struct ii42_am_tid_filter_cache_entry *cache;
+        size_t cache_capacity;
+        uint64 document_slot_count;
+    } tid_filter;
+    ii42_page_query_filter resolved_filter;
     bool visibility_started;
 } ii42_am_page_native_search_cleanup;
+
+typedef struct ii42_am_tid_filter_cache_entry
+{
+    uint32 document_slot;
+    uint8 state;
+} ii42_am_tid_filter_cache_entry;
+
+#define II42_AM_TID_FILTER_CACHE_MIN UINT64_C(1024)
+#define II42_AM_TID_FILTER_CACHE_MAX UINT64_C(65536)
+
+static size_t
+ii42_am_tid_filter_cache_capacity(size_t allowed_tid_count)
+{
+    size_t capacity = (size_t) II42_AM_TID_FILTER_CACHE_MIN;
+
+    while (capacity < (size_t) II42_AM_TID_FILTER_CACHE_MAX &&
+           allowed_tid_count > capacity / 8)
+    {
+        capacity *= 2;
+    }
+    return capacity;
+}
 
 static bool
 ii42_am_page_native_document_tid(
@@ -41773,6 +42064,70 @@ ii42_am_page_native_document_tid(
         (OffsetNumber) heap_offset
     );
     return true;
+}
+
+static bool
+ii42_am_page_native_tid_allowed(void *context, uint32 document_slot)
+{
+    ii42_am_page_native_search_cleanup *cleanup = context;
+    ItemPointerData tid;
+    ii42_am_tid_filter_cache_entry *entry;
+    uint64 key;
+    size_t low = 0;
+    size_t high;
+
+    if (cleanup == NULL || cleanup->tid_filter.keys == NULL)
+    {
+        return false;
+    }
+    if ((uint64) document_slot >= cleanup->tid_filter.document_slot_count ||
+        cleanup->tid_filter.cache == NULL ||
+        cleanup->tid_filter.cache_capacity == 0)
+    {
+        return false;
+    }
+    entry = &cleanup->tid_filter.cache[
+        (document_slot * UINT32_C(2654435761)) &
+        (cleanup->tid_filter.cache_capacity - 1)
+    ];
+    if (entry->state != 0 && entry->document_slot == document_slot)
+    {
+        return entry->state == 2;
+    }
+    entry->document_slot = document_slot;
+    entry->state = 1;
+    if (!ii42_am_page_native_document_tid(
+            cleanup->tid_filter.index_relation,
+            cleanup->tid_filter.context,
+            cleanup->tid_filter.projection,
+            document_slot,
+            &tid))
+    {
+        return false;
+    }
+    key = ii42_am_tid_filter_key(&tid);
+    high = cleanup->tid_filter.key_count;
+    while (low < high)
+    {
+        size_t middle = low + (high - low) / 2;
+        uint64 candidate = cleanup->tid_filter.keys[middle];
+
+        if (candidate < key)
+        {
+            low = middle + 1;
+        }
+        else
+        {
+            high = middle;
+        }
+    }
+    if (low < cleanup->tid_filter.key_count &&
+        cleanup->tid_filter.keys[low] == key)
+    {
+        entry->state = 2;
+        return true;
+    }
+    return false;
 }
 
 static void
@@ -42384,6 +42739,12 @@ ii42_am_page_native_search_cleanup_free(
         cleanup->l0_prefix_terms = NULL;
         cleanup->l0_prefix_term_count = 0;
     }
+    if (cleanup->tid_filter.cache != NULL)
+    {
+        pfree(cleanup->tid_filter.cache);
+        cleanup->tid_filter.cache = NULL;
+        cleanup->tid_filter.cache_capacity = 0;
+    }
     ii42_topk_result_free(&cleanup->ranked);
     ii42_page_query_l0_projection_free(&cleanup->projection);
     ii42_segment_query_context_free(&cleanup->context);
@@ -42515,7 +42876,7 @@ ii42_am_try_shared_hot_fold_search(
 }
 
 static void
-ii42_am_prepare_page_native_search_state_at_root(
+ii42_am_prepare_page_native_filtered_search_state_at_root(
     Relation indexRelation,
     Relation heapRelation,
     Oid expected_source_type,
@@ -42527,6 +42888,9 @@ ii42_am_prepare_page_native_search_state_at_root(
     size_t query_len,
     bool numeric_source,
     size_t requested_k,
+    const ii42_page_query_filter *filter,
+    const uint64 *allowed_tid_keys,
+    size_t allowed_tid_count,
     Snapshot visibility_snapshot,
     const ii42_segment_read_root *fixed_root,
     ii42_segment_read_root *used_root_out,
@@ -42543,6 +42907,7 @@ ii42_am_prepare_page_native_search_state_at_root(
     const uint32_t *effective_query_ids;
     const char *const *effective_query_tokens;
     const bool *effective_query_prefixes;
+    const ii42_page_query_filter *effective_filter = filter;
     size_t effective_query_len;
     uint64 visible_document_count;
     size_t rank_max;
@@ -42629,7 +42994,8 @@ ii42_am_prepare_page_native_search_state_at_root(
         "ii42.test_convergent_root_snapshot_pause_ms",
         "ii42 convergent page-native root snapshot"
     );
-    if (fixed_root == NULL && numeric_source &&
+    if (filter == NULL && allowed_tid_keys == NULL &&
+        fixed_root == NULL && numeric_source &&
         query_weights == NULL && query_len == 1 &&
         query_ids[0] != UINT32_MAX &&
         ii42_am_try_shared_hot_fold_search(
@@ -42802,7 +43168,8 @@ ii42_am_prepare_page_native_search_state_at_root(
                 (const char *const *) cleanup->expanded_query_tokens;
             effective_query_prefixes = NULL;
         }
-        if (fixed_root == NULL && !numeric_source &&
+        if (filter == NULL && allowed_tid_keys == NULL &&
+            fixed_root == NULL && !numeric_source &&
             query_weights == NULL && query_len == 1 &&
             (query_prefixes == NULL || !query_prefixes[0]) &&
             effective_query_len == 1 &&
@@ -42838,17 +43205,62 @@ ii42_am_prepare_page_native_search_state_at_root(
                 &cleanup->projection
             );
         }
+        if (allowed_tid_keys != NULL)
+        {
+            uint64 document_slot_count =
+                cleanup->context.manifest.document_slot_count;
+            size_t cache_capacity =
+                ii42_am_tid_filter_cache_capacity(allowed_tid_count);
+
+            cleanup->tid_filter.index_relation = indexRelation;
+            cleanup->tid_filter.context = &cleanup->context;
+            cleanup->tid_filter.projection =
+                cleanup->projection.visited_record_count > 0
+                    ? &cleanup->projection
+                    : NULL;
+            cleanup->tid_filter.keys = allowed_tid_keys;
+            cleanup->tid_filter.key_count = allowed_tid_count;
+            cleanup->tid_filter.cache = palloc0(
+                sizeof(*cleanup->tid_filter.cache) * cache_capacity
+            );
+            cleanup->tid_filter.cache_capacity = cache_capacity;
+            cleanup->tid_filter.document_slot_count = document_slot_count;
+            cleanup->resolved_filter.allows_document =
+                ii42_am_page_native_tid_allowed;
+            cleanup->resolved_filter.allows_document_context = cleanup;
+            cleanup->resolved_filter.document_slot_count =
+                cleanup->context.manifest.document_slot_count;
+            cleanup->resolved_filter.allowed_document_count =
+                (uint64) allowed_tid_count;
+            effective_filter = &cleanup->resolved_filter;
+        }
         visible_document_count =
             cleanup->projection.term_count > 0 ||
             cleanup->projection.document_count > 0 ||
             cleanup->projection.visited_record_count > 0
                 ? cleanup->projection.visible_document_count
                 : cleanup->context.manifest.visible_document_count;
-        rank_max = visible_document_count > (uint64) SIZE_MAX
-            ? SIZE_MAX
-            : (size_t) visible_document_count;
+        if (effective_filter == NULL)
+        {
+            rank_max = visible_document_count > (uint64) SIZE_MAX
+                ? SIZE_MAX
+                : (size_t) visible_document_count;
+        }
+        else
+        {
+            rank_max = effective_filter->allowed_document_count >
+                (uint64) SIZE_MAX
+                ? SIZE_MAX
+                : (size_t) effective_filter->allowed_document_count;
+            rank_max = Min(
+                rank_max,
+                visible_document_count > (uint64) SIZE_MAX
+                    ? SIZE_MAX
+                    : (size_t) visible_document_count
+            );
+        }
         wanted_k = Min(requested_k, rank_max);
-        trace_out->visible_document_count = visible_document_count;
+        trace_out->visible_document_count = (uint64) rank_max;
         trace_out->l0_visited_records =
             cleanup->projection.visited_record_count;
         trace_out->l0_visible_records =
@@ -42875,12 +43287,13 @@ ii42_am_prepare_page_native_search_state_at_root(
 
                 memset(&attempt_stats, 0, sizeof(attempt_stats));
                 ii42_topk_result_free(&cleanup->ranked);
-                status = ii42_page_query_topk_projected(
+                status = ii42_page_query_topk_filtered(
                     indexRelation,
                     &cleanup->context,
                     cleanup->projection.visited_record_count > 0
                         ? &cleanup->projection
                         : NULL,
+                    effective_filter,
                     effective_query_ids,
                     query_weights,
                     effective_query_len,
@@ -43013,6 +43426,20 @@ ii42_am_prepare_page_native_search_state_at_root(
             wanted_k,
             &total_stats
         );
+        if (allowed_tid_keys != NULL)
+        {
+            uint64 cache_bytes =
+                (uint64) cleanup->tid_filter.cache_capacity *
+                sizeof(*cleanup->tid_filter.cache);
+
+            trace_out->memory_bytes = ii42_u64_saturating_add(
+                trace_out->memory_bytes,
+                ii42_u64_saturating_add(
+                    cache_bytes,
+                    (uint64) allowed_tid_count * sizeof(uint64)
+                )
+            );
+        }
 page_native_done:
         ;
     }
@@ -43024,6 +43451,49 @@ page_native_done:
     }
     PG_END_TRY();
     ii42_am_page_native_search_cleanup_free(cleanup);
+}
+
+static void
+ii42_am_prepare_page_native_search_state_at_root(
+    Relation indexRelation,
+    Relation heapRelation,
+    Oid expected_source_type,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    const char *const *query_tokens,
+    const bool *query_prefixes,
+    const bool *query_prefix_expanded,
+    size_t query_len,
+    bool numeric_source,
+    size_t requested_k,
+    Snapshot visibility_snapshot,
+    const ii42_segment_read_root *fixed_root,
+    ii42_segment_read_root *used_root_out,
+    ii42_search_state *state_out,
+    ii42_am_page_native_search_trace *trace_out
+)
+{
+    ii42_am_prepare_page_native_filtered_search_state_at_root(
+        indexRelation,
+        heapRelation,
+        expected_source_type,
+        query_ids,
+        query_weights,
+        query_tokens,
+        query_prefixes,
+        query_prefix_expanded,
+        query_len,
+        numeric_source,
+        requested_k,
+        NULL,
+        NULL,
+        0,
+        visibility_snapshot,
+        fixed_root,
+        used_root_out,
+        state_out,
+        trace_out
+    );
 }
 
 static void
@@ -43130,8 +43600,11 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
     {
         ii42_am_meta_page meta;
         ii42_am_page_native_search_trace page_trace;
+        ii42_segment_read_root root;
         uint64 candidate_docs;
         size_t rank;
+        size_t requested_k;
+        ii42_status status;
 
         ii42_init_reloptions();
         index_oid = PG_GETARG_OID(0);
@@ -43160,6 +43633,55 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
                     errhint("Encode the query again and retry.")
                 )
             );
+        }
+        if (PG_NARGS() > 8 && !PG_ARGISNULL(7) && !PG_ARGISNULL(8))
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg(
+                        "allowed document ids and allowed TIDs are "
+                        "mutually exclusive"
+                    )
+                )
+            );
+        }
+        if ((PG_NARGS() > 7 && !PG_ARGISNULL(7)) ||
+            (PG_NARGS() > 8 && !PG_ARGISNULL(8)))
+        {
+            status = ii42_am_segment_read_root_from_meta(&meta, &root);
+            if (status != II42_OK)
+            {
+                ereport(
+                    ERROR,
+                    (
+                        errmsg("invalid ii42 convergent segment root"),
+                        errdetail(
+                            "Validation failed: %s.",
+                            ii42_strerror(status)
+                        )
+                    )
+                );
+            }
+            if (PG_NARGS() > 7 && !PG_ARGISNULL(7))
+            {
+                ii42_am_read_document_filter(
+                    PG_GETARG_ARRAYTYPE_P(7),
+                    root.next_document_slot,
+                    &cleanup->allowed_document_bitmap,
+                    &cleanup->filter
+                );
+            }
+            else
+            {
+                ii42_am_read_tid_filter(
+                    PG_GETARG_ARRAYTYPE_P(8),
+                    &cleanup->allowed_tid_keys,
+                    &cleanup->allowed_tid_count
+                );
+                cleanup->tid_filter_active = true;
+            }
+            cleanup->filter_active = true;
         }
         ii42_am_read_weighted_query_arrays(
             PG_GETARG_ARRAYTYPE_P(1),
@@ -43226,19 +43748,61 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
             cleanup->index_relation->rd_index->indrelid,
             AccessShareLock
         );
-        ii42_am_prepare_page_native_search_state(
-            cleanup->index_relation,
-            cleanup->heap_relation,
-            meta.source_type,
-            cleanup->query_ids,
-            cleanup->query_weights,
-            NULL,
-            query_len,
-            true,
-            (size_t) top_k,
-            &cleanup->state,
-            &page_trace
-        );
+        requested_k = (size_t) top_k;
+        if (cleanup->filter_active)
+        {
+            uint64 allowed_count = cleanup->tid_filter_active
+                ? (uint64) cleanup->allowed_tid_count
+                : cleanup->filter.allowed_document_count;
+
+            requested_k = Min(
+                requested_k,
+                allowed_count > (uint64) SIZE_MAX
+                    ? SIZE_MAX
+                    : (size_t) allowed_count
+            );
+            ii42_am_prepare_page_native_filtered_search_state_at_root(
+                cleanup->index_relation,
+                cleanup->heap_relation,
+                meta.source_type,
+                cleanup->query_ids,
+                cleanup->query_weights,
+                NULL,
+                NULL,
+                NULL,
+                query_len,
+                true,
+                requested_k,
+                !cleanup->tid_filter_active
+                    ? &cleanup->filter
+                    : NULL,
+                cleanup->tid_filter_active
+                    ? cleanup->allowed_tid_keys
+                    : NULL,
+                cleanup->allowed_tid_count,
+                NULL,
+                &root,
+                NULL,
+                &cleanup->state,
+                &page_trace
+            );
+        }
+        else
+        {
+            ii42_am_prepare_page_native_search_state(
+                cleanup->index_relation,
+                cleanup->heap_relation,
+                meta.source_type,
+                cleanup->query_ids,
+                cleanup->query_weights,
+                NULL,
+                query_len,
+                true,
+                requested_k,
+                &cleanup->state,
+                &page_trace
+            );
+        }
 
         candidate_docs = page_trace.visible_document_count;
         if (candidate_docs > (uint64) INT_MAX ||

@@ -1472,7 +1472,9 @@ CREATE FUNCTION ii42_search_internal(
     lowercase boolean DEFAULT NULL,
     stopwords text[] DEFAULT NULL,
     stem_english boolean DEFAULT NULL,
-    fold_diacritics boolean DEFAULT NULL
+    fold_diacritics boolean DEFAULT NULL,
+    allowed_doc_ids int4[] DEFAULT NULL,
+    allowed_tids tid[] DEFAULT NULL
 )
 RETURNS SETOF ii42_result_hit
 LANGUAGE plpgsql SECURITY DEFINER VOLATILE PARALLEL UNSAFE
@@ -1630,10 +1632,21 @@ BEGIN
             query_text,
             k,
             field_names,
-            field_weights
+            field_weights,
+            allowed_doc_ids,
+            allowed_tids
         ) AS model_hit
         ORDER BY model_hit.rank;
         RETURN;
+    END IF;
+
+    IF allowed_doc_ids IS NOT NULL OR allowed_tids IS NOT NULL THEN
+        RAISE EXCEPTION
+            'filtered top-k currently requires sae=true'
+            USING ERRCODE = 'feature_not_supported',
+                HINT =
+                    'Use an SAE-enabled unified index for exact subset '
+                    || 'ranking.';
     END IF;
 
     IF field_names IS NOT NULL THEN
@@ -1690,7 +1703,9 @@ AS $$
         $5,
         $6,
         $7,
-        $8
+        $8,
+        NULL,
+        NULL
     )
 $$;
 
@@ -1717,7 +1732,73 @@ AS $$
         NULL,
         NULL,
         NULL,
+        NULL,
+        NULL,
         NULL
+    )
+$$;
+
+CREATE FUNCTION ii42_search(
+    index_name regclass,
+    query_text text,
+    allowed_tids tid[],
+    k int4 DEFAULT 10
+)
+RETURNS SETOF ii42_result_hit
+LANGUAGE SQL SECURITY DEFINER VOLATILE PARALLEL UNSAFE
+ROWS 100
+SET search_path FROM CURRENT
+AS $$
+    SELECT *
+    FROM ii42_search_internal(
+        $1,
+        $2,
+        NULL,
+        NULL,
+        $4,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        CASE
+            WHEN $3 IS NULL THEN ARRAY[]::int4[]
+            ELSE NULL::int4[]
+        END,
+        $3
+    )
+$$;
+
+CREATE FUNCTION ii42_search(
+    index_name regclass,
+    query_text text,
+    field_names text[],
+    field_weights real[],
+    allowed_tids tid[],
+    k int4 DEFAULT 10
+)
+RETURNS SETOF ii42_result_hit
+LANGUAGE SQL SECURITY DEFINER VOLATILE PARALLEL UNSAFE
+ROWS 100
+SET search_path FROM CURRENT
+AS $$
+    SELECT *
+    FROM ii42_search_internal(
+        $1,
+        $2,
+        $3,
+        $4,
+        $6,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        CASE
+            WHEN $5 IS NULL THEN ARRAY[]::int4[]
+            ELSE NULL::int4[]
+        END,
+        $5
     )
 $$;
 
@@ -1738,6 +1819,33 @@ unified-posting route, whose detailed result is projected to ii42_result_hit.
 SAE normalization and weighting belong to the model manifest and scoring
 profile; BM25-only query overrides are rejected instead of ignored. SAE
 options never implicitly change an index type: sae=true is required.
+$ii42_comment$;
+
+COMMENT ON FUNCTION ii42_search(
+    regclass,
+    text,
+    tid[],
+    int4
+) IS
+$ii42_comment$
+Search an SAE-enabled unified index while restricting the ranking competition
+to the supplied heap TIDs. This is exact filtered top-k, not global top-k
+followed by SQL filtering. Build the TID set in the same statement and snapshot;
+do not persist heap TIDs across table rewrites, VACUUM FULL, or CLUSTER.
+$ii42_comment$;
+
+COMMENT ON FUNCTION ii42_search(
+    regclass,
+    text,
+    text[],
+    real[],
+    tid[],
+    int4
+) IS
+$ii42_comment$
+Search selected fields in an SAE-enabled field-aware index while ranking only
+the supplied heap TIDs. Field weights apply to the complete lexical and
+semantic contribution before exact subset top-k selection.
 $ii42_comment$;
 
 COMMENT ON FUNCTION ii42_search(
@@ -4142,7 +4250,9 @@ CREATE FUNCTION ii42_index_semantic_query_native_internal(
     field_names text[],
     field_weights real[],
     k int4,
-    expected_generation_signature text
+    expected_generation_signature text,
+    allowed_doc_ids int4[] DEFAULT NULL,
+    allowed_tids tid[] DEFAULT NULL
 )
 RETURNS TABLE(
     rank int4,
@@ -4171,7 +4281,9 @@ COMMENT ON FUNCTION ii42_index_semantic_query_native_internal(
     text[],
     real[],
     int4,
-    text
+    text,
+    int4[],
+    tid[]
 ) IS
 'Internal scorer over one convergent mixed-extent posting snapshot, pinned to the runtime signature used to encode the query.';
 
@@ -4180,7 +4292,9 @@ CREATE FUNCTION ii42_search_semantic_internal(
     query_text text,
     k int4 DEFAULT 20,
     field_names text[] DEFAULT NULL,
-    field_weights real[] DEFAULT NULL
+    field_weights real[] DEFAULT NULL,
+    allowed_doc_ids int4[] DEFAULT NULL,
+    allowed_tids tid[] DEFAULT NULL
 )
 RETURNS TABLE(
     rank int4,
@@ -4247,7 +4361,7 @@ BEGIN
         || 'q.rerank_slice_hits, q.rerank_score_terms, '
         || 'q.rerank_doc_terms, q.memory_bytes '
         || 'FROM ii42_index_semantic_query_native_internal('
-        || '$1, $2, $3, $4, $5, $6, $7) AS q '
+        || '$1, $2, $3, $4, $5, $6, $7, $8, $9) AS q '
         || 'JOIN %s AS source ON source.ctid = q.ctid '
         || 'ORDER BY q.rank',
         source_table
@@ -4258,7 +4372,9 @@ BEGIN
         field_names,
         field_weights,
         k,
-        expected_generation_signature;
+        expected_generation_signature,
+        allowed_doc_ids,
+        allowed_tids;
 END;
 $$;
 
@@ -4267,7 +4383,9 @@ COMMENT ON FUNCTION ii42_search_semantic_internal(
     text,
     int4,
     text[],
-    real[]
+    real[],
+    int4[],
+    tid[]
 ) IS
 $ii42_comment$
 Internal model-backed executor for ii42_search. Encoding, unified posting payload,
@@ -4445,11 +4563,7 @@ BEGIN
     EXCEPTION WHEN others THEN
         generation := jsonb_build_object('error', SQLERRM);
     END;
-    IF generation#>>'{layout,storage}' = 'convergent_segments'
-        AND COALESCE(
-            (generation->>'diagnostics_complete')::boolean,
-            true
-        ) THEN
+    IF generation#>>'{layout,storage}' = 'convergent_segments' THEN
         -- Delta counters remain owned by this page-native generation snapshot.
         -- The separately collected details row may straddle worker publication.
         generation := generation || jsonb_build_object(
@@ -4831,12 +4945,12 @@ REVOKE EXECUTE ON FUNCTION ii42_encode_document_batch_internal(
     regclass, text[]
 ) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_index_semantic_query_native_internal(
-    regclass, int4[], real[], text[], real[], int4, text
+    regclass, int4[], real[], text[], real[], int4, text, int4[], tid[]
 ) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_search_semantic_internal(
-    regclass, text, int4, text[], real[]
+    regclass, text, int4, text[], real[], int4[], tid[]
 ) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_search_internal(
     regclass, text, text[], real[], int4, real[], boolean, text[],
-    boolean, boolean
+    boolean, boolean, int4[], tid[]
 ) FROM PUBLIC;
