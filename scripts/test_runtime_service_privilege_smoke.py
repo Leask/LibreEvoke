@@ -473,12 +473,14 @@ def privilege_sql(model_path: Path) -> str:
             'ii42_encode_text_internal(regclass,text)',
             'ii42_encode_document_batch_internal(regclass,text[])',
             'ii42_index_semantic_query_native_internal('
-                || 'regclass,integer[],real[],text[],real[],integer,text)',
+                || 'regclass,integer[],real[],text[],real[],integer,text,'
+                || 'integer[],tid[],jsonb)',
             'ii42_search_semantic_internal('
-                || 'regclass,text,integer,text[],real[])',
+                || 'regclass,text,integer,text[],real[],integer[],tid[],'
+                || 'jsonb)',
             'ii42_search_internal('
                 || 'regclass,text,text[],real[],integer,real[],boolean,'
-                || 'text[],boolean,boolean)',
+                || 'text[],boolean,boolean,integer[],tid[],jsonb)',
             'ii42_query(regclass,text,integer,real[],boolean,text[],boolean,boolean)',
             'ii42_query_ids(regclass,integer[],integer,real[])',
             'ii42_prepared_query(regclass,text,boolean,text[],boolean,boolean)'
@@ -498,6 +500,14 @@ def privilege_sql(model_path: Path) -> str:
         ) THEN
             RAISE EXCEPTION
                 'application role cannot execute weighted ii42_search';
+        END IF;
+        IF NOT has_function_privilege(
+            current_user,
+            'ii42_search(regclass,text,jsonb,integer)',
+            'EXECUTE'
+        ) THEN
+            RAISE EXCEPTION
+                'application role cannot execute filtered ii42_search';
         END IF;
         FOREACH function_signature IN ARRAY restricted_functions
         LOOP
@@ -665,6 +675,7 @@ def privilege_sql(model_path: Path) -> str:
     DO $$
     DECLARE
         hit_count int;
+        filtered_hit_count int;
         fusion_hit_count int;
         hybrid_hit_count int;
         index_options jsonb;
@@ -696,6 +707,20 @@ def privilege_sql(model_path: Path) -> str:
         IF hit_count = 0 THEN
             RAISE EXCEPTION
                 'authorized unified product query returned no rows';
+        END IF;
+
+        SELECT count(*)
+        INTO filtered_hit_count
+        FROM ii42_search(
+            'docs_body_idx'::regclass,
+            'ordinary product query uses runtime worker',
+            '{{"id":{{"eq":1}}}}'::jsonb,
+            3
+        );
+        IF filtered_hit_count <> 1 THEN
+            RAISE EXCEPTION
+                'authorized filtered product query returned % rows',
+                filtered_hit_count;
         END IF;
 
         SELECT count(*)

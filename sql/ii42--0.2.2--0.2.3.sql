@@ -11,7 +11,8 @@ CREATE OR REPLACE FUNCTION ii42_index_semantic_query_native_internal(
     k int4,
     expected_generation_signature text,
     allowed_doc_ids int4[] DEFAULT NULL,
-    allowed_tids tid[] DEFAULT NULL
+    allowed_tids tid[] DEFAULT NULL,
+    filters jsonb DEFAULT NULL
 )
 RETURNS TABLE(
     rank int4,
@@ -42,7 +43,8 @@ COMMENT ON FUNCTION ii42_index_semantic_query_native_internal(
     int4,
     text,
     int4[],
-    tid[]
+    tid[],
+    jsonb
 ) IS
 'Internal scorer over one convergent mixed-extent posting snapshot, pinned to the runtime signature used to encode the query.';
 
@@ -53,7 +55,8 @@ CREATE OR REPLACE FUNCTION ii42_search_semantic_internal(
     field_names text[] DEFAULT NULL,
     field_weights real[] DEFAULT NULL,
     allowed_doc_ids int4[] DEFAULT NULL,
-    allowed_tids tid[] DEFAULT NULL
+    allowed_tids tid[] DEFAULT NULL,
+    filters jsonb DEFAULT NULL
 )
 RETURNS TABLE(
     rank int4,
@@ -120,7 +123,7 @@ BEGIN
         || 'q.rerank_slice_hits, q.rerank_score_terms, '
         || 'q.rerank_doc_terms, q.memory_bytes '
         || 'FROM ii42_index_semantic_query_native_internal('
-        || '$1, $2, $3, $4, $5, $6, $7, $8, $9) AS q '
+        || '$1, $2, $3, $4, $5, $6, $7, $8, $9, $10) AS q '
         || 'JOIN %s AS source ON source.ctid = q.ctid '
         || 'ORDER BY q.rank',
         source_table
@@ -133,7 +136,8 @@ BEGIN
         k,
         expected_generation_signature,
         allowed_doc_ids,
-        allowed_tids;
+        allowed_tids,
+        filters;
 END;
 $$;
 
@@ -144,7 +148,8 @@ COMMENT ON FUNCTION ii42_search_semantic_internal(
     text[],
     real[],
     int4[],
-    tid[]
+    tid[],
+    jsonb
 ) IS
 $ii42_comment$
 Internal model-backed executor for ii42_search. Encoding, unified posting payload,
@@ -166,7 +171,8 @@ CREATE OR REPLACE FUNCTION ii42_search_internal(
     stem_english boolean DEFAULT NULL,
     fold_diacritics boolean DEFAULT NULL,
     allowed_doc_ids int4[] DEFAULT NULL,
-    allowed_tids tid[] DEFAULT NULL
+    allowed_tids tid[] DEFAULT NULL,
+    filters jsonb DEFAULT NULL
 )
 RETURNS SETOF ii42_result_hit
 LANGUAGE plpgsql SECURITY DEFINER VOLATILE PARALLEL UNSAFE
@@ -326,13 +332,15 @@ BEGIN
             field_names,
             field_weights,
             allowed_doc_ids,
-            allowed_tids
+            allowed_tids,
+            filters
         ) AS model_hit
         ORDER BY model_hit.rank;
         RETURN;
     END IF;
 
-    IF allowed_doc_ids IS NOT NULL OR allowed_tids IS NOT NULL THEN
+    IF allowed_doc_ids IS NOT NULL OR allowed_tids IS NOT NULL OR
+        filters IS NOT NULL THEN
         RAISE EXCEPTION
             'filtered top-k currently requires sae=true'
             USING ERRCODE = 'feature_not_supported',
@@ -397,6 +405,7 @@ AS $$
         $7,
         $8,
         NULL,
+        NULL,
         NULL
     )
 $$;
@@ -420,6 +429,7 @@ AS $$
         $3,
         $4,
         $5,
+        NULL,
         NULL,
         NULL,
         NULL,
@@ -457,7 +467,8 @@ AS $$
             WHEN $3 IS NULL THEN ARRAY[]::int4[]
             ELSE NULL::int4[]
         END,
-        $3
+        $3,
+        NULL
     )
 $$;
 
@@ -490,7 +501,68 @@ AS $$
             WHEN $5 IS NULL THEN ARRAY[]::int4[]
             ELSE NULL::int4[]
         END,
-        $5
+        $5,
+        NULL
+    )
+$$;
+
+CREATE OR REPLACE FUNCTION ii42_search(
+    index_name regclass,
+    query_text text,
+    filters jsonb,
+    k int4 DEFAULT 10
+)
+RETURNS SETOF ii42_result_hit
+LANGUAGE SQL SECURITY DEFINER VOLATILE PARALLEL UNSAFE
+ROWS 100
+SET search_path FROM CURRENT
+AS $$
+    SELECT *
+    FROM ii42_search_internal(
+        $1,
+        $2,
+        NULL,
+        NULL,
+        $4,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        COALESCE($3, 'null'::jsonb)
+    )
+$$;
+
+CREATE OR REPLACE FUNCTION ii42_search(
+    index_name regclass,
+    query_text text,
+    field_names text[],
+    field_weights real[],
+    filters jsonb,
+    k int4 DEFAULT 10
+)
+RETURNS SETOF ii42_result_hit
+LANGUAGE SQL SECURITY DEFINER VOLATILE PARALLEL UNSAFE
+ROWS 100
+SET search_path FROM CURRENT
+AS $$
+    SELECT *
+    FROM ii42_search_internal(
+        $1,
+        $2,
+        $3,
+        $4,
+        $6,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        COALESCE($5, 'null'::jsonb)
     )
 $$;
 
@@ -511,6 +583,34 @@ unified-posting route, whose detailed result is projected to ii42_result_hit.
 SAE normalization and weighting belong to the model manifest and scoring
 profile; BM25-only query overrides are rejected instead of ignored. SAE
 options never implicitly change an index type: sae=true is required.
+$ii42_comment$;
+
+COMMENT ON FUNCTION ii42_search(
+    regclass,
+    text,
+    jsonb,
+    int4
+) IS
+$ii42_comment$
+Search an SAE-enabled unified index with exact structured filtered top-k.
+Filters are ANDed by column and support eq, in, overlap, ilike, ilike_any, and
+range. PostgreSQL evaluates the metadata predicate under the current MVCC
+snapshot; II42 then ranks only matching TIDs. No filter data, generation, or
+worker lifecycle is created inside II42.
+$ii42_comment$;
+
+COMMENT ON FUNCTION ii42_search(
+    regclass,
+    text,
+    text[],
+    real[],
+    jsonb,
+    int4
+) IS
+$ii42_comment$
+Apply exact structured filtered top-k to an SAE-enabled field-aware index.
+Field weights apply to the complete lexical and semantic field contribution;
+the structured predicate defines the ranking universe before top-k selection.
 $ii42_comment$;
 
 COMMENT ON FUNCTION ii42_search(
@@ -902,14 +1002,14 @@ payload, and mutable delta section under one publication and rollback boundary.
 $ii42_comment$;
 
 REVOKE EXECUTE ON FUNCTION ii42_index_semantic_query_native_internal(
-    regclass, int4[], real[], text[], real[], int4, text, int4[], tid[]
+    regclass, int4[], real[], text[], real[], int4, text, int4[], tid[], jsonb
 ) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_search_semantic_internal(
-    regclass, text, int4, text[], real[], int4[], tid[]
+    regclass, text, int4, text[], real[], int4[], tid[], jsonb
 ) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_search_internal(
     regclass, text, text[], real[], int4, real[], boolean, text[],
-    boolean, boolean, int4[], tid[]
+    boolean, boolean, int4[], tid[], jsonb
 ) FROM PUBLIC;
 
 DROP FUNCTION IF EXISTS ii42_search_internal(

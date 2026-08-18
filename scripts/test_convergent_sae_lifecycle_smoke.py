@@ -432,6 +432,35 @@ def fetch_filtered_hits(
         ]
 
 
+def fetch_structured_filtered_hits(
+    connection: psycopg.Connection[Any],
+    query: str,
+    filters: dict[str, Any],
+    *,
+    limit: int = 100,
+) -> list[tuple[int, float]]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT source.id, hit.score::float8
+            FROM ii42_search(
+                'convergent_sae.docs_idx'::regclass,
+                %s,
+                %s::jsonb,
+                %s
+            ) AS hit
+            JOIN convergent_sae.docs AS source
+              ON source.ctid = hit.ctid
+            ORDER BY hit.score DESC, source.id
+            """,
+            (query, json.dumps(filters), limit),
+        )
+        return [
+            (int(row[0]), float(row[1]))
+            for row in cursor.fetchall()
+        ]
+
+
 def fetch_page_native_exactness_probe(
     connection: psycopg.Connection[Any],
     query: str,
@@ -1274,12 +1303,19 @@ def setup(
             'CREATE TABLE convergent_sae.docs ('
             'id int PRIMARY KEY, '
             'body text NOT NULL, '
-            'revision int NOT NULL DEFAULT 0'
+            'revision int NOT NULL DEFAULT 0, '
+            "categories text[] NOT NULL DEFAULT ARRAY['general']::text[], "
+            "source_name text NOT NULL DEFAULT ''"
             ') WITH (fillfactor = 50)'
         )
         cursor.executemany(
-            'INSERT INTO convergent_sae.docs (id, body) VALUES (%s, %s)',
-            INITIAL_ROWS,
+            'INSERT INTO convergent_sae.docs '
+            '(id, body, categories, source_name) VALUES (%s, %s, %s, %s)',
+            (
+                (*INITIAL_ROWS[0], ['database', 'systems'], 'NVIDIA Research'),
+                (*INITIAL_ROWS[1], ['retrieval'], 'PostgreSQL Journal'),
+                (*INITIAL_ROWS[2], ['archive'], 'Archive Proceedings'),
+            ),
         )
         cursor.execute(
             'CREATE INDEX docs_idx ON convergent_sae.docs '
@@ -1287,6 +1323,10 @@ def setup(
             'sae = true, '
             f'model_path = {sql_literal(str(model_path))}'
             ')'
+        )
+        cursor.execute(
+            'CREATE INDEX docs_categories_idx '
+            'ON convergent_sae.docs USING gin (categories)'
         )
         cursor.execute(
             'CREATE FUNCTION convergent_sae.test_query_page_native_topk('
@@ -1617,6 +1657,35 @@ def run_multicolumn_sae_contract_audit(
         raise AssertionError(
             'field-aware TID-filtered top-k changed weighted scores: '
             f'{expected_filtered_field_hits} != {filtered_field_hits}'
+        )
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT source.id, hit.score::float8
+            FROM ii42_search(
+                'convergent_multicol.docs_field_idx'::regclass,
+                'database maintenance',
+                ARRAY['title', 'body']::text[],
+                ARRAY[2.0, 3.0]::real[],
+                '{"id":{"eq":2}}'::jsonb,
+                1
+            ) AS hit
+            JOIN convergent_multicol.docs AS source
+              ON source.ctid = hit.ctid
+            ORDER BY hit.score DESC, source.id
+            """
+        )
+        structured_field_hits = [
+            (int(row[0]), float(row[1]))
+            for row in cursor.fetchall()
+        ]
+    if not same_hits(
+        expected_filtered_field_hits,
+        structured_field_hits,
+    ):
+        raise AssertionError(
+            'field-aware structured filter changed weighted scores: '
+            f'{expected_filtered_field_hits} != {structured_field_hits}'
         )
     for document_id in set(score_maps['weighted']):
         expected_score = (
@@ -1958,6 +2027,7 @@ def run_multicolumn_sae_contract_audit(
         'field_status': field_status,
         'field_hits': field_hits,
         'weighted_field_hits': weighted_field_hits,
+        'structured_field_hits': structured_field_hits,
         'field_reindexed_hits': field_reindexed_hits,
         'field_insert_hits': field_insert_hits,
         'field_insert_phases': field_insert_phases,
@@ -1991,7 +2061,8 @@ def run_same_transaction_audit(
     try:
         with connection.cursor() as cursor:
             cursor.execute(
-                'INSERT INTO convergent_sae.docs VALUES (900, %s)',
+                'INSERT INTO convergent_sae.docs (id, body) '
+                'VALUES (900, %s)',
                 (SAME_TRANSACTION_TEXT,),
             )
         visible_hits = fetch_hits(connection, SAME_TRANSACTION_TEXT)
@@ -2189,6 +2260,137 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 f'empty={empty_filtered_hits}'
             )
         gates['tid_filter_is_exact_within_the_allowed_snapshot'] = True
+
+        structured_cases = {
+            'eq': ({'id': {'eq': 3}}, [3]),
+            'in': ({'id': {'in': [1, 3]}}, [1, 3]),
+            'range': (
+                {'id': {'range': {'gte': 1, 'lt': 3}}},
+                [1, 2],
+            ),
+            'and': (
+                {
+                    'id': {'in': [1, 2, 3]},
+                    'revision': {'eq': 0},
+                },
+                [1, 2, 3],
+            ),
+            'overlap': (
+                {'categories': {'overlap': ['database']}},
+                [1],
+            ),
+            'ilike': (
+                {'source_name': {'ilike': '%research%'}},
+                [1],
+            ),
+            'ilike_any': (
+                {
+                    'source_name': {
+                        'ilike_any': ['%journal%', '%archive%'],
+                    },
+                },
+                [2, 3],
+            ),
+            'array_ilike_any': (
+                {'categories': {'ilike_any': ['%base%', '%archive%']}},
+                [1, 3],
+            ),
+            'range_and_overlap': (
+                {
+                    'id': {'range': {'gte': 1, 'lte': 2}},
+                    'categories': {'overlap': ['retrieval']}},
+                [2],
+            ),
+        }
+        for case_name, (filters, allowed_ids) in structured_cases.items():
+            expected = [
+                hit for hit in filtered_full_hits if hit[0] in allowed_ids
+            ]
+            observed = fetch_structured_filtered_hits(
+                connection,
+                INITIAL_ROWS[0][1],
+                filters,
+                limit=len(allowed_ids),
+            )
+            if not same_hits(expected, observed):
+                raise AssertionError(
+                    f'structured {case_name} filter changed subset ranking: '
+                    f'expected={expected}, observed={observed}'
+                )
+        empty_structured_hits = fetch_structured_filtered_hits(
+            connection,
+            INITIAL_ROWS[0][1],
+            {'id': {'in': []}},
+            limit=2,
+        )
+        if empty_structured_hits:
+            raise AssertionError(
+                'empty structured IN filter returned search hits: '
+                f'{empty_structured_hits}'
+            )
+        invalid_structured_cases = (
+            ({}, 'non-empty JSON object'),
+            ({'missing': {'eq': 1}}, 'does not exist'),
+            ({'id': {'contains': 1}}, 'unsupported ii42 filter operation'),
+            ({'id': {'overlap': [1]}}, 'must have an array type'),
+            ({'id': {'ilike': '%1%'}}, 'must have a string type'),
+            (
+                {'source_name': {'ilike_any': ['%journal%', 3]}},
+                'array of JSON strings',
+            ),
+            (
+                {'id': {'in': list(range(4097))}},
+                'accepts at most 4096 values',
+            ),
+            (
+                {'id': {'eq': 1, 'range': {'gte': 1}}},
+                'exactly one operation',
+            ),
+        )
+        for filters, expected_error in invalid_structured_cases:
+            try:
+                fetch_structured_filtered_hits(
+                    connection,
+                    INITIAL_ROWS[0][1],
+                    filters,
+                    limit=2,
+                )
+            except psycopg.Error as error:
+                if expected_error not in str(error):
+                    raise AssertionError(
+                        'unexpected structured filter validation error: '
+                        f'filters={filters}, error={error}'
+                    ) from error
+            else:
+                raise AssertionError(
+                    f'invalid structured filter was accepted: {filters}'
+                )
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT *
+                    FROM ii42_search(
+                        'convergent_sae.docs_idx'::regclass,
+                        %s,
+                        NULL::jsonb,
+                        2
+                    )
+                    """,
+                    (INITIAL_ROWS[0][1],),
+                )
+        except psycopg.Error as error:
+            if 'non-empty JSON object' not in str(error):
+                raise AssertionError(
+                    'unexpected null structured filter error: '
+                    f'{error}'
+                ) from error
+        else:
+            raise AssertionError('null structured filter was accepted')
+        gates['structured_filters_are_exact_within_the_allowed_snapshot'] = (
+            True
+        )
+        gates['structured_filters_reject_unsafe_or_ambiguous_shapes'] = True
 
         consistency_contract = run_consistency_contract_audit(
             connection,
@@ -2421,7 +2623,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         maintenance_guard = acquire_maintenance_lock(socket_dir, port)
         with connection.cursor() as cursor:
             cursor.execute(
-                'INSERT INTO convergent_sae.docs VALUES (4, %s)',
+                'INSERT INTO convergent_sae.docs (id, body) VALUES (4, %s)',
                 (INSERT_TEXT,),
             )
         insert_pending_status = fetch_status(connection)
@@ -2440,8 +2642,16 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             )
         insert_immediate_hits = fetch_hits(connection, INSERT_TEXT)
         insert_immediate_score = score_for_id(insert_immediate_hits, 4)
+        insert_filtered_hits = fetch_structured_filtered_hits(
+            connection,
+            INSERT_TEXT,
+            {'categories': {'overlap': ['general']}},
+            limit=1,
+        )
+        score_for_id(insert_filtered_hits, 4)
         gates['semantic_accelerator_mutation_invalidates_derived_path'] = True
         gates['insert_is_lexically_visible_before_inference'] = True
+        gates['insert_is_immediately_visible_to_structured_filters'] = True
         configured_budget = configure_maintenance_budget(connection, '1MB')
         if configured_budget != '1MB':
             raise AssertionError(
@@ -2841,7 +3051,9 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             )
             old_tid = str(cursor.fetchone()[0])
             cursor.execute(
-                'UPDATE convergent_sae.docs SET body = %s WHERE id = 4',
+                'UPDATE convergent_sae.docs '
+                "SET body = %s, categories = ARRAY['database']::text[] "
+                'WHERE id = 4',
                 (UPDATE_TEXT,),
             )
             cursor.execute(
@@ -2855,7 +3067,25 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         assert_pending_lexical_status(update_pending_status)
         update_immediate_hits = fetch_hits(connection, UPDATE_TEXT)
         score_for_id(update_immediate_hits, 4)
+        update_filtered_hits = fetch_structured_filtered_hits(
+            connection,
+            UPDATE_TEXT,
+            {'categories': {'overlap': ['database']}},
+            limit=2,
+        )
+        score_for_id(update_filtered_hits, 4)
+        stale_metadata_hits = fetch_structured_filtered_hits(
+            connection,
+            UPDATE_TEXT,
+            {'categories': {'overlap': ['general']}},
+            limit=2,
+        )
+        if any(row_id == 4 for row_id, _score in stale_metadata_hits):
+            raise AssertionError(
+                'structured filter retained the pre-update metadata tuple'
+            )
         gates['update_replaces_tid_and_is_immediately_visible'] = True
+        gates['structured_filters_follow_updated_mvcc_metadata'] = True
         release_maintenance_lock(maintenance_guard)
         maintenance_guard = None
 
@@ -2880,7 +3110,18 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             raise AssertionError(
                 'deleted document remained visible before VACUUM'
             )
+        delete_filtered_hits = fetch_structured_filtered_hits(
+            connection,
+            'obsolete archival semantic document',
+            {'id': {'eq': 3}},
+            limit=1,
+        )
+        if delete_filtered_hits:
+            raise AssertionError(
+                'structured filter returned a deleted MVCC tuple'
+            )
         gates['delete_is_hidden_by_mvcc_immediately'] = True
+        gates['structured_filters_hide_deleted_mvcc_tuples'] = True
 
         vacuum_with_session_maintenance_lock(
             maintenance_guard,
@@ -2902,6 +3143,16 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         if int(delete_status['generation']['sealed_docs']) != 3:
             raise AssertionError(
                 f'retirement did not converge to 3 docs: {delete_status}'
+            )
+        delete_settled_filtered_hits = fetch_structured_filtered_hits(
+            connection,
+            'obsolete archival semantic document',
+            {'id': {'eq': 3}},
+            limit=1,
+        )
+        if delete_settled_filtered_hits:
+            raise AssertionError(
+                'structured filter returned a retired document after VACUUM'
             )
         gates['vacuum_retirements_converge_without_rebuild'] = True
 

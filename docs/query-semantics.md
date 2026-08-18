@@ -150,39 +150,98 @@ Semantic-enabled search does not accept `weight_mask`.
 
 ## Filtering
 
-SAE-enabled indexes support exact filtered top-k over a TID set. Build the set
-from the indexed table in the same statement and snapshot, then pass it to the
-`tid[]` overload:
+SAE-enabled indexes support exact structured filtered top-k. Pass a JSON
+predicate to the same `ii42_search(...)` product entry point:
 
 ```sql
-WITH allowed AS MATERIALIZED (
-    SELECT COALESCE(array_agg(ctid), ARRAY[]::tid[]) AS tids
-    FROM docs
-    WHERE publish_date >= DATE '2026-01-01'
-      AND category = 'cs.LG'
-)
 SELECT source.id, source.body, hit.score
-FROM allowed
-CROSS JOIN LATERAL ii42_search(
+FROM ii42_search(
     'docs_body_idx'::regclass,
     'graph retrieval',
-    allowed.tids,
+    jsonb_build_object(
+        'publish_date', jsonb_build_object(
+            'range', jsonb_build_object('gte', '2026-01-01')
+        ),
+        'categories', jsonb_build_object(
+            'overlap', jsonb_build_array('cs.LG')
+        )
+    ),
     20
 ) AS hit
 JOIN docs AS source ON source.ctid = hit.ctid
 ORDER BY hit.score DESC, source.id;
 ```
 
-The scorer accumulates only documents in `allowed.tids`, so `k` is selected
-inside the filtered corpus rather than globally and then reduced by `WHERE`.
-This first filtered contract is intended for selective predicates and
-document-local chunk search. Query memory is proportional to the TID array
-plus a bounded decision cache, never corpus cardinality. Very broad sets still
-pay to materialize their TIDs; persistent scope postings are a later same-index
-optimization, not a separate lifecycle.
+Supported operations are:
+
+| Operation | JSON shape | Typical use |
+| --- | --- | --- |
+| `eq` | `{"document_id":{"eq":"..."}}` | document-local chunks, jurisdiction |
+| `in` | `{"journal":{"in":["A","B"]}}` | finite scopes |
+| `overlap` | `{"categories":{"overlap":["cs.LG"]}}` | PostgreSQL array metadata |
+| `ilike` | `{"journal":{"ilike":"%Lancet%"}}` | one text pattern |
+| `ilike_any` | `{"organizations":{"ilike_any":["%NVIDIA%","%Google%"]}}` | OR-list of text patterns |
+| `range` | `{"publish_date":{"range":{"gte":"2026-01-01"}}}` | date or numeric bounds |
+
+Columns are ANDed. Values are converted through the indexed table's actual row
+type, so applications do not pass SQL fragments or type names. Unknown columns,
+unknown operations, malformed values, and unsupported operand types fail
+closed. `ilike` and `ilike_any` accept PostgreSQL ILIKE patterns on string
+columns; on string-array columns they match individual elements. An empty
+`in`, `overlap`, or `ilike_any` set returns no rows. Collection operands are
+limited to 4,096 values so an application cannot accidentally turn one search
+call into an unbounded JSON expansion.
+
+The metadata predicate runs through PostgreSQL under the same statement
+snapshot. Add ordinary metadata indexes where selectivity warrants them, for
+example B-tree on `document_id`/date, GIN on exact category arrays, and
+trigram/expression indexes for selective ILIKE predicates. Those indexes remain
+PostgreSQL-owned and do not create a second II42 generation or worker.
+The resolver fetches TIDs in bounded SPI batches and stores one compact 64-bit
+key per match; it does not build a SQL `tid[]` value.
+
+For the Commons access patterns, use the following physical metadata indexes:
+
+| Scope | Filter | PostgreSQL index |
+| --- | --- | --- |
+| chunks in one document | `document_id` / `policy_ca_doc_id` `eq` | B-tree |
+| publication window | `publish_date` `range` | B-tree or BRIN |
+| partial-date interval overlap | `date_start` `lte` plus `date_end` `gte` | B-tree on both normalized bounds |
+| exact category membership | `categories` `overlap` | GIN array index |
+| fuzzy journal or organization | scalar `ilike` / `ilike_any` | `pg_trgm` GIN/GiST or an indexed normalized expression |
+
+Fuzzy matching over array elements is exact but cannot use an ordinary array
+GIN index. Prefer exact `overlap`; if fuzzy array matching is a frequent
+requirement, expose a normalized scalar/generated metadata column with a
+trigram index. This remains table metadata, not an II42 side index.
+Likewise, expression-heavy partial dates should be normalized into start/end
+metadata columns so two ordinary range predicates remain planner-visible.
+
+On a converged root with a current resident fold, membership reuses that
+shared fold's slot-to-TID table instead of reopening document-COW pages. A
+linked L0 or cache miss keeps the same exact result and falls back to the
+page-native document directory. This is one read hierarchy, not another
+filter lifecycle.
+
+If the metadata predicate matches `M` rows, the resolver stores `8 * M` bytes
+of TID keys and sorts them in place in `O(M log M)` time. PostgreSQL metadata
+index access precedes that step. The posting scorer then performs exact cached
+membership probes while traversing the normal query postings. This shape is
+deliberately optimized for `M << corpus_size`; it does not claim that a broad
+filter is cheaper than an unfiltered search.
+
+The scorer accumulates only matching documents, so `k` is selected inside the
+filtered corpus rather than globally and then reduced by `WHERE`. This is
+intended for selective predicates and document-local chunk search. Very broad
+filters still pay to enumerate their matching TIDs and should be benchmarked;
+use the ordinary unfiltered overload when the predicate covers the corpus.
 
 For an SAE-enabled field-aware index, use the overload with field names,
-weights, TIDs, and `k`. The field weights are applied before subset top-k.
+weights, filters, and `k`. Field weights are applied before subset top-k.
+
+The `tid[]` overload remains available when an application already owns an
+exact statement-local set. It has identical ranking semantics but exposes
+physical row identities directly.
 
 Heap TIDs are statement-local physical identities. Do not cache them across
 `VACUUM FULL`, `CLUSTER`, table rewrites, or similar physical rewrites. A null

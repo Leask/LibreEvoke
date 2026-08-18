@@ -8180,10 +8180,10 @@ ii42_page_query_positive_topk_filtered(
         query_len > UINT32_MAX ||
         k > visible_document_count ||
         (filter != NULL &&
-         ((filter->allowed_document_bitmap == NULL &&
-           filter->allows_document == NULL) ||
+          ((filter->allowed_document_bitmap == NULL &&
+            filter->allows_document == NULL) ||
           filter->document_slot_count !=
-              context->manifest.document_slot_count ||
+              context->root.next_document_slot ||
           filter->allowed_document_count >
               filter->document_slot_count ||
           k > filter->allowed_document_count)) ||

@@ -114,6 +114,7 @@ OBJS = \
     src/ii42_am_scan.o \
     src/ii42_am_sql.o \
     src/ii42_am_test_support.o \
+    src/ii42_filter.o \
     src/ii42_pg.o \
     src/ii42_pg_common.o \
     src/ii42_semantic.o \

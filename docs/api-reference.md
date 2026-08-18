@@ -61,6 +61,22 @@ SAE-enabled indexes expose exact subset-ranking overloads:
 ii42_search(
     index_name regclass,
     query_text text,
+    filters jsonb,
+    k int4 DEFAULT 10
+)
+
+ii42_search(
+    index_name regclass,
+    query_text text,
+    field_names text[],
+    field_weights real[],
+    filters jsonb,
+    k int4 DEFAULT 10
+)
+
+ii42_search(
+    index_name regclass,
+    query_text text,
     allowed_tids tid[],
     k int4 DEFAULT 10
 )
@@ -75,11 +91,24 @@ ii42_search(
 )
 ```
 
-These overloads compute top-k inside `allowed_tids`; they are not post-filter
-wrappers. Generate TIDs from the indexed table in the same SQL statement and
-snapshot. Null and empty sets return no rows. Do not persist TIDs across table
-rewrites. The first beta reserves this contract for SAE-enabled unified
-indexes; pure BM25 continues to use PostgreSQL's ordinary predicate path.
+The JSON overload is the application API. Filters are ANDed by column. Each
+column specifies exactly one operation: `eq`, `in`, `overlap`, `ilike`,
+`ilike_any`, or `range`; range accepts `gt`, `gte`, `lt`, and `lte` bounds.
+`ilike` accepts one PostgreSQL pattern and `ilike_any` accepts an OR-list of
+patterns; on a string-array column they match individual elements. PostgreSQL
+evaluates the predicate under the active MVCC snapshot and can use ordinary
+B-tree, GIN, BRIN, or suitable trigram/expression indexes on metadata columns.
+II42 then computes top-k inside the matching TIDs. This is predicate pushdown,
+not global top-k followed by SQL filtering. Collection operands are limited to
+4,096 values; use a selective table predicate rather than transporting a large
+application-owned ID list.
+
+The `tid[]` overload remains a low-level exact-set API. Generate TIDs in the
+same statement and do not persist them across table rewrites. Null and empty
+sets return no rows. Filter metadata is not copied into II42, so filtering adds
+no generation, mutation, worker, compaction, or fold lifecycle. The first beta
+reserves exact filtered top-k for SAE-enabled unified indexes; pure BM25
+continues to use PostgreSQL's ordinary predicate path.
 
 The default overload searches all fields with weight `1.0`. The field-aware
 overload searches the selected unique fields and applies each weight to the

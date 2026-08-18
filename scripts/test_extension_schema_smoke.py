@@ -251,12 +251,13 @@ def wrapper_smoke_sql(version_sql: str) -> str:
             'ext.ii42_encode_document_batch_internal(regclass,text[])',
             'ext.ii42_index_semantic_query_native_internal('
                 || 'regclass,integer[],real[],text[],real[],integer,text,'
-                || 'integer[],tid[])',
+                || 'integer[],tid[],jsonb)',
             'ext.ii42_search_semantic_internal('
-                || 'regclass,text,integer,text[],real[],integer[],tid[])',
+                || 'regclass,text,integer,text[],real[],integer[],tid[],'
+                || 'jsonb)',
             'ext.ii42_search_internal('
                 || 'regclass,text,text[],real[],integer,real[],boolean,'
-                || 'text[],boolean,boolean,integer[],tid[])'
+                || 'text[],boolean,boolean,integer[],tid[],jsonb)'
         ]
         LOOP
             function_oid := to_regprocedure(function_signature);

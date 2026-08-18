@@ -241,6 +241,16 @@ ALTER EXTENSION ii42 DROP FUNCTION ext.ii42_search(
 DROP FUNCTION ext.ii42_search(
     regclass, text, text[], real[], tid[], int4
 );
+ALTER EXTENSION ii42 DROP FUNCTION ext.ii42_search(
+    regclass, text, jsonb, int4
+);
+DROP FUNCTION ext.ii42_search(regclass, text, jsonb, int4);
+ALTER EXTENSION ii42 DROP FUNCTION ext.ii42_search(
+    regclass, text, text[], real[], jsonb, int4
+);
+DROP FUNCTION ext.ii42_search(
+    regclass, text, text[], real[], jsonb, int4
+);
 CREATE TABLE docs(id integer PRIMARY KEY, body text NOT NULL);
 INSERT INTO docs VALUES
     (1, 'semantic retrieval lifecycle'),

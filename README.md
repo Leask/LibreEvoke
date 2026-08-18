@@ -287,9 +287,10 @@ SELECT ii42_index_drop('docs_body_idx'::regclass);
 
 - Row-level security is not supported by `ii42_search(...)`; post-filtering a
   top-k result would be incomplete and unsafe.
-- SAE-enabled indexes support exact top-k inside a statement-local `tid[]`
-  filter set through the same `ii42_search(...)` API. This is intended for
-  selective metadata predicates and document-local chunk search.
+- SAE-enabled indexes support exact top-k inside a structured
+  `eq`/`in`/`overlap`/`ilike`/`ilike_any`/`range` predicate through the same
+  `ii42_search(...)` API. Statement-local `tid[]` remains a low-level exact-set
+  route.
 - A partitioned parent does not provide one globally ranked corpus. Query child
   indexes independently or use one unpartitioned search relation.
 - Parallel heap build, parallel AM scan, and parallel VACUUM discovery are not
