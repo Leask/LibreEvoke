@@ -39,6 +39,12 @@ typedef struct ii42_strmap
 
 typedef ii42_topk_item ii42_heap_item;
 
+typedef struct ii42_compact_topk_item
+{
+    float score;
+    uint32_t doc_id;
+} ii42_compact_topk_item;
+
 typedef void (*ii42_apply_weight_mask_fn)(
     float *scores,
     const float *weight_mask,
@@ -4778,6 +4784,48 @@ ii42_heap_item_is_better(
     return lhs->doc_id < rhs->doc_id;
 }
 
+static bool
+ii42_compact_topk_item_is_better(
+    const ii42_compact_topk_item *lhs,
+    const ii42_compact_topk_item *rhs
+)
+{
+    if (lhs->score > rhs->score)
+    {
+        return true;
+    }
+    if (lhs->score < rhs->score)
+    {
+        return false;
+    }
+    return lhs->doc_id < rhs->doc_id;
+}
+
+static int
+ii42_cmp_compact_topk_desc(const void *lhs, const void *rhs)
+{
+    const ii42_compact_topk_item *a = lhs;
+    const ii42_compact_topk_item *b = rhs;
+
+    if (a->score < b->score)
+    {
+        return 1;
+    }
+    if (a->score > b->score)
+    {
+        return -1;
+    }
+    if (a->doc_id < b->doc_id)
+    {
+        return -1;
+    }
+    if (a->doc_id > b->doc_id)
+    {
+        return 1;
+    }
+    return 0;
+}
+
 static void
 ii42_heap_item_init(
     ii42_heap_item *item,
@@ -6518,6 +6566,163 @@ ii42_topk_from_weighted_ids_mixed_retired_blockmax(
         );
 }
 
+static ii42_status
+ii42_topk_subset_compact(
+    const float *scores,
+    const uint32_t *candidate_doc_ids,
+    size_t num_candidate_doc_ids,
+    size_t k,
+    bool positive_only,
+    ii42_topk_result *result_out
+)
+{
+    ii42_compact_topk_item *items = NULL;
+    size_t result_capacity;
+    size_t buffer_capacity;
+    size_t buffer_len = 0;
+    size_t bytes;
+    size_t i;
+
+    result_capacity = k < num_candidate_doc_ids
+        ? k
+        : num_candidate_doc_ids;
+    if (result_capacity == 0)
+    {
+        memset(result_out, 0, sizeof(*result_out));
+        return II42_OK;
+    }
+    if (!ii42_checked_mul_size(
+            result_capacity,
+            2,
+            &buffer_capacity))
+    {
+        return II42_ERR_RANGE;
+    }
+    if (buffer_capacity > num_candidate_doc_ids)
+    {
+        buffer_capacity = num_candidate_doc_ids;
+    }
+    if (!ii42_checked_mul_size(
+            buffer_capacity,
+            sizeof(*items),
+            &bytes))
+    {
+        return II42_ERR_RANGE;
+    }
+    items = malloc(bytes);
+    if (items == NULL)
+    {
+        return II42_ERR_NOMEM;
+    }
+
+    for (i = 0; i < num_candidate_doc_ids; i++)
+    {
+        ii42_compact_topk_item item;
+
+        item.doc_id = candidate_doc_ids[i];
+        item.score = scores[item.doc_id];
+        if (positive_only && item.score <= 0.0f)
+        {
+            continue;
+        }
+        items[buffer_len++] = item;
+        if (buffer_len == result_capacity)
+        {
+            break;
+        }
+    }
+    if (buffer_len == 0)
+    {
+        free(items);
+        memset(result_out, 0, sizeof(*result_out));
+        return II42_OK;
+    }
+    qsort(
+        items,
+        buffer_len,
+        sizeof(*items),
+        ii42_cmp_compact_topk_desc
+    );
+
+    for (i++; i < num_candidate_doc_ids; i++)
+    {
+        ii42_compact_topk_item item;
+
+        item.doc_id = candidate_doc_ids[i];
+        item.score = scores[item.doc_id];
+        if ((positive_only && item.score <= 0.0f) ||
+            !ii42_compact_topk_item_is_better(
+                &item,
+                &items[result_capacity - 1]))
+        {
+            continue;
+        }
+        items[buffer_len++] = item;
+        if (buffer_len == buffer_capacity)
+        {
+            qsort(
+                items,
+                buffer_len,
+                sizeof(*items),
+                ii42_cmp_compact_topk_desc
+            );
+            buffer_len = result_capacity;
+        }
+    }
+    if (buffer_len > result_capacity)
+    {
+        qsort(
+            items,
+            buffer_len,
+            sizeof(*items),
+            ii42_cmp_compact_topk_desc
+        );
+        buffer_len = result_capacity;
+    }
+
+    memset(result_out, 0, sizeof(*result_out));
+    if (!ii42_checked_mul_size(
+            buffer_len,
+            sizeof(*result_out->doc_ids),
+            &bytes))
+    {
+        free(items);
+        return II42_ERR_RANGE;
+    }
+    result_out->doc_ids = malloc(bytes);
+    if (result_out->doc_ids == NULL)
+    {
+        free(items);
+        return II42_ERR_NOMEM;
+    }
+    if (!ii42_checked_mul_size(
+            buffer_len,
+            sizeof(*result_out->scores),
+            &bytes))
+    {
+        free(items);
+        free(result_out->doc_ids);
+        result_out->doc_ids = NULL;
+        return II42_ERR_RANGE;
+    }
+    result_out->scores = malloc(bytes);
+    if (result_out->scores == NULL)
+    {
+        free(items);
+        free(result_out->doc_ids);
+        result_out->doc_ids = NULL;
+        return II42_ERR_NOMEM;
+    }
+    for (i = 0; i < buffer_len; i++)
+    {
+        result_out->doc_ids[i] = items[i].doc_id;
+        result_out->scores[i] = items[i].score;
+    }
+    result_out->len = buffer_len;
+    free(items);
+    return II42_OK;
+}
+
 ii42_status
 ii42_topk_subset_with_tie_breaks(
     const float *scores,
@@ -6549,6 +6754,17 @@ ii42_topk_subset_with_tie_breaks(
     if (k == 0 || num_candidate_doc_ids == 0)
     {
         return II42_OK;
+    }
+    if (sorted && tie_break_keys == NULL)
+    {
+        return ii42_topk_subset_compact(
+            scores,
+            candidate_doc_ids,
+            num_candidate_doc_ids,
+            k,
+            positive_only,
+            result_out
+        );
     }
     if (sorted && k == num_candidate_doc_ids)
     {

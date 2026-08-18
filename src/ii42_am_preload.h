@@ -13,7 +13,8 @@ typedef enum ii42_am_preload_kind
     II42_AM_PRELOAD_UNIFIED_WARM = 4,
     II42_AM_PRELOAD_HOT_FOLD = 5,
     II42_AM_PRELOAD_DOCUMENT_LENGTHS = 6,
-    II42_AM_PRELOAD_VALIDATED_PAGES = 7
+    II42_AM_PRELOAD_VALIDATED_PAGES = 7,
+    II42_AM_PRELOAD_RESIDENT_FOLD = 8
 } ii42_am_preload_kind;
 
 typedef enum ii42_am_preload_reserve_result
@@ -61,6 +62,8 @@ typedef struct ii42_am_preload_status
     bool loading;
     bool hot_fold_current;
     bool hot_fold_loading;
+    bool resident_fold_current;
+    bool resident_fold_loading;
     bool candidate_fits_empty;
     bool has_free_slot;
     bool has_reusable_slot;
@@ -68,6 +71,7 @@ typedef struct ii42_am_preload_status
     Size arena_size;
     Size used;
     Size free_bytes;
+    Size resident_fold_bytes;
     Size candidate_bytes;
     Size reusable_bytes;
     uint32 entry_capacity;
@@ -79,6 +83,7 @@ typedef struct ii42_am_preload_status
     uint32 refcounted_entries;
     uint32 unified_warm_entries;
     uint32 hot_fold_entries;
+    uint32 resident_fold_entries;
     uint32 document_length_entries;
     uint32 validated_page_entries;
     uint64 relation_entry_evictions;
@@ -106,6 +111,11 @@ bool ii42_am_preload_exact_state(
 void ii42_am_preload_retire_obsolete(
     Relation index_relation,
     const ii42_am_meta_page *meta
+);
+void ii42_am_preload_rekey_generation(
+    Relation index_relation,
+    const ii42_am_meta_page *old_meta,
+    const ii42_am_meta_page *current_meta
 );
 void ii42_am_preload_retire_exact(
     Relation index_relation,
@@ -140,7 +150,7 @@ ii42_am_preload_reserve_result ii42_am_preload_reserve(
 void *ii42_am_preload_reservation_payload(
     ii42_am_preload_reservation *reservation
 );
-void ii42_am_preload_reservation_commit(
+bool ii42_am_preload_reservation_commit(
     ii42_am_preload_reservation *reservation
 );
 void ii42_am_preload_reservation_abort(

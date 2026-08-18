@@ -20,6 +20,7 @@ ii42_am_acquire_convergent_reader_fence_internal(
     const ii42_segment_read_root *build_root,
     const ii42_segment_manifest *old_manifest,
     bool require_fence,
+    uint32 reusable_block_limit,
     ii42_segment_page_reuse_arena *arena
 )
 {
@@ -27,6 +28,8 @@ ii42_am_acquire_convergent_reader_fence_internal(
     ii42_segment_read_root latest_root;
     BlockNumber physical_blocks;
     volatile bool relation_locked = false;
+    ii42_block_range *bounded_ranges = NULL;
+    size_t bounded_range_count = 0;
     bool prepared = false;
     ii42_status status;
 
@@ -68,10 +71,41 @@ ii42_am_acquire_convergent_reader_fence_internal(
                 physical_blocks >=
                     latest_root.published_block_high_watermark)
             {
+                if (old_manifest->retired_range_count > 0 &&
+                    reusable_block_limit > 0)
+                {
+                    uint32 remaining = reusable_block_limit;
+
+                    bounded_ranges = palloc0(
+                        old_manifest->retired_range_count *
+                            sizeof(*bounded_ranges)
+                    );
+                    for (uint32 range_index = 0;
+                         range_index < old_manifest->retired_range_count &&
+                         remaining > 0;
+                         range_index++)
+                    {
+                        const ii42_block_range *source =
+                            &old_manifest->retired_ranges[range_index];
+                        ii42_block_range *bounded =
+                            &bounded_ranges[bounded_range_count++];
+
+                        bounded->start_block = source->start_block;
+                        bounded->block_count = Min(
+                            source->block_count,
+                            remaining
+                        );
+                        remaining -= bounded->block_count;
+                    }
+                }
                 status = old_manifest->retired_range_count > 0
                     ? ii42_segment_page_reuse_arena_build_retired(
-                          old_manifest->retired_ranges,
-                          old_manifest->retired_range_count,
+                          bounded_ranges != NULL
+                              ? bounded_ranges
+                              : old_manifest->retired_ranges,
+                          bounded_ranges != NULL
+                              ? bounded_range_count
+                              : old_manifest->retired_range_count,
                           latest_root.published_block_high_watermark,
                           arena
                       )
@@ -106,6 +140,10 @@ ii42_am_acquire_convergent_reader_fence_internal(
     }
     PG_FINALLY();
     {
+        if (bounded_ranges != NULL)
+        {
+            pfree(bounded_ranges);
+        }
         if (relation_locked)
         {
             UnlockRelation(index_relation, AccessExclusiveLock);
@@ -133,6 +171,30 @@ ii42_am_acquire_convergent_reuse_arena(
         build_root,
         old_manifest,
         false,
+        0,
+        arena
+    );
+}
+
+bool
+ii42_am_acquire_convergent_reclamation_arena(
+    Relation index_relation,
+    const ii42_segment_read_root *build_root,
+    const ii42_segment_manifest *old_manifest,
+    uint32 block_limit,
+    ii42_segment_page_reuse_arena *arena
+)
+{
+    if (block_limit == 0)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 reclamation block limit")));
+    }
+    return ii42_am_acquire_convergent_reader_fence_internal(
+        index_relation,
+        build_root,
+        old_manifest,
+        false,
+        block_limit,
         arena
     );
 }
@@ -150,6 +212,7 @@ ii42_am_acquire_convergent_reader_fence(
         build_root,
         old_manifest,
         true,
+        0,
         arena
     );
 }

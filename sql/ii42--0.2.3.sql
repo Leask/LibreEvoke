@@ -419,6 +419,13 @@ AS $$
                         'shared_preload_reusable_bytes=([0-9]+)'
                     )
                 )[1]::int8,
+            'resident_fold_bytes',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_resident_fold_bytes=([0-9]+)'
+                    )
+                )[1]::int8,
             'refcounted_entries',
                 (
                     regexp_match(
@@ -438,6 +445,13 @@ AS $$
                     regexp_match(
                         raw_state,
                         'shared_preload_hot_fold_entries=([0-9]+)'
+                    )
+                )[1]::int4,
+            'resident_fold_entries',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_resident_fold_entries=([0-9]+)'
                     )
                 )[1]::int4,
             'document_length_entries',
@@ -466,6 +480,20 @@ AS $$
                     regexp_match(
                         raw_state,
                         'shared_hot_fold_loading=(true|false)'
+                    )
+                )[1]::boolean,
+            'resident_fold_current',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_resident_fold_current=(true|false)'
+                    )
+                )[1]::boolean,
+            'resident_fold_loading',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_resident_fold_loading=(true|false)'
                     )
                 )[1]::boolean,
             'resident',
@@ -743,7 +771,7 @@ AS 'MODULE_PATHNAME', 'ii42_index_shared_preload_resident'
 LANGUAGE C STABLE PARALLEL SAFE;
 
 COMMENT ON FUNCTION ii42_index_shared_preload_resident(regclass) IS
-'Return true when the exact current ii42 root has a shared warm marker.';
+'Return true when the exact current root has shared resident state or a warm marker.';
 
 CREATE FUNCTION ii42_index_preload(index_name regclass)
 RETURNS text
@@ -4412,7 +4440,6 @@ DECLARE
     partition_children jsonb;
     runtime_signature text;
     runtime_signature_error text;
-    artifact_validation_error text;
     signature_matches boolean := true;
     index_valid boolean := false;
     index_ready boolean := false;
@@ -4538,17 +4565,6 @@ BEGIN
             options->>'access_method';
     END IF;
 
-    IF COALESCE((options->>'sae_enabled')::boolean, false)
-        AND NULLIF(options->>'model_path', '') IS NOT NULL THEN
-        BEGIN
-            PERFORM ii42_index_checkout_validate_internal(
-                options->>'model_path'
-            );
-        EXCEPTION WHEN others THEN
-            artifact_validation_error := SQLERRM;
-        END;
-    END IF;
-
     SELECT to_jsonb(detail_row)
     INTO details
     FROM ii42_index_details(index_name) AS detail_row;
@@ -4595,7 +4611,6 @@ BEGIN
     IF COALESCE((options->>'sae_enabled')::boolean, false) THEN
         query_ready := index_valid
             AND index_ready
-            AND artifact_validation_error IS NULL
             AND COALESCE(
                 (options->>'semantic_configuration_ready')::boolean,
                 false
@@ -4608,8 +4623,6 @@ BEGIN
             AND signature_matches;
 
         blocker := CASE
-            WHEN artifact_validation_error IS NOT NULL
-                THEN 'model_artifact_invalid'
             WHEN NOT COALESCE(
                 (options->>'semantic_configuration_ready')::boolean,
                 false
@@ -4665,14 +4678,14 @@ BEGIN
         'generation', generation,
         'runtime_signature', runtime_signature,
         'runtime_signature_matches', signature_matches,
-        'model_artifacts_valid', CASE
+        'model_artifacts_valid', NULL,
+        'model_artifact_validation', CASE
             WHEN COALESCE((options->>'sae_enabled')::boolean, false)
-                THEN artifact_validation_error IS NULL
-            ELSE NULL
+                THEN 'explicit_audit_required'
+            ELSE 'not_applicable'
         END,
         'status_error', COALESCE(
             generation->>'error',
-            artifact_validation_error,
             runtime_signature_error,
             options->>'semantic_configuration_error'
         )
@@ -4685,6 +4698,76 @@ $ii42_comment$
 Inspect either bm25 or semantic through one product lifecycle API. The
 generation object reports the primary identity/BM25 payload, unified posting
 payload, and mutable delta section under one publication and rollback boundary.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_index_audit(index_name regclass)
+RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    status jsonb;
+    options jsonb;
+    generation jsonb;
+    generation_error text;
+    artifact_validation_error text;
+    artifacts_valid boolean;
+    sae_enabled boolean := false;
+BEGIN
+    status := ii42_index_status(index_name);
+    options := status->'options';
+    sae_enabled := COALESCE(
+        (options->>'sae_enabled')::boolean,
+        false
+    );
+
+    BEGIN
+        generation := ii42_index_generation_audit_internal(index_name);
+    EXCEPTION WHEN others THEN
+        generation_error := SQLERRM;
+        generation := jsonb_build_object('error', generation_error);
+    END;
+
+    IF sae_enabled AND NULLIF(options->>'model_path', '') IS NOT NULL THEN
+        BEGIN
+            PERFORM ii42_index_checkout_validate_internal(
+                options->>'model_path'
+            );
+            artifacts_valid := true;
+        EXCEPTION WHEN others THEN
+            artifacts_valid := false;
+            artifact_validation_error := SQLERRM;
+        END;
+    END IF;
+
+    RETURN jsonb_build_object(
+        'api_version', 'ii42_index_audit_v1',
+        'index_name', index_name::text,
+        'passed',
+            COALESCE((status->>'query_ready')::boolean, false)
+            AND COALESCE((generation->>'valid')::boolean, false)
+            AND generation_error IS NULL
+            AND (
+                NOT sae_enabled
+                OR artifacts_valid IS TRUE
+            ),
+        'status', status,
+        'generation', generation,
+        'model_artifacts_valid', artifacts_valid,
+        'model_artifact_error', artifact_validation_error,
+        'audit_error', COALESCE(
+            generation_error,
+            artifact_validation_error
+        )
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_index_audit(regclass) IS
+$ii42_comment$
+Run the explicit relation-sized integrity audit for an ii42 index. This walks
+the complete generation closure and, for SAE indexes, SHA-256 validates every
+model artifact. Use ii42_index_status for bounded readiness polling.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_index_drop(index_name regclass)

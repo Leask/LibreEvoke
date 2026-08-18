@@ -388,6 +388,58 @@ def assert_maintenance_worker_quiesce(
     )
 
 
+def set_maintenance_worker_limit(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+    limit: int,
+) -> None:
+    psql(
+        args,
+        pgdata,
+        port,
+        f'''
+        ALTER SYSTEM SET ii42.maintenance_worker_limit = {limit};
+        SELECT pg_reload_conf();
+        ''',
+    )
+    wait_for(
+        args.timeout,
+        lambda: psql(
+            args,
+            pgdata,
+            port,
+            'SHOW ii42.maintenance_worker_limit;',
+        ),
+        lambda value: value == str(limit),
+        f'maintenance worker limit {limit}',
+    )
+
+
+def maintain_until_converged(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+    index_name: str,
+) -> dict[str, Any]:
+    state: dict[str, Any] = {}
+
+    for _ in range(24):
+        psql(
+            args,
+            pgdata,
+            port,
+            'SELECT public.ii42_index_maintain('
+            f"'{index_name}'::regclass);",
+        )
+        state = json_state(args, pgdata, port, index_name)
+        if int(state['debt']['delta_records']) == 0:
+            return state
+    raise AssertionError(
+        f'index did not converge after direct maintenance: {state}'
+    )
+
+
 def run_oversized_exact_root_case(args: argparse.Namespace) -> None:
     workdir = Path(tempfile.mkdtemp(
         prefix='ii42_shared_lifecycle_miss_',
@@ -470,6 +522,14 @@ def run_oversized_exact_root_case(args: argparse.Namespace) -> None:
         if shared['unified_warm_entries'] < 1:
             raise AssertionError(
                 'convergent exact root has no unified warm entry: '
+                f'{state}'
+            )
+        if (
+            shared['resident_fold_current']
+            or int(shared['resident_fold_bytes']) != 0
+        ):
+            raise AssertionError(
+                'oversized root unexpectedly admitted a resident fold: '
                 f'{state}'
             )
         if RETIRED_SHARED_PRELOAD_FIELDS.intersection(shared):
@@ -639,6 +699,17 @@ def run_registry_isolation_case(args: argparse.Namespace) -> None:
             raise AssertionError(f'hot priority mismatch: {hot}')
         if warm['generation']['auto_preload_priority'] != 4:
             raise AssertionError(f'warm priority mismatch: {warm}')
+        if (
+            not hot['shared_preload']['resident_fold_current']
+            or not warm['shared_preload']['resident_fold_current']
+            or int(hot['shared_preload']['resident_fold_entries']) < 2
+            or int(hot['shared_preload']['resident_fold_bytes']) <= 0
+            or int(warm['shared_preload']['resident_fold_bytes']) <= 0
+        ):
+            raise AssertionError(
+                'marked small indexes did not publish exact resident folds: '
+                f'hot={hot}, warm={warm}'
+            )
 
         for index_name, table_name, term in (
             ('pressure_a_bm25_idx', 'pressure_a', 'alpha'),
@@ -703,6 +774,139 @@ def run_registry_isolation_case(args: argparse.Namespace) -> None:
             print(f'kept churn cluster at {workdir}')
 
 
+def run_resident_root_replacement_case(args: argparse.Namespace) -> None:
+    workdir = Path(tempfile.mkdtemp(
+        prefix='ii42_shared_resident_root_',
+        dir='/tmp',
+    ))
+    pgdata = workdir / 'pgdata'
+    port = free_port()
+
+    try:
+        init_cluster(args, pgdata, port, cache_mb=8)
+        require_extension(args, pgdata, port)
+        set_maintenance_worker_limit(args, pgdata, port, 0)
+        psql(
+            args,
+            pgdata,
+            port,
+            '''
+            CREATE TABLE resident_docs (
+                id int primary key,
+                tokens text[] not null
+            );
+            INSERT INTO resident_docs
+            SELECT gs, ARRAY['resident', 'stable', gs::text]
+            FROM generate_series(1, 1000) gs;
+            CREATE INDEX resident_docs_idx
+                ON resident_docs USING ii42 (tokens)
+                WITH (auto_preload = 0);
+            ''',
+        )
+        initial_preload = psql(
+            args,
+            pgdata,
+            port,
+            "SELECT public.ii42_index_preload("
+            "'resident_docs_idx'::regclass);",
+        )
+        initial = json_state(args, pgdata, port, 'resident_docs_idx')
+        if (
+            'tier=shared_resident_fold' not in initial_preload
+            or 'prewarm_scope=exact' not in initial_preload
+            or re.search(r'resident_bytes=([1-9][0-9]*)', initial_preload)
+                is None
+            or not initial['shared_preload']['resident_fold_current']
+            or int(initial['shared_preload']['resident_fold_bytes']) <= 0
+        ):
+            raise AssertionError(
+                'explicit preload did not publish an exact resident fold: '
+                f'preload={initial_preload}, state={initial}'
+            )
+        query_index(
+            args,
+            pgdata,
+            port,
+            'resident_docs_idx',
+            'resident_docs',
+            'resident',
+        )
+
+        psql(
+            args,
+            pgdata,
+            port,
+            '''
+            INSERT INTO resident_docs
+            SELECT gs, ARRAY['resident', 'replacement', gs::text]
+            FROM generate_series(1001, 1005) gs;
+            ''',
+        )
+        mutated = json_state(args, pgdata, port, 'resident_docs_idx')
+        if (
+            mutated['shared_preload']['resident_fold_current']
+            or int(mutated['debt']['delta_records']) == 0
+        ):
+            raise AssertionError(
+                'root mutation did not retire exact resident state: '
+                f'{mutated}'
+            )
+        query_index(
+            args,
+            pgdata,
+            port,
+            'resident_docs_idx',
+            'resident_docs',
+            'resident',
+        )
+
+        converged = maintain_until_converged(
+            args,
+            pgdata,
+            port,
+            'resident_docs_idx',
+        )
+        if converged['shared_preload']['resident_fold_current']:
+            raise AssertionError(
+                'maintenance unexpectedly retained an old exact-root fold: '
+                f'{converged}'
+            )
+        replacement_preload = psql(
+            args,
+            pgdata,
+            port,
+            "SELECT public.ii42_index_preload("
+            "'resident_docs_idx'::regclass);",
+        )
+        replacement = json_state(args, pgdata, port, 'resident_docs_idx')
+        if (
+            'tier=shared_resident_fold' not in replacement_preload
+            or not replacement['shared_preload']['resident_fold_current']
+            or int(replacement['shared_preload']['resident_fold_bytes']) <= 0
+            or int(replacement['debt']['delta_records']) != 0
+        ):
+            raise AssertionError(
+                'converged replacement root did not republish resident fold: '
+                f'preload={replacement_preload}, state={replacement}'
+            )
+        query_index(
+            args,
+            pgdata,
+            port,
+            'resident_docs_idx',
+            'resident_docs',
+            'replacement',
+        )
+        print('resident_root_initial=' + initial_preload)
+        print('resident_root_replacement=' + replacement_preload)
+    finally:
+        stop_cluster(args, pgdata)
+        if not args.keep:
+            shutil.rmtree(workdir, ignore_errors=True)
+        else:
+            print(f'kept resident-root cluster at {workdir}')
+
+
 def main() -> None:
     args = parse_args()
     if (args.extension_libdir is None) != (
@@ -721,6 +925,7 @@ def main() -> None:
 
     run_oversized_exact_root_case(args)
     run_registry_isolation_case(args)
+    run_resident_root_replacement_case(args)
     print('shared preload lifecycle closure passed')
 
 

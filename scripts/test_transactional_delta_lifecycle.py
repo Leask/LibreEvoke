@@ -91,8 +91,10 @@ def configure_cluster(
                 "'\n"
             )
         handle.write("ii42.shared_runtime_size = '64MB'\n")
-        # Per-index locks below isolate hint-driven workers. Keep unrelated
-        # periodic scans outside this test's execution window as well.
+        # This suite advances maintenance one action at a time. Disable
+        # hint-driven workers so they cannot rotate L0 before the test owns
+        # the per-index gate; automatic scheduling is covered separately.
+        handle.write("ii42.maintenance_worker_limit = 0\n")
         handle.write("ii42.maintenance_timer_interval_ms = '1h'\n")
         handle.write('max_prepared_transactions = 10\n')
         handle.write('max_worker_processes = 16\n')
@@ -291,7 +293,7 @@ def maintain_until_converged(
     connection: psycopg.Connection[Any],
     index_name: str,
     *,
-    max_attempts: int = 8,
+    max_attempts: int = 100,
 ) -> tuple[list[str], list[dict[str, Any]]]:
     results: list[str] = []
     statuses: list[dict[str, Any]] = []
@@ -314,6 +316,8 @@ def maintain_until_converged(
             and int(status['details']['delta_records']) == 0
         ):
             break
+        if 'reason=xid_horizon' in results[-1]:
+            time.sleep(0.05)
     else:
         raise AssertionError(
             f'{index_name} did not converge after {max_attempts} attempts: '
@@ -472,7 +476,11 @@ def main() -> None:
                 initial_generation = generation_id(initial_status)
                 sae_convergent = uses_convergent_segments(initial_status)
 
-                lock_connection = acquire_maintenance_lock(socket_dir, port)
+                lock_connection = wait_for_maintenance_lock(
+                    socket_dir,
+                    port,
+                    'docs_body_idx',
+                )
                 with connect(socket_dir, port) as connection:
                     prepare_insert(
                         connection,
@@ -547,7 +555,11 @@ def main() -> None:
                     'fast',
                     '-w',
                 ])
-                lock_connection = acquire_maintenance_lock(socket_dir, port)
+                lock_connection = wait_for_maintenance_lock(
+                    socket_dir,
+                    port,
+                    'docs_body_idx',
+                )
                 with connect(socket_dir, port) as observer:
                     restart_pending_status = index_status(observer)
                     restart_pending_ids = query_ids(
@@ -808,7 +820,11 @@ def main() -> None:
                     and 'rollback-prepared' not in compacted_rollback_ids
                 )
 
-                lock_connection = acquire_maintenance_lock(socket_dir, port)
+                lock_connection = wait_for_maintenance_lock(
+                    socket_dir,
+                    port,
+                    'docs_body_idx',
+                )
                 with connect(socket_dir, port) as writer:
                     with writer.cursor() as cursor:
                         cursor.execute(
@@ -958,7 +974,7 @@ def main() -> None:
                     )
                 mvcc_initial_generation = generation_id(mvcc_initial)
                 mvcc_convergent = uses_convergent_segments(mvcc_initial)
-                lock_connection = acquire_maintenance_lock(
+                lock_connection = wait_for_maintenance_lock(
                     socket_dir,
                     port,
                     'mvcc_docs_body_idx',
@@ -1257,7 +1273,7 @@ def main() -> None:
                     )
                 null_initial_generation = generation_id(null_initial)
                 null_convergent = uses_convergent_segments(null_initial)
-                lock_connection = acquire_maintenance_lock(
+                lock_connection = wait_for_maintenance_lock(
                     socket_dir,
                     port,
                     'null_docs_body_idx',
@@ -1485,7 +1501,7 @@ def main() -> None:
                 oversized_initial_generation = generation_id(
                     oversized_initial
                 )
-                lock_connection = acquire_maintenance_lock(
+                lock_connection = wait_for_maintenance_lock(
                     socket_dir,
                     port,
                     'oversized_docs_body_idx',
@@ -1693,7 +1709,7 @@ def main() -> None:
                 )
                 lock_connection = None
 
-                lock_connection = acquire_maintenance_lock(
+                lock_connection = wait_for_maintenance_lock(
                     socket_dir,
                     port,
                     'bm25_docs_body_idx',

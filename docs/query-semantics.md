@@ -78,9 +78,18 @@ Returned rows follow the statement snapshot:
 - `VACUUM (INDEX_CLEANUP ON)` supplies exact dead-TID retirement so corpus
   statistics and reusable storage converge.
 
-An old reader keeps its pinned root and snapshot while maintenance publishes a
-new descendant. A new reader sees the current committed root and visible L0
-frontier. Query execution never mixes roots.
+One search statement pins its root and heap snapshot while maintenance
+publishes a new descendant. A later statement sees the then-current committed
+root and visible L0 frontier. Query execution never mixes roots within one
+statement.
+
+II-42 does not retain a historical ranking root for every transaction
+snapshot. Two statements in one long `REPEATABLE READ` transaction therefore
+keep identical heap visibility but may use different current index roots and
+corpus statistics after concurrent commits. That can change scores or top-k
+membership, but snapshot-invisible tuple versions are still rejected. An
+application that requires ranking to remain fixed across statements must
+materialize the first statement's results.
 
 ## Ordering And Ties
 

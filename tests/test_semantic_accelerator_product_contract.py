@@ -21,8 +21,8 @@ SEGMENT_PAGES = (ROOT / 'src' / 'ii42_segment_pages.c').read_text(
 
 def test_promoted_accelerator_policy_is_the_product_default() -> None:
     for required in (
-        '#define II42_SEMANTIC_ACCELERATOR_POLICY_COMPACT_FORWARD_INT8',
-        'II42_SEMANTIC_ACCELERATOR_POLICY_COMPACT_FORWARD_INT8',
+        '#define II42_SEMANTIC_ACCELERATOR_POLICY_BOUNDED_FORWARD_INT8',
+        'II42_SEMANTIC_ACCELERATOR_POLICY_BOUNDED_FORWARD_INT8',
         'II42_SEMANTIC_ACCELERATOR_RETAINED_DOCUMENT_CAP UINT32_C(64)',
     ):
         assert required in DIRECTORY
@@ -86,6 +86,28 @@ def test_retirement_and_reachability_own_every_accelerator_child() -> None:
         assert required in SEGMENT_PAGES
 
 
+def test_large_single_accelerator_retirement_is_reclaimable() -> None:
+    for required in (
+        '#define II42_AM_RECLAIM_RETIRED_RANGE_THRESHOLD UINT32_C(16)',
+        '#define II42_AM_RECLAIM_ACTION_BLOCK_BUDGET UINT32_C(8192)',
+        '#define II42_AM_RECLAIM_RETIRED_BLOCK_THRESHOLD',
+        'ii42_am_retired_reclamation_due(',
+        'range_blocks >= II42_AM_RECLAIM_RETIRED_BLOCK_THRESHOLD -',
+        'if (!ii42_am_retired_reclamation_due(&old_manifest))',
+        'ii42_am_acquire_convergent_reclamation_arena(',
+        'II42_AM_RECLAIM_ACTION_BLOCK_BUDGET,',
+        'due = ii42_am_retired_reclamation_due(&manifest);',
+    ):
+        assert required in AM
+
+    for required in (
+        'ii42_segment_pages_prepare_cow_reclaim_ranges(',
+        'owner_manifest_id <= manifest->manifest_id',
+        'ii42_flag_matches_inherited_object_ref(',
+    ):
+        assert required in SEGMENT_PAGES or required in SEGMENTS
+
+
 def test_large_root_residual_workspace_fails_closed() -> None:
     for required in (
         'II42_PAGE_QUERY_TERM_AT_A_TIME_LIMIT / sizeof(float)',
@@ -93,3 +115,18 @@ def test_large_root_residual_workspace_fails_closed() -> None:
         'ii42_test_semantic_accelerator_summarize_residual_candidates',
     ):
         assert required in PAGE_QUERY
+
+
+def test_residual_lexical_candidates_use_the_product_bm25_score() -> None:
+    for required in (
+        'residual_lexical_neutral',
+        'context->resident_document_lengths == NULL',
+        'context->resident_document_length_count !=',
+        'ii42_score_tfc(',
+        'context->resident_document_lengths[',
+        'residual_idf * tfc',
+    ):
+        assert required in PAGE_QUERY
+
+    assert 'ii42_am_attach_page_native_document_lengths(' in AM
+    assert '&cleanup->document_lengths_lease' in AM

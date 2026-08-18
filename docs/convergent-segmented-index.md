@@ -2,7 +2,7 @@
 
 Status: implemented and beta-qualified product architecture
 
-Design version: 1.58
+Design version: 1.59
 
 Baseline tag: `ii42-pre-convergent-segments-20260730`
 
@@ -34,7 +34,7 @@ heap rows
 checked root -> COW identity/catalog -> immutable segments and folds
                                                         |
                                                         v
-                                  one page-native scorer and top-k
+                                  one exact scorer and top-k
 ```
 
 ### Converged Architecture
@@ -66,7 +66,7 @@ flowchart LR
     MERGED["Compacted immutable extents"]
     ROOT["Checked metapage and immutable manifest<br/>COW term and document directories"]
     STREAM["One logical unified posting stream<br/>folded prefix + immutable extents + exact L0 tail"]
-    QUERY["One page-native query path<br/>global pruning + single accumulator + one top-k"]
+    QUERY["One exact query path<br/>shared resident or page-native<br/>single accumulator + one top-k"]
     ADMIN["Explicit REINDEX or full fold<br/>administrator-only, not required for convergence"]
 
     L0 -. "pending identity" .-> SEM
@@ -1759,10 +1759,13 @@ and semantic convergence, records the exact source-root checksum in the same
 manifest, and publishes the directory, term geometry, and forward rows in one
 atomic root transition.
 
-Current policy 3 uses compact v4 signed-int8 forward rows, at most 64 seed
+Current policy 4 uses compact v4 signed-int8 forward rows, at most 64 seed
 documents per selected term, a `0.7` cluster heap factor, `64x` candidate
 headroom, bounded residual candidates, and cross-term residual accumulation.
 Every retained candidate is scored from its complete unified forward row.
+Publication reads one source term at a time and spills its document transpose
+to PostgreSQL temporary files, so builder RSS is not proportional to total
+corpus postings.
 The accepted bounded route is therefore the default when its policy and root
 identity are current; a caller may explicitly request the packed exact route.
 
@@ -1772,6 +1775,12 @@ admission failure selects exact packed scoring. Root successors clear the
 accelerator reference, while retirement and deep reachability include its
 directory and every term and forward child. The worker may later rebuild it
 from already encoded postings; unchanged documents are never inferred again.
+Reclamation is due when either the normal range-count threshold or 64 MiB of
+retired blocks accumulates, and one action returns at most 64 MiB. One
+contiguous multi-gigabyte accelerator therefore converges incrementally without
+holding the reader fence for its complete size. The identity successor carries
+the current accelerator when its authority checksum is unchanged, so reclaim
+does not create an accelerator publication loop or an exact-route interval.
 
 Exact cross-term residual accumulation requires one float per document and is
 bounded by the 64 MiB query working set, or about 16.8 million document slots.
@@ -2091,18 +2100,24 @@ Shared memory contains only:
 - manifest and directory warm metadata;
 - bounded model runtime state, currently governed by runtime ABI version 26;
 - bounded query workspaces;
-- optional immutable hot-term cache metadata.
+- optional immutable hot-term cache metadata;
+- optional pointer-free exact-root resident folds for selected converged BM25
+  or SAE indexes.
 
 No backend owns a corpus-sized private copy. No segment fanout path
 materializes all base documents. Memory admission has hard per-index and global
 budgets with measurable eviction.
 
-A small BM25-only index may use the documented bounded backend-local
-compatibility path when the shared tier is unavailable. Semantic-enabled
-indexes have no such fallback: tokenizer/model sessions, inference queues,
-exact-root registries, and derived residency belong to postmaster-started
-shared workers, and semantic search fails closed when that service is absent.
-Relation pages remain posting authority in both modes.
+A converged index selected by `auto_preload > 0`, or explicitly preloaded, may
+publish one exact-root fold when its complete measured image fits the global
+shared arena. BM25 and SAE use the same pointer-free format and scorer; no
+backend owns a corpus-sized private copy. Mutation invalidates attachment by
+root identity, page-native scoring remains exact during drift, and the existing
+preload worker republishes after convergence. Large or unmarked indexes stay
+page-native. A bounded backend-local pure-BM25 snapshot remains only as a
+subordinate fallback when postmaster shared runtime is entirely unavailable.
+If shared runtime exists, BM25 and SAE both use resident-fold or page-native
+execution. Relation pages remain posting authority in every mode.
 
 The sole backend-local semantic exception is a bounded transaction-scoped
 read-your-writes view. It is released at transaction cleanup and cannot become

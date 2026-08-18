@@ -453,6 +453,11 @@ def run_cpp_runtime_server_probe(
             )
         run_accelerator_dispatcher_probe(dsn, base_url)
         run_accelerator_resilience_probe(dsn, base_url)
+        run_accelerator_build_cancellation_probe(
+            dsn,
+            base_url,
+            model_path,
+        )
     finally:
         process.terminate()
         try:
@@ -465,6 +470,8 @@ def run_cpp_runtime_server_probe(
 def accelerator_proxy(
     base_url: str,
     bind_port: int = 0,
+    response_chunk_bytes: int = 0,
+    response_chunk_delay_s: float = 0.0,
 ) -> tuple[
     http.server.ThreadingHTTPServer,
     threading.Thread,
@@ -496,7 +503,18 @@ def accelerator_proxy(
             self.send_header('Content-Type', 'application/json')
             self.send_header('Content-Length', str(len(body)))
             self.end_headers()
-            self.wfile.write(body)
+            chunk_bytes = int(self.server.response_chunk_bytes)
+            if 0 < chunk_bytes < len(body):
+                try:
+                    self.wfile.write(body[:chunk_bytes])
+                    self.wfile.flush()
+                    self.server.partial_response_event.set()
+                    time.sleep(float(self.server.response_chunk_delay_s))
+                    self.wfile.write(body[chunk_bytes:])
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+            else:
+                self.wfile.write(body)
 
         def log_message(self, format: str, *args: object) -> None:
             return
@@ -507,10 +525,122 @@ def accelerator_proxy(
     )
     server.request_count = 0
     server.request_lock = threading.Lock()
+    server.partial_response_event = threading.Event()
+    server.response_chunk_bytes = response_chunk_bytes
+    server.response_chunk_delay_s = response_chunk_delay_s
     host, port = server.server_address
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     return server, thread, f'http://{host}:{port}'
+
+
+def run_accelerator_build_cancellation_probe(
+    dsn: str,
+    base_url: str,
+    model_path: Path,
+) -> None:
+    proxy, thread, proxy_url = accelerator_proxy(
+        base_url,
+        response_chunk_bytes=64,
+        response_chunk_delay_s=1.0,
+    )
+    config = json.dumps(
+        [{'url': proxy_url, 'weight': 8, 'max_batch_size': 4}],
+        separators=(',', ':'),
+    )
+    escaped_config = config.replace("'", "''")
+    escaped_model_path = str(model_path).replace("'", "''")
+    victim = psycopg.connect(dsn, autocommit=True)
+    control = psycopg.connect(dsn, autocommit=True)
+
+    try:
+        with control.cursor() as cursor:
+            cursor.execute(
+                f"ALTER SYSTEM SET ii42.runtime_accelerators = "
+                f"'{escaped_config}'"
+            )
+            cursor.execute('SELECT pg_reload_conf()')
+            wait_accelerator_service_count(cursor, 1)
+            cursor.execute(
+                """
+                CREATE TABLE accelerator_cancel_docs (
+                    id int PRIMARY KEY,
+                    body text NOT NULL
+                )
+                """
+            )
+            cursor.execute(
+                """
+                INSERT INTO accelerator_cancel_docs
+                SELECT value,
+                       'accelerator cancellation document ' || value || ' ' ||
+                       repeat('partial response ownership sentinel ', 8)
+                FROM pg_catalog.generate_series(1, 2048) AS value
+                """
+            )
+        with victim.cursor() as cursor:
+            cursor.execute('SELECT pg_backend_pid()')
+            victim_pid = int(cursor.fetchone()[0])
+
+        def build_index() -> None:
+            with victim.cursor() as cursor:
+                cursor.execute(
+                    f"""
+                    CREATE INDEX accelerator_cancel_docs_idx
+                    ON accelerator_cancel_docs
+                    USING ii42 (body)
+                    WITH (
+                        sae = true,
+                        model_path = '{escaped_model_path}'
+                    )
+                    """
+                )
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+            build = executor.submit(build_index)
+            if not proxy.partial_response_event.wait(timeout=30):
+                raise AssertionError(
+                    'SAE build did not receive a partial accelerator response'
+                )
+            time.sleep(0.1)
+            with control.cursor() as cursor:
+                cursor.execute('SELECT pg_cancel_backend(%s)', (victim_pid,))
+                if cursor.fetchone()[0] is not True:
+                    raise AssertionError('failed to cancel partial SAE build')
+            try:
+                build.result(timeout=30)
+            except psycopg.errors.QueryCanceled:
+                pass
+            except psycopg.Error as exc:
+                raise AssertionError(
+                    'SAE build cancellation replaced QueryCanceled with '
+                    f'{exc.sqlstate}: {exc}'
+                ) from exc
+            else:
+                raise AssertionError('partial SAE build ignored cancellation')
+
+        with victim.cursor() as cursor:
+            cursor.execute('SELECT 1')
+            if cursor.fetchone()[0] != 1:
+                raise AssertionError('canceled build backend is unusable')
+        with control.cursor() as cursor:
+            cursor.execute(
+                "SELECT pg_catalog.to_regclass("
+                "'accelerator_cancel_docs_idx')"
+            )
+            if cursor.fetchone()[0] is not None:
+                raise AssertionError('canceled CREATE INDEX left an artifact')
+            cursor.execute('DROP TABLE accelerator_cancel_docs CASCADE')
+    finally:
+        victim.close()
+        with control.cursor() as cursor:
+            cursor.execute('ALTER SYSTEM RESET ii42.runtime_accelerators')
+            cursor.execute('SELECT pg_reload_conf()')
+            wait_accelerator_service_count(cursor, 0)
+        control.close()
+        proxy.shutdown()
+        proxy.server_close()
+        thread.join(timeout=5)
 
 
 def wait_accelerator_service_count(
@@ -2407,8 +2537,11 @@ def run_semantic_product_contract_probe(
                     'docs_body_idx'::regclass
                 ) AS details
                 CROSS JOIN LATERAL (
-                    SELECT ii42_index_status(
-                        'docs_body_idx'::regclass
+                    SELECT jsonb_build_object(
+                        'generation',
+                        ii42_index_generation_audit_internal(
+                            'docs_body_idx'::regclass
+                        )
                     ) AS status
                 ) AS current_status
                 """
@@ -3389,6 +3522,11 @@ def run_semantic_generation_reuse_probe(
                     SELECT
                         ii42_index_status(
                             'semantic_reuse_docs_idx'::regclass
+                        ) || jsonb_build_object(
+                            'generation',
+                            ii42_index_generation_audit_internal(
+                                'semantic_reuse_docs_idx'::regclass
+                            )
                         ),
                         pages
                     FROM ii42_index_details(
@@ -3416,14 +3554,16 @@ def run_semantic_generation_reuse_probe(
                 )
                 return {int(row[0]) for row in cursor.fetchall()}
 
-        initial_status, _ = status_and_pages()
-        previous_generation = initial_status['generation']['generation_id']
         saw_reuse = False
         saw_truncate = False
 
         for cycle in range(1, 5):
             acquire_lock()
             try:
+                locked_status, _ = status_and_pages()
+                cycle_generation = locked_status['generation'][
+                    'generation_id'
+                ]
                 before_insert = wait_runtime_idle()
                 with worker_conn.cursor() as cursor:
                     cursor.execute(
@@ -3464,7 +3604,7 @@ def run_semantic_generation_reuse_probe(
                     f'semantic reuse committed cycle {cycle}'
                 )
                 if (
-                    pending_generation['generation_id'] != previous_generation
+                    pending_generation['generation_id'] != cycle_generation
                     or not pending_generation['atomic']
                     or not pending_generation['valid']
                     or int(pending_status['details']['pending_writes']) < 1
@@ -3508,7 +3648,7 @@ def run_semantic_generation_reuse_probe(
                 compaction_results,
             )
             after_compaction = wait_runtime_idle()
-            _, relation_pages = status_and_pages()
+            converged_status, relation_pages = status_and_pages()
             generation = converged_status['generation']
             primary = generation['primary']
             physical_blocks = int(primary['physical_blocks'])
@@ -3525,7 +3665,7 @@ def run_semantic_generation_reuse_probe(
                 or after_compaction - before_completion != 1
                 or not generation['atomic']
                 or not generation['valid']
-                or generation['generation_id'] == previous_generation
+                or generation['generation_id'] == cycle_generation
                 or int(generation['docs']) != expected_docs
                 or int(generation['posting']['record_count']) != expected_docs
                 or not bool(
@@ -3556,8 +3696,6 @@ def run_semantic_generation_reuse_probe(
                 or 'reason=unpublished_tail_truncated'
                     in maintenance_summary
             )
-            previous_generation = generation['generation_id']
-
         if not saw_reuse:
             raise AssertionError(
                 'unified generations did not reuse retired storage: '

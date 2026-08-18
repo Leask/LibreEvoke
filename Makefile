@@ -108,6 +108,7 @@ OBJS = \
     src/ii42_am_mutation.o \
     src/ii42_am_options.o \
     src/ii42_am_preload.o \
+    src/ii42_am_resident_fold.o \
     src/ii42_am_reclamation.o \
     src/ii42_am_scheduler.o \
     src/ii42_am_scan.o \

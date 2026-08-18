@@ -9,6 +9,9 @@
 #include "ii42_core.h"
 #include "ii42_segment_pages.h"
 
+#define II42_AM_ACCELERATOR_SORT_MEMORY_MAX_KB \
+    (UINT64_C(1024) * 1024)
+
 extern double ii42_test_semantic_accelerator_posting_mass;
 
 /*
@@ -19,7 +22,7 @@ extern double ii42_test_semantic_accelerator_posting_mass;
 bool ii42_am_prepare_converged_accelerator(
     Relation index_relation,
     const ii42_segment_read_root *root,
-    const ii42_segment_storage_snapshot *snapshot,
+    const ii42_segment_query_context *context,
     ii42_segment_page_reuse_arena *reuse_arena,
     volatile bool *reader_fence_locked_out,
     ii42_segment_manifest *next_manifest,

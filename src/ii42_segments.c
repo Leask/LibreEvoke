@@ -2439,7 +2439,7 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
     if ((has_semantic_accelerator &&
          ((manifest->flags & II42_SEGMENT_MANIFEST_FLAG_SAE) == 0 ||
           manifest->parent_manifest_id == 0 ||
-          !ii42_flag_matches_object_ref(
+          !ii42_flag_matches_inherited_object_ref(
               manifest->flags,
               II42_SEGMENT_MANIFEST_FLAG_SEMANTIC_ACCELERATOR,
               &manifest->semantic_accelerator_directory,

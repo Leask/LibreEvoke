@@ -5,8 +5,17 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "catalog/pg_type_d.h"
+#include "executor/executor.h"
+#include "executor/tuptable.h"
+#include "funcapi.h"
+#include "miscadmin.h"
+#include "parser/parse_oper.h"
+#include "storage/buffile.h"
 #include "utils/backend_status.h"
+#include "utils/lsyscache.h"
 #include "utils/memutils.h"
+#include "utils/tuplesort.h"
 
 #include "ii42_am_accelerator.h"
 #include "ii42_am_reclamation.h"
@@ -93,7 +102,11 @@ typedef struct ii42_am_accelerator_source
     size_t term_size;
     uint8 *forward_bytes;
     size_t forward_size;
+    BufFile *forward_file;
+    int *document_file_numbers;
+    off_t *document_file_offsets;
     ii42_am_accelerator_forward_entry *forward_entries;
+    uint64 forward_capacity;
     uint32 *chunk_offsets;
     uint32 *chunk_term_ids;
     uint8 *chunk_operations;
@@ -121,24 +134,18 @@ ii42_am_accelerator_source_free(ii42_am_accelerator_source *source)
     free(source->view_impacts);
     free(source->term_bytes);
     free(source->forward_bytes);
+    if (source->forward_file != NULL)
+    {
+        BufFileClose(source->forward_file);
+    }
+    free(source->document_file_numbers);
+    free(source->document_file_offsets);
     free(source->forward_entries);
     free(source->chunk_offsets);
     free(source->chunk_term_ids);
     free(source->chunk_operations);
     free(source->chunk_contributions);
     ii42_am_accelerator_source_init(source);
-}
-
-static int
-ii42_am_accelerator_compare_forward_entry(
-    const void *left,
-    const void *right
-)
-{
-    const ii42_am_accelerator_forward_entry *a = left;
-    const ii42_am_accelerator_forward_entry *b = right;
-
-    return (a->sort_key > b->sort_key) - (a->sort_key < b->sort_key);
 }
 
 static bool
@@ -375,11 +382,74 @@ ii42_am_accelerator_choose_document_shift(
 }
 
 static ii42_status
-ii42_am_accelerator_finalize_forward(
-    ii42_am_accelerator_source *source
+ii42_am_accelerator_load_forward_range(
+    ii42_am_accelerator_source *source,
+    uint32 first_document,
+    uint32 document_count,
+    uint64 *posting_count_out
 )
 {
-    uint32 *document_frequencies = NULL;
+    uint64 first_posting;
+    uint64 last_posting;
+    uint64 posting_count;
+
+    if (source == NULL || source->forward_file == NULL ||
+        source->document_file_numbers == NULL ||
+        source->document_file_offsets == NULL || posting_count_out == NULL ||
+        first_document >= source->document_count || document_count == 0 ||
+        document_count > source->document_count - first_document)
+    {
+        return II42_ERR_INVALID;
+    }
+    first_posting = source->document_offsets[first_document];
+    last_posting = source->document_offsets[first_document + document_count];
+    if (last_posting < first_posting ||
+        last_posting - first_posting > SIZE_MAX /
+            sizeof(*source->forward_entries))
+    {
+        return II42_ERR_RANGE;
+    }
+    posting_count = last_posting - first_posting;
+    if (posting_count > source->forward_capacity)
+    {
+        ii42_am_accelerator_forward_entry *next_entries = realloc(
+            source->forward_entries,
+            (size_t) posting_count * sizeof(*next_entries)
+        );
+
+        if (next_entries == NULL)
+        {
+            return II42_ERR_NOMEM;
+        }
+        source->forward_entries = next_entries;
+        source->forward_capacity = posting_count;
+    }
+    if (BufFileSeek(
+            source->forward_file,
+            source->document_file_numbers[first_document],
+            source->document_file_offsets[first_document],
+            SEEK_SET) != 0)
+    {
+        return II42_ERR_FORMAT;
+    }
+    if (posting_count > 0)
+    {
+        BufFileReadExact(
+            source->forward_file,
+            source->forward_entries,
+            (size_t) posting_count * sizeof(*source->forward_entries)
+        );
+    }
+    *posting_count_out = posting_count;
+    return II42_OK;
+}
+
+static ii42_status
+ii42_am_accelerator_finalize_forward(
+    ii42_am_accelerator_source *source,
+    const uint32 *document_frequencies
+)
+{
     int32 *selected_map = NULL;
     ii42_am_accelerator_retained_document *retained_documents = NULL;
     uint32 *retained_counts = NULL;
@@ -387,57 +457,10 @@ ii42_am_accelerator_finalize_forward(
     float actual_mass = 0.0f;
     ii42_status status = II42_OK;
 
-    document_frequencies = calloc(
-        source->vocab_size,
-        sizeof(*document_frequencies)
-    );
-    if (document_frequencies == NULL)
+    if (source == NULL || document_frequencies == NULL ||
+        source->forward_file == NULL)
     {
-        return II42_ERR_NOMEM;
-    }
-    for (uint32 document = 0; document < source->document_count; document++)
-    {
-        uint64 start = source->document_offsets[document];
-        uint64 end = source->document_offsets[document + 1U];
-
-        if (end < start || end - start > SIZE_MAX)
-        {
-            status = II42_ERR_RANGE;
-            goto cleanup;
-        }
-        if (end > start)
-        {
-            qsort(
-                &source->forward_entries[start],
-                (size_t) (end - start),
-                sizeof(*source->forward_entries),
-                ii42_am_accelerator_compare_forward_entry
-            );
-            for (uint64 position = start; position < end;)
-            {
-                uint32 term_id;
-                double contribution;
-
-                status = ii42_am_accelerator_next_forward_term(
-                    source,
-                    end,
-                    &position,
-                    &term_id,
-                    &contribution
-                );
-                if (status != II42_OK || term_id >= source->vocab_size ||
-                    document_frequencies[term_id] == UINT32_MAX)
-                {
-                    status = status == II42_OK ? II42_ERR_RANGE : status;
-                    goto cleanup;
-                }
-                if (contribution <= 0.0)
-                {
-                    continue;
-                }
-                document_frequencies[term_id]++;
-            }
-        }
+        return II42_ERR_INVALID;
     }
     status = ii42_am_accelerator_choose_document_shift(source);
     if (status != II42_OK)
@@ -499,43 +522,78 @@ ii42_am_accelerator_finalize_forward(
 
         selected_map[term_id] = (int32) selected;
     }
-    for (uint32 document = 0; document < source->document_count; document++)
+    for (uint32 first_document = 0;
+         first_document < source->document_count;
+         first_document += source->documents_per_chunk)
     {
-        uint64 position = source->document_offsets[document];
-        uint64 end = source->document_offsets[document + 1U];
+        uint32 document_count = Min(
+            source->documents_per_chunk,
+            source->document_count - first_document
+        );
+        uint64 first_posting = source->document_offsets[first_document];
+        uint64 posting_count;
 
-        while (position < end)
+        status = ii42_am_accelerator_load_forward_range(
+            source,
+            first_document,
+            document_count,
+            &posting_count
+        );
+        if (status != II42_OK)
         {
-            uint32 term_id;
-            double contribution;
-            int32 selected;
+            goto cleanup;
+        }
+        for (uint32 document_offset = 0;
+             document_offset < document_count;
+             document_offset++)
+        {
+            uint32 document = first_document + document_offset;
+            uint64 position = source->document_offsets[document] -
+                first_posting;
+            uint64 end = source->document_offsets[document + 1U] -
+                first_posting;
 
-            status = ii42_am_accelerator_next_forward_term(
-                source,
-                end,
-                &position,
-                &term_id,
-                &contribution
-            );
-            if (status != II42_OK || term_id >= source->vocab_size)
+            if (end < position || end > posting_count)
             {
-                status = status == II42_OK ? II42_ERR_RANGE : status;
+                status = II42_ERR_RANGE;
                 goto cleanup;
             }
-            selected = selected_map[term_id];
-            if (selected >= 0 && contribution > 0.0)
+            while (position < end)
             {
-                ii42_am_accelerator_retained_offer(
-                    &retained_documents[
-                        (size_t) selected *
-                        II42_SEMANTIC_ACCELERATOR_RETAINED_DOCUMENT_CAP
-                    ],
-                    &retained_counts[selected],
-                    document,
-                    contribution
+                uint32 term_id;
+                double contribution;
+                int32 selected;
+
+                status = ii42_am_accelerator_next_forward_term(
+                    source,
+                    end,
+                    &position,
+                    &term_id,
+                    &contribution
                 );
+                if (status != II42_OK || term_id >= source->vocab_size)
+                {
+                    status = status == II42_OK
+                        ? II42_ERR_RANGE
+                        : status;
+                    goto cleanup;
+                }
+                selected = selected_map[term_id];
+                if (selected >= 0 && contribution > 0.0)
+                {
+                    ii42_am_accelerator_retained_offer(
+                        &retained_documents[
+                            (size_t) selected *
+                            II42_SEMANTIC_ACCELERATOR_RETAINED_DOCUMENT_CAP
+                        ],
+                        &retained_counts[selected],
+                        document,
+                        contribution
+                    );
+                }
             }
         }
+        CHECK_FOR_INTERRUPTS();
     }
     for (uint32 selected = 0; selected < source->selected_count; selected++)
     {
@@ -585,7 +643,6 @@ ii42_am_accelerator_finalize_forward(
         }
     }
 cleanup:
-    free(document_frequencies);
     free(selected_map);
     free(retained_documents);
     free(retained_counts);
@@ -603,7 +660,9 @@ ii42_am_accelerator_read_document(
     uint64 position;
     uint64 end;
     uint64 required;
+    uint64 loaded;
     uint32 count = 0;
+    ii42_status status;
 
     if (source == NULL || view_out == NULL ||
         document_id >= source->document_count)
@@ -618,6 +677,18 @@ ii42_am_accelerator_read_document(
         return II42_ERR_RANGE;
     }
     required = end - position;
+    status = ii42_am_accelerator_load_forward_range(
+        source,
+        document_id,
+        1,
+        &loaded
+    );
+    if (status != II42_OK || loaded != required)
+    {
+        return status == II42_OK ? II42_ERR_RANGE : status;
+    }
+    position = 0;
+    end = loaded;
     if (required > source->view_capacity)
     {
         uint32 *next_term_ids;
@@ -648,7 +719,7 @@ ii42_am_accelerator_read_document(
         uint32 term_id;
         double contribution;
         float impact;
-        ii42_status status = ii42_am_accelerator_next_forward_term(
+        status = ii42_am_accelerator_next_forward_term(
             source,
             end,
             &position,
@@ -684,73 +755,55 @@ ii42_am_accelerator_read_document(
 }
 
 static ii42_status
-ii42_am_accelerator_snapshot_contribution(
-    const ii42_segment_storage_snapshot *snapshot,
-    const ii42_posting_extent *extent,
-    uint64 posting_index,
+ii42_am_accelerator_posting_contribution(
+    const ii42_segment_query_context *context,
+    const uint32 *document_lengths,
+    ii42_posting_extent_kind kind,
+    uint32 document,
+    const ii42_posting_value *value,
     double average_document_length,
     double idf,
     double nonoccurrence,
-    uint32 *document_out,
     double *contribution_out
 )
 {
-    uint32 local_document;
-    uint64 global_document;
     double contribution;
 
-    if (snapshot == NULL || extent == NULL || document_out == NULL ||
+    if (context == NULL || document_lengths == NULL || value == NULL ||
         contribution_out == NULL ||
-        posting_index >= extent->len || extent->indices == NULL)
+        document >= context->manifest.document_slot_count)
     {
         return II42_ERR_INVALID;
     }
-    local_document = extent->indices[posting_index];
-    if (local_document >= extent->local_document_count)
+    if (kind == II42_POSTING_EXTENT_LEXICAL_NEUTRAL)
     {
-        return II42_ERR_FORMAT;
-    }
-    global_document = extent->document_id_map == NULL
-        ? (uint64) extent->document_id_base + local_document
-        : extent->document_id_map[local_document];
-    if (global_document >= snapshot->manifest.document_slot_count ||
-        global_document >= snapshot->index_metadata.num_docs)
-    {
-        return II42_ERR_RANGE;
-    }
-    if (extent->kind == II42_POSTING_EXTENT_LEXICAL_NEUTRAL)
-    {
-        uint32 term_frequency = extent->term_frequencies == NULL
-            ? extent->values[posting_index].term_frequency
-            : extent->term_frequencies[posting_index];
+        uint32 term_frequency = value->term_frequency;
         double tfc;
 
-        if (term_frequency == 0 || snapshot->index_metadata.doc_lengths == NULL)
+        if (term_frequency == 0)
         {
             return II42_ERR_FORMAT;
         }
         tfc = ii42_score_tfc(
-            snapshot->index_metadata.params.method,
+            context->query_contract.params.method,
             (double) term_frequency,
-            snapshot->index_metadata.doc_lengths[global_document],
+            document_lengths[document],
             average_document_length,
-            snapshot->index_metadata.params.k1,
-            snapshot->index_metadata.params.b,
-            snapshot->index_metadata.params.delta
+            context->query_contract.params.k1,
+            context->query_contract.params.b,
+            context->query_contract.params.delta
         );
         contribution = idf * tfc;
         if (ii42_method_requires_nonoccurrence(
-                snapshot->index_metadata.params.method))
+                context->query_contract.params.method))
         {
             contribution -= nonoccurrence;
         }
     }
-    else if (extent->kind == II42_POSTING_EXTENT_LEXICAL_IMPACT ||
-             extent->kind == II42_POSTING_EXTENT_SEMANTIC_IMPACT)
+    else if (kind == II42_POSTING_EXTENT_LEXICAL_IMPACT ||
+             kind == II42_POSTING_EXTENT_SEMANTIC_IMPACT)
     {
-        contribution = extent->data == NULL
-            ? extent->values[posting_index].impact
-            : extent->data[posting_index];
+        contribution = value->impact;
     }
     else
     {
@@ -760,313 +813,592 @@ ii42_am_accelerator_snapshot_contribution(
     {
         return II42_ERR_RANGE;
     }
-    *document_out = (uint32) global_document;
     *contribution_out = contribution;
     return II42_OK;
 }
 
+typedef struct ii42_am_accelerator_document_metadata
+{
+    uint32 *document_lengths;
+    uint8 *unavailable_documents;
+    uint64 next_document;
+    uint64 visible_documents;
+    uint64 total_document_length;
+    uint64 document_count;
+    ii42_status status;
+} ii42_am_accelerator_document_metadata;
+
+static bool
+ii42_am_accelerator_document_unavailable(
+    const uint8 *unavailable_documents,
+    uint32 document
+)
+{
+    return (unavailable_documents[document >> 3] &
+            (UINT8_C(1) << (document & 7U))) != 0;
+}
+
+static void
+ii42_am_accelerator_collect_document_metadata(
+    void *context,
+    const ii42_document_cow_record *record
+)
+{
+    ii42_am_accelerator_document_metadata *metadata = context;
+    const ii42_document_version_record *version;
+    uint32 document;
+    bool unavailable;
+
+    if (metadata == NULL || record == NULL ||
+        metadata->status != II42_OK)
+    {
+        return;
+    }
+    version = &record->version;
+    if (version->document_slot != metadata->next_document ||
+        version->document_slot >= metadata->document_count)
+    {
+        metadata->status = II42_ERR_FORMAT;
+        return;
+    }
+    document = (uint32) version->document_slot;
+    metadata->next_document++;
+    metadata->document_lengths[document] = version->document_length;
+    unavailable =
+        (version->flags & II42_DOCUMENT_VERSION_FLAG_ABORTED_HOLE) != 0 ||
+        record->retirement.retirement_sequence != 0;
+    if (unavailable)
+    {
+        metadata->unavailable_documents[document >> 3] |=
+            (uint8) (UINT8_C(1) << (document & 7U));
+        return;
+    }
+    if (UINT64_MAX - metadata->total_document_length <
+        version->document_length)
+    {
+        metadata->status = II42_ERR_RANGE;
+        return;
+    }
+    metadata->visible_documents++;
+    metadata->total_document_length += version->document_length;
+}
+
 static ii42_status
-ii42_am_accelerator_source_build_snapshot(
-    const ii42_segment_storage_snapshot *snapshot,
+ii42_am_accelerator_source_build_query_context(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
     ii42_am_accelerator_source *source
 )
 {
-    uint32 *document_counts = NULL;
-    uint64 *document_cursors = NULL;
-    uint8 *retired_documents = NULL;
-    uint64 forward_posting_count;
+    AttrNumber sort_attnums[4] = {1, 2, 3, 4};
+    Oid sort_operators[4];
+    Oid sort_collations[4] = {
+        InvalidOid,
+        InvalidOid,
+        InvalidOid,
+        InvalidOid
+    };
+    bool nulls_first[4] = {false, false, false, false};
+    ii42_am_accelerator_document_metadata metadata;
+    TupleDesc sort_desc = NULL;
+    TupleTableSlot *input_slot = NULL;
+    TupleTableSlot *output_slot = NULL;
+    Tuplesortstate *sort = NULL;
+    uint32 *document_frequencies = NULL;
+    uint32 *seen_document_terms = NULL;
+    uint32 *posting_documents = NULL;
+    ii42_posting_value *posting_values = NULL;
+    uint8 *unavailable_documents = NULL;
+    uint32 *document_lengths = NULL;
+    uint64 output_count = 0;
+    uint64 next_document = 0;
+    uint32 group_document = 0;
+    uint32 group_term = 0;
+    double group_contribution = 0.0;
+    bool have_group = false;
     double average_document_length;
     ii42_status status = II42_OK;
 
-    if (snapshot == NULL || source == NULL ||
-        snapshot->manifest.document_slot_count == 0 ||
-        snapshot->manifest.document_slot_count > UINT32_MAX ||
-        snapshot->manifest.vocab_size == 0 ||
-        snapshot->read_view.terms == NULL ||
-        snapshot->read_view.vocab_size != snapshot->manifest.vocab_size ||
-        snapshot->index_metadata.num_docs !=
-            snapshot->manifest.document_slot_count ||
-        snapshot->corpus_stats.document_count == 0 ||
-        snapshot->corpus_stats.total_document_length == 0)
+    if (index_relation == NULL || context == NULL || source == NULL ||
+        context->manifest.document_slot_count == 0 ||
+        context->manifest.document_slot_count > UINT32_MAX ||
+        context->manifest.vocab_size == 0 ||
+        context->manifest.vocab_size == UINT32_MAX ||
+        context->manifest.visible_document_count == 0 ||
+        context->manifest.total_document_length == 0)
     {
         return II42_ERR_INVALID;
     }
-    source->document_count = (uint32) snapshot->manifest.document_slot_count;
-    source->vocab_size = snapshot->manifest.vocab_size;
+    source->document_count =
+        (uint32) context->manifest.document_slot_count;
+    source->vocab_size = context->manifest.vocab_size;
     status = ii42_segment_manifest_authority_checksum(
-        &snapshot->manifest,
+        &context->manifest,
         &source->authority_checksum
     );
     if (status != II42_OK)
     {
         return status;
     }
-    document_counts = calloc(source->document_count, sizeof(*document_counts));
-    retired_documents = calloc(
+    document_lengths = calloc(
+        source->document_count,
+        sizeof(*document_lengths)
+    );
+    unavailable_documents = calloc(
         ((size_t) source->document_count + 7U) / 8U,
         1
+    );
+    document_frequencies = calloc(
+        source->vocab_size,
+        sizeof(*document_frequencies)
+    );
+    if (context->manifest.visible_document_count !=
+        context->manifest.document_slot_count)
+    {
+        seen_document_terms = calloc(
+            source->document_count,
+            sizeof(*seen_document_terms)
+        );
+    }
+    posting_documents = malloc(
+        II42_SEGMENT_QUERY_POSTING_WINDOW * sizeof(*posting_documents)
+    );
+    posting_values = malloc(
+        II42_SEGMENT_QUERY_POSTING_WINDOW * sizeof(*posting_values)
     );
     source->document_offsets = calloc(
         (size_t) source->document_count + 1U,
         sizeof(*source->document_offsets)
     );
-    if (document_counts == NULL || retired_documents == NULL ||
-        source->document_offsets == NULL)
+    source->document_file_numbers = calloc(
+        source->document_count,
+        sizeof(*source->document_file_numbers)
+    );
+    source->document_file_offsets = calloc(
+        source->document_count,
+        sizeof(*source->document_file_offsets)
+    );
+    if (document_lengths == NULL || unavailable_documents == NULL ||
+        document_frequencies == NULL ||
+        (context->manifest.visible_document_count !=
+             context->manifest.document_slot_count &&
+         seen_document_terms == NULL) ||
+        posting_documents == NULL || posting_values == NULL ||
+        source->document_offsets == NULL ||
+        source->document_file_numbers == NULL ||
+        source->document_file_offsets == NULL)
     {
         status = II42_ERR_NOMEM;
         goto cleanup;
     }
-    for (uint32 retired = 0;
-         retired < snapshot->retired_document_count;
-         retired++)
+    memset(&metadata, 0, sizeof(metadata));
+    metadata.document_lengths = document_lengths;
+    metadata.unavailable_documents = unavailable_documents;
+    metadata.document_count = source->document_count;
+    metadata.status = II42_OK;
+    ii42_segment_pages_visit_document_records(
+        index_relation,
+        &context->root,
+        &context->manifest,
+        ii42_am_accelerator_collect_document_metadata,
+        &metadata
+    );
+    if (metadata.status != II42_OK ||
+        metadata.next_document != source->document_count ||
+        metadata.visible_documents !=
+            context->manifest.visible_document_count ||
+        metadata.total_document_length !=
+            context->manifest.total_document_length)
     {
-        uint32 document = snapshot->retired_document_ids[retired];
+        status = metadata.status == II42_OK
+            ? II42_ERR_FORMAT
+            : metadata.status;
+        goto cleanup;
+    }
+    average_document_length =
+        (double) context->manifest.total_document_length /
+        (double) context->manifest.visible_document_count;
 
-        if (document >= source->document_count)
+    sort_desc = CreateTemplateTupleDesc(5);
+    TupleDescInitEntry(sort_desc, 1, "document_id", INT8OID, -1, 0);
+    TupleDescInitEntry(sort_desc, 2, "term_id", INT8OID, -1, 0);
+    TupleDescInitEntry(sort_desc, 3, "contribution_order", INT8OID, -1, 0);
+    TupleDescInitEntry(sort_desc, 4, "operation", INT8OID, -1, 0);
+    TupleDescInitEntry(sort_desc, 5, "contribution", FLOAT8OID, -1, 0);
+    BlessTupleDesc(sort_desc);
+    input_slot = MakeSingleTupleTableSlot(sort_desc, &TTSOpsVirtual);
+    output_slot = MakeSingleTupleTableSlot(sort_desc, &TTSOpsMinimalTuple);
+    get_sort_group_operators(
+        INT8OID,
+        true,
+        false,
+        false,
+        &sort_operators[0],
+        NULL,
+        NULL,
+        NULL
+    );
+    sort_operators[1] = sort_operators[0];
+    sort_operators[2] = sort_operators[0];
+    sort_operators[3] = sort_operators[0];
+    sort = tuplesort_begin_heap(
+        sort_desc,
+        4,
+        sort_attnums,
+        sort_operators,
+        sort_collations,
+        nulls_first,
+        Min(
+            maintenance_work_mem,
+            (int) II42_AM_ACCELERATOR_SORT_MEMORY_MAX_KB
+        ),
+        NULL,
+        TUPLESORT_NONE
+    );
+
+    for (uint32 term_id = 0; term_id < source->vocab_size; term_id++)
+    {
+        ii42_segment_query_term_plan plan;
+        uint32 live_document_frequency;
+        uint32 seen_marker = term_id + 1U;
+        double idf = 0.0;
+        double nonoccurrence = 0.0;
+
+        ii42_segment_pages_load_query_term_plan(
+            index_relation,
+            context,
+            term_id,
+            &plan
+        );
+        live_document_frequency = plan.raw_document_frequency;
+        if (seen_document_terms != NULL)
+        {
+            live_document_frequency = 0;
+            for (uint32 run_index = 0;
+                 run_index < plan.run_count;
+                 run_index++)
+            {
+                const ii42_segment_query_run *run = &plan.runs[run_index];
+                ii42_segment_query_posting_cursor cursor;
+                uint32 posting_count;
+
+                if (run->kind != II42_POSTING_EXTENT_LEXICAL_NEUTRAL &&
+                    run->kind != II42_POSTING_EXTENT_LEXICAL_IMPACT)
+                {
+                    continue;
+                }
+                ii42_segment_query_posting_cursor_init(&cursor);
+                while (cursor.next_posting_index < run->posting_count)
+                {
+                    posting_count =
+                        ii42_segment_pages_load_query_term_posting_stream_window(
+                            index_relation,
+                            context,
+                            &plan,
+                            run_index,
+                            &cursor,
+                            posting_documents,
+                            posting_values,
+                            II42_SEGMENT_QUERY_POSTING_WINDOW);
+                    for (uint32 posting = 0;
+                         posting < posting_count;
+                         posting++)
+                    {
+                        uint32 document = posting_documents[posting];
+
+                        if (document >= source->document_count)
+                        {
+                            status = II42_ERR_RANGE;
+                            goto cleanup;
+                        }
+                        if (!ii42_am_accelerator_document_unavailable(
+                                unavailable_documents,
+                                document) &&
+                            seen_document_terms[document] != seen_marker)
+                        {
+                            if (live_document_frequency == UINT32_MAX)
+                            {
+                                status = II42_ERR_RANGE;
+                                goto cleanup;
+                            }
+                            seen_document_terms[document] = seen_marker;
+                            live_document_frequency++;
+                        }
+                    }
+                }
+            }
+        }
+        if (live_document_frequency > 0)
+        {
+            idf = ii42_score_idf(
+                context->query_contract.params.idf_method,
+                live_document_frequency,
+                context->manifest.visible_document_count
+            );
+            if (ii42_method_requires_nonoccurrence(
+                    context->query_contract.params.method))
+            {
+                nonoccurrence = idf * ii42_score_tfc(
+                    context->query_contract.params.method,
+                    0.0,
+                    0.0,
+                    average_document_length,
+                    context->query_contract.params.k1,
+                    context->query_contract.params.b,
+                    context->query_contract.params.delta
+                );
+            }
+        }
+        for (uint32 run_index = 0;
+             run_index < plan.run_count;
+             run_index++)
+        {
+            const ii42_segment_query_run *run = &plan.runs[run_index];
+            ii42_segment_query_posting_cursor cursor;
+            uint32 posting_count;
+            uint8 operation =
+                run->kind == II42_POSTING_EXTENT_LEXICAL_NEUTRAL
+                    ? II42_SEMANTIC_FORWARD_DOUBLE_PRODUCT
+                    : II42_SEMANTIC_FORWARD_FLOAT_IMPACT;
+
+            if (run_index > II42_AM_ACCELERATOR_FORWARD_ORDER_MAX)
+            {
+                status = II42_ERR_RANGE;
+                goto cleanup;
+            }
+            ii42_segment_query_posting_cursor_init(&cursor);
+            while (cursor.next_posting_index < run->posting_count)
+            {
+                posting_count =
+                    ii42_segment_pages_load_query_term_posting_stream_window(
+                        index_relation,
+                        context,
+                        &plan,
+                        run_index,
+                        &cursor,
+                        posting_documents,
+                        posting_values,
+                        II42_SEGMENT_QUERY_POSTING_WINDOW);
+                for (uint32 posting = 0;
+                     posting < posting_count;
+                     posting++)
+                {
+                    uint32 document = posting_documents[posting];
+                    double contribution;
+
+                    status = ii42_am_accelerator_posting_contribution(
+                        context,
+                        document_lengths,
+                        run->kind,
+                        document,
+                        &posting_values[posting],
+                        average_document_length,
+                        idf,
+                        nonoccurrence,
+                        &contribution
+                    );
+                    if (status != II42_OK)
+                    {
+                        goto cleanup;
+                    }
+                    if (ii42_am_accelerator_document_unavailable(
+                            unavailable_documents,
+                            document) ||
+                        contribution == 0.0)
+                    {
+                        continue;
+                    }
+                    ExecClearTuple(input_slot);
+                    input_slot->tts_values[0] =
+                        Int64GetDatum((int64) document);
+                    input_slot->tts_values[1] =
+                        Int64GetDatum((int64) term_id);
+                    input_slot->tts_values[2] =
+                        Int64GetDatum((int64) run_index);
+                    input_slot->tts_values[3] =
+                        Int64GetDatum((int64) operation);
+                    input_slot->tts_values[4] =
+                        Float8GetDatum(contribution);
+                    for (uint32 attribute = 0;
+                         attribute < 5;
+                         attribute++)
+                    {
+                        input_slot->tts_isnull[attribute] = false;
+                    }
+                    ExecStoreVirtualTuple(input_slot);
+                    tuplesort_puttupleslot(sort, input_slot);
+                }
+            }
+        }
+        if ((term_id & UINT32_C(1023)) == 0)
+        {
+            CHECK_FOR_INTERRUPTS();
+        }
+    }
+
+    source->forward_file = BufFileCreateTemp(false);
+    tuplesort_performsort(sort);
+    while (tuplesort_gettupleslot(
+        sort,
+        true,
+        false,
+        output_slot,
+        NULL
+    ))
+    {
+        bool isnull[5];
+        int64 document_value;
+        int64 term_value;
+        int64 order_value;
+        int64 operation_value;
+        double contribution;
+        ii42_am_accelerator_forward_entry entry;
+        uint32 document;
+        uint32 term_id;
+
+        Datum document_datum = slot_getattr(
+            output_slot,
+            1,
+            &isnull[0]
+        );
+        Datum term_datum = slot_getattr(output_slot, 2, &isnull[1]);
+        Datum order_datum = slot_getattr(output_slot, 3, &isnull[2]);
+        Datum operation_datum = slot_getattr(
+            output_slot,
+            4,
+            &isnull[3]
+        );
+        Datum contribution_datum = slot_getattr(
+            output_slot,
+            5,
+            &isnull[4]
+        );
+
+        if (isnull[0] || isnull[1] || isnull[2] || isnull[3] ||
+            isnull[4])
         {
             status = II42_ERR_FORMAT;
             goto cleanup;
         }
-        retired_documents[document >> 3] |=
-            (uint8) (UINT8_C(1) << (document & 7U));
-    }
-    average_document_length =
-        (double) snapshot->corpus_stats.total_document_length /
-        (double) snapshot->corpus_stats.document_count;
-    for (uint32 term_id = 0; term_id < source->vocab_size; term_id++)
-    {
-        const ii42_term_extent_list *list =
-            &snapshot->read_view.terms[term_id];
-        uint32 live_document_frequency = 0;
-        double idf = 0.0;
-        double nonoccurrence = 0.0;
-
-        status = ii42_term_live_document_frequency(
-            &snapshot->index_metadata,
-            &snapshot->corpus_stats,
-            snapshot->read_view.terms,
-            term_id,
-            snapshot->retired_document_ids,
-            snapshot->retired_document_count,
-            &live_document_frequency
-        );
-        if (status != II42_OK)
+        document_value = DatumGetInt64(document_datum);
+        term_value = DatumGetInt64(term_datum);
+        order_value = DatumGetInt64(order_datum);
+        operation_value = DatumGetInt64(operation_datum);
+        contribution = DatumGetFloat8(contribution_datum);
+        if (document_value < 0 ||
+            (uint64) document_value >= source->document_count ||
+            term_value < 0 || (uint64) term_value >= source->vocab_size ||
+            order_value < 0 ||
+            (uint64) order_value > II42_AM_ACCELERATOR_FORWARD_ORDER_MAX ||
+            operation_value < 0 || operation_value > 3 ||
+            !isfinite(contribution) || contribution == 0.0)
         {
+            status = II42_ERR_FORMAT;
             goto cleanup;
         }
-        if (live_document_frequency > 0)
+        document = (uint32) document_value;
+        term_id = (uint32) term_value;
+        while (next_document <= document)
         {
-            idf = ii42_score_idf(
-                snapshot->index_metadata.params.idf_method,
-                live_document_frequency,
-                snapshot->corpus_stats.document_count
+            source->document_offsets[next_document] = output_count;
+            BufFileTell(
+                source->forward_file,
+                &source->document_file_numbers[next_document],
+                &source->document_file_offsets[next_document]
             );
-            if (ii42_method_requires_nonoccurrence(
-                    snapshot->index_metadata.params.method))
-            {
-                nonoccurrence = idf * ii42_score_tfc(
-                    snapshot->index_metadata.params.method,
-                    0.0,
-                    0.0,
-                    average_document_length,
-                    snapshot->index_metadata.params.k1,
-                    snapshot->index_metadata.params.b,
-                    snapshot->index_metadata.params.delta
-                );
-            }
+            next_document++;
         }
-        for (size_t extent_index = 0;
-             extent_index < list->len;
-             extent_index++)
+        if (have_group &&
+            (group_document != document || group_term != term_id))
         {
-            const ii42_posting_extent *extent = &list->extents[extent_index];
-
-            for (uint64 posting = 0; posting < extent->len; posting++)
+            if (group_contribution > 0.0)
             {
-                uint32 document;
-                double contribution;
-
-                status = ii42_am_accelerator_snapshot_contribution(
-                    snapshot,
-                    extent,
-                    posting,
-                    average_document_length,
-                    idf,
-                    nonoccurrence,
-                    &document,
-                    &contribution
-                );
-                if (status != II42_OK)
-                {
-                    goto cleanup;
-                }
-                if ((retired_documents[document >> 3] &
-                     (UINT8_C(1) << (document & 7U))) != 0 ||
-                    contribution == 0.0)
-                {
-                    continue;
-                }
-                if (document_counts[document] == UINT32_MAX)
+                if (document_frequencies[group_term] == UINT32_MAX)
                 {
                     status = II42_ERR_RANGE;
                     goto cleanup;
                 }
-                document_counts[document]++;
+                document_frequencies[group_term]++;
+            }
+            group_document = document;
+            group_term = term_id;
+            group_contribution = contribution;
+        }
+        else if (!have_group)
+        {
+            group_document = document;
+            group_term = term_id;
+            group_contribution = contribution;
+            have_group = true;
+        }
+        else
+        {
+            group_contribution += contribution;
+            if (!isfinite(group_contribution))
+            {
+                status = II42_ERR_RANGE;
+                goto cleanup;
             }
         }
-        if ((term_id & UINT32_C(1023)) == 0)
-        {
-            CHECK_FOR_INTERRUPTS();
-        }
-    }
-    for (uint32 document = 0; document < source->document_count; document++)
-    {
-        source->document_offsets[document + 1U] =
-            source->document_offsets[document] + document_counts[document];
-        if (source->document_offsets[document + 1U] <
-            source->document_offsets[document])
-        {
-            status = II42_ERR_RANGE;
-            goto cleanup;
-        }
-    }
-    forward_posting_count = source->document_offsets[source->document_count];
-    if (forward_posting_count >
-        SIZE_MAX / sizeof(*source->forward_entries))
-    {
-        status = II42_ERR_RANGE;
-        goto cleanup;
-    }
-    source->forward_entries = malloc(
-        (size_t) forward_posting_count * sizeof(*source->forward_entries)
-    );
-    document_cursors = malloc(
-        (size_t) source->document_count * sizeof(*document_cursors)
-    );
-    if ((forward_posting_count > 0 && source->forward_entries == NULL) ||
-        document_cursors == NULL)
-    {
-        status = II42_ERR_NOMEM;
-        goto cleanup;
-    }
-    memcpy(
-        document_cursors,
-        source->document_offsets,
-        (size_t) source->document_count * sizeof(*document_cursors)
-    );
-    for (uint32 term_id = 0; term_id < source->vocab_size; term_id++)
-    {
-        const ii42_term_extent_list *list =
-            &snapshot->read_view.terms[term_id];
-        uint32 live_document_frequency = 0;
-        double idf = 0.0;
-        double nonoccurrence = 0.0;
-
-        status = ii42_term_live_document_frequency(
-            &snapshot->index_metadata,
-            &snapshot->corpus_stats,
-            snapshot->read_view.terms,
+        entry.sort_key = ii42_am_accelerator_forward_key(
             term_id,
-            snapshot->retired_document_ids,
-            snapshot->retired_document_count,
-            &live_document_frequency
+            (uint32) order_value,
+            (uint8) operation_value
         );
-        if (status != II42_OK)
-        {
-            goto cleanup;
-        }
-        if (live_document_frequency > 0)
-        {
-            idf = ii42_score_idf(
-                snapshot->index_metadata.params.idf_method,
-                live_document_frequency,
-                snapshot->corpus_stats.document_count
-            );
-            if (ii42_method_requires_nonoccurrence(
-                    snapshot->index_metadata.params.method))
-            {
-                nonoccurrence = idf * ii42_score_tfc(
-                    snapshot->index_metadata.params.method,
-                    0.0,
-                    0.0,
-                    average_document_length,
-                    snapshot->index_metadata.params.k1,
-                    snapshot->index_metadata.params.b,
-                    snapshot->index_metadata.params.delta
-                );
-            }
-        }
-        for (size_t extent_index = 0;
-             extent_index < list->len;
-             extent_index++)
-        {
-            const ii42_posting_extent *extent = &list->extents[extent_index];
-
-            for (uint64 posting = 0; posting < extent->len; posting++)
-            {
-                ii42_am_accelerator_forward_entry *entry;
-                uint32 document;
-                double contribution;
-
-                if (extent_index >
-                    II42_AM_ACCELERATOR_FORWARD_ORDER_MAX)
-                {
-                    status = II42_ERR_RANGE;
-                    goto cleanup;
-                }
-                status = ii42_am_accelerator_snapshot_contribution(
-                    snapshot,
-                    extent,
-                    posting,
-                    average_document_length,
-                    idf,
-                    nonoccurrence,
-                    &document,
-                    &contribution
-                );
-                if (status != II42_OK)
-                {
-                    goto cleanup;
-                }
-                if ((retired_documents[document >> 3] &
-                     (UINT8_C(1) << (document & 7U))) != 0 ||
-                    contribution == 0.0)
-                {
-                    continue;
-                }
-                entry = &source->forward_entries[
-                    document_cursors[document]++
-                ];
-                entry->sort_key = ii42_am_accelerator_forward_key(
-                    term_id,
-                    (uint32) extent_index,
-                    extent->kind == II42_POSTING_EXTENT_LEXICAL_NEUTRAL
-                        ? II42_SEMANTIC_FORWARD_DOUBLE_PRODUCT
-                        : II42_SEMANTIC_FORWARD_FLOAT_IMPACT
-                );
-                entry->contribution = contribution;
-            }
-        }
-        if ((term_id & UINT32_C(1023)) == 0)
-        {
-            CHECK_FOR_INTERRUPTS();
-        }
-    }
-    for (uint32 document = 0; document < source->document_count; document++)
-    {
-        if (document_cursors[document] !=
-            source->document_offsets[document + 1U])
+        entry.contribution = contribution;
+        BufFileWrite(source->forward_file, &entry, sizeof(entry));
+        if (output_count == UINT64_MAX)
         {
             status = II42_ERR_RANGE;
             goto cleanup;
         }
+        output_count++;
+        ExecClearTuple(output_slot);
     }
-    status = ii42_am_accelerator_finalize_forward(source);
+    if (have_group && group_contribution > 0.0)
+    {
+        if (document_frequencies[group_term] == UINT32_MAX)
+        {
+            status = II42_ERR_RANGE;
+            goto cleanup;
+        }
+        document_frequencies[group_term]++;
+    }
+    while (next_document < source->document_count)
+    {
+        source->document_offsets[next_document] = output_count;
+        BufFileTell(
+            source->forward_file,
+            &source->document_file_numbers[next_document],
+            &source->document_file_offsets[next_document]
+        );
+        next_document++;
+    }
+    source->document_offsets[source->document_count] = output_count;
+    status = ii42_am_accelerator_finalize_forward(
+        source,
+        document_frequencies
+    );
 
 cleanup:
-    free(document_counts);
-    free(document_cursors);
-    free(retired_documents);
+    if (sort != NULL)
+    {
+        tuplesort_end(sort);
+    }
+    if (input_slot != NULL)
+    {
+        ExecDropSingleTupleTableSlot(input_slot);
+    }
+    if (output_slot != NULL)
+    {
+        ExecDropSingleTupleTableSlot(output_slot);
+    }
+    free(document_lengths);
+    free(unavailable_documents);
+    free(document_frequencies);
+    free(seen_document_terms);
+    free(posting_documents);
+    free(posting_values);
     if (status != II42_OK)
     {
         ii42_am_accelerator_source_free(source);
@@ -1191,6 +1523,20 @@ ii42_am_accelerator_produce_forward(
         return II42_ERR_RANGE;
     }
     posting_count = (uint32) (last_posting - first_posting);
+    {
+        uint64 loaded;
+
+        status = ii42_am_accelerator_load_forward_range(
+            source,
+            first_document,
+            document_count,
+            &loaded
+        );
+        if (status != II42_OK || loaded != posting_count)
+        {
+            return status == II42_OK ? II42_ERR_RANGE : status;
+        }
+    }
     source->chunk_offsets = malloc(
         ((size_t) document_count + 1U) *
         sizeof(*source->chunk_offsets)
@@ -1230,7 +1576,7 @@ ii42_am_accelerator_produce_forward(
     for (uint32 posting = 0; posting < posting_count; posting++)
     {
         const ii42_am_accelerator_forward_entry *entry =
-            &source->forward_entries[first_posting + posting];
+            &source->forward_entries[posting];
 
         source->chunk_term_ids[posting] =
             ii42_am_accelerator_forward_term(entry);
@@ -1270,7 +1616,7 @@ bool
 ii42_am_prepare_converged_accelerator(
     Relation index_relation,
     const ii42_segment_read_root *root,
-    const ii42_segment_storage_snapshot *snapshot,
+    const ii42_segment_query_context *context,
     ii42_segment_page_reuse_arena *reuse_arena,
     volatile bool *reader_fence_locked_out,
     ii42_segment_manifest *next_manifest,
@@ -1282,16 +1628,16 @@ ii42_am_prepare_converged_accelerator(
     ii42_status status;
     bool prepared = false;
 
-    if (index_relation == NULL || root == NULL || snapshot == NULL ||
+    if (index_relation == NULL || root == NULL || context == NULL ||
         reuse_arena == NULL || reader_fence_locked_out == NULL ||
         next_manifest == NULL || result_out == NULL ||
-        root->root_id != snapshot->root.root_id ||
+        root->root_id != context->root.root_id ||
         !ii42_segment_object_ref_equal(
             &root->manifest,
-            &snapshot->root.manifest) ||
+            &context->root.manifest) ||
         root->active_l0.record_count != 0 ||
         root->pending_l0.record_count != 0 ||
-        (snapshot->manifest.flags &
+        (context->manifest.flags &
          II42_SEGMENT_MANIFEST_FLAG_SAE) == 0)
     {
         return false;
@@ -1304,8 +1650,9 @@ ii42_am_prepare_converged_accelerator(
             STATE_RUNNING,
             "ii42 maintenance: prepare semantic query accelerator"
         );
-        status = ii42_am_accelerator_source_build_snapshot(
-            snapshot,
+        status = ii42_am_accelerator_source_build_query_context(
+            index_relation,
+            context,
             &source
         );
         if (status != II42_OK)
@@ -1332,7 +1679,7 @@ ii42_am_prepare_converged_accelerator(
                 index_relation,
                 MAIN_FORKNUM,
                 root,
-                &snapshot->manifest,
+                &context->manifest,
                 source.selected_count,
                 ii42_am_accelerator_produce_term,
                 &source,
@@ -1353,7 +1700,7 @@ ii42_am_prepare_converged_accelerator(
                 ii42_am_acquire_convergent_reader_fence(
                     index_relation,
                     root,
-                    &snapshot->manifest,
+                    &context->manifest,
                     reuse_arena
                 );
             if (!*reader_fence_locked_out)
@@ -1368,7 +1715,7 @@ ii42_am_prepare_converged_accelerator(
                         index_relation,
                         MAIN_FORKNUM,
                         root,
-                        &snapshot->manifest,
+                        &context->manifest,
                         source.selected_count,
                         ii42_am_accelerator_produce_term,
                         &source,

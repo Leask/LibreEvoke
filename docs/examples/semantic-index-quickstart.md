@@ -15,6 +15,11 @@ ii42.shared_runtime_size = '64MB'
 ii42.runtime_worker_count = 2
 ```
 
+The `64MB` value is a minimal runtime configuration. A deployment may reserve
+a GB-scale arena and add `auto_preload > 0` to selected indexes so one
+converged exact-root fold is shared by every backend. Oversized or mutable
+indexes remain page-native without changing results.
+
 Restart PostgreSQL and create the extension in the application database:
 
 ```sql

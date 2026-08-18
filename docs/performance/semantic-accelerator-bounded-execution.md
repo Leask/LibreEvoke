@@ -1,6 +1,6 @@
 # Semantic Accelerator Bounded Execution
 
-Date: 2026-08-12; v4 product route updated 2026-08-13
+Date: 2026-08-12; bounded builder updated 2026-08-14
 
 ## Goal
 
@@ -10,7 +10,7 @@ lifecycle. Index bytes and one-time build duration are capacity telemetry.
 Query p95/p99, bounded RSS, predictable convergence, and measurable quality
 loss are the promotion gates.
 
-The current product route uses the root-derived policy 3 v4 int8 accelerator
+The current product route uses the root-derived policy 4 v4 int8 accelerator
 when it is current and eligible. Exact packed scoring remains authoritative
 and is selected automatically when the derived route is unavailable or stale.
 Representative Hotpot and ArXiv work that led to this final route is retained
@@ -32,19 +32,21 @@ below.
 | E large-corpus routing | closed | Geometry plus exact residual completion does not beat exact packed scoring at scale. |
 | F compact v4 forward route | promoted | Int8 direct-row scoring plus bounded cross-term residuals beats exact on ArXiv under the accepted overlap floor. |
 
-The current staged binary passes all 36 mutable SAE lifecycle gates after the
+The current staged binary passes all 37 mutable SAE lifecycle gates after the
 compact writer and default route were connected to the existing
 derived-accelerator worker. These include default-route telemetry, exact
 fallback, CRUD invalidation, worker rebuild, REINDEX, VACUUM, and restart.
 
-The current format is compact-forward-int8 builder policy `3`. It keeps at
+The current format is bounded-forward-int8 builder policy `4`. It keeps at
 most 64 seed documents per selected term, uses delta-varint term IDs and one
 signed int8 contribution per row entry, and records the cap in directory wire
-version 3. The cap deliberately bounds the derived candidate surface; it is
-not intended to reproduce each source posting list. Policies 1 and 2 are
-historical evidence, not readable runtime fallbacks. Older directories are
-reported as `stale_policy`, rebuilt by normal maintenance, and cannot enter
-the default accelerator route.
+version 3. The builder reads one source term at a time and spills its document
+transpose to PostgreSQL temporary files before bounded publication, so total
+corpus postings are not resident. The cap deliberately bounds the derived
+candidate surface; it is not intended to reproduce each source posting list.
+Policies 1 through 3 are historical evidence, not readable runtime fallbacks.
+Older directories are reported as `stale_policy`, rebuilt by normal
+maintenance, and cannot enter the default accelerator route.
 
 ## Invariants
 
@@ -477,7 +479,7 @@ On Shadow ArXiv, cross-term64 reduced exact packed p50/p95 from
 with `0.9834/0.92` overlap. The artifact rebuilt from the immutable root in
 2 minutes 21 seconds without document inference.
 
-This qualifies policy 3 cross-term64 as the default derived executor. The
+This qualified policy 3 cross-term64 as the first default derived executor. The
 packed root remains the sole score authority and exact fallback. Mutation,
 staleness, unsupported formats, memory admission failure, or active L0 debt
 must never use the approximate route.
@@ -491,14 +493,34 @@ artifact was accepted after deployment, proving that promotion is a query-code
 upgrade when the artifact is already current rather than a mandatory corpus or
 encoder rebuild.
 
+### Phase G bounded-builder closure
+
+Policy 4 preserves the compact v4 query representation and cross-term64 route,
+but replaces the corpus-resident publication builder with a term-streaming,
+temporary-file-backed transpose. Workspace admission depends on document
+metadata, vocabulary state, the largest decoded term, bounded tuplesort memory,
+and fixed publication scratch rather than total corpus postings. Lexical-neutral
+residual rows now use the product BM25 TFC, including document-length
+normalization, rather than treating term frequency as an impact.
+
+The staged product passes 37 mutable SAE lifecycle gates and the complete
+isolated runtime-service smoke, including cancellation during a partial remote
+HTTP response. On Shadow, policy 4 is published and query-ready for PubMed and
+Washington chunks. The fixed 20-query PubMed closure measured default
+`333.84/359.86 ms` p50/p95 versus exact `362.16/426.50 ms`, with mean/minimum
+O@100 `0.9785/0.95`. Washington chunks measured about `103-107 ms` warm versus
+about `156 ms` exact. These are deployment evidence, not a claim that every
+corpus benefits; exact remains the automatic fallback.
+
 ## Execution Order And Stop Rules
 
 Phase A closed the pure residual-free route, Phase C removed its completion-I/O
 blocker, A.1 retained bounded summary machinery, A.2 rejected the 45% surface,
 and A.3 retained term-local grouping only as a lifecycle-safe diagnostic.
 Phase E closed the legacy-forward route; Phase F promoted compact v4
-cross-term64. Do not build graph metadata, expand caps, add support-floor grids,
-or run another threshold sweep to replace these structural gates. Further
-engine work must compare against the promoted route, while model training must
-control observed corpus DF directly. Exact packed scoring remains the automatic
-fallback and qualification reference.
+cross-term64; Phase G retained that query shape while bounding publication
+memory and correcting lexical residual scoring. Do not build graph metadata,
+expand caps, add support-floor grids, or run another threshold sweep to replace
+these structural gates. Further engine work must compare against the promoted
+route, while model training must control observed corpus DF directly. Exact
+packed scoring remains the automatic fallback and qualification reference.

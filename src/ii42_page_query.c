@@ -7193,6 +7193,7 @@ ii42_page_query_try_semantic_accelerator(
     bool bound_residual_candidates = false;
     bool accumulate_residual_candidates = false;
     bool summarize_residual_candidates = false;
+    bool residual_lexical_neutral = false;
     ii42_status status = II42_OK;
 
     *used_out = false;
@@ -7324,6 +7325,37 @@ ii42_page_query_try_semantic_accelerator(
     {
         stats->semantic_accelerator_fallback = true;
         goto cleanup;
+    }
+    if (ii42_semantic_accelerator_bound_residual_candidates)
+    {
+        for (size_t term_index = 0;
+             term_index < term_count && !residual_lexical_neutral;
+             term_index++)
+        {
+            if (terms[term_index].accelerated)
+            {
+                continue;
+            }
+            for (uint32 run_index = 0;
+                 run_index < terms[term_index].plan.run_count;
+                 run_index++)
+            {
+                if (terms[term_index].plan.runs[run_index].kind ==
+                        II42_POSTING_EXTENT_LEXICAL_NEUTRAL)
+                {
+                    residual_lexical_neutral = true;
+                    break;
+                }
+            }
+        }
+        if (residual_lexical_neutral &&
+            (context->resident_document_lengths == NULL ||
+             context->resident_document_length_count !=
+                 context->manifest.document_slot_count))
+        {
+            stats->semantic_accelerator_fallback = true;
+            goto cleanup;
+        }
     }
 
     owned_indexes = calloc(term_count, sizeof(*owned_indexes));
@@ -7659,12 +7691,23 @@ ii42_page_query_try_semantic_accelerator(
                             else if (run->kind ==
                                      II42_POSTING_EXTENT_LEXICAL_NEUTRAL)
                             {
-                                candidate_score =
-                                    (double) terms[term_index].weight *
-                                    residual_idf *
+                                double tfc = ii42_score_tfc(
+                                    context->query_contract.params.method,
                                     value_window[
                                         posting_index
-                                    ].term_frequency;
+                                    ].term_frequency,
+                                    context->resident_document_lengths[
+                                        document
+                                    ],
+                                    average_document_length,
+                                    context->query_contract.params.k1,
+                                    context->query_contract.params.b,
+                                    context->query_contract.params.delta
+                                );
+
+                                candidate_score =
+                                    (double) terms[term_index].weight *
+                                    residual_idf * tfc;
                             }
                             else
                             {

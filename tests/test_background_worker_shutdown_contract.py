@@ -48,3 +48,40 @@ def test_background_workers_defer_shutdown_outside_critical_sections() -> None:
     for worker in workers:
         assert 'pqsignal(SIGTERM, die);' in worker
         assert 'bgworker_die' not in worker
+
+
+def test_maintenance_launch_is_bounded_before_database_connection() -> None:
+    am_source = (REPO_ROOT / 'src' / 'ii42_am.c').read_text(
+        encoding='utf-8',
+    )
+    scheduler_source = (
+        REPO_ROOT / 'src' / 'ii42_am_scheduler.c'
+    ).read_text(encoding='utf-8')
+    worker = function_body(
+        am_source,
+        'PGDLLEXPORT void\nii42_maintenance_worker_main(Datum main_arg)',
+    )
+    adoption = function_body(
+        scheduler_source,
+        'void\nii42_am_scheduler_process_adopt_worker_launch(void)',
+    )
+
+    assert worker.index(
+        'ii42_am_scheduler_process_adopt_worker_launch();'
+    ) < worker.index('BackgroundWorkerInitializeConnectionByOid(')
+    assert worker.index(
+        'catalog_current = ii42_am_maintenance_catalog_is_current();'
+    ) < worker.index('ii42_am_try_maintenance_worker_slot(')
+    assert 'ii42_am_scheduler_process_note_started();' in adoption
+    assert (
+        'before_shmem_exit(ii42_am_scheduler_process_worker_exit, 0);'
+        in adoption
+    )
+
+    catalog_check = function_body(
+        am_source,
+        'static bool\nii42_am_maintenance_catalog_is_current(void)',
+    )
+    assert 'pg_catalog.pg_extension' in catalog_check
+    assert 'pg_catalog.pg_available_extensions' in catalog_check
+    assert 'installed.extversion = available.default_version' in catalog_check

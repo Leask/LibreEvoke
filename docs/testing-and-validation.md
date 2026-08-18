@@ -78,7 +78,9 @@ The lifecycle gate must prove:
 5. Maintenance consumes bounded linked-L0 intervals and never rescans or
    re-encodes unchanged or already completed semantic source rows. Sealing,
    compaction, fold, specialization, and reclamation reuse persisted postings.
-6. `VACUUM` supplies exact dead-TID retirement and reader-safe reclamation.
+6. `VACUUM (INDEX_CLEANUP ON)` supplies immediate exact dead-TID retirement
+   and reader-safe reclamation. `INDEX_CLEANUP AUTO` may defer physical
+   convergence without changing MVCC-visible query correctness.
 7. Concurrent reader, writer, maintenance, fold, and root publication cannot
    expose mixed-root results.
 8. Cold restart, immediate crash, `REINDEX`, and physical replay preserve
@@ -88,9 +90,9 @@ The lifecycle gate must prove:
 10. A failed build or model-contract mismatch preserves the previous readable
     root and fails closed.
 11. `ii42_index_status(...)` exposes readiness, semantic debt, convergence,
-    artifact validity, and blockers without a relation-sized storage walk.
-    Explicit deep audit gates separately validate COW closure, reachability,
-    reclaim markers, and derived accelerator objects.
+    and blockers without a relation-sized or model-sized walk.
+    `ii42_index_audit(...)` separately validates COW closure, reachability,
+    reclaim markers, derived accelerator objects, and model SHA-256 identities.
 12. `ii42_index_drop(...)` removes the complete index lifecycle without an
     external cleanup step.
 

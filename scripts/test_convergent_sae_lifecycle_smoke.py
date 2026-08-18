@@ -906,7 +906,7 @@ def maintain_until_converged(
     *,
     expected_docs: int | None,
     index_name: str = 'convergent_sae.docs_idx',
-    max_rounds: int = 24,
+    max_rounds: int = 200,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     phases: list[dict[str, Any]] = []
     for _ in range(max_rounds):
@@ -928,13 +928,17 @@ def maintain_until_converged(
             row = cursor.fetchone()
         if row is None:
             raise AssertionError('maintenance returned no result')
+        result = str(row[0])
         phases.append(
             {
-                'result': str(row[0]),
+                'result': result,
                 'status': fetch_status(connection, index_name),
             }
         )
-        time.sleep(0.01)
+        if 'reason=lock_busy' in result or 'reason=xid_horizon' in result:
+            time.sleep(0.05)
+        else:
+            time.sleep(0.01)
 
     raise AssertionError(
         'convergent SAE maintenance did not drain after '
@@ -2067,8 +2071,19 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         connection = connect(socket_dir, port)
         setup(connection, model_path)
 
-        initial_status = fetch_status(connection)
+        (
+            initial_touch,
+            initial_observations,
+            initial_status,
+        ) = wait_for_background_convergence(
+            connection,
+            expected_docs=len(INITIAL_ROWS),
+        )
         assert_initial_status(initial_status)
+        evidence['initial_background_publication'] = {
+            'touch': initial_touch,
+            'observations': initial_observations,
+        }
         gates['fresh_v3_sae_build_is_complete'] = True
         gates['default_sae_resolves_to_eventual'] = True
 
@@ -2192,6 +2207,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         pre_reindex_hits = fetch_hits(
             connection,
             INITIAL_ROWS[0][1],
+            limit=2,
             exact=True,
         )
         with connection.cursor() as cursor:
@@ -2199,6 +2215,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         reindexed_hits = fetch_hits(
             connection,
             INITIAL_ROWS[0][1],
+            limit=2,
             exact=True,
         )
         reindex_maintenance, reindexed_status = maintain_until_converged(
@@ -2214,10 +2231,15 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         gates['default_sae_reindex_preserves_rows_and_scores'] = True
 
         accelerator_status = fetch_status(connection)
-        accelerator_hits = fetch_hits(connection, INITIAL_ROWS[0][1])
+        accelerator_hits = fetch_hits(
+            connection,
+            INITIAL_ROWS[0][1],
+            limit=2,
+        )
         accelerator_exact_hits = fetch_hits(
             connection,
             INITIAL_ROWS[0][1],
+            limit=2,
             exact=True,
         )
         accelerator_state = accelerator_status['generation'][

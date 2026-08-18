@@ -127,6 +127,11 @@ between independent BM25 and semantic indexes. Field names must be unique and
 belong to the index. Weights must be finite and non-negative. Passing `NULL`
 weights uses `1.0` for every selected field.
 
+The query expands each lexical token into field-scoped terms with the selected
+field weight, then uses the same shared resident-fold/page-native dispatcher as
+a single-column index. It does not materialize one corpus score array per field
+or retain a private index snapshot in each backend when shared runtime exists.
+
 ## Owner-Only Token Diagnostics
 
 Extension owners may use `ii42_field_aware_query_tokens(...)` for token-array

@@ -62,6 +62,7 @@ typedef struct ii42_page_query_stats
     double accelerator_residual_summary_maximum_error;
     float nonoccurrence_base_score;
     bool materialized_query_path;
+    bool shared_resident_fold_query_path;
     bool term_at_a_time_query_path;
     bool ordered_block_query_path;
     bool semantic_bmp_attempted;

@@ -85,8 +85,11 @@ def test_benchmark_validation_accepts_healthy_semantic_run() -> None:
             'docs': 75_000,
             'status': {
                 'query_ready': True,
-                'model_artifacts_valid': True,
                 'runtime_signature_matches': True,
+            },
+            'audit': {
+                'passed': True,
+                'model_artifacts_valid': True,
             },
             'index_runtime_phase': {
                 'failures': 0,
@@ -136,8 +139,11 @@ def test_benchmark_validation_rejects_false_green_results() -> None:
             'docs': 75_000,
             'status': {
                 'query_ready': False,
-                'model_artifacts_valid': True,
                 'runtime_signature_matches': True,
+            },
+            'audit': {
+                'passed': False,
+                'model_artifacts_valid': True,
             },
             'index_runtime_phase': {
                 'failures': 0,

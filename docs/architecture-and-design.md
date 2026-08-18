@@ -130,14 +130,19 @@ Routine maintenance is incremental. Whole-corpus derivation belongs to
    partitioned-parent shapes;
 2. reads the index options and selects BM25 or semantic encoding;
 3. pins the relation, snapshot, checked root, and visible linked-L0 frontier;
-4. opens page-native posting cursors and, for the SAE `tid[]` overload,
-   applies the statement-local membership predicate before accumulation;
+4. attaches an exact-root shared resident fold when one is current and the
+   query shape is supported, otherwise opens page-native posting cursors; the
+   SAE `tid[]` overload applies statement-local membership before accumulation;
 5. accumulates exact scores and returns `(ctid, doc_id, score)` ordered by
    rank.
 
-Queries never scan the source corpus, load a model in an application backend,
-or retain a decoded index-sized image. Optional prewarm and HOT_FOLD state may
-change latency but not rows, scores, or order.
+Queries never scan the source corpus or load a model in an application backend.
+A converged BM25 or SAE index selected for preload may expose one pointer-free
+exact-root fold in the shared arena. Every backend leases that same image. A
+mutation makes the old root ineligible immediately, so queries fall back to
+the exact page-native route until maintenance and preload publish the successor.
+Large or unmarked indexes remain page-native. These read shapes may change
+latency but not rows, scores, or order.
 
 ## Process And Memory Ownership
 
@@ -148,7 +153,7 @@ change latency but not rows, scores, or order.
 | Query scratch | Calling backend, bounded by the query |
 | Model sessions and tokenizers | Shared runtime workers |
 | Runtime request queues | Postmaster-owned shared arena |
-| Exact-root markers and optional HOT_FOLD residency | Shared arena, disposable |
+| Exact-root markers, HOT_FOLD, and exact resident fold | Shared arena, disposable |
 
 BM25 can run without the semantic runtime. Semantic-enabled indexes require
 `shared_preload_libraries = 'ii42'` and a positive
@@ -161,8 +166,10 @@ state in an application backend.
   projections are reconstructible accelerators.
 - A crash before root publication leaves the old root authoritative; a crash
   after publication sees the complete new root.
-- Old readers keep their pinned root and snapshot. New readers see the latest
-  committed root and linked-L0 frontier.
+- Each statement keeps its pinned root and heap snapshot. Later statements see
+  the latest committed root and linked-L0 frontier; long `REPEATABLE READ`
+  transactions preserve row visibility, not a historical ranking root across
+  statements.
 - A standby replays relation pages and may prewarm them, but performs no
   primary-side durable maintenance while in recovery.
 - Runtime/model contract mismatch fails readiness and search closed.

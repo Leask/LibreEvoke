@@ -11,7 +11,7 @@ owns bounded execution and acceleration state only.
 | Relation page cache | PostgreSQL shared buffers / OS | Reconstructible |
 | Model sessions and tokenizers | Shared runtime workers | No |
 | Encode request/response queues | Postmaster-owned arena | No |
-| Exact-root markers and optional HOT_FOLD | Postmaster-owned arena | No |
+| Exact-root markers, HOT_FOLD, resident fold | Postmaster-owned arena | No |
 | Query scratch | Calling backend | No, bounded |
 
 No application backend loads a semantic model or retains an index-sized
@@ -19,10 +19,31 @@ posting image.
 
 ## BM25 Deployment
 
-BM25-only page-native indexes do not require the shared semantic runtime.
-Relation pages use PostgreSQL shared buffers. A small bounded backend workspace
-can be retained according to `ii42.workspace_cache_bytes` and
-`ii42.workspace_idle_timeout`.
+BM25-only indexes do not require the shared runtime. Large or unmarked indexes
+remain page-native and use PostgreSQL shared buffers. When shared preload is
+configured, a fully converged index marked with `auto_preload > 0` can publish
+one immutable exact-root resident fold if the complete pointer-free image fits
+the shared arena. All backends attach that one image; none retains an
+index-sized private copy.
+
+Only when postmaster shared runtime is entirely unavailable may a pure BM25
+index whose physical relation size fits `ii42.workspace_cache_bytes` use the
+bounded backend-local fallback. Simultaneously active fallback snapshots share
+that one per-backend budget; completed queries reuse one idle entry rather than
+retaining a snapshot per index. If shared runtime exists but a fold is absent,
+stale, loading, or oversized, BM25 and SAE both use page-native execution.
+Semantic-enabled indexes never use the backend-local fallback.
+
+Field-aware lexical retrieval follows the same rule. Field-scoped tokens and
+weights are flattened into one native accumulation, so selecting or weighting
+fields does not create a second cache or a per-field backend snapshot.
+
+The BM25-only `weight_mask` compatibility argument is intentionally outside the
+ordinary dispatcher: the mask itself spans every document slot. II-42 admits
+that explicit operation only when the physical index fits the finite positive
+`ii42.workspace_cache_bytes` budget together with any other active fallback
+snapshot; otherwise it fails instead of silently materializing unbounded
+backend state. SAE rejects `weight_mask`.
 
 Shared preload remains useful for proactive page warming, but its absence does
 not change BM25 rows or scores.
@@ -45,6 +66,8 @@ Workers use the standard `postgres` database as their connection anchor by
 default. Set `ii42.control_database` only when `postgres` is unavailable or a
 different stable, connectable database is preferred. Size the arena and worker
 pool from measured model/session RSS, queue pressure, and optional residency.
+The common resident-fold format supports BM25 and semantic-enabled roots; it
+contains already-derived postings and never owns a model session.
 Every runtime worker can retain its own bounded session cache.
 By default, `ii42.runtime_reserve_query_lane = on` keeps one worker/response
 lane available for foreground query execution. Controlled offline rebuilds may
@@ -165,9 +188,15 @@ A semantic query:
 2. receives query atoms and the runtime-contract signature;
 3. pins the index relation, snapshot, checked root, and linked-L0 frontier;
 4. verifies the root uses the same contract signature;
-5. scores relation-owned postings through page-native cursors;
+5. leases the exact-root shared fold when current, otherwise scores the same
+   relation-owned postings through page-native cursors;
 6. releases backend query scratch at completion or according to the configured
    bounded workspace policy.
+
+The shared fold is admitted only for a fully converged root. Any active or
+pending L0, fixed historical root, predicate/TID filter, prefix query, missing
+fold, or allocation pressure selects the page-native exact route. The resident
+fold is therefore a fast read shape, not a correctness dependency.
 
 Document encoding uses bounded batches in build/rebuild or semantic
 maintenance workers. Application queries remain single-text requests and have
@@ -188,7 +217,7 @@ an admission lane under document-work saturation.
 multiple workers, it limits nested ONNX CPU oversubscription. Explicit positive
 values cap each worker.
 
-## Warmup And HOT_FOLD
+## Warmup, Resident Fold, And HOT_FOLD
 
 `auto_preload > 0` marks an index for best-effort proactive warmup. The
 privileged diagnostic can warm one index explicitly:
@@ -197,28 +226,38 @@ privileged diagnostic can warm one index explicitly:
 SELECT ii42_index_preload('docs_search_idx'::regclass);
 ```
 
-On page-native v3 the function:
+`64MB` is a minimal runtime example, not a residency ceiling. The postmaster
+GUC accepts GB-scale arenas. A deployment can use `1GB`, `8GB`, or more when
+selected resident indexes and host RAM justify it. Shared memory is reserved at
+postmaster start, so size from measured resident-fold bytes plus runtime state
+and leave explicit PostgreSQL and operating-system headroom. II-42 does not
+silently admit every small index: `auto_preload > 0` is the operator's durable
+selection and priority policy; an explicit preload is the one-shot equivalent.
+
+On page-native v3 the function first tries an exact-root resident fold:
 
 1. validates the checked root;
-2. validates the complete COW closure and warms the exact reachable set when
-   it fits
-   `ii42.prewarm_max_bytes`;
-3. otherwise validates the sealed manifest and query contract, then warms
+2. when linked L0 is empty and the complete pointer-free scoring image fits
+   `ii42.shared_runtime_size`, publishes it into the common shared arena;
+3. otherwise validates the complete COW closure and warms the exact reachable
+   pages when they fit `ii42.prewarm_max_bytes`;
+4. for a larger index, validates the sealed manifest and query contract, then warms
    query-critical roots and a bounded payload prefix without materializing or
    traversing the complete COW closure;
-4. records a small checked-root marker;
-5. may prepare optional HOT_FOLD residency.
+5. records a small checked-root marker for the page-warm route;
+6. may prepare optional term-local HOT_FOLD residency.
 
-It does not decode a durable index copy, scan source rows, run document
-inference, or publish mutations. Clearing or evicting warm state changes cold
-latency only.
+The resident fold is a disposable, pointer-free projection of the exact
+relation root. It is not durable authority, does not scan source rows, does not
+run document inference, and does not publish mutations. Clearing or evicting
+it changes latency only.
 
 Bounded preload is a startup latency operation, not a replacement for the
 complete health and maintenance diagnostics. COW readers validate each object
 they touch, so corruption still fails closed on the query path.
 
-`ii42_index_preload(...)` reports `prewarm_scope=exact|bounded`, the page
-budget, and the pages touched. The default 64 MB budget prevents an index
+`ii42_index_preload(...)` reports `prewarm_scope=exact|bounded`, resident bytes,
+the page budget, and the pages touched. The default 64 MB page-warm budget prevents an index
 larger than `shared_buffers` from cycling the entire PostgreSQL cache during
 startup. Normal query heat and optional HOT_FOLD maintenance continue to
 converge hot pages after this bounded first pass.
@@ -228,6 +267,14 @@ converge hot pages after this bounded first pass.
 Root identity includes relation identity, root identity, storage version, and
 semantic contract where applicable. Publication invalidates stale markers.
 Existing readers keep their pinned root; new readers validate the current root.
+An in-flight shared projection whose root is retired before publication is
+discarded rather than made ready under the obsolete reservation.
+
+A mutation therefore makes the prior resident fold ineligible immediately.
+Queries use the exact page-native root and linked L0 while maintenance catches
+up. After structural and semantic convergence, the existing preload worker can
+publish a replacement fold for the new root. This is one root lifecycle with a
+disposable accelerator, not a second generation protocol.
 
 Restart and standby replay reconstruct all warm state from relation pages.
 Standbys may warm replayed pages but perform no primary-side durable

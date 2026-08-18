@@ -98,6 +98,13 @@ Heap MVCC hides superseded and deleted rows immediately. PostgreSQL `VACUUM`
 later supplies exact dead-TID decisions to the access method. II-42 records
 logical retirement in the same document COW and posting lifecycle.
 
+PostgreSQL may skip an index access method during `VACUUM` when
+`INDEX_CLEANUP AUTO` decides cleanup is not yet worthwhile. Query visibility
+remains correct through heap MVCC, but exact retirement statistics and physical
+page reuse then wait for a later cleanup pass. Operations and qualification
+that require immediate retirement convergence must use
+`VACUUM (INDEX_CLEANUP ON)`; routine autovacuum may remain adaptive.
+
 Logical retirement and physical page reuse are separate:
 
 - a retired document stops contributing to current search/statistics after the
@@ -105,6 +112,26 @@ Logical retirement and physical page reuse are separate:
 - old pages remain protected while any reader can still reference them;
 - reuse requires a non-blocking reader fence and exact root revalidation;
 - if the fence is busy, maintenance defers reuse or allocates append-only pages.
+
+Reclamation becomes due when either 16 retired ranges accumulate or their
+combined size reaches 8,192 blocks (64 MiB at the standard block size). One
+maintenance action returns at most 8,192 blocks to the FSM. This bounds the
+short reader-fence interval while a large accelerator replacement converges
+over repeated actions instead of monopolizing shared buffers. Pure reclamation
+successors inherit a still-current accelerator by authority checksum, so page
+reuse cannot force queries back to the exact full-posting route. A small final
+manifest range remains below both thresholds.
+
+Because pure reclamation changes only page ownership, not the reachable
+posting or document-length authority, publication rekeys root-independent
+shared entries such as document lengths, validation state, hot folds, and the
+warm marker while the reader fence is held. The pointer-free resident fold
+embeds the exact root identity, so it is retired and rebuilt for the successor
+generation by the normal auto-preload path rather than being relabelled.
+Ordinary mutation, compaction, and accelerator publication still invalidate
+obsolete preload generations. Large indexes therefore avoid a second
+document-length cold load after every bounded reclaim action without allowing
+diagnostics and query-side root validation to disagree.
 
 No query or maintenance path allocates a corpus-sized deleted-row bitmap.
 
@@ -123,16 +150,19 @@ reports a blocker instead of forcing host swap.
 The semantic query accelerator is disposable derived data, not another
 mutation lifecycle. A worker may publish it only after lexical and semantic
 segments have converged and L0 is empty. Publication reads existing completed
-postings and never reruns the encoder. The worker estimates its snapshot,
-transpose, document, and summary workspace before loading the sealed snapshot;
-if the estimate exceeds the same maintenance budget it reports
+postings and never reruns the encoder. The worker estimates document metadata,
+vocabulary selection, largest-term, bounded tuplesort, and publication
+workspace before streaming the sealed root. It reads one term at a time and
+spills the document transpose to PostgreSQL temporary files, so total corpus
+posting bytes are not resident. If the estimate exceeds the same maintenance
+budget it reports
 `accelerator_memory_budget`, leaves the exact root queryable, and relies on
 normal periodic reconciliation rather than an immediate retry loop. Any root
 mutation clears the accelerator reference atomically. Later convergence may
 derive a replacement for the new root.
 
 The accelerator directory records a builder-policy identity and its retained-
-document bound. Current policy 3 stores compact v4 signed-int8 forward rows
+document bound. Current policy 4 stores compact v4 signed-int8 forward rows
 and keeps at most 64 seed documents per selected term. The default query path
 uses a `0.7` cluster heap factor, `64x` candidate headroom, bounded residual
 candidates, and cross-term residual accumulation before direct-row scoring.

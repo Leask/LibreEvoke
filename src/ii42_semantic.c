@@ -10274,6 +10274,7 @@ ii42_runtime_accelerator_close_failed_fd(int fd)
     close(fd);
 }
 
+#ifdef II42_ENABLE_ONNXRUNTIME
 static void
 ii42_runtime_service_free_accelerator_saved_request(
     char *url,
@@ -10312,6 +10313,7 @@ ii42_runtime_service_free_accelerator_saved_request(
         pfree(texts);
     }
 }
+#endif
 
 static bool
 ii42_runtime_service_enqueue_local_failover_async(

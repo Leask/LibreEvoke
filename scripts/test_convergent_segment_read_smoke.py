@@ -135,6 +135,7 @@ def configure_cluster(
     with config.open('a', encoding='utf-8') as handle:
         handle.write("\nshared_preload_libraries = 'ii42'\n")
         handle.write("ii42.shared_runtime_size = '64MB'\n")
+        handle.write("ii42.workspace_cache_bytes = '0'\n")
         handle.write("listen_addresses = ''\n")
         handle.write(
             f"unix_socket_directories = '{quote_config(socket_dir)}'\n"

@@ -7,10 +7,9 @@
 
 #define II42_ACCELERATOR_WORKSPACE_FIXED_BYTES \
     (UINT64_C(64) * 1024 * 1024)
-#define II42_ACCELERATOR_PHYSICAL_POSTING_BYTES UINT64_C(8)
-#define II42_ACCELERATOR_LOGICAL_POSTING_BYTES UINT64_C(28)
-#define II42_ACCELERATOR_DOCUMENT_BYTES UINT64_C(96)
-#define II42_ACCELERATOR_SOURCE_OBJECT_MULTIPLIER UINT64_C(4)
+#define II42_ACCELERATOR_DOCUMENT_BYTES UINT64_C(40)
+#define II42_ACCELERATOR_VOCABULARY_BYTES UINT64_C(640)
+#define II42_ACCELERATOR_DECODED_POSTING_BYTES UINT64_C(32)
 
 static uint64_t
 ii42_accelerator_workspace_add(uint64_t left, uint64_t right)
@@ -28,38 +27,21 @@ ii42_accelerator_workspace_mul(uint64_t left, uint64_t right)
 
 uint64_t
 ii42_semantic_accelerator_workspace_estimate(
-    uint64_t physical_posting_count,
-    uint64_t logical_posting_count,
     uint64_t document_count,
-    uint64_t source_object_bytes
+    uint64_t vocab_size,
+    uint64_t largest_term_posting_count,
+    uint64_t sort_memory_bytes
 )
 {
     uint64_t bytes = II42_ACCELERATOR_WORKSPACE_FIXED_BYTES;
 
     /*
-     * A sealed snapshot decodes physical document ids and posting values.
-     * Logical postings additionally coexist in the 16-byte forward transpose,
-     * selected-document arrays, and bounded serialization scratch. Document
-     * offsets, cursors, liveness, metadata, and block summaries are covered
-     * by the per-document reserve. Packed fold objects can expand several
-     * times when decoded while the forward transpose is live. The source-byte
-     * reserve covers that expansion even when COW folds make the directory's
-     * raw extent counters much smaller than the actual authority.
+     * The page-native publisher retains document offsets, spill positions,
+     * lengths, and liveness for every slot. Selected-term heaps and directory
+     * state are bounded by vocabulary size. Only one term is decoded at once;
+     * the corpus transpose is owned by BufFile and tuplesort is explicitly
+     * bounded by sort_memory_bytes.
      */
-    bytes = ii42_accelerator_workspace_add(
-        bytes,
-        ii42_accelerator_workspace_mul(
-            physical_posting_count,
-            II42_ACCELERATOR_PHYSICAL_POSTING_BYTES
-        )
-    );
-    bytes = ii42_accelerator_workspace_add(
-        bytes,
-        ii42_accelerator_workspace_mul(
-            logical_posting_count,
-            II42_ACCELERATOR_LOGICAL_POSTING_BYTES
-        )
-    );
     bytes = ii42_accelerator_workspace_add(
         bytes,
         ii42_accelerator_workspace_mul(
@@ -67,13 +49,21 @@ ii42_semantic_accelerator_workspace_estimate(
             II42_ACCELERATOR_DOCUMENT_BYTES
         )
     );
-    return ii42_accelerator_workspace_add(
+    bytes = ii42_accelerator_workspace_add(
         bytes,
         ii42_accelerator_workspace_mul(
-            source_object_bytes,
-            II42_ACCELERATOR_SOURCE_OBJECT_MULTIPLIER
+            vocab_size,
+            II42_ACCELERATOR_VOCABULARY_BYTES
         )
     );
+    bytes = ii42_accelerator_workspace_add(
+        bytes,
+        ii42_accelerator_workspace_mul(
+            largest_term_posting_count,
+            II42_ACCELERATOR_DECODED_POSTING_BYTES
+        )
+    );
+    return ii42_accelerator_workspace_add(bytes, sort_memory_bytes);
 }
 
 typedef struct ii42_accelerator_builder_pair

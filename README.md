@@ -45,8 +45,9 @@ The current storage path is page-native v3:
   PostgreSQL MVCC;
 - bounded background work seals, compacts, folds, completes semantic rows, and
   reclaims retired pages;
-- query backends read relation pages through PostgreSQL shared buffers and keep
-  only query-bounded scratch;
+- query backends normally read relation pages through PostgreSQL shared buffers
+  and keep only query-bounded scratch; selected converged indexes may expose one
+  exact-root fold shared by all backends;
 - `CREATE INDEX` and explicit `REINDEX` are the only normal whole-corpus
   derivation operations.
 
@@ -133,7 +134,7 @@ Build the PostgreSQL 18 image used by the release workflow:
 
 ```bash
 scripts/build_release_docker_image.sh \
-    --version 0.2.2 \
+    --version 0.2.3 \
     --image-tag ii42:local-pg18
 
 docker run -d \
@@ -202,6 +203,11 @@ runtime before starting PostgreSQL:
 shared_preload_libraries = 'ii42'
 ii42.shared_runtime_size = '64MB'
 ```
+
+`64MB` is the minimal semantic setup, not a residency ceiling. Deployments may
+reserve a measured GB-scale arena and set `auto_preload > 0` on selected BM25
+or SAE indexes. When a complete converged fold fits, all backends attach one
+shared exact image; larger indexes retain the page-native route.
 
 Restart PostgreSQL, then create the index:
 

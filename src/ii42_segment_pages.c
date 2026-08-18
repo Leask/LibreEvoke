@@ -9847,6 +9847,34 @@ ii42_segment_pages_validate_accelerator_child_ref(
     return status;
 }
 
+static bool
+ii42_segment_pages_accelerator_identity_matches(
+    uint64 source_manifest_id,
+    uint64 source_authority_checksum,
+    uint64 owner_manifest_id,
+    uint32 document_count,
+    uint32 vocab_size,
+    const ii42_segment_manifest *manifest,
+    uint64 authority_checksum
+)
+{
+    const ii42_segment_object_ref *directory_ref;
+
+    if (manifest == NULL)
+    {
+        return false;
+    }
+    directory_ref = &manifest->semantic_accelerator_directory;
+    return source_manifest_id != 0 &&
+        owner_manifest_id > source_manifest_id &&
+        owner_manifest_id <= manifest->manifest_id &&
+        directory_ref->object_id == owner_manifest_id &&
+        directory_ref->owner_manifest_id == owner_manifest_id &&
+        source_authority_checksum == authority_checksum &&
+        document_count == manifest->document_slot_count &&
+        vocab_size == manifest->vocab_size;
+}
+
 void
 ii42_segment_pages_load_semantic_accelerator_summary(
     Relation index_relation,
@@ -9888,11 +9916,14 @@ ii42_segment_pages_load_semantic_accelerator_summary(
         );
     }
     if (status == II42_OK &&
-        (summary.source_manifest_id != manifest->parent_manifest_id ||
-         summary.source_authority_checksum != authority_checksum ||
-         summary.owner_manifest_id != manifest->manifest_id ||
-         summary.document_count != manifest->document_slot_count ||
-         summary.vocab_size != manifest->vocab_size ||
+        (!ii42_segment_pages_accelerator_identity_matches(
+             summary.source_manifest_id,
+             summary.source_authority_checksum,
+             summary.owner_manifest_id,
+             summary.document_count,
+             summary.vocab_size,
+             manifest,
+             authority_checksum) ||
          summary.total_size !=
              manifest->semantic_accelerator_directory.object_bytes))
     {
@@ -9950,11 +9981,14 @@ ii42_segment_pages_load_semantic_accelerator_directory(
         );
     }
     if (status == II42_OK &&
-        (directory.source_manifest_id != manifest->parent_manifest_id ||
-         directory.source_authority_checksum != authority_checksum ||
-         directory.owner_manifest_id != manifest->manifest_id ||
-         directory.document_count != manifest->document_slot_count ||
-         directory.vocab_size != manifest->vocab_size))
+        !ii42_segment_pages_accelerator_identity_matches(
+            directory.source_manifest_id,
+            directory.source_authority_checksum,
+            directory.owner_manifest_id,
+            directory.document_count,
+            directory.vocab_size,
+            manifest,
+            authority_checksum))
     {
         status = II42_ERR_FORMAT;
     }
@@ -10042,11 +10076,14 @@ ii42_segment_pages_load_semantic_accelerator_term(
         term_id
     );
     if (status != II42_OK || entry == NULL ||
-        directory->source_manifest_id != manifest->parent_manifest_id ||
-        directory->source_authority_checksum != authority_checksum ||
-        directory->owner_manifest_id != manifest->manifest_id ||
-        directory->document_count != manifest->document_slot_count ||
-        directory->vocab_size != manifest->vocab_size ||
+        !ii42_segment_pages_accelerator_identity_matches(
+            directory->source_manifest_id,
+            directory->source_authority_checksum,
+            directory->owner_manifest_id,
+            directory->document_count,
+            directory->vocab_size,
+            manifest,
+            authority_checksum) ||
         ii42_segment_object_ref_validate(
             &entry->term_object,
             root->published_block_high_watermark) != II42_OK)
@@ -10120,10 +10157,14 @@ ii42_segment_pages_load_semantic_accelerator_forward(
         document_id
     );
     if (status != II42_OK || entry == NULL ||
-        directory->source_manifest_id != manifest->parent_manifest_id ||
-        directory->source_authority_checksum != authority_checksum ||
-        directory->owner_manifest_id != manifest->manifest_id ||
-        directory->document_count != manifest->document_slot_count ||
+        !ii42_segment_pages_accelerator_identity_matches(
+            directory->source_manifest_id,
+            directory->source_authority_checksum,
+            directory->owner_manifest_id,
+            directory->document_count,
+            directory->vocab_size,
+            manifest,
+            authority_checksum) ||
         ii42_segment_object_ref_validate(
             &entry->forward_object,
             root->published_block_high_watermark) != II42_OK)
@@ -10222,12 +10263,14 @@ ii42_segment_pages_score_semantic_accelerator_forward_row_internal(
         document_id
     );
     if (status != II42_OK || entry == NULL ||
-        directory->source_manifest_id !=
-            context->manifest.parent_manifest_id ||
-        directory->source_authority_checksum != authority_checksum ||
-        directory->owner_manifest_id != context->manifest.manifest_id ||
-        directory->document_count !=
-            context->manifest.document_slot_count ||
+        !ii42_segment_pages_accelerator_identity_matches(
+            directory->source_manifest_id,
+            directory->source_authority_checksum,
+            directory->owner_manifest_id,
+            directory->document_count,
+            directory->vocab_size,
+            &context->manifest,
+            authority_checksum) ||
         ii42_segment_object_ref_validate(
             &entry->forward_object,
             context->root.published_block_high_watermark) != II42_OK)
@@ -17533,8 +17576,6 @@ ii42_segment_pages_require_cow_reclaim(
         reuse_arena->allocator.allocated_block_count != 0 ||
         reuse_arena->allocator.available_block_count == 0 ||
         old_manifest->retired_range_count == 0 ||
-        reuse_arena->allocator.range_count !=
-            old_manifest->retired_range_count ||
         reuse_arena->source_high_watermark <
             build_root->published_block_high_watermark)
     {
@@ -17560,9 +17601,7 @@ ii42_segment_pages_require_cow_reclaim(
     if (build_root->root_id != old_manifest->manifest_id ||
         next_manifest->manifest_id != build_root->next_segment_id ||
         next_manifest->parent_manifest_id != old_manifest->manifest_id ||
-        next_manifest->flags !=
-            (old_manifest->flags &
-             ~II42_SEGMENT_MANIFEST_FLAG_SEMANTIC_ACCELERATOR) ||
+        next_manifest->flags != old_manifest->flags ||
         next_manifest->max_sequence != old_manifest->max_sequence ||
         next_manifest->statistics_epoch !=
             old_manifest->statistics_epoch ||
@@ -17602,6 +17641,9 @@ ii42_segment_pages_require_cow_reclaim(
         !ii42_segment_object_refs_equal(
             &next_manifest->prefix_lookup,
             &old_manifest->prefix_lookup) ||
+        !ii42_segment_object_refs_equal(
+            &next_manifest->semantic_accelerator_directory,
+            &old_manifest->semantic_accelerator_directory) ||
         next_manifest->lexicon_hash_seed !=
             old_manifest->lexicon_hash_seed ||
         memcmp(
@@ -17636,23 +17678,150 @@ ii42_segment_pages_require_cow_reclaim(
             );
         }
     }
-    for (uint32 range_index = 0;
-         range_index < old_manifest->retired_range_count;
-         range_index++)
+}
+
+static void
+ii42_segment_pages_prepare_cow_reclaim_ranges(
+    const ii42_segment_read_root *build_root,
+    const ii42_segment_manifest *old_manifest,
+    ii42_segment_manifest *next_manifest,
+    const ii42_segment_page_reuse_arena *reuse_arena,
+    ii42_segment_cow_result *result
+)
+{
+    ii42_block_range_inventory remaining;
+    ii42_block_range_inventory handoff;
+    size_t reclaim_index = 0;
+    ii42_status status = II42_OK;
+
+    ii42_block_range_inventory_init(&remaining);
+    ii42_block_range_inventory_init(&handoff);
+    for (uint32 old_index = 0;
+         status == II42_OK &&
+         old_index < old_manifest->retired_range_count;
+         old_index++)
     {
         const ii42_block_range *old_range =
-            &old_manifest->retired_ranges[range_index];
-        const ii42_block_range *reuse_range =
-            &reuse_arena->allocator.ranges[range_index];
+            &old_manifest->retired_ranges[old_index];
+        uint64 cursor = old_range->start_block;
+        uint64 old_end = cursor + old_range->block_count;
 
-        if (old_range->start_block != reuse_range->start_block ||
-            old_range->block_count != reuse_range->block_count)
+        while (reclaim_index < reuse_arena->allocator.range_count)
         {
-            ereport(
-                ERROR,
-                (errmsg("ii42 COW reclamation arena changed"))
+            const ii42_block_range *reclaimed =
+                &reuse_arena->allocator.ranges[reclaim_index];
+            uint64 reclaimed_end =
+                (uint64) reclaimed->start_block + reclaimed->block_count;
+
+            if (reclaimed->start_block >= old_end)
+            {
+                break;
+            }
+            if (reclaimed->start_block < cursor ||
+                reclaimed_end > old_end)
+            {
+                status = II42_ERR_FORMAT;
+                break;
+            }
+            if (reclaimed->start_block > cursor)
+            {
+                status = ii42_block_range_inventory_add(
+                    &remaining,
+                    (uint32) cursor,
+                    reclaimed->start_block - (uint32) cursor
+                );
+                if (status != II42_OK)
+                {
+                    break;
+                }
+            }
+            cursor = reclaimed_end;
+            reclaim_index++;
+        }
+        if (status == II42_OK && cursor < old_end)
+        {
+            status = ii42_block_range_inventory_add(
+                &remaining,
+                (uint32) cursor,
+                (uint32) (old_end - cursor)
             );
         }
+    }
+    if (status == II42_OK &&
+        reclaim_index != reuse_arena->allocator.range_count)
+    {
+        status = II42_ERR_FORMAT;
+    }
+    if (status == II42_OK)
+    {
+        status = ii42_block_range_inventory_add(
+            &remaining,
+            build_root->manifest.start_block,
+            build_root->manifest.page_count
+        );
+    }
+    if (status == II42_OK)
+    {
+        status = ii42_block_range_inventory_finalize(
+            &remaining,
+            reuse_arena->source_high_watermark
+        );
+    }
+    if (status == II42_OK &&
+        remaining.range_count > II42_SEGMENT_MANIFEST_MAX_RETIRED_RANGES)
+    {
+        status = II42_ERR_RANGE;
+    }
+    if (status == II42_OK && remaining.range_count > 0)
+    {
+        next_manifest->retired_ranges = calloc(
+            remaining.range_count,
+            sizeof(*next_manifest->retired_ranges)
+        );
+        if (next_manifest->retired_ranges == NULL)
+        {
+            status = II42_ERR_NOMEM;
+        }
+        else
+        {
+            memcpy(
+                next_manifest->retired_ranges,
+                remaining.ranges,
+                remaining.range_count *
+                    sizeof(*next_manifest->retired_ranges)
+            );
+            next_manifest->retired_range_count =
+                (uint32) remaining.range_count;
+        }
+    }
+    if (status == II42_OK)
+    {
+        ii42_segment_pages_add_retired_ranges(
+            &handoff,
+            reuse_arena->allocator.ranges,
+            reuse_arena->allocator.range_count,
+            &status
+        );
+    }
+    if (status == II42_OK)
+    {
+        status = ii42_block_range_inventory_finalize(
+            &handoff,
+            reuse_arena->source_high_watermark
+        );
+    }
+    if (status == II42_OK)
+    {
+        ii42_segment_pages_set_fsm_handoff(&handoff, result);
+    }
+    ii42_block_range_inventory_free(&handoff);
+    ii42_block_range_inventory_free(&remaining);
+    if (status != II42_OK)
+    {
+        ii42_segment_pages_report_codec_error(
+            "COW reclamation range partition",
+            status
+        );
     }
 }
 
@@ -17690,27 +17859,13 @@ ii42_segment_pages_write_cow_reclaim(
 
     PG_TRY();
     {
-        if (!ii42_segment_pages_prepare_retired_ranges(
-            index_relation,
+        ii42_segment_pages_prepare_cow_reclaim_ranges(
             build_root,
             old_manifest,
-            0,
-            0,
-            NULL,
-            NULL,
-            NULL,
-            NULL,
-            NULL,
+            next_manifest,
             reuse_arena,
-            &result,
-            next_manifest
-        ))
-        {
-            ereport(
-                ERROR,
-                (errmsg("ii42 reader-fenced retirement overflow"))
-            );
-        }
+            &result
+        );
         ii42_segment_pages_write_manifest(
             index_relation,
             MAIN_FORKNUM,

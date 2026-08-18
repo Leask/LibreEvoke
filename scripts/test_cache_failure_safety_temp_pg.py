@@ -327,7 +327,7 @@ def run_failure_matrix(
         expect_fault(
             connection,
             'ii42.test_search_error_after_rank',
-            'injected ii42 page-native search result construction error',
+            'injected ii42 search result construction error',
         )
     if query_count(connection) != 20:
         raise AssertionError('search cleanup retry did not return 20 hits')
@@ -353,7 +353,7 @@ def run_failure_matrix(
         expect_fault(
             connection,
             'ii42.test_search_error_after_rank',
-            'injected ii42 page-native search result construction error',
+            'injected ii42 search result construction error',
         )
         clear_cache(connection)
 

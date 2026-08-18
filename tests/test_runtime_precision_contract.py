@@ -111,6 +111,22 @@ def test_semantic_runtime_results_use_short_lived_contexts() -> None:
     )
 
 
+def test_remote_request_is_canceled_before_result_context_deletion() -> None:
+    am_c = read_text('src/ii42_am.c')
+    start = am_c.index('ii42_am_semantic_inflight_clear(')
+    end = am_c.index(
+        '\nstatic bool\nii42_am_semantic_builder_apply_ready_completions',
+        start,
+    )
+    body = am_c[start:end]
+
+    cancel = body.index(
+        'ii42_runtime_service_cancel_async(&inflight->handle);'
+    )
+    delete = body.index('MemoryContextDelete(inflight->result_context);')
+    assert cancel < delete
+
+
 def test_semantic_runtime_result_ownership_detaches_before_apply() -> None:
     am_c = read_text('src/ii42_am.c')
     retire_start = am_c.index(

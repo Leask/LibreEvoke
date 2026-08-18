@@ -14,7 +14,7 @@
 #include "ii42_am_preload.h"
 
 #define II42_AM_PRELOAD_MAGIC UINT32_C(0x50323542)
-#define II42_AM_PRELOAD_VERSION 30
+#define II42_AM_PRELOAD_VERSION 31
 #define II42_AM_PRELOAD_MIN_ENTRIES 1024
 #define II42_AM_PRELOAD_MAX_ENTRIES 65536
 #define II42_AM_PRELOAD_ENTRY_TARGET_BYTES (4 * 1024 * 1024)
@@ -100,6 +100,21 @@ ii42_am_preload_kind_valid(ii42_am_preload_kind kind)
     return kind == II42_AM_PRELOAD_UNIFIED_WARM ||
         kind == II42_AM_PRELOAD_HOT_FOLD ||
         kind == II42_AM_PRELOAD_DOCUMENT_LENGTHS ||
+        kind == II42_AM_PRELOAD_VALIDATED_PAGES ||
+        kind == II42_AM_PRELOAD_RESIDENT_FOLD;
+}
+
+static bool
+ii42_am_preload_kind_rekey_safe(ii42_am_preload_kind kind)
+{
+    /*
+     * A resident fold embeds the exact root identity in its payload.  Moving
+     * only the registry key would make diagnostics report a current image
+     * while the query-side root check correctly rejects it.
+     */
+    return kind == II42_AM_PRELOAD_UNIFIED_WARM ||
+        kind == II42_AM_PRELOAD_HOT_FOLD ||
+        kind == II42_AM_PRELOAD_DOCUMENT_LENGTHS ||
         kind == II42_AM_PRELOAD_VALIDATED_PAGES;
 }
 
@@ -121,6 +136,10 @@ ii42_am_preload_payload_size_valid(
     {
         return payload_size >= sizeof(uint32) &&
             payload_size % sizeof(uint32) == 0;
+    }
+    if (kind == II42_AM_PRELOAD_RESIDENT_FOLD)
+    {
+        return payload_size > 0;
     }
     return kind == II42_AM_PRELOAD_VALIDATED_PAGES &&
         payload_size >= sizeof(pg_atomic_uint64) &&
@@ -778,6 +797,77 @@ ii42_am_preload_retire_obsolete(
 }
 
 void
+ii42_am_preload_rekey_generation(
+    Relation index_relation,
+    const ii42_am_meta_page *old_meta,
+    const ii42_am_meta_page *current_meta
+)
+{
+    Oid index_oid;
+    uint32 index;
+
+    if (!ii42_am_preload_available() || index_relation == NULL ||
+        old_meta == NULL || current_meta == NULL ||
+        !ii42_am_meta_uses_convergent_segment_storage(old_meta) ||
+        !ii42_am_meta_uses_convergent_segment_storage(current_meta))
+    {
+        return;
+    }
+    index_oid = RelationGetRelid(index_relation);
+    LWLockAcquire(ii42_preload_lock, LW_EXCLUSIVE);
+    for (index = 0; index < ii42_am_preload_entry_capacity(); index++)
+    {
+        ii42_am_preload_entry *entry = &ii42_preload->entries[index];
+        ii42_am_preload_kind kind;
+        int current_slot;
+
+        if (!entry->in_use || entry->obsolete ||
+            entry->database_oid != MyDatabaseId ||
+            entry->index_oid != index_oid ||
+            !RelFileLocatorEquals(
+                entry->locator,
+                index_relation->rd_locator))
+        {
+            continue;
+        }
+        kind = (ii42_am_preload_kind) entry->generation_kind;
+        if (!ii42_am_preload_entry_same_generation(
+                entry,
+                index_relation,
+                old_meta,
+                kind))
+        {
+            continue;
+        }
+        if (!ii42_am_preload_kind_rekey_safe(kind))
+        {
+            ii42_am_preload_retire_entry_locked(entry);
+            continue;
+        }
+        current_slot = ii42_am_preload_hash_lookup_locked(
+            index_relation,
+            current_meta,
+            kind
+        );
+        if (current_slot >= 0 && current_slot != (int) index)
+        {
+            ii42_am_preload_retire_entry_locked(entry);
+            continue;
+        }
+        ii42_am_preload_hash_remove_locked(entry);
+        entry->meta = *current_meta;
+        entry->key_hash = ii42_am_preload_entry_key_hash(
+            index_relation,
+            current_meta,
+            kind
+        );
+        ii42_am_preload_hash_insert_locked((int) index);
+    }
+    ii42_am_preload_retire_obsolete_locked(index_relation, current_meta);
+    LWLockRelease(ii42_preload_lock);
+}
+
+void
 ii42_am_preload_retire_exact(
     Relation index_relation,
     const ii42_am_meta_page *meta,
@@ -1121,27 +1211,30 @@ ii42_am_preload_evict_relation_entry_locked(
     return true;
 }
 
-static void
+static bool
 ii42_am_preload_publish_token(uintptr_t token, bool ready)
 {
     ii42_am_preload_entry *entry;
+    bool published = false;
     uint32 slot;
 
     if (token == 0 || !ii42_am_preload_available())
     {
-        return;
+        return false;
     }
     slot = (uint32) (token - 1);
     if (slot >= ii42_am_preload_entry_capacity())
     {
-        return;
+        return false;
     }
     LWLockAcquire(ii42_preload_lock, LW_EXCLUSIVE);
     entry = &ii42_preload->entries[slot];
-    if (ready)
+    if (ready && entry->in_use && !entry->obsolete &&
+        pg_atomic_read_u32(&entry->refcount) > 0)
     {
         entry->ready = true;
         entry->obsolete = false;
+        published = true;
     }
     else
     {
@@ -1149,6 +1242,7 @@ ii42_am_preload_publish_token(uintptr_t token, bool ready)
         ii42_am_preload_try_rewind_locked();
     }
     LWLockRelease(ii42_preload_lock);
+    return published;
 }
 
 ii42_am_preload_reserve_result
@@ -1296,25 +1390,27 @@ ii42_am_preload_reservation_payload(
     return reservation == NULL ? NULL : reservation->private_payload;
 }
 
-void
+bool
 ii42_am_preload_reservation_commit(
     ii42_am_preload_reservation *reservation
 )
 {
+    bool published;
     uintptr_t token;
 
     if (reservation == NULL || reservation->private_token == 0)
     {
-        return;
+        return false;
     }
     token = reservation->private_token;
-    ii42_am_preload_publish_token(token, true);
+    published = ii42_am_preload_publish_token(token, true);
     ii42_am_preload_release_token(token);
     memset(reservation, 0, sizeof(*reservation));
     if (ii42_active_publication_token == token)
     {
         ii42_active_publication_token = 0;
     }
+    return published;
 }
 
 void
@@ -1410,6 +1506,27 @@ ii42_am_preload_status_snapshot(
         &status_out->hot_fold_current,
         &status_out->hot_fold_loading
     );
+    ii42_am_preload_exact_state_locked(
+        index_relation,
+        meta,
+        II42_AM_PRELOAD_RESIDENT_FOLD,
+        &status_out->resident_fold_current,
+        &status_out->resident_fold_loading
+    );
+    if (status_out->resident_fold_current)
+    {
+        int slot = ii42_am_preload_hash_lookup_locked(
+            index_relation,
+            meta,
+            II42_AM_PRELOAD_RESIDENT_FOLD
+        );
+
+        if (slot >= 0 && ii42_preload->entries[slot].ready)
+        {
+            status_out->resident_fold_bytes =
+                ii42_preload->entries[slot].mapped_size;
+        }
+    }
     status_out->arena_size = ii42_preload->arena_size;
     status_out->entry_capacity = ii42_preload->entry_capacity;
     status_out->hash_capacity = ii42_preload->hash_capacity;
@@ -1442,6 +1559,11 @@ ii42_am_preload_status_snapshot(
             else if (entry->generation_kind == II42_AM_PRELOAD_HOT_FOLD)
             {
                 status_out->hot_fold_entries++;
+            }
+            else if (entry->generation_kind ==
+                         II42_AM_PRELOAD_RESIDENT_FOLD)
+            {
+                status_out->resident_fold_entries++;
             }
             else if (entry->generation_kind ==
                          II42_AM_PRELOAD_DOCUMENT_LENGTHS)
@@ -1736,9 +1858,10 @@ ii42_am_preload_define_gucs(void)
         "Sets the shared runtime and derived-residency arena size.",
         "When ii42 is loaded through shared_preload_libraries, this "
         "reserves shared memory for runtime queues, exact-root markers, and "
-        "optional HOT_FOLD projections. Relation-owned posting pages remain "
-        "in PostgreSQL shared buffers. A positive value is required for SAE "
-        "indexes; BM25-only indexes remain page-native when it is 0.",
+        "optional HOT_FOLD and exact-root resident projections. Durable "
+        "posting authority remains in relation pages. A positive value is "
+        "required for SAE indexes; BM25-only indexes remain page-native "
+        "when it is 0.",
         &ii42_shared_runtime_size_mb,
         0,
         0,

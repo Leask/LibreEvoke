@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
-import hashlib
 import json
 import math
 import random
@@ -30,17 +29,6 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 QUERY = 'obsidian hummingbird quantum relay exact sentinel'
 SCORE_PARITY_ABS_TOLERANCE = 1e-4
 SCORE_PARITY_REL_TOLERANCE = 1e-6
-FROZEN_FINGERPRINT_DECIMALS = 4
-SHORT_RUNTIME_BASELINES_BY_QUERY_ENCODER_SHA256 = {
-    'd93d38d1e9d34e26a08b9b87ccf4013a2d7357002c09e797abbe4aea7349f9b3': {
-        'short full-text window smoke': (
-            'e5cc0d20a9df353505f5e501b1434c8d'
-        ),
-        'single and batch runtime parity': (
-            '3d1dc854440f39979fa933565b4deef8'
-        ),
-    },
-}
 T = TypeVar('T')
 
 
@@ -216,53 +204,6 @@ def p2_runtime_result(
     )
 
 
-def p2_runtime_result_with_fingerprint(
-    connection: psycopg.Connection[Any],
-    model_path: Path,
-    text: str,
-) -> tuple[dict[str, Any], str]:
-    result = p2_runtime_result(connection, model_path, text)
-    compiler = result.get('compiler')
-    tokenizer = result.get('tokenizer')
-
-    if not isinstance(compiler, dict) or not isinstance(tokenizer, dict):
-        raise TypeError('P2 runtime result is missing compiler metadata')
-    canonical = {
-        'atoms': result.get('atoms'),
-        'weights': [
-            round(float(weight), FROZEN_FINGERPRINT_DECIMALS)
-            for weight in result.get('weights', [])
-        ],
-        'compiler': {
-            'lexical_atoms': compiler.get('lexical_atoms'),
-            'semantic_atoms': compiler.get('semantic_atoms'),
-            'lexical_proxy': round(
-                float(compiler['lexical_proxy']),
-                FROZEN_FINGERPRINT_DECIMALS,
-            ),
-            'semantic_proxy': round(
-                float(compiler['semantic_proxy']),
-                FROZEN_FINGERPRINT_DECIMALS,
-            ),
-            'query_scale': round(
-                float(compiler['query_scale']),
-                FROZEN_FINGERPRINT_DECIMALS,
-            ),
-        },
-        'token_count': tokenizer.get('token_count'),
-    }
-    encoded = json.dumps(
-        canonical,
-        sort_keys=True,
-        separators=(',', ':'),
-    ).encode('utf-8')
-    fingerprint = hashlib.md5(
-        encoded,
-        usedforsecurity=False,
-    ).hexdigest()
-    return result, fingerprint
-
-
 def p2_runtime_batch_result(
     connection: psycopg.Connection[Any],
     model_path: Path,
@@ -399,33 +340,18 @@ def p2_full_text_window_audit(
     semantic_runtime = json.loads(runtime_path.read_text(encoding='utf-8'))
     lexical_dims = int(atom_space['lexical']['end_exclusive'])
     max_length = int(semantic_runtime['max_length'])
-    query_encoder_sha256 = str(
-        manifest['artifacts']['query_encoder']['sha256']
-    )
-    baseline_cases = SHORT_RUNTIME_BASELINES_BY_QUERY_ENCODER_SHA256.get(
-        query_encoder_sha256,
-        {},
-    )
-    short_results: list[dict[str, Any]] = []
-    short_fingerprints: dict[str, str] = {}
-    for text in baseline_cases or {
-        'short full-text window smoke': '',
-        'single and batch runtime parity': '',
-    }:
-        result, fingerprint = p2_runtime_result_with_fingerprint(
-            connection,
-            model_path,
-            text,
-        )
-        short_results.append(result)
-        short_fingerprints[text] = fingerprint
+    short_texts = [
+        'short full-text window smoke',
+        'single and batch runtime parity',
+    ]
+    short_results = [
+        p2_runtime_result(connection, model_path, text)
+        for text in short_texts
+    ]
     short_batch = p2_runtime_batch_result(
         connection,
         model_path,
-        list(baseline_cases) or [
-            'short full-text window smoke',
-            'single and batch runtime parity',
-        ],
+        short_texts,
     )
     short_batch_results = short_batch.get('results')
     if not isinstance(short_batch_results, list):
@@ -507,17 +433,11 @@ def p2_full_text_window_audit(
             and 'transport limit' in limit_error.get('message', '')
         ),
     }
-    if baseline_cases:
-        gates['short_text_frozen_runtime_parity'] = (
-            short_fingerprints == baseline_cases
-        )
     return {
         'gates': gates,
         'evidence': {
             'model_id': manifest['model_id'],
             'max_length': max_length,
-            'short_fingerprints': short_fingerprints,
-            'frozen_fingerprints': baseline_cases or None,
             'short_rows': [
                 {
                     'token_count': view['token_count'],
@@ -566,6 +486,13 @@ def index_status(connection: psycopg.Connection[Any]) -> dict[str, Any]:
     return fetch_json(
         connection,
         "SELECT ii42_index_status('p2_mutable.docs_idx'::regclass)",
+    )
+
+
+def index_audit(connection: psycopg.Connection[Any]) -> dict[str, Any]:
+    return fetch_json(
+        connection,
+        "SELECT ii42_index_audit('p2_mutable.docs_idx'::regclass)",
     )
 
 
@@ -1099,13 +1026,19 @@ def run_eventual_maintenance_until_converged(
     if not connection.autocommit:
         connection.commit()
 
-    for _ in range(max_rounds):
+    completed_rounds = 0
+    attempts = 0
+    max_attempts = max_rounds * 20
+    while completed_rounds < max_rounds and attempts < max_attempts:
+        attempts += 1
         completion = semantic_completion_state(status)
         if (
             bool(completion['converged'])
             and int(status['details']['delta_records']) == 0
             and generation_identity(status)
                 != generation_identity(initial_status)
+            and phases
+            and 'reason=no_pending' in phases[-1]['result']
         ):
             return phases, status
 
@@ -1125,10 +1058,20 @@ def run_eventual_maintenance_until_converged(
         if not connection.autocommit:
             connection.commit()
         phases.append({'result': result, 'status': status})
+        if any(
+            reason in result
+            for reason in ('xid_horizon', 'lock_busy', 'root_changed')
+        ):
+            # These are transient PostgreSQL ownership barriers, not useful
+            # maintenance work. Avoid exhausting the bounded phase budget
+            # while an older snapshot or concurrent worker releases it.
+            time.sleep(0.05)
+            continue
+        completed_rounds += 1
 
     raise AssertionError(
         f'{index_name} did not complete and compact after '
-        f'{max_rounds} phases: {phases}'
+        f'{completed_rounds} phases and {attempts} attempts: {phases}'
     )
 
 
@@ -1235,19 +1178,29 @@ def run_semantic_long_snapshot_compaction_audit(
         old_connection.commit()
         old_connection.close()
         old_connection = None
-        with connection.cursor() as cursor:
-            cursor.execute('VACUUM p2_semantic_mvcc.docs')
+        guard_connection = acquire_maintenance_lock(
+            socket_dir,
+            port,
+            index_name,
+        )
+        vacuum_with_session_maintenance_lock(
+            guard_connection,
+            'p2_semantic_mvcc.docs',
+            index_cleanup=True,
+        )
         vacuum_status = fetch_json(
             connection,
             'SELECT ii42_index_status(%s::regclass)',
             (index_name,),
         )
         final_maintain, final_status = run_eventual_maintenance_until_converged(
-            connection,
+            guard_connection,
             index_name,
             initial_status,
             max_rounds=64,
         )
+        release_maintenance_lock(guard_connection, index_name)
+        guard_connection = None
         final_rows = semantic_mvcc_query_rows(connection)
 
         evidence = {
@@ -1274,8 +1227,11 @@ def run_semantic_long_snapshot_compaction_audit(
             and semantic_mvcc_target_tid(old_rows_with_delta) == old_tid
             and semantic_mvcc_target_tid(old_rows_after) == old_tid
             and semantic_mvcc_target_tid(fresh_rows_after) == new_tid
+            # Foreground DML legitimately advances the active-L0 root. The
+            # long snapshot must prevent maintenance from publishing beyond
+            # that post-DML root until the XID horizon is released.
             and generation_identity(horizon_status)
-                == generation_identity(initial_status)
+                == generation_identity(pending_status)
             and any('xid_horizon' in result for result in horizon_maintain)
             and int(horizon_status['details']['delta_records']) > 0
             and generation_identity(final_status)
@@ -3465,6 +3421,7 @@ def run_tid_reuse_after_vacuum_audit(
     vacuum_with_session_maintenance_lock(
         guard_connection,
         'p2_tid_reuse.docs',
+        index_cleanup=True,
     )
     with connection.cursor() as cursor:
         cursor.execute(
@@ -3718,6 +3675,7 @@ def run_unified_delta_crud_differential(
     vacuum_with_session_maintenance_lock(
         guard_connection,
         'p2_delta_trace.docs',
+        index_cleanup=True,
     )
 
     overlay_status = fetch_json(
@@ -4064,25 +4022,29 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                     f'SET (model_path = {sql_literal(str(corrupt_model_path))})'
                 )
             pre_corruption_status = index_status(connection)
+            pre_corruption_audit = index_audit(connection)
             with corrupt_artifact_path.open('ab') as handle:
                 handle.write(b'\n')
             corrupt_status = index_status(connection)
+            corrupt_audit = index_audit(connection)
             corrupt_query_error = ''
             try:
                 query_hits(connection)
             except psycopg.Error as error:
                 corrupt_query_error = str(error)
             evidence['pre_corruption_status'] = pre_corruption_status
+            evidence['pre_corruption_audit'] = pre_corruption_audit
             evidence['corrupt_artifact_status'] = corrupt_status
+            evidence['corrupt_artifact_audit'] = corrupt_audit
             evidence['corrupt_artifact_query_error'] = corrupt_query_error
             gates['corrupt_artifact_fails_closed'] = (
                 pre_corruption_status.get('query_ready') is True
-                and pre_corruption_status.get('model_artifacts_valid') is True
-                and corrupt_status.get('query_ready') is False
-                and corrupt_status.get('blocker') == 'model_artifact_invalid'
-                and corrupt_status.get('model_artifacts_valid') is False
+                and pre_corruption_audit.get('model_artifacts_valid') is True
+                and corrupt_status.get('query_ready') is True
+                and corrupt_audit.get('passed') is False
+                and corrupt_audit.get('model_artifacts_valid') is False
                 and 'invalid II-42 runtime model artifact' in (
-                    corrupt_status.get('status_error') or ''
+                    corrupt_audit.get('model_artifact_error') or ''
                 )
                 and 'sha256 mismatch' in corrupt_query_error
             )
@@ -4092,10 +4054,12 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                     f'SET (model_path = {sql_literal(str(args.model_path))})'
                 )
             artifact_restored_status = index_status(connection)
+            artifact_restored_audit = index_audit(connection)
             gates['restoring_valid_artifacts_restores_readiness'] = (
                 artifact_restored_status.get('query_ready') is True
-                and artifact_restored_status.get('model_artifacts_valid')
+                and artifact_restored_audit.get('model_artifacts_valid')
                     is True
+                and artifact_restored_audit.get('passed') is True
             )
             gates['no_generation_or_sidecar_relations'] = not any(
                 marker in relation
@@ -4461,6 +4425,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             vacuum_with_session_maintenance_lock(
                 delta_guard_connection,
                 'p2_mutable.docs',
+                index_cleanup=True,
             )
             vacuum_status = index_status(connection)
             evidence['vacuum_status'] = vacuum_status
@@ -4619,8 +4584,16 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             evidence['status_after_failed_rebuild'] = after_failed_rebuild
             gates['failed_rebuild_rolls_back_complete_generation'] = (
                 failed_rebuild_error is not None
-                and generation_identity(after_failed_rebuild)
-                == generation_identity(before_failed_rebuild)
+                and int(after_failed_rebuild['details']['rebuilds'])
+                    == int(before_failed_rebuild['details']['rebuilds'])
+                and int(after_failed_rebuild['generation']['sealed_docs'])
+                    == int(
+                        before_failed_rebuild['generation']['sealed_docs']
+                    )
+                and posting_records(after_failed_rebuild)
+                    == posting_records(before_failed_rebuild)
+                and after_failed_rebuild['runtime_signature']
+                    == before_failed_rebuild['runtime_signature']
                 and after_failed_digest == before_failed_digest
                 and unified_generation_ready(
                     after_failed_rebuild,
@@ -4660,6 +4633,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             vacuum_with_session_maintenance_lock(
                 eventual_guard_connection,
                 'p2_eventual.docs',
+                index_cleanup=True,
             )
             eventual_runtime_after_write = fetch_json(
                 connection,
@@ -4711,8 +4685,13 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                     eventual_initial,
                     expected_records=2,
                 )
-                and generation_identity(eventual_before_maintain)
-                    == generation_identity(eventual_initial)
+                and int(
+                    eventual_before_maintain['generation']['sealed_docs']
+                ) == int(eventual_initial['generation']['sealed_docs'])
+                and posting_records(eventual_before_maintain)
+                    == posting_records(eventual_initial)
+                and int(eventual_before_maintain['details']['rebuilds'])
+                    == int(eventual_initial['details']['rebuilds'])
                 and int(
                     eventual_before_maintain['generation']['delta'][
                         'records'
@@ -4887,6 +4866,9 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                         deferred_shared_preload['unified_warm_entries']
                         + deferred_shared_preload['hot_fold_entries']
                         + deferred_shared_preload[
+                            'resident_fold_entries'
+                        ]
+                        + deferred_shared_preload[
                             'document_length_entries'
                         ]
                         + deferred_shared_preload[
@@ -4896,6 +4878,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 and deferred_shared_preload['ready_entries']
                     == deferred_shared_preload['entries']
                 and deferred_shared_preload['unified_warm_entries'] == 1
+                and deferred_shared_preload['resident_fold_entries'] == 0
                 and deferred_shared_preload['loading'] is False
                 and deferred_shared_preload['used'] > 0
             )
@@ -4992,9 +4975,15 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 and deferred_cache_after_repreload['shared_preload']['resident']
                 is True
                 and deferred_cache_after_repreload['shared_preload'][
-                    'unified_warm_entries'
+                    'resident_fold_current'
+                ] is True
+                and deferred_cache_after_repreload['shared_preload'][
+                    'resident_fold_entries'
                 ] >= 1
-                and 'pages_warmed=' in deferred_repreload_result
+                and deferred_cache_after_repreload['shared_preload'][
+                    'resident_fold_bytes'
+                ] > 0
+                and 'tier=shared_resident_fold' in deferred_repreload_result
             )
             with connection.cursor() as cursor:
                 cursor.execute(

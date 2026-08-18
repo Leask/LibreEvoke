@@ -1229,6 +1229,10 @@ def setup_semantic(
     """)
     results['status'] = cur.fetchone()[0]
     cur.execute("""
+        SELECT ii42_index_audit('bench.docs_body_semantic_idx'::regclass)
+    """)
+    results['audit'] = cur.fetchone()[0]
+    cur.execute("""
         SELECT ii42_index_preload(
             'bench.docs_body_semantic_idx'::regclass
         )
@@ -1412,10 +1416,13 @@ def validate_benchmark_results(
     semantic = results.get('semantic_enabled')
     if semantic is not None:
         status = semantic.get('status', {})
+        audit = semantic.get('audit', {})
         if not status.get('query_ready'):
             errors.append('semantic index is not query ready')
-        if not status.get('model_artifacts_valid'):
+        if not audit.get('model_artifacts_valid'):
             errors.append('semantic model artifacts are invalid')
+        if not audit.get('passed'):
+            errors.append('semantic index deep audit failed')
         if not status.get('runtime_signature_matches'):
             errors.append('semantic runtime signature does not match')
 

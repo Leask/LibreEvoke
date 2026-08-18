@@ -113,6 +113,12 @@ normalization belongs to the model checkout. Field weights remain valid on a
 semantic-enabled field-aware index because they scale complete field-local
 lexical and semantic evidence after model encoding.
 
+`weight_mask` is retained for exact BM25 compatibility, but it is inherently a
+document-slot-sized operation. It is therefore admitted only when the physical
+index and all other active fallback snapshots fit the finite positive
+per-backend `ii42.workspace_cache_bytes` budget. Ordinary queries should omit
+it and use the shared resident-fold/page-native route.
+
 The caller needs `SELECT` on the indexed table. `ii42_search(...)` rejects
 row-level-security tables and partitioned parent indexes. An explicit TID set
 provides exact subset ranking, but it is not an RLS policy boundary and cannot
@@ -123,6 +129,7 @@ combine independently ranked child corpora into one global top-k.
 ```sql
 ii42_index_options(index_name regclass) RETURNS jsonb
 ii42_index_status(index_name regclass) RETURNS jsonb
+ii42_index_audit(index_name regclass) RETURNS jsonb
 ii42_index_details(index_name regclass) RETURNS SETOF record
 ```
 
@@ -136,14 +143,16 @@ ii42_index_details(index_name regclass) RETURNS SETOF record
   authenticated fixed-header metadata and `directory_bytes`; aggregate
   artifact `bytes` remains null because calculating it requires walking every
   child reference.
+- `ii42_index_audit(...)` is the explicit heavy integrity surface. It validates
+  the complete generation closure and SHA-256 hashes every SAE model artifact.
+  Do not call it from readiness polling or request paths.
 - `ii42_index_details(...)` exposes operator-oriented root, mutation,
   maintenance, and builder details.
 
-These functions enforce access to the indexed table. Status also validates
-server-local model artifacts under the guarded extension-owner boundary;
-callers cannot supply arbitrary paths. Complete COW closure, reachability,
-reclaim-marker, and accelerator-directory validation is an explicit deep audit,
-not part of ordinary readiness polling.
+These functions enforce access to the indexed table. Status validates bounded
+manifest/runtime identity but deliberately reports `model_artifacts_valid` as
+null. Audit validates server-local model bytes under the guarded
+extension-owner boundary; callers cannot supply arbitrary paths.
 
 ### Maintain
 
@@ -245,15 +254,19 @@ ii42_runtime_service_status()
 ```
 
 These functions report or control checked-root markers, relation page warming,
-optional HOT_FOLD residency, bounded workspace, and shared runtime state. They
-do not expose posting storage or a second mutation authority.
+optional HOT_FOLD and exact-root resident-fold state, bounded workspace, and
+shared runtime state. They do not expose posting storage or a second mutation
+authority. `ii42_index_runtime_state_json(...)` reports
+`resident_fold_current`, `resident_fold_entries`, and `resident_fold_bytes`.
 
-`ii42_index_preload(...)` is exact for indexes within
-`ii42.prewarm_max_bytes` and bounded for larger indexes. Its result reports
-the selected scope, page budget, and touched page count. Exact preload checks
-the complete COW closure. Bounded preload checks the published manifest and
-query contract but deliberately does not materialize an index-sized closure;
-query readers still validate every COW object they access.
+`ii42_index_preload(...)` first attempts to publish one pointer-free exact-root
+fold when the index is converged and the complete image fits
+`ii42.shared_runtime_size`. Its result then reports
+`tier=shared_resident_fold`, `prewarm_scope=exact`, and `resident_bytes`.
+Otherwise it performs exact relation-page warming within
+`ii42.prewarm_max_bytes` or bounded roots-and-payload warming for a larger
+index. Query readers still validate the checked root; durable authority never
+moves out of the index relation.
 
 `ii42_runtime_cache_clear()` is revoked from `PUBLIC`. Clearing disposable
 residency may change cold latency but cannot change results.

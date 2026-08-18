@@ -1740,6 +1740,18 @@ void
 ii42_am_scheduler_process_adopt_worker_launch(void)
 {
     ii42_scheduler_process_launch_reserved = true;
+    /*
+     * Count the process before it opens the target database.  Database
+     * startup can block in the kernel when storage is unhealthy; retaining
+     * only a timeout-based pending reservation would then admit another
+     * worker every timeout interval and eventually exhaust postmaster slots.
+     */
+    ii42_am_scheduler_process_note_started();
+    if (!ii42_scheduler_process_worker_exit_registered)
+    {
+        before_shmem_exit(ii42_am_scheduler_process_worker_exit, 0);
+        ii42_scheduler_process_worker_exit_registered = true;
+    }
     if (ii42_scheduler_process_launch_exit_registered)
     {
         return;

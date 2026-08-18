@@ -37,17 +37,18 @@ typedef struct ii42_semantic_accelerator_owned_term
 } ii42_semantic_accelerator_owned_term;
 
 /*
- * Conservatively estimate the peak workspace required to derive the
- * disposable accelerator from one converged exact root. Physical postings
- * account for decoded source payloads; logical postings account for the
- * forward transpose and selected-term views. Source object bytes provide a
- * conservative floor when COW fold postings are absent from raw extents.
+ * Conservatively estimate the resident workspace required to derive the
+ * disposable accelerator from one converged exact root. The builder streams
+ * one term at a time and spills the corpus transpose, so corpus-wide posting
+ * and source-object bytes are not resident. The estimate covers document
+ * metadata, vocabulary selection state, the largest decoded term, bounded
+ * tuplesort memory, and fixed publication scratch.
  */
 uint64_t ii42_semantic_accelerator_workspace_estimate(
-    uint64_t physical_posting_count,
-    uint64_t logical_posting_count,
     uint64_t document_count,
-    uint64_t source_object_bytes
+    uint64_t vocab_size,
+    uint64_t largest_term_posting_count,
+    uint64_t sort_memory_bytes
 );
 
 /* Initialize every owned term before passing it to build. */

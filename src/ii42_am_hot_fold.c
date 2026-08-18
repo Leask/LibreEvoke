@@ -654,8 +654,7 @@ ii42_am_hot_fold_publish(
             payload,
             payload_size
         );
-        ii42_am_preload_reservation_commit(&reservation);
-        published = true;
+        published = ii42_am_preload_reservation_commit(&reservation);
     }
     PG_CATCH();
     {

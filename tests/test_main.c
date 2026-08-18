@@ -1909,6 +1909,17 @@ test_semantic_accelerator_manifest_lifecycle(void)
     ));
     ASSERT_TRUE(before_checksum == after_checksum);
 
+    descendant.flags |=
+        II42_SEGMENT_MANIFEST_FLAG_SEMANTIC_ACCELERATOR;
+    descendant.semantic_accelerator_directory =
+        manifest.semantic_accelerator_directory;
+    ASSERT_STATUS_OK(ii42_segment_manifest_validate(&descendant));
+    descendant.semantic_accelerator_directory.owner_manifest_id =
+        descendant.manifest_id + 1;
+    ASSERT_TRUE(
+        ii42_segment_manifest_validate(&descendant) == II42_ERR_FORMAT
+    );
+
     ASSERT_TRUE(ii42_segment_manifest_semantic_accelerator_eligible(
         &root,
         &manifest
@@ -13097,6 +13108,55 @@ test_topk_subset_buffered_keeps_stable_threshold(void)
 }
 
 static void
+test_topk_subset_compact_matches_identity_tie_breaks(void)
+{
+    float scores[] = {1.0f, 3.0f, 3.0f, -1.0f, 2.0f, 3.0f, 0.0f};
+    uint32_t candidate_doc_ids[] = {0, 1, 2, 3, 4, 5, 6};
+    uint64_t identity_tie_break_keys[] = {0, 1, 2, 3, 4, 5, 6};
+    uint32_t expected_ids[] = {1, 2, 5, 4};
+    ii42_topk_result compact_result = {0};
+    ii42_topk_result keyed_result = {0};
+
+    ASSERT_STATUS_OK(ii42_topk_subset_with_tie_breaks(
+        scores,
+        candidate_doc_ids,
+        7,
+        4,
+        true,
+        true,
+        NULL,
+        &compact_result
+    ));
+    ASSERT_STATUS_OK(ii42_topk_subset_with_tie_breaks(
+        scores,
+        candidate_doc_ids,
+        7,
+        4,
+        true,
+        true,
+        identity_tie_break_keys,
+        &keyed_result
+    ));
+
+    ASSERT_TRUE(compact_result.len == 4);
+    ASSERT_TRUE(keyed_result.len == compact_result.len);
+    assert_uint32_array(compact_result.doc_ids, expected_ids, 4);
+    assert_uint32_array(
+        keyed_result.doc_ids,
+        compact_result.doc_ids,
+        compact_result.len
+    );
+    assert_float_array(
+        keyed_result.scores,
+        compact_result.scores,
+        compact_result.len
+    );
+
+    ii42_topk_result_free(&compact_result);
+    ii42_topk_result_free(&keyed_result);
+}
+
+static void
 test_topk_custom_tie_breaks(void)
 {
     float scores[] = {1.0f, 1.0f, 1.0f, 0.5f, 1.0f};
@@ -16871,9 +16931,9 @@ test_semantic_accelerator_workspace_estimate(void)
     );
 
     ASSERT_TRUE(
-        estimate == fixed + UINT64_C(100) * 8 +
-            UINT64_C(80) * 28 + UINT64_C(10) * 96 +
-            UINT64_C(1000) * 4
+        estimate == fixed + UINT64_C(100) * 40 +
+            UINT64_C(80) * 640 + UINT64_C(10) * 32 +
+            UINT64_C(1000)
     );
     ASSERT_TRUE(
         ii42_semantic_accelerator_workspace_estimate(
@@ -17016,6 +17076,7 @@ main(void)
     test_deserialize_mutation_safety();
     test_topk_numpy_compatible_shape();
     test_topk_subset_buffered_keeps_stable_threshold();
+    test_topk_subset_compact_matches_identity_tie_breaks();
     test_topk_custom_tie_breaks();
     test_streaming_topk_matches_array_tie_breaks();
     test_blockmax_zero_score_uses_ordered_prefix();

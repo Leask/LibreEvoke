@@ -99,6 +99,7 @@ def configure_cluster(
         handle.write(
             "ii42.maintenance_timer_interval_ms = '3600000ms'\n"
         )
+        handle.write('ii42.maintenance_worker_limit = 0\n')
         handle.write('log_lock_waits = on\n')
         handle.write("deadlock_timeout = '100ms'\n")
         handle.write("listen_addresses = ''\n")
@@ -477,12 +478,21 @@ def exercise_vacuum_maintenance_authority(
                     cursor.execute('SELECT pg_backend_pid()')
                     maintenance_pid.append(int(cursor.fetchone()[0]))
                     maintenance_ready.set()
-                    cursor.execute(
-                        "SELECT ii42_index_try_maintain(%s::regclass)",
-                        (index_name,),
-                    )
-                    result = cursor.fetchone()
-                return str(result[0]) if result is not None else 'missing'
+                    for _ in range(100):
+                        cursor.execute(
+                            "SELECT ii42_index_try_maintain(%s::regclass)",
+                            (index_name,),
+                        )
+                        result = cursor.fetchone()
+                        result_text = (
+                            str(result[0])
+                            if result is not None
+                            else 'missing'
+                        )
+                        if 'reason=xid_horizon' not in result_text:
+                            return result_text
+                        time.sleep(0.01)
+                return result_text
             finally:
                 if session_lock_held:
                     with maintenance_connection.cursor() as cursor:
@@ -2330,6 +2340,18 @@ def exercise_model_eventual_concurrency(
     )
     generation = final_status.get('generation', {})
     details = final_status.get('details', {})
+    generation_docs = int(generation.get('docs', -1))
+    generation_docs_scope = generation.get('docs_scope')
+    document_slot_high_watermark = int(
+        generation.get('document_slot_high_watermark', -1)
+    )
+    if generation_docs_scope == 'sealed_generation':
+        generation_docs_passed = (
+            generation_docs >= final_rows
+            and generation_docs <= document_slot_high_watermark
+        )
+    else:
+        generation_docs_passed = generation_docs == final_rows
     passed = (
         all(bool(actor.get('ok')) for actor in actors)
         and observed_operations == expected_operations
@@ -2341,7 +2363,7 @@ def exercise_model_eventual_concurrency(
         and int(vacuum_result.get('calls', 0)) > 0
         and final_rows == 4
         and staging_reuse['passed']
-        and int(generation.get('docs', -1)) == 4
+        and generation_docs_passed
         and int(details.get('pending_writes', -1)) == 0
         and int(details.get('pending_deletes', -1)) == 0
         and int(details.get('delta_records', -1)) == 0
@@ -2359,6 +2381,10 @@ def exercise_model_eventual_concurrency(
         'expected_operations': expected_operations,
         'observed_operations': observed_operations,
         'final_rows': final_rows,
+        'generation_docs': generation_docs,
+        'generation_docs_scope': generation_docs_scope,
+        'generation_docs_passed': generation_docs_passed,
+        'document_slot_high_watermark': document_slot_high_watermark,
         'final_maintenance': final_maintenance['results'],
         'generation_staging_reuse': staging_reuse,
         'final_status': final_status,

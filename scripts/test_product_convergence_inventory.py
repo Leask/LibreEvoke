@@ -1050,6 +1050,7 @@ def check_c_contract(errors: list[str]) -> None:
     options_source = AM_OPTIONS_SOURCE_PATH.read_text(encoding='utf-8')
     options_header = AM_OPTIONS_HEADER_PATH.read_text(encoding='utf-8')
     preload_source = AM_PRELOAD_SOURCE_PATH.read_text(encoding='utf-8')
+    preload_header = AM_PRELOAD_HEADER_PATH.read_text(encoding='utf-8')
     reclamation_source = AM_RECLAMATION_SOURCE_PATH.read_text(
         encoding='utf-8'
     )
@@ -2260,9 +2261,33 @@ def check_c_contract(errors: list[str]) -> None:
                 f'{AM_SCHEDULER_HEADER_PATH.name}: process lifecycle must '
                 f'declare one {function}'
             )
+    adopt_start = scheduler_source.find(
+        '\nvoid\nii42_am_scheduler_process_adopt_worker_launch(void)'
+    )
+    adopt_end = scheduler_source.find(
+        '\nvoid\nii42_am_scheduler_status_snapshot(',
+        adopt_start,
+    )
+    adopt_body = (
+        scheduler_source[adopt_start:adopt_end]
+        if adopt_start >= 0 and adopt_end > adopt_start
+        else ''
+    )
+    for required in (
+        'ii42_scheduler_process_launch_reserved = true;',
+        'ii42_am_scheduler_process_note_started();',
+        'before_shmem_exit(ii42_am_scheduler_process_worker_exit, 0);',
+        'before_shmem_exit(ii42_am_scheduler_process_launch_exit, 0);',
+    ):
+        if required not in adopt_body:
+            errors.append(
+                f'{AM_SCHEDULER_SOURCE_PATH.name}: launch adoption must '
+                f'hold bounded worker authority before database startup: '
+                f'{required!r}'
+            )
     scheduler_process_calls = {
         'ii42_am_scheduler_process_adopt_worker_launch(': 1,
-        'ii42_am_scheduler_process_release_worker_launch(': 3,
+        'ii42_am_scheduler_process_release_worker_launch(': 4,
         'ii42_am_scheduler_process_initialize(': 1,
         'ii42_am_scheduler_process_note_started(': 1,
         'ii42_am_scheduler_process_set_phase(': 2,
@@ -2274,20 +2299,22 @@ def check_c_contract(errors: list[str]) -> None:
                 f'{AM_SOURCE_PATH.name}: scheduler process call count for '
                 f'{function!r} changed from {expected}'
             )
-    for required in (
-        'appname = "ii42 background";',
-        'appname = "ii42 preload";',
-        'appname = "ii42 maintenance";',
-        'activity = "idle";',
-        'activity = "auto-preload";',
-        'activity = "index maintenance";',
-        'before_shmem_exit(ii42_am_scheduler_process_worker_exit, 0);',
-        'before_shmem_exit(ii42_am_scheduler_process_launch_exit, 0);',
-    ):
-        if scheduler_source.count(required) != 1:
+    scheduler_contract_counts = {
+        'appname = "ii42 background";': 1,
+        'appname = "ii42 preload";': 1,
+        'appname = "ii42 maintenance";': 1,
+        'activity = "idle";': 1,
+        'activity = "auto-preload";': 1,
+        'activity = "index maintenance";': 1,
+        'before_shmem_exit(ii42_am_scheduler_process_worker_exit, 0);': 2,
+        'before_shmem_exit(ii42_am_scheduler_process_launch_exit, 0);': 1,
+    }
+    for required, expected in scheduler_contract_counts.items():
+        if scheduler_source.count(required) != expected:
             errors.append(
                 f'{AM_SCHEDULER_SOURCE_PATH.name}: process lifecycle '
-                f'contract must own one {required!r}'
+                f'contract must own {expected} occurrence(s) of '
+                f'{required!r}'
             )
     for path, implementation_source in (
         (AM_SOURCE_PATH, source),
@@ -2561,10 +2588,10 @@ def check_c_contract(errors: list[str]) -> None:
         )
     scan_authorities = (
         ('ii42_am_visibility_begin', 'void', 5),
-        ('ii42_am_visibility_begin_with_snapshot', 'void', 7),
+        ('ii42_am_visibility_begin_with_snapshot', 'void', 8),
         ('ii42_am_tid_visible', 'bool', 1),
-        ('ii42_am_tid_visible_as', 'bool', 5),
-        ('ii42_am_visibility_end', 'void', 5),
+        ('ii42_am_tid_visible_as', 'bool', 6),
+        ('ii42_am_visibility_end', 'void', 7),
     )
     for authority, return_type, am_caller_count in scan_authorities:
         definition = re.compile(
@@ -2884,8 +2911,8 @@ def check_c_contract(errors: list[str]) -> None:
             'changed from 4'
         )
     saturating_u64_functions = (
-        ('ii42_u64_saturating_add', 59, 3, 1, 4),
-        ('ii42_u64_saturating_mul', 5, 6, 0, 0),
+        ('ii42_u64_saturating_add', 63, 3, 1, 4),
+        ('ii42_u64_saturating_mul', 14, 6, 0, 0),
     )
     for function, am_callers, build_callers, meta_callers, scheduler_callers in (
         saturating_u64_functions
@@ -3004,6 +3031,9 @@ def check_c_contract(errors: list[str]) -> None:
         errors.append('Makefile: maintenance module is not linked')
     fence_authority = 'ii42_am_acquire_convergent_reader_fence_internal'
     reuse_authority = 'ii42_am_acquire_convergent_reuse_arena'
+    reclamation_authority = (
+        'ii42_am_acquire_convergent_reclamation_arena'
+    )
     required_fence = 'ii42_am_acquire_convergent_reader_fence'
     if 'ii42_am_prepare_convergent_reuse_arena' in source:
         errors.append(
@@ -3015,16 +3045,22 @@ def check_c_contract(errors: list[str]) -> None:
             f'{AM_SOURCE_PATH.name}: reader-fence implementation remains '
             'in the entry module'
         )
-    if reclamation_source.count(f'{fence_authority}(') != 3:
+    if reclamation_source.count(f'{fence_authority}(') != 4:
         errors.append(
             f'{AM_RECLAMATION_SOURCE_PATH.name}: reader-fence authority '
-            'must have one definition and two narrow wrappers'
+            'must have one definition and three narrow wrappers'
         )
-    if source.count(f'{reuse_authority}(') != 2 or \
+    if source.count(f'{reuse_authority}(') != 1 or \
             reclamation_source.count(f'{reuse_authority}(') != 1:
         errors.append(
             'opportunistic reuse must have one reclamation definition and '
-            'two AM callers'
+            'one AM caller'
+        )
+    if source.count(f'{reclamation_authority}(') != 1 or \
+            reclamation_source.count(f'{reclamation_authority}(') != 1:
+        errors.append(
+            'bounded reclamation must have one reclamation definition and '
+            'one AM caller'
         )
     if source.count(f'{required_fence}(') != 6 or \
             reclamation_source.count(f'{required_fence}(') != 1:
@@ -3041,6 +3077,7 @@ def check_c_contract(errors: list[str]) -> None:
         )
     for function, return_type in (
         (reuse_authority, 'bool'),
+        (reclamation_authority, 'bool'),
         (required_fence, 'bool'),
         ('ii42_am_test_setting_enabled', 'bool'),
         ('ii42_am_test_pause_ms', 'void'),
@@ -3051,7 +3088,11 @@ def check_c_contract(errors: list[str]) -> None:
         )
         expected_owner = (
             AM_RECLAMATION_SOURCE_PATH
-            if function in (reuse_authority, required_fence)
+            if function in (
+                reuse_authority,
+                reclamation_authority,
+                required_fence,
+            )
             else AM_TEST_SUPPORT_SOURCE_PATH
         )
         owners = [
@@ -3067,6 +3108,7 @@ def check_c_contract(errors: list[str]) -> None:
             )
     for function, header in (
         (reuse_authority, reclamation_header),
+        (reclamation_authority, reclamation_header),
         (required_fence, reclamation_header),
         ('ii42_am_test_setting_enabled', test_support_header),
         ('ii42_am_test_pause_ms', test_support_header),
@@ -3259,6 +3301,19 @@ def check_c_contract(errors: list[str]) -> None:
         )
         else ''
     )
+    reclaim_start = source.find(
+        '\nstatic ii42_am_retired_reclaim_outcome\n'
+        'ii42_am_try_reclaim_retired_pages('
+    )
+    reclaim_end = source.find(
+        '\nstatic bool\nii42_am_term_structural_fold_select(',
+        reclaim_start,
+    )
+    reclaim_body = (
+        source[reclaim_start:reclaim_end]
+        if reclaim_start >= 0 and reclaim_end > reclaim_start
+        else ''
+    )
     cow_definition = re.compile(
         rf'\nbool\n{re.escape(cow_mutation)}\('
     )
@@ -3320,6 +3375,7 @@ def check_c_contract(errors: list[str]) -> None:
     for required in (
         'ii42_am_mutation_publish_cow_manifest(',
         'ii42_am_read_meta(index_relation, &current_meta);',
+        'ii42_am_preload_rekey_generation(',
         'ii42_am_preload_retire_obsolete(',
         'ii42_am_schedule_auto_preload(index_relation);',
     ):
@@ -3342,6 +3398,57 @@ def check_c_contract(errors: list[str]) -> None:
                 f'{AM_SOURCE_PATH.name}: COW publication adapter retains '
                 f'mutation authority: {forbidden!r}'
             )
+    for required in (
+        'void\nii42_am_preload_rekey_generation(',
+        'ii42_am_preload_kind_rekey_safe(kind)',
+        'ii42_am_preload_retire_entry_locked(entry);',
+        'ii42_am_preload_hash_remove_locked(entry);',
+        'entry->meta = *current_meta;',
+        'ii42_am_preload_hash_insert_locked((int) index);',
+        'ii42_am_preload_retire_obsolete_locked(',
+    ):
+        if required not in preload_source:
+            errors.append(
+                f'{AM_PRELOAD_SOURCE_PATH.name}: pure-reclamation preload '
+                f'rekey is missing {required!r}'
+            )
+    rekey_safe_start = preload_source.find(
+        '\nstatic bool\nii42_am_preload_kind_rekey_safe('
+    )
+    rekey_safe_end = preload_source.find(
+        '\nstatic bool\nii42_am_preload_payload_size_valid(',
+        rekey_safe_start,
+    )
+    rekey_safe_body = (
+        preload_source[rekey_safe_start:rekey_safe_end]
+        if rekey_safe_start >= 0 and rekey_safe_end > rekey_safe_start
+        else ''
+    )
+    if 'II42_AM_PRELOAD_RESIDENT_FOLD' in rekey_safe_body:
+        errors.append(
+            f'{AM_PRELOAD_SOURCE_PATH.name}: root-embedded resident folds '
+            'must be rebuilt rather than rekeyed after reclamation'
+        )
+    if 'ii42_am_preload_rekey_generation(' not in preload_header:
+        errors.append(
+            f'{AM_PRELOAD_HEADER_PATH.name}: pure-reclamation preload '
+            'rekey has no declaration'
+        )
+    for required in (
+        'ii42_segment_manifest_build_identity(',
+        'ii42_segment_pages_write_cow_reclaim(',
+        '&build_meta))',
+    ):
+        if required not in reclaim_body:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: pure reclamation does not preserve '
+                f'preload authority: missing {required!r}'
+            )
+    if source.count('&build_meta))') != 1:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: only pure reclamation may rekey shared '
+            'preload generations'
+        )
     for function, return_type in (
         ('ii42_am_l0_require_meta_root', 'void'),
         ('ii42_am_l0_store_root', 'void'),
@@ -5538,10 +5645,15 @@ def check_storage_layout_boundary(errors: list[str]) -> None:
                     f'{AM_SOURCE_PATH.name}: {traversal} precedes corrupt '
                     f'health gate in {start_marker.strip()!r}'
                 )
-    if source.count('ii42_am_require_convergent_segment_storage(') < 18:
+    if source.count('ii42_am_require_convergent_segment_storage(') < 17:
         errors.append(
             f'{AM_SOURCE_PATH.name}: v3 fail-closed guard no longer covers '
             'the installed product boundaries'
+        )
+    if source.count('ii42_am_require_exact_bm25_index_at_meta(') != 6:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: exact-BM25 product boundaries do not '
+            'share one snapshot-meta guard'
         )
     background_start = source.find(
         '\nstatic bool\nii42_am_get_background_due_candidate('

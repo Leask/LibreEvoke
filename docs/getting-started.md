@@ -148,6 +148,11 @@ ii42.shared_runtime_size = '64MB'
 ii42.runtime_worker_count = 2
 ```
 
+`64MB` is the minimum runtime example. To keep selected converged indexes in
+one shared exact-root fold, reserve a measured GB-scale
+`ii42.shared_runtime_size` and create them with `auto_preload > 0`. Indexes
+that do not fit continue to use the exact page-native route.
+
 Restart PostgreSQL before creating an SAE index. Runtime workers use the
 standard `postgres` database as their connection anchor by default. Set
 `ii42.control_database` only if `postgres` is unavailable or a different
@@ -262,7 +267,7 @@ SELECT ii42_index_drop('docs_semantic_text_idx'::regclass);
 | Error or symptom | What to check |
 | --- | --- |
 | SAE reports that the shared runtime is unavailable | Configure `shared_preload_libraries`, a positive shared runtime size, and restart PostgreSQL. Also verify that `postgres`, or the optional `ii42.control_database` override, is connectable. |
-| Model or artifact mismatch | Run `ii42_index_status(...)`; verify checkout files and digests on every primary and standby, then `REINDEX` if the contract changed. |
+| Model or artifact mismatch | Poll `ii42_index_status(...)` for bounded readiness, then run `ii42_index_audit(...)` explicitly to verify checkout files and digests on every primary and standby. `REINDEX` if the contract changed. |
 | Multicolumn creation is rejected | Use homogeneous `text`, `varchar`, `text[]`, or `varchar[]` columns. |
 | `field_aware` creation is rejected | Use more than one homogeneous `text`, `varchar`, `text[]`, or `varchar[]` column. |
 | A joined query returns fewer than `k` rows | A SQL filter applied after index top-k did not participate in ranking. On SAE indexes, build a selective `tid[]` set and call the exact filtered `ii42_search(...)` overload. |

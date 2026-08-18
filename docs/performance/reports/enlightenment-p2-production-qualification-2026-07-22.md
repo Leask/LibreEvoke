@@ -137,8 +137,10 @@ The following gaps were fixed and verified on the installed package:
   ranked generation;
 - RLS-enabled sources fail closed instead of leaking hidden CTIDs before an
   outer policy join;
-- model signatures avoid rehashing every artifact on each connection, while
-  explicit status still performs a deep artifact audit;
+- model signatures avoid rehashing every artifact on each connection. At the
+  time of this qualification, explicit status still performed a deep artifact
+  audit; current releases use bounded `ii42_index_status(...)` readiness and
+  reserve artifact hashing for explicit `ii42_index_audit(...)`;
 - runtime service ownership, privilege boundaries, non-`public` install, and
   non-relocatable extension semantics;
 - versioned 0.1.2 to 0.2.0 catalog upgrade with preserved relation identities

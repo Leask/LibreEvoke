@@ -20,11 +20,23 @@ tokenizers or model sessions.
 | --- | --- | --- |
 | Checked root, document COW, postings, linked L0 | Index relation | WAL-durable |
 | Relation-page cache | PostgreSQL shared buffers and OS | Disposable |
-| Runtime queues, root markers, optional HOT_FOLD residency | Shared preload arena | Postmaster |
+| Runtime queues, root markers, HOT_FOLD, exact-root resident fold | Shared preload arena | Postmaster |
 | Tokenizers and ONNX sessions | Runtime workers | Worker/session LRU |
 | Ranking workspace and matching-L0 projection | Query backend | Query or bounded idle cache |
+| No-shared-runtime BM25 snapshot | Query backend | Optional, bounded by workspace policy |
+| Explicit BM25 `weight_mask` snapshot | Query backend | Optional small-index compatibility path, bounded by workspace policy |
 
-No index-sized posting image or model session is retained per connection.
+No semantic posting image or model session is retained per connection. A
+selected, fully converged BM25 or semantic index may have one pointer-free
+exact-root fold in the postmaster arena. Backends lease that shared image and
+retain only query-local projections. When the postmaster shared runtime is
+available, BM25 and SAE use this same dispatcher and no backend-local index
+snapshot is admitted for ordinary queries. Only a pure BM25 deployment without
+shared runtime may use the bounded fallback when its physical size fits the
+workspace budget. The explicit BM25-only `weight_mask` API is the sole
+shared-runtime exception because its input already spans the complete document
+slot space; it is rejected unless the same finite physical-size bound admits
+the snapshot.
 RSS can count shared mappings in every backend, so use proportional set size
 and private dirty/anonymous memory when diagnosing connection growth.
 
@@ -32,12 +44,23 @@ and private dirty/anonymous memory when diagnosing connection growth.
 
 | Setting | Default | Meaning |
 | --- | ---: | --- |
-| `ii42.workspace_cache_bytes` | `32MB` | Maximum completed-query workspace retained by one backend. |
+| `ii42.workspace_cache_bytes` | `32MB` | Maximum completed-query workspace retained by one backend and admission bound for the no-shared-runtime BM25 fallback or explicit BM25 `weight_mask` snapshot. |
 | `ii42.workspace_idle_timeout` | `60s` | Idle interval before retained workspace is released on the backend's next II-42 use. |
 
-`workspace_cache_bytes = 0` releases workspace after every query. `-1` removes
-the retention size cap and is intended only for controlled benchmarks or a
-small fixed pool. `workspace_idle_timeout = -1` disables idle expiry.
+`workspace_cache_bytes = 0` releases workspace after every query and disables
+both snapshot paths. `-1` removes the general workspace-retention cap but does
+not admit a backend-local index snapshot because snapshot admission must have a
+finite positive bound. It is intended only for controlled benchmarks or a
+small fixed pool.
+`workspace_idle_timeout = -1` disables idle expiry.
+
+Backend snapshot entries are leased only while a fallback query is active.
+An idle entry is reused across indexes, so a long-lived connection does not
+retain one complete snapshot for every small index it has queried. The entry
+objects themselves have stable addresses. Simultaneously leased snapshots are
+charged together against `workspace_cache_bytes` and have a separate 64-entry
+hard limit. Once a concurrent high-water mark drains, excess idle entries drop
+their snapshots; a backend retains at most one idle fallback snapshot.
 
 An active query may temporarily exceed the retention budget; excess scratch is
 released when the query ends. Same-transaction reads project only matching
@@ -100,12 +123,14 @@ the readable root and reports a blocker rather than forcing swap.
 
 ## Prewarming
 
-Current indexes always read page-native relation state. Prewarming records a
-small checked-root marker and warms relation pages through PostgreSQL shared
-buffers. It warms the exact reachable set only when that set fits
-`ii42.prewarm_max_bytes`; larger indexes use a bounded roots-and-payload pass
-so startup cannot cycle the entire shared-buffer cache. It may also warm an
-exact derived HOT_FOLD.
+A converged index selected by `auto_preload > 0`, or explicitly preloaded, uses
+an exact-root resident fold when the complete pointer-free image fits
+`ii42.shared_runtime_size`. BM25 and SAE use the same format and scorer. If it
+does not fit, prewarming records a checked-root marker and warms relation pages
+through PostgreSQL shared buffers. It warms the exact reachable set only when
+that set fits `ii42.prewarm_max_bytes`; larger indexes use a bounded
+roots-and-payload pass so startup cannot cycle the entire shared-buffer cache.
+It may also warm an exact term-local HOT_FOLD.
 
 ```sql
 SELECT ii42_index_preload(
@@ -113,19 +138,22 @@ SELECT ii42_index_preload(
 );
 ```
 
-The retained function name does not imply a second durable object or complete
-decoded posting image. Run warmup from one administrative connection after a
-restart or major rebuild before opening a large application pool.
+The resident fold is disposable and exact-root keyed. A mutation immediately
+returns new queries to page-native execution; maintenance convergence and the
+same preload worker publish the replacement. Run warmup after a restart or
+major rebuild before opening a large application pool.
 
 BM25 can operate without shared preload. Every semantic-enabled index requires:
 
 ```conf
 shared_preload_libraries = 'ii42'
-ii42.shared_runtime_size = '64MB'
+ii42.shared_runtime_size = '1GB'
 ```
 
-Size the arena from runtime queue/session needs plus optional residency. The
-postings themselves remain in relation pages.
+`64MB` remains sufficient for minimal runtime smoke tests. GB-scale values are
+supported for explicit resident-index policy; the configured arena is reserved
+at postmaster start. Size it from measured `resident_fold_bytes`, runtime state,
+and safety headroom. Durable postings remain in relation pages.
 
 ## Capacity Formula
 

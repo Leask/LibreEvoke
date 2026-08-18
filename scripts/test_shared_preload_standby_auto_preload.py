@@ -226,8 +226,14 @@ def generation_id(status: dict[str, Any]) -> int:
     return int(status['generation']['generation'])
 
 
-def reachable_blocks(status: dict[str, Any]) -> int:
-    return int(status['generation']['primary']['reachable_blocks'])
+def reachable_blocks(conn: psycopg.Connection[Any]) -> int:
+    row = conn.execute(
+        "SELECT ii42_index_generation_audit_internal("
+        "'docs_bm25_idx'::regclass)",
+    ).fetchone()
+    if row is None or not isinstance(row[0], dict):
+        raise RuntimeError('deep generation audit is unavailable')
+    return int(row[0]['primary']['reachable_blocks'])
 
 
 def wait_for_replay(
@@ -264,7 +270,7 @@ def wait_for_auto_preload(
             state = cache_state(conn)
             assert_page_native_cache_state(state)
             cached = cached_relation_blocks(conn)
-            wanted = reachable_blocks(status)
+            wanted = reachable_blocks(conn)
             if cached < wanted:
                 return None
             return {
@@ -331,7 +337,7 @@ def maintain_primary(dsn: str) -> dict[str, Any]:
 def explicit_exact_preload(dsn: str) -> dict[str, Any]:
     with psycopg.connect(dsn, autocommit=True) as conn:
         status = index_status(conn)
-        wanted = reachable_blocks(status)
+        wanted = reachable_blocks(conn)
         lock_row = conn.execute(
             "SELECT ii42_index_try_maintenance_lock("
             "'docs_bm25_idx')",
@@ -360,6 +366,7 @@ def explicit_exact_preload(dsn: str) -> dict[str, Any]:
                     f'explicit preload omitted page count: {preload_state}'
                 )
             pages_warmed = int(warmed_match.group(1))
+            resident_fold = 'tier=shared_resident_fold' in preload_state
             cached = cached_relation_blocks(conn)
             resident_row = conn.execute(
                 "SELECT ii42_index_shared_preload_resident("
@@ -367,9 +374,13 @@ def explicit_exact_preload(dsn: str) -> dict[str, Any]:
             ).fetchone()
             state = cache_state(conn)
             assert_page_native_cache_state(state)
-            if pages_warmed != wanted or cached != wanted:
+            if resident_fold:
+                exact_preload = pages_warmed == 0
+            else:
+                exact_preload = pages_warmed == wanted and cached == wanted
+            if not exact_preload:
                 raise RuntimeError(
-                    'explicit preload did not warm the exact reachable set: '
+                    'explicit preload did not publish an exact root path: '
                     f'wanted={wanted}, warmed={pages_warmed}, cached={cached}, '
                     f'evicted={evicted}, result={preload_state}'
                 )
@@ -379,6 +390,11 @@ def explicit_exact_preload(dsn: str) -> dict[str, Any]:
                 'reachable_blocks': wanted,
                 'pages_warmed': pages_warmed,
                 'cached_blocks': cached,
+                'preload_path': (
+                    'shared_resident_fold'
+                    if resident_fold
+                    else 'exact_page_warm'
+                ),
                 'eviction': None if evicted is None else list(evicted),
                 'result': preload_state,
                 'cache_state': state,

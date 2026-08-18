@@ -380,6 +380,7 @@ typedef struct ii42_segment_storage_snapshot
     uint64 *document_tie_break_keys;
     uint32 *document_tie_break_order;
     uint32 document_tie_break_order_count;
+    bool document_tie_break_order_is_identity;
     ii42_segment_read_view read_view;
     ii42_corpus_stats corpus_stats;
     ii42_l0_storage_snapshot l0_snapshot;

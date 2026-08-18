@@ -231,6 +231,16 @@ ORDER BY version;
 CREATE SCHEMA ext;
 CREATE EXTENSION ii42 WITH SCHEMA ext VERSION '{previous_version}';
 SET search_path = ext, public, pg_catalog;
+ALTER EXTENSION ii42 DROP FUNCTION ext.ii42_search(
+    regclass, text, tid[], int4
+);
+DROP FUNCTION ext.ii42_search(regclass, text, tid[], int4);
+ALTER EXTENSION ii42 DROP FUNCTION ext.ii42_search(
+    regclass, text, text[], real[], tid[], int4
+);
+DROP FUNCTION ext.ii42_search(
+    regclass, text, text[], real[], tid[], int4
+);
 CREATE TABLE docs(id integer PRIMARY KEY, body text NOT NULL);
 INSERT INTO docs VALUES
     (1, 'semantic retrieval lifecycle'),

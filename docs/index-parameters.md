@@ -10,7 +10,7 @@ Changing an option that affects physical postings requires `REINDEX` before
 | --- | --- | --- |
 | `sae` | `false` | `false` selects exact BM25. `true` selects unified lexical/semantic postings. |
 | `consistency` | `realtime` for BM25; `eventual` for SAE | BM25 accepts `realtime`, `eventual`, or `manual`. SAE is eventual-only. |
-| `auto_preload` | `0` | Best-effort warmup priority. `0` disables proactive warmup; it does not disable maintenance. |
+| `auto_preload` | `0` | Best-effort warmup and shared-residency priority. A positive value lets the preload worker publish an exact-root resident fold when the converged image fits the shared arena. `0` disables proactive admission; it does not disable maintenance or explicit `ii42_index_preload(...)`. |
 
 Semantic options require explicit `sae = true`. BM25 scoring and tokenizer
 options are rejected with `sae = true`; the model checkout owns those
@@ -88,10 +88,15 @@ WITH (
 
 | GUC | Default | Context | Meaning |
 | --- | ---: | --- | --- |
-| `ii42.workspace_cache_bytes` | `32MB` | User | Retained per-backend query workspace limit. `0` releases after every query; `-1` removes the limit and is not recommended for production. |
+| `ii42.workspace_cache_bytes` | `32MB` | User | Retained per-backend query workspace limit and aggregate physical-size admission bound for simultaneously active no-shared-runtime BM25 fallback and explicit BM25 `weight_mask` snapshots. `0` disables retention and both snapshot paths. `-1` removes the ordinary workspace limit but also disables snapshot admission; it is not recommended for production. |
 | `ii42.workspace_idle_timeout` | `60s` | User | Lazy idle release interval. `-1` disables idle release. |
 
-This workspace is query-bounded scratch, not an index image.
+This is query-bounded scratch for page-native execution. Shared exact-root
+residency is controlled separately by `ii42.shared_runtime_size` and
+`auto_preload`, and is shared by BM25 and SAE indexes. The bounded backend-local
+BM25 snapshot is admitted only when postmaster shared runtime is unavailable.
+When shared runtime exists, both index types use the common resident-fold or
+page-native dispatcher.
 
 ### Maintenance
 
@@ -115,7 +120,7 @@ These settings are meaningful only when `ii42` is loaded through
 
 | GUC | Default | Context | Meaning |
 | --- | ---: | --- | --- |
-| `ii42.shared_runtime_size` | `0` | Postmaster | Shared runtime/residency arena. A positive value is mandatory for SAE. |
+| `ii42.shared_runtime_size` | `0` | Postmaster | Global shared runtime/residency arena. A positive value is mandatory for SAE; GB-scale values may also hold exact-root folds for selected converged BM25 or SAE indexes. |
 | `ii42.control_database` | `postgres` | Postmaster | Optional override for the stable, connectable database used by cluster-level II-42 workers. |
 | `ii42.sae_model_path` | empty | SIGHUP | Optional server-wide override for the bundled milestone checkout. |
 | `ii42.runtime_worker_count` | `2` | Postmaster | Shared inference worker count. |
@@ -128,9 +133,13 @@ These settings are meaningful only when `ii42` is loaded through
 | `ii42.onnxruntime_intra_op_threads` | `0` | Postmaster | Per-worker ONNX CPU thread cap; `0` uses the product auto policy. |
 | `ii42.onnxruntime_document_cpu_mem_arena` | `off` | Postmaster | Retain CPU provider document-mode arenas for controlled offline rebuilds on memory-rich hosts. |
 
-`ii42.shared_runtime_size` sizes runtime queues, exact-root markers, and
-optional HOT_FOLD residency. Durable postings remain in relation pages and
-PostgreSQL shared buffers.
+`ii42.shared_runtime_size` is a hard postmaster-wide budget for runtime queues,
+exact-root markers, HOT_FOLD data, and optional pointer-free resident folds.
+It supports values up to `1TB`; `64MB` is only the minimal semantic smoke-test
+example. Set `auto_preload > 0` on indexes that should compete for resident
+space. The complete exact fold must fit the arena, and admission/eviction uses
+the configured priority and measured fold bytes. Durable postings remain in
+relation pages and PostgreSQL shared buffers.
 
 Remote runtime services are configured as a JSON array:
 
@@ -227,6 +236,10 @@ shared_preload_libraries = 'ii42'
 ii42.shared_runtime_size = '64MB'
 ii42.runtime_worker_count = 2
 ```
+
+For a host intended to keep selected small or medium indexes shared-resident,
+use a measured GB-scale arena instead, for example `1GB` or `8GB`, and leave
+safety headroom above the sum of `resident_fold_bytes` and runtime queues.
 
 The standard `postgres` database is used automatically. Override
 `ii42.control_database` only when it is unavailable or another stable database
