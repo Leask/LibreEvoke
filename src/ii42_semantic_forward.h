@@ -6,6 +6,11 @@
 
 #include "ii42_core.h"
 
+#define II42_SEMANTIC_FORWARD_SPARSE_TRANSPOSE_VERSION UINT16_C(5)
+#define II42_SEMANTIC_FORWARD_TRANSPOSE_VERSION UINT16_C(6)
+#define II42_SEMANTIC_FORWARD_HEADER_BYTES 72U
+#define II42_SEMANTIC_FORWARD_TRANSPOSE_ENTRY_SIZE UINT32_C(3)
+
 typedef enum ii42_semantic_forward_operation
 {
     II42_SEMANTIC_FORWARD_DOUBLE_PRODUCT = 1,
@@ -18,6 +23,7 @@ typedef struct ii42_semantic_forward_chunk
     uint32_t first_document;
     uint32_t document_count;
     uint32_t posting_count;
+    uint32_t vocab_size;
     uint32_t *row_offsets;
     uint32_t *term_ids;
     uint8_t *operations;
@@ -30,10 +36,21 @@ typedef struct ii42_semantic_forward_header
     size_t object_size;
     size_t row_offsets_offset;
     size_t row_data_offset;
+    size_t row_data_end;
+    size_t transpose_scales_offset;
+    size_t transpose_term_offsets_offset;
+    size_t transpose_postings_offset;
+    size_t transpose_dense_term_ids_offset;
+    size_t transpose_dense_codes_offset;
     uint32_t first_document;
     uint32_t document_count;
     uint32_t posting_count;
     uint32_t quantization_bits;
+    uint32_t vocab_size;
+    uint32_t transpose_entry_size;
+    uint32_t transpose_sparse_posting_count;
+    uint32_t transpose_dense_term_count;
+    uint16_t format_version;
 } ii42_semantic_forward_header;
 
 void ii42_semantic_forward_chunk_init(
@@ -109,6 +126,28 @@ ii42_status ii42_semantic_forward_score_serialized_row_sorted(
     size_t query_count,
     float *score_out,
     uint32_t *posting_count_out
+);
+
+/*
+ * Score a v5/v6 block-local term directory. V6 stores high-DF terms as dense
+ * int8 lanes only when that is no larger than sparse (document, code) pairs.
+ * The bitmap uses chunk-local document IDs; NULL admits every document. The
+ * result array contains one score per chunk-local document and is zeroed by
+ * this function.
+ */
+ii42_status ii42_semantic_forward_score_transposed_sorted(
+    const uint8_t *bytes,
+    size_t size,
+    uint64_t expected_source_authority_checksum,
+    const uint8_t *allowed_document_bitmap,
+    size_t allowed_document_bitmap_size,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_count,
+    float *scores_out,
+    size_t score_count,
+    uint64_t *postings_examined_out,
+    uint64_t *logical_bytes_read_out
 );
 
 /*

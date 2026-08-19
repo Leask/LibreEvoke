@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "access/table.h"
+#include "catalog/pg_collation_d.h"
 #include "catalog/pg_type_d.h"
 #include "executor/executor.h"
 #include "executor/tuptable.h"
@@ -13,12 +15,15 @@
 #include "parser/parse_oper.h"
 #include "storage/buffile.h"
 #include "utils/backend_status.h"
+#include "utils/array.h"
 #include "utils/lsyscache.h"
 #include "utils/memutils.h"
+#include "utils/snapmgr.h"
 #include "utils/tuplesort.h"
 
 #include "ii42_am_accelerator.h"
 #include "ii42_am_reclamation.h"
+#include "ii42_scope_pg.h"
 #include "ii42_segment_pages.h"
 #include "ii42_semantic_accelerator_builder.h"
 
@@ -111,6 +116,9 @@ typedef struct ii42_am_accelerator_source
     uint32 *chunk_term_ids;
     uint8 *chunk_operations;
     double *chunk_contributions;
+    ItemPointerData *document_tids;
+    uint8 *scope_bytes;
+    size_t scope_size;
 } ii42_am_accelerator_source;
 
 static void
@@ -145,6 +153,8 @@ ii42_am_accelerator_source_free(ii42_am_accelerator_source *source)
     free(source->chunk_term_ids);
     free(source->chunk_operations);
     free(source->chunk_contributions);
+    free(source->document_tids);
+    free(source->scope_bytes);
     ii42_am_accelerator_source_init(source);
 }
 
@@ -821,6 +831,7 @@ typedef struct ii42_am_accelerator_document_metadata
 {
     uint32 *document_lengths;
     uint8 *unavailable_documents;
+    ItemPointerData *document_tids;
     uint64 next_document;
     uint64 visible_documents;
     uint64 total_document_length;
@@ -873,6 +884,16 @@ ii42_am_accelerator_collect_document_metadata(
             (uint8) (UINT8_C(1) << (document & 7U));
         return;
     }
+    if (version->heap_offset == InvalidOffsetNumber)
+    {
+        metadata->status = II42_ERR_FORMAT;
+        return;
+    }
+    ItemPointerSet(
+        &metadata->document_tids[document],
+        (BlockNumber) version->heap_block,
+        (OffsetNumber) version->heap_offset
+    );
     if (UINT64_MAX - metadata->total_document_length <
         version->document_length)
     {
@@ -978,6 +999,10 @@ ii42_am_accelerator_source_build_query_context(
         source->document_count,
         sizeof(*source->document_file_offsets)
     );
+    source->document_tids = calloc(
+        source->document_count,
+        sizeof(*source->document_tids)
+    );
     if (document_lengths == NULL || unavailable_documents == NULL ||
         document_frequencies == NULL ||
         (context->manifest.visible_document_count !=
@@ -986,7 +1011,8 @@ ii42_am_accelerator_source_build_query_context(
         posting_documents == NULL || posting_values == NULL ||
         source->document_offsets == NULL ||
         source->document_file_numbers == NULL ||
-        source->document_file_offsets == NULL)
+        source->document_file_offsets == NULL ||
+        source->document_tids == NULL)
     {
         status = II42_ERR_NOMEM;
         goto cleanup;
@@ -994,6 +1020,7 @@ ii42_am_accelerator_source_build_query_context(
     memset(&metadata, 0, sizeof(metadata));
     metadata.document_lengths = document_lengths;
     metadata.unavailable_documents = unavailable_documents;
+    metadata.document_tids = source->document_tids;
     metadata.document_count = source->document_count;
     metadata.status = II42_OK;
     ii42_segment_pages_visit_document_records(
@@ -1589,6 +1616,7 @@ ii42_am_accelerator_produce_forward(
     chunk.first_document = first_document;
     chunk.document_count = document_count;
     chunk.posting_count = posting_count;
+    chunk.vocab_size = source->vocab_size;
     chunk.row_offsets = source->chunk_offsets;
     chunk.term_ids = source->chunk_term_ids;
     chunk.operations = source->chunk_operations;
@@ -1670,6 +1698,27 @@ ii42_am_prepare_converged_accelerator(
                 )
             );
         }
+        status = ii42_scope_build_for_index(
+            index_relation,
+            source.document_tids,
+            source.document_count,
+            source.authority_checksum,
+            &source.scope_bytes,
+            &source.scope_size
+        );
+        if (status != II42_OK)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg("failed to prepare converged ii42 scope postings"),
+                    errdetail(
+                        "Validation failed: %s.",
+                        ii42_strerror(status)
+                    )
+                )
+            );
+        }
         pgstat_report_activity(
             STATE_RUNNING,
             "ii42 maintenance: publish semantic query accelerator"
@@ -1687,6 +1736,8 @@ ii42_am_prepare_converged_accelerator(
                 source.document_shift,
                 ii42_am_accelerator_produce_forward,
                 &source,
+                source.scope_bytes,
+                source.scope_size,
                 NULL,
                 next_manifest,
                 result_out
@@ -1723,6 +1774,8 @@ ii42_am_prepare_converged_accelerator(
                         source.document_shift,
                         ii42_am_accelerator_produce_forward,
                         &source,
+                        source.scope_bytes,
+                        source.scope_size,
                         reuse_arena,
                         next_manifest,
                         result_out

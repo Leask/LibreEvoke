@@ -7,8 +7,12 @@
 #include <string.h>
 
 #define II42_SEMANTIC_FORWARD_MAGIC UINT32_C(0x31574653)
-#define II42_SEMANTIC_FORWARD_VERSION UINT16_C(4)
-#define II42_SEMANTIC_FORWARD_HEADER_SIZE 64U
+#define II42_SEMANTIC_FORWARD_LEGACY_VERSION UINT16_C(4)
+#define II42_SEMANTIC_FORWARD_VERSION \
+    II42_SEMANTIC_FORWARD_TRANSPOSE_VERSION
+#define II42_SEMANTIC_FORWARD_LEGACY_HEADER_SIZE 64U
+#define II42_SEMANTIC_FORWARD_HEADER_SIZE \
+    II42_SEMANTIC_FORWARD_HEADER_BYTES
 #define II42_SEMANTIC_FORWARD_CHECKSUM_OFFSET 40U
 #define II42_SEMANTIC_FORWARD_QUANTIZATION_BITS UINT32_C(8)
 
@@ -199,14 +203,21 @@ ii42_semantic_forward_header_deserialize(
 )
 {
     ii42_semantic_forward_header header;
-    size_t expected_size = II42_SEMANTIC_FORWARD_HEADER_SIZE;
+    size_t expected_size;
+    size_t transpose_size;
+    uint16_t declared_header_size;
+    uint16_t version;
 
     if (bytes == NULL || header_out == NULL ||
-        size < II42_SEMANTIC_FORWARD_HEADER_SIZE)
+        size < II42_SEMANTIC_FORWARD_LEGACY_HEADER_SIZE)
     {
         return II42_ERR_INVALID;
     }
     memset(&header, 0, sizeof(header));
+    version = ii42_semantic_forward_read_u16(bytes + 4);
+    declared_header_size = ii42_semantic_forward_read_u16(bytes + 6);
+    expected_size = declared_header_size;
+    header.format_version = version;
     header.first_document = ii42_semantic_forward_read_u32(bytes + 8);
     header.document_count = ii42_semantic_forward_read_u32(bytes + 12);
     header.posting_count = ii42_semantic_forward_read_u32(bytes + 16);
@@ -215,11 +226,17 @@ ii42_semantic_forward_header_deserialize(
     header.object_size = object_size;
     if (ii42_semantic_forward_read_u32(bytes + 0) !=
             II42_SEMANTIC_FORWARD_MAGIC ||
-        ii42_semantic_forward_read_u16(bytes + 4) !=
-            II42_SEMANTIC_FORWARD_VERSION ||
-        ii42_semantic_forward_read_u16(bytes + 6) !=
-            II42_SEMANTIC_FORWARD_HEADER_SIZE ||
+        (version != II42_SEMANTIC_FORWARD_LEGACY_VERSION &&
+         version != II42_SEMANTIC_FORWARD_SPARSE_TRANSPOSE_VERSION &&
+         version != II42_SEMANTIC_FORWARD_VERSION) ||
+        ((version == II42_SEMANTIC_FORWARD_VERSION &&
+          declared_header_size != II42_SEMANTIC_FORWARD_HEADER_SIZE) ||
+         (version != II42_SEMANTIC_FORWARD_VERSION &&
+          declared_header_size !=
+            II42_SEMANTIC_FORWARD_LEGACY_HEADER_SIZE)) ||
+        size < declared_header_size ||
         header.document_count == 0 ||
+        header.document_count > (uint32_t) UINT16_MAX + UINT32_C(1) ||
         header.first_document > UINT32_MAX - header.document_count ||
         ii42_semantic_forward_read_u32(bytes + 20) !=
             II42_SEMANTIC_FORWARD_QUANTIZATION_BITS ||
@@ -242,13 +259,398 @@ ii42_semantic_forward_header_deserialize(
         return II42_ERR_RANGE;
     }
     header.row_data_offset = expected_size;
+    header.row_data_end = object_size;
     header.quantization_bits = ii42_semantic_forward_read_u32(bytes + 20);
     if (expected_size > object_size)
     {
         return II42_ERR_FORMAT;
     }
+    if (version == II42_SEMANTIC_FORWARD_LEGACY_VERSION &&
+        (ii42_semantic_forward_read_u64(bytes + 48) != 0 ||
+         ii42_semantic_forward_read_u32(bytes + 56) != 0 ||
+         ii42_semantic_forward_read_u32(bytes + 60) != 0))
+    {
+        return II42_ERR_FORMAT;
+    }
+    if (version == II42_SEMANTIC_FORWARD_SPARSE_TRANSPOSE_VERSION ||
+        version == II42_SEMANTIC_FORWARD_VERSION)
+    {
+        uint64_t transpose_offset =
+            ii42_semantic_forward_read_u64(bytes + 48);
+
+        header.vocab_size = ii42_semantic_forward_read_u32(bytes + 56);
+        header.transpose_entry_size =
+            ii42_semantic_forward_read_u32(bytes + 60);
+        if (transpose_offset < expected_size ||
+            transpose_offset > object_size ||
+            header.vocab_size == 0 ||
+            header.transpose_entry_size !=
+                II42_SEMANTIC_FORWARD_TRANSPOSE_ENTRY_SIZE)
+        {
+            return II42_ERR_FORMAT;
+        }
+        header.row_data_end = (size_t) transpose_offset;
+        header.transpose_scales_offset = header.row_data_end;
+        transpose_size = header.transpose_scales_offset;
+        if (!ii42_semantic_forward_add_size(
+                &transpose_size,
+                header.document_count,
+                sizeof(float)))
+        {
+            return II42_ERR_RANGE;
+        }
+        header.transpose_term_offsets_offset = transpose_size;
+        if (!ii42_semantic_forward_add_size(
+                &transpose_size,
+                (uint64_t) header.vocab_size + 1U,
+                sizeof(uint32_t)))
+        {
+            return II42_ERR_RANGE;
+        }
+        header.transpose_postings_offset = transpose_size;
+        header.transpose_sparse_posting_count = header.posting_count;
+        if (version == II42_SEMANTIC_FORWARD_VERSION)
+        {
+            header.transpose_sparse_posting_count =
+                ii42_semantic_forward_read_u32(bytes + 64);
+            header.transpose_dense_term_count =
+                ii42_semantic_forward_read_u32(bytes + 68);
+            if (header.transpose_sparse_posting_count >
+                    header.posting_count ||
+                header.transpose_dense_term_count > header.vocab_size)
+            {
+                return II42_ERR_FORMAT;
+            }
+        }
+        if (!ii42_semantic_forward_add_size(
+                &transpose_size,
+                header.transpose_sparse_posting_count,
+                II42_SEMANTIC_FORWARD_TRANSPOSE_ENTRY_SIZE))
+        {
+            return II42_ERR_RANGE;
+        }
+        header.transpose_dense_term_ids_offset = transpose_size;
+        if (!ii42_semantic_forward_add_size(
+                &transpose_size,
+                header.transpose_dense_term_count,
+                sizeof(uint32_t)))
+        {
+            return II42_ERR_RANGE;
+        }
+        header.transpose_dense_codes_offset = transpose_size;
+        if (!ii42_semantic_forward_add_size(
+                &transpose_size,
+                (uint64_t) header.transpose_dense_term_count *
+                    header.document_count,
+                sizeof(int8_t)) ||
+            transpose_size != object_size)
+        {
+            return II42_ERR_FORMAT;
+        }
+    }
     *header_out = header;
     return II42_OK;
+}
+
+static ii42_status
+ii42_semantic_forward_validate_transpose_equivalence(
+    const uint8_t *bytes,
+    const ii42_semantic_forward_header *header
+)
+{
+    uint32_t *dense_term_indexes = NULL;
+    uint32_t *term_cursors = NULL;
+    uint8_t *dense_presence = NULL;
+    size_t dense_presence_stride = 0;
+    uint32_t posting_count = 0;
+    uint32_t dense_posting_count = 0;
+    uint32_t previous_offset = 0;
+    ii42_status status = II42_OK;
+
+    if (header->format_version !=
+            II42_SEMANTIC_FORWARD_SPARSE_TRANSPOSE_VERSION &&
+        header->format_version != II42_SEMANTIC_FORWARD_VERSION)
+    {
+        return II42_OK;
+    }
+    dense_term_indexes = malloc(
+        (size_t) header->vocab_size * sizeof(*dense_term_indexes)
+    );
+    term_cursors = malloc(
+        (size_t) header->vocab_size * sizeof(*term_cursors)
+    );
+    if (dense_term_indexes == NULL || term_cursors == NULL)
+    {
+        status = II42_ERR_NOMEM;
+        goto cleanup;
+    }
+    for (uint32_t term_id = 0;
+         term_id < header->vocab_size;
+         term_id++)
+    {
+        dense_term_indexes[term_id] = UINT32_MAX;
+    }
+    if (header->transpose_dense_term_count > 0)
+    {
+        uint32_t previous_term = 0;
+
+        dense_presence_stride =
+            ((size_t) header->document_count + 7U) / 8U;
+        if (header->transpose_dense_term_count >
+                SIZE_MAX / dense_presence_stride)
+        {
+            status = II42_ERR_RANGE;
+            goto cleanup;
+        }
+        dense_presence = calloc(
+            header->transpose_dense_term_count,
+            dense_presence_stride
+        );
+        if (dense_presence == NULL)
+        {
+            status = II42_ERR_NOMEM;
+            goto cleanup;
+        }
+        for (uint32_t dense_index = 0;
+             dense_index < header->transpose_dense_term_count;
+             dense_index++)
+        {
+            uint32_t term_id = ii42_semantic_forward_read_u32(
+                bytes + header->transpose_dense_term_ids_offset +
+                    (size_t) dense_index * sizeof(uint32_t)
+            );
+
+            if (term_id >= header->vocab_size ||
+                (dense_index > 0 && term_id <= previous_term))
+            {
+                status = II42_ERR_FORMAT;
+                goto cleanup;
+            }
+            dense_term_indexes[term_id] = dense_index;
+            previous_term = term_id;
+        }
+    }
+    for (uint32_t term_id = 0;
+         term_id <= header->vocab_size;
+         term_id++)
+    {
+        uint32_t offset = ii42_semantic_forward_read_u32(
+            bytes + header->transpose_term_offsets_offset +
+                (size_t) term_id * sizeof(uint32_t)
+        );
+
+        if (offset < previous_offset ||
+            offset > header->transpose_sparse_posting_count)
+        {
+            status = II42_ERR_FORMAT;
+            goto cleanup;
+        }
+        if (term_id < header->vocab_size)
+        {
+            term_cursors[term_id] = offset;
+            if (dense_term_indexes[term_id] != UINT32_MAX)
+            {
+                uint32_t end = ii42_semantic_forward_read_u32(
+                    bytes + header->transpose_term_offsets_offset +
+                        ((size_t) term_id + 1U) * sizeof(uint32_t)
+                );
+
+                if (offset != end)
+                {
+                    status = II42_ERR_FORMAT;
+                    goto cleanup;
+                }
+            }
+        }
+        previous_offset = offset;
+    }
+    if (previous_offset != header->transpose_sparse_posting_count)
+    {
+        status = II42_ERR_FORMAT;
+        goto cleanup;
+    }
+    for (uint32_t document = 0;
+         document < header->document_count;
+         document++)
+    {
+        uint32_t row_start = ii42_semantic_forward_read_u32(
+            bytes + header->row_offsets_offset +
+                (size_t) document * sizeof(uint32_t)
+        );
+        uint32_t row_end = ii42_semantic_forward_read_u32(
+            bytes + header->row_offsets_offset +
+                ((size_t) document + 1U) * sizeof(uint32_t)
+        );
+        size_t row_size;
+        size_t row_cursor;
+        uint32_t previous_term = 0;
+        const uint8_t *transpose_scale =
+            bytes + header->transpose_scales_offset +
+                (size_t) document * sizeof(float);
+
+        if (row_start > row_end ||
+            row_end > header->row_data_end - header->row_data_offset)
+        {
+            status = II42_ERR_FORMAT;
+            goto cleanup;
+        }
+        row_size = (size_t) row_end - row_start;
+        if (row_size == 0)
+        {
+            float scale = ii42_semantic_forward_read_f32(transpose_scale);
+
+            if (scale != 1.0f)
+            {
+                status = II42_ERR_FORMAT;
+                goto cleanup;
+            }
+            continue;
+        }
+        if (row_size < sizeof(float) ||
+            memcmp(
+                bytes + header->row_data_offset + row_start,
+                transpose_scale,
+                sizeof(float)
+            ) != 0)
+        {
+            status = II42_ERR_FORMAT;
+            goto cleanup;
+        }
+        row_cursor = sizeof(float);
+        while (row_cursor < row_size)
+        {
+            uint32_t delta;
+            uint32_t term_id;
+            uint32_t transpose_posting;
+            uint32_t transpose_end;
+            uint32_t dense_index;
+            size_t entry_offset;
+            int8_t code;
+
+            if (!ii42_semantic_forward_read_varint(
+                    bytes + header->row_data_offset + row_start,
+                    row_size,
+                    &row_cursor,
+                    &delta
+                ) ||
+                row_cursor >= row_size ||
+                previous_term > UINT32_MAX - delta)
+            {
+                status = II42_ERR_FORMAT;
+                goto cleanup;
+            }
+            term_id = previous_term + delta;
+            code = (int8_t) bytes[
+                header->row_data_offset + row_start + row_cursor
+            ];
+            row_cursor++;
+            if (term_id >= header->vocab_size || code == INT8_MIN ||
+                posting_count == UINT32_MAX)
+            {
+                status = II42_ERR_FORMAT;
+                goto cleanup;
+            }
+            dense_index = dense_term_indexes[term_id];
+            if (dense_index != UINT32_MAX)
+            {
+                size_t presence_offset =
+                    (size_t) dense_index * dense_presence_stride +
+                    document / 8U;
+                size_t code_offset = header->transpose_dense_codes_offset +
+                    (size_t) dense_index * header->document_count + document;
+                uint8_t presence_mask =
+                    (uint8_t) (UINT8_C(1) << (document & 7U));
+
+                if ((dense_presence[presence_offset] & presence_mask) != 0 ||
+                    (int8_t) bytes[code_offset] != code)
+                {
+                    status = II42_ERR_FORMAT;
+                    goto cleanup;
+                }
+                dense_presence[presence_offset] |= presence_mask;
+                dense_posting_count++;
+            }
+            else
+            {
+                transpose_posting = term_cursors[term_id]++;
+                transpose_end = ii42_semantic_forward_read_u32(
+                    bytes + header->transpose_term_offsets_offset +
+                        ((size_t) term_id + 1U) * sizeof(uint32_t)
+                );
+                if (transpose_posting >= transpose_end)
+                {
+                    status = II42_ERR_FORMAT;
+                    goto cleanup;
+                }
+                entry_offset = header->transpose_postings_offset +
+                    (size_t) transpose_posting *
+                        header->transpose_entry_size;
+                if (ii42_semantic_forward_read_u16(bytes + entry_offset) !=
+                        document ||
+                    (int8_t) bytes[entry_offset + sizeof(uint16_t)] != code)
+                {
+                    status = II42_ERR_FORMAT;
+                    goto cleanup;
+                }
+            }
+            posting_count++;
+            previous_term = term_id;
+        }
+    }
+    if (posting_count != header->posting_count ||
+        dense_posting_count !=
+            header->posting_count -
+                header->transpose_sparse_posting_count)
+    {
+        status = II42_ERR_FORMAT;
+        goto cleanup;
+    }
+    for (uint32_t term_id = 0;
+         term_id < header->vocab_size;
+         term_id++)
+    {
+        uint32_t end = ii42_semantic_forward_read_u32(
+            bytes + header->transpose_term_offsets_offset +
+                ((size_t) term_id + 1U) * sizeof(uint32_t)
+        );
+
+        if (term_cursors[term_id] != end)
+        {
+            status = II42_ERR_FORMAT;
+            goto cleanup;
+        }
+    }
+    for (uint32_t dense_index = 0;
+         dense_index < header->transpose_dense_term_count;
+         dense_index++)
+    {
+        for (uint32_t document = 0;
+             document < header->document_count;
+             document++)
+        {
+            size_t presence_offset =
+                (size_t) dense_index * dense_presence_stride + document / 8U;
+            size_t code_offset = header->transpose_dense_codes_offset +
+                (size_t) dense_index * header->document_count + document;
+            uint8_t presence_mask =
+                (uint8_t) (UINT8_C(1) << (document & 7U));
+            int8_t code = (int8_t) bytes[code_offset];
+
+            if (code == INT8_MIN ||
+                ((dense_presence[presence_offset] & presence_mask) == 0 &&
+                 code != 0))
+            {
+                status = II42_ERR_FORMAT;
+                goto cleanup;
+            }
+        }
+    }
+
+cleanup:
+    free(dense_presence);
+    free(term_cursors);
+    free(dense_term_indexes);
+    return status;
 }
 
 void
@@ -280,7 +682,8 @@ ii42_semantic_forward_chunk_validate(
 )
 {
     if (chunk == NULL || chunk->source_authority_checksum == 0 ||
-        chunk->document_count == 0 || chunk->row_offsets == NULL ||
+        chunk->document_count == 0 || chunk->vocab_size == 0 ||
+        chunk->row_offsets == NULL ||
         (chunk->posting_count > 0 &&
          (chunk->term_ids == NULL || chunk->operations == NULL ||
           chunk->contributions == NULL)) ||
@@ -308,6 +711,7 @@ ii42_semantic_forward_chunk_validate(
                  chunk->operations[posting] !=
                     II42_SEMANTIC_FORWARD_FLOAT_IMPACT) ||
                 !isfinite(chunk->contributions[posting]) ||
+                chunk->term_ids[posting] >= chunk->vocab_size ||
                 (posting > start &&
                  chunk->term_ids[posting - 1U] > chunk->term_ids[posting]))
             {
@@ -325,14 +729,28 @@ ii42_semantic_forward_chunk_serialize(
     size_t *size_out
 )
 {
-    uint8_t *bytes;
+    uint8_t *bytes = NULL;
+    uint8_t *dense_terms = NULL;
+    float *scales = NULL;
+    int8_t *codes = NULL;
+    uint32_t *term_counts = NULL;
+    uint32_t *term_cursors = NULL;
+    uint32_t *term_dense_indexes = NULL;
     size_t size = II42_SEMANTIC_FORWARD_HEADER_SIZE;
     size_t row_data_size = 0;
     size_t row_data_offset;
+    size_t transpose_offset;
+    size_t transpose_scales_offset;
+    size_t transpose_term_offsets_offset;
+    size_t transpose_postings_offset;
+    size_t transpose_dense_term_ids_offset;
+    size_t transpose_dense_codes_offset;
     size_t row_cursor = 0;
     size_t cursor;
+    uint32_t sparse_posting_count = 0;
+    uint32_t dense_term_count = 0;
     const int32_t maximum_code = INT8_MAX;
-    ii42_status status;
+    ii42_status status = II42_OK;
 
     if (bytes_out == NULL || size_out == NULL)
     {
@@ -353,14 +771,52 @@ ii42_semantic_forward_chunk_serialize(
         return II42_ERR_RANGE;
     }
     row_data_offset = size;
+    dense_terms = calloc(chunk->vocab_size, sizeof(*dense_terms));
+    scales = malloc((size_t) chunk->document_count * sizeof(*scales));
+    term_counts = calloc(chunk->vocab_size, sizeof(*term_counts));
+    term_cursors = malloc(
+        (size_t) chunk->vocab_size * sizeof(*term_cursors)
+    );
+    term_dense_indexes = malloc(
+        (size_t) chunk->vocab_size * sizeof(*term_dense_indexes)
+    );
+    if (chunk->posting_count > 0)
+    {
+        codes = malloc((size_t) chunk->posting_count * sizeof(*codes));
+    }
+    if (dense_terms == NULL || scales == NULL || term_counts == NULL ||
+        term_cursors == NULL || term_dense_indexes == NULL ||
+        (chunk->posting_count > 0 && codes == NULL))
+    {
+        status = II42_ERR_NOMEM;
+        goto cleanup;
+    }
     for (uint32_t document = 0;
          document < chunk->document_count;
          document++)
     {
         uint32_t start = chunk->row_offsets[document];
         uint32_t end = chunk->row_offsets[document + 1U];
+        double maximum_absolute = 0.0;
         uint32_t previous_term = 0;
 
+        for (uint32_t posting = start; posting < end; posting++)
+        {
+            double absolute = fabs(chunk->contributions[posting]);
+
+            if (absolute > maximum_absolute)
+            {
+                maximum_absolute = absolute;
+            }
+        }
+        scales[document] = maximum_absolute == 0.0
+            ? 1.0f
+            : (float) (maximum_absolute / (double) maximum_code);
+        if (!isfinite(scales[document]) || scales[document] <= 0.0f)
+        {
+            status = II42_ERR_RANGE;
+            goto cleanup;
+        }
         if (start == end)
         {
             continue;
@@ -370,12 +826,16 @@ ii42_semantic_forward_chunk_serialize(
                 1,
                 sizeof(float)))
         {
-            return II42_ERR_RANGE;
+            status = II42_ERR_RANGE;
+            goto cleanup;
         }
         for (uint32_t posting = start; posting < end; posting++)
         {
             uint32_t term_id = chunk->term_ids[posting];
             uint32_t delta = term_id - previous_term;
+            long code = lround(
+                chunk->contributions[posting] / scales[document]
+            );
 
             if (!ii42_semantic_forward_add_size(
                     &row_data_size,
@@ -386,20 +846,117 @@ ii42_semantic_forward_chunk_serialize(
                     1,
                     sizeof(int8_t)))
             {
-                return II42_ERR_RANGE;
+                status = II42_ERR_RANGE;
+                goto cleanup;
+            }
+            if (code > maximum_code)
+            {
+                code = maximum_code;
+            }
+            else if (code < -maximum_code)
+            {
+                code = -maximum_code;
+            }
+            codes[posting] = (int8_t) code;
+            if (term_counts[term_id] == UINT32_MAX)
+            {
+                status = II42_ERR_RANGE;
+                goto cleanup;
+            }
+            term_counts[term_id]++;
+            if (posting > start &&
+                chunk->term_ids[posting - 1U] == term_id)
+            {
+                dense_terms[term_id] = UINT8_MAX;
             }
             previous_term = term_id;
         }
     }
+    for (uint32_t term_id = 0;
+         term_id < chunk->vocab_size;
+         term_id++)
+    {
+        uint64_t sparse_bytes =
+            (uint64_t) term_counts[term_id] *
+                II42_SEMANTIC_FORWARD_TRANSPOSE_ENTRY_SIZE;
+        uint64_t dense_bytes =
+            (uint64_t) chunk->document_count + sizeof(uint32_t);
+
+        if (dense_terms[term_id] != UINT8_MAX && term_counts[term_id] > 0 &&
+            dense_bytes <= sparse_bytes)
+        {
+            dense_terms[term_id] = 1;
+            term_dense_indexes[term_id] = dense_term_count++;
+        }
+        else
+        {
+            dense_terms[term_id] = 0;
+            term_dense_indexes[term_id] = UINT32_MAX;
+            if (UINT32_MAX - sparse_posting_count < term_counts[term_id])
+            {
+                status = II42_ERR_RANGE;
+                goto cleanup;
+            }
+            sparse_posting_count += term_counts[term_id];
+        }
+    }
     if (row_data_size > UINT32_MAX || size > SIZE_MAX - row_data_size)
     {
-        return II42_ERR_RANGE;
+        status = II42_ERR_RANGE;
+        goto cleanup;
     }
     size += row_data_size;
+    transpose_offset = size;
+    transpose_scales_offset = size;
+    if (!ii42_semantic_forward_add_size(
+            &size,
+            chunk->document_count,
+            sizeof(float)))
+    {
+        status = II42_ERR_RANGE;
+        goto cleanup;
+    }
+    transpose_term_offsets_offset = size;
+    if (!ii42_semantic_forward_add_size(
+            &size,
+            (uint64_t) chunk->vocab_size + 1U,
+            sizeof(uint32_t)))
+    {
+        status = II42_ERR_RANGE;
+        goto cleanup;
+    }
+    transpose_postings_offset = size;
+    if (!ii42_semantic_forward_add_size(
+            &size,
+            sparse_posting_count,
+            II42_SEMANTIC_FORWARD_TRANSPOSE_ENTRY_SIZE))
+    {
+        status = II42_ERR_RANGE;
+        goto cleanup;
+    }
+    transpose_dense_term_ids_offset = size;
+    if (!ii42_semantic_forward_add_size(
+            &size,
+            dense_term_count,
+            sizeof(uint32_t)))
+    {
+        status = II42_ERR_RANGE;
+        goto cleanup;
+    }
+    transpose_dense_codes_offset = size;
+    if (!ii42_semantic_forward_add_size(
+            &size,
+            (uint64_t) dense_term_count * chunk->document_count,
+            sizeof(int8_t)))
+    {
+        status = II42_ERR_RANGE;
+        goto cleanup;
+    }
     bytes = calloc(size, 1);
     if (bytes == NULL)
     {
-        return II42_ERR_NOMEM;
+        status = II42_ERR_NOMEM;
+        goto cleanup;
     }
     ii42_semantic_forward_write_u32(bytes + 0, II42_SEMANTIC_FORWARD_MAGIC);
     ii42_semantic_forward_write_u16(bytes + 4, II42_SEMANTIC_FORWARD_VERSION);
@@ -419,6 +976,14 @@ ii42_semantic_forward_chunk_serialize(
         chunk->source_authority_checksum
     );
     ii42_semantic_forward_write_u64(bytes + 32, size);
+    ii42_semantic_forward_write_u64(bytes + 48, transpose_offset);
+    ii42_semantic_forward_write_u32(bytes + 56, chunk->vocab_size);
+    ii42_semantic_forward_write_u32(
+        bytes + 60,
+        II42_SEMANTIC_FORWARD_TRANSPOSE_ENTRY_SIZE
+    );
+    ii42_semantic_forward_write_u32(bytes + 64, sparse_posting_count);
+    ii42_semantic_forward_write_u32(bytes + 68, dense_term_count);
     cursor = II42_SEMANTIC_FORWARD_HEADER_SIZE;
     for (uint32_t document = 0;
          document < chunk->document_count;
@@ -426,8 +991,6 @@ ii42_semantic_forward_chunk_serialize(
     {
         uint32_t start = chunk->row_offsets[document];
         uint32_t end = chunk->row_offsets[document + 1U];
-        double maximum_absolute = 0.0;
-        float scale;
         uint32_t previous_term = 0;
 
         ii42_semantic_forward_write_u32(bytes + cursor, (uint32_t) row_cursor);
@@ -436,48 +999,21 @@ ii42_semantic_forward_chunk_serialize(
         {
             continue;
         }
-        for (uint32_t posting = start; posting < end; posting++)
-        {
-            double absolute = fabs(chunk->contributions[posting]);
-
-            if (absolute > maximum_absolute)
-            {
-                maximum_absolute = absolute;
-            }
-        }
-        scale = maximum_absolute == 0.0
-            ? 1.0f
-            : (float) (maximum_absolute / (double) maximum_code);
-        if (!isfinite(scale) || scale <= 0.0f)
-        {
-            free(bytes);
-            return II42_ERR_RANGE;
-        }
         ii42_semantic_forward_write_f32(
             bytes + row_data_offset + row_cursor,
-            scale
+            scales[document]
         );
         row_cursor += sizeof(float);
         for (uint32_t posting = start; posting < end; posting++)
         {
             uint32_t term_id = chunk->term_ids[posting];
             uint32_t delta = term_id - previous_term;
-            long code = lround(chunk->contributions[posting] / scale);
-
-            if (code > maximum_code)
-            {
-                code = maximum_code;
-            }
-            else if (code < -maximum_code)
-            {
-                code = -maximum_code;
-            }
             row_cursor += ii42_semantic_forward_write_varint(
                 bytes + row_data_offset + row_cursor,
                 delta
             );
             bytes[row_data_offset + row_cursor] =
-                (uint8_t) (int8_t) code;
+                (uint8_t) codes[posting];
             row_cursor += sizeof(int8_t);
             previous_term = term_id;
         }
@@ -486,8 +1022,122 @@ ii42_semantic_forward_chunk_serialize(
     cursor += sizeof(uint32_t);
     if (cursor != row_data_offset || row_cursor != row_data_size)
     {
-        free(bytes);
-        return II42_ERR_FORMAT;
+        status = II42_ERR_FORMAT;
+        goto cleanup;
+    }
+    for (uint32_t document = 0;
+         document < chunk->document_count;
+         document++)
+    {
+        ii42_semantic_forward_write_f32(
+            bytes + transpose_scales_offset +
+                (size_t) document * sizeof(float),
+            scales[document]
+        );
+    }
+    {
+        uint32_t posting_cursor = 0;
+
+        for (uint32_t term_id = 0;
+             term_id < chunk->vocab_size;
+             term_id++)
+        {
+            ii42_semantic_forward_write_u32(
+                bytes + transpose_term_offsets_offset +
+                    (size_t) term_id * sizeof(uint32_t),
+                posting_cursor
+            );
+            term_cursors[term_id] = posting_cursor;
+            if (dense_terms[term_id] == 0 &&
+                UINT32_MAX - posting_cursor < term_counts[term_id])
+            {
+                status = II42_ERR_RANGE;
+                goto cleanup;
+            }
+            if (dense_terms[term_id] == 0)
+            {
+                posting_cursor += term_counts[term_id];
+            }
+        }
+        ii42_semantic_forward_write_u32(
+            bytes + transpose_term_offsets_offset +
+                (size_t) chunk->vocab_size * sizeof(uint32_t),
+            posting_cursor
+        );
+        if (posting_cursor != sparse_posting_count)
+        {
+            status = II42_ERR_FORMAT;
+            goto cleanup;
+        }
+    }
+    {
+        uint32_t dense_index = 0;
+
+        for (uint32_t term_id = 0;
+             term_id < chunk->vocab_size;
+             term_id++)
+        {
+            if (dense_terms[term_id] == 0)
+            {
+                continue;
+            }
+            if (dense_index != term_dense_indexes[term_id])
+            {
+                status = II42_ERR_FORMAT;
+                goto cleanup;
+            }
+            ii42_semantic_forward_write_u32(
+                bytes + transpose_dense_term_ids_offset +
+                    (size_t) dense_index * sizeof(uint32_t),
+                term_id
+            );
+            dense_index++;
+        }
+        if (dense_index != dense_term_count)
+        {
+            status = II42_ERR_FORMAT;
+            goto cleanup;
+        }
+    }
+    for (uint32_t document = 0;
+         document < chunk->document_count;
+         document++)
+    {
+        uint32_t start = chunk->row_offsets[document];
+        uint32_t end = chunk->row_offsets[document + 1U];
+
+        if (document > UINT16_MAX)
+        {
+            status = II42_ERR_RANGE;
+            goto cleanup;
+        }
+        for (uint32_t posting = start; posting < end; posting++)
+        {
+            uint32_t term_id = chunk->term_ids[posting];
+            uint32_t dense_index = term_dense_indexes[term_id];
+
+            if (dense_index != UINT32_MAX)
+            {
+                size_t code_offset = transpose_dense_codes_offset +
+                    (size_t) dense_index * chunk->document_count + document;
+
+                bytes[code_offset] = (uint8_t) codes[posting];
+            }
+            else
+            {
+                uint32_t transpose_posting = term_cursors[term_id]++;
+                size_t entry_offset = transpose_postings_offset +
+                    (size_t) transpose_posting *
+                        II42_SEMANTIC_FORWARD_TRANSPOSE_ENTRY_SIZE;
+
+                ii42_semantic_forward_write_u16(
+                    bytes + entry_offset,
+                    (uint16_t) document
+                );
+                bytes[entry_offset + sizeof(uint16_t)] =
+                    (uint8_t) codes[posting];
+            }
+        }
     }
     ii42_semantic_forward_write_u64(
         bytes + II42_SEMANTIC_FORWARD_CHECKSUM_OFFSET,
@@ -495,7 +1145,17 @@ ii42_semantic_forward_chunk_serialize(
     );
     *bytes_out = bytes;
     *size_out = size;
-    return II42_OK;
+    bytes = NULL;
+
+cleanup:
+    free(bytes);
+    free(term_dense_indexes);
+    free(term_cursors);
+    free(term_counts);
+    free(codes);
+    free(scales);
+    free(dense_terms);
+    return status;
 }
 
 ii42_status
@@ -512,7 +1172,7 @@ ii42_semantic_forward_chunk_deserialize(
     ii42_status status;
 
     if (bytes == NULL || chunk_out == NULL ||
-        size < II42_SEMANTIC_FORWARD_HEADER_SIZE)
+        size < II42_SEMANTIC_FORWARD_LEGACY_HEADER_SIZE)
     {
         return II42_ERR_INVALID;
     }
@@ -531,9 +1191,20 @@ ii42_semantic_forward_chunk_deserialize(
     {
         return II42_ERR_FORMAT;
     }
+    status = ii42_semantic_forward_validate_transpose_equivalence(
+        bytes,
+        &header
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
     chunk.first_document = header.first_document;
     chunk.document_count = header.document_count;
     chunk.posting_count = header.posting_count;
+    chunk.vocab_size = header.vocab_size == 0
+        ? UINT32_MAX
+        : header.vocab_size;
     chunk.source_authority_checksum = header.source_authority_checksum;
     chunk.row_offsets = calloc(
         (size_t) chunk.document_count + 1U,
@@ -564,7 +1235,7 @@ ii42_semantic_forward_chunk_deserialize(
         ii42_semantic_forward_read_u32(
             bytes + header.row_offsets_offset +
                 (size_t) chunk.document_count * sizeof(uint32_t)) !=
-            size - header.row_data_offset)
+            header.row_data_end - header.row_data_offset)
     {
         ii42_semantic_forward_chunk_free(&chunk);
         return II42_ERR_FORMAT;
@@ -589,7 +1260,7 @@ ii42_semantic_forward_chunk_deserialize(
 
         chunk.row_offsets[document] = posting_cursor;
         if (row_start > row_end ||
-            row_end > size - header.row_data_offset)
+            row_end > header.row_data_end - header.row_data_offset)
         {
             status = II42_ERR_FORMAT;
             break;
@@ -659,7 +1330,10 @@ ii42_semantic_forward_chunk_deserialize(
     {
         status = II42_ERR_FORMAT;
     }
-    status = ii42_semantic_forward_chunk_validate(&chunk);
+    if (status == II42_OK)
+    {
+        status = ii42_semantic_forward_chunk_validate(&chunk);
+    }
     if (status != II42_OK)
     {
         ii42_semantic_forward_chunk_free(&chunk);
@@ -948,6 +1622,328 @@ ii42_semantic_forward_score_serialized_row_sorted(
     *score_out = (float) score;
     *posting_count_out = posting_count;
     return II42_OK;
+}
+
+ii42_status
+ii42_semantic_forward_score_transposed_sorted(
+    const uint8_t *bytes,
+    size_t size,
+    uint64_t expected_source_authority_checksum,
+    const uint8_t *allowed_document_bitmap,
+    size_t allowed_document_bitmap_size,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_count,
+    float *scores_out,
+    size_t score_count,
+    uint64_t *postings_examined_out,
+    uint64_t *logical_bytes_read_out
+)
+{
+    ii42_semantic_forward_header header;
+    double *scores = NULL;
+    uint64_t postings_examined = 0;
+    uint64_t logical_bytes = 0;
+    uint32_t previous_offset = 0;
+    ii42_status status;
+
+    if (bytes == NULL || query_ids == NULL || query_weights == NULL ||
+        scores_out == NULL || postings_examined_out == NULL ||
+        logical_bytes_read_out == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    *postings_examined_out = 0;
+    *logical_bytes_read_out = 0;
+    status = ii42_semantic_forward_header_deserialize(
+        bytes,
+        size,
+        size,
+        expected_source_authority_checksum,
+        &header
+    );
+    if (status != II42_OK ||
+        (header.format_version !=
+            II42_SEMANTIC_FORWARD_SPARSE_TRANSPOSE_VERSION &&
+         header.format_version != II42_SEMANTIC_FORWARD_VERSION) ||
+        ii42_semantic_forward_read_u64(
+            bytes + II42_SEMANTIC_FORWARD_CHECKSUM_OFFSET) !=
+            ii42_semantic_forward_checksum(bytes, size) ||
+        score_count < header.document_count ||
+        (allowed_document_bitmap != NULL &&
+         allowed_document_bitmap_size <
+            ((size_t) header.document_count + 7U) / 8U))
+    {
+        return status == II42_OK ? II42_ERR_FORMAT : status;
+    }
+    for (size_t query = 0; query < query_count; query++)
+    {
+        if (!isfinite(query_weights[query]) ||
+            query_ids[query] >= header.vocab_size ||
+            (query > 0 && query_ids[query - 1U] >= query_ids[query]))
+        {
+            return II42_ERR_INVALID;
+        }
+    }
+    for (uint32_t term_id = 0; term_id <= header.vocab_size; term_id++)
+    {
+        uint32_t offset = ii42_semantic_forward_read_u32(
+            bytes + header.transpose_term_offsets_offset +
+                (size_t) term_id * sizeof(uint32_t)
+        );
+
+        if (offset < previous_offset ||
+            offset > header.transpose_sparse_posting_count)
+        {
+            return II42_ERR_FORMAT;
+        }
+        previous_offset = offset;
+    }
+    if (previous_offset != header.transpose_sparse_posting_count)
+    {
+        return II42_ERR_FORMAT;
+    }
+    for (uint32_t term_id = 0; term_id < header.vocab_size; term_id++)
+    {
+        uint32_t start = ii42_semantic_forward_read_u32(
+            bytes + header.transpose_term_offsets_offset +
+                (size_t) term_id * sizeof(uint32_t)
+        );
+        uint32_t end = ii42_semantic_forward_read_u32(
+            bytes + header.transpose_term_offsets_offset +
+                ((size_t) term_id + 1U) * sizeof(uint32_t)
+        );
+        uint16_t previous_document = 0;
+
+        for (uint32_t posting = start; posting < end; posting++)
+        {
+            size_t entry_offset = header.transpose_postings_offset +
+                (size_t) posting * header.transpose_entry_size;
+            uint16_t document = ii42_semantic_forward_read_u16(
+                bytes + entry_offset
+            );
+            int8_t code = (int8_t) bytes[
+                entry_offset + sizeof(uint16_t)
+            ];
+
+            if (document >= header.document_count || code == INT8_MIN ||
+                (posting > start && document < previous_document))
+            {
+                return II42_ERR_FORMAT;
+            }
+            previous_document = document;
+        }
+    }
+    for (uint32_t dense_index = 0;
+         dense_index < header.transpose_dense_term_count;
+         dense_index++)
+    {
+        uint32_t term_id = ii42_semantic_forward_read_u32(
+            bytes + header.transpose_dense_term_ids_offset +
+                (size_t) dense_index * sizeof(uint32_t)
+        );
+        uint32_t start;
+        uint32_t end;
+
+        if (term_id >= header.vocab_size ||
+            (dense_index > 0 &&
+             term_id <= ii42_semantic_forward_read_u32(
+                bytes + header.transpose_dense_term_ids_offset +
+                    (size_t) (dense_index - 1U) * sizeof(uint32_t))))
+        {
+            return II42_ERR_FORMAT;
+        }
+        start = ii42_semantic_forward_read_u32(
+            bytes + header.transpose_term_offsets_offset +
+                (size_t) term_id * sizeof(uint32_t)
+        );
+        end = ii42_semantic_forward_read_u32(
+            bytes + header.transpose_term_offsets_offset +
+                ((size_t) term_id + 1U) * sizeof(uint32_t)
+        );
+        if (start != end)
+        {
+            return II42_ERR_FORMAT;
+        }
+        for (uint32_t document = 0;
+             document < header.document_count;
+             document++)
+        {
+            int8_t code = (int8_t) bytes[
+                header.transpose_dense_codes_offset +
+                    (size_t) dense_index * header.document_count + document
+            ];
+
+            if (code == INT8_MIN)
+            {
+                return II42_ERR_FORMAT;
+            }
+        }
+    }
+    scores = calloc(header.document_count, sizeof(*scores));
+    if (scores == NULL)
+    {
+        return II42_ERR_NOMEM;
+    }
+    memset(scores_out, 0, header.document_count * sizeof(*scores_out));
+    logical_bytes = header.row_offsets_offset;
+    logical_bytes += (uint64_t) header.document_count * sizeof(float);
+    logical_bytes +=
+        ((uint64_t) header.vocab_size + 1U) * sizeof(uint32_t);
+    logical_bytes +=
+        (uint64_t) header.transpose_dense_term_count * sizeof(uint32_t);
+    for (size_t query = 0; query < query_count; query++)
+    {
+        uint32_t term_id = query_ids[query];
+        uint32_t dense_low = 0;
+        uint32_t dense_high = header.transpose_dense_term_count;
+        uint32_t dense_index = UINT32_MAX;
+        uint32_t start = ii42_semantic_forward_read_u32(
+            bytes + header.transpose_term_offsets_offset +
+                (size_t) term_id * sizeof(uint32_t)
+        );
+        uint32_t end = ii42_semantic_forward_read_u32(
+            bytes + header.transpose_term_offsets_offset +
+                ((size_t) term_id + 1U) * sizeof(uint32_t)
+        );
+
+        while (dense_low < dense_high)
+        {
+            uint32_t middle = dense_low + (dense_high - dense_low) / 2U;
+            uint32_t dense_term = ii42_semantic_forward_read_u32(
+                bytes + header.transpose_dense_term_ids_offset +
+                    (size_t) middle * sizeof(uint32_t)
+            );
+
+            if (dense_term < term_id)
+            {
+                dense_low = middle + 1U;
+            }
+            else
+            {
+                dense_high = middle;
+            }
+        }
+        if (dense_low < header.transpose_dense_term_count &&
+            ii42_semantic_forward_read_u32(
+                bytes + header.transpose_dense_term_ids_offset +
+                    (size_t) dense_low * sizeof(uint32_t)) == term_id)
+        {
+            dense_index = dense_low;
+        }
+        if (dense_index != UINT32_MAX)
+        {
+            const uint8_t *dense_codes =
+                bytes + header.transpose_dense_codes_offset +
+                    (size_t) dense_index * header.document_count;
+
+            if (UINT64_MAX - postings_examined < header.document_count ||
+                UINT64_MAX - logical_bytes < header.document_count)
+            {
+                status = II42_ERR_RANGE;
+                goto cleanup;
+            }
+            postings_examined += header.document_count;
+            logical_bytes += header.document_count;
+            for (uint32_t document = 0;
+                 document < header.document_count;
+                 document++)
+            {
+                int8_t code = (int8_t) dense_codes[document];
+                float scale;
+
+                if (allowed_document_bitmap != NULL &&
+                    (allowed_document_bitmap[document >> 3] &
+                     (uint8_t) (UINT8_C(1) << (document & 7U))) == 0)
+                {
+                    continue;
+                }
+                if (code == 0)
+                {
+                    continue;
+                }
+                scale = ii42_semantic_forward_read_f32(
+                    bytes + header.transpose_scales_offset +
+                        (size_t) document * sizeof(float)
+                );
+                if (!isfinite(scale) || scale <= 0.0f)
+                {
+                    status = II42_ERR_FORMAT;
+                    goto cleanup;
+                }
+                scores[document] +=
+                    (double) code * scale * query_weights[query];
+                if (!isfinite(scores[document]) ||
+                    scores[document] > FLT_MAX ||
+                    scores[document] < -FLT_MAX)
+                {
+                    status = II42_ERR_RANGE;
+                    goto cleanup;
+                }
+            }
+            continue;
+        }
+        if (UINT64_MAX - postings_examined < (uint64_t) end - start ||
+            UINT64_MAX - logical_bytes <
+                ((uint64_t) end - start) * header.transpose_entry_size)
+        {
+            status = II42_ERR_RANGE;
+            goto cleanup;
+        }
+        postings_examined += (uint64_t) end - start;
+        logical_bytes +=
+            ((uint64_t) end - start) * header.transpose_entry_size;
+        for (uint32_t posting = start; posting < end; posting++)
+        {
+            size_t entry_offset = header.transpose_postings_offset +
+                (size_t) posting * header.transpose_entry_size;
+            uint16_t document = ii42_semantic_forward_read_u16(
+                bytes + entry_offset
+            );
+            int8_t code = (int8_t) bytes[
+                entry_offset + sizeof(uint16_t)
+            ];
+            float scale;
+
+            if (allowed_document_bitmap != NULL &&
+                (allowed_document_bitmap[document >> 3] &
+                 (uint8_t) (UINT8_C(1) << (document & 7U))) == 0)
+            {
+                continue;
+            }
+            scale = ii42_semantic_forward_read_f32(
+                bytes + header.transpose_scales_offset +
+                    (size_t) document * sizeof(float)
+            );
+            if (!isfinite(scale) || scale <= 0.0f)
+            {
+                status = II42_ERR_FORMAT;
+                goto cleanup;
+            }
+            scores[document] +=
+                (double) code * scale * query_weights[query];
+            if (!isfinite(scores[document]) ||
+                scores[document] > FLT_MAX ||
+                scores[document] < -FLT_MAX)
+            {
+                status = II42_ERR_RANGE;
+                goto cleanup;
+            }
+        }
+    }
+    for (uint32_t document = 0;
+         document < header.document_count;
+         document++)
+    {
+        scores_out[document] = (float) scores[document];
+    }
+    *postings_examined_out = postings_examined;
+    *logical_bytes_read_out = logical_bytes;
+    status = II42_OK;
+
+cleanup:
+    free(scores);
+    return status;
 }
 
 ii42_status

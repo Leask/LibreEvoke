@@ -150,8 +150,8 @@ Semantic-enabled search does not accept `weight_mask`.
 
 ## Filtering
 
-SAE-enabled indexes support exact structured filtered top-k. Pass a JSON
-predicate to the same `ii42_search(...)` product entry point:
+SAE-enabled indexes support predicate-defined structured filtered top-k. Pass a
+JSON predicate to the same `ii42_search(...)` product entry point:
 
 ```sql
 SELECT source.id, source.body, hit.score
@@ -192,13 +192,44 @@ columns; on string-array columns they match individual elements. An empty
 limited to 4,096 values so an application cannot accidentally turn one search
 call into an unbounded JSON expansion.
 
-The metadata predicate runs through PostgreSQL under the same statement
-snapshot. Add ordinary metadata indexes where selectivity warrants them, for
-example B-tree on `document_id`/date, GIN on exact category arrays, and
-trigram/expression indexes for selective ILIKE predicates. Those indexes remain
-PostgreSQL-owned and do not create a second II42 generation or worker.
+Unless an eligible same-root scope posting exists, the metadata predicate runs
+through PostgreSQL under the same statement snapshot. Add ordinary metadata
+indexes where selectivity warrants them, for example B-tree on
+`document_id`/date, GIN on exact category arrays, and trigram/expression indexes
+for selective ILIKE predicates. Those indexes remain PostgreSQL-owned and do
+not create a second II42 generation or worker.
+For a nonempty `overlap` operand, the resolver also emits the logically implied
+`cardinality(column) > 0` predicate. This preserves membership exactly and lets
+PostgreSQL use a partial array GIN index declared with the same predicate.
 The resolver fetches TIDs in bounded SPI batches and stores one compact 64-bit
 key per match; it does not build a SQL `tid[]` value.
+
+An SAE index can place frequently used exact dimensions in the same II42 root:
+
+```sql
+CREATE INDEX docs_search_idx
+ON docs USING ii42 (title, abstract)
+INCLUDE (publish_date, categories)
+WITH (sae = true, field_aware = true);
+```
+
+Included columns are not scoring fields and are never sent to the encoder.
+After convergence, scalar `eq`/`in`/`range` and array `overlap` resolve directly
+to document-slot postings from the current accelerator directory. Range bounds
+use the column type's PostgreSQL B-tree comparator and collation rather than
+dictionary byte order. Predicates are ANDed by bitmap intersection and
+collection values are unioned before that intersection. Publication,
+retirement, checksum validation, WAL, reclamation, and rollback use the same
+root and manifest as the semantic forward stream. There is no side relation,
+independent cache, or second worker lifecycle.
+
+Scope postings deliberately fail closed while linked L0 is nonempty, because
+the published root cannot describe newer metadata versions. The existing SQL
+resolver then preserves immediate CRUD visibility and the active MVCC snapshot.
+Worker convergence republishes scope postings without re-encoding unchanged
+documents. `ilike`, `ilike_any`, unsupported data types, oversized range
+dictionaries, and columns not declared with `INCLUDE` use the exact SQL
+resolver.
 
 For the Commons access patterns, use the following physical metadata indexes:
 
@@ -217,24 +248,67 @@ trigram index. This remains table metadata, not an II42 side index.
 Likewise, expression-heavy partial dates should be normalized into start/end
 metadata columns so two ordinary range predicates remain planner-visible.
 
-On a converged root with a current resident fold, membership reuses that
-shared fold's slot-to-TID table instead of reopening document-COW pages. A
-linked L0 or cache miss keeps the same exact result and falls back to the
-page-native document directory. This is one read hierarchy, not another
-filter lifecycle.
+On a converged root, II42 maintains a root-scoped shared TID-to-document-slot
+directory in the existing preload arena. The compact directory is derived from
+the authoritative document COW stream and is retired whenever the root changes;
+it is not another index generation or worker lifecycle. A linked L0 or cache
+miss keeps the same predicate membership and falls back to the page-native
+document directory.
+
+Filtered scoring deliberately bypasses the term-major resident fold. Although a
+resident-fold bitmap intersection is exact, opening its query-term cluster
+metadata before applying a statement-local bitmap performed more work than the
+page-native forward route on selective production filters. The resident fold
+therefore remains the unfiltered peak path; predicate-defined top-k uses the
+same checked root and page-native forward scorer.
+
+For `auto_preload > 0`, the existing preload worker prepares this directory for
+large page-native generations after restart. Small generations may already
+carry the equivalent TID projection in their resident fold and do not publish a
+duplicate directory, but filtered scoring still uses the page-native route.
+Setting
+`ii42.maintenance_worker_limit = 0` disables both proactive preload and normal
+background convergence; in that diagnostic configuration the first filtered
+query may build the root-scoped directory synchronously.
 
 If the metadata predicate matches `M` rows, the resolver stores `8 * M` bytes
 of TID keys and sorts them in place in `O(M log M)` time. PostgreSQL metadata
-index access precedes that step. The posting scorer then performs exact cached
-membership probes while traversing the normal query postings. This shape is
-deliberately optimized for `M << corpus_size`; it does not claim that a broad
-filter is cheaper than an unfiltered search.
+index access precedes that step. Each key is resolved through the shared
+root-scoped directory in `O(log N)`, then represented by a compact document-slot
+bitmap. This avoids an `O(N)` corpus scan per filtered query.
+
+When the current semantic forward accelerator is eligible, II42 scores only the
+allowed rows from its bounded int8 forward stream. This preserves exact
+predicate membership and computes top-k inside the subset, but scores follow the
+same bounded-approximate contract as the ordinary default accelerator. Disabling
+the accelerator selects the exact packed scorer. The filtered exact path derives
+allowed 16-document blocks and 256-document superblocks from the root-stable
+document-slot bitmap before reading posting records. It materializes lexical
+document lengths only for allowed documents instead of walking the whole corpus.
+
+After exact scope membership has been resolved, the filtered path reads only
+the fixed accelerator header and the forward-chunk references at the tail of
+the same checksummed root directory;
+the term directory remains lazy. For a filter below one eighth of the root,
+each allowed document reads its two row offsets and exact serialized row. Wider
+filters load each forward chunk's authenticated row-offset directory once and
+reuse page-sized row-data windows for nearby documents. These structures remain
+inside the published semantic accelerator object and share its root identity,
+publication, retirement, and reclamation lifecycle; filtering does not create
+a side index or persistent cache. Without an eligible accelerator, the exact
+posting path skips posting blocks that contain no allowed document.
 
 The scorer accumulates only matching documents, so `k` is selected inside the
 filtered corpus rather than globally and then reduced by `WHERE`. This is
 intended for selective predicates and document-local chunk search. Very broad
-filters still pay to enumerate their matching TIDs and should be benchmarked;
-use the ordinary unfiltered overload when the predicate covers the corpus.
+filters still pay to decode matching forward rows, so they should be
+benchmarked; use the ordinary unfiltered overload when the predicate covers
+most of the corpus. The current beta amortizes directory and page reads but
+remains proportional to the allowed subset. Declared `INCLUDE` scope postings
+remove PostgreSQL predicate and TID-to-slot resolution from eligible exact
+filters, but scoring remains proportional to that subset. Any future block
+bounds must remain part of the same semantic accelerator root and lifecycle
+rather than becoming a separately maintained artifact.
 
 For an SAE-enabled field-aware index, use the overload with field names,
 weights, filters, and `k`. Field weights are applied before subset top-k.

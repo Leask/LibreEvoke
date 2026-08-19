@@ -14,6 +14,7 @@
 #include "ii42_semantic_accelerator_directory.h"
 #include "ii42_semantic_bmp.h"
 #include "ii42_semantic_forward.h"
+#include "ii42_scope.h"
 #include "ii42_segments.h"
 #include "ii42_term_cow.h"
 
@@ -677,12 +678,37 @@ void ii42_segment_pages_load_semantic_accelerator_directory(
     ii42_semantic_accelerator_directory *directory_out
 );
 
+/* Load only the forward-chunk slice needed by exact filtered scoring. */
+void ii42_segment_pages_load_semantic_accelerator_forward_directory(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    ii42_semantic_accelerator_directory *directory_out
+);
+
 /* Read only the authenticated first-page accelerator metadata. */
 void ii42_segment_pages_load_semantic_accelerator_summary(
     Relation index_relation,
     const ii42_segment_read_root *root,
     const ii42_segment_manifest *manifest,
     ii42_semantic_accelerator_directory_summary *summary_out
+);
+
+/* Open the optional same-root scope-posting child without loading its body. */
+bool ii42_segment_pages_open_semantic_accelerator_scope(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    ii42_segment_object_ref *scope_ref_out,
+    ii42_scope_header *scope_header_out
+);
+
+/* Read one authenticated scope-object range under the pinned query root. */
+void ii42_segment_pages_read_semantic_accelerator_scope_range(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_segment_object_ref *scope_ref,
+    Size offset,
+    Size length,
+    uint8 *bytes_out
 );
 
 /* Load one checked per-term accelerator object from a published directory. */
@@ -705,17 +731,98 @@ void ii42_segment_pages_load_semantic_accelerator_forward(
     ii42_semantic_forward_chunk *chunk_out
 );
 
+typedef struct ii42_segment_forward_row_reader
+{
+    const ii42_semantic_accelerator_forward_entry *entry;
+    ii42_semantic_forward_header header;
+    uint32 *row_offsets;
+    Size row_offset_capacity;
+    uint32 row_offset_count;
+    uint8 *row_bytes;
+    Size row_capacity;
+    Size row_window_offset;
+    Size row_window_size;
+    bool exact_row_reads;
+    uint64 authority_checksum;
+    bool authority_ready;
+} ii42_segment_forward_row_reader;
+
+void ii42_segment_forward_row_reader_init(
+    ii42_segment_forward_row_reader *reader
+);
+
+void ii42_segment_forward_row_reader_reset(
+    ii42_segment_forward_row_reader *reader
+);
+
+void ii42_segment_forward_row_reader_set_exact_reads(
+    ii42_segment_forward_row_reader *reader,
+    bool exact_row_reads
+);
+
 /* Score one forward row through checked object-range reads. */
 void ii42_segment_pages_score_semantic_accelerator_forward_row(
     Relation index_relation,
     const ii42_segment_query_context *context,
     const ii42_semantic_accelerator_directory *directory,
+    ii42_segment_forward_row_reader *reader,
     uint32 document_id,
     const uint32 *query_ids,
     const float *query_weights,
     size_t query_count,
     bool query_is_sorted,
     float *score_out,
+    uint64 *bytes_read_out
+);
+
+typedef struct ii42_segment_forward_transpose_reader
+{
+    uint8 *scales;
+    Size scales_capacity;
+    uint8 *dense_term_ids;
+    Size dense_term_ids_capacity;
+    uint8 *dense_codes;
+    Size dense_codes_capacity;
+    uint8 *term_offsets;
+    Size term_offsets_capacity;
+    uint32 *query_ranges;
+    Size query_ranges_capacity;
+    uint32 *query_dense_indexes;
+    Size query_dense_indexes_capacity;
+    uint8 *postings;
+    Size postings_capacity;
+    double *scores;
+    Size score_capacity;
+    uint64 authority_checksum;
+    bool authority_ready;
+} ii42_segment_forward_transpose_reader;
+
+void ii42_segment_forward_transpose_reader_init(
+    ii42_segment_forward_transpose_reader *reader
+);
+
+void ii42_segment_forward_transpose_reader_reset(
+    ii42_segment_forward_transpose_reader *reader
+);
+
+/*
+ * Score one v5/v6 forward chunk from its block-local term directory. Returns
+ * false for a legacy chunk so the caller can retain the row-major fallback.
+ */
+bool ii42_segment_pages_score_semantic_accelerator_forward_transposed(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_semantic_accelerator_directory *directory,
+    ii42_segment_forward_transpose_reader *reader,
+    uint32 forward_chunk_index,
+    const uint8 *allowed_document_bitmap,
+    Size allowed_document_bitmap_size,
+    const uint32 *query_ids,
+    const float *query_weights,
+    size_t query_count,
+    float *scores_out,
+    Size score_count,
+    uint64 *postings_examined_out,
     uint64 *bytes_read_out
 );
 
@@ -760,6 +867,8 @@ ii42_segment_pages_write_semantic_accelerator_complete_stream_fork(
     uint32 forward_document_shift,
     ii42_semantic_forward_artifact_producer produce_forward,
     void *forward_context,
+    const uint8 *scope_bytes,
+    Size scope_size,
     ii42_segment_page_reuse_arena *reuse_arena,
     ii42_segment_manifest *next_manifest,
     ii42_segment_cow_result *result_out

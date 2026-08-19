@@ -6173,6 +6173,7 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
         "'unified_warm_entries'",
         "'hot_fold_entries'",
         "'document_length_entries'",
+        "'document_tid_lookup_entries'",
         "'hot_fold_current'",
         "'hot_fold_loading'",
     ):

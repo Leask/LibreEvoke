@@ -132,10 +132,18 @@ whole-corpus rewrite.
   bounded query or transaction scratch.
 - BM25 and semantic-enabled indexes expose the same search, status,
   maintenance, and drop APIs.
-- Exact SAE filtered top-k accepts structured JSON predicates or statement-local
-  heap TIDs and applies membership inside the same page-native scorer. It adds
-  query-local scratch proportional to the matched rows but no durable payload,
-  publication step, worker, or reclamation authority.
+- SAE predicate-defined top-k accepts structured JSON predicates or
+  statement-local heap TIDs and applies exact membership inside the same
+  page-native scorer. A root-scoped TID directory is derived in the existing
+  shared preload arena; `auto_preload` prepares it for large page-native roots.
+  SAE indexes may declare non-scoring `INCLUDE` columns whose exact
+  `eq`/`in`/`range`/`overlap` scope postings are published in that same checked
+  root.
+  Linked L0 disables this derived fast path and uses the snapshot-exact SQL
+  resolver until maintenance republishes a converged root.
+  Filtered scoring reads only the forward slice of the same semantic
+  accelerator directory and does not use the term-major resident-fold route.
+  It adds no generation, worker, or reclamation authority.
 
 ## Current Beta Boundaries
 
@@ -146,8 +154,9 @@ The first beta deliberately keeps the following limits:
 - partitioned-parent global ranking is unsupported;
 - row-level security is unsupported because a caller-supplied TID set is not
   an enforceable policy boundary;
-- structured filters use PostgreSQL metadata indexes and bounded TID batches;
-  broad persistent scopes require a future same-root posting optimization;
+- structured filters use same-root scope postings for eligible declared
+  `INCLUDE` columns; other operations use PostgreSQL metadata indexes and
+  bounded TID batches;
 - PostgreSQL parallel heap build, parallel AM scan, and parallel VACUUM
   discovery are future scale work, not correctness dependencies;
 - physical standbys replay relation state but must provision the same external
@@ -2119,6 +2128,12 @@ page-native. A bounded backend-local pure-BM25 snapshot remains only as a
 subordinate fallback when postmaster shared runtime is entirely unavailable.
 If shared runtime exists, BM25 and SAE both use resident-fold or page-native
 execution. Relation pages remain posting authority in every mode.
+
+Resident-fold publication copies the validated logical regions directly and
+performs structural validation over headers and directories. It deliberately
+does not zero or checksum the complete disposable allocation; durable relation
+objects retain their own checksummed closure, and the fold is always discarded
+when its root identity is no longer current.
 
 The sole backend-local semantic exception is a bounded transaction-scoped
 read-your-writes view. It is released at transaction cleanup and cannot become

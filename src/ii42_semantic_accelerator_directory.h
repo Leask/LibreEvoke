@@ -6,10 +6,14 @@
 
 #include "ii42_segments.h"
 
-#define II42_SEMANTIC_ACCELERATOR_POLICY_BOUNDED_FORWARD_INT8 \
-    UINT32_C(4)
+#define II42_SEMANTIC_ACCELERATOR_POLICY_BLOCK_LOCAL_FORWARD_INT8 \
+    UINT32_C(5)
+#define II42_SEMANTIC_ACCELERATOR_POLICY_ADAPTIVE_FORWARD_INT8 \
+    UINT32_C(6)
+#define II42_SEMANTIC_ACCELERATOR_POLICY_SCOPE_FORWARD_INT8 \
+    UINT32_C(7)
 #define II42_SEMANTIC_ACCELERATOR_CURRENT_POLICY \
-    II42_SEMANTIC_ACCELERATOR_POLICY_BOUNDED_FORWARD_INT8
+    II42_SEMANTIC_ACCELERATOR_POLICY_SCOPE_FORWARD_INT8
 
 /*
  * The retained surface is a candidate seed, not a posting-list replica.
@@ -17,7 +21,7 @@
  * derived artifact without repairing cross-term tail misses.
  */
 #define II42_SEMANTIC_ACCELERATOR_RETAINED_DOCUMENT_CAP UINT32_C(64)
-#define II42_SEMANTIC_ACCELERATOR_DIRECTORY_HEADER_SIZE 80U
+#define II42_SEMANTIC_ACCELERATOR_DIRECTORY_HEADER_SIZE 128U
 
 typedef struct ii42_semantic_accelerator_directory_entry
 {
@@ -44,12 +48,15 @@ typedef struct ii42_semantic_accelerator_directory
     uint32_t forward_document_shift;
     uint32_t builder_policy_id;
     uint32_t retained_document_cap;
+    ii42_segment_object_ref scope_object;
     ii42_semantic_accelerator_directory_entry *terms;
     ii42_semantic_accelerator_forward_entry *forward_chunks;
 } ii42_semantic_accelerator_directory;
 
 typedef struct ii42_semantic_accelerator_directory_summary
 {
+    uint16_t format_version;
+    uint16_t header_size;
     uint64_t source_manifest_id;
     uint64_t source_authority_checksum;
     uint64_t owner_manifest_id;
@@ -61,7 +68,16 @@ typedef struct ii42_semantic_accelerator_directory_summary
     uint32_t forward_document_shift;
     uint32_t builder_policy_id;
     uint32_t retained_document_cap;
+    ii42_segment_object_ref scope_object;
 } ii42_semantic_accelerator_directory_summary;
+
+bool ii42_semantic_accelerator_directory_has_scope(
+    const ii42_semantic_accelerator_directory *directory
+);
+
+bool ii42_semantic_accelerator_directory_summary_has_scope(
+    const ii42_semantic_accelerator_directory_summary *summary
+);
 
 void ii42_semantic_accelerator_directory_init(
     ii42_semantic_accelerator_directory *directory
@@ -120,6 +136,22 @@ bool ii42_semantic_accelerator_directory_summary_is_current(
 
 bool ii42_semantic_accelerator_directory_summary_has_complete_forward(
     const ii42_semantic_accelerator_directory_summary *summary
+);
+
+ii42_status ii42_semantic_accelerator_directory_forward_slice(
+    const uint8_t *header_bytes,
+    size_t header_size,
+    ii42_semantic_accelerator_directory_summary *summary_out,
+    size_t *offset_out,
+    size_t *size_out
+);
+
+/* directory_out owns only forward_chunks; terms remain intentionally lazy. */
+ii42_status ii42_semantic_accelerator_forward_directory_deserialize(
+    const ii42_semantic_accelerator_directory_summary *summary,
+    const uint8_t *bytes,
+    size_t size,
+    ii42_semantic_accelerator_directory *directory_out
 );
 
 #endif

@@ -1985,61 +1985,68 @@ def exercise_extent_pressure(
                 'AS terms(term_id)))',
                 (row_id, first_term, last_term),
             )
-            cursor.execute(
-                'RESET ii42.test_convergent_l0_rotation_records'
-            )
 
-        for _ in range(16):
-            result = try_maintain(
-                connection,
-                'parity.extent_v3_idx',
-            )
-            maintenance_results.append(result)
-            fields = maintenance_result_fields(result)
-            status = fetch_status(connection, 'parity.extent_v3_idx')
-            max_segments = max(
-                max_segments,
-                status['generation']['primary']['segment_count'],
-            )
-            if fields.get('mode') == 'segment_compaction':
-                if fields.get('maintained') != 'true':
-                    raise AssertionError(
-                        'extent-pressure compaction did not progress: '
-                        f'{result}'
-                    )
-                if fields.get('reason') != 'extent_pressure':
-                    raise AssertionError(
-                        'non-uniform segments compacted for the wrong '
-                        f'reason: {result}'
-                    )
+        try:
+            for _ in range(16):
+                result = try_maintain(
+                    connection,
+                    'parity.extent_v3_idx',
+                )
+                maintenance_results.append(result)
+                fields = maintenance_result_fields(result)
+                status = fetch_status(connection, 'parity.extent_v3_idx')
+                max_segments = max(
+                    max_segments,
+                    status['generation']['primary']['segment_count'],
+                )
+                if fields.get('mode') == 'segment_compaction':
+                    if fields.get('maintained') != 'true':
+                        raise AssertionError(
+                            'extent-pressure compaction did not progress: '
+                            f'{result}'
+                        )
+                    if fields.get('reason') != 'extent_pressure':
+                        raise AssertionError(
+                            'non-uniform segments compacted for the wrong '
+                            f'reason: {result}'
+                        )
+                    if (
+                        int(fields['segment_count']) > 8
+                        or int(fields['input_bytes']) > 64 * 1024 * 1024
+                    ):
+                        raise AssertionError(
+                            'extent-pressure compaction exceeded budget: '
+                            f'{result}'
+                        )
+                    compactions.append(fields)
+                    continue
+                if fields.get('reason') == 'lock_busy':
+                    time.sleep(0.05)
+                    continue
                 if (
-                    int(fields['segment_count']) > 8
-                    or int(fields['input_bytes']) > 64 * 1024 * 1024
+                    status['generation']['delta']['pending']['records'] > 0
                 ):
-                    raise AssertionError(
-                        'extent-pressure compaction exceeded budget: '
-                        f'{result}'
-                    )
-                compactions.append(fields)
-                continue
-            if fields.get('reason') == 'lock_busy':
-                time.sleep(0.05)
-                continue
-            if (
-                status['generation']['delta']['pending']['records'] > 0
-            ):
-                continue
-            if (
-                fields.get('mode') == 'segment_seal'
-                and fields.get('maintained') == 'true'
-            ):
-                continue
-            break
-        else:
-            raise AssertionError(
-                'extent-pressure maintenance did not drain after row '
-                f'{row_id}: {maintenance_results[-16:]}'
-            )
+                    continue
+                if (
+                    status['generation']['delta']['active']['records'] > 0
+                ):
+                    continue
+                if (
+                    fields.get('mode') == 'segment_seal'
+                    and fields.get('maintained') == 'true'
+                ):
+                    continue
+                break
+            else:
+                raise AssertionError(
+                    'extent-pressure maintenance did not drain after row '
+                    f'{row_id}: {maintenance_results[-16:]}'
+                )
+        finally:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    'RESET ii42.test_convergent_l0_rotation_records'
+                )
 
     status = fetch_status(connection, 'parity.extent_v3_idx')
     reference_hits = fetch_ids(connection, 'parity.extent_reference_idx', [1])
@@ -2330,6 +2337,65 @@ def exercise_structural_term_fold(
         'page_native_term': page_native_term,
         'term_plan_stats': term_plan_stats,
         'page_native_topk': page_native_topk,
+        'filtered_topk': filtered_topk,
+    }
+
+
+def exercise_filtered_block_pruning(
+    connection: psycopg.Connection[Any],
+) -> dict[str, Any]:
+    document_count = 512
+    allowed_doc_ids = [0, 1, 2]
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'CREATE TABLE parity.filtered_block_docs ('
+            'id int PRIMARY KEY, tokens int4[] NOT NULL)'
+        )
+        cursor.execute(
+            'INSERT INTO parity.filtered_block_docs '
+            'SELECT value, ARRAY[1, value + 2] '
+            'FROM generate_series(0, %s) AS value',
+            (document_count - 1,),
+        )
+        cursor.execute(
+            'CREATE INDEX filtered_block_idx '
+            'ON parity.filtered_block_docs USING ii42 (tokens) '
+            'WITH (sae=false, consistency=realtime)'
+        )
+
+    full_topk = fetch_page_native_query_topk(
+        connection,
+        'parity.filtered_block_idx',
+        [1],
+        document_count,
+    )
+    filtered_topk = fetch_page_native_query_topk(
+        connection,
+        'parity.filtered_block_idx',
+        [1],
+        len(allowed_doc_ids),
+        allowed_doc_ids=allowed_doc_ids,
+    )
+    expected_doc_ids = [
+        document_id
+        for document_id in full_topk['page_native_doc_ids']
+        if document_id in allowed_doc_ids
+    ]
+    if (
+        filtered_topk['page_native_doc_ids'] != expected_doc_ids
+        or int(filtered_topk['blocks_skipped']) < 1
+        or int(filtered_topk['blocks_scored']) > 1
+        or int(filtered_topk['postings_examined']) > 128
+    ):
+        raise AssertionError(
+            'filtered page-native query did not prune empty candidate '
+            f'blocks exactly: expected={expected_doc_ids}, '
+            f'actual={filtered_topk}'
+        )
+    return {
+        'allowed_doc_ids': allowed_doc_ids,
+        'expected_doc_ids': expected_doc_ids,
         'filtered_topk': filtered_topk,
     }
 
@@ -5408,6 +5474,9 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         gates['hard_extent_pressure_uses_bounded_structural_fold'] = True
         gates['page_native_multi_run_topk_matches_snapshot'] = True
         evidence['structural_term_fold'] = structural_fold
+        filtered_block_pruning = exercise_filtered_block_pruning(connection)
+        gates['filtered_topk_prunes_empty_candidate_blocks'] = True
+        evidence['filtered_block_pruning'] = filtered_block_pruning
         workload_fold = exercise_workload_term_fold(connection)
         gates['workload_heat_drives_background_cow_fold'] = True
         gates['geometric_term_folds_bound_write_amplification'] = True

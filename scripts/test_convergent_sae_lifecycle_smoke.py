@@ -403,33 +403,45 @@ def fetch_filtered_hits(
     allowed_ids: list[int],
     *,
     limit: int = 100,
+    exact: bool = False,
 ) -> list[tuple[int, float]]:
     with connection.cursor() as cursor:
-        cursor.execute(
-            """
-            WITH allowed AS MATERIALIZED (
-                SELECT array_agg(ctid ORDER BY id)::tid[] AS tids
-                FROM convergent_sae.docs
-                WHERE id = ANY (%s::int4[])
+        if exact:
+            cursor.execute(
+                "SELECT pg_catalog.set_config("
+                "'ii42.test_disable_semantic_accelerator', 'on', false)"
             )
-            SELECT source.id, hit.score::float8
-            FROM allowed
-            CROSS JOIN LATERAL ii42_search(
-                'convergent_sae.docs_idx'::regclass,
-                %s,
-                allowed.tids,
-                %s
-            ) AS hit
-            JOIN convergent_sae.docs AS source
-              ON source.ctid = hit.ctid
-            ORDER BY hit.score DESC, source.id
-            """,
-            (allowed_ids, query, limit),
-        )
-        return [
-            (int(row[0]), float(row[1]))
-            for row in cursor.fetchall()
-        ]
+        try:
+            cursor.execute(
+                """
+                WITH allowed AS MATERIALIZED (
+                    SELECT array_agg(ctid ORDER BY id)::tid[] AS tids
+                    FROM convergent_sae.docs
+                    WHERE id = ANY (%s::int4[])
+                )
+                SELECT source.id, hit.score::float8
+                FROM allowed
+                CROSS JOIN LATERAL ii42_search(
+                    'convergent_sae.docs_idx'::regclass,
+                    %s,
+                    allowed.tids,
+                    %s
+                ) AS hit
+                JOIN convergent_sae.docs AS source
+                  ON source.ctid = hit.ctid
+                ORDER BY hit.score DESC, source.id
+                """,
+                (allowed_ids, query, limit),
+            )
+            return [
+                (int(row[0]), float(row[1]))
+                for row in cursor.fetchall()
+            ]
+        finally:
+            if exact:
+                cursor.execute(
+                    'RESET ii42.test_disable_semantic_accelerator'
+                )
 
 
 def fetch_structured_filtered_hits(
@@ -438,27 +450,47 @@ def fetch_structured_filtered_hits(
     filters: dict[str, Any],
     *,
     limit: int = 100,
+    exact: bool = False,
+    require_scope: bool = False,
 ) -> list[tuple[int, float]]:
     with connection.cursor() as cursor:
-        cursor.execute(
-            """
-            SELECT source.id, hit.score::float8
-            FROM ii42_search(
-                'convergent_sae.docs_idx'::regclass,
-                %s,
-                %s::jsonb,
-                %s
-            ) AS hit
-            JOIN convergent_sae.docs AS source
-              ON source.ctid = hit.ctid
-            ORDER BY hit.score DESC, source.id
-            """,
-            (query, json.dumps(filters), limit),
-        )
-        return [
-            (int(row[0]), float(row[1]))
-            for row in cursor.fetchall()
-        ]
+        if exact:
+            cursor.execute(
+                "SELECT pg_catalog.set_config("
+                "'ii42.test_disable_semantic_accelerator', 'on', false)"
+            )
+        if require_scope:
+            cursor.execute(
+                "SELECT pg_catalog.set_config("
+                "'ii42.test_require_scope_filter', 'on', false)"
+            )
+        try:
+            cursor.execute(
+                """
+                SELECT source.id, hit.score::float8
+                FROM ii42_search(
+                    'convergent_sae.docs_idx'::regclass,
+                    %s,
+                    %s::jsonb,
+                    %s
+                ) AS hit
+                JOIN convergent_sae.docs AS source
+                  ON source.ctid = hit.ctid
+                ORDER BY hit.score DESC, source.id
+                """,
+                (query, json.dumps(filters), limit),
+            )
+            return [
+                (int(row[0]), float(row[1]))
+                for row in cursor.fetchall()
+            ]
+        finally:
+            if exact:
+                cursor.execute(
+                    'RESET ii42.test_disable_semantic_accelerator'
+                )
+            if require_scope:
+                cursor.execute('RESET ii42.test_require_scope_filter')
 
 
 def fetch_page_native_exactness_probe(
@@ -1305,21 +1337,39 @@ def setup(
             'body text NOT NULL, '
             'revision int NOT NULL DEFAULT 0, '
             "categories text[] NOT NULL DEFAULT ARRAY['general']::text[], "
-            "source_name text NOT NULL DEFAULT ''"
+            "source_name text NOT NULL DEFAULT '', "
+            "published_on date NOT NULL DEFAULT DATE '2024-01-01'"
             ') WITH (fillfactor = 50)'
         )
         cursor.executemany(
             'INSERT INTO convergent_sae.docs '
-            '(id, body, categories, source_name) VALUES (%s, %s, %s, %s)',
+            '(id, body, categories, source_name, published_on) '
+            'VALUES (%s, %s, %s, %s, %s)',
             (
-                (*INITIAL_ROWS[0], ['database', 'systems'], 'NVIDIA Research'),
-                (*INITIAL_ROWS[1], ['retrieval'], 'PostgreSQL Journal'),
-                (*INITIAL_ROWS[2], ['archive'], 'Archive Proceedings'),
+                (
+                    *INITIAL_ROWS[0],
+                    ['database', 'systems'],
+                    'NVIDIA Research',
+                    '2024-01-15',
+                ),
+                (
+                    *INITIAL_ROWS[1],
+                    ['retrieval'],
+                    'PostgreSQL Journal',
+                    '2024-02-15',
+                ),
+                (
+                    *INITIAL_ROWS[2],
+                    ['archive'],
+                    'Archive Proceedings',
+                    '2024-03-15',
+                ),
             ),
         )
         cursor.execute(
             'CREATE INDEX docs_idx ON convergent_sae.docs '
-            'USING ii42 (body) WITH ('
+            'USING ii42 (body) '
+            'INCLUDE (id, categories, source_name, published_on) WITH ('
             'sae = true, '
             f'model_path = {sql_literal(str(model_path))}'
             ')'
@@ -2243,12 +2293,14 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             INITIAL_ROWS[0][1],
             filtered_allowed_ids,
             limit=len(filtered_allowed_ids),
+            exact=True,
         )
         empty_filtered_hits = fetch_filtered_hits(
             connection,
             INITIAL_ROWS[0][1],
             [],
             limit=2,
+            exact=True,
         )
         if (
             not same_hits(expected_filtered_hits, filtered_hits)
@@ -2260,6 +2312,19 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 f'empty={empty_filtered_hits}'
             )
         gates['tid_filter_is_exact_within_the_allowed_snapshot'] = True
+        accelerated_filtered_hits = fetch_filtered_hits(
+            connection,
+            INITIAL_ROWS[0][1],
+            filtered_allowed_ids,
+            limit=len(filtered_allowed_ids),
+        )
+        if not same_hit_ids(expected_filtered_hits, accelerated_filtered_hits):
+            raise AssertionError(
+                'TID-filtered accelerator changed subset ranking IDs: '
+                f'exact={expected_filtered_hits}, '
+                f'accelerated={accelerated_filtered_hits}'
+            )
+        gates['tid_filter_uses_the_default_bounded_accelerator'] = True
 
         structured_cases = {
             'eq': ({'id': {'eq': 3}}, [3]),
@@ -2267,6 +2332,17 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             'range': (
                 {'id': {'range': {'gte': 1, 'lt': 3}}},
                 [1, 2],
+            ),
+            'date_range': (
+                {
+                    'published_on': {
+                        'range': {
+                            'gte': '2024-02-01',
+                            'lt': '2024-04-01',
+                        },
+                    },
+                },
+                [2, 3],
             ),
             'and': (
                 {
@@ -2311,10 +2387,40 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 INITIAL_ROWS[0][1],
                 filters,
                 limit=len(allowed_ids),
+                exact=True,
             )
             if not same_hits(expected, observed):
                 raise AssertionError(
                     f'structured {case_name} filter changed subset ranking: '
+                    f'expected={expected}, observed={observed}'
+                )
+        scope_cases = {
+            name: value
+            for name, value in structured_cases.items()
+            if name in {
+                'eq',
+                'in',
+                'range',
+                'date_range',
+                'overlap',
+                'range_and_overlap',
+            }
+        }
+        for case_name, (filters, allowed_ids) in scope_cases.items():
+            expected = [
+                hit for hit in filtered_full_hits if hit[0] in allowed_ids
+            ]
+            observed = fetch_structured_filtered_hits(
+                connection,
+                INITIAL_ROWS[0][1],
+                filters,
+                limit=len(allowed_ids),
+                exact=True,
+                require_scope=True,
+            )
+            if not same_hits(expected, observed):
+                raise AssertionError(
+                    f'scope {case_name} filter changed subset ranking: '
                     f'expected={expected}, observed={observed}'
                 )
         empty_structured_hits = fetch_structured_filtered_hits(
@@ -2322,6 +2428,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             INITIAL_ROWS[0][1],
             {'id': {'in': []}},
             limit=2,
+            exact=True,
         )
         if empty_structured_hits:
             raise AssertionError(
@@ -2390,6 +2497,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         gates['structured_filters_are_exact_within_the_allowed_snapshot'] = (
             True
         )
+        gates['included_scope_filters_use_same_root_postings'] = True
         gates['structured_filters_reject_unsafe_or_ambiguous_shapes'] = True
 
         consistency_contract = run_consistency_contract_audit(
@@ -3095,7 +3203,17 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         )
         update_complete_hits = fetch_hits(connection, UPDATE_TEXT)
         score_for_id(update_complete_hits, 4)
+        update_settled_filtered_hits = fetch_structured_filtered_hits(
+            connection,
+            UPDATE_TEXT,
+            {'categories': {'overlap': ['database']}},
+            limit=2,
+            exact=True,
+            require_scope=True,
+        )
+        score_for_id(update_settled_filtered_hits, 4)
         gates['updated_version_semantics_converge'] = True
+        gates['updated_scope_postings_republish_after_convergence'] = True
 
         maintenance_guard = acquire_maintenance_lock(socket_dir, port)
         with connection.cursor() as cursor:
@@ -3154,7 +3272,16 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             raise AssertionError(
                 'structured filter returned a retired document after VACUUM'
             )
+        fetch_structured_filtered_hits(
+            connection,
+            UPDATE_TEXT,
+            {'categories': {'overlap': ['database']}},
+            limit=2,
+            exact=True,
+            require_scope=True,
+        )
         gates['vacuum_retirements_converge_without_rebuild'] = True
+        gates['retired_scope_postings_republish_after_convergence'] = True
 
         (
             structural_touch,

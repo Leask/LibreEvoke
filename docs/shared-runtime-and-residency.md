@@ -188,15 +188,17 @@ A semantic query:
 2. receives query atoms and the runtime-contract signature;
 3. pins the index relation, snapshot, checked root, and linked-L0 frontier;
 4. verifies the root uses the same contract signature;
-5. leases the exact-root shared fold when current, otherwise scores the same
-   relation-owned postings through page-native cursors;
+5. leases the exact-root shared fold for eligible unfiltered queries; filtered
+   top-k scores the same checked root through its page-native forward path;
 6. releases backend query scratch at completion or according to the configured
    bounded workspace policy.
 
 The shared fold is admitted only for a fully converged root. Any active or
-pending L0, fixed historical root, predicate/TID filter, prefix query, missing
-fold, or allocation pressure selects the page-native exact route. The resident
-fold is therefore a fast read shape, not a correctness dependency.
+pending L0, fixed historical root, prefix query, missing fold, or allocation
+pressure selects the page-native exact route. Predicate/TID filters first
+resolve to the checked root's slot bitmap, then use the page-native forward
+route. The resident fold is therefore an unfiltered fast read shape, not a
+correctness dependency.
 
 Document encoding uses bounded batches in build/rebuild or semantic
 maintenance workers. Application queries remain single-text requests and have
@@ -233,6 +235,12 @@ postmaster start, so size from measured resident-fold bytes plus runtime state
 and leave explicit PostgreSQL and operating-system headroom. II-42 does not
 silently admit every small index: `auto_preload > 0` is the operator's durable
 selection and priority policy; an explicit preload is the one-shot equivalent.
+When all selected folds do not fit, a relation may evict only a lower-priority
+relation. Lower-priority indexes fall back to their compact page-native warm
+artifacts instead of displacing preferred folds. Once that fallback publishes
+the checked-root warm marker, the worker does not repeatedly materialize the
+same rejected fold during the current postmaster lifetime; a new root or
+restart makes it eligible for one fresh admission attempt.
 
 On page-native v3 the function first tries an exact-root resident fold:
 
@@ -244,13 +252,30 @@ On page-native v3 the function first tries an exact-root resident fold:
 4. for a larger index, validates the sealed manifest and query contract, then warms
    query-critical roots and a bounded payload prefix without materializing or
    traversing the complete COW closure;
-5. records a small checked-root marker for the page-warm route;
-6. may prepare optional term-local HOT_FOLD residency.
+5. for a large page-native index, prepares a compact root-scoped TID-to-slot
+   directory used by filtered top-k without creating another durable index;
+6. uses durable same-root scope postings for eligible exact scalar
+   `eq`/`in`/`range` and array `overlap` predicates on declared `INCLUDE`
+   columns; these are relation pages, not shared residency;
+7. records a small checked-root marker for the page-warm route;
+8. may prepare optional term-local HOT_FOLD residency.
 
 The resident fold is a disposable, pointer-free projection of the exact
 relation root. It is not durable authority, does not scan source rows, does not
 run document inference, and does not publish mutations. Clearing or evicting
 it changes latency only.
+
+Publication writes every readable region directly from the validated root and
+then validates the fold's header, region bounds, term-to-extent continuity,
+extent descriptors, and vocabulary ordering. It does not clear or hash the
+entire shared allocation: relation pages and their checksummed closure remain
+the authority, while scanning a multi-gigabyte disposable projection would add
+restart latency without adding an attach-time integrity guarantee.
+
+The TID-to-slot directory is also disposable shared state. It is built only
+for page-native generations; a resident fold already carries the required TID
+projection. Both artifacts use the same root identity and are retired by the
+existing preload lifecycle when publication changes.
 
 Bounded preload is a startup latency operation, not a replacement for the
 complete health and maintenance diagnostics. COW readers validate each object

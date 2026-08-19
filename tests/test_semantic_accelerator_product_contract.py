@@ -21,8 +21,10 @@ SEGMENT_PAGES = (ROOT / 'src' / 'ii42_segment_pages.c').read_text(
 
 def test_promoted_accelerator_policy_is_the_product_default() -> None:
     for required in (
-        '#define II42_SEMANTIC_ACCELERATOR_POLICY_BOUNDED_FORWARD_INT8',
-        'II42_SEMANTIC_ACCELERATOR_POLICY_BOUNDED_FORWARD_INT8',
+        '#define II42_SEMANTIC_ACCELERATOR_POLICY_BLOCK_LOCAL_FORWARD_INT8',
+        '#define II42_SEMANTIC_ACCELERATOR_POLICY_ADAPTIVE_FORWARD_INT8',
+        '#define II42_SEMANTIC_ACCELERATOR_POLICY_SCOPE_FORWARD_INT8',
+        'II42_SEMANTIC_ACCELERATOR_POLICY_SCOPE_FORWARD_INT8',
         'II42_SEMANTIC_ACCELERATOR_RETAINED_DOCUMENT_CAP UINT32_C(64)',
     ):
         assert required in DIRECTORY
@@ -81,6 +83,7 @@ def test_retirement_and_reachability_own_every_accelerator_child() -> None:
         'old_manifest->semantic_accelerator_directory.start_block',
         'accelerator_directory.terms[',
         'accelerator_directory.forward_chunks[',
+        'accelerator_directory.scope_object',
         'ii42_segment_pages_inventory_add_object_ref(',
     ):
         assert required in SEGMENT_PAGES

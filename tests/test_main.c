@@ -10,6 +10,7 @@
 #include "ii42_semantic_accelerator_directory.h"
 #include "ii42_semantic_bmp.h"
 #include "ii42_semantic_forward.h"
+#include "ii42_scope.h"
 #include "ii42_segments.h"
 #include "ii42_storage.h"
 #include "ii42_term_cow.h"
@@ -125,6 +126,26 @@ test_semantic_accelerator_directory_checksum(
 )
 {
     const size_t checksum_offset = 64;
+    uint64_t checksum = UINT64_C(14695981039346656037);
+
+    for (size_t index = 0; index < size; index++)
+    {
+        uint8_t value =
+            index >= checksum_offset &&
+            index < checksum_offset + sizeof(uint64_t)
+                ? 0
+                : bytes[index];
+
+        checksum ^= value;
+        checksum *= UINT64_C(1099511628211);
+    }
+    return checksum;
+}
+
+static uint64_t
+test_semantic_forward_checksum(const uint8_t *bytes, size_t size)
+{
+    const size_t checksum_offset = 40;
     uint64_t checksum = UINT64_C(14695981039346656037);
 
     for (size_t index = 0; index < size; index++)
@@ -1946,12 +1967,18 @@ static void
 test_semantic_accelerator_directory_roundtrip(void)
 {
     ii42_semantic_accelerator_directory directory;
+    ii42_semantic_accelerator_directory forward_only;
     ii42_semantic_accelerator_directory restored;
     ii42_semantic_accelerator_directory_summary summary;
     uint8_t *bytes = NULL;
+    uint8_t *legacy_bytes = NULL;
+    size_t forward_offset = 0;
+    size_t forward_size = 0;
+    size_t legacy_size = 0;
     size_t size = 0;
 
     ii42_semantic_accelerator_directory_init(&directory);
+    ii42_semantic_accelerator_directory_init(&forward_only);
     ii42_semantic_accelerator_directory_init(&restored);
     directory.source_manifest_id = 41;
     directory.source_authority_checksum = UINT64_C(0x1020304050607080);
@@ -2017,6 +2044,15 @@ test_semantic_accelerator_directory_roundtrip(void)
     );
     directory.forward_chunks[1].forward_object.owner_manifest_id =
         directory.owner_manifest_id;
+    initialize_test_object_ref(
+        &directory.scope_object,
+        II42_SEGMENT_OBJECT_SEMANTIC_ACCELERATOR_SCOPE,
+        130,
+        2,
+        1,
+        UINT64_C(0x301)
+    );
+    directory.scope_object.owner_manifest_id = directory.owner_manifest_id;
 
     ASSERT_STATUS_OK(ii42_semantic_accelerator_directory_validate(
         &directory
@@ -2039,6 +2075,9 @@ test_semantic_accelerator_directory_roundtrip(void)
     ASSERT_TRUE(summary.term_count == 2);
     ASSERT_TRUE(summary.forward_chunk_count == 2);
     ASSERT_TRUE(
+        ii42_semantic_accelerator_directory_summary_has_scope(&summary)
+    );
+    ASSERT_TRUE(
         ii42_semantic_accelerator_directory_summary_is_current(&summary)
     );
     ASSERT_TRUE(
@@ -2046,12 +2085,37 @@ test_semantic_accelerator_directory_roundtrip(void)
             &summary
         )
     );
+    ASSERT_STATUS_OK(
+        ii42_semantic_accelerator_directory_forward_slice(
+            bytes,
+            II42_SEMANTIC_ACCELERATOR_DIRECTORY_HEADER_SIZE,
+            &summary,
+            &forward_offset,
+            &forward_size
+        )
+    );
+    ASSERT_STATUS_OK(
+        ii42_semantic_accelerator_forward_directory_deserialize(
+            &summary,
+            bytes + forward_offset,
+            forward_size,
+            &forward_only
+        )
+    );
+    ASSERT_TRUE(forward_only.terms == NULL);
+    ASSERT_TRUE(forward_only.forward_chunk_count == 2);
+    ASSERT_TRUE(
+        ii42_semantic_accelerator_directory_find_forward(
+            &forward_only,
+            700
+        ) == &forward_only.forward_chunks[1]
+    );
     ASSERT_TRUE(
         ii42_semantic_accelerator_directory_summary_deserialize(
             bytes,
             II42_SEMANTIC_ACCELERATOR_DIRECTORY_HEADER_SIZE - 1,
             &summary
-        ) == II42_ERR_INVALID
+        ) == II42_ERR_FORMAT
     );
     ASSERT_STATUS_OK(ii42_semantic_accelerator_directory_deserialize(
         bytes,
@@ -2062,6 +2126,7 @@ test_semantic_accelerator_directory_roundtrip(void)
     ASSERT_TRUE(restored.owner_manifest_id == 42);
     ASSERT_TRUE(restored.term_count == 2);
     ASSERT_TRUE(restored.forward_chunk_count == 2);
+    ASSERT_TRUE(ii42_semantic_accelerator_directory_has_scope(&restored));
     ASSERT_TRUE(ii42_semantic_accelerator_directory_is_current(&restored));
     ASSERT_TRUE(
         restored.retained_document_cap ==
@@ -2083,6 +2148,68 @@ test_semantic_accelerator_directory_roundtrip(void)
         ) == &restored.forward_chunks[1]
     );
 
+    legacy_size = size -
+        (II42_SEMANTIC_ACCELERATOR_DIRECTORY_HEADER_SIZE - 80U);
+    legacy_bytes = calloc(1, legacy_size);
+    ASSERT_TRUE(legacy_bytes != NULL);
+    memcpy(legacy_bytes, bytes, 80U);
+    memcpy(
+        legacy_bytes + 80U,
+        bytes + II42_SEMANTIC_ACCELERATOR_DIRECTORY_HEADER_SIZE,
+        size - II42_SEMANTIC_ACCELERATOR_DIRECTORY_HEADER_SIZE
+    );
+    test_write_u16_le(legacy_bytes + 4, 3);
+    test_write_u16_le(legacy_bytes + 6, 80);
+    test_write_u64_le(legacy_bytes + 56, legacy_size);
+    test_write_u32_le(
+        legacy_bytes + 72,
+        II42_SEMANTIC_ACCELERATOR_POLICY_ADAPTIVE_FORWARD_INT8
+    );
+    test_write_u64_le(legacy_bytes + 64, 0);
+    test_write_u64_le(
+        legacy_bytes + 64,
+        test_semantic_accelerator_directory_checksum(
+            legacy_bytes,
+            legacy_size
+        )
+    );
+    ASSERT_STATUS_OK(
+        ii42_semantic_accelerator_directory_summary_deserialize(
+            legacy_bytes,
+            80U,
+            &summary
+        )
+    );
+    ASSERT_TRUE(summary.format_version == 3);
+    ASSERT_TRUE(summary.header_size == 80);
+    ASSERT_TRUE(
+        !ii42_semantic_accelerator_directory_summary_has_scope(&summary)
+    );
+    ASSERT_TRUE(
+        !ii42_semantic_accelerator_directory_summary_is_current(&summary)
+    );
+    ASSERT_TRUE(
+        ii42_semantic_accelerator_directory_summary_has_complete_forward(
+            &summary
+        )
+    );
+    ASSERT_STATUS_OK(ii42_semantic_accelerator_directory_deserialize(
+        legacy_bytes,
+        legacy_size,
+        &restored
+    ));
+    ASSERT_TRUE(!ii42_semantic_accelerator_directory_has_scope(&restored));
+    ASSERT_TRUE(!ii42_semantic_accelerator_directory_is_current(&restored));
+    ASSERT_TRUE(ii42_semantic_accelerator_directory_has_complete_forward(
+        &restored
+    ));
+    ASSERT_TRUE(
+        ii42_semantic_accelerator_directory_find_forward(
+            &restored,
+            700
+        ) == &restored.forward_chunks[1]
+    );
+
     test_write_u16_le(bytes + 4, 2);
     test_write_u64_le(bytes + 64, 0);
     test_write_u64_le(
@@ -2095,7 +2222,7 @@ test_semantic_accelerator_directory_roundtrip(void)
         &restored
     ) == II42_ERR_FORMAT);
 
-    test_write_u16_le(bytes + 4, 3);
+    test_write_u16_le(bytes + 4, 4);
     test_write_u64_le(bytes + 64, 0);
     test_write_u64_le(
         bytes + 64,
@@ -2108,9 +2235,148 @@ test_semantic_accelerator_directory_roundtrip(void)
         &restored
     ) == II42_ERR_FORMAT);
 
+    free(legacy_bytes);
     free(bytes);
+    ii42_semantic_accelerator_directory_free(&forward_only);
     ii42_semantic_accelerator_directory_free(&restored);
     ii42_semantic_accelerator_directory_free(&directory);
+}
+
+static void
+test_scope_roundtrip_and_validation(void)
+{
+    const uint32_t date_documents[] = {0, 2};
+    const uint32_t ai_documents[] = {1};
+    const uint32_t lg_documents[] = {0, 2};
+    const ii42_scope_column columns[] = {
+        {
+            .index_attribute = 3,
+            .heap_attribute = 3,
+            .type_oid = 23,
+            .name = (const uint8_t *) "publish_date",
+            .name_size = 12,
+            .first_value = 0,
+            .value_count = 1
+        },
+        {
+            .index_attribute = 4,
+            .heap_attribute = 4,
+            .type_oid = 1009,
+            .element_type_oid = 25,
+            .type_modifier = -1,
+            .name = (const uint8_t *) "categories",
+            .name_size = 10,
+            .first_value = 1,
+            .value_count = 2
+        }
+    };
+    ii42_scope_value values[] = {
+        {
+            .column_index = 0,
+            .kind = II42_SCOPE_VALUE_SCALAR,
+            .value = (const uint8_t *) "20260400",
+            .value_size = 8,
+            .documents = date_documents,
+            .document_count = 2
+        },
+        {
+            .column_index = 1,
+            .kind = II42_SCOPE_VALUE_ARRAY_ELEMENT,
+            .value = (const uint8_t *) "cs.AI",
+            .value_size = 5,
+            .documents = ai_documents,
+            .document_count = 1
+        },
+        {
+            .column_index = 1,
+            .kind = II42_SCOPE_VALUE_ARRAY_ELEMENT,
+            .value = (const uint8_t *) "cs.LG",
+            .value_size = 5,
+            .documents = lg_documents,
+            .document_count = 2
+        }
+    };
+    const uint64_t authority = UINT64_C(0x1020304050607080);
+    ii42_scope_header header;
+    ii42_scope_column_entry column;
+    ii42_scope_value_entry value;
+    uint8_t *bytes = NULL;
+    uint8_t *corrupted = NULL;
+    size_t size = 0;
+
+    ASSERT_STATUS_OK(ii42_scope_serialize(
+        authority,
+        3,
+        columns,
+        2,
+        values,
+        3,
+        &bytes,
+        &size
+    ));
+    ASSERT_TRUE(size > II42_SCOPE_HEADER_SIZE);
+    ASSERT_STATUS_OK(ii42_scope_validate(bytes, size, authority));
+    ASSERT_STATUS_OK(ii42_scope_header_deserialize(
+        bytes,
+        II42_SCOPE_HEADER_SIZE,
+        size,
+        authority,
+        &header
+    ));
+    ASSERT_TRUE(header.document_count == 3);
+    ASSERT_TRUE(header.column_count == 2);
+    ASSERT_TRUE(header.value_count == 3);
+    ASSERT_TRUE(header.total_size == size);
+    ASSERT_STATUS_OK(ii42_scope_column_entry_deserialize(
+        bytes + II42_SCOPE_HEADER_SIZE,
+        2 * II42_SCOPE_COLUMN_ENTRY_SIZE,
+        &header,
+        1,
+        &column
+    ));
+    ASSERT_TRUE(column.heap_attribute == 4);
+    ASSERT_TRUE(column.element_type_oid == 25);
+    ASSERT_STATUS_OK(ii42_scope_value_entry_deserialize(
+        bytes + II42_SCOPE_HEADER_SIZE +
+            2 * II42_SCOPE_COLUMN_ENTRY_SIZE,
+        3 * II42_SCOPE_VALUE_ENTRY_SIZE,
+        &header,
+        2,
+        &value
+    ));
+    ASSERT_TRUE(value.column_index == 1);
+    ASSERT_TRUE(value.document_count == 2);
+    ASSERT_TRUE(test_read_u32_le(
+        bytes + header.postings_offset + value.postings_offset
+    ) == 0);
+    ASSERT_TRUE(test_read_u32_le(
+        bytes + header.postings_offset + value.postings_offset + 4
+    ) == 2);
+
+    corrupted = malloc(size);
+    ASSERT_TRUE(corrupted != NULL);
+    memcpy(corrupted, bytes, size);
+    corrupted[size - 1] ^= 1U;
+    ASSERT_TRUE(
+        ii42_scope_validate(corrupted, size, authority) == II42_ERR_FORMAT
+    );
+    free(corrupted);
+    corrupted = NULL;
+
+    values[1].value = (const uint8_t *) "cs.ZZ";
+    values[2].value = (const uint8_t *) "cs.AA";
+    ASSERT_TRUE(ii42_scope_serialize(
+        authority,
+        3,
+        columns,
+        2,
+        values,
+        3,
+        &corrupted,
+        &size
+    ) == II42_ERR_FORMAT);
+
+    free(bytes);
 }
 
 static void
@@ -2142,9 +2408,16 @@ test_semantic_forward_chunk_roundtrip(void)
     ii42_semantic_forward_chunk restored;
     ii42_semantic_forward_header header;
     uint8_t *bytes = NULL;
+    uint8_t *mutated = NULL;
+    uint8_t allowed_document_bitmap[] = {
+        (uint8_t) ((UINT8_C(1) << 0) | (UINT8_C(1) << 2))
+    };
     size_t size = 0;
     float score = 0.0f;
+    float transposed_scores[3] = {0};
     uint32_t serialized_posting_count = 0;
+    uint64_t transposed_postings_examined = 0;
+    uint64_t transposed_bytes_read = 0;
 
     ii42_semantic_forward_chunk_init(&chunk);
     ii42_semantic_forward_chunk_init(&restored);
@@ -2152,6 +2425,7 @@ test_semantic_forward_chunk_roundtrip(void)
     chunk.first_document = 100;
     chunk.document_count = 3;
     chunk.posting_count = 6;
+    chunk.vocab_size = 10;
     chunk.row_offsets = (uint32_t *) row_offsets;
     chunk.term_ids = (uint32_t *) term_ids;
     chunk.operations = (uint8_t *) operations;
@@ -2171,6 +2445,12 @@ test_semantic_forward_chunk_roundtrip(void)
     ASSERT_TRUE(header.first_document == chunk.first_document);
     ASSERT_TRUE(header.document_count == chunk.document_count);
     ASSERT_TRUE(header.posting_count == chunk.posting_count);
+    ASSERT_TRUE(header.vocab_size == chunk.vocab_size);
+    ASSERT_TRUE(
+        header.format_version == II42_SEMANTIC_FORWARD_TRANSPOSE_VERSION
+    );
+    ASSERT_TRUE(header.transpose_sparse_posting_count == 6);
+    ASSERT_TRUE(header.transpose_dense_term_count == 0);
     ASSERT_TRUE(
         header.row_offsets_offset == ii42_semantic_forward_header_size()
     );
@@ -2178,8 +2458,71 @@ test_semantic_forward_chunk_roundtrip(void)
         header.row_data_offset == header.row_offsets_offset +
             ((size_t) chunk.document_count + 1U) * sizeof(uint32_t)
     );
+    ASSERT_TRUE(header.row_data_end > header.row_data_offset);
+    ASSERT_TRUE(header.transpose_scales_offset == header.row_data_end);
+    ASSERT_TRUE(
+        header.transpose_postings_offset >
+            header.transpose_term_offsets_offset
+    );
     ASSERT_TRUE(header.quantization_bits == 8);
-    ASSERT_TRUE(size < 158);
+    ASSERT_TRUE(size > 158 && size < 256);
+    ASSERT_STATUS_OK(ii42_semantic_forward_score_transposed_sorted(
+        bytes,
+        size,
+        chunk.source_authority_checksum,
+        NULL,
+        0,
+        query_ids,
+        query_weights,
+        3,
+        transposed_scores,
+        3,
+        &transposed_postings_examined,
+        &transposed_bytes_read
+    ));
+    ASSERT_TRUE(transposed_postings_examined == 5);
+    ASSERT_TRUE(transposed_bytes_read > 0 && transposed_bytes_read < size);
+    for (uint32_t document = 0; document < chunk.document_count; document++)
+    {
+        uint32_t row_start = test_read_u32_le(
+            bytes + header.row_offsets_offset +
+                (size_t) document * sizeof(uint32_t)
+        );
+        uint32_t row_end = test_read_u32_le(
+            bytes + header.row_offsets_offset +
+                ((size_t) document + 1U) * sizeof(uint32_t)
+        );
+
+        ASSERT_STATUS_OK(ii42_semantic_forward_score_serialized_row_sorted(
+            bytes + header.row_data_offset + row_start,
+            (size_t) row_end - row_start,
+            query_ids,
+            query_weights,
+            3,
+            &score,
+            &serialized_posting_count
+        ));
+        ASSERT_TRUE(memcmp(
+            &score,
+            &transposed_scores[document],
+            sizeof(score)
+        ) == 0);
+    }
+    ASSERT_STATUS_OK(ii42_semantic_forward_score_transposed_sorted(
+        bytes,
+        size,
+        chunk.source_authority_checksum,
+        allowed_document_bitmap,
+        sizeof(allowed_document_bitmap),
+        query_ids,
+        query_weights,
+        3,
+        transposed_scores,
+        3,
+        &transposed_postings_examined,
+        &transposed_bytes_read
+    ));
+    ASSERT_TRUE(transposed_scores[1] == 0.0f);
     ASSERT_STATUS_OK(ii42_semantic_forward_score_serialized_row_sorted(
         bytes + header.row_data_offset +
             test_read_u32_le(bytes + header.row_offsets_offset),
@@ -2267,6 +2610,23 @@ test_semantic_forward_chunk_roundtrip(void)
         &score
     ));
     ASSERT_TRUE(fabsf(score - 2.25f) < 1e-2f);
+    mutated = malloc(size);
+    ASSERT_TRUE(mutated != NULL);
+    memcpy(mutated, bytes, size);
+    mutated[
+        header.transpose_postings_offset + sizeof(uint16_t)
+    ] ^= UINT8_C(0x01);
+    test_write_u64_le(mutated + 40, 0);
+    test_write_u64_le(
+        mutated + 40,
+        test_semantic_forward_checksum(mutated, size)
+    );
+    ASSERT_TRUE(ii42_semantic_forward_chunk_deserialize(
+        mutated,
+        size,
+        chunk.source_authority_checksum,
+        &restored
+    ) == II42_ERR_FORMAT);
     bytes[4] ^= UINT8_C(0x01);
     ASSERT_TRUE(ii42_semantic_forward_header_deserialize(
         bytes,
@@ -2291,6 +2651,171 @@ test_semantic_forward_chunk_roundtrip(void)
         &restored
     ) == II42_ERR_FORMAT);
 
+    free(mutated);
+    free(bytes);
+    ii42_semantic_forward_chunk_free(&restored);
+    ii42_semantic_forward_chunk_init(&chunk);
+}
+
+static void
+test_semantic_forward_adaptive_dense_lane(void)
+{
+    const uint32_t row_offsets[] = {0, 2, 2, 3, 3, 4, 4, 5, 6};
+    const uint32_t term_ids[] = {3, 9, 3, 3, 3, 9};
+    const double contributions[] = {
+        1.0, 0.5, 3.0, 5.0, 7.0, -0.5
+    };
+    const uint8_t operations[] = {
+        II42_SEMANTIC_FORWARD_FLOAT_IMPACT,
+        II42_SEMANTIC_FORWARD_FLOAT_IMPACT,
+        II42_SEMANTIC_FORWARD_FLOAT_IMPACT,
+        II42_SEMANTIC_FORWARD_FLOAT_IMPACT,
+        II42_SEMANTIC_FORWARD_FLOAT_IMPACT,
+        II42_SEMANTIC_FORWARD_FLOAT_IMPACT
+    };
+    const uint32_t query_ids[] = {3, 9};
+    const float query_weights[] = {0.25f, 2.0f};
+    uint8_t allowed_document_bitmap[] = {
+        (uint8_t) (
+            (UINT8_C(1) << 0) |
+            (UINT8_C(1) << 3) |
+            (UINT8_C(1) << 7)
+        )
+    };
+    ii42_semantic_forward_chunk chunk;
+    ii42_semantic_forward_chunk restored;
+    ii42_semantic_forward_header header;
+    uint8_t *bytes = NULL;
+    uint8_t *mutated = NULL;
+    float scores[8] = {0};
+    float row_score = 0.0f;
+    uint32_t row_postings = 0;
+    uint64_t postings_examined = 0;
+    uint64_t bytes_read = 0;
+    size_t size = 0;
+
+    ii42_semantic_forward_chunk_init(&chunk);
+    ii42_semantic_forward_chunk_init(&restored);
+    chunk.source_authority_checksum = UINT64_C(0x8877665544332211);
+    chunk.first_document = 200;
+    chunk.document_count = 8;
+    chunk.posting_count = 6;
+    chunk.vocab_size = 10;
+    chunk.row_offsets = (uint32_t *) row_offsets;
+    chunk.term_ids = (uint32_t *) term_ids;
+    chunk.operations = (uint8_t *) operations;
+    chunk.contributions = (double *) contributions;
+
+    ASSERT_STATUS_OK(ii42_semantic_forward_chunk_serialize(
+        &chunk,
+        &bytes,
+        &size
+    ));
+    ASSERT_STATUS_OK(ii42_semantic_forward_header_deserialize(
+        bytes,
+        ii42_semantic_forward_header_size(),
+        size,
+        chunk.source_authority_checksum,
+        &header
+    ));
+    ASSERT_TRUE(header.transpose_dense_term_count == 1);
+    ASSERT_TRUE(header.transpose_sparse_posting_count == 2);
+    ASSERT_TRUE(
+        test_read_u32_le(bytes + header.transpose_dense_term_ids_offset) == 3
+    );
+    ASSERT_TRUE(
+        header.object_size - header.transpose_scales_offset <=
+            (size_t) chunk.document_count * sizeof(float) +
+            ((size_t) chunk.vocab_size + 1U) * sizeof(uint32_t) +
+            (size_t) chunk.posting_count *
+                II42_SEMANTIC_FORWARD_TRANSPOSE_ENTRY_SIZE
+    );
+
+    ASSERT_STATUS_OK(ii42_semantic_forward_score_transposed_sorted(
+        bytes,
+        size,
+        chunk.source_authority_checksum,
+        NULL,
+        0,
+        query_ids,
+        query_weights,
+        2,
+        scores,
+        8,
+        &postings_examined,
+        &bytes_read
+    ));
+    ASSERT_TRUE(postings_examined == 10);
+    for (uint32_t document = 0; document < chunk.document_count; document++)
+    {
+        uint32_t row_start = test_read_u32_le(
+            bytes + header.row_offsets_offset +
+                (size_t) document * sizeof(uint32_t)
+        );
+        uint32_t row_end = test_read_u32_le(
+            bytes + header.row_offsets_offset +
+                ((size_t) document + 1U) * sizeof(uint32_t)
+        );
+
+        ASSERT_STATUS_OK(ii42_semantic_forward_score_serialized_row_sorted(
+            bytes + header.row_data_offset + row_start,
+            (size_t) row_end - row_start,
+            query_ids,
+            query_weights,
+            2,
+            &row_score,
+            &row_postings
+        ));
+        ASSERT_TRUE(memcmp(
+            &row_score,
+            &scores[document],
+            sizeof(row_score)
+        ) == 0);
+    }
+
+    ASSERT_STATUS_OK(ii42_semantic_forward_score_transposed_sorted(
+        bytes,
+        size,
+        chunk.source_authority_checksum,
+        allowed_document_bitmap,
+        sizeof(allowed_document_bitmap),
+        query_ids,
+        query_weights,
+        2,
+        scores,
+        8,
+        &postings_examined,
+        &bytes_read
+    ));
+    ASSERT_TRUE(scores[1] == 0.0f);
+    ASSERT_TRUE(scores[2] == 0.0f);
+    ASSERT_TRUE(scores[4] == 0.0f);
+    ASSERT_TRUE(scores[5] == 0.0f);
+    ASSERT_TRUE(scores[6] == 0.0f);
+
+    ASSERT_STATUS_OK(ii42_semantic_forward_chunk_deserialize(
+        bytes,
+        size,
+        chunk.source_authority_checksum,
+        &restored
+    ));
+    mutated = malloc(size);
+    ASSERT_TRUE(mutated != NULL);
+    memcpy(mutated, bytes, size);
+    mutated[header.transpose_dense_codes_offset + 1U] = UINT8_C(1);
+    test_write_u64_le(mutated + 40, 0);
+    test_write_u64_le(
+        mutated + 40,
+        test_semantic_forward_checksum(mutated, size)
+    );
+    ASSERT_TRUE(ii42_semantic_forward_chunk_deserialize(
+        mutated,
+        size,
+        chunk.source_authority_checksum,
+        &restored
+    ) == II42_ERR_FORMAT);
+
+    free(mutated);
     free(bytes);
     ii42_semantic_forward_chunk_free(&restored);
     ii42_semantic_forward_chunk_init(&chunk);
@@ -12192,6 +12717,75 @@ test_global_blockmax_matches_exact_mixed_scoring(void)
         extents[2].len + extents[3].len);
 
     {
+        uint8_t allowed_document_bitmap[4] = {0};
+        float filtered_scores[32];
+        ii42_topk_result filtered_expected = {0};
+        ii42_topk_result filtered_actual = {0};
+        ii42_blockmax_stats filtered_stats = {0};
+
+        allowed_document_bitmap[0] =
+            (uint8_t) ((UINT8_C(1) << 0) |
+                       (UINT8_C(1) << 1) |
+                       (UINT8_C(1) << 4));
+        for (uint32_t document_id = 0; document_id < 32; document_id++)
+        {
+            filtered_scores[document_id] =
+                (allowed_document_bitmap[document_id >> 3] &
+                 (uint8_t) (UINT8_C(1) << (document_id & 7))) != 0
+                    ? scores[document_id]
+                    : -INFINITY;
+        }
+        ASSERT_STATUS_OK(ii42_topk(
+            filtered_scores,
+            32,
+            3,
+            true,
+            &filtered_expected
+        ));
+        ASSERT_STATUS_OK(
+            ii42_topk_from_weighted_ids_mixed_retired_blockmax_filtered_with_tie_breaks(
+                &index,
+                &stats,
+                terms,
+                3,
+                document_blocks,
+                4,
+                3,
+                retired_ids,
+                2,
+                NULL,
+                NULL,
+                0,
+                allowed_document_bitmap,
+                3,
+                query_ids,
+                query_weights,
+                3,
+                3,
+                &filtered_actual,
+                &filtered_stats
+            )
+        );
+        ASSERT_TRUE(filtered_actual.len == filtered_expected.len);
+        for (size_t result_index = 0;
+             result_index < filtered_expected.len;
+             result_index++)
+        {
+            ASSERT_TRUE(filtered_actual.doc_ids[result_index] ==
+                filtered_expected.doc_ids[result_index]);
+            assert_float_close(
+                filtered_actual.scores[result_index],
+                filtered_expected.scores[result_index]
+            );
+        }
+        ASSERT_TRUE(filtered_stats.blocks_considered == 1);
+        ASSERT_TRUE(filtered_stats.blocks_scored == 1);
+        ASSERT_TRUE(filtered_stats.blocks_skipped == 0);
+        ii42_topk_result_free(&filtered_actual);
+        ii42_topk_result_free(&filtered_expected);
+    }
+
+    {
         uint32_t semantic_query_id = 1;
         float semantic_query_weight = 1.0f;
         float *pruned_scores = NULL;
@@ -13313,6 +13907,45 @@ test_blockmax_zero_score_uses_ordered_prefix(void)
     assert_uint32_array(result.doc_ids, expected_ids, 3);
     ASSERT_TRUE(blockmax_stats.zero_score_documents_considered == 8);
     ii42_topk_result_free(&result);
+
+    {
+        uint8_t allowed_document_bitmap[] = {
+            (uint8_t) ((UINT8_C(1) << 0) |
+                       (UINT8_C(1) << 2) |
+                       (UINT8_C(1) << 4) |
+                       (UINT8_C(1) << 6))
+        };
+        uint32_t filtered_expected_ids[] = {6, 4, 2};
+
+        ASSERT_STATUS_OK(
+            ii42_topk_from_weighted_ids_mixed_retired_blockmax_filtered_with_tie_breaks(
+                &index,
+                &stats,
+                terms,
+                1,
+                document_blocks,
+                1,
+                3,
+                NULL,
+                0,
+                tie_break_keys,
+                tie_break_order,
+                8,
+                allowed_document_bitmap,
+                4,
+                &unknown_query_id,
+                NULL,
+                1,
+                3,
+                &result,
+                &blockmax_stats
+            )
+        );
+        ASSERT_TRUE(result.len == 3);
+        assert_uint32_array(result.doc_ids, filtered_expected_ids, 3);
+        ASSERT_TRUE(blockmax_stats.zero_score_documents_considered == 3);
+        ii42_topk_result_free(&result);
+    }
 }
 
 static void
@@ -17014,7 +17647,9 @@ main(void)
     test_cow_segment_manifest_roundtrip_and_validation();
     test_semantic_accelerator_manifest_lifecycle();
     test_semantic_accelerator_directory_roundtrip();
+    test_scope_roundtrip_and_validation();
     test_semantic_forward_chunk_roundtrip();
+    test_semantic_forward_adaptive_dense_lane();
     test_segment_manifest_published_closure();
     test_segment_query_contract_roundtrip();
     test_lexical_catalog_roundtrip_and_validation();

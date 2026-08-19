@@ -16,6 +16,13 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
+def version_key(version: str) -> tuple[int, int, int]:
+    parts = version.split('.')
+    if len(parts) != 3 or not all(part.isdigit() for part in parts):
+        raise RuntimeError(f'invalid extension version: {version}')
+    return tuple(int(part) for part in parts)
+
+
 def extension_versions() -> tuple[str, str]:
     control = (REPO_ROOT / 'ii42.control').read_text(encoding='utf-8')
     match = re.search(
@@ -27,18 +34,21 @@ def extension_versions() -> tuple[str, str]:
         raise RuntimeError('ii42.control lacks default_version')
     current = match.group(1)
     upgrades = sorted((REPO_ROOT / 'sql').glob(f'ii42--*--{current}.sql'))
-    if len(upgrades) != 1:
+    if not upgrades:
         raise RuntimeError(
-            'expected exactly one direct upgrade into the current version; '
-            f'found {[path.name for path in upgrades]}'
+            'expected at least one direct upgrade into the current version'
         )
-    upgrade_match = re.fullmatch(
-        rf'ii42--(.+)--{re.escape(current)}\.sql',
-        upgrades[0].name,
-    )
-    if upgrade_match is None:
-        raise RuntimeError(f'invalid direct upgrade name: {upgrades[0].name}')
-    return current, upgrade_match.group(1)
+    predecessors = []
+    for upgrade in upgrades:
+        upgrade_match = re.fullmatch(
+            rf'ii42--(.+)--{re.escape(current)}\.sql',
+            upgrade.name,
+        )
+        if upgrade_match is None:
+            raise RuntimeError(f'invalid direct upgrade name: {upgrade.name}')
+        predecessor = upgrade_match.group(1)
+        predecessors.append((version_key(predecessor), predecessor))
+    return current, max(predecessors)[1]
 
 
 def parse_args() -> argparse.Namespace:

@@ -134,7 +134,7 @@ Build the PostgreSQL 18 image used by the release workflow:
 
 ```bash
 scripts/build_release_docker_image.sh \
-    --version 0.2.3 \
+    --version 0.2.4 \
     --image-tag ii42:local-pg18
 
 docker run -d \
@@ -226,6 +226,12 @@ JOIN docs AS d ON d.ctid = hit.ctid
 ORDER BY hit.score DESC, d.id;
 ```
 
+To accelerate exact metadata filters inside the same root, declare non-scoring
+scope columns with `INCLUDE`, for example
+`INCLUDE (publish_date, categories)`. Converged SAE roots use these postings for
+scalar `eq`/`in`/`range` and array `overlap`; active mutations and other filter
+shapes retain the exact PostgreSQL predicate path.
+
 Workers use the standard `postgres` database as their connection anchor by
 default. Set `ii42.control_database` only when that database is unavailable or
 when the deployment requires a different stable, connectable database.
@@ -287,10 +293,11 @@ SELECT ii42_index_drop('docs_body_idx'::regclass);
 
 - Row-level security is not supported by `ii42_search(...)`; post-filtering a
   top-k result would be incomplete and unsafe.
-- SAE-enabled indexes support exact top-k inside a structured
+- SAE-enabled indexes support predicate-defined top-k inside a structured
   `eq`/`in`/`overlap`/`ilike`/`ilike_any`/`range` predicate through the same
-  `ii42_search(...)` API. Statement-local `tid[]` remains a low-level exact-set
-  route.
+  `ii42_search(...)` API. Predicate membership is exact under the statement
+  snapshot; ranking uses the index's normal exact or bounded query route.
+  Statement-local `tid[]` remains a low-level exact-set route.
 - A partitioned parent does not provide one globally ranked corpus. Query child
   indexes independently or use one unpartitioned search relation.
 - Parallel heap build, parallel AM scan, and parallel VACUUM discovery are not

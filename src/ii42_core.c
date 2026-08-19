@@ -5631,6 +5631,121 @@ ii42_blockmax_document_is_retired(
         retired_document_ids[low] == document_id;
 }
 
+static bool
+ii42_blockmax_document_is_allowed(
+    const uint8_t *allowed_document_bitmap,
+    uint32_t document_id
+)
+{
+    if (allowed_document_bitmap == NULL)
+    {
+        return true;
+    }
+    return (allowed_document_bitmap[document_id >> 3] &
+        (uint8_t) (UINT8_C(1) << (document_id & 7))) != 0;
+}
+
+static bool
+ii42_blockmax_block_has_allowed_document(
+    const uint8_t *allowed_document_bitmap,
+    uint32_t first_document,
+    uint32_t document_count
+)
+{
+    uint64_t end_document;
+    uint32_t first_byte;
+    uint32_t last_byte;
+    uint8_t first_mask;
+    uint8_t last_mask;
+
+    if (allowed_document_bitmap == NULL)
+    {
+        return true;
+    }
+    if (document_count == 0)
+    {
+        return false;
+    }
+    end_document = (uint64_t) first_document + document_count;
+    first_byte = first_document >> 3;
+    last_byte = (uint32_t) ((end_document - 1) >> 3);
+    first_mask = (uint8_t) (UINT8_MAX << (first_document & 7));
+    last_mask = (uint8_t) (UINT8_MAX >> (7 - ((end_document - 1) & 7)));
+    if (first_byte == last_byte)
+    {
+        return (allowed_document_bitmap[first_byte] &
+            first_mask & last_mask) != 0;
+    }
+    if ((allowed_document_bitmap[first_byte] & first_mask) != 0 ||
+        (allowed_document_bitmap[last_byte] & last_mask) != 0)
+    {
+        return true;
+    }
+    for (uint32_t byte_index = first_byte + 1;
+         byte_index < last_byte;
+         byte_index++)
+    {
+        if (allowed_document_bitmap[byte_index] != 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool
+ii42_blockmax_use_allowed_block_lookup(
+    size_t record_count,
+    size_t allowed_block_count
+)
+{
+    size_t search_steps = 0;
+    size_t remaining = record_count;
+
+    if (allowed_block_count == 0 || record_count <= 1 ||
+        allowed_block_count >= record_count)
+    {
+        return false;
+    }
+    while (remaining > 0)
+    {
+        search_steps++;
+        remaining >>= 1;
+    }
+    return allowed_block_count <= record_count / search_steps;
+}
+
+static const ii42_posting_block_record *
+ii42_blockmax_find_block_record(
+    const ii42_posting_extent *extent,
+    uint32_t block_id
+)
+{
+    size_t low = 0;
+    size_t high = extent->block_count;
+
+    while (low < high)
+    {
+        size_t middle = low + (high - low) / 2;
+        uint32_t candidate = extent->blocks[middle].block_id;
+
+        if (candidate < block_id)
+        {
+            low = middle + 1;
+        }
+        else
+        {
+            high = middle;
+        }
+    }
+    if (low >= extent->block_count ||
+        extent->blocks[low].block_id != block_id)
+    {
+        return NULL;
+    }
+    return &extent->blocks[low];
+}
+
 static ii42_status
 ii42_blockmax_bound_from_record(
     const ii42_index *index,
@@ -5707,6 +5822,7 @@ ii42_blockmax_accumulate_contribution(
     uint32_t block_document_count,
     double average_document_length,
     ii42_tfc_cache *tfc_cache,
+    const uint8_t *allowed_document_bitmap,
     float *block_scores,
     uint64_t *postings_scored
 )
@@ -5750,6 +5866,12 @@ ii42_blockmax_accumulate_contribution(
             return II42_ERR_FORMAT;
         }
         local_document_id = document_id - block_first;
+        if (!ii42_blockmax_document_is_allowed(
+                allowed_document_bitmap,
+                document_id))
+        {
+            continue;
+        }
         if (extent->kind == II42_POSTING_EXTENT_LEXICAL_NEUTRAL)
         {
             uint32_t term_frequency =
@@ -5789,17 +5911,17 @@ ii42_blockmax_accumulate_contribution(
         {
             return II42_ERR_FORMAT;
         }
+        if (*postings_scored == UINT64_MAX)
+        {
+            return II42_ERR_RANGE;
+        }
+        (*postings_scored)++;
     }
-    if (UINT64_MAX - *postings_scored < record->posting_count)
-    {
-        return II42_ERR_RANGE;
-    }
-    *postings_scored += record->posting_count;
     return II42_OK;
 }
 
-ii42_status
-ii42_topk_from_weighted_ids_mixed_retired_blockmax_with_tie_breaks(
+static ii42_status
+ii42_topk_from_weighted_ids_mixed_retired_blockmax_internal(
     const ii42_index *index,
     const ii42_corpus_stats *stats,
     const ii42_term_extent_list *term_extents,
@@ -5812,6 +5934,8 @@ ii42_topk_from_weighted_ids_mixed_retired_blockmax_with_tie_breaks(
     const uint64_t *tie_break_keys,
     const uint32_t *tie_break_order,
     size_t tie_break_order_count,
+    const uint8_t *allowed_document_bitmap,
+    size_t allowed_document_count,
     const uint32_t *query_ids,
     const float *query_weights,
     size_t query_len,
@@ -5826,10 +5950,13 @@ ii42_topk_from_weighted_ids_mixed_retired_blockmax_with_tie_breaks(
     size_t contribution_capacity = 0;
     size_t contribution_count = 0;
     ii42_blockmax_contribution *contributions = NULL;
+    uint32_t *allowed_block_ids = NULL;
+    size_t allowed_block_count = 0;
     size_t *block_heads = NULL;
     size_t *block_tails = NULL;
     double *block_upper_bounds = NULL;
     ii42_blockmax_order *block_order = NULL;
+    size_t block_order_count;
     ii42_heap_item *heap = NULL;
     size_t heap_len = 0;
     float *block_scores = NULL;
@@ -5863,6 +5990,9 @@ ii42_topk_from_weighted_ids_mixed_retired_blockmax_with_tie_breaks(
         stats->total_document_length == 0 ||
         block_shift == 0 || block_shift >= 32 ||
         k > index->num_docs ||
+        (allowed_document_bitmap != NULL &&
+         (allowed_document_count > index->num_docs ||
+          k > allowed_document_count)) ||
         (tie_break_order == NULL && tie_break_order_count != 0) ||
         tie_break_order_count > index->num_docs)
     {
@@ -5912,6 +6042,51 @@ ii42_topk_from_weighted_ids_mixed_retired_blockmax_with_tie_breaks(
             return II42_ERR_FORMAT;
         }
     }
+    if (allowed_document_bitmap != NULL)
+    {
+        if (!ii42_checked_mul_size(
+                document_block_count,
+                sizeof(*allowed_block_ids),
+                &bytes))
+        {
+            return II42_ERR_RANGE;
+        }
+        allowed_block_ids = malloc(bytes);
+        if (allowed_block_ids == NULL)
+        {
+            return II42_ERR_NOMEM;
+        }
+        for (size_t block_index = 0;
+             block_index < document_block_count;
+             block_index++)
+        {
+            uint64_t first_document =
+                (uint64_t) block_index << block_shift;
+            uint64_t block_documents =
+                (uint64_t) index->num_docs - first_document;
+
+            if (block_documents > block_size)
+            {
+                block_documents = block_size;
+            }
+            if (ii42_blockmax_block_has_allowed_document(
+                    allowed_document_bitmap,
+                    (uint32_t) first_document,
+                    (uint32_t) block_documents))
+            {
+                allowed_block_ids[allowed_block_count++] =
+                    (uint32_t) block_index;
+            }
+        }
+        if (allowed_document_count > 0 && allowed_block_count == 0)
+        {
+            status = II42_ERR_FORMAT;
+            goto cleanup;
+        }
+    }
+    block_order_count = allowed_document_bitmap == NULL
+        ? document_block_count
+        : allowed_block_count;
 
     if (query_len > 0)
     {
@@ -6008,8 +6183,7 @@ ii42_topk_from_weighted_ids_mixed_retired_blockmax_with_tie_breaks(
         if (tie_break_order != NULL)
         {
             for (size_t result_index = 0;
-                 result_index < k &&
-                     result_index < tie_break_order_count;
+                 result_index < tie_break_order_count && item_count < k;
                  result_index++)
             {
                 uint32_t document_id = tie_break_order[result_index];
@@ -6019,6 +6193,12 @@ ii42_topk_from_weighted_ids_mixed_retired_blockmax_with_tie_breaks(
                     free(items);
                     status = II42_ERR_FORMAT;
                     goto cleanup;
+                }
+                if (!ii42_blockmax_document_is_allowed(
+                        allowed_document_bitmap,
+                        document_id))
+                {
+                    continue;
                 }
                 ii42_heap_item_init(
                     &items[item_count++],
@@ -6031,9 +6211,15 @@ ii42_topk_from_weighted_ids_mixed_retired_blockmax_with_tie_breaks(
         else if (tie_break_keys == NULL)
         {
             for (size_t result_index = 0;
-                 result_index < k;
+                 result_index < index->num_docs && item_count < k;
                  result_index++)
             {
+                if (!ii42_blockmax_document_is_allowed(
+                        allowed_document_bitmap,
+                        (uint32_t) result_index))
+                {
+                    continue;
+                }
                 ii42_heap_item_init(
                     &items[item_count++],
                     0.0f,
@@ -6050,6 +6236,12 @@ ii42_topk_from_weighted_ids_mixed_retired_blockmax_with_tie_breaks(
             {
                 ii42_heap_item item;
 
+                if (!ii42_blockmax_document_is_allowed(
+                        allowed_document_bitmap,
+                        document_id))
+                {
+                    continue;
+                }
                 ii42_heap_item_init(
                     &item,
                     0.0f,
@@ -6069,6 +6261,12 @@ ii42_topk_from_weighted_ids_mixed_retired_blockmax_with_tie_breaks(
                 }
             }
             qsort(items, item_count, sizeof(*items), ii42_cmp_topk_desc);
+        }
+        if (item_count != k)
+        {
+            free(items);
+            status = II42_ERR_FORMAT;
+            goto cleanup;
         }
         blockmax_stats.zero_score_documents_considered =
             tie_break_order != NULL || tie_break_keys == NULL
@@ -6101,6 +6299,7 @@ ii42_topk_from_weighted_ids_mixed_retired_blockmax_with_tie_breaks(
         {
             const ii42_posting_extent *extent =
                 &list->extents[extent_index];
+            size_t extent_capacity;
 
             status = ii42_posting_extent_validate_layout(index, extent);
             if (status != II42_OK)
@@ -6115,13 +6314,19 @@ ii42_topk_from_weighted_ids_mixed_retired_blockmax_with_tie_breaks(
                 status = II42_ERR_INVALID;
                 goto cleanup;
             }
-            if (SIZE_MAX - contribution_capacity <
-                extent->block_count)
+            extent_capacity =
+                ii42_blockmax_use_allowed_block_lookup(
+                    extent->block_count,
+                    allowed_block_count)
+                    ? allowed_block_count
+                    : extent->block_count;
+
+            if (SIZE_MAX - contribution_capacity < extent_capacity)
             {
                 status = II42_ERR_RANGE;
                 goto cleanup;
             }
-            contribution_capacity += extent->block_count;
+            contribution_capacity += extent_capacity;
         }
     }
     if (contribution_capacity > 0)
@@ -6236,6 +6441,8 @@ ii42_topk_from_weighted_ids_mixed_retired_blockmax_with_tie_breaks(
         {
             const ii42_posting_extent *extent =
                 &list->extents[extent_index];
+            bool use_allowed_lookup;
+            size_t candidate_record_count;
 
             if (extent->kind == II42_POSTING_EXTENT_LEXICAL_NEUTRAL)
             {
@@ -6262,16 +6469,44 @@ ii42_topk_from_weighted_ids_mixed_retired_blockmax_with_tie_breaks(
                 goto cleanup;
             }
 
-            for (uint32_t record_index = 0;
-                 record_index < extent->block_count;
-                 record_index++)
+            use_allowed_lookup =
+                ii42_blockmax_use_allowed_block_lookup(
+                    extent->block_count,
+                    allowed_block_count);
+            candidate_record_count = use_allowed_lookup
+                ? allowed_block_count
+                : extent->block_count;
+
+            for (size_t candidate_index = 0;
+                 candidate_index < candidate_record_count;
+                 candidate_index++)
             {
                 const ii42_posting_block_record *record =
-                    &extent->blocks[record_index];
+                    use_allowed_lookup
+                        ? ii42_blockmax_find_block_record(
+                            extent,
+                            allowed_block_ids[candidate_index])
+                        : &extent->blocks[candidate_index];
                 ii42_posting_block_bound bound;
                 float upper_bound = 0.0f;
                 ii42_blockmax_contribution *contribution;
-                size_t block_id = record->block_id;
+                size_t block_id;
+                uint64_t block_first;
+                uint64_t block_documents;
+
+                if (record == NULL)
+                {
+                    continue;
+                }
+                block_id = record->block_id;
+                block_first = (uint64_t) block_id << block_shift;
+                block_documents =
+                    (uint64_t) index->num_docs - block_first;
+
+                if (block_documents > (UINT64_C(1) << block_shift))
+                {
+                    block_documents = UINT64_C(1) << block_shift;
+                }
 
                 status = ii42_blockmax_bound_from_record(
                     index,
@@ -6285,6 +6520,13 @@ ii42_topk_from_weighted_ids_mixed_retired_blockmax_with_tie_breaks(
                 if (status != II42_OK)
                 {
                     goto cleanup;
+                }
+                if (!ii42_blockmax_block_has_allowed_document(
+                        allowed_document_bitmap,
+                        (uint32_t) block_first,
+                        (uint32_t) block_documents))
+                {
+                    continue;
                 }
                 status = ii42_posting_block_score_upper_bound(
                     index,
@@ -6343,7 +6585,7 @@ ii42_topk_from_weighted_ids_mixed_retired_blockmax_with_tie_breaks(
     }
 
     if (!ii42_checked_mul_size(
-            document_block_count,
+            block_order_count,
             sizeof(*block_order),
             &bytes))
     {
@@ -6356,22 +6598,25 @@ ii42_topk_from_weighted_ids_mixed_retired_blockmax_with_tie_breaks(
         status = II42_ERR_NOMEM;
         goto cleanup;
     }
-    for (size_t block_index = 0;
-         block_index < document_block_count;
-         block_index++)
+    for (size_t order_index = 0;
+         order_index < block_order_count;
+         order_index++)
     {
+        size_t block_index = allowed_document_bitmap == NULL
+            ? order_index
+            : allowed_block_ids[order_index];
         double upper_bound = nextafter(
             block_upper_bounds[block_index] + (double) base_score,
             INFINITY
         );
 
-        block_order[block_index].block_id = (uint32_t) block_index;
-        block_order[block_index].upper_bound =
+        block_order[order_index].block_id = (uint32_t) block_index;
+        block_order[order_index].upper_bound =
             fmax(0.0, upper_bound);
     }
     qsort(
         block_order,
-        document_block_count,
+        block_order_count,
         sizeof(*block_order),
         ii42_cmp_blockmax_order
     );
@@ -6412,7 +6657,7 @@ ii42_topk_from_weighted_ids_mixed_retired_blockmax_with_tie_breaks(
     memset(&tfc_cache, 0, sizeof(tfc_cache));
 
     for (size_t order_index = 0;
-         order_index < document_block_count;
+         order_index < block_order_count;
          order_index++)
     {
         uint32_t block_id = block_order[order_index].block_id;
@@ -6424,7 +6669,20 @@ ii42_topk_from_weighted_ids_mixed_retired_blockmax_with_tie_breaks(
         uint32_t block_documents;
         size_t contribution_index;
 
+        if (block_documents_u64 > block_size)
+        {
+            block_documents_u64 = block_size;
+        }
+        block_documents = (uint32_t) block_documents_u64;
         blockmax_stats.blocks_considered++;
+        if (!ii42_blockmax_block_has_allowed_document(
+                allowed_document_bitmap,
+                first_document,
+                block_documents))
+        {
+            blockmax_stats.blocks_skipped++;
+            continue;
+        }
         if (heap_len == k &&
             block_order[order_index].upper_bound <
                 (double) heap[0].score)
@@ -6432,11 +6690,6 @@ ii42_topk_from_weighted_ids_mixed_retired_blockmax_with_tie_breaks(
             blockmax_stats.blocks_skipped++;
             continue;
         }
-        if (block_documents_u64 > block_size)
-        {
-            block_documents_u64 = block_size;
-        }
-        block_documents = (uint32_t) block_documents_u64;
         memset(
             block_scores,
             0,
@@ -6452,6 +6705,7 @@ ii42_topk_from_weighted_ids_mixed_retired_blockmax_with_tie_breaks(
                 block_documents,
                 average_document_length,
                 &tfc_cache,
+                allowed_document_bitmap,
                 block_scores,
                 &blockmax_stats.postings_scored
             );
@@ -6468,17 +6722,25 @@ ii42_topk_from_weighted_ids_mixed_retired_blockmax_with_tie_breaks(
              local_document++)
         {
             ii42_heap_item item;
+            uint32_t document_id = first_document + local_document;
+
+            if (!ii42_blockmax_document_is_allowed(
+                    allowed_document_bitmap,
+                    document_id))
+            {
+                continue;
+            }
 
             ii42_heap_item_init(
                 &item,
                 ii42_blockmax_document_is_retired(
                     retired_document_ids,
                     retired_document_count,
-                    first_document + local_document
+                    document_id
                 )
                     ? 0.0f
                     : block_scores[local_document] + base_score,
-                first_document + local_document,
+                document_id,
                 tie_break_keys
             );
             if (heap_len < k)
@@ -6510,6 +6772,7 @@ cleanup:
     free(block_upper_bounds);
     free(block_tails);
     free(block_heads);
+    free(allowed_block_ids);
     free(contributions);
     free(filtered_weights);
     free(filtered_ids);
@@ -6522,6 +6785,104 @@ cleanup:
         *blockmax_stats_out = blockmax_stats;
     }
     return status;
+}
+
+ii42_status
+ii42_topk_from_weighted_ids_mixed_retired_blockmax_with_tie_breaks(
+    const ii42_index *index,
+    const ii42_corpus_stats *stats,
+    const ii42_term_extent_list *term_extents,
+    size_t num_term_extent_lists,
+    const ii42_document_block_extrema *document_blocks,
+    size_t document_block_count,
+    uint32_t block_shift,
+    const uint32_t *retired_document_ids,
+    size_t retired_document_count,
+    const uint64_t *tie_break_keys,
+    const uint32_t *tie_break_order,
+    size_t tie_break_order_count,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_len,
+    size_t k,
+    ii42_topk_result *result_out,
+    ii42_blockmax_stats *blockmax_stats_out
+)
+{
+    return ii42_topk_from_weighted_ids_mixed_retired_blockmax_internal(
+        index,
+        stats,
+        term_extents,
+        num_term_extent_lists,
+        document_blocks,
+        document_block_count,
+        block_shift,
+        retired_document_ids,
+        retired_document_count,
+        tie_break_keys,
+        tie_break_order,
+        tie_break_order_count,
+        NULL,
+        index == NULL ? 0 : index->num_docs,
+        query_ids,
+        query_weights,
+        query_len,
+        k,
+        result_out,
+        blockmax_stats_out
+    );
+}
+
+ii42_status
+ii42_topk_from_weighted_ids_mixed_retired_blockmax_filtered_with_tie_breaks(
+    const ii42_index *index,
+    const ii42_corpus_stats *stats,
+    const ii42_term_extent_list *term_extents,
+    size_t num_term_extent_lists,
+    const ii42_document_block_extrema *document_blocks,
+    size_t document_block_count,
+    uint32_t block_shift,
+    const uint32_t *retired_document_ids,
+    size_t retired_document_count,
+    const uint64_t *tie_break_keys,
+    const uint32_t *tie_break_order,
+    size_t tie_break_order_count,
+    const uint8_t *allowed_document_bitmap,
+    size_t allowed_document_count,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_len,
+    size_t k,
+    ii42_topk_result *result_out,
+    ii42_blockmax_stats *blockmax_stats_out
+)
+{
+    if (allowed_document_bitmap == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    return ii42_topk_from_weighted_ids_mixed_retired_blockmax_internal(
+        index,
+        stats,
+        term_extents,
+        num_term_extent_lists,
+        document_blocks,
+        document_block_count,
+        block_shift,
+        retired_document_ids,
+        retired_document_count,
+        tie_break_keys,
+        tie_break_order,
+        tie_break_order_count,
+        allowed_document_bitmap,
+        allowed_document_count,
+        query_ids,
+        query_weights,
+        query_len,
+        k,
+        result_out,
+        blockmax_stats_out
+    );
 }
 
 ii42_status

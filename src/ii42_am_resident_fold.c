@@ -7,7 +7,7 @@
 #include "ii42_am_resident_fold.h"
 
 #define II42_AM_RESIDENT_FOLD_MAGIC UINT64_C(0x49343252464f4c44)
-#define II42_AM_RESIDENT_FOLD_VERSION 1
+#define II42_AM_RESIDENT_FOLD_VERSION 2
 #define II42_AM_RESIDENT_FOLD_HAS_VOCAB UINT32_C(1)
 #define II42_AM_RESIDENT_FOLD_TIE_ORDER_IDENTITY UINT32_C(2)
 #define II42_AM_RESIDENT_FOLD_HAS_EMPTY_TOKEN UINT32_C(4)
@@ -18,7 +18,7 @@ typedef struct ii42_am_resident_fold_header
     uint32 version;
     uint32 flags;
     uint64 total_size;
-    uint64 checksum;
+    uint64 reserved;
     ii42_segment_read_root root;
     ii42_params params;
     uint64 corpus_document_count;
@@ -150,29 +150,6 @@ ii42_am_resident_fold_append_region(
     return true;
 }
 
-static uint64
-ii42_am_resident_fold_checksum(const void *block, Size size)
-{
-    const uint8 *bytes = block;
-    const Size checksum_offset = offsetof(
-        ii42_am_resident_fold_header,
-        checksum
-    );
-    uint64 checksum = UINT64_C(14695981039346656037);
-
-    for (Size index = 0; index < size; index++)
-    {
-        uint8 value = index >= checksum_offset &&
-            index < checksum_offset + sizeof(uint64)
-            ? 0
-            : bytes[index];
-
-        checksum ^= value;
-        checksum *= UINT64_C(1099511628211);
-    }
-    return checksum;
-}
-
 static bool
 ii42_am_resident_fold_region_valid(
     const ii42_am_resident_fold_header *header,
@@ -208,6 +185,7 @@ ii42_am_resident_fold_header_valid(
         header->magic != II42_AM_RESIDENT_FOLD_MAGIC ||
         header->version != II42_AM_RESIDENT_FOLD_VERSION ||
         header->total_size != mapped_size ||
+        header->reserved != 0 ||
         header->corpus_document_count > header->num_docs ||
         (((header->flags & II42_AM_RESIDENT_FOLD_HAS_EMPTY_TOKEN) != 0) &&
          header->empty_token_id >= header->vocab_size) ||
@@ -305,9 +283,7 @@ ii42_am_resident_fold_block_valid(const void *block, Size mapped_size)
     const uint32 *sorted_ids;
     uint64 extent_cursor = 0;
 
-    if (!ii42_am_resident_fold_header_valid(block, mapped_size) ||
-        header->checksum !=
-            ii42_am_resident_fold_checksum(block, mapped_size))
+    if (!ii42_am_resident_fold_header_valid(block, mapped_size))
     {
         return false;
     }
@@ -703,7 +679,6 @@ ii42_am_resident_fold_fill(
     {
         return false;
     }
-    memset(block, 0, block_size);
     *header = layout;
     cursor = (Size) header->terms_offset;
     terms = (void *) ((char *) block + header->terms_offset);
@@ -946,7 +921,6 @@ ii42_am_resident_fold_fill(
     {
         return false;
     }
-    header->checksum = ii42_am_resident_fold_checksum(block, block_size);
     return ii42_am_resident_fold_block_valid(block, block_size);
 }
 
@@ -1386,12 +1360,14 @@ ii42_am_resident_fold_query_has_blockmax(
     return true;
 }
 
-ii42_status
-ii42_am_resident_fold_topk(
+static ii42_status
+ii42_am_resident_fold_topk_internal(
     const ii42_am_resident_fold_view *view,
     const uint32 *query_ids,
     const float *query_weights,
     size_t query_len,
+    const uint8 *allowed_document_bitmap,
+    size_t allowed_document_count,
     size_t k,
     ii42_topk_result *result_out,
     ii42_blockmax_stats *stats_out
@@ -1416,6 +1392,12 @@ ii42_am_resident_fold_topk(
         memset(stats_out, 0, sizeof(*stats_out));
     }
     header = view->private_header;
+    if (allowed_document_bitmap != NULL &&
+        (allowed_document_count > header->num_docs ||
+         k > allowed_document_count))
+    {
+        return II42_ERR_INVALID;
+    }
     if (!ii42_am_resident_fold_query_prepare(
             view,
             query_ids,
@@ -1447,8 +1429,39 @@ ii42_am_resident_fold_topk(
             );
     if (ii42_am_resident_fold_query_has_blockmax(header, &query))
     {
-        status =
-            ii42_topk_from_weighted_ids_mixed_retired_blockmax_with_tie_breaks(
+        if (allowed_document_bitmap != NULL)
+        {
+            status =
+                ii42_topk_from_weighted_ids_mixed_retired_blockmax_filtered_with_tie_breaks(
+                    &query.index,
+                    &query.stats,
+                    query.terms,
+                    query.unique_term_count,
+                    ii42_am_resident_fold_pointer(
+                        header,
+                        header->document_block_extrema_offset
+                    ),
+                    header->document_block_count,
+                    header->block_shift,
+                    retired_ids,
+                    header->retired_document_count,
+                    tie_break_keys,
+                    tie_break_order,
+                    header->tie_break_order_count,
+                    allowed_document_bitmap,
+                    allowed_document_count,
+                    query.mapped_query_ids,
+                    query_weights,
+                    query_len,
+                    Min(k, allowed_document_count),
+                    result_out,
+                    stats_out
+                );
+        }
+        else
+        {
+            status =
+                ii42_topk_from_weighted_ids_mixed_retired_blockmax_with_tie_breaks(
                 &query.index,
                 &query.stats,
                 query.terms,
@@ -1471,9 +1484,15 @@ ii42_am_resident_fold_topk(
                 result_out,
                 stats_out
             );
+        }
     }
     else
     {
+        if (allowed_document_bitmap != NULL)
+        {
+            ii42_am_resident_fold_query_free(&query);
+            return II42_ERR_INVALID;
+        }
         status = ii42_scores_from_weighted_ids_mixed_retired(
             &query.index,
             &query.stats,
@@ -1502,6 +1521,60 @@ ii42_am_resident_fold_topk(
     }
     ii42_am_resident_fold_query_free(&query);
     return status;
+}
+
+ii42_status
+ii42_am_resident_fold_topk(
+    const ii42_am_resident_fold_view *view,
+    const uint32 *query_ids,
+    const float *query_weights,
+    size_t query_len,
+    size_t k,
+    ii42_topk_result *result_out,
+    ii42_blockmax_stats *stats_out
+)
+{
+    return ii42_am_resident_fold_topk_internal(
+        view,
+        query_ids,
+        query_weights,
+        query_len,
+        NULL,
+        0,
+        k,
+        result_out,
+        stats_out
+    );
+}
+
+ii42_status
+ii42_am_resident_fold_topk_filtered(
+    const ii42_am_resident_fold_view *view,
+    const uint32 *query_ids,
+    const float *query_weights,
+    size_t query_len,
+    const uint8 *allowed_document_bitmap,
+    size_t allowed_document_count,
+    size_t k,
+    ii42_topk_result *result_out,
+    ii42_blockmax_stats *stats_out
+)
+{
+    if (allowed_document_bitmap == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    return ii42_am_resident_fold_topk_internal(
+        view,
+        query_ids,
+        query_weights,
+        query_len,
+        allowed_document_bitmap,
+        allowed_document_count,
+        k,
+        result_out,
+        stats_out
+    );
 }
 
 const ItemPointerData *

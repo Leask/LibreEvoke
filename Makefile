@@ -122,6 +122,8 @@ OBJS = \
     src/ii42_semantic_accelerator_builder.o \
     src/ii42_semantic_accelerator_directory.o \
     src/ii42_semantic_forward.o \
+	src/ii42_scope.o \
+	src/ii42_scope_pg.o \
     src/ii42_weighted_space_saving.o \
     src/ii42_semantic_bmp.o \
     src/ii42_block_ranges.o \

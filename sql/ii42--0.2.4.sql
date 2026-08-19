@@ -461,6 +461,13 @@ AS $$
                         'shared_preload_document_length_entries=([0-9]+)'
                     )
                 )[1]::int4,
+            'document_tid_lookup_entries',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_document_tid_lookup_entries=([0-9]+)'
+                    )
+                )[1]::int4,
             'validated_page_entries',
                 (
                     regexp_match(
@@ -1676,7 +1683,7 @@ BEGIN
             'filtered top-k currently requires sae=true'
             USING ERRCODE = 'feature_not_supported',
                 HINT =
-                    'Use an SAE-enabled unified index for exact subset '
+                    'Use an SAE-enabled unified index for predicate-defined '
                     || 'ranking.';
     END IF;
 
@@ -1923,7 +1930,7 @@ COMMENT ON FUNCTION ii42_search(
     int4
 ) IS
 $ii42_comment$
-Search an SAE-enabled unified index with exact structured filtered top-k.
+Search an SAE-enabled unified index with structured predicate-defined top-k.
 Filters are ANDed by column and support eq, in, overlap, ilike, ilike_any, and
 range. PostgreSQL evaluates the metadata predicate under the current MVCC
 snapshot; II42 then ranks only matching TIDs. No filter data, generation, or
@@ -1939,7 +1946,7 @@ COMMENT ON FUNCTION ii42_search(
     int4
 ) IS
 $ii42_comment$
-Apply exact structured filtered top-k to an SAE-enabled field-aware index.
+Apply structured predicate-defined top-k to an SAE-enabled field-aware index.
 Field weights apply to the complete lexical and semantic field contribution;
 the structured predicate defines the ranking universe before top-k selection.
 $ii42_comment$;
@@ -1952,8 +1959,9 @@ COMMENT ON FUNCTION ii42_search(
 ) IS
 $ii42_comment$
 Search an SAE-enabled unified index while restricting the ranking competition
-to the supplied heap TIDs. This is exact filtered top-k, not global top-k
-followed by SQL filtering. Build the TID set in the same statement and snapshot;
+to the supplied heap TIDs. Membership is exact and ranking occurs inside the
+subset, not globally before SQL filtering. Build the TID set in the same
+statement and snapshot;
 do not persist heap TIDs across table rewrites, VACUUM FULL, or CLUSTER.
 $ii42_comment$;
 
@@ -1968,7 +1976,7 @@ COMMENT ON FUNCTION ii42_search(
 $ii42_comment$
 Search selected fields in an SAE-enabled field-aware index while ranking only
 the supplied heap TIDs. Field weights apply to the complete lexical and
-semantic contribution before exact subset top-k selection.
+semantic contribution before predicate-defined subset top-k selection.
 $ii42_comment$;
 
 COMMENT ON FUNCTION ii42_search(

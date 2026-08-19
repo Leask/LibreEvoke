@@ -58,6 +58,18 @@ ii42_status ii42_am_resident_fold_topk(
     ii42_blockmax_stats *stats_out
 );
 
+ii42_status ii42_am_resident_fold_topk_filtered(
+    const ii42_am_resident_fold_view *view,
+    const uint32 *query_ids,
+    const float *query_weights,
+    size_t query_len,
+    const uint8 *allowed_document_bitmap,
+    size_t allowed_document_count,
+    size_t k,
+    ii42_topk_result *result_out,
+    ii42_blockmax_stats *stats_out
+);
+
 const ItemPointerData *ii42_am_resident_fold_document_tids(
     const ii42_am_resident_fold_view *view
 );

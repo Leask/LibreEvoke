@@ -1,5 +1,5 @@
--- ii42 0.2.2 -> 0.2.3
--- Publish the filtered top-k catalog added after 0.2.2 and keep bounded
+-- ii42 0.2.3 -> 0.2.4
+-- Publish the filtered top-k catalog and keep bounded
 -- generation status semantics aligned with the current product contract.
 
 CREATE OR REPLACE FUNCTION ii42_index_semantic_query_native_internal(
@@ -345,7 +345,7 @@ BEGIN
             'filtered top-k currently requires sae=true'
             USING ERRCODE = 'feature_not_supported',
                 HINT =
-                    'Use an SAE-enabled unified index for exact subset '
+                    'Use an SAE-enabled unified index for predicate-defined '
                     || 'ranking.';
     END IF;
 
@@ -592,7 +592,7 @@ COMMENT ON FUNCTION ii42_search(
     int4
 ) IS
 $ii42_comment$
-Search an SAE-enabled unified index with exact structured filtered top-k.
+Search an SAE-enabled unified index with structured predicate-defined top-k.
 Filters are ANDed by column and support eq, in, overlap, ilike, ilike_any, and
 range. PostgreSQL evaluates the metadata predicate under the current MVCC
 snapshot; II42 then ranks only matching TIDs. No filter data, generation, or
@@ -608,7 +608,7 @@ COMMENT ON FUNCTION ii42_search(
     int4
 ) IS
 $ii42_comment$
-Apply exact structured filtered top-k to an SAE-enabled field-aware index.
+Apply structured predicate-defined top-k to an SAE-enabled field-aware index.
 Field weights apply to the complete lexical and semantic field contribution;
 the structured predicate defines the ranking universe before top-k selection.
 $ii42_comment$;
@@ -621,8 +621,9 @@ COMMENT ON FUNCTION ii42_search(
 ) IS
 $ii42_comment$
 Search an SAE-enabled unified index while restricting the ranking competition
-to the supplied heap TIDs. This is exact filtered top-k, not global top-k
-followed by SQL filtering. Build the TID set in the same statement and snapshot;
+to the supplied heap TIDs. Membership is exact and ranking occurs inside the
+subset, not globally before SQL filtering. Build the TID set in the same
+statement and snapshot;
 do not persist heap TIDs across table rewrites, VACUUM FULL, or CLUSTER.
 $ii42_comment$;
 
@@ -637,7 +638,7 @@ COMMENT ON FUNCTION ii42_search(
 $ii42_comment$
 Search selected fields in an SAE-enabled field-aware index while ranking only
 the supplied heap TIDs. Field weights apply to the complete lexical and
-semantic contribution before exact subset top-k selection.
+semantic contribution before predicate-defined subset top-k selection.
 $ii42_comment$;
 
 COMMENT ON FUNCTION ii42_search(
@@ -1014,6 +1015,17 @@ REVOKE EXECUTE ON FUNCTION ii42_search_internal(
 
 DROP FUNCTION IF EXISTS ii42_search_internal(
     regclass, text, text[], real[], int4, real[], boolean, text[],
+    boolean, boolean, int4[], tid[]
+);
+DROP FUNCTION IF EXISTS ii42_search_semantic_internal(
+    regclass, text, int4, text[], real[], int4[], tid[]
+);
+DROP FUNCTION IF EXISTS ii42_index_semantic_query_native_internal(
+    regclass, int4[], real[], text[], real[], int4, text, int4[], tid[]
+);
+
+DROP FUNCTION IF EXISTS ii42_search_internal(
+    regclass, text, text[], real[], int4, real[], boolean, text[],
     boolean, boolean
 );
 DROP FUNCTION IF EXISTS ii42_search_semantic_internal(
@@ -1023,7 +1035,7 @@ DROP FUNCTION IF EXISTS ii42_index_semantic_query_native_internal(
     regclass, int4[], real[], text[], real[], int4, text
 );
 
--- Keep fresh and upgraded 0.2.3 residency diagnostics identical.
+-- Keep fresh and upgraded 0.2.4 residency diagnostics identical.
 CREATE OR REPLACE FUNCTION ii42_index_runtime_state_json(index_name regclass)
 RETURNS jsonb
 LANGUAGE sql STABLE PARALLEL SAFE
@@ -1265,6 +1277,13 @@ AS $$
                     regexp_match(
                         raw_state,
                         'shared_preload_document_length_entries=([0-9]+)'
+                    )
+                )[1]::int4,
+            'document_tid_lookup_entries',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_document_tid_lookup_entries=([0-9]+)'
                     )
                 )[1]::int4,
             'validated_page_entries',

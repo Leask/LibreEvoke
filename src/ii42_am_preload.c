@@ -101,7 +101,8 @@ ii42_am_preload_kind_valid(ii42_am_preload_kind kind)
         kind == II42_AM_PRELOAD_HOT_FOLD ||
         kind == II42_AM_PRELOAD_DOCUMENT_LENGTHS ||
         kind == II42_AM_PRELOAD_VALIDATED_PAGES ||
-        kind == II42_AM_PRELOAD_RESIDENT_FOLD;
+        kind == II42_AM_PRELOAD_RESIDENT_FOLD ||
+        kind == II42_AM_PRELOAD_DOCUMENT_TID_LOOKUP;
 }
 
 static bool
@@ -111,6 +112,10 @@ ii42_am_preload_kind_rekey_safe(ii42_am_preload_kind kind)
      * A resident fold embeds the exact root identity in its payload.  Moving
      * only the registry key would make diagnostics report a current image
      * while the query-side root check correctly rejects it.
+     *
+     * The document TID lookup is also root-bound.  An UPDATE can preserve the
+     * live document count while replacing a heap TID, so count and payload
+     * size validation cannot make that directory safe to rekey.
      */
     return kind == II42_AM_PRELOAD_UNIFIED_WARM ||
         kind == II42_AM_PRELOAD_HOT_FOLD ||
@@ -136,6 +141,10 @@ ii42_am_preload_payload_size_valid(
     {
         return payload_size >= sizeof(uint32) &&
             payload_size % sizeof(uint32) == 0;
+    }
+    if (kind == II42_AM_PRELOAD_DOCUMENT_TID_LOOKUP)
+    {
+        return payload_size >= sizeof(uint32) * 4;
     }
     if (kind == II42_AM_PRELOAD_RESIDENT_FOLD)
     {
@@ -1067,6 +1076,13 @@ ii42_am_preload_entry_relation_evictable(
         return entry->generation_kind != II42_AM_PRELOAD_UNIFIED_WARM &&
             entry->generation_kind != requested_kind;
     }
+    if (allow_preload_entries &&
+        entry->auto_preload_priority >
+            ii42_am_auto_preload_priority(index_relation))
+    {
+        /* A lower-priority preload must not displace a preferred relation. */
+        return false;
+    }
     return true;
 }
 
@@ -1569,6 +1585,11 @@ ii42_am_preload_status_snapshot(
                          II42_AM_PRELOAD_DOCUMENT_LENGTHS)
             {
                 status_out->document_length_entries++;
+            }
+            else if (entry->generation_kind ==
+                         II42_AM_PRELOAD_DOCUMENT_TID_LOOKUP)
+            {
+                status_out->document_tid_lookup_entries++;
             }
             else if (entry->generation_kind ==
                          II42_AM_PRELOAD_VALIDATED_PAGES)

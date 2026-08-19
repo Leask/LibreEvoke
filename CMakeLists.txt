@@ -98,6 +98,7 @@ add_library(
     src/ii42_semantic_accelerator_builder.c
     src/ii42_semantic_accelerator_directory.c
     src/ii42_semantic_forward.c
+    src/ii42_scope.c
     src/ii42_weighted_space_saving.c
     src/ii42_semantic_bmp.c
     src/ii42_segments.c

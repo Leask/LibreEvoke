@@ -182,6 +182,26 @@ one token stream. This fused shape does not preserve field identity. Add
 `field_aware = true` to encode each field into its own lexical and semantic
 atom namespace while retaining the same index lifecycle.
 
+### Filter-accelerated scope columns
+
+Frequently used exact filter dimensions can be declared as non-scoring
+`INCLUDE` columns:
+
+```sql
+CREATE INDEX docs_semantic_scope_idx
+ON docs USING ii42 (title, body)
+INCLUDE (publish_date, categories)
+WITH (sae = true, field_aware = true);
+```
+
+`title` and `body` remain the only scoring fields. `publish_date` and
+`categories` are compiled into scope postings in the same checked root and are
+used for exact scalar `eq`/`in`/`range` and array `overlap` filters after the
+index has converged. They do not create another index or worker. Other
+predicates, and queries while linked L0 is nonempty, use the exact PostgreSQL
+predicate path. Updating an included value follows the ordinary index mutation
+lifecycle.
+
 Search it through the same application API used by BM25:
 
 ```sql
@@ -270,7 +290,7 @@ SELECT ii42_index_drop('docs_semantic_text_idx'::regclass);
 | Model or artifact mismatch | Poll `ii42_index_status(...)` for bounded readiness, then run `ii42_index_audit(...)` explicitly to verify checkout files and digests on every primary and standby. `REINDEX` if the contract changed. |
 | Multicolumn creation is rejected | Use homogeneous `text`, `varchar`, `text[]`, or `varchar[]` columns. |
 | `field_aware` creation is rejected | Use more than one homogeneous `text`, `varchar`, `text[]`, or `varchar[]` column. |
-| A joined query returns fewer than `k` rows | A SQL filter applied after index top-k did not participate in ranking. On SAE indexes, pass a structured JSON predicate to the exact filtered `ii42_search(...)` overload. |
+| A joined query returns fewer than `k` rows | A SQL filter applied after index top-k did not participate in ranking. On SAE indexes, pass a structured JSON predicate to the predicate-defined `ii42_search(...)` overload. |
 | Search is rejected on an RLS table or partitioned parent | These shapes cannot provide a safe, globally exact `ii42_search(...)` result in the current release. |
 
 ## Next Reading

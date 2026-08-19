@@ -45,7 +45,28 @@ static bool ii42_relopts_initialized = false;
 int
 ii42_am_index_natts(Relation index_relation)
 {
-    return index_relation->rd_att->natts;
+    if (index_relation == NULL || index_relation->rd_index == NULL)
+    {
+        ereport(ERROR, (errmsg("ii42 index metadata is unavailable")));
+    }
+    return index_relation->rd_index->indnkeyatts;
+}
+
+int
+ii42_am_index_total_natts(Relation index_relation)
+{
+    if (index_relation == NULL || index_relation->rd_index == NULL)
+    {
+        ereport(ERROR, (errmsg("ii42 index metadata is unavailable")));
+    }
+    return index_relation->rd_index->indnatts;
+}
+
+int
+ii42_am_index_scope_natts(Relation index_relation)
+{
+    return ii42_am_index_total_natts(index_relation) -
+        ii42_am_index_natts(index_relation);
 }
 
 bool

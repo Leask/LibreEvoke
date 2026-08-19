@@ -4,6 +4,7 @@
 
 #include "access/htup_details.h"
 #include "catalog/namespace.h"
+#include "catalog/pg_type_d.h"
 #include "executor/spi.h"
 #include "storage/itemptr.h"
 #include "utils/builtins.h"
@@ -11,12 +12,19 @@
 #include "utils/lsyscache.h"
 #include "utils/memutils.h"
 #include "utils/rel.h"
+#include "utils/typcache.h"
 
 #include "ii42_filter.h"
+#include "ii42_scope.h"
+#include "ii42_segment_pages.h"
 
 #define II42_FILTER_MAX_PREDICATES 32
 #define II42_FILTER_MAX_VALUES 4096
 #define II42_FILTER_FETCH_ROWS 4096L
+#define II42_FILTER_SCOPE_POSTING_READ_DOCUMENTS 16384U
+#define II42_FILTER_SCOPE_MAX_VALUE_BYTES (1024U * 1024U)
+#define II42_FILTER_SCOPE_RANGE_MAX_VALUES 262144U
+#define II42_FILTER_SCOPE_RANGE_MAX_DICTIONARY_BYTES (16U * 1024U * 1024U)
 
 static char *
 ii42_filter_json_key(const JsonbValue *value)
@@ -460,7 +468,17 @@ ii42_filter_append_predicate(
         }
         else
         {
-            appendStringInfo(query, "source.%s && ", quoted_column);
+            /*
+             * Array overlap implies a non-empty source array.  State that
+             * implication explicitly so PostgreSQL can use partial GIN
+             * indexes declared with cardinality(column) > 0.
+             */
+            appendStringInfo(
+                query,
+                "(cardinality(source.%s) > 0 AND source.%s && ",
+                quoted_column,
+                quoted_column
+            );
             ii42_filter_append_typed_value(
                 query,
                 qualified_relation,
@@ -468,6 +486,7 @@ ii42_filter_append_predicate(
                 column_literal,
                 json_expression
             );
+            appendStringInfoChar(query, ')');
         }
     }
     else if (ii42_filter_string_equals(operation, "ilike"))
@@ -886,4 +905,1289 @@ ii42_filter_collect_tid_keys(
     }
     *keys_out = keys;
     *key_count_out = count;
+}
+
+typedef struct ii42_filter_scope_reader
+{
+    Relation index_relation;
+    ii42_segment_query_context context;
+    ii42_segment_object_ref scope_ref;
+    ii42_scope_header header;
+    ii42_scope_column_entry *columns;
+    char **column_names;
+} ii42_filter_scope_reader;
+
+static uint32
+ii42_filter_scope_read_u32(const uint8 *bytes)
+{
+    return (uint32) bytes[0] |
+        ((uint32) bytes[1] << 8) |
+        ((uint32) bytes[2] << 16) |
+        ((uint32) bytes[3] << 24);
+}
+
+static void
+ii42_filter_scope_reader_init(ii42_filter_scope_reader *reader)
+{
+    memset(reader, 0, sizeof(*reader));
+    ii42_segment_query_context_init(&reader->context);
+}
+
+static void
+ii42_filter_scope_reader_free(ii42_filter_scope_reader *reader)
+{
+    if (reader == NULL)
+    {
+        return;
+    }
+    if (reader->column_names != NULL)
+    {
+        for (uint32 column = 0; column < reader->header.column_count; column++)
+        {
+            if (reader->column_names[column] != NULL)
+            {
+                pfree(reader->column_names[column]);
+            }
+        }
+        pfree(reader->column_names);
+    }
+    if (reader->columns != NULL)
+    {
+        pfree(reader->columns);
+    }
+    ii42_segment_query_context_free(&reader->context);
+    ii42_filter_scope_reader_init(reader);
+}
+
+static void
+ii42_filter_scope_read(
+    const ii42_filter_scope_reader *reader,
+    uint64 offset,
+    uint64 length,
+    uint8 *bytes_out
+)
+{
+    if (reader == NULL || offset > SIZE_MAX || length > SIZE_MAX ||
+        offset > reader->header.total_size ||
+        length > reader->header.total_size - offset)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 scope-posting range")));
+    }
+    ii42_segment_pages_read_semantic_accelerator_scope_range(
+        reader->index_relation,
+        &reader->context,
+        &reader->scope_ref,
+        (Size) offset,
+        (Size) length,
+        bytes_out
+    );
+}
+
+static bool
+ii42_filter_scope_reader_open(
+    ii42_filter_scope_reader *reader,
+    Relation index_relation,
+    const ii42_segment_read_root *root
+)
+{
+    uint8 *column_bytes = NULL;
+    size_t columns_size;
+    uint32 expected_column_count;
+
+    reader->index_relation = index_relation;
+    ii42_segment_pages_load_query_context(
+        index_relation,
+        root,
+        &reader->context
+    );
+    if (!ii42_segment_pages_open_semantic_accelerator_scope(
+            index_relation,
+            &reader->context,
+            &reader->scope_ref,
+            &reader->header))
+    {
+        return false;
+    }
+    expected_column_count = (uint32) (
+        index_relation->rd_index->indnatts -
+        index_relation->rd_index->indnkeyatts
+    );
+    if (reader->header.column_count != expected_column_count)
+    {
+        ereport(ERROR, (errmsg("ii42 scope column contract changed")));
+    }
+    if (reader->header.column_count >
+        MaxAllocSize / II42_SCOPE_COLUMN_ENTRY_SIZE)
+    {
+        ereport(ERROR, (errmsg("ii42 scope column metadata is too large")));
+    }
+    columns_size = (size_t) reader->header.column_count *
+        II42_SCOPE_COLUMN_ENTRY_SIZE;
+    column_bytes = palloc(columns_size);
+    reader->columns = palloc0(
+        sizeof(*reader->columns) * reader->header.column_count
+    );
+    reader->column_names = palloc0(
+        sizeof(*reader->column_names) * reader->header.column_count
+    );
+    ii42_filter_scope_read(
+        reader,
+        II42_SCOPE_HEADER_SIZE,
+        columns_size,
+        column_bytes
+    );
+    for (uint32 column = 0; column < reader->header.column_count; column++)
+    {
+        ii42_status status = ii42_scope_column_entry_deserialize(
+            column_bytes,
+            columns_size,
+            &reader->header,
+            column,
+            &reader->columns[column]
+        );
+        const ii42_scope_column_entry *entry = &reader->columns[column];
+        uint32 expected_index_attribute =
+            index_relation->rd_index->indnkeyatts + column + 1U;
+        Form_pg_attribute attribute;
+
+        if (status != II42_OK || entry->name_size > MaxAllocSize - 1 ||
+            entry->index_attribute != expected_index_attribute ||
+            entry->heap_attribute <= 0)
+        {
+            ereport(ERROR, (errmsg("invalid ii42 scope column metadata")));
+        }
+        attribute = TupleDescAttr(
+            RelationGetDescr(index_relation),
+            entry->index_attribute - 1U
+        );
+        if (attribute->attisdropped ||
+            attribute->atttypid != entry->type_oid)
+        {
+            ereport(ERROR, (errmsg("ii42 scope column contract changed")));
+        }
+        reader->column_names[column] = palloc(entry->name_size + 1U);
+        ii42_filter_scope_read(
+            reader,
+            reader->header.dictionary_offset + entry->name_offset,
+            entry->name_size,
+            (uint8 *) reader->column_names[column]
+        );
+        reader->column_names[column][entry->name_size] = '\0';
+    }
+    pfree(column_bytes);
+    return true;
+}
+
+static int
+ii42_filter_scope_find_column(
+    const ii42_filter_scope_reader *reader,
+    const char *name
+)
+{
+    for (uint32 column = 0; column < reader->header.column_count; column++)
+    {
+        if (strcmp(reader->column_names[column], name) == 0)
+        {
+            return (int) column;
+        }
+    }
+    return -1;
+}
+
+static bool
+ii42_filter_scope_type_supported(Oid type_oid)
+{
+    switch (getBaseType(type_oid))
+    {
+        case BOOLOID:
+        case INT2OID:
+        case INT4OID:
+        case INT8OID:
+        case OIDOID:
+        case TEXTOID:
+        case VARCHAROID:
+        case BPCHAROID:
+        case NAMEOID:
+        case UUIDOID:
+        case DATEOID:
+        case TIMESTAMPOID:
+        case TIMESTAMPTZOID:
+        case NUMERICOID:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static bool
+ii42_filter_scope_canonical_value(
+    const JsonbValue *value,
+    Oid type_oid,
+    int32 type_modifier,
+    uint8 **bytes_out,
+    uint32 *size_out
+)
+{
+    Oid input_function;
+    Oid input_parameter;
+    Oid output_function;
+    bool output_is_varlena;
+    Datum typed_value;
+    char *input = NULL;
+    char *output;
+    size_t output_size;
+
+    *bytes_out = NULL;
+    *size_out = 0;
+    if (value == NULL || value->type == jbvNull ||
+        value->type == jbvBinary ||
+        !ii42_filter_scope_type_supported(type_oid))
+    {
+        return false;
+    }
+    if (value->type == jbvString)
+    {
+        input = pnstrdup(value->val.string.val, value->val.string.len);
+    }
+    else if (value->type == jbvNumeric)
+    {
+        Oid numeric_output;
+        bool numeric_varlena;
+
+        getTypeOutputInfo(NUMERICOID, &numeric_output, &numeric_varlena);
+        input = OidOutputFunctionCall(
+            numeric_output,
+            NumericGetDatum(value->val.numeric)
+        );
+    }
+    else if (value->type == jbvBool)
+    {
+        input = pstrdup(value->val.boolean ? "true" : "false");
+    }
+    else
+    {
+        return false;
+    }
+    getTypeInputInfo(type_oid, &input_function, &input_parameter);
+    getTypeOutputInfo(type_oid, &output_function, &output_is_varlena);
+    typed_value = OidInputFunctionCall(
+        input_function,
+        input,
+        input_parameter,
+        type_modifier
+    );
+    output = OidOutputFunctionCall(output_function, typed_value);
+    pfree(input);
+    output_size = strlen(output);
+    if (output_size > UINT32_MAX ||
+        output_size > II42_FILTER_SCOPE_MAX_VALUE_BYTES)
+    {
+        pfree(output);
+        return false;
+    }
+    *bytes_out = (uint8 *) output;
+    *size_out = (uint32) output_size;
+    return true;
+}
+
+static void
+ii42_filter_scope_read_value_entry(
+    const ii42_filter_scope_reader *reader,
+    uint32 value_index,
+    ii42_scope_value_entry *entry_out
+)
+{
+    uint8 bytes[II42_SCOPE_VALUE_ENTRY_SIZE];
+    uint64 value_table = II42_SCOPE_HEADER_SIZE +
+        (uint64) reader->header.column_count *
+            II42_SCOPE_COLUMN_ENTRY_SIZE;
+    ii42_status status;
+
+    ii42_filter_scope_read(
+        reader,
+        value_table + (uint64) value_index * II42_SCOPE_VALUE_ENTRY_SIZE,
+        sizeof(bytes),
+        bytes
+    );
+    status = ii42_scope_value_entry_deserialize_one(
+        bytes,
+        sizeof(bytes),
+        &reader->header,
+        value_index,
+        entry_out
+    );
+    if (status != II42_OK)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 scope value metadata")));
+    }
+}
+
+static int
+ii42_filter_scope_compare_value(
+    const ii42_filter_scope_reader *reader,
+    const ii42_scope_value_entry *entry,
+    uint8 kind,
+    const uint8 *target,
+    uint32 target_size
+)
+{
+    uint32 comparison_size;
+    uint8 *value = NULL;
+    int comparison = 0;
+
+    if (entry->kind != kind)
+    {
+        return entry->kind < kind ? -1 : 1;
+    }
+    comparison_size = Min(entry->value_size, target_size);
+    if (comparison_size > 0)
+    {
+        value = palloc(comparison_size);
+        ii42_filter_scope_read(
+            reader,
+            reader->header.dictionary_offset + entry->value_offset,
+            comparison_size,
+            value
+        );
+        comparison = memcmp(value, target, comparison_size);
+        pfree(value);
+    }
+    if (comparison != 0)
+    {
+        return comparison;
+    }
+    if (entry->value_size == target_size)
+    {
+        return 0;
+    }
+    return entry->value_size < target_size ? -1 : 1;
+}
+
+static bool
+ii42_filter_scope_find_value(
+    const ii42_filter_scope_reader *reader,
+    uint32 column_index,
+    uint8 kind,
+    const uint8 *target,
+    uint32 target_size,
+    ii42_scope_value_entry *entry_out
+)
+{
+    const ii42_scope_column_entry *column = &reader->columns[column_index];
+    uint32 low = column->first_value;
+    uint32 high = column->first_value + column->value_count;
+
+    while (low < high)
+    {
+        uint32 middle = low + (high - low) / 2U;
+        ii42_scope_value_entry entry;
+        int comparison;
+
+        ii42_filter_scope_read_value_entry(reader, middle, &entry);
+        comparison = ii42_filter_scope_compare_value(
+            reader,
+            &entry,
+            kind,
+            target,
+            target_size
+        );
+        if (comparison < 0)
+        {
+            low = middle + 1U;
+        }
+        else
+        {
+            high = middle;
+        }
+    }
+    if (low >= column->first_value + column->value_count)
+    {
+        return false;
+    }
+    ii42_filter_scope_read_value_entry(reader, low, entry_out);
+    return ii42_filter_scope_compare_value(
+        reader,
+        entry_out,
+        kind,
+        target,
+        target_size
+    ) == 0;
+}
+
+static void
+ii42_filter_scope_add_posting_entries(
+    const ii42_filter_scope_reader *reader,
+    const ii42_scope_value_entry *entries,
+    uint32 entry_count,
+    uint8 *bitmap
+)
+{
+    uint8 *buffer = palloc(
+        II42_FILTER_SCOPE_POSTING_READ_DOCUMENTS * sizeof(uint32)
+    );
+    uint64 total_documents = 0;
+    uint64 completed = 0;
+    uint64 expected_offset;
+    uint32 entry_index = 0;
+    uint32 entry_completed = 0;
+    uint32 previous_document = 0;
+    bool have_previous = false;
+
+    if (entry_count == 0)
+    {
+        pfree(buffer);
+        return;
+    }
+    expected_offset = entries[0].postings_offset;
+    for (uint32 entry = 0; entry < entry_count; entry++)
+    {
+        uint64 posting_bytes =
+            (uint64) entries[entry].document_count * sizeof(uint32);
+
+        if (entries[entry].postings_offset != expected_offset ||
+            total_documents > UINT64_MAX - entries[entry].document_count)
+        {
+            ereport(ERROR, (errmsg("invalid ii42 scope posting range")));
+        }
+        expected_offset += posting_bytes;
+        total_documents += entries[entry].document_count;
+    }
+    while (completed < total_documents)
+    {
+        uint32 count = Min(
+            (uint64) II42_FILTER_SCOPE_POSTING_READ_DOCUMENTS,
+            total_documents - completed
+        );
+
+        ii42_filter_scope_read(
+            reader,
+            reader->header.postings_offset + entries[0].postings_offset +
+                (uint64) completed * sizeof(uint32),
+            (uint64) count * sizeof(uint32),
+            buffer
+        );
+        for (uint32 item = 0; item < count; item++)
+        {
+            uint32 document = ii42_filter_scope_read_u32(
+                buffer + (size_t) item * sizeof(uint32)
+            );
+
+            if (entry_completed == entries[entry_index].document_count)
+            {
+                entry_index++;
+                entry_completed = 0;
+                have_previous = false;
+            }
+            if (entry_index >= entry_count)
+            {
+                ereport(ERROR, (errmsg("invalid ii42 scope posting range")));
+            }
+            if (document >= reader->header.document_count ||
+                (have_previous && document <= previous_document))
+            {
+                ereport(ERROR, (errmsg("invalid ii42 scope posting list")));
+            }
+            bitmap[document >> 3] |=
+                (uint8) (UINT8_C(1) << (document & 7U));
+            previous_document = document;
+            have_previous = true;
+            entry_completed++;
+        }
+        completed += count;
+        CHECK_FOR_INTERRUPTS();
+    }
+    if (entry_index + 1U != entry_count ||
+        entry_completed != entries[entry_index].document_count)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 scope posting range")));
+    }
+    pfree(buffer);
+}
+
+static void
+ii42_filter_scope_add_postings(
+    const ii42_filter_scope_reader *reader,
+    const ii42_scope_value_entry *entry,
+    uint8 *bitmap
+)
+{
+    ii42_filter_scope_add_posting_entries(reader, entry, 1, bitmap);
+}
+
+typedef enum ii42_filter_scope_range_operation
+{
+    II42_FILTER_SCOPE_RANGE_GT = 1,
+    II42_FILTER_SCOPE_RANGE_GTE = 2,
+    II42_FILTER_SCOPE_RANGE_LT = 3,
+    II42_FILTER_SCOPE_RANGE_LTE = 4
+} ii42_filter_scope_range_operation;
+
+typedef struct ii42_filter_scope_range_bound
+{
+    Datum value;
+    ii42_filter_scope_range_operation operation;
+} ii42_filter_scope_range_bound;
+
+static Datum
+ii42_filter_scope_input_canonical(
+    const uint8 *bytes,
+    uint32 size,
+    Oid type_oid,
+    int32 type_modifier
+)
+{
+    Oid input_function;
+    Oid input_parameter;
+    char *input = pnstrdup((const char *) bytes, size);
+    Datum result;
+
+    getTypeInputInfo(type_oid, &input_function, &input_parameter);
+    result = OidInputFunctionCall(
+        input_function,
+        input,
+        input_parameter,
+        type_modifier
+    );
+    pfree(input);
+    return result;
+}
+
+static bool
+ii42_filter_scope_range_matches(
+    FmgrInfo *comparator,
+    Oid collation_oid,
+    Datum value,
+    const ii42_filter_scope_range_bound *bounds,
+    uint32 bound_count
+)
+{
+    for (uint32 bound = 0; bound < bound_count; bound++)
+    {
+        int32 comparison = DatumGetInt32(FunctionCall2Coll(
+            comparator,
+            collation_oid,
+            value,
+            bounds[bound].value
+        ));
+
+        if ((bounds[bound].operation == II42_FILTER_SCOPE_RANGE_GT &&
+             comparison <= 0) ||
+            (bounds[bound].operation == II42_FILTER_SCOPE_RANGE_GTE &&
+             comparison < 0) ||
+            (bounds[bound].operation == II42_FILTER_SCOPE_RANGE_LT &&
+             comparison >= 0) ||
+            (bounds[bound].operation == II42_FILTER_SCOPE_RANGE_LTE &&
+             comparison > 0))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool
+ii42_filter_scope_add_range(
+    const ii42_filter_scope_reader *reader,
+    Relation heap_relation,
+    uint32 column_index,
+    const JsonbValue *operand,
+    uint8 *bitmap
+)
+{
+    const ii42_scope_column_entry *scope_column =
+        &reader->columns[column_index];
+    Form_pg_attribute attribute;
+    TypeCacheEntry *type_cache;
+    ii42_filter_scope_range_bound bounds[4];
+    ii42_scope_value_entry *entries = NULL;
+    uint8 *metadata = NULL;
+    uint8 *dictionary = NULL;
+    uint8 *matched_entries = NULL;
+    uint32 bound_count = 0;
+    uint64 metadata_size;
+    uint64 dictionary_start = 0;
+    uint64 dictionary_end = 0;
+    MemoryContext caller_context = CurrentMemoryContext;
+    MemoryContext bounds_context = NULL;
+    MemoryContext value_context = NULL;
+    bool supported = false;
+
+    if (scope_column->element_type_oid != InvalidOid ||
+        operand == NULL || operand->type != jbvBinary ||
+        !JsonContainerIsObject(operand->val.binary.data) ||
+        scope_column->heap_attribute >
+            RelationGetDescr(heap_relation)->natts)
+    {
+        return false;
+    }
+    attribute = TupleDescAttr(
+        RelationGetDescr(heap_relation),
+        scope_column->heap_attribute - 1
+    );
+    if (attribute->attisdropped ||
+        attribute->atttypid != scope_column->type_oid ||
+        attribute->attcollation != scope_column->collation_oid ||
+        attribute->atttypmod != scope_column->type_modifier ||
+        get_element_type(attribute->atttypid) != InvalidOid ||
+        !ii42_filter_scope_type_supported(attribute->atttypid))
+    {
+        return false;
+    }
+    type_cache = lookup_type_cache(
+        getBaseType(attribute->atttypid),
+        TYPECACHE_CMP_PROC_FINFO
+    );
+    if (type_cache == NULL ||
+        !OidIsValid(type_cache->cmp_proc_finfo.fn_oid))
+    {
+        return false;
+    }
+    bounds_context = AllocSetContextCreate(
+        caller_context,
+        "ii42 scope range bounds",
+        ALLOCSET_SMALL_SIZES
+    );
+    MemoryContextSwitchTo(bounds_context);
+    {
+        JsonbIterator *iterator = JsonbIteratorInit(
+            operand->val.binary.data
+        );
+        JsonbValue item;
+        JsonbIteratorToken token = JsonbIteratorNext(
+            &iterator,
+            &item,
+            true
+        );
+
+        if (token != WJB_BEGIN_OBJECT)
+        {
+            MemoryContextSwitchTo(caller_context);
+            goto cleanup;
+        }
+        while ((token = JsonbIteratorNext(&iterator, &item, true)) !=
+               WJB_END_OBJECT)
+        {
+            char *bound_name;
+            uint8 *canonical = NULL;
+            uint32 canonical_size = 0;
+
+            if (token != WJB_KEY || bound_count >= lengthof(bounds))
+            {
+                MemoryContextSwitchTo(caller_context);
+                goto cleanup;
+            }
+            bound_name = ii42_filter_json_key(&item);
+            if (ii42_filter_string_equals(bound_name, "gt"))
+            {
+                bounds[bound_count].operation =
+                    II42_FILTER_SCOPE_RANGE_GT;
+            }
+            else if (ii42_filter_string_equals(bound_name, "gte"))
+            {
+                bounds[bound_count].operation =
+                    II42_FILTER_SCOPE_RANGE_GTE;
+            }
+            else if (ii42_filter_string_equals(bound_name, "lt"))
+            {
+                bounds[bound_count].operation =
+                    II42_FILTER_SCOPE_RANGE_LT;
+            }
+            else if (ii42_filter_string_equals(bound_name, "lte"))
+            {
+                bounds[bound_count].operation =
+                    II42_FILTER_SCOPE_RANGE_LTE;
+            }
+            else
+            {
+                pfree(bound_name);
+                MemoryContextSwitchTo(caller_context);
+                goto cleanup;
+            }
+            pfree(bound_name);
+            token = JsonbIteratorNext(&iterator, &item, true);
+            if (token != WJB_VALUE ||
+                !ii42_filter_scope_canonical_value(
+                    &item,
+                    attribute->atttypid,
+                    attribute->atttypmod,
+                    &canonical,
+                    &canonical_size))
+            {
+                MemoryContextSwitchTo(caller_context);
+                goto cleanup;
+            }
+            bounds[bound_count].value = ii42_filter_scope_input_canonical(
+                canonical,
+                canonical_size,
+                attribute->atttypid,
+                attribute->atttypmod
+            );
+            pfree(canonical);
+            bound_count++;
+        }
+    }
+    MemoryContextSwitchTo(caller_context);
+    if (bound_count == 0)
+    {
+        goto cleanup;
+    }
+    if (scope_column->value_count == 0)
+    {
+        supported = true;
+        goto cleanup;
+    }
+    if (scope_column->value_count > II42_FILTER_SCOPE_RANGE_MAX_VALUES)
+    {
+        goto cleanup;
+    }
+    metadata_size = (uint64) scope_column->value_count *
+        II42_SCOPE_VALUE_ENTRY_SIZE;
+    if (metadata_size > MaxAllocSize)
+    {
+        goto cleanup;
+    }
+    metadata = palloc((Size) metadata_size);
+    entries = palloc(
+        sizeof(*entries) * (Size) scope_column->value_count
+    );
+    ii42_filter_scope_read(
+        reader,
+        II42_SCOPE_HEADER_SIZE +
+            (uint64) reader->header.column_count *
+                II42_SCOPE_COLUMN_ENTRY_SIZE +
+            (uint64) scope_column->first_value *
+                II42_SCOPE_VALUE_ENTRY_SIZE,
+        metadata_size,
+        metadata
+    );
+    for (uint32 value = 0; value < scope_column->value_count; value++)
+    {
+        ii42_status status = ii42_scope_value_entry_deserialize_one(
+            metadata + (Size) value * II42_SCOPE_VALUE_ENTRY_SIZE,
+            II42_SCOPE_VALUE_ENTRY_SIZE,
+            &reader->header,
+            scope_column->first_value + value,
+            &entries[value]
+        );
+
+        if (status != II42_OK ||
+            entries[value].column_index != column_index ||
+            entries[value].kind != II42_SCOPE_VALUE_SCALAR)
+        {
+            ereport(ERROR, (errmsg("invalid ii42 scope range metadata")));
+        }
+        if (value == 0)
+        {
+            dictionary_start = entries[value].value_offset;
+            dictionary_end = dictionary_start;
+        }
+        if (entries[value].value_offset != dictionary_end ||
+            entries[value].value_size >
+                reader->header.dictionary_size - dictionary_end)
+        {
+            ereport(ERROR, (errmsg("invalid ii42 scope range dictionary")));
+        }
+        dictionary_end += entries[value].value_size;
+    }
+    if (dictionary_end < dictionary_start ||
+        dictionary_end - dictionary_start >
+            II42_FILTER_SCOPE_RANGE_MAX_DICTIONARY_BYTES ||
+        dictionary_end - dictionary_start > MaxAllocSize)
+    {
+        goto cleanup;
+    }
+    dictionary = palloc(Max(
+        (Size) (dictionary_end - dictionary_start),
+        (Size) 1
+    ));
+    matched_entries = palloc0((Size) scope_column->value_count);
+    if (dictionary_end > dictionary_start)
+    {
+        ii42_filter_scope_read(
+            reader,
+            reader->header.dictionary_offset + dictionary_start,
+            dictionary_end - dictionary_start,
+            dictionary
+        );
+    }
+    value_context = AllocSetContextCreate(
+        caller_context,
+        "ii42 scope range value",
+        ALLOCSET_SMALL_SIZES
+    );
+    for (uint32 value = 0; value < scope_column->value_count; value++)
+    {
+        MemoryContext previous_context;
+        Datum typed_value;
+        bool matches;
+
+        MemoryContextReset(value_context);
+        previous_context = MemoryContextSwitchTo(value_context);
+        typed_value = ii42_filter_scope_input_canonical(
+            dictionary + entries[value].value_offset - dictionary_start,
+            entries[value].value_size,
+            attribute->atttypid,
+            attribute->atttypmod
+        );
+        matches = ii42_filter_scope_range_matches(
+            &type_cache->cmp_proc_finfo,
+            attribute->attcollation,
+            typed_value,
+            bounds,
+            bound_count
+        );
+        MemoryContextSwitchTo(previous_context);
+        if (matches)
+        {
+            matched_entries[value] = 1;
+        }
+        if ((value & UINT32_C(4095)) == 0)
+        {
+            CHECK_FOR_INTERRUPTS();
+        }
+    }
+    for (uint32 value = 0; value < scope_column->value_count;)
+    {
+        uint32 first;
+
+        if (matched_entries[value] == 0)
+        {
+            value++;
+            continue;
+        }
+        first = value++;
+        while (value < scope_column->value_count &&
+               matched_entries[value] != 0)
+        {
+            value++;
+        }
+        ii42_filter_scope_add_posting_entries(
+            reader,
+            &entries[first],
+            value - first,
+            bitmap
+        );
+    }
+    supported = true;
+
+cleanup:
+    MemoryContextSwitchTo(caller_context);
+    if (value_context != NULL)
+    {
+        MemoryContextDelete(value_context);
+    }
+    if (bounds_context != NULL)
+    {
+        MemoryContextDelete(bounds_context);
+    }
+    if (dictionary != NULL)
+    {
+        pfree(dictionary);
+    }
+    if (matched_entries != NULL)
+    {
+        pfree(matched_entries);
+    }
+    if (entries != NULL)
+    {
+        pfree(entries);
+    }
+    if (metadata != NULL)
+    {
+        pfree(metadata);
+    }
+    return supported;
+}
+
+static bool
+ii42_filter_scope_add_operand(
+    const ii42_filter_scope_reader *reader,
+    Relation heap_relation,
+    uint32 column_index,
+    uint8 kind,
+    const JsonbValue *operand,
+    uint8 *bitmap
+)
+{
+    const ii42_scope_column_entry *scope_column =
+        &reader->columns[column_index];
+    Form_pg_attribute attribute;
+    Oid type_oid = kind == II42_SCOPE_VALUE_ARRAY_ELEMENT
+        ? scope_column->element_type_oid
+        : scope_column->type_oid;
+    int32 type_modifier;
+    uint8 *target = NULL;
+    uint32 target_size = 0;
+    ii42_scope_value_entry entry;
+    bool supported;
+
+    if (scope_column->heap_attribute >
+        RelationGetDescr(heap_relation)->natts)
+    {
+        ereport(ERROR, (errmsg("ii42 scope column contract changed")));
+    }
+    attribute = TupleDescAttr(
+        RelationGetDescr(heap_relation),
+        scope_column->heap_attribute - 1
+    );
+    type_modifier = kind == II42_SCOPE_VALUE_ARRAY_ELEMENT
+        ? -1
+        : attribute->atttypmod;
+    if (attribute->attisdropped ||
+        attribute->atttypid != scope_column->type_oid ||
+        attribute->attcollation != scope_column->collation_oid ||
+        attribute->atttypmod != scope_column->type_modifier ||
+        get_element_type(attribute->atttypid) !=
+            scope_column->element_type_oid)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("ii42 scope column contract changed"),
+                errdetail(
+                    "Heap attribute %d has type %u, collation %u, typmod %d, "
+                    "and element type %u; scope metadata has type %u, "
+                    "collation %u, typmod %d, and element type %u.",
+                    scope_column->heap_attribute,
+                    attribute->atttypid,
+                    attribute->attcollation,
+                    attribute->atttypmod,
+                    get_element_type(attribute->atttypid),
+                    scope_column->type_oid,
+                    scope_column->collation_oid,
+                    scope_column->type_modifier,
+                    scope_column->element_type_oid
+                )
+            )
+        );
+    }
+    supported = ii42_filter_scope_canonical_value(
+        operand,
+        type_oid,
+        type_modifier,
+        &target,
+        &target_size
+    );
+    if (!supported)
+    {
+        return false;
+    }
+    if (ii42_filter_scope_find_value(
+            reader,
+            column_index,
+            kind,
+            target,
+            target_size,
+            &entry))
+    {
+        ii42_filter_scope_add_postings(reader, &entry, bitmap);
+    }
+    pfree(target);
+    return true;
+}
+
+static bool
+ii42_filter_scope_build_predicate(
+    const ii42_filter_scope_reader *reader,
+    Relation heap_relation,
+    uint32 column_index,
+    const char *operation,
+    const JsonbValue *operand,
+    uint8 *bitmap
+)
+{
+    const ii42_scope_column_entry *column = &reader->columns[column_index];
+    uint8 kind;
+
+    if (ii42_filter_string_equals(operation, "eq"))
+    {
+        if (column->element_type_oid != InvalidOid ||
+            operand->type == jbvNull)
+        {
+            return false;
+        }
+        return ii42_filter_scope_add_operand(
+            reader,
+            heap_relation,
+            column_index,
+            II42_SCOPE_VALUE_SCALAR,
+            operand,
+            bitmap
+        );
+    }
+    if (ii42_filter_string_equals(operation, "range"))
+    {
+        return ii42_filter_scope_add_range(
+            reader,
+            heap_relation,
+            column_index,
+            operand,
+            bitmap
+        );
+    }
+    if (ii42_filter_string_equals(operation, "in"))
+    {
+        if (column->element_type_oid != InvalidOid)
+        {
+            return false;
+        }
+        kind = II42_SCOPE_VALUE_SCALAR;
+    }
+    else if (ii42_filter_string_equals(operation, "overlap"))
+    {
+        if (column->element_type_oid == InvalidOid)
+        {
+            return false;
+        }
+        kind = II42_SCOPE_VALUE_ARRAY_ELEMENT;
+    }
+    else
+    {
+        return false;
+    }
+    if (operand->type != jbvBinary ||
+        !JsonContainerIsArray(operand->val.binary.data) ||
+        JsonContainerSize(operand->val.binary.data) > II42_FILTER_MAX_VALUES)
+    {
+        return false;
+    }
+    {
+        JsonbIterator *iterator = JsonbIteratorInit(
+            operand->val.binary.data
+        );
+        JsonbValue item;
+        JsonbIteratorToken token = JsonbIteratorNext(
+            &iterator,
+            &item,
+            true
+        );
+
+        if (token != WJB_BEGIN_ARRAY)
+        {
+            return false;
+        }
+        while ((token = JsonbIteratorNext(&iterator, &item, true)) !=
+               WJB_END_ARRAY)
+        {
+            if (token != WJB_ELEM)
+            {
+                return false;
+            }
+            if (item.type != jbvNull &&
+                !ii42_filter_scope_add_operand(
+                    reader,
+                    heap_relation,
+                    column_index,
+                    kind,
+                    &item,
+                    bitmap))
+            {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+static bool
+ii42_filter_scope_parse(
+    const ii42_filter_scope_reader *reader,
+    Relation heap_relation,
+    Jsonb *filters,
+    uint8 **bitmap_out,
+    uint64 *allowed_count_out
+)
+{
+    JsonbIterator *iterator;
+    JsonbValue item;
+    JsonbIteratorToken token;
+    Size bitmap_size = Max(
+        (Size) ((reader->header.document_count + UINT64_C(7)) / 8U),
+        (Size) 1
+    );
+    uint8 *result = NULL;
+    uint32 predicate_count = 0;
+
+    if (filters == NULL || !JB_ROOT_IS_OBJECT(filters) ||
+        JB_ROOT_COUNT(filters) == 0 ||
+        JB_ROOT_COUNT(filters) > II42_FILTER_MAX_PREDICATES)
+    {
+        return false;
+    }
+    iterator = JsonbIteratorInit(&filters->root);
+    token = JsonbIteratorNext(&iterator, &item, true);
+    if (token != WJB_BEGIN_OBJECT)
+    {
+        return false;
+    }
+    while ((token = JsonbIteratorNext(&iterator, &item, true)) !=
+           WJB_END_OBJECT)
+    {
+        JsonbValue predicate;
+        JsonbIterator *predicate_iterator;
+        JsonbValue operation_value;
+        JsonbValue operand;
+        char *column_name = NULL;
+        char *operation = NULL;
+        uint8 *predicate_bitmap = NULL;
+        int column_index;
+        bool supported = false;
+
+        if (token != WJB_KEY)
+        {
+            goto unsupported;
+        }
+        column_name = ii42_filter_json_key(&item);
+        token = JsonbIteratorNext(&iterator, &predicate, true);
+        if (token != WJB_VALUE || predicate.type != jbvBinary ||
+            !JsonContainerIsObject(predicate.val.binary.data) ||
+            JsonContainerSize(predicate.val.binary.data) != 1)
+        {
+            goto unsupported;
+        }
+        predicate_iterator = JsonbIteratorInit(predicate.val.binary.data);
+        if (JsonbIteratorNext(
+                &predicate_iterator,
+                &operation_value,
+                true) != WJB_BEGIN_OBJECT ||
+            JsonbIteratorNext(
+                &predicate_iterator,
+                &operation_value,
+                true) != WJB_KEY)
+        {
+            goto unsupported;
+        }
+        operation = ii42_filter_json_key(&operation_value);
+        if (JsonbIteratorNext(
+                &predicate_iterator,
+                &operand,
+                true) != WJB_VALUE)
+        {
+            goto unsupported;
+        }
+        column_index = ii42_filter_scope_find_column(reader, column_name);
+        if (column_index < 0)
+        {
+            goto unsupported;
+        }
+        predicate_bitmap = palloc0(bitmap_size);
+        supported = ii42_filter_scope_build_predicate(
+            reader,
+            heap_relation,
+            (uint32) column_index,
+            operation,
+            &operand,
+            predicate_bitmap
+        );
+        if (!supported)
+        {
+            goto unsupported;
+        }
+        if (result == NULL)
+        {
+            result = predicate_bitmap;
+            predicate_bitmap = NULL;
+        }
+        else
+        {
+            for (Size byte = 0; byte < bitmap_size; byte++)
+            {
+                result[byte] &= predicate_bitmap[byte];
+            }
+        }
+        predicate_count++;
+
+unsupported:
+        if (predicate_bitmap != NULL)
+        {
+            pfree(predicate_bitmap);
+        }
+        if (operation != NULL)
+        {
+            pfree(operation);
+        }
+        if (column_name != NULL)
+        {
+            pfree(column_name);
+        }
+        if (!supported)
+        {
+            if (result != NULL)
+            {
+                pfree(result);
+            }
+            return false;
+        }
+    }
+    if (predicate_count == 0 || result == NULL)
+    {
+        if (result != NULL)
+        {
+            pfree(result);
+        }
+        return false;
+    }
+    *allowed_count_out = 0;
+    for (uint32 document = 0;
+         document < reader->header.document_count;
+         document++)
+    {
+        if ((result[document >> 3] &
+             (UINT8_C(1) << (document & 7U))) != 0)
+        {
+            (*allowed_count_out)++;
+        }
+    }
+    *bitmap_out = result;
+    return true;
+}
+
+bool
+ii42_filter_try_scope_bitmap(
+    Relation index_relation,
+    Relation heap_relation,
+    const ii42_segment_read_root *root,
+    Jsonb *filters,
+    uint8 **bitmap_out,
+    uint64 *document_slot_count_out,
+    uint64 *allowed_document_count_out
+)
+{
+    ii42_filter_scope_reader reader;
+    bool resolved = false;
+
+    if (index_relation == NULL || heap_relation == NULL || root == NULL ||
+        filters == NULL || bitmap_out == NULL ||
+        document_slot_count_out == NULL ||
+        allowed_document_count_out == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 scope filter request")));
+    }
+    *bitmap_out = NULL;
+    *document_slot_count_out = 0;
+    *allowed_document_count_out = 0;
+    ii42_filter_scope_reader_init(&reader);
+    PG_TRY();
+    {
+        if (ii42_filter_scope_reader_open(&reader, index_relation, root))
+        {
+            resolved = ii42_filter_scope_parse(
+                &reader,
+                heap_relation,
+                filters,
+                bitmap_out,
+                allowed_document_count_out
+            );
+            if (resolved)
+            {
+                *document_slot_count_out = reader.header.document_count;
+            }
+        }
+    }
+    PG_FINALLY();
+    {
+        ii42_filter_scope_reader_free(&reader);
+    }
+    PG_END_TRY();
+    return resolved;
 }

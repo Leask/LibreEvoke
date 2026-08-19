@@ -974,6 +974,7 @@ static bool ii42_am_try_shared_resident_fold_search(
     const bool *query_prefixes,
     size_t query_len,
     bool numeric_source,
+    const ii42_page_query_filter *filter,
     size_t requested_k,
     Snapshot visibility_snapshot,
     ii42_search_state *state_out,
@@ -1254,6 +1255,20 @@ static void ii42_am_attach_page_native_document_lengths(
     const ii42_am_meta_page *meta,
     ii42_segment_query_context *context,
     ii42_am_preload_lease *lease
+);
+static void ii42_am_attach_page_native_document_tid_lookup(
+    Relation index_relation,
+    const ii42_am_meta_page *meta,
+    const ii42_segment_query_context *context,
+    ii42_am_preload_lease *lease,
+    const uint64 **tid_keys_out,
+    const uint32 **document_slots_out,
+    uint32 *entry_count_out
+);
+static void ii42_am_prewarm_page_native_document_tid_lookup(
+    Relation index_relation,
+    const ii42_am_meta_page *meta,
+    const ii42_segment_read_root *root
 );
 static void ii42_am_require_exact_bm25_index(Relation indexRelation);
 static text *ii42_am_describe_relation(Relation indexRelation);
@@ -2020,11 +2035,13 @@ ii42_am_prewarm_unified_generation(
     ii42_segment_storage_snapshot snapshot;
     ii42_segment_read_root root;
     ii42_am_resident_fold_publish_result publish_result;
+    ii42_am_preload_status preload_status;
     ii42_am_preload_reservation reservation = {0};
     ii42_am_preload_reserve_result reserve_result;
     Size resident_size = 0;
     uint64 relation_bytes;
     uint64 arena_bytes;
+    bool resident_fold_admitted = false;
     bool resident = false;
     bool loading = false;
     bool marker_published = false;
@@ -2070,13 +2087,40 @@ ii42_am_prewarm_unified_generation(
     {
         return II42_AM_AUTO_PRELOAD_BUSY;
     }
+    ii42_am_preload_exact_state(
+        indexRelation,
+        meta,
+        II42_AM_PRELOAD_UNIFIED_WARM,
+        &resident,
+        &loading
+    );
+    if (resident)
+    {
+        return II42_AM_AUTO_PRELOAD_NONE;
+    }
+    if (loading)
+    {
+        return II42_AM_AUTO_PRELOAD_BUSY;
+    }
     relation_bytes = (uint64) RelationGetNumberOfBlocks(indexRelation) *
         BLCKSZ;
     arena_bytes = (uint64) ii42_am_preload_configured_mb() *
         1024ULL * 1024ULL;
+    if (relation_bytes <= arena_bytes)
+    {
+        ii42_am_preload_status_snapshot(
+            indexRelation,
+            meta,
+            (Size) relation_bytes,
+            &preload_status
+        );
+        resident_fold_admitted =
+            preload_status.admission_state ==
+                II42_AM_PRELOAD_ADMISSION_ADMISSIBLE;
+    }
     if (root.active_l0.record_count == 0 &&
         root.pending_l0.record_count == 0 &&
-        relation_bytes <= arena_bytes)
+        resident_fold_admitted)
     {
         ii42_segment_storage_snapshot_init(&snapshot);
         PG_TRY();
@@ -2122,6 +2166,15 @@ ii42_am_prewarm_unified_generation(
         }
     }
     (void) resident_size;
+    /*
+     * A resident fold already owns a compact slot-to-TID projection.  Only
+     * page-native generations need the inverse lookup used by filtered top-k.
+     */
+    ii42_am_prewarm_page_native_document_tid_lookup(
+        indexRelation,
+        meta,
+        &root
+    );
     ii42_am_preload_exact_state(
         indexRelation,
         meta,
@@ -5255,6 +5308,7 @@ ii42_am_runtime_signature_for_contract(
     bool sae_enabled;
     Oid source_type;
     int natts;
+    int scope_natts;
     const char *model_path = NULL;
     const char *runtime_precision = NULL;
     char checkout_signature[II42_CHECKOUT_SIGNATURE_HEX_LEN + 1];
@@ -5279,6 +5333,7 @@ ii42_am_runtime_signature_for_contract(
     }
     source_type = ii42_am_source_type(indexRelation);
     natts = ii42_am_index_natts(indexRelation);
+    scope_natts = ii42_am_index_scope_natts(indexRelation);
     sae_enabled = ii42_am_sae_enabled(indexRelation);
     initStringInfo(&contract);
     appendStringInfo(
@@ -5289,6 +5344,33 @@ ii42_am_runtime_signature_for_contract(
         source_type,
         natts
     );
+    if (scope_natts > 0)
+    {
+        appendStringInfo(&contract, "scope_natts=%d;", scope_natts);
+        for (int scope_index = natts;
+             scope_index < ii42_am_index_total_natts(indexRelation);
+             scope_index++)
+        {
+            Form_pg_attribute attribute = TupleDescAttr(
+                indexRelation->rd_att,
+                scope_index
+            );
+
+            appendStringInfo(
+                &contract,
+                "scope=%d:%u:%u:%d:",
+                indexRelation->rd_index->indkey.values[scope_index],
+                attribute->atttypid,
+                attribute->attcollation,
+                attribute->atttypmod
+            );
+            ii42_am_append_contract_string(
+                &contract,
+                "name",
+                NameStr(attribute->attname)
+            );
+        }
+    }
 
     if (sae_enabled)
     {
@@ -34020,6 +34102,7 @@ ii42_index_runtime_state(PG_FUNCTION_ARGS)
     int shared_preload_hot_fold_entries = 0;
     int shared_preload_resident_fold_entries = 0;
     int shared_preload_document_length_entries = 0;
+    int shared_preload_document_tid_lookup_entries = 0;
     int shared_preload_validated_page_entries = 0;
     bool shared_hot_fold_current = false;
     bool shared_hot_fold_loading = false;
@@ -34160,6 +34243,8 @@ ii42_index_runtime_state(PG_FUNCTION_ARGS)
         (int) preload_status.resident_fold_entries;
     shared_preload_document_length_entries =
         (int) preload_status.document_length_entries;
+    shared_preload_document_tid_lookup_entries =
+        (int) preload_status.document_tid_lookup_entries;
     shared_preload_validated_page_entries =
         (int) preload_status.validated_page_entries;
     shared_hot_fold_current = preload_status.hot_fold_current;
@@ -34321,6 +34406,7 @@ ii42_index_runtime_state(PG_FUNCTION_ARGS)
         "shared_preload_hot_fold_entries=%d, "
         "shared_preload_resident_fold_entries=%d, "
         "shared_preload_document_length_entries=%d, "
+        "shared_preload_document_tid_lookup_entries=%d, "
         "shared_preload_validated_page_entries=%d, "
         "shared_hot_fold_current=%s, "
         "shared_hot_fold_loading=%s, "
@@ -34404,6 +34490,7 @@ ii42_index_runtime_state(PG_FUNCTION_ARGS)
         shared_preload_hot_fold_entries,
         shared_preload_resident_fold_entries,
         shared_preload_document_length_entries,
+        shared_preload_document_tid_lookup_entries,
         shared_preload_validated_page_entries,
         shared_hot_fold_current ? "true" : "false",
         shared_hot_fold_loading ? "true" : "false",
@@ -36866,6 +36953,13 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
                 &cleanup->allowed_document_bitmap,
                 &cleanup->filter
             );
+            /*
+             * This superuser-only probe receives index-local slots from its
+             * test fixture. Treat that explicit snapshot set like the
+             * production TID resolver's already verified membership bitmap so
+             * filtered accelerator implementations are exercised here.
+             */
+            cleanup->filter.live_membership_verified = true;
             cleanup->filter_active = true;
             if ((uint64) requested_k >
                 cleanup->filter.allowed_document_count)
@@ -38487,7 +38581,7 @@ ii42_handler(PG_FUNCTION_ARGS)
     amroutine->ampredlocks = false;
     amroutine->amcanparallel = false;
     amroutine->amcanbuildparallel = false;
-    amroutine->amcaninclude = false;
+    amroutine->amcaninclude = true;
     amroutine->amusemaintenanceworkmem = true;
     amroutine->amsummarizing = false;
     amroutine->amparallelvacuumoptions = 0;
@@ -42563,6 +42657,7 @@ typedef struct ii42_am_page_native_search_cleanup
     ii42_topk_result ranked;
     ii42_am_visibility_ctx visibility;
     ii42_am_preload_lease document_lengths_lease;
+    ii42_am_preload_lease document_tid_lookup_lease;
     ii42_am_preload_lease validated_pages_lease;
     uint32_t *resolved_query_ids;
     uint32_t *expanded_query_ids;
@@ -42571,28 +42666,24 @@ typedef struct ii42_am_page_native_search_cleanup
     size_t l0_prefix_term_count;
     struct
     {
-        Relation index_relation;
-        const ii42_segment_query_context *context;
-        const ii42_page_query_l0_projection *projection;
         const uint64 *keys;
+        uint64 *hash_keys;
         ii42_am_resident_fold_view resident_view;
         const ItemPointerData *resident_document_tids;
+        const uint64 *resident_lookup_keys;
+        const uint32 *resident_lookup_document_slots;
         size_t key_count;
-        struct ii42_am_tid_filter_cache_entry *cache;
-        size_t cache_capacity;
+        size_t hash_capacity;
         uint64 document_slot_count;
         uint32 resident_document_count;
+        uint32 resident_lookup_count;
     } tid_filter;
+    uint8 *allowed_document_bitmap;
+    size_t allowed_document_bitmap_bytes;
     ii42_page_query_filter resolved_filter;
     uint64 result_projection_bytes;
     bool visibility_started;
 } ii42_am_page_native_search_cleanup;
-
-typedef struct ii42_am_tid_filter_cache_entry
-{
-    uint32 document_slot;
-    uint8 state;
-} ii42_am_tid_filter_cache_entry;
 
 typedef struct ii42_am_ranked_document_ref
 {
@@ -42600,89 +42691,6 @@ typedef struct ii42_am_ranked_document_ref
     uint32 rank;
     uint32 block_id;
 } ii42_am_ranked_document_ref;
-
-#define II42_AM_TID_FILTER_CACHE_MIN UINT64_C(1024)
-#define II42_AM_TID_FILTER_CACHE_MAX UINT64_C(65536)
-
-static size_t
-ii42_am_tid_filter_cache_capacity(size_t allowed_tid_count)
-{
-    size_t capacity = (size_t) II42_AM_TID_FILTER_CACHE_MIN;
-
-    while (capacity < (size_t) II42_AM_TID_FILTER_CACHE_MAX &&
-           allowed_tid_count > capacity / 8)
-    {
-        capacity *= 2;
-    }
-    return capacity;
-}
-
-static bool
-ii42_am_page_native_document_tid(
-    Relation indexRelation,
-    const ii42_segment_query_context *context,
-    const ii42_page_query_l0_projection *projection,
-    uint32 document_slot,
-    ItemPointerData *tid_out
-)
-{
-    const ii42_page_query_l0_document *projected_document;
-    uint32 heap_block;
-    uint16 heap_offset;
-
-    projected_document = ii42_page_query_l0_find_document(
-        projection,
-        document_slot
-    );
-    if (projected_document != NULL &&
-        projected_document->shadows_immutable)
-    {
-        if (!projected_document->live)
-        {
-            return false;
-        }
-        heap_block = projected_document->heap_block;
-        heap_offset = projected_document->heap_offset;
-    }
-    else
-    {
-        ii42_document_cow_record record;
-
-        if ((uint64) document_slot >=
-            context->manifest.document_slot_count)
-        {
-            ereport(
-                ERROR,
-                (errmsg("ii42 page-native document slot is out of range"))
-            );
-        }
-        ii42_segment_pages_load_document_record(
-            indexRelation,
-            &context->root,
-            &context->manifest,
-            document_slot,
-            &record
-        );
-        if ((record.version.flags &
-             II42_DOCUMENT_VERSION_FLAG_ABORTED_HOLE) != 0 ||
-            record.retirement.retirement_sequence != 0)
-        {
-            return false;
-        }
-        heap_block = record.version.heap_block;
-        heap_offset = record.version.heap_offset;
-    }
-    if (heap_offset == InvalidOffsetNumber)
-    {
-        ereport(ERROR, (errmsg("invalid ii42 page-native heap TID")));
-    }
-    ItemPointerSet(
-        tid_out,
-        (BlockNumber) heap_block,
-        (OffsetNumber) heap_offset
-    );
-    return true;
-}
 
 static int
 ii42_am_compare_ranked_document_refs(const void *left, const void *right)
@@ -42736,6 +42744,339 @@ ii42_am_document_record_tid(
         (OffsetNumber) record->version.heap_offset
     );
     return true;
+}
+
+#define II42_AM_DOCUMENT_TID_LOOKUP_MAGIC UINT32_C(0x4934544c)
+#define II42_AM_DOCUMENT_TID_LOOKUP_VERSION UINT32_C(1)
+
+typedef struct ii42_am_document_tid_lookup_header
+{
+    uint32 magic;
+    uint32 version;
+    uint32 entry_count;
+    uint32 reserved;
+} ii42_am_document_tid_lookup_header;
+
+typedef struct ii42_am_document_tid_lookup_pair
+{
+    uint64 tid_key;
+    uint32 document_slot;
+} ii42_am_document_tid_lookup_pair;
+
+typedef struct ii42_am_document_tid_lookup_build
+{
+    ii42_am_document_tid_lookup_pair *pairs;
+    uint64 document_slot_count;
+    uint64 next_document_slot;
+    uint32 pair_capacity;
+    uint32 pair_count;
+    bool valid;
+} ii42_am_document_tid_lookup_build;
+
+static int
+ii42_am_compare_document_tid_lookup_pairs(
+    const void *left,
+    const void *right
+)
+{
+    const ii42_am_document_tid_lookup_pair *a = left;
+    const ii42_am_document_tid_lookup_pair *b = right;
+
+    if (a->tid_key != b->tid_key)
+    {
+        return a->tid_key < b->tid_key ? -1 : 1;
+    }
+    return a->document_slot < b->document_slot
+        ? -1
+        : a->document_slot > b->document_slot;
+}
+
+static void
+ii42_am_collect_document_tid_lookup(
+    void *context,
+    const ii42_document_cow_record *document
+)
+{
+    ii42_am_document_tid_lookup_build *build = context;
+    ItemPointerData tid;
+
+    if (build == NULL || document == NULL || !build->valid)
+    {
+        return;
+    }
+    if (build->next_document_slot >= build->document_slot_count ||
+        document->version.document_slot != build->next_document_slot)
+    {
+        build->valid = false;
+        return;
+    }
+    ItemPointerSetInvalid(&tid);
+    if (ii42_am_document_record_tid(
+            document,
+            (uint32) build->next_document_slot,
+            &tid))
+    {
+        if (build->pair_count >= build->pair_capacity)
+        {
+            build->valid = false;
+            return;
+        }
+        build->pairs[build->pair_count].tid_key =
+            ii42_am_tid_filter_key(&tid);
+        build->pairs[build->pair_count].document_slot =
+            (uint32) build->next_document_slot;
+        build->pair_count++;
+    }
+    build->next_document_slot++;
+}
+
+static void
+ii42_am_attach_page_native_document_tid_lookup(
+    Relation index_relation,
+    const ii42_am_meta_page *meta,
+    const ii42_segment_query_context *context,
+    ii42_am_preload_lease *lease,
+    const uint64 **tid_keys_out,
+    const uint32 **document_slots_out,
+    uint32 *entry_count_out
+)
+{
+    ii42_am_preload_reservation reservation;
+    ii42_am_preload_reserve_result reserve_result;
+    uint64 document_slot_count;
+    uint64 visible_document_count;
+    Size payload_size;
+    Size key_bytes;
+    Size slot_bytes;
+    bool complete = false;
+
+    *tid_keys_out = NULL;
+    *document_slots_out = NULL;
+    *entry_count_out = 0;
+    if (index_relation == NULL || meta == NULL || context == NULL ||
+        lease == NULL)
+    {
+        return;
+    }
+    document_slot_count = context->manifest.document_slot_count;
+    visible_document_count = context->manifest.visible_document_count;
+    if (document_slot_count == 0 || document_slot_count > UINT32_MAX ||
+        visible_document_count == 0 ||
+        visible_document_count > UINT32_MAX ||
+        visible_document_count >
+            (SIZE_MAX - sizeof(ii42_am_document_tid_lookup_header)) /
+                (sizeof(uint64) + sizeof(uint32)) ||
+        visible_document_count >
+            MaxAllocSize / sizeof(ii42_am_document_tid_lookup_pair) ||
+        context->root.active_l0.record_count != 0 ||
+        context->root.pending_l0.record_count != 0)
+    {
+        return;
+    }
+    key_bytes = (Size) visible_document_count * sizeof(uint64);
+    slot_bytes = (Size) visible_document_count * sizeof(uint32);
+    payload_size = sizeof(ii42_am_document_tid_lookup_header) +
+        key_bytes + slot_bytes;
+    if (ii42_am_preload_attach(
+            index_relation,
+            meta,
+            II42_AM_PRELOAD_DOCUMENT_TID_LOOKUP,
+            lease))
+    {
+        const char *payload = ii42_am_preload_lease_payload(lease);
+        const ii42_am_document_tid_lookup_header *header =
+            (const ii42_am_document_tid_lookup_header *) payload;
+
+        if (ii42_am_preload_lease_payload_size(lease) == payload_size &&
+            header->magic == II42_AM_DOCUMENT_TID_LOOKUP_MAGIC &&
+            header->version == II42_AM_DOCUMENT_TID_LOOKUP_VERSION &&
+            header->entry_count == (uint32) visible_document_count &&
+            header->reserved == 0)
+        {
+            *tid_keys_out = (const uint64 *) (payload + sizeof(*header));
+            *document_slots_out = (const uint32 *)
+                (payload + sizeof(*header) + key_bytes);
+            *entry_count_out = header->entry_count;
+            return;
+        }
+        ii42_am_preload_lease_release(lease);
+        ii42_am_preload_retire_exact(
+            index_relation,
+            meta,
+            II42_AM_PRELOAD_DOCUMENT_TID_LOOKUP
+        );
+    }
+    reserve_result = ii42_am_preload_reserve(
+        index_relation,
+        meta,
+        II42_AM_PRELOAD_DOCUMENT_TID_LOOKUP,
+        payload_size,
+        &reservation
+    );
+    if (reserve_result != II42_AM_PRELOAD_RESERVE_NEW)
+    {
+        return;
+    }
+    PG_TRY();
+    {
+        ii42_segment_query_document_reader reader;
+        ii42_am_document_tid_lookup_build build;
+        ii42_am_document_tid_lookup_header *header;
+        char *payload = ii42_am_preload_reservation_payload(&reservation);
+        uint64 *tid_keys;
+        uint32 *document_slots;
+
+        memset(&reader, 0, sizeof(reader));
+        memset(&build, 0, sizeof(build));
+        build.pairs = palloc(
+            (Size) visible_document_count * sizeof(*build.pairs)
+        );
+        build.document_slot_count = document_slot_count;
+        build.pair_capacity = (uint32) visible_document_count;
+        build.valid = true;
+        ii42_segment_pages_visit_query_document_records(
+            index_relation,
+            context,
+            &reader,
+            ii42_am_collect_document_tid_lookup,
+            &build
+        );
+        complete = build.valid &&
+            build.next_document_slot == document_slot_count &&
+            build.pair_count == build.pair_capacity;
+        if (complete)
+        {
+            qsort(
+                build.pairs,
+                build.pair_count,
+                sizeof(*build.pairs),
+                ii42_am_compare_document_tid_lookup_pairs
+            );
+            for (uint32 pair_index = 1;
+                 pair_index < build.pair_count;
+                 pair_index++)
+            {
+                if (build.pairs[pair_index - 1].tid_key ==
+                    build.pairs[pair_index].tid_key)
+                {
+                    complete = false;
+                    break;
+                }
+            }
+        }
+        if (complete)
+        {
+            header = (ii42_am_document_tid_lookup_header *) payload;
+            tid_keys = (uint64 *) (payload + sizeof(*header));
+            document_slots = (uint32 *)
+                (payload + sizeof(*header) + key_bytes);
+            header->magic = II42_AM_DOCUMENT_TID_LOOKUP_MAGIC;
+            header->version = II42_AM_DOCUMENT_TID_LOOKUP_VERSION;
+            header->entry_count = build.pair_count;
+            header->reserved = 0;
+            for (uint32 pair_index = 0;
+                 pair_index < build.pair_count;
+                 pair_index++)
+            {
+                tid_keys[pair_index] = build.pairs[pair_index].tid_key;
+                document_slots[pair_index] =
+                    build.pairs[pair_index].document_slot;
+            }
+        }
+        pfree(build.pairs);
+    }
+    PG_CATCH();
+    {
+        ii42_am_preload_reservation_abort(&reservation);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+    if (!complete)
+    {
+        ii42_am_preload_reservation_abort(&reservation);
+        return;
+    }
+    if (!ii42_am_preload_reservation_commit(&reservation))
+    {
+        return;
+    }
+    if (ii42_am_preload_attach(
+            index_relation,
+            meta,
+            II42_AM_PRELOAD_DOCUMENT_TID_LOOKUP,
+            lease))
+    {
+        const char *payload = ii42_am_preload_lease_payload(lease);
+        const ii42_am_document_tid_lookup_header *header =
+            (const ii42_am_document_tid_lookup_header *) payload;
+
+        if (ii42_am_preload_lease_payload_size(lease) == payload_size &&
+            header->magic == II42_AM_DOCUMENT_TID_LOOKUP_MAGIC &&
+            header->version == II42_AM_DOCUMENT_TID_LOOKUP_VERSION &&
+            header->entry_count == (uint32) visible_document_count &&
+            header->reserved == 0)
+        {
+            *tid_keys_out = (const uint64 *) (payload + sizeof(*header));
+            *document_slots_out = (const uint32 *)
+                (payload + sizeof(*header) + key_bytes);
+            *entry_count_out = header->entry_count;
+            return;
+        }
+        ii42_am_preload_lease_release(lease);
+        ii42_am_preload_retire_exact(
+            index_relation,
+            meta,
+            II42_AM_PRELOAD_DOCUMENT_TID_LOOKUP
+        );
+    }
+}
+
+static void
+ii42_am_prewarm_page_native_document_tid_lookup(
+    Relation index_relation,
+    const ii42_am_meta_page *meta,
+    const ii42_segment_read_root *root
+)
+{
+    ii42_segment_query_context context;
+    ii42_am_preload_lease lease = {0};
+    const uint64 *tid_keys = NULL;
+    const uint32 *document_slots = NULL;
+    uint32 entry_count = 0;
+
+    if (index_relation == NULL || meta == NULL || root == NULL ||
+        !ii42_am_preload_available())
+    {
+        return;
+    }
+    ii42_segment_query_context_init(&context);
+    PG_TRY();
+    {
+        ii42_segment_pages_load_query_context(
+            index_relation,
+            root,
+            &context
+        );
+        ii42_am_attach_page_native_document_tid_lookup(
+            index_relation,
+            meta,
+            &context,
+            &lease,
+            &tid_keys,
+            &document_slots,
+            &entry_count
+        );
+    }
+    PG_FINALLY();
+    {
+        ii42_am_preload_lease_release(&lease);
+        ii42_segment_query_context_free(&context);
+    }
+    PG_END_TRY();
+
+    (void) tid_keys;
+    (void) document_slots;
+    (void) entry_count;
 }
 
 /*
@@ -42877,54 +43218,44 @@ ii42_am_resolve_page_native_ranked_tids(
 }
 
 static bool
-ii42_am_page_native_tid_allowed(void *context, uint32 document_slot)
+ii42_am_tid_filter_contains(
+    const ii42_am_page_native_search_cleanup *cleanup,
+    const ItemPointerData *tid
+)
 {
-    ii42_am_page_native_search_cleanup *cleanup = context;
-    ItemPointerData tid;
-    ii42_am_tid_filter_cache_entry *entry;
     uint64 key;
     size_t low = 0;
     size_t high;
 
-    if (cleanup == NULL || cleanup->tid_filter.keys == NULL)
+    if (cleanup == NULL || tid == NULL || !ItemPointerIsValid(tid) ||
+        cleanup->tid_filter.keys == NULL)
     {
         return false;
     }
-    if ((uint64) document_slot >= cleanup->tid_filter.document_slot_count ||
-        cleanup->tid_filter.cache == NULL ||
-        cleanup->tid_filter.cache_capacity == 0)
+    key = ii42_am_tid_filter_key(tid);
+    if (cleanup->tid_filter.hash_keys != NULL &&
+        cleanup->tid_filter.hash_capacity > 0)
     {
-        return false;
-    }
-    entry = &cleanup->tid_filter.cache[
-        (document_slot * UINT32_C(2654435761)) &
-        (cleanup->tid_filter.cache_capacity - 1)
-    ];
-    if (entry->state != 0 && entry->document_slot == document_slot)
-    {
-        return entry->state == 2;
-    }
-    entry->document_slot = document_slot;
-    entry->state = 1;
-    if (cleanup->tid_filter.resident_document_tids != NULL &&
-        document_slot < cleanup->tid_filter.resident_document_count)
-    {
-        tid = cleanup->tid_filter.resident_document_tids[document_slot];
-        if (!ItemPointerIsValid(&tid))
+        size_t mask = cleanup->tid_filter.hash_capacity - 1;
+        size_t slot;
+        uint64 mixed = key;
+
+        mixed ^= mixed >> 33;
+        mixed *= UINT64_C(0xff51afd7ed558ccd);
+        mixed ^= mixed >> 33;
+        mixed *= UINT64_C(0xc4ceb9fe1a85ec53);
+        mixed ^= mixed >> 33;
+        slot = (size_t) mixed & mask;
+        while (cleanup->tid_filter.hash_keys[slot] != UINT64_MAX)
         {
-            return false;
+            if (cleanup->tid_filter.hash_keys[slot] == key)
+            {
+                return true;
+            }
+            slot = (slot + 1) & mask;
         }
-    }
-    else if (!ii42_am_page_native_document_tid(
-            cleanup->tid_filter.index_relation,
-            cleanup->tid_filter.context,
-            cleanup->tid_filter.projection,
-            document_slot,
-            &tid))
-    {
         return false;
     }
-    key = ii42_am_tid_filter_key(&tid);
     high = cleanup->tid_filter.key_count;
     while (low < high)
     {
@@ -42940,13 +43271,258 @@ ii42_am_page_native_tid_allowed(void *context, uint32 document_slot)
             high = middle;
         }
     }
-    if (low < cleanup->tid_filter.key_count &&
-        cleanup->tid_filter.keys[low] == key)
+    return low < cleanup->tid_filter.key_count &&
+        cleanup->tid_filter.keys[low] == key;
+}
+
+static void
+ii42_am_tid_filter_build_hash(
+    ii42_am_page_native_search_cleanup *cleanup
+)
+{
+    size_t capacity = 1;
+    size_t required;
+
+    if (cleanup == NULL || cleanup->tid_filter.keys == NULL ||
+        cleanup->tid_filter.key_count == 0 ||
+        cleanup->tid_filter.key_count > SIZE_MAX / 2)
     {
-        entry->state = 2;
-        return true;
+        return;
     }
-    return false;
+    required = cleanup->tid_filter.key_count * 2;
+    while (capacity < required)
+    {
+        if (capacity > SIZE_MAX / 2)
+        {
+            return;
+        }
+        capacity *= 2;
+    }
+    if (capacity > MaxAllocSize / sizeof(uint64))
+    {
+        return;
+    }
+    cleanup->tid_filter.hash_keys = palloc(
+        capacity * sizeof(uint64)
+    );
+    cleanup->tid_filter.hash_capacity = capacity;
+    memset(
+        cleanup->tid_filter.hash_keys,
+        0xff,
+        capacity * sizeof(uint64)
+    );
+    for (size_t key_index = 0;
+         key_index < cleanup->tid_filter.key_count;
+         key_index++)
+    {
+        uint64 key = cleanup->tid_filter.keys[key_index];
+        uint64 mixed = key;
+        size_t slot;
+        size_t mask = capacity - 1;
+
+        mixed ^= mixed >> 33;
+        mixed *= UINT64_C(0xff51afd7ed558ccd);
+        mixed ^= mixed >> 33;
+        mixed *= UINT64_C(0xc4ceb9fe1a85ec53);
+        mixed ^= mixed >> 33;
+        slot = (size_t) mixed & mask;
+        while (cleanup->tid_filter.hash_keys[slot] != UINT64_MAX)
+        {
+            slot = (slot + 1) & mask;
+        }
+        cleanup->tid_filter.hash_keys[slot] = key;
+    }
+}
+
+static void
+ii42_am_tid_filter_mark_slot(
+    ii42_am_page_native_search_cleanup *cleanup,
+    uint32 document_slot
+)
+{
+    uint8 mask;
+
+    if (cleanup == NULL ||
+        (uint64) document_slot >= cleanup->tid_filter.document_slot_count)
+    {
+        return;
+    }
+    mask = (uint8) (UINT8_C(1) << (document_slot & UINT32_C(7)));
+    if ((cleanup->allowed_document_bitmap[document_slot >> 3] & mask) == 0)
+    {
+        cleanup->allowed_document_bitmap[document_slot >> 3] |= mask;
+        cleanup->resolved_filter.allowed_document_count++;
+    }
+}
+
+static void
+ii42_am_tid_filter_mark_document(
+    ii42_am_page_native_search_cleanup *cleanup,
+    uint32 document_slot,
+    const ItemPointerData *tid
+)
+{
+    if (ii42_am_tid_filter_contains(cleanup, tid))
+    {
+        ii42_am_tid_filter_mark_slot(cleanup, document_slot);
+    }
+}
+
+static void
+ii42_am_tid_filter_visit_document(
+    void *context,
+    const ii42_document_cow_record *record
+)
+{
+    ii42_am_page_native_search_cleanup *cleanup = context;
+    const ii42_page_query_l0_document *projected_document;
+    ItemPointerData tid;
+    uint32 document_slot;
+
+    if (cleanup == NULL || record == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 filtered document scan")));
+    }
+    document_slot = record->version.document_slot;
+    projected_document = ii42_page_query_l0_find_document(
+        &cleanup->projection,
+        document_slot
+    );
+    if (projected_document != NULL &&
+        projected_document->shadows_immutable)
+    {
+        return;
+    }
+    if (ii42_am_document_record_tid(record, document_slot, &tid))
+    {
+        ii42_am_tid_filter_mark_document(cleanup, document_slot, &tid);
+    }
+}
+
+static void
+ii42_am_resolve_page_native_tid_filter(
+    Relation index_relation,
+    ii42_am_page_native_search_cleanup *cleanup
+)
+{
+    uint64 document_slot_count;
+    uint64 bitmap_bytes;
+
+    if (index_relation == NULL || cleanup == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 TID filter resolution")));
+    }
+    document_slot_count = cleanup->tid_filter.document_slot_count;
+    bitmap_bytes = (document_slot_count + UINT64_C(7)) >> 3;
+    if (bitmap_bytes > (uint64) MaxAllocSize)
+    {
+        ereport(ERROR, (errmsg("ii42 TID filter bitmap is too large")));
+    }
+    cleanup->allowed_document_bitmap_bytes = (size_t) Max(
+        bitmap_bytes,
+        UINT64_C(1)
+    );
+    cleanup->allowed_document_bitmap = palloc0(
+        cleanup->allowed_document_bitmap_bytes
+    );
+    cleanup->resolved_filter.allowed_document_bitmap =
+        cleanup->allowed_document_bitmap;
+    cleanup->resolved_filter.document_slot_count = document_slot_count;
+    cleanup->resolved_filter.allowed_document_count = 0;
+    cleanup->resolved_filter.live_membership_verified = true;
+
+    if (cleanup->tid_filter.key_count == 0)
+    {
+        return;
+    }
+    if (cleanup->tid_filter.resident_lookup_keys != NULL &&
+        cleanup->tid_filter.resident_lookup_document_slots != NULL)
+    {
+        for (size_t key_index = 0;
+             key_index < cleanup->tid_filter.key_count;
+             key_index++)
+        {
+            uint64 key = cleanup->tid_filter.keys[key_index];
+            size_t low = 0;
+            size_t high = cleanup->tid_filter.resident_lookup_count;
+
+            while (low < high)
+            {
+                size_t middle = low + (high - low) / 2;
+                uint64 candidate =
+                    cleanup->tid_filter.resident_lookup_keys[middle];
+
+                if (candidate < key)
+                {
+                    low = middle + 1;
+                }
+                else
+                {
+                    high = middle;
+                }
+            }
+            if (low < cleanup->tid_filter.resident_lookup_count &&
+                cleanup->tid_filter.resident_lookup_keys[low] == key)
+            {
+                ii42_am_tid_filter_mark_slot(
+                    cleanup,
+                    cleanup->tid_filter.resident_lookup_document_slots[low]
+                );
+            }
+        }
+    }
+    else if (cleanup->tid_filter.resident_document_tids != NULL)
+    {
+        ii42_am_tid_filter_build_hash(cleanup);
+        for (uint32 document_slot = 0;
+             document_slot < cleanup->tid_filter.resident_document_count;
+             document_slot++)
+        {
+            ii42_am_tid_filter_mark_document(
+                cleanup,
+                document_slot,
+                &cleanup->tid_filter.resident_document_tids[document_slot]
+            );
+        }
+    }
+    else
+    {
+        ii42_am_tid_filter_build_hash(cleanup);
+        ii42_segment_pages_visit_query_document_records(
+            index_relation,
+            &cleanup->context,
+            &cleanup->document_reader,
+            ii42_am_tid_filter_visit_document,
+            cleanup
+        );
+    }
+    for (size_t document_index = 0;
+         document_index < cleanup->projection.document_count;
+         document_index++)
+    {
+        const ii42_page_query_l0_document *document =
+            &cleanup->projection.documents[document_index];
+        ItemPointerData tid;
+
+        if (!document->live || !document->shadows_immutable)
+        {
+            continue;
+        }
+        if (document->heap_offset == InvalidOffsetNumber)
+        {
+            ereport(ERROR, (errmsg("invalid ii42 page-native heap TID")));
+        }
+        ItemPointerSet(
+            &tid,
+            (BlockNumber) document->heap_block,
+            (OffsetNumber) document->heap_offset
+        );
+        ii42_am_tid_filter_mark_document(
+            cleanup,
+            document->document_slot,
+            &tid
+        );
+    }
 }
 
 static void
@@ -43533,6 +44109,7 @@ ii42_am_page_native_search_cleanup_free(
     }
     ii42_am_preload_lease_release(&cleanup->validated_pages_lease);
     ii42_am_preload_lease_release(&cleanup->document_lengths_lease);
+    ii42_am_preload_lease_release(&cleanup->document_tid_lookup_lease);
     ii42_am_resident_fold_view_release(
         &cleanup->tid_filter.resident_view
     );
@@ -43568,11 +44145,17 @@ ii42_am_page_native_search_cleanup_free(
         cleanup->l0_prefix_terms = NULL;
         cleanup->l0_prefix_term_count = 0;
     }
-    if (cleanup->tid_filter.cache != NULL)
+    if (cleanup->allowed_document_bitmap != NULL)
     {
-        pfree(cleanup->tid_filter.cache);
-        cleanup->tid_filter.cache = NULL;
-        cleanup->tid_filter.cache_capacity = 0;
+        pfree(cleanup->allowed_document_bitmap);
+        cleanup->allowed_document_bitmap = NULL;
+        cleanup->allowed_document_bitmap_bytes = 0;
+    }
+    if (cleanup->tid_filter.hash_keys != NULL)
+    {
+        pfree(cleanup->tid_filter.hash_keys);
+        cleanup->tid_filter.hash_keys = NULL;
+        cleanup->tid_filter.hash_capacity = 0;
     }
     ii42_topk_result_free(&cleanup->ranked);
     ii42_page_query_l0_projection_free(&cleanup->projection);
@@ -43592,6 +44175,7 @@ ii42_am_try_shared_resident_fold_search(
     const bool *query_prefixes,
     size_t query_len,
     bool numeric_source,
+    const ii42_page_query_filter *filter,
     size_t requested_k,
     Snapshot visibility_snapshot,
     ii42_search_state *state_out,
@@ -43605,6 +44189,7 @@ ii42_am_try_shared_resident_fold_search(
     uint32_t *resolved_query_ids = NULL;
     const uint32_t *effective_query_ids = query_ids;
     const ItemPointerData *document_tids;
+    size_t document_count;
     size_t wanted_k;
     size_t rank_limit;
     size_t rank_max;
@@ -43617,7 +44202,7 @@ ii42_am_try_shared_resident_fold_search(
     memset(&visibility, 0, sizeof(visibility));
     if (indexRelation == NULL || heapRelation == NULL || meta == NULL ||
         root == NULL || state_out == NULL || trace_out == NULL ||
-        query_len == 0 ||
+        query_len == 0 || filter != NULL ||
         root->active_l0.record_count != 0 ||
         root->pending_l0.record_count != 0)
     {
@@ -43659,7 +44244,10 @@ ii42_am_try_shared_resident_fold_search(
         }
         effective_query_ids = resolved_query_ids;
     }
-    rank_max = ii42_am_resident_fold_document_count(&view);
+    document_count = ii42_am_resident_fold_document_count(&view);
+    rank_max = filter == NULL
+        ? document_count
+        : Min((size_t) filter->allowed_document_count, document_count);
     wanted_k = Min(requested_k, rank_max);
     document_tids = ii42_am_resident_fold_document_tids(&view);
     if (rank_max > 0 && document_tids == NULL)
@@ -43686,15 +44274,32 @@ ii42_am_try_shared_resident_fold_search(
                 ii42_blockmax_stats attempt_stats = {0};
                 ii42_status status;
 
-                status = ii42_am_resident_fold_topk(
-                    &view,
-                    effective_query_ids,
-                    query_weights,
-                    query_len,
-                    rank_limit,
-                    &ranked,
-                    &attempt_stats
-                );
+                if (filter == NULL)
+                {
+                    status = ii42_am_resident_fold_topk(
+                        &view,
+                        effective_query_ids,
+                        query_weights,
+                        query_len,
+                        rank_limit,
+                        &ranked,
+                        &attempt_stats
+                    );
+                }
+                else
+                {
+                    status = ii42_am_resident_fold_topk_filtered(
+                        &view,
+                        effective_query_ids,
+                        query_weights,
+                        query_len,
+                        filter->allowed_document_bitmap,
+                        (size_t) filter->allowed_document_count,
+                        rank_limit,
+                        &ranked,
+                        &attempt_stats
+                    );
+                }
                 if (status != II42_OK)
                 {
                     scoring_failed = true;
@@ -43728,7 +44333,7 @@ ii42_am_try_shared_resident_fold_search(
                     uint32 doc_id = ranked.doc_ids[rank];
                     ItemPointerData visible_tid;
 
-                    if (doc_id >= rank_max ||
+                    if (doc_id >= document_count ||
                         !ii42_am_tid_visible_as(
                             &visibility,
                             &document_tids[doc_id],
@@ -44073,7 +44678,7 @@ ii42_am_prepare_page_native_filtered_search_state_at_root(
     {
         return;
     }
-    if (filter == NULL && allowed_tid_keys == NULL &&
+    if (allowed_tid_keys == NULL &&
         fixed_root == NULL &&
         ii42_am_try_shared_resident_fold_search(
             indexRelation,
@@ -44086,6 +44691,7 @@ ii42_am_prepare_page_native_filtered_search_state_at_root(
             query_prefixes,
             query_len,
             numeric_source,
+            filter,
             requested_k,
             visibility_snapshot,
             state_out,
@@ -44293,8 +44899,6 @@ ii42_am_prepare_page_native_filtered_search_state_at_root(
         {
             uint64 document_slot_count =
                 cleanup->context.root.next_document_slot;
-            size_t cache_capacity =
-                ii42_am_tid_filter_cache_capacity(allowed_tid_count);
 
             if (root.pending_l0.record_count == 0 &&
                 root.active_l0.record_count == 0)
@@ -44309,7 +44913,17 @@ ii42_am_prepare_page_native_filtered_search_state_at_root(
                 {
                     ii42_am_read_meta(indexRelation, &resident_meta);
                 }
-                if (ii42_am_resident_fold_attach(
+                ii42_am_attach_page_native_document_tid_lookup(
+                    indexRelation,
+                    &resident_meta,
+                    &cleanup->context,
+                    &cleanup->document_tid_lookup_lease,
+                    &cleanup->tid_filter.resident_lookup_keys,
+                    &cleanup->tid_filter.resident_lookup_document_slots,
+                    &cleanup->tid_filter.resident_lookup_count
+                );
+                if (cleanup->tid_filter.resident_lookup_keys == NULL &&
+                    ii42_am_resident_fold_attach(
                         indexRelation,
                         &resident_meta,
                         &cleanup->tid_filter.resident_view) &&
@@ -44336,27 +44950,41 @@ ii42_am_prepare_page_native_filtered_search_state_at_root(
                 }
             }
 
-            cleanup->tid_filter.index_relation = indexRelation;
-            cleanup->tid_filter.context = &cleanup->context;
-            cleanup->tid_filter.projection =
-                cleanup->projection.visited_record_count > 0
-                    ? &cleanup->projection
-                    : NULL;
             cleanup->tid_filter.keys = allowed_tid_keys;
             cleanup->tid_filter.key_count = allowed_tid_count;
-            cleanup->tid_filter.cache = palloc0(
-                sizeof(*cleanup->tid_filter.cache) * cache_capacity
-            );
-            cleanup->tid_filter.cache_capacity = cache_capacity;
             cleanup->tid_filter.document_slot_count = document_slot_count;
-            cleanup->resolved_filter.allows_document =
-                ii42_am_page_native_tid_allowed;
-            cleanup->resolved_filter.allows_document_context = cleanup;
-            cleanup->resolved_filter.document_slot_count =
-                document_slot_count;
-            cleanup->resolved_filter.allowed_document_count =
-                (uint64) allowed_tid_count;
+            ii42_am_resolve_page_native_tid_filter(
+                indexRelation,
+                cleanup
+            );
             effective_filter = &cleanup->resolved_filter;
+        }
+        if (effective_filter != NULL && fixed_root != NULL &&
+            root.pending_l0.record_count == 0 &&
+            root.active_l0.record_count == 0)
+        {
+            ii42_am_meta_page resident_meta;
+
+            ii42_am_read_meta(indexRelation, &resident_meta);
+            if (ii42_am_try_shared_resident_fold_search(
+                    indexRelation,
+                    heapRelation,
+                    &resident_meta,
+                    &root,
+                    effective_query_ids,
+                    query_weights,
+                    effective_query_tokens,
+                    effective_query_prefixes,
+                    effective_query_len,
+                    numeric_source,
+                    effective_filter,
+                    requested_k,
+                    visibility_snapshot,
+                    state_out,
+                    trace_out))
+            {
+                goto page_native_done;
+            }
         }
         visible_document_count =
             cleanup->projection.term_count > 0 ||
@@ -44570,14 +45198,10 @@ ii42_am_prepare_page_native_filtered_search_state_at_root(
         );
         if (allowed_tid_keys != NULL)
         {
-            uint64 cache_bytes =
-                (uint64) cleanup->tid_filter.cache_capacity *
-                sizeof(*cleanup->tid_filter.cache);
-
             trace_out->memory_bytes = ii42_u64_saturating_add(
                 trace_out->memory_bytes,
                 ii42_u64_saturating_add(
-                    cache_bytes,
+                    (uint64) cleanup->allowed_document_bitmap_bytes,
                     (uint64) allowed_tid_count * sizeof(uint64)
                 )
             );
@@ -44832,13 +45456,44 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
             }
             else
             {
-                ii42_filter_collect_tid_keys(
-                    cleanup->heap_relation,
-                    PG_GETARG_JSONB_P(9),
-                    &cleanup->allowed_tid_keys,
-                    &cleanup->allowed_tid_count
-                );
-                cleanup->tid_filter_active = true;
+                bool scope_filter_resolved =
+                    ii42_filter_try_scope_bitmap(
+                        cleanup->index_relation,
+                        cleanup->heap_relation,
+                        &root,
+                        PG_GETARG_JSONB_P(9),
+                        &cleanup->allowed_document_bitmap,
+                        &cleanup->filter.document_slot_count,
+                        &cleanup->filter.allowed_document_count
+                    );
+
+                if (scope_filter_resolved)
+                {
+                    cleanup->filter.allowed_document_bitmap =
+                        cleanup->allowed_document_bitmap;
+                    cleanup->filter.live_membership_verified = true;
+                }
+                else
+                {
+                    if (ii42_am_test_setting_enabled(
+                            "ii42.test_require_scope_filter",
+                            "scope filter"))
+                    {
+                        ereport(
+                            ERROR,
+                            (errmsg(
+                                "required ii42 scope filter was unavailable"
+                            ))
+                        );
+                    }
+                    ii42_filter_collect_tid_keys(
+                        cleanup->heap_relation,
+                        PG_GETARG_JSONB_P(9),
+                        &cleanup->allowed_tid_keys,
+                        &cleanup->allowed_tid_count
+                    );
+                    cleanup->tid_filter_active = true;
+                }
             }
             cleanup->filter_active = true;
         }

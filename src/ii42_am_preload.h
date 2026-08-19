@@ -14,7 +14,8 @@ typedef enum ii42_am_preload_kind
     II42_AM_PRELOAD_HOT_FOLD = 5,
     II42_AM_PRELOAD_DOCUMENT_LENGTHS = 6,
     II42_AM_PRELOAD_VALIDATED_PAGES = 7,
-    II42_AM_PRELOAD_RESIDENT_FOLD = 8
+    II42_AM_PRELOAD_RESIDENT_FOLD = 8,
+    II42_AM_PRELOAD_DOCUMENT_TID_LOOKUP = 9
 } ii42_am_preload_kind;
 
 typedef enum ii42_am_preload_reserve_result
@@ -85,6 +86,7 @@ typedef struct ii42_am_preload_status
     uint32 hot_fold_entries;
     uint32 resident_fold_entries;
     uint32 document_length_entries;
+    uint32 document_tid_lookup_entries;
     uint32 validated_page_entries;
     uint64 relation_entry_evictions;
     uint64 relation_entry_eviction_bytes;

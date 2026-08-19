@@ -23,6 +23,13 @@ one logical document. `field_aware = true` preserves field identity for BM25;
 it can also be combined with `sae = true` to preserve both lexical and semantic
 field identity in one unified posting index.
 
+SAE indexes may declare ordinary table columns with PostgreSQL `INCLUDE`.
+Included columns are non-scoring scope dimensions: they do not enter BM25,
+semantic encoding, field weights, or document length. On a converged root,
+exact scalar `eq`/`in`/`range` and array `overlap` predicates can resolve
+through same-root scope postings. Unsupported predicate shapes and any
+linked-L0 state fall back to the exact SQL predicate resolver.
+
 See [Getting Started](getting-started.md) for executable examples of every
 supported product shape.
 
@@ -55,7 +62,7 @@ ii42_search(
 RETURNS SETOF ii42_result_hit
 ```
 
-SAE-enabled indexes expose exact subset-ranking overloads:
+SAE-enabled indexes expose predicate-defined subset-ranking overloads:
 
 ```sql
 ii42_search(
@@ -98,17 +105,24 @@ column specifies exactly one operation: `eq`, `in`, `overlap`, `ilike`,
 patterns; on a string-array column they match individual elements. PostgreSQL
 evaluates the predicate under the active MVCC snapshot and can use ordinary
 B-tree, GIN, BRIN, or suitable trigram/expression indexes on metadata columns.
-II42 then computes top-k inside the matching TIDs. This is predicate pushdown,
-not global top-k followed by SQL filtering. Collection operands are limited to
+For a nonempty `overlap` operand, II42 includes the equivalent
+`cardinality(column) > 0` condition so PostgreSQL can use a matching partial GIN
+index.
+II42 then computes top-k inside the matching TIDs. Predicate membership is exact
+under the statement snapshot; ranking uses the index's normal exact or bounded
+query route. This is predicate pushdown, not global top-k followed by SQL
+filtering. Collection operands are limited to
 4,096 values; use a selective table predicate rather than transporting a large
 application-owned ID list.
 
-The `tid[]` overload remains a low-level exact-set API. Generate TIDs in the
-same statement and do not persist them across table rewrites. Null and empty
-sets return no rows. Filter metadata is not copied into II42, so filtering adds
-no generation, mutation, worker, compaction, or fold lifecycle. The first beta
-reserves exact filtered top-k for SAE-enabled unified indexes; pure BM25
-continues to use PostgreSQL's ordinary predicate path.
+The `tid[]` overload remains a low-level exact-membership API. Generate TIDs in
+the same statement and do not persist them across table rewrites. Null and
+empty sets return no rows. By default filter metadata remains PostgreSQL-owned.
+An SAE index can opt frequently used exact dimensions into its existing root
+with `INCLUDE`; this adds no generation, worker, compaction, or fold lifecycle.
+The first beta reserves predicate-defined filtered top-k for SAE-enabled
+unified indexes; pure BM25 continues to use PostgreSQL's ordinary predicate
+path.
 
 The default overload searches all fields with weight `1.0`. The field-aware
 overload searches the selected unique fields and applies each weight to the
@@ -150,8 +164,8 @@ it and use the shared resident-fold/page-native route.
 
 The caller needs `SELECT` on the indexed table. `ii42_search(...)` rejects
 row-level-security tables and partitioned parent indexes. An explicit TID set
-provides exact subset ranking, but it is not an RLS policy boundary and cannot
-combine independently ranked child corpora into one global top-k.
+provides predicate-defined subset ranking, but it is not an RLS policy boundary
+and cannot combine independently ranked child corpora into one global top-k.
 
 ### Inspect
 

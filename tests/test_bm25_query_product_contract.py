@@ -6,7 +6,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 AM = (ROOT / 'src' / 'ii42_am.c').read_text(encoding='utf-8')
 PRELOAD = (ROOT / 'src' / 'ii42_am_preload.c').read_text(encoding='utf-8')
-INSTALL_SQL = (ROOT / 'sql' / 'ii42--0.2.3.sql').read_text(encoding='utf-8')
+CONTROL_SQL = (ROOT / 'ii42.control').read_text(encoding='utf-8')
+VERSION = CONTROL_SQL.split("default_version = '", 1)[1].split("'", 1)[0]
+INSTALL_SQL = (ROOT / 'sql' / f'ii42--{VERSION}.sql').read_text(
+    encoding='utf-8',
+)
 
 
 def function_body(name: str, next_name: str) -> str:
@@ -143,6 +147,55 @@ def test_obsolete_preload_reservation_cannot_be_republished() -> None:
     assert 'bool\nii42_am_preload_reservation_commit(' in PRELOAD
 
 
+def test_preload_eviction_preserves_higher_priority_relations() -> None:
+    start = PRELOAD.index(
+        '\nii42_am_preload_entry_relation_evictable('
+    )
+    end = PRELOAD.index(
+        '\nii42_am_preload_has_evictable_relation_locked(',
+        start,
+    )
+    eviction = PRELOAD[start:end]
+
+    assert 'entry->auto_preload_priority >' in eviction
+    assert 'ii42_am_auto_preload_priority(index_relation)' in eviction
+    assert eviction.index(
+        'ii42_am_preload_entry_same_generation('
+    ) < eviction.rindex('entry->auto_preload_priority >')
+
+
+def test_resident_fold_materialization_has_admission_preflight() -> None:
+    prewarm = function_body(
+        'ii42_am_prewarm_unified_generation',
+        'ii42_am_cache_ensure_capacity',
+    )
+
+    preflight = prewarm.index('ii42_am_preload_status_snapshot(')
+    materialize = prewarm.index('ii42_segment_pages_load_sealed_snapshot(')
+    assert preflight < materialize
+    assert 'resident_fold_admitted' in prewarm
+    assert 'II42_AM_PRELOAD_ADMISSION_ADMISSIBLE' in prewarm
+    marker_check = prewarm.index('II42_AM_PRELOAD_UNIFIED_WARM')
+    assert marker_check < preflight
+
+
+def test_resident_fold_publication_does_not_rescan_full_payload() -> None:
+    source = (ROOT / 'src' / 'ii42_am_resident_fold.c').read_text()
+    fill_start = source.index('\nii42_am_resident_fold_fill(')
+    fill_end = source.index(
+        '\nii42_am_resident_fold_publish(',
+        fill_start,
+    )
+    fill = source[fill_start:fill_end]
+
+    assert '#define II42_AM_RESIDENT_FOLD_VERSION 2' in source
+    assert 'uint64 reserved;' in source
+    assert 'ii42_am_resident_fold_checksum' not in source
+    assert 'memset(block, 0, block_size)' not in fill
+    assert 'memset(target, 0, sizeof(*target))' in fill
+    assert 'ii42_am_resident_fold_block_valid(block, block_size)' in fill
+
+
 def test_shared_exact_root_fold_precedes_page_native_context_loading() -> None:
     query_path = function_body(
         'ii42_am_prepare_page_native_filtered_search_state_at_root',
@@ -168,10 +221,30 @@ def test_shared_exact_root_fold_precedes_page_native_context_loading() -> None:
     )
 
 
+def test_filtered_search_bypasses_term_major_shared_fold() -> None:
+    resident = function_body(
+        'ii42_am_try_shared_resident_fold_search',
+        'ii42_am_try_shared_hot_fold_search',
+    )
+    query_path = function_body(
+        'ii42_am_prepare_page_native_filtered_search_state_at_root',
+        'ii42_am_prepare_page_native_search_state_at_root',
+    )
+
+    assert 'query_len == 0 || filter != NULL ||' in resident
+    resolved = query_path.index('effective_filter = &cleanup->resolved_filter;')
+    filtered_resident = query_path.index(
+        'ii42_am_try_shared_resident_fold_search(',
+        resolved,
+    )
+    page_topk = query_path.index('ii42_page_query_topk_filtered(')
+    assert resolved < filtered_resident < page_topk
+
+
 def test_page_native_projection_batches_document_block_reads() -> None:
     resolver = function_body(
         'ii42_am_resolve_page_native_ranked_tids',
-        'ii42_am_page_native_tid_allowed',
+        'ii42_am_tid_filter_contains',
     )
 
     assert 'qsort(' in resolver
@@ -199,3 +272,122 @@ def test_readiness_status_does_not_hash_model_artifacts() -> None:
     assert "'model_artifacts_valid', NULL" in status
     assert 'ii42_index_checkout_validate_internal' in audit
     assert 'ii42_index_generation_audit_internal' in audit
+
+
+def test_structured_overlap_exposes_partial_gin_predicate() -> None:
+    source = (ROOT / 'src' / 'ii42_filter.c').read_text()
+
+    assert 'cardinality(source.%s) > 0 AND source.%s && ' in source
+
+
+def test_filtered_bmp_admission_uses_predicate_domain() -> None:
+    source = (ROOT / 'src' / 'ii42_page_query.c').read_text()
+    start = source.index(
+        'if (!ii42_test_force_semantic_bmp &&\n'
+        '        !restrict_to_allowed_blocks &&'
+    )
+    admission = source[start:source.index('{', start)]
+
+    assert '!restrict_to_allowed_blocks' in admission
+    assert 'allowed_superblocks[ref->superblock_id] == 0' in source
+    assert 'allowed_blocks[block_id] == 0' in source
+
+
+def test_filtered_exact_path_prefers_bmp_before_block_cursor_fallback() -> None:
+    source = (ROOT / 'src' / 'ii42_page_query.c').read_text()
+    filtered_branch = source.split(
+        'if (projection == NULL && filter != NULL)',
+        1,
+    )[1].split('else if (projection == NULL)', 1)[0]
+
+    bmp_position = filtered_branch.find(
+        'ii42_page_query_try_score_semantic_bmp('
+    )
+    cursor_position = filtered_branch.find(
+        'ii42_page_query_score_positive_blocks('
+    )
+
+    assert bmp_position >= 0
+    assert cursor_position > bmp_position
+    assert 'if (result_status == II42_OK && !scored)' in filtered_branch
+
+
+def test_filtered_bmp_materializes_only_allowed_document_lengths() -> None:
+    source = (ROOT / 'src' / 'ii42_page_query.c').read_text()
+    bmp_start = source.index('ii42_page_query_try_score_semantic_bmp(')
+    bmp_end = source.index(
+        '\nstatic bool\nii42_page_query_term_at_a_time_budget(',
+        bmp_start,
+    )
+    bmp = source[bmp_start:bmp_end]
+    restricted = bmp.index('if (restrict_to_allowed_blocks)')
+    unrestricted = bmp.index(
+        'else if (!ii42_segment_pages_load_query_document_lengths(',
+        restricted,
+    )
+
+    assert 'allowed_document_bitmap[byte_index]' in bmp[
+        restricted:unrestricted
+    ]
+    assert 'ii42_page_query_load_document(' in bmp[
+        restricted:unrestricted
+    ]
+    assert 'ii42_segment_pages_visit_query_document_records(' not in bmp[
+        restricted:unrestricted
+    ]
+
+
+def test_forward_row_reader_caches_each_chunk_directory() -> None:
+    header = (ROOT / 'src' / 'ii42_segment_pages.h').read_text()
+    source = (ROOT / 'src' / 'ii42_segment_pages.c').read_text()
+
+    assert 'uint32 *row_offsets;' in header
+    assert 'uint32 row_offset_count;' in header
+    assert 'reader->row_offsets[offset_index] =' in source
+    assert 'row_start = reader->row_offsets[row];' in source
+    assert 'row_end = reader->row_offsets[row + UINT32_C(1)];' in source
+    assert 'reader->header.row_offsets_offset +' not in source[
+        source.index(
+            'ii42_segment_pages_score_semantic_accelerator_forward_row_internal('
+        ):source.index(
+            '\nvoid\nii42_segment_pages_score_semantic_accelerator_forward_row(',
+        )
+    ]
+
+
+def test_forward_row_reader_reuses_page_sized_payload_windows() -> None:
+    header = (ROOT / 'src' / 'ii42_segment_pages.h').read_text()
+    source = (ROOT / 'src' / 'ii42_segment_pages.c').read_text()
+
+    assert 'Size row_window_offset;' in header
+    assert 'Size row_window_size;' in header
+    assert 'II42_SEGMENT_FORWARD_ROW_WINDOW_BYTES' in source
+    assert 'row_start < reader->row_window_offset' in source
+    assert 'row_end > reader->row_window_offset +' in source
+    assert 'row_view = reader->row_bytes +' in source
+
+
+def test_include_scope_filter_uses_same_root_and_exact_fallback() -> None:
+    am = (ROOT / 'src' / 'ii42_am.c').read_text(encoding='utf-8')
+    options = (
+        ROOT / 'src' / 'ii42_am_options.c'
+    ).read_text(encoding='utf-8')
+    scope = (ROOT / 'src' / 'ii42_scope_pg.c').read_text(encoding='utf-8')
+    filter_source = (
+        ROOT / 'src' / 'ii42_filter.c'
+    ).read_text(encoding='utf-8')
+
+    assert 'amroutine->amcaninclude = true;' in am
+    assert 'return index_relation->rd_index->indnkeyatts;' in options
+    assert 'ii42_scope_build_for_index(' in scope
+    assert 'source.document_tids' in (
+        ROOT / 'src' / 'ii42_am_accelerator.c'
+    ).read_text(encoding='utf-8')
+    assert 'ii42_filter_try_scope_bitmap(' in am
+    assert 'ii42_filter_collect_tid_keys(' in am
+    segment_pages = (
+        ROOT / 'src' / 'ii42_segment_pages.c'
+    ).read_text(encoding='utf-8')
+    assert 'root->active_l0.record_count != 0' in segment_pages
+    assert 'root->pending_l0.record_count != 0' in segment_pages
+    assert 'ii42_filter_scope_parse(' in filter_source

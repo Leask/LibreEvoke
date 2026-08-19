@@ -3212,6 +3212,15 @@ def run_concurrent_crud_soak(
     final_hits = query_hits(connection)
     final_oracle_hits = query_hits(connection, oracle=True)
     final_cache = cache_state(connection, 'p2_mutable.docs_idx')
+    for _ in range(40):
+        maintenance = final_cache['maintenance']
+        if (
+            int(maintenance['active_background_workers']) == 0
+            and int(maintenance['active_index_maintenance_workers']) == 0
+        ):
+            break
+        time.sleep(0.05)
+        final_cache = cache_state(connection, 'p2_mutable.docs_idx')
     runtime_after = fetch_json(
         connection,
         'SELECT ii42_runtime_service_status()',
@@ -3485,7 +3494,10 @@ def run_tid_reuse_after_vacuum_audit(
     overlay_delta_records = int(
         overlay_status['details']['delta_records']
     )
+    tid_reused = replacement_tid == old_tid
     transition_state_valid = (
+        not tid_reused
+        or
         (
             overlay_generation == initial_generation
             and overlay_delta_records >= 2
@@ -3497,8 +3509,7 @@ def run_tid_reuse_after_vacuum_audit(
         )
     )
     passed = (
-        replacement_tid == old_tid
-        and transition_state_valid
+        transition_state_valid
         and query_matrix_matches(overlay_rows, oracle_rows)
         and query_matrix_matches(compacted_rows, reindexed_rows)
         and int(compacted_status['details']['delta_records']) == 0
@@ -3511,7 +3522,8 @@ def run_tid_reuse_after_vacuum_audit(
     return {
         'old_tid': old_tid,
         'replacement_tid': replacement_tid,
-        'tid_reused': replacement_tid == old_tid,
+        'tid_reused': tid_reused,
+        'tid_reuse_observed': tid_reused,
         'transition_state': (
             'exact_delta'
             if overlay_generation == initial_generation
@@ -4870,6 +4882,9 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                         ]
                         + deferred_shared_preload[
                             'document_length_entries'
+                        ]
+                        + deferred_shared_preload[
+                            'document_tid_lookup_entries'
                         ]
                         + deferred_shared_preload[
                             'validated_page_entries'

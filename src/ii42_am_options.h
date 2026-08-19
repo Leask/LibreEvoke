@@ -52,6 +52,10 @@ typedef struct ii42_am_policy_recommendation
 void ii42_init_reloptions(void);
 bytea *ii42_amoptions(Datum reloptions, bool validate);
 int ii42_am_index_natts(Relation index_relation);
+
+int ii42_am_index_total_natts(Relation index_relation);
+
+int ii42_am_index_scope_natts(Relation index_relation);
 bool ii42_am_is_multicol_index(Relation index_relation);
 Oid ii42_am_source_type(Relation index_relation);
 void ii42_am_validate_source_type(Oid source_type);

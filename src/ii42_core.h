@@ -478,6 +478,30 @@ ii42_topk_from_weighted_ids_mixed_retired_blockmax_with_tie_breaks(
     ii42_blockmax_stats *blockmax_stats_out
 );
 
+ii42_status
+ii42_topk_from_weighted_ids_mixed_retired_blockmax_filtered_with_tie_breaks(
+    const ii42_index *index,
+    const ii42_corpus_stats *stats,
+    const ii42_term_extent_list *term_extents,
+    size_t num_term_extent_lists,
+    const ii42_document_block_extrema *document_blocks,
+    size_t document_block_count,
+    uint32_t block_shift,
+    const uint32_t *retired_document_ids,
+    size_t retired_document_count,
+    const uint64_t *tie_break_keys,
+    const uint32_t *tie_break_order,
+    size_t tie_break_order_count,
+    const uint8_t *allowed_document_bitmap,
+    size_t allowed_document_count,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_len,
+    size_t k,
+    ii42_topk_result *result_out,
+    ii42_blockmax_stats *blockmax_stats_out
+);
+
 ii42_status ii42_topk(
     const float *scores,
     size_t num_scores,
