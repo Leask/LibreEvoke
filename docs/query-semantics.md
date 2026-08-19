@@ -288,15 +288,15 @@ document lengths only for allowed documents instead of walking the whole corpus.
 
 After exact scope membership has been resolved, the filtered path reads only
 the fixed accelerator header and the forward-chunk references at the tail of
-the same checksummed root directory;
-the term directory remains lazy. For a filter below one eighth of the root,
-each allowed document reads its two row offsets and exact serialized row. Wider
-filters load each forward chunk's authenticated row-offset directory once and
-reuse page-sized row-data windows for nearby documents. These structures remain
-inside the published semantic accelerator object and share its root identity,
-publication, retirement, and reclamation lifecycle; filtering does not create
-a side index or persistent cache. Without an eligible accelerator, the exact
-posting path skips posting blocks that contain no allowed document.
+the same checksummed root directory; the term directory remains lazy. Eligible
+filters use the forward-transposed route so query terms are scored against the
+filtered subset without walking the whole corpus. The direct forward-row route
+remains a deterministic fallback when the transposed stream is unavailable.
+These structures remain inside the published semantic accelerator object and
+share its root identity, publication, retirement, and reclamation lifecycle;
+filtering does not create a side index or persistent cache. Without an eligible
+accelerator, the exact posting path skips posting blocks that contain no
+allowed document.
 
 The scorer accumulates only matching documents, so `k` is selected inside the
 filtered corpus rather than globally and then reduced by `WHERE`. This is

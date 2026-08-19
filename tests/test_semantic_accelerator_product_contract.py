@@ -51,6 +51,25 @@ def test_promoted_accelerator_policy_is_the_product_default() -> None:
         assert required in AM
 
 
+def test_filtered_accelerator_prefers_transposed_forward_route() -> None:
+    filtered_start = PAGE_QUERY.index(
+        'score_context.allowed_forward_chunk_counts ='
+    )
+    filtered = PAGE_QUERY[
+        filtered_start:
+        PAGE_QUERY.index(
+            'for (size_t term_index = 0;',
+            filtered_start,
+        )
+    ]
+
+    assert 'ii42_page_query_score_filtered_forward_transposed(' in filtered
+    assert 'ii42_page_query_score_filtered_forward(' in filtered
+    assert 'ii42_page_query_score_filtered_forward_transposed(' in (
+        filtered.split('ii42_page_query_score_filtered_forward(')[0]
+    )
+
+
 def test_unqualified_lossy_routes_remain_disabled_by_default() -> None:
     for required in (
         'bool ii42_test_semantic_accelerator_seed_bmp = false;',
