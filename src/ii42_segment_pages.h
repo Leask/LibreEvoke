@@ -9,6 +9,7 @@
 
 #include "ii42_block_ranges.h"
 #include "ii42_document_cow.h"
+#include "ii42_document_tid_lookup.h"
 #include "ii42_lexicon_cow.h"
 #include "ii42_semantic_accelerator.h"
 #include "ii42_semantic_accelerator_directory.h"
@@ -701,6 +702,15 @@ bool ii42_segment_pages_open_semantic_accelerator_scope(
     ii42_scope_header *scope_header_out
 );
 
+/* Load the same-root compact reverse TID directory without scanning COW. */
+bool ii42_segment_pages_load_semantic_accelerator_tid_lookup(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    uint8 **bytes_out,
+    Size *size_out,
+    ii42_document_tid_lookup_view *view_out
+);
+
 /* Read one authenticated scope-object range under the pinned query root. */
 void ii42_segment_pages_read_semantic_accelerator_scope_range(
     Relation index_relation,
@@ -743,6 +753,7 @@ typedef struct ii42_segment_forward_row_reader
     Size row_window_offset;
     Size row_window_size;
     bool exact_row_reads;
+    bool exact_row_data_reads;
     uint64 authority_checksum;
     bool authority_ready;
 } ii42_segment_forward_row_reader;
@@ -758,6 +769,23 @@ void ii42_segment_forward_row_reader_reset(
 void ii42_segment_forward_row_reader_set_exact_reads(
     ii42_segment_forward_row_reader *reader,
     bool exact_row_reads
+);
+
+void ii42_segment_forward_row_reader_set_exact_data_reads(
+    ii42_segment_forward_row_reader *reader,
+    bool exact_row_data_reads
+);
+
+/*
+ * Prefetch only the forward-row pages needed by one sorted document batch.
+ * The eventual reads still validate every page and row before scoring.
+ */
+void ii42_segment_pages_prefetch_semantic_accelerator_forward_rows(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_semantic_accelerator_directory *directory,
+    const uint32 *document_ids,
+    size_t document_count
 );
 
 /* Score one forward row through checked object-range reads. */
@@ -869,6 +897,8 @@ ii42_segment_pages_write_semantic_accelerator_complete_stream_fork(
     void *forward_context,
     const uint8 *scope_bytes,
     Size scope_size,
+    const uint8 *tid_lookup_bytes,
+    Size tid_lookup_size,
     ii42_segment_page_reuse_arena *reuse_arena,
     ii42_segment_manifest *next_manifest,
     ii42_segment_cow_result *result_out

@@ -1260,6 +1260,7 @@ static void ii42_am_attach_page_native_document_tid_lookup(
     Relation index_relation,
     const ii42_am_meta_page *meta,
     const ii42_segment_query_context *context,
+    bool build_if_missing,
     ii42_am_preload_lease *lease,
     const uint64 **tid_keys_out,
     const uint32 **document_slots_out,
@@ -2102,6 +2103,16 @@ ii42_am_prewarm_unified_generation(
     {
         return II42_AM_AUTO_PRELOAD_BUSY;
     }
+    /*
+     * Filtered queries need the compact reverse directory before they need a
+     * whole-index resident fold. Publish it first so a large fold cannot keep
+     * exact TID filters on the corpus-scan fallback for minutes.
+     */
+    ii42_am_prewarm_page_native_document_tid_lookup(
+        indexRelation,
+        meta,
+        &root
+    );
     relation_bytes = (uint64) RelationGetNumberOfBlocks(indexRelation) *
         BLCKSZ;
     arena_bytes = (uint64) ii42_am_preload_configured_mb() *
@@ -2166,15 +2177,6 @@ ii42_am_prewarm_unified_generation(
         }
     }
     (void) resident_size;
-    /*
-     * A resident fold already owns a compact slot-to-TID projection.  Only
-     * page-native generations need the inverse lookup used by filtered top-k.
-     */
-    ii42_am_prewarm_page_native_document_tid_lookup(
-        indexRelation,
-        meta,
-        &root
-    );
     ii42_am_preload_exact_state(
         indexRelation,
         meta,
@@ -3676,7 +3678,7 @@ ii42_am_posting_heat_observe_page_native(
         return;
     }
     ii42_am_hot_fold_view_init(&hot_fold);
-    inspect_hot_fold =
+    inspect_hot_fold = exact_term_work &&
         ii42_am_local_posting_heat_query_count + 1 >=
         II42_AM_POSTING_HEAT_FLUSH_QUERY_COUNT;
     if (inspect_hot_fold &&
@@ -3722,6 +3724,30 @@ ii42_am_posting_heat_observe_page_native(
             }
             if (duplicate)
             {
+                continue;
+            }
+            if (!exact_term_work)
+            {
+                if (ii42_am_posting_heat_observe_term(
+                        RelationGetRelid(index_relation),
+                        context->root.root_id,
+                        term_id,
+                        1,
+                        0,
+                        0,
+                        0,
+                        false,
+                        false,
+                        0,
+                        0,
+                        0,
+                        0,
+                        observed_at_ms) &&
+                    observed_term_count <
+                        II42_AM_POSTING_HEAT_LOCAL_CAPACITY)
+                {
+                    observed_term_ids[observed_term_count++] = term_id;
+                }
                 continue;
             }
             ii42_segment_pages_load_query_term_plan(
@@ -10851,6 +10877,8 @@ ii42_am_convergent_generation_readiness_datum(
             "\"forward_chunk_count\":%u,"
             "\"forward_document_shift\":%u,"
             "\"directory_bytes\":" UINT64_FORMAT ","
+            "\"tid_lookup_present\":%s,"
+            "\"tid_lookup_bytes\":" UINT64_FORMAT ","
             "\"bytes\":null},"
             "\"workload_fold\":{\"telemetry_available\":%s,"
             "\"entries\":%u,\"total_query_heat\":" UINT64_FORMAT ","
@@ -10945,6 +10973,16 @@ ii42_am_convergent_generation_readiness_datum(
                 ? accelerator_summary.forward_document_shift
                 : 0,
             accelerator_present ? accelerator_summary.total_size : 0,
+            accelerator_present &&
+                ii42_semantic_accelerator_directory_summary_has_tid_lookup(
+                    &accelerator_summary)
+                ? "true"
+                : "false",
+            accelerator_present &&
+                ii42_semantic_accelerator_directory_summary_has_tid_lookup(
+                    &accelerator_summary)
+                ? accelerator_summary.tid_lookup_object.object_bytes
+                : 0,
             posting_heat_available ? "true" : "false",
             posting_heat.entry_count,
             posting_heat.total_query_heat,
@@ -11205,6 +11243,22 @@ ii42_am_convergent_generation_audit_datum(
                     ].forward_object.object_bytes
                 );
             }
+            if (ii42_semantic_accelerator_directory_has_scope(
+                    &accelerator_directory))
+            {
+                accelerator_bytes = ii42_am_segment_object_bytes_add(
+                    accelerator_bytes,
+                    accelerator_directory.scope_object.object_bytes
+                );
+            }
+            if (ii42_semantic_accelerator_directory_has_tid_lookup(
+                    &accelerator_directory))
+            {
+                accelerator_bytes = ii42_am_segment_object_bytes_add(
+                    accelerator_bytes,
+                    accelerator_directory.tid_lookup_object.object_bytes
+                );
+            }
             accelerator_forward_complete =
                 ii42_semantic_accelerator_directory_has_complete_forward(
                     &accelerator_directory
@@ -11350,6 +11404,8 @@ ii42_am_convergent_generation_audit_datum(
             "\"term_count\":%u,\"forward_complete\":%s,"
             "\"forward_chunk_count\":%u,"
             "\"forward_document_shift\":%u,"
+            "\"tid_lookup_present\":%s,"
+            "\"tid_lookup_bytes\":" UINT64_FORMAT ","
             "\"bytes\":\"" UINT64_FORMAT "\"},"
             "\"workload_fold\":{\"telemetry_available\":%s,"
             "\"entries\":%u,\"total_query_heat\":" UINT64_FORMAT ","
@@ -11451,6 +11507,16 @@ ii42_am_convergent_generation_audit_datum(
                 : 0,
             accelerator_present
                 ? accelerator_directory.forward_document_shift
+                : 0,
+            accelerator_present &&
+                ii42_semantic_accelerator_directory_has_tid_lookup(
+                    &accelerator_directory)
+                ? "true"
+                : "false",
+            accelerator_present &&
+                ii42_semantic_accelerator_directory_has_tid_lookup(
+                    &accelerator_directory)
+                ? accelerator_directory.tid_lookup_object.object_bytes
                 : 0,
             accelerator_bytes,
             posting_heat_available ? "true" : "false",
@@ -37160,6 +37226,8 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
             "\"semantic_bmp_query_path\":%s,"
             "\"semantic_bmp_query_bytes\":\"" UINT64_FORMAT "\","
             "\"semantic_bmp_super_ref_reads\":\"" UINT64_FORMAT "\","
+            "\"semantic_bmp_filtered_sequential_scans\":\""
+                UINT64_FORMAT "\","
             "\"semantic_bmp_ref_reads\":\"" UINT64_FORMAT "\","
             "\"semantic_bmp_record_reads\":\"" UINT64_FORMAT "\","
             "\"semantic_bmp_postings_examined\":\""
@@ -37238,6 +37306,7 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
             stats.semantic_bmp_query_path ? "true" : "false",
             stats.semantic_bmp_query_bytes,
             stats.semantic_bmp_super_ref_reads,
+            stats.semantic_bmp_filtered_sequential_scans,
             stats.semantic_bmp_ref_reads,
             stats.semantic_bmp_record_reads,
             stats.semantic_bmp_postings_examined,
@@ -42672,9 +42741,14 @@ typedef struct ii42_am_page_native_search_cleanup
         const ItemPointerData *resident_document_tids;
         const uint64 *resident_lookup_keys;
         const uint32 *resident_lookup_document_slots;
+        ii42_document_tid_lookup_view durable_lookup;
+        uint8 *durable_lookup_bytes;
+        Size durable_lookup_size;
+        const uint8 *scope_bitmap;
         size_t key_count;
         size_t hash_capacity;
         uint64 document_slot_count;
+        uint64 scope_document_slot_count;
         uint32 resident_document_count;
         uint32 resident_lookup_count;
     } tid_filter;
@@ -42835,6 +42909,7 @@ ii42_am_attach_page_native_document_tid_lookup(
     Relation index_relation,
     const ii42_am_meta_page *meta,
     const ii42_segment_query_context *context,
+    bool build_if_missing,
     ii42_am_preload_lease *lease,
     const uint64 **tid_keys_out,
     const uint32 **document_slots_out,
@@ -42906,6 +42981,10 @@ ii42_am_attach_page_native_document_tid_lookup(
             II42_AM_PRELOAD_DOCUMENT_TID_LOOKUP
         );
     }
+    if (!build_if_missing)
+    {
+        return;
+    }
     reserve_result = ii42_am_preload_reserve(
         index_relation,
         meta,
@@ -42921,61 +43000,93 @@ ii42_am_attach_page_native_document_tid_lookup(
     {
         ii42_segment_query_document_reader reader;
         ii42_am_document_tid_lookup_build build;
+        ii42_document_tid_lookup_view durable_view;
         ii42_am_document_tid_lookup_header *header;
+        uint8 *durable_bytes = NULL;
+        Size durable_size = 0;
         char *payload = ii42_am_preload_reservation_payload(&reservation);
         uint64 *tid_keys;
         uint32 *document_slots;
+        bool durable;
 
         memset(&reader, 0, sizeof(reader));
         memset(&build, 0, sizeof(build));
-        build.pairs = palloc(
-            (Size) visible_document_count * sizeof(*build.pairs)
-        );
-        build.document_slot_count = document_slot_count;
-        build.pair_capacity = (uint32) visible_document_count;
-        build.valid = true;
-        ii42_segment_pages_visit_query_document_records(
+        memset(&durable_view, 0, sizeof(durable_view));
+        durable = ii42_segment_pages_load_semantic_accelerator_tid_lookup(
             index_relation,
             context,
-            &reader,
-            ii42_am_collect_document_tid_lookup,
-            &build
+            &durable_bytes,
+            &durable_size,
+            &durable_view
         );
-        complete = build.valid &&
-            build.next_document_slot == document_slot_count &&
-            build.pair_count == build.pair_capacity;
-        if (complete)
+        header = (ii42_am_document_tid_lookup_header *) payload;
+        tid_keys = (uint64 *) (payload + sizeof(*header));
+        document_slots = (uint32 *)
+            (payload + sizeof(*header) + key_bytes);
+        if (durable)
         {
-            qsort(
-                build.pairs,
-                build.pair_count,
-                sizeof(*build.pairs),
-                ii42_am_compare_document_tid_lookup_pairs
-            );
-            for (uint32 pair_index = 1;
-                 pair_index < build.pair_count;
+            complete = durable_view.entry_count == visible_document_count &&
+                durable_view.document_slot_count == document_slot_count;
+            for (uint32 pair_index = 0;
+                 complete && pair_index < durable_view.entry_count;
                  pair_index++)
             {
-                if (build.pairs[pair_index - 1].tid_key ==
-                    build.pairs[pair_index].tid_key)
+                uint64 key;
+                uint32 slot;
+
+                if (ii42_document_tid_lookup_entry(
+                        &durable_view,
+                        pair_index,
+                        &key,
+                        &slot) != II42_OK)
                 {
                     complete = false;
                     break;
                 }
+                tid_keys[pair_index] = key;
+                document_slots[pair_index] = slot;
             }
         }
-        if (complete)
+        else
         {
-            header = (ii42_am_document_tid_lookup_header *) payload;
-            tid_keys = (uint64 *) (payload + sizeof(*header));
-            document_slots = (uint32 *)
-                (payload + sizeof(*header) + key_bytes);
-            header->magic = II42_AM_DOCUMENT_TID_LOOKUP_MAGIC;
-            header->version = II42_AM_DOCUMENT_TID_LOOKUP_VERSION;
-            header->entry_count = build.pair_count;
-            header->reserved = 0;
+            build.pairs = palloc(
+                (Size) visible_document_count * sizeof(*build.pairs)
+            );
+            build.document_slot_count = document_slot_count;
+            build.pair_capacity = (uint32) visible_document_count;
+            build.valid = true;
+            ii42_segment_pages_visit_query_document_records(
+                index_relation,
+                context,
+                &reader,
+                ii42_am_collect_document_tid_lookup,
+                &build
+            );
+            complete = build.valid &&
+                build.next_document_slot == document_slot_count &&
+                build.pair_count == build.pair_capacity;
+            if (complete)
+            {
+                qsort(
+                    build.pairs,
+                    build.pair_count,
+                    sizeof(*build.pairs),
+                    ii42_am_compare_document_tid_lookup_pairs
+                );
+                for (uint32 pair_index = 1;
+                     pair_index < build.pair_count;
+                     pair_index++)
+                {
+                    if (build.pairs[pair_index - 1].tid_key ==
+                        build.pairs[pair_index].tid_key)
+                    {
+                        complete = false;
+                        break;
+                    }
+                }
+            }
             for (uint32 pair_index = 0;
-                 pair_index < build.pair_count;
+                 complete && pair_index < build.pair_count;
                  pair_index++)
             {
                 tid_keys[pair_index] = build.pairs[pair_index].tid_key;
@@ -42983,7 +43094,21 @@ ii42_am_attach_page_native_document_tid_lookup(
                     build.pairs[pair_index].document_slot;
             }
         }
-        pfree(build.pairs);
+        if (complete)
+        {
+            header->magic = II42_AM_DOCUMENT_TID_LOOKUP_MAGIC;
+            header->version = II42_AM_DOCUMENT_TID_LOOKUP_VERSION;
+            header->entry_count = (uint32) visible_document_count;
+            header->reserved = 0;
+        }
+        if (build.pairs != NULL)
+        {
+            pfree(build.pairs);
+        }
+        if (durable_bytes != NULL)
+        {
+            pfree(durable_bytes);
+        }
     }
     PG_CATCH();
     {
@@ -43061,6 +43186,7 @@ ii42_am_prewarm_page_native_document_tid_lookup(
             index_relation,
             meta,
             &context,
+            true,
             &lease,
             &tid_keys,
             &document_slots,
@@ -43347,6 +43473,14 @@ ii42_am_tid_filter_mark_slot(
     {
         return;
     }
+    if (cleanup->tid_filter.scope_bitmap != NULL &&
+        ((uint64) document_slot >=
+            cleanup->tid_filter.scope_document_slot_count ||
+         (cleanup->tid_filter.scope_bitmap[document_slot >> 3] &
+          (uint8) (UINT8_C(1) << (document_slot & UINT32_C(7)))) == 0))
+    {
+        return;
+    }
     mask = (uint8) (UINT8_C(1) << (document_slot & UINT32_C(7)));
     if ((cleanup->allowed_document_bitmap[document_slot >> 3] & mask) == 0)
     {
@@ -43471,6 +43605,23 @@ ii42_am_resolve_page_native_tid_filter(
             }
         }
     }
+    else if (cleanup->tid_filter.durable_lookup.bytes != NULL)
+    {
+        for (size_t key_index = 0;
+             key_index < cleanup->tid_filter.key_count;
+             key_index++)
+        {
+            uint32 document_slot;
+
+            if (ii42_document_tid_lookup_find(
+                    &cleanup->tid_filter.durable_lookup,
+                    cleanup->tid_filter.keys[key_index],
+                    &document_slot))
+            {
+                ii42_am_tid_filter_mark_slot(cleanup, document_slot);
+            }
+        }
+    }
     else if (cleanup->tid_filter.resident_document_tids != NULL)
     {
         ii42_am_tid_filter_build_hash(cleanup);
@@ -43587,6 +43738,11 @@ ii42_am_page_native_stats_accumulate(
         total->semantic_bmp_super_ref_reads,
         attempt->semantic_bmp_super_ref_reads
     );
+    total->semantic_bmp_filtered_sequential_scans =
+        ii42_u64_saturating_add(
+            total->semantic_bmp_filtered_sequential_scans,
+            attempt->semantic_bmp_filtered_sequential_scans
+        );
     total->semantic_bmp_ref_reads = ii42_u64_saturating_add(
         total->semantic_bmp_ref_reads,
         attempt->semantic_bmp_ref_reads
@@ -44156,6 +44312,14 @@ ii42_am_page_native_search_cleanup_free(
         pfree(cleanup->tid_filter.hash_keys);
         cleanup->tid_filter.hash_keys = NULL;
         cleanup->tid_filter.hash_capacity = 0;
+    }
+    if (cleanup->tid_filter.durable_lookup_bytes != NULL)
+    {
+        pfree(cleanup->tid_filter.durable_lookup_bytes);
+        cleanup->tid_filter.durable_lookup_bytes = NULL;
+        cleanup->tid_filter.durable_lookup_size = 0;
+        memset(&cleanup->tid_filter.durable_lookup, 0,
+            sizeof(cleanup->tid_filter.durable_lookup));
     }
     ii42_topk_result_free(&cleanup->ranked);
     ii42_page_query_l0_projection_free(&cleanup->projection);
@@ -44900,6 +45064,14 @@ ii42_am_prepare_page_native_filtered_search_state_at_root(
             uint64 document_slot_count =
                 cleanup->context.root.next_document_slot;
 
+            if (filter != NULL)
+            {
+                cleanup->tid_filter.scope_bitmap =
+                    filter->allowed_document_bitmap;
+                cleanup->tid_filter.scope_document_slot_count =
+                    filter->document_slot_count;
+            }
+
             if (root.pending_l0.record_count == 0 &&
                 root.active_l0.record_count == 0)
             {
@@ -44917,12 +45089,24 @@ ii42_am_prepare_page_native_filtered_search_state_at_root(
                     indexRelation,
                     &resident_meta,
                     &cleanup->context,
+                    false,
                     &cleanup->document_tid_lookup_lease,
                     &cleanup->tid_filter.resident_lookup_keys,
                     &cleanup->tid_filter.resident_lookup_document_slots,
                     &cleanup->tid_filter.resident_lookup_count
                 );
+                if (cleanup->tid_filter.resident_lookup_keys == NULL)
+                {
+                    ii42_segment_pages_load_semantic_accelerator_tid_lookup(
+                        indexRelation,
+                        &cleanup->context,
+                        &cleanup->tid_filter.durable_lookup_bytes,
+                        &cleanup->tid_filter.durable_lookup_size,
+                        &cleanup->tid_filter.durable_lookup
+                    );
+                }
                 if (cleanup->tid_filter.resident_lookup_keys == NULL &&
+                    cleanup->tid_filter.durable_lookup.bytes == NULL &&
                     ii42_am_resident_fold_attach(
                         indexRelation,
                         &resident_meta,
@@ -45297,6 +45481,137 @@ ii42_am_prepare_page_native_search_state(
     );
 }
 
+#define II42_AM_FILTER_PREFIX_MIN_K ((size_t) 64)
+#define II42_AM_FILTER_PREFIX_FIRST_MAX_K ((size_t) 128)
+#define II42_AM_FILTER_PREFIX_MAX_K ((size_t) 256)
+
+/*
+ * A ranked prefix containing k predicate matches proves the exact filtered
+ * top-k. Otherwise discard it and let the same-root subset scorer complete.
+ */
+static bool
+ii42_am_try_structured_filter_prefix(
+    Relation index_relation,
+    Relation heap_relation,
+    Oid source_type,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_len,
+    Jsonb *filters,
+    size_t requested_k,
+    ii42_segment_read_root *root_inout,
+    ii42_search_state *state_out,
+    ii42_am_page_native_search_trace *trace_out
+)
+{
+    size_t first_probe_k = II42_AM_FILTER_PREFIX_MIN_K;
+
+    if (index_relation == NULL || heap_relation == NULL ||
+        query_ids == NULL || query_len == 0 || filters == NULL ||
+        requested_k == 0 || root_inout == NULL || state_out == NULL ||
+        trace_out == NULL ||
+        requested_k > II42_AM_FILTER_PREFIX_MAX_K)
+    {
+        return false;
+    }
+    while (first_probe_k < requested_k &&
+           first_probe_k < II42_AM_FILTER_PREFIX_FIRST_MAX_K)
+    {
+        first_probe_k <<= 1U;
+    }
+    if (requested_k <= SIZE_MAX / 4U)
+    {
+        size_t target = requested_k * 4U;
+
+        while (first_probe_k < target &&
+               first_probe_k < II42_AM_FILTER_PREFIX_FIRST_MAX_K)
+        {
+            first_probe_k <<= 1U;
+        }
+    }
+    first_probe_k = Min(
+        first_probe_k,
+        II42_AM_FILTER_PREFIX_FIRST_MAX_K
+    );
+    for (size_t probe_k = first_probe_k;;)
+    {
+        ii42_search_state probe_state = {0};
+        ii42_am_page_native_search_trace probe_trace;
+        ii42_segment_read_root probe_root;
+        bool *matches;
+        size_t matched_count = 0;
+        size_t retained = 0;
+
+        memset(&probe_trace, 0, sizeof(probe_trace));
+        ii42_am_prepare_page_native_search_state_at_root(
+            index_relation,
+            heap_relation,
+            source_type,
+            query_ids,
+            query_weights,
+            NULL,
+            NULL,
+            NULL,
+            query_len,
+            true,
+            probe_k,
+            NULL,
+            NULL,
+            &probe_root,
+            &probe_state,
+            &probe_trace
+        );
+        *root_inout = probe_root;
+        if (probe_state.topk.len == 0)
+        {
+            ii42_am_search_state_reset(&probe_state);
+            return false;
+        }
+        matches = palloc0(
+            sizeof(*matches) * probe_state.topk.len
+        );
+        ii42_filter_match_tid_candidates(
+            heap_relation,
+            filters,
+            probe_state.tids,
+            probe_state.topk.len,
+            matches,
+            &matched_count
+        );
+        if (matched_count >= requested_k)
+        {
+            for (size_t rank = 0;
+                 rank < probe_state.topk.len && retained < requested_k;
+                 rank++)
+            {
+                if (!matches[rank])
+                {
+                    continue;
+                }
+                probe_state.tids[retained] = probe_state.tids[rank];
+                probe_state.topk.doc_ids[retained] =
+                    probe_state.topk.doc_ids[rank];
+                probe_state.topk.scores[retained] =
+                    probe_state.topk.scores[rank];
+                retained++;
+            }
+            probe_state.topk.len = retained;
+            pfree(matches);
+            *state_out = probe_state;
+            *trace_out = probe_trace;
+            return true;
+        }
+        pfree(matches);
+        ii42_am_search_state_reset(&probe_state);
+        if (probe_k >= II42_AM_FILTER_PREFIX_MAX_K ||
+            matched_count == 0 || matched_count < requested_k / 2U)
+        {
+            return false;
+        }
+        probe_k = II42_AM_FILTER_PREFIX_MAX_K;
+    }
+}
+
 PG_FUNCTION_INFO_V1(ii42_index_semantic_query_native_internal);
 Datum
 ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
@@ -45370,6 +45685,8 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
         uint64 candidate_docs;
         size_t rank;
         size_t requested_k;
+        Jsonb *structured_filters = NULL;
+        bool structured_prefix_complete = false;
         ii42_status status;
 
         ii42_init_reloptions();
@@ -45456,44 +45773,7 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
             }
             else
             {
-                bool scope_filter_resolved =
-                    ii42_filter_try_scope_bitmap(
-                        cleanup->index_relation,
-                        cleanup->heap_relation,
-                        &root,
-                        PG_GETARG_JSONB_P(9),
-                        &cleanup->allowed_document_bitmap,
-                        &cleanup->filter.document_slot_count,
-                        &cleanup->filter.allowed_document_count
-                    );
-
-                if (scope_filter_resolved)
-                {
-                    cleanup->filter.allowed_document_bitmap =
-                        cleanup->allowed_document_bitmap;
-                    cleanup->filter.live_membership_verified = true;
-                }
-                else
-                {
-                    if (ii42_am_test_setting_enabled(
-                            "ii42.test_require_scope_filter",
-                            "scope filter"))
-                    {
-                        ereport(
-                            ERROR,
-                            (errmsg(
-                                "required ii42 scope filter was unavailable"
-                            ))
-                        );
-                    }
-                    ii42_filter_collect_tid_keys(
-                        cleanup->heap_relation,
-                        PG_GETARG_JSONB_P(9),
-                        &cleanup->allowed_tid_keys,
-                        &cleanup->allowed_tid_count
-                    );
-                    cleanup->tid_filter_active = true;
-                }
+                structured_filters = PG_GETARG_JSONB_P(9);
             }
             cleanup->filter_active = true;
         }
@@ -45559,7 +45839,82 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
             );
         }
         requested_k = (size_t) top_k;
-        if (cleanup->filter_active)
+        if (structured_filters != NULL)
+        {
+            structured_prefix_complete =
+                ii42_am_try_structured_filter_prefix(
+                    cleanup->index_relation,
+                    cleanup->heap_relation,
+                    meta.source_type,
+                    cleanup->query_ids,
+                    cleanup->query_weights,
+                    query_len,
+                    structured_filters,
+                    requested_k,
+                    &root,
+                    &cleanup->state,
+                    &page_trace
+                );
+            if (!structured_prefix_complete)
+            {
+                bool scope_filter_fully_resolved = false;
+                bool scope_filter_resolved =
+                    ii42_filter_try_scope_bitmap(
+                        cleanup->index_relation,
+                        cleanup->heap_relation,
+                        &root,
+                        structured_filters,
+                        &cleanup->allowed_document_bitmap,
+                        &cleanup->filter.document_slot_count,
+                        &cleanup->filter.allowed_document_count,
+                        &scope_filter_fully_resolved
+                    );
+
+                if (scope_filter_resolved &&
+                    scope_filter_fully_resolved)
+                {
+                    cleanup->filter.allowed_document_bitmap =
+                        cleanup->allowed_document_bitmap;
+                    cleanup->filter.live_membership_verified = true;
+                }
+                else
+                {
+                    if (ii42_am_test_setting_enabled(
+                            "ii42.test_require_scope_filter",
+                            "scope filter") &&
+                        !scope_filter_resolved)
+                    {
+                        ereport(
+                            ERROR,
+                            (errmsg(
+                                "required ii42 scope filter was unavailable"
+                            ))
+                        );
+                    }
+                    ii42_filter_collect_tid_keys(
+                        cleanup->heap_relation,
+                        structured_filters,
+                        scope_filter_resolved
+                            ? cleanup->filter.allowed_document_count
+                            : 0,
+                        &cleanup->allowed_tid_keys,
+                        &cleanup->allowed_tid_count
+                    );
+                    cleanup->tid_filter_active = true;
+                    if (scope_filter_resolved)
+                    {
+                        cleanup->filter.allowed_document_bitmap =
+                            cleanup->allowed_document_bitmap;
+                        cleanup->filter.live_membership_verified = true;
+                    }
+                }
+            }
+        }
+        if (structured_prefix_complete)
+        {
+            /* The ranked prefix already contains the exact filtered top-k. */
+        }
+        else if (cleanup->filter_active)
         {
             uint64 allowed_count = cleanup->tid_filter_active
                 ? (uint64) cleanup->allowed_tid_count
@@ -45583,7 +45938,7 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
                 query_len,
                 true,
                 requested_k,
-                !cleanup->tid_filter_active
+                cleanup->allowed_document_bitmap != NULL
                     ? &cleanup->filter
                     : NULL,
                 cleanup->tid_filter_active

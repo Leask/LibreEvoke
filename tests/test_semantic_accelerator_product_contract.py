@@ -17,6 +17,15 @@ SEGMENTS = (ROOT / 'src' / 'ii42_segments.c').read_text(
 SEGMENT_PAGES = (ROOT / 'src' / 'ii42_segment_pages.c').read_text(
     encoding='utf-8',
 )
+DIRECTORY_SOURCE = (
+    ROOT / 'src' / 'ii42_semantic_accelerator_directory.c'
+).read_text(encoding='utf-8')
+FORWARD = (ROOT / 'src' / 'ii42_semantic_forward.c').read_text(
+    encoding='utf-8',
+)
+FORWARD_HEADER = (ROOT / 'src' / 'ii42_semantic_forward.h').read_text(
+    encoding='utf-8',
+)
 
 
 def test_promoted_accelerator_policy_is_the_product_default() -> None:
@@ -51,6 +60,29 @@ def test_promoted_accelerator_policy_is_the_product_default() -> None:
         assert required in AM
 
 
+def test_accelerator_runtime_accepts_only_current_durable_formats() -> None:
+    for retired in (
+        'II42_ACCELERATOR_DIRECTORY_LEGACY_VERSION',
+        'II42_ACCELERATOR_DIRECTORY_SCOPE_VERSION',
+        'II42_ACCELERATOR_DIRECTORY_LEGACY_HEADER_SIZE',
+    ):
+        assert retired not in DIRECTORY_SOURCE
+
+    for retired in (
+        'II42_SEMANTIC_FORWARD_LEGACY_VERSION',
+        'II42_SEMANTIC_FORWARD_SPARSE_TRANSPOSE_VERSION',
+        'II42_SEMANTIC_FORWARD_LEGACY_HEADER_SIZE',
+    ):
+        assert retired not in FORWARD
+        assert retired not in FORWARD_HEADER
+
+    assert (
+        'version != II42_ACCELERATOR_DIRECTORY_VERSION'
+        in DIRECTORY_SOURCE
+    )
+    assert 'version != II42_SEMANTIC_FORWARD_VERSION' in FORWARD
+
+
 def test_filtered_accelerator_prefers_transposed_forward_route() -> None:
     filtered_start = PAGE_QUERY.index(
         'score_context.allowed_forward_chunk_counts ='
@@ -68,6 +100,69 @@ def test_filtered_accelerator_prefers_transposed_forward_route() -> None:
     assert 'ii42_page_query_score_filtered_forward_transposed(' in (
         filtered.split('ii42_page_query_score_filtered_forward(')[0]
     )
+    assert 'prefer_direct_rows = active_chunk_count > 0' in filtered
+    assert 'II42_PAGE_QUERY_DIRECT_ROWS_PER_FORWARD_CHUNK' in filtered
+    assert 'if (!prefer_direct_rows)' in filtered
+    assert 'if (prefer_direct_rows || !transposed_available)' in filtered
+
+
+def test_broad_filters_probe_the_ranked_prefix_before_forward_scoring() -> None:
+    prefix = PAGE_QUERY.index(
+        'ii42_page_query_filter_prefix_probe_plan(',
+        PAGE_QUERY.index('ii42_page_query_try_semantic_accelerator('),
+    )
+    forward = PAGE_QUERY.index(
+        'score_context.allowed_forward_chunk_counts =',
+        prefix,
+    )
+
+    assert prefix < forward
+    assert 'II42_PAGE_QUERY_FILTER_PREFIX_FIRST_MAX_K' in PAGE_QUERY
+    assert 'II42_PAGE_QUERY_FILTER_PREFIX_MAX_K' in PAGE_QUERY
+    assert 'ii42_page_query_document_allowed(' in PAGE_QUERY[prefix:forward]
+    assert 'if (retained == k)' in PAGE_QUERY[prefix:forward]
+    assert 'prefix_k = final_probe_k' in PAGE_QUERY[prefix:forward]
+    assert 'ii42_topk_result_free(&prefix_result)' in PAGE_QUERY[
+        prefix:forward
+    ]
+
+
+def test_filtered_direct_rows_buffer_multi_row_chunks() -> None:
+    assert (
+        '#define II42_PAGE_QUERY_DIRECT_ROWS_PER_FORWARD_CHUNK '
+        'UINT32_C(32)'
+    ) in PAGE_QUERY
+    assert (
+        '#define II42_PAGE_QUERY_EXACT_ROWS_PER_FORWARD_CHUNK '
+        'UINT32_C(1)'
+    ) in PAGE_QUERY
+    assert (
+        'allowed_count <=\n'
+        '                    '
+        'II42_PAGE_QUERY_EXACT_ROWS_PER_FORWARD_CHUNK'
+    ) in PAGE_QUERY
+    assert (
+        '#define II42_SEGMENT_FORWARD_ROW_WINDOW_BYTES ((Size) BLCKSZ)'
+    ) in SEGMENT_PAGES
+
+
+def test_filtered_cold_rows_use_bounded_same_root_prefetch() -> None:
+    for required in (
+        '#define II42_PAGE_QUERY_FILTER_PREFETCH_MIN_DOCUMENTS '
+        'UINT64_C(1024)',
+        '#define II42_PAGE_QUERY_FILTER_PREFETCH_BATCH_DOCUMENTS '
+        'UINT32_C(1024)',
+        'ii42_segment_pages_prefetch_semantic_accelerator_forward_rows(',
+    ):
+        assert required in PAGE_QUERY
+
+    for required in (
+        'PrefetchBuffer(',
+        'if (!metadata_io_started)',
+        'ii42_segment_pages_accelerator_identity_matches(',
+        'ii42_segment_pages_prefetch_query_range(',
+    ):
+        assert required in SEGMENT_PAGES
 
 
 def test_unqualified_lossy_routes_remain_disabled_by_default() -> None:
@@ -103,9 +198,32 @@ def test_retirement_and_reachability_own_every_accelerator_child() -> None:
         'accelerator_directory.terms[',
         'accelerator_directory.forward_chunks[',
         'accelerator_directory.scope_object',
+        'accelerator_directory.tid_lookup_object',
         'ii42_segment_pages_inventory_add_object_ref(',
     ):
         assert required in SEGMENT_PAGES
+
+
+def test_durable_tid_lookup_uses_the_accelerator_root_lifecycle() -> None:
+    accelerator = (
+        ROOT / 'src' / 'ii42_am_accelerator.c'
+    ).read_text(encoding='utf-8')
+
+    for required in (
+        'ii42_am_accelerator_build_tid_lookup(',
+        'source->document_tids',
+        'source.tid_lookup_bytes,',
+        'source.tid_lookup_size,',
+    ):
+        assert required in accelerator
+    for required in (
+        'II42_SEGMENT_OBJECT_SEMANTIC_ACCELERATOR_TID_LOOKUP',
+        'directory.tid_lookup_object',
+        'ii42_segment_pages_load_semantic_accelerator_tid_lookup(',
+    ):
+        assert required in SEGMENT_PAGES
+    assert 'ii42_segment_pages_load_semantic_accelerator_tid_lookup(' in AM
+    assert 'cleanup->tid_filter.durable_lookup.bytes != NULL' in AM
 
 
 def test_large_single_accelerator_retirement_is_reclaimable() -> None:

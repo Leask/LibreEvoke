@@ -472,7 +472,7 @@ def fetch_structured_filtered_hits(
                     'convergent_sae.docs_idx'::regclass,
                     %s,
                     %s::jsonb,
-                    %s
+                    %s::integer
                 ) AS hit
                 JOIN convergent_sae.docs AS source
                   ON source.ctid = hit.ctid
@@ -943,6 +943,8 @@ def semantic_accelerator_is_ready(status: dict[str, Any]) -> bool:
         and accelerator['forward_complete'] is True
         and int(accelerator['term_count']) > 0
         and int(accelerator['forward_chunk_count']) > 0
+        and accelerator['tid_lookup_present'] is True
+        and int(accelerator['tid_lookup_bytes']) > 0
     )
 
 
@@ -1277,7 +1279,11 @@ def wait_for_background_structural_convergence(
             # Keeping that single range below the normal reclaim threshold
             # avoids a reclaim/republish loop while bounding physical drift.
             and int(primary['retired_hint_ranges']) <= 1
-            and int(primary['segment_count']) < before_segments
+            and (
+                int(primary['segment_count']) < before_segments
+                or int(primary['retired_hint_ranges'])
+                < before_retired_ranges
+            )
         ):
             return touch_result, observations, status
         if time.monotonic() >= deadline:
@@ -2377,6 +2383,18 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                     'categories': {'overlap': ['retrieval']}},
                 [2],
             ),
+            'date_range_and_ilike': (
+                {
+                    'published_on': {
+                        'range': {
+                            'gte': '2024-02-01',
+                            'lt': '2024-04-01',
+                        },
+                    },
+                    'source_name': {'ilike': '%archive%'},
+                },
+                [3],
+            ),
         }
         for case_name, (filters, allowed_ids) in structured_cases.items():
             expected = [
@@ -2404,6 +2422,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 'date_range',
                 'overlap',
                 'range_and_overlap',
+                'date_range_and_ilike',
             }
         }
         for case_name, (filters, allowed_ids) in scope_cases.items():
@@ -3352,6 +3371,14 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         gates['ordinary_maintenance_reuses_completed_semantic_postings'] = True
 
         before_restart_hits = fetch_hits(connection, UPDATE_TEXT)
+        before_restart_filtered_hits = fetch_structured_filtered_hits(
+            connection,
+            UPDATE_TEXT,
+            {'categories': {'overlap': ['database']}},
+            limit=2,
+            exact=True,
+            require_scope=True,
+        )
         before_restart_bmp_probe = fetch_page_native_exactness_probe(
             connection,
             UPDATE_TEXT,
@@ -3372,6 +3399,14 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
 
         restarted_status = fetch_status(connection)
         restarted_hits = fetch_hits(connection, UPDATE_TEXT)
+        restarted_filtered_hits = fetch_structured_filtered_hits(
+            connection,
+            UPDATE_TEXT,
+            {'categories': {'overlap': ['database']}},
+            limit=2,
+            exact=True,
+            require_scope=True,
+        )
         if not is_converged(restarted_status):
             raise AssertionError(
                 f'restarted index is not converged: {restarted_status}'
@@ -3400,6 +3435,13 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                     f'{before_restart_hits} != {restarted_hits}'
                 )
         gates['cold_restart_preserves_converged_rows_and_scores'] = True
+        if before_restart_filtered_hits != restarted_filtered_hits:
+            raise AssertionError(
+                'restart changed filtered rows or scores: '
+                f'{before_restart_filtered_hits} != '
+                f'{restarted_filtered_hits}'
+            )
+        gates['durable_tid_lookup_survives_cold_restart'] = True
 
         restarted_bmp_probe = fetch_page_native_exactness_probe(
             connection,
@@ -3509,6 +3551,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             ),
             'restarted_status': restarted_status,
             'restarted_hits': restarted_hits,
+            'restarted_filtered_hits': restarted_filtered_hits,
             'restarted_semantic_bmp_probe': restarted_bmp_probe,
             'restarted_semantic_bmp_fallback_probe': (
                 restarted_fallback_probe

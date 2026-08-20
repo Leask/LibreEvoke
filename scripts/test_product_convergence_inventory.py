@@ -2911,7 +2911,7 @@ def check_c_contract(errors: list[str]) -> None:
             'changed from 4'
         )
     saturating_u64_functions = (
-        ('ii42_u64_saturating_add', 63, 3, 1, 4),
+        ('ii42_u64_saturating_add', 64, 3, 1, 4),
         ('ii42_u64_saturating_mul', 14, 6, 0, 0),
     )
     for function, am_callers, build_callers, meta_callers, scheduler_callers in (

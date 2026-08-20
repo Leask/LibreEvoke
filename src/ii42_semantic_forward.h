@@ -6,7 +6,6 @@
 
 #include "ii42_core.h"
 
-#define II42_SEMANTIC_FORWARD_SPARSE_TRANSPOSE_VERSION UINT16_C(5)
 #define II42_SEMANTIC_FORWARD_TRANSPOSE_VERSION UINT16_C(6)
 #define II42_SEMANTIC_FORWARD_HEADER_BYTES 72U
 #define II42_SEMANTIC_FORWARD_TRANSPOSE_ENTRY_SIZE UINT32_C(3)
@@ -117,7 +116,7 @@ ii42_status ii42_semantic_forward_score_row(
     float *score_out
 );
 
-/* Score one v4 delta-varint/int8 row without materializing it. */
+/* Score one current delta-varint/int8 row without materializing it. */
 ii42_status ii42_semantic_forward_score_serialized_row_sorted(
     const uint8_t *bytes,
     size_t size,

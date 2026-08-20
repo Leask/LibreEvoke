@@ -7,6 +7,7 @@
 #include "catalog/pg_type_d.h"
 #include "executor/spi.h"
 #include "storage/itemptr.h"
+#include "utils/array.h"
 #include "utils/builtins.h"
 #include "utils/jsonb.h"
 #include "utils/lsyscache.h"
@@ -21,10 +22,13 @@
 #define II42_FILTER_MAX_PREDICATES 32
 #define II42_FILTER_MAX_VALUES 4096
 #define II42_FILTER_FETCH_ROWS 4096L
+#define II42_FILTER_MATERIALIZE_MAX_ROWS UINT64_C(4194304)
+#define II42_FILTER_MATERIALIZE_ROW_BUDGET_BYTES UINT64_C(24)
 #define II42_FILTER_SCOPE_POSTING_READ_DOCUMENTS 16384U
 #define II42_FILTER_SCOPE_MAX_VALUE_BYTES (1024U * 1024U)
 #define II42_FILTER_SCOPE_RANGE_MAX_VALUES 262144U
 #define II42_FILTER_SCOPE_RANGE_MAX_DICTIONARY_BYTES (16U * 1024U * 1024U)
+#define II42_FILTER_SCOPE_ILIKE_MAX_COMPARISONS UINT64_C(4194304)
 
 static char *
 ii42_filter_json_key(const JsonbValue *value)
@@ -66,6 +70,65 @@ ii42_filter_compare_tid_keys(const void *left, const void *right)
         return 1;
     }
     return 0;
+}
+
+static void
+ii42_filter_append_spi_tid_rows(
+    MemoryContext caller_context,
+    uint64 **keys,
+    size_t *capacity,
+    size_t *count
+)
+{
+    size_t processed = (size_t) SPI_processed;
+
+    if (SPI_processed > (uint64) SIZE_MAX ||
+        *count > SIZE_MAX - processed ||
+        *count + processed > MaxAllocSize / sizeof(**keys))
+    {
+        ereport(ERROR, (errmsg("ii42 filter result is too large")));
+    }
+    if (*count + processed > *capacity)
+    {
+        size_t required = *count + processed;
+        size_t next = *capacity == 0 ? 4096 : *capacity;
+
+        while (next < required)
+        {
+            if (next > MaxAllocSize / sizeof(**keys) / 2)
+            {
+                next = required;
+                break;
+            }
+            next *= 2;
+        }
+        *keys = *keys == NULL
+            ? MemoryContextAlloc(caller_context, sizeof(**keys) * next)
+            : repalloc(*keys, sizeof(**keys) * next);
+        *capacity = next;
+    }
+    for (uint64 row = 0; row < SPI_processed; row++)
+    {
+        bool is_null;
+        Datum datum = SPI_getbinval(
+            SPI_tuptable->vals[row],
+            SPI_tuptable->tupdesc,
+            1,
+            &is_null
+        );
+        ItemPointer tid;
+
+        if (is_null)
+        {
+            ereport(ERROR, (errmsg("ii42 filter returned a null TID")));
+        }
+        tid = DatumGetItemPointer(datum);
+        if (!ItemPointerIsValid(tid))
+        {
+            ereport(ERROR, (errmsg("ii42 filter returned an invalid TID")));
+        }
+        (*keys)[(*count)++] = ii42_filter_tid_key(tid);
+    }
 }
 
 static void
@@ -505,12 +568,10 @@ ii42_filter_append_predicate(
         }
         else
         {
-            appendStringInfo(query, "source.%s ILIKE ", quoted_column);
-            ii42_filter_append_typed_value(
+            appendStringInfo(
                 query,
-                qualified_relation,
+                "source.%s::text ILIKE (%s #>> '{}')",
                 quoted_column,
-                column_literal,
                 json_expression
             );
         }
@@ -540,20 +601,12 @@ ii42_filter_append_predicate(
             {
                 appendStringInfo(
                     query,
-                    "source.%s ILIKE ANY (ARRAY(",
-                    quoted_column
-                );
-                appendStringInfo(
-                    query,
-                    "SELECT (jsonb_populate_record(NULL::%s, "
-                    "jsonb_build_object(%s, item.value))).%s "
-                    "FROM jsonb_array_elements(%s) AS item(value)",
-                    qualified_relation,
-                    column_literal,
+                    "source.%s::text ILIKE ANY (ARRAY(SELECT "
+                    "item.value #>> '{}' FROM jsonb_array_elements(%s) "
+                    "AS item(value)))",
                     quoted_column,
                     json_expression
                 );
-                appendStringInfoString(query, "))");
             }
         }
     }
@@ -577,7 +630,11 @@ ii42_filter_append_predicate(
 }
 
 static char *
-ii42_filter_build_query(Relation heap_relation, Jsonb *filters)
+ii42_filter_build_query(
+    Relation heap_relation,
+    Jsonb *filters,
+    bool candidate_limited
+)
 {
     JsonbIterator *iterator;
     JsonbValue item;
@@ -621,11 +678,24 @@ ii42_filter_build_query(Relation heap_relation, Jsonb *filters)
         RelationGetRelationName(heap_relation)
     );
     initStringInfo(&query);
-    appendStringInfo(
-        &query,
-        "SELECT source.ctid FROM ONLY %s AS source WHERE ",
-        qualified_relation
-    );
+    if (candidate_limited)
+    {
+        appendStringInfo(
+            &query,
+            "SELECT source.ctid FROM unnest($2) AS candidate(ctid) "
+            "JOIN ONLY %s AS source ON source.ctid = candidate.ctid "
+            "WHERE ",
+            qualified_relation
+        );
+    }
+    else
+    {
+        appendStringInfo(
+            &query,
+            "SELECT source.ctid FROM ONLY %s AS source WHERE ",
+            qualified_relation
+        );
+    }
 
     iterator = JsonbIteratorInit(&filters->root);
     token = JsonbIteratorNext(&iterator, &item, true);
@@ -726,6 +796,7 @@ void
 ii42_filter_collect_tid_keys(
     Relation heap_relation,
     Jsonb *filters,
+    uint64 result_upper_bound,
     uint64 **keys_out,
     size_t *key_count_out
 )
@@ -739,6 +810,13 @@ ii42_filter_collect_tid_keys(
     uint64 *keys = NULL;
     size_t capacity = 0;
     size_t count = 0;
+    uint64 materialize_row_limit = Min(
+        II42_FILTER_MATERIALIZE_MAX_ROWS,
+        (uint64) Max(work_mem, 1) * UINT64_C(1024) /
+            II42_FILTER_MATERIALIZE_ROW_BUDGET_BYTES
+    );
+    bool materialize_result = result_upper_bound > 0 &&
+        result_upper_bound <= materialize_row_limit;
     bool spi_connected = false;
     MemoryContext caller_context = CurrentMemoryContext;
 
@@ -749,7 +827,7 @@ ii42_filter_collect_tid_keys(
     }
     *keys_out = NULL;
     *key_count_out = 0;
-    query = ii42_filter_build_query(heap_relation, filters);
+    query = ii42_filter_build_query(heap_relation, filters, false);
     parameter_values[0] = JsonbPGetDatum(filters);
 
     PG_TRY();
@@ -769,89 +847,72 @@ ii42_filter_collect_tid_keys(
                 (errmsg("could not prepare the ii42 structured filter"))
             );
         }
-        portal = SPI_cursor_open(
-            NULL,
-            plan,
-            parameter_values,
-            parameter_nulls,
-            true
-        );
-        if (portal == NULL)
+        if (materialize_result)
         {
-            ereport(
-                ERROR,
-                (errmsg("could not execute the ii42 structured filter"))
+            status = SPI_execute_plan(
+                plan,
+                parameter_values,
+                parameter_nulls,
+                true,
+                0
             );
-        }
-        for (;;)
-        {
-            SPI_cursor_fetch(portal, true, II42_FILTER_FETCH_ROWS);
-            if (SPI_processed == 0)
+            if (status != SPI_OK_SELECT)
             {
-                if (SPI_tuptable != NULL)
-                {
-                    SPI_freetuptable(SPI_tuptable);
-                }
-                break;
-            }
-            if (count > SIZE_MAX - (size_t) SPI_processed ||
-                count + (size_t) SPI_processed >
-                    MaxAllocSize / sizeof(*keys))
-            {
-                ereport(ERROR, (errmsg("ii42 filter result is too large")));
-            }
-            if (count + (size_t) SPI_processed > capacity)
-            {
-                size_t required = count + (size_t) SPI_processed;
-                size_t next = capacity == 0 ? 4096 : capacity;
-
-                while (next < required)
-                {
-                    if (next > MaxAllocSize / sizeof(*keys) / 2)
-                    {
-                        next = required;
-                        break;
-                    }
-                    next *= 2;
-                }
-                keys = keys == NULL
-                    ? MemoryContextAlloc(
-                        caller_context,
-                        sizeof(*keys) * next
-                    )
-                    : repalloc(keys, sizeof(*keys) * next);
-                capacity = next;
-            }
-            for (uint64 row = 0; row < SPI_processed; row++)
-            {
-                bool is_null;
-                Datum datum = SPI_getbinval(
-                    SPI_tuptable->vals[row],
-                    SPI_tuptable->tupdesc,
-                    1,
-                    &is_null
+                ereport(
+                    ERROR,
+                    (errmsg("could not execute the ii42 structured filter"))
                 );
-                ItemPointer tid;
-
-                if (is_null)
-                {
-                    ereport(ERROR, (errmsg("ii42 filter returned a null TID")));
-                }
-                tid = DatumGetItemPointer(datum);
-                if (!ItemPointerIsValid(tid))
-                {
-                    ereport(
-                        ERROR,
-                        (errmsg("ii42 filter returned an invalid TID"))
-                    );
-                }
-                keys[count++] = ii42_filter_tid_key(tid);
             }
-            SPI_freetuptable(SPI_tuptable);
-            CHECK_FOR_INTERRUPTS();
+            ii42_filter_append_spi_tid_rows(
+                caller_context,
+                &keys,
+                &capacity,
+                &count
+            );
+            if (SPI_tuptable != NULL)
+            {
+                SPI_freetuptable(SPI_tuptable);
+            }
         }
-        SPI_cursor_close(portal);
-        portal = NULL;
+        else
+        {
+            portal = SPI_cursor_open(
+                NULL,
+                plan,
+                parameter_values,
+                parameter_nulls,
+                true
+            );
+            if (portal == NULL)
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("could not execute the ii42 structured filter"))
+                );
+            }
+            for (;;)
+            {
+                SPI_cursor_fetch(portal, true, II42_FILTER_FETCH_ROWS);
+                if (SPI_processed == 0)
+                {
+                    if (SPI_tuptable != NULL)
+                    {
+                        SPI_freetuptable(SPI_tuptable);
+                    }
+                    break;
+                }
+                ii42_filter_append_spi_tid_rows(
+                    caller_context,
+                    &keys,
+                    &capacity,
+                    &count
+                );
+                SPI_freetuptable(SPI_tuptable);
+                CHECK_FOR_INTERRUPTS();
+            }
+            SPI_cursor_close(portal);
+            portal = NULL;
+        }
         SPI_freeplan(plan);
         plan = NULL;
         SPI_finish();
@@ -905,6 +966,152 @@ ii42_filter_collect_tid_keys(
     }
     *keys_out = keys;
     *key_count_out = count;
+}
+
+void
+ii42_filter_match_tid_candidates(
+    Relation heap_relation,
+    Jsonb *filters,
+    const ItemPointerData *candidate_tids,
+    size_t candidate_count,
+    bool *matches_out,
+    size_t *matched_count_out
+)
+{
+    Oid parameter_types[2] = {JSONBOID, TIDARRAYOID};
+    Datum parameter_values[2];
+    char parameter_nulls[2] = {' ', ' '};
+    Datum *candidate_datums;
+    ArrayType *candidate_array;
+    SPIPlanPtr plan = NULL;
+    char *query;
+    bool spi_connected = false;
+
+    if (heap_relation == NULL || filters == NULL ||
+        candidate_tids == NULL || candidate_count == 0 ||
+        matches_out == NULL || matched_count_out == NULL ||
+        candidate_count > (size_t) INT_MAX ||
+        candidate_count > MaxAllocSize / sizeof(*candidate_datums))
+    {
+        ereport(ERROR, (errmsg("invalid ii42 filter candidate probe")));
+    }
+    memset(matches_out, 0, candidate_count * sizeof(*matches_out));
+    *matched_count_out = 0;
+    candidate_datums = palloc(
+        candidate_count * sizeof(*candidate_datums)
+    );
+    for (size_t candidate = 0; candidate < candidate_count; candidate++)
+    {
+        if (!ItemPointerIsValid(&candidate_tids[candidate]))
+        {
+            ereport(ERROR, (errmsg("invalid ii42 filter candidate TID")));
+        }
+        candidate_datums[candidate] =
+            ItemPointerGetDatum(&candidate_tids[candidate]);
+    }
+    candidate_array = construct_array(
+        candidate_datums,
+        (int) candidate_count,
+        TIDOID,
+        6,
+        false,
+        TYPALIGN_SHORT
+    );
+    query = ii42_filter_build_query(heap_relation, filters, true);
+    parameter_values[0] = JsonbPGetDatum(filters);
+    parameter_values[1] = PointerGetDatum(candidate_array);
+
+    PG_TRY();
+    {
+        int status = SPI_connect();
+
+        if (status != SPI_OK_CONNECT)
+        {
+            ereport(ERROR, (errmsg("SPI_connect failed: %d", status)));
+        }
+        spi_connected = true;
+        plan = SPI_prepare(query, 2, parameter_types);
+        if (plan == NULL)
+        {
+            ereport(
+                ERROR,
+                (errmsg("could not prepare the ii42 filter candidate probe"))
+            );
+        }
+        status = SPI_execute_plan(
+            plan,
+            parameter_values,
+            parameter_nulls,
+            true,
+            0
+        );
+        if (status != SPI_OK_SELECT)
+        {
+            ereport(
+                ERROR,
+                (errmsg("could not execute the ii42 filter candidate probe"))
+            );
+        }
+        for (uint64 row = 0; row < SPI_processed; row++)
+        {
+            bool is_null;
+            Datum datum = SPI_getbinval(
+                SPI_tuptable->vals[row],
+                SPI_tuptable->tupdesc,
+                1,
+                &is_null
+            );
+            ItemPointer tid;
+            uint64 key;
+
+            if (is_null)
+            {
+                ereport(ERROR, (errmsg("ii42 filter probe returned null")));
+            }
+            tid = DatumGetItemPointer(datum);
+            key = ii42_filter_tid_key(tid);
+            for (size_t candidate = 0;
+                 candidate < candidate_count;
+                 candidate++)
+            {
+                if (!matches_out[candidate] &&
+                    ii42_filter_tid_key(&candidate_tids[candidate]) == key)
+                {
+                    matches_out[candidate] = true;
+                    (*matched_count_out)++;
+                    break;
+                }
+            }
+        }
+        if (SPI_tuptable != NULL)
+        {
+            SPI_freetuptable(SPI_tuptable);
+        }
+        SPI_freeplan(plan);
+        plan = NULL;
+        SPI_finish();
+        spi_connected = false;
+    }
+    PG_CATCH();
+    {
+        if (plan != NULL)
+        {
+            SPI_freeplan(plan);
+        }
+        if (spi_connected)
+        {
+            SPI_finish();
+        }
+        pfree(query);
+        pfree(candidate_array);
+        pfree(candidate_datums);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+
+    pfree(query);
+    pfree(candidate_array);
+    pfree(candidate_datums);
 }
 
 typedef struct ii42_filter_scope_reader
@@ -1887,6 +2094,288 @@ ii42_filter_scope_add_operand(
 }
 
 static bool
+ii42_filter_scope_add_ilike(
+    const ii42_filter_scope_reader *reader,
+    Relation heap_relation,
+    uint32 column_index,
+    const JsonbValue *operand,
+    bool multiple_patterns,
+    uint8 *bitmap
+)
+{
+    const ii42_scope_column_entry *scope_column =
+        &reader->columns[column_index];
+    Form_pg_attribute attribute;
+    ii42_scope_value_entry *entries = NULL;
+    text **patterns = NULL;
+    uint8 *metadata = NULL;
+    uint8 *dictionary = NULL;
+    uint8 *matched_entries = NULL;
+    uint32 pattern_count = 0;
+    uint64 metadata_size;
+    uint64 dictionary_start = 0;
+    uint64 dictionary_end = 0;
+    Oid comparison_type;
+    char type_category;
+    bool type_preferred;
+    uint8 kind;
+    bool supported = false;
+
+    if (scope_column->heap_attribute >
+        RelationGetDescr(heap_relation)->natts)
+    {
+        return false;
+    }
+    attribute = TupleDescAttr(
+        RelationGetDescr(heap_relation),
+        scope_column->heap_attribute - 1
+    );
+    if (attribute->attisdropped ||
+        attribute->atttypid != scope_column->type_oid ||
+        attribute->attcollation != scope_column->collation_oid ||
+        attribute->atttypmod != scope_column->type_modifier ||
+        get_element_type(attribute->atttypid) !=
+            scope_column->element_type_oid)
+    {
+        return false;
+    }
+    comparison_type = scope_column->element_type_oid == InvalidOid
+        ? scope_column->type_oid
+        : scope_column->element_type_oid;
+    get_type_category_preferred(
+        getBaseType(comparison_type),
+        &type_category,
+        &type_preferred
+    );
+    (void) type_preferred;
+    if (type_category != TYPCATEGORY_STRING)
+    {
+        return false;
+    }
+    kind = scope_column->element_type_oid == InvalidOid
+        ? II42_SCOPE_VALUE_SCALAR
+        : II42_SCOPE_VALUE_ARRAY_ELEMENT;
+    if (!multiple_patterns)
+    {
+        if (operand == NULL || operand->type != jbvString)
+        {
+            return false;
+        }
+        pattern_count = 1;
+        patterns = palloc(sizeof(*patterns));
+        patterns[0] = cstring_to_text_with_len(
+            operand->val.string.val,
+            operand->val.string.len
+        );
+    }
+    else
+    {
+        JsonbIterator *iterator;
+        JsonbValue item;
+        JsonbIteratorToken token;
+        uint32 pattern_index = 0;
+
+        if (operand == NULL || operand->type != jbvBinary ||
+            !JsonContainerIsArray(operand->val.binary.data) ||
+            JsonContainerSize(operand->val.binary.data) >
+                II42_FILTER_MAX_VALUES)
+        {
+            return false;
+        }
+        pattern_count = JsonContainerSize(operand->val.binary.data);
+        patterns = palloc0(
+            Max((Size) pattern_count, (Size) 1) * sizeof(*patterns)
+        );
+        iterator = JsonbIteratorInit(operand->val.binary.data);
+        token = JsonbIteratorNext(&iterator, &item, true);
+        if (token != WJB_BEGIN_ARRAY)
+        {
+            goto cleanup;
+        }
+        while ((token = JsonbIteratorNext(&iterator, &item, true)) !=
+               WJB_END_ARRAY)
+        {
+            if (token != WJB_ELEM || item.type != jbvString ||
+                pattern_index >= pattern_count)
+            {
+                goto cleanup;
+            }
+            patterns[pattern_index++] = cstring_to_text_with_len(
+                item.val.string.val,
+                item.val.string.len
+            );
+        }
+        if (pattern_index != pattern_count)
+        {
+            goto cleanup;
+        }
+    }
+    if (pattern_count == 0 || scope_column->value_count == 0)
+    {
+        supported = true;
+        goto cleanup;
+    }
+    if ((uint64) scope_column->value_count >
+        II42_FILTER_SCOPE_ILIKE_MAX_COMPARISONS / pattern_count)
+    {
+        goto cleanup;
+    }
+    if (scope_column->value_count > II42_FILTER_SCOPE_RANGE_MAX_VALUES)
+    {
+        goto cleanup;
+    }
+    metadata_size = (uint64) scope_column->value_count *
+        II42_SCOPE_VALUE_ENTRY_SIZE;
+    if (metadata_size > MaxAllocSize)
+    {
+        goto cleanup;
+    }
+    metadata = palloc((Size) metadata_size);
+    entries = palloc(
+        sizeof(*entries) * (Size) scope_column->value_count
+    );
+    ii42_filter_scope_read(
+        reader,
+        II42_SCOPE_HEADER_SIZE +
+            (uint64) reader->header.column_count *
+                II42_SCOPE_COLUMN_ENTRY_SIZE +
+            (uint64) scope_column->first_value *
+                II42_SCOPE_VALUE_ENTRY_SIZE,
+        metadata_size,
+        metadata
+    );
+    for (uint32 value = 0; value < scope_column->value_count; value++)
+    {
+        ii42_status status = ii42_scope_value_entry_deserialize_one(
+            metadata + (Size) value * II42_SCOPE_VALUE_ENTRY_SIZE,
+            II42_SCOPE_VALUE_ENTRY_SIZE,
+            &reader->header,
+            scope_column->first_value + value,
+            &entries[value]
+        );
+
+        if (status != II42_OK ||
+            entries[value].column_index != column_index ||
+            entries[value].kind != kind)
+        {
+            ereport(ERROR, (errmsg("invalid ii42 scope ILIKE metadata")));
+        }
+        if (value == 0)
+        {
+            dictionary_start = entries[value].value_offset;
+            dictionary_end = dictionary_start;
+        }
+        if (entries[value].value_offset != dictionary_end ||
+            entries[value].value_size >
+                reader->header.dictionary_size - dictionary_end)
+        {
+            ereport(ERROR, (errmsg("invalid ii42 scope ILIKE dictionary")));
+        }
+        dictionary_end += entries[value].value_size;
+    }
+    if (dictionary_end < dictionary_start ||
+        dictionary_end - dictionary_start >
+            II42_FILTER_SCOPE_RANGE_MAX_DICTIONARY_BYTES ||
+        dictionary_end - dictionary_start > MaxAllocSize)
+    {
+        goto cleanup;
+    }
+    dictionary = palloc(Max(
+        (Size) (dictionary_end - dictionary_start),
+        (Size) 1
+    ));
+    matched_entries = palloc0((Size) scope_column->value_count);
+    if (dictionary_end > dictionary_start)
+    {
+        ii42_filter_scope_read(
+            reader,
+            reader->header.dictionary_offset + dictionary_start,
+            dictionary_end - dictionary_start,
+            dictionary
+        );
+    }
+    for (uint32 value = 0; value < scope_column->value_count; value++)
+    {
+        text *candidate = cstring_to_text_with_len(
+            (const char *) dictionary +
+                entries[value].value_offset - dictionary_start,
+            entries[value].value_size
+        );
+
+        for (uint32 pattern = 0; pattern < pattern_count; pattern++)
+        {
+            if (DatumGetBool(DirectFunctionCall2Coll(
+                    texticlike,
+                    attribute->attcollation,
+                    PointerGetDatum(candidate),
+                    PointerGetDatum(patterns[pattern]))))
+            {
+                matched_entries[value] = 1;
+                break;
+            }
+        }
+        pfree(candidate);
+        if ((value & UINT32_C(4095)) == 0)
+        {
+            CHECK_FOR_INTERRUPTS();
+        }
+    }
+    for (uint32 value = 0; value < scope_column->value_count;)
+    {
+        uint32 first;
+
+        if (matched_entries[value] == 0)
+        {
+            value++;
+            continue;
+        }
+        first = value++;
+        while (value < scope_column->value_count &&
+               matched_entries[value] != 0)
+        {
+            value++;
+        }
+        ii42_filter_scope_add_posting_entries(
+            reader,
+            &entries[first],
+            value - first,
+            bitmap
+        );
+    }
+    supported = true;
+
+cleanup:
+    if (patterns != NULL)
+    {
+        for (uint32 pattern = 0; pattern < pattern_count; pattern++)
+        {
+            if (patterns[pattern] != NULL)
+            {
+                pfree(patterns[pattern]);
+            }
+        }
+        pfree(patterns);
+    }
+    if (matched_entries != NULL)
+    {
+        pfree(matched_entries);
+    }
+    if (dictionary != NULL)
+    {
+        pfree(dictionary);
+    }
+    if (entries != NULL)
+    {
+        pfree(entries);
+    }
+    if (metadata != NULL)
+    {
+        pfree(metadata);
+    }
+    return supported;
+}
+
+static bool
 ii42_filter_scope_build_predicate(
     const ii42_filter_scope_reader *reader,
     Relation heap_relation,
@@ -1898,6 +2387,19 @@ ii42_filter_scope_build_predicate(
 {
     const ii42_scope_column_entry *column = &reader->columns[column_index];
     uint8 kind;
+
+    if (ii42_filter_string_equals(operation, "ilike") ||
+        ii42_filter_string_equals(operation, "ilike_any"))
+    {
+        return ii42_filter_scope_add_ilike(
+            reader,
+            heap_relation,
+            column_index,
+            operand,
+            ii42_filter_string_equals(operation, "ilike_any"),
+            bitmap
+        );
+    }
 
     if (ii42_filter_string_equals(operation, "eq"))
     {
@@ -1995,7 +2497,8 @@ ii42_filter_scope_parse(
     Relation heap_relation,
     Jsonb *filters,
     uint8 **bitmap_out,
-    uint64 *allowed_count_out
+    uint64 *allowed_count_out,
+    bool *fully_resolved_out
 )
 {
     JsonbIterator *iterator;
@@ -2007,6 +2510,7 @@ ii42_filter_scope_parse(
     );
     uint8 *result = NULL;
     uint32 predicate_count = 0;
+    uint32 resolved_predicate_count = 0;
 
     if (filters == NULL || !JB_ROOT_IS_OBJECT(filters) ||
         JB_ROOT_COUNT(filters) == 0 ||
@@ -2095,8 +2599,6 @@ ii42_filter_scope_parse(
                 result[byte] &= predicate_bitmap[byte];
             }
         }
-        predicate_count++;
-
 unsupported:
         if (predicate_bitmap != NULL)
         {
@@ -2112,14 +2614,14 @@ unsupported:
         }
         if (!supported)
         {
-            if (result != NULL)
-            {
-                pfree(result);
-            }
-            return false;
+            predicate_count++;
+            continue;
         }
+        resolved_predicate_count++;
+        predicate_count++;
     }
-    if (predicate_count == 0 || result == NULL)
+    if (predicate_count == 0 || resolved_predicate_count == 0 ||
+        result == NULL)
     {
         if (result != NULL)
         {
@@ -2139,6 +2641,8 @@ unsupported:
         }
     }
     *bitmap_out = result;
+    *fully_resolved_out =
+        resolved_predicate_count == predicate_count;
     return true;
 }
 
@@ -2150,7 +2654,8 @@ ii42_filter_try_scope_bitmap(
     Jsonb *filters,
     uint8 **bitmap_out,
     uint64 *document_slot_count_out,
-    uint64 *allowed_document_count_out
+    uint64 *allowed_document_count_out,
+    bool *fully_resolved_out
 )
 {
     ii42_filter_scope_reader reader;
@@ -2159,13 +2664,14 @@ ii42_filter_try_scope_bitmap(
     if (index_relation == NULL || heap_relation == NULL || root == NULL ||
         filters == NULL || bitmap_out == NULL ||
         document_slot_count_out == NULL ||
-        allowed_document_count_out == NULL)
+        allowed_document_count_out == NULL || fully_resolved_out == NULL)
     {
         ereport(ERROR, (errmsg("invalid ii42 scope filter request")));
     }
     *bitmap_out = NULL;
     *document_slot_count_out = 0;
     *allowed_document_count_out = 0;
+    *fully_resolved_out = false;
     ii42_filter_scope_reader_init(&reader);
     PG_TRY();
     {
@@ -2176,7 +2682,8 @@ ii42_filter_try_scope_bitmap(
                 heap_relation,
                 filters,
                 bitmap_out,
-                allowed_document_count_out
+                allowed_document_count_out,
+                fully_resolved_out
             );
             if (resolved)
             {

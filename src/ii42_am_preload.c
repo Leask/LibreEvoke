@@ -1073,7 +1073,17 @@ ii42_am_preload_entry_relation_evictable(
             meta,
             (ii42_am_preload_kind) entry->generation_kind))
     {
+        /*
+         * The resident fold serves the unfiltered peak route while the
+         * reverse TID directory serves exact filtered membership. They are
+         * complementary views of one root, not interchangeable cache space.
+         * Letting either evict the other makes background preload turn a
+         * previously warm product route into an O(N) fallback.
+         */
         return entry->generation_kind != II42_AM_PRELOAD_UNIFIED_WARM &&
+            entry->generation_kind != II42_AM_PRELOAD_RESIDENT_FOLD &&
+            entry->generation_kind !=
+                II42_AM_PRELOAD_DOCUMENT_TID_LOOKUP &&
             entry->generation_kind != requested_kind;
     }
     if (allow_preload_entries &&

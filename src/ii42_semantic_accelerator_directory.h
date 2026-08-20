@@ -21,7 +21,8 @@
  * derived artifact without repairing cross-term tail misses.
  */
 #define II42_SEMANTIC_ACCELERATOR_RETAINED_DOCUMENT_CAP UINT32_C(64)
-#define II42_SEMANTIC_ACCELERATOR_DIRECTORY_HEADER_SIZE 128U
+#define II42_SEMANTIC_ACCELERATOR_DIRECTORY_MIN_HEADER_SIZE 80U
+#define II42_SEMANTIC_ACCELERATOR_DIRECTORY_HEADER_SIZE 176U
 
 typedef struct ii42_semantic_accelerator_directory_entry
 {
@@ -49,6 +50,7 @@ typedef struct ii42_semantic_accelerator_directory
     uint32_t builder_policy_id;
     uint32_t retained_document_cap;
     ii42_segment_object_ref scope_object;
+    ii42_segment_object_ref tid_lookup_object;
     ii42_semantic_accelerator_directory_entry *terms;
     ii42_semantic_accelerator_forward_entry *forward_chunks;
 } ii42_semantic_accelerator_directory;
@@ -69,6 +71,7 @@ typedef struct ii42_semantic_accelerator_directory_summary
     uint32_t builder_policy_id;
     uint32_t retained_document_cap;
     ii42_segment_object_ref scope_object;
+    ii42_segment_object_ref tid_lookup_object;
 } ii42_semantic_accelerator_directory_summary;
 
 bool ii42_semantic_accelerator_directory_has_scope(
@@ -76,6 +79,14 @@ bool ii42_semantic_accelerator_directory_has_scope(
 );
 
 bool ii42_semantic_accelerator_directory_summary_has_scope(
+    const ii42_semantic_accelerator_directory_summary *summary
+);
+
+bool ii42_semantic_accelerator_directory_has_tid_lookup(
+    const ii42_semantic_accelerator_directory *directory
+);
+
+bool ii42_semantic_accelerator_directory_summary_has_tid_lookup(
     const ii42_semantic_accelerator_directory_summary *summary
 );
 

@@ -348,7 +348,7 @@ static bool
 ii42_segment_object_kind_valid(ii42_segment_object_kind kind)
 {
     return kind >= II42_SEGMENT_OBJECT_MANIFEST &&
-           kind <= II42_SEGMENT_OBJECT_SEMANTIC_ACCELERATOR_SCOPE;
+           kind <= II42_SEGMENT_OBJECT_SEMANTIC_ACCELERATOR_TID_LOOKUP;
 }
 
 static bool

@@ -23,6 +23,7 @@
 
 #include "ii42_am_accelerator.h"
 #include "ii42_am_reclamation.h"
+#include "ii42_document_tid_lookup.h"
 #include "ii42_scope_pg.h"
 #include "ii42_segment_pages.h"
 #include "ii42_semantic_accelerator_builder.h"
@@ -90,6 +91,7 @@ typedef struct ii42_am_accelerator_source
 {
     uint64 authority_checksum;
     uint32 document_count;
+    uint32 visible_document_count;
     uint32 vocab_size;
     uint32 block_count;
     uint32 document_shift;
@@ -117,6 +119,8 @@ typedef struct ii42_am_accelerator_source
     uint8 *chunk_operations;
     double *chunk_contributions;
     ItemPointerData *document_tids;
+    uint8 *tid_lookup_bytes;
+    size_t tid_lookup_size;
     uint8 *scope_bytes;
     size_t scope_size;
 } ii42_am_accelerator_source;
@@ -154,6 +158,7 @@ ii42_am_accelerator_source_free(ii42_am_accelerator_source *source)
     free(source->chunk_operations);
     free(source->chunk_contributions);
     free(source->document_tids);
+    free(source->tid_lookup_bytes);
     free(source->scope_bytes);
     ii42_am_accelerator_source_init(source);
 }
@@ -952,6 +957,8 @@ ii42_am_accelerator_source_build_query_context(
     }
     source->document_count =
         (uint32) context->manifest.document_slot_count;
+    source->visible_document_count =
+        (uint32) context->manifest.visible_document_count;
     source->vocab_size = context->manifest.vocab_size;
     status = ii42_segment_manifest_authority_checksum(
         &context->manifest,
@@ -1640,6 +1647,123 @@ ii42_am_accelerator_produce_forward(
     return II42_OK;
 }
 
+typedef struct ii42_am_accelerator_tid_pair
+{
+    uint64 tid_key;
+    uint32 document_slot;
+} ii42_am_accelerator_tid_pair;
+
+static int
+ii42_am_accelerator_compare_tid_pairs(
+    const void *left,
+    const void *right
+)
+{
+    const ii42_am_accelerator_tid_pair *a = left;
+    const ii42_am_accelerator_tid_pair *b = right;
+
+    if (a->tid_key != b->tid_key)
+    {
+        return a->tid_key < b->tid_key ? -1 : 1;
+    }
+    return a->document_slot < b->document_slot
+        ? -1
+        : a->document_slot > b->document_slot;
+}
+
+static ii42_status
+ii42_am_accelerator_build_tid_lookup(ii42_am_accelerator_source *source)
+{
+    ii42_am_accelerator_tid_pair *pairs = NULL;
+    uint64 *keys = NULL;
+    uint32 *slots = NULL;
+    uint32 pair_count = 0;
+    ii42_status status = II42_OK;
+
+    if (source == NULL || source->authority_checksum == 0 ||
+        source->document_count == 0 ||
+        source->visible_document_count == 0 ||
+        source->visible_document_count > source->document_count ||
+        source->document_tids == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    pairs = malloc(
+        (size_t) source->visible_document_count * sizeof(*pairs)
+    );
+    keys = malloc(
+        (size_t) source->visible_document_count * sizeof(*keys)
+    );
+    slots = malloc(
+        (size_t) source->visible_document_count * sizeof(*slots)
+    );
+    if (pairs == NULL || keys == NULL || slots == NULL)
+    {
+        status = II42_ERR_NOMEM;
+        goto cleanup;
+    }
+    for (uint32 document = 0;
+         document < source->document_count;
+         document++)
+    {
+        const ItemPointerData *tid = &source->document_tids[document];
+
+        if (!ItemPointerIsValid(tid))
+        {
+            continue;
+        }
+        if (pair_count >= source->visible_document_count)
+        {
+            status = II42_ERR_FORMAT;
+            goto cleanup;
+        }
+        pairs[pair_count].tid_key =
+            ((uint64) ItemPointerGetBlockNumber(tid) << 16) |
+            (uint64) ItemPointerGetOffsetNumber(tid);
+        pairs[pair_count].document_slot = document;
+        pair_count++;
+    }
+    if (pair_count != source->visible_document_count)
+    {
+        status = II42_ERR_FORMAT;
+        goto cleanup;
+    }
+    qsort(
+        pairs,
+        pair_count,
+        sizeof(*pairs),
+        ii42_am_accelerator_compare_tid_pairs
+    );
+    for (uint32 index = 0; index < pair_count; index++)
+    {
+        if (index > 0 && pairs[index - 1U].tid_key == pairs[index].tid_key)
+        {
+            status = II42_ERR_FORMAT;
+            goto cleanup;
+        }
+        keys[index] = pairs[index].tid_key;
+        slots[index] = pairs[index].document_slot;
+    }
+    free(source->tid_lookup_bytes);
+    source->tid_lookup_bytes = NULL;
+    source->tid_lookup_size = 0;
+    status = ii42_document_tid_lookup_serialize(
+        source->authority_checksum,
+        keys,
+        slots,
+        pair_count,
+        source->document_count,
+        &source->tid_lookup_bytes,
+        &source->tid_lookup_size
+    );
+
+cleanup:
+    free(slots);
+    free(keys);
+    free(pairs);
+    return status;
+}
+
 bool
 ii42_am_prepare_converged_accelerator(
     Relation index_relation,
@@ -1698,6 +1822,22 @@ ii42_am_prepare_converged_accelerator(
                 )
             );
         }
+        status = ii42_am_accelerator_build_tid_lookup(&source);
+        if (status != II42_OK)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg(
+                        "failed to prepare converged ii42 TID lookup"
+                    ),
+                    errdetail(
+                        "Validation failed: %s.",
+                        ii42_strerror(status)
+                    )
+                )
+            );
+        }
         status = ii42_scope_build_for_index(
             index_relation,
             source.document_tids,
@@ -1738,6 +1878,8 @@ ii42_am_prepare_converged_accelerator(
                 &source,
                 source.scope_bytes,
                 source.scope_size,
+                source.tid_lookup_bytes,
+                source.tid_lookup_size,
                 NULL,
                 next_manifest,
                 result_out
@@ -1776,6 +1918,8 @@ ii42_am_prepare_converged_accelerator(
                         &source,
                         source.scope_bytes,
                         source.scope_size,
+                        source.tid_lookup_bytes,
+                        source.tid_lookup_size,
                         reuse_arena,
                         next_manifest,
                         result_out

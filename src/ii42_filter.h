@@ -9,8 +9,9 @@
 #include "ii42_segments.h"
 
 /*
- * Resolve eq/in/overlap from same-root INCLUDE scope postings. Unsupported
- * predicates return false so the caller can use the exact SQL fallback.
+ * Resolve every supported predicate from same-root INCLUDE scope postings.
+ * A partial result is retained so an exact SQL residual can be intersected
+ * with it instead of discarding already resolved scope membership.
  */
 bool ii42_filter_try_scope_bitmap(
     Relation index_relation,
@@ -19,15 +20,27 @@ bool ii42_filter_try_scope_bitmap(
     Jsonb *filters,
     uint8 **bitmap_out,
     uint64 *document_slot_count_out,
-    uint64 *allowed_document_count_out
+    uint64 *allowed_document_count_out,
+    bool *fully_resolved_out
 );
 
 /* Resolve a structured predicate under the caller's active MVCC snapshot. */
 void ii42_filter_collect_tid_keys(
     Relation heap_relation,
     Jsonb *filters,
+    uint64 result_upper_bound,
     uint64 **keys_out,
     size_t *key_count_out
+);
+
+/* Evaluate a structured predicate only for an already ranked TID prefix. */
+void ii42_filter_match_tid_candidates(
+    Relation heap_relation,
+    Jsonb *filters,
+    const ItemPointerData *candidate_tids,
+    size_t candidate_count,
+    bool *matches_out,
+    size_t *matched_count_out
 );
 
 #endif

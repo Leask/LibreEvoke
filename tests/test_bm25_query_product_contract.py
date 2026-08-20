@@ -5,6 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 AM = (ROOT / 'src' / 'ii42_am.c').read_text(encoding='utf-8')
+FILTER = (ROOT / 'src' / 'ii42_filter.c').read_text(encoding='utf-8')
 PRELOAD = (ROOT / 'src' / 'ii42_am_preload.c').read_text(encoding='utf-8')
 CONTROL_SQL = (ROOT / 'ii42.control').read_text(encoding='utf-8')
 VERSION = CONTROL_SQL.split("default_version = '", 1)[1].split("'", 1)[0]
@@ -162,6 +163,12 @@ def test_preload_eviction_preserves_higher_priority_relations() -> None:
     assert eviction.index(
         'ii42_am_preload_entry_same_generation('
     ) < eviction.rindex('entry->auto_preload_priority >')
+    same_generation = eviction.split(
+        'ii42_am_preload_entry_same_generation(',
+        1,
+    )[1].split('if (allow_preload_entries', 1)[0]
+    assert 'II42_AM_PRELOAD_RESIDENT_FOLD' in same_generation
+    assert 'II42_AM_PRELOAD_DOCUMENT_TID_LOOKUP' in same_generation
 
 
 def test_resident_fold_materialization_has_admission_preflight() -> None:
@@ -241,6 +248,43 @@ def test_filtered_search_bypasses_term_major_shared_fold() -> None:
     assert resolved < filtered_resident < page_topk
 
 
+def test_structured_filters_probe_ranked_candidates_before_scope() -> None:
+    helper_start = AM.index('\nii42_am_try_structured_filter_prefix(')
+    helper_end = AM.index(
+        '\nPG_FUNCTION_INFO_V1(ii42_index_semantic_query_native_internal);',
+        helper_start,
+    )
+    helper = AM[helper_start:helper_end]
+    query_start = AM.index('\nii42_index_semantic_query_native_internal(')
+    query_end = AM.index(
+        '\nPG_FUNCTION_INFO_V1(ii42_field_aware_query_tokens);',
+        query_start,
+    )
+    query = AM[query_start:query_end]
+
+    assert 'II42_AM_FILTER_PREFIX_FIRST_MAX_K' in helper
+    assert 'II42_AM_FILTER_PREFIX_MAX_K' in helper
+    assert 'ii42_am_prepare_page_native_search_state_at_root(' in helper
+    assert 'ii42_filter_match_tid_candidates(' in helper
+    assert 'matched_count >= requested_k' in helper
+    assert '*root_inout = probe_root;' in helper
+    assert query.index(
+        'ii42_am_try_structured_filter_prefix('
+    ) < query.index('ii42_filter_try_scope_bitmap(')
+
+
+def test_ranked_filter_probe_uses_candidate_tid_scans() -> None:
+    start = FILTER.index('\nii42_filter_match_tid_candidates(')
+    end = FILTER.index('\ntypedef struct ii42_filter_scope_reader', start)
+    probe = FILTER[start:end]
+
+    assert 'FROM unnest($2) AS candidate(ctid)' in FILTER
+    assert 'source.ctid = candidate.ctid' in FILTER
+    assert 'construct_array(' in probe
+    assert 'SPI_execute_plan(' in probe
+    assert 'ii42_filter_tid_key(&candidate_tids[candidate])' in probe
+
+
 def test_page_native_projection_batches_document_block_reads() -> None:
     resolver = function_body(
         'ii42_am_resolve_page_native_ranked_tids',
@@ -293,6 +337,32 @@ def test_filtered_bmp_admission_uses_predicate_domain() -> None:
     assert 'allowed_blocks[block_id] == 0' in source
 
 
+def test_fragmented_filtered_bmp_uses_adaptive_sequential_metadata_scan(
+) -> None:
+    source = (ROOT / 'src' / 'ii42_page_query.c').read_text()
+    selector_start = source.index(
+        'ii42_page_query_bmp_prefer_sequential_super_refs('
+    )
+    selector_end = source.index(
+        '\nstatic ii42_status\n'
+        'ii42_page_query_bmp_cache_filtered_super_refs_sequential(',
+        selector_start,
+    )
+    selector = source[selector_start:selector_end]
+    sequential_start = selector_end
+    sequential_end = source.index(
+        '\nstatic ii42_status\n'
+        'ii42_page_query_score_semantic_bmp_block(',
+        sequential_start,
+    )
+    sequential = source[sequential_start:sequential_end]
+
+    assert 'allowed_superblock_range_count * binary_search_reads' in selector
+    assert 'estimated_selective_reads >= (uint64) super_ref_count' in selector
+    assert 'allowed_superblocks[ref->superblock_id] == 0' in sequential
+    assert 'semantic_bmp_filtered_sequential_scans++' in sequential
+
+
 def test_filtered_exact_path_prefers_bmp_before_block_cursor_fallback() -> None:
     source = (ROOT / 'src' / 'ii42_page_query.c').read_text()
     filtered_branch = source.split(
@@ -310,6 +380,42 @@ def test_filtered_exact_path_prefers_bmp_before_block_cursor_fallback() -> None:
     assert bmp_position >= 0
     assert cursor_position > bmp_position
     assert 'if (result_status == II42_OK && !scored)' in filtered_branch
+
+
+def test_filtered_query_only_attaches_worker_published_tid_directory() -> None:
+    source = (ROOT / 'src' / 'ii42_am.c').read_text()
+    filtered = source.split(
+        'if (allowed_tid_keys != NULL)',
+        1,
+    )[1].split('cleanup->tid_filter.keys =', 1)[0]
+    preload_path = source.split(
+        '\nstatic ii42_am_auto_preload_attempt\n'
+        'ii42_am_prewarm_unified_generation(',
+        1,
+    )[1].split('\nstatic void\nii42_am_cache_ensure_capacity', 1)[0]
+
+    assert '&context,\n            true,\n            &lease' in source
+    assert '&cleanup->context,\n                    false,' in filtered
+    assert preload_path.index(
+        'ii42_am_prewarm_page_native_document_tid_lookup('
+    ) < preload_path.index('ii42_segment_pages_load_sealed_snapshot(')
+
+
+def test_multi_term_query_heat_observation_does_not_reload_term_plans() -> None:
+    source = (ROOT / 'src' / 'ii42_am.c').read_text(encoding='utf-8')
+    observe = source.split(
+        '\nstatic void\nii42_am_posting_heat_observe_page_native(',
+        1,
+    )[1].split(
+        '\nstatic bool\nii42_am_posting_heat_candidate_snapshot(',
+        1,
+    )[0]
+
+    fast_branch = observe.split('if (!exact_term_work)', 1)[1]
+    assert fast_branch.index('continue;') < fast_branch.index(
+        'ii42_segment_pages_load_query_term_plan('
+    )
+    assert 'inspect_hot_fold = exact_term_work &&' in observe
 
 
 def test_filtered_bmp_materializes_only_allowed_document_lengths() -> None:
@@ -367,6 +473,18 @@ def test_forward_row_reader_reuses_page_sized_payload_windows() -> None:
     assert 'row_view = reader->row_bytes +' in source
 
 
+def test_sparse_filtered_rows_use_exact_payload_reads() -> None:
+    header = (ROOT / 'src' / 'ii42_segment_pages.h').read_text()
+    pages = (ROOT / 'src' / 'ii42_segment_pages.c').read_text()
+    query = (ROOT / 'src' / 'ii42_page_query.c').read_text()
+
+    assert 'bool exact_row_data_reads;' in header
+    assert 'ii42_segment_forward_row_reader_set_exact_data_reads(' in pages
+    assert 'reader->exact_row_data_reads' in pages
+    assert 'II42_PAGE_QUERY_EXACT_DATA_ROWS_PER_FORWARD_CHUNK' in query
+    assert 'allowed_count <=' in query
+
+
 def test_include_scope_filter_uses_same_root_and_exact_fallback() -> None:
     am = (ROOT / 'src' / 'ii42_am.c').read_text(encoding='utf-8')
     options = (
@@ -385,9 +503,44 @@ def test_include_scope_filter_uses_same_root_and_exact_fallback() -> None:
     ).read_text(encoding='utf-8')
     assert 'ii42_filter_try_scope_bitmap(' in am
     assert 'ii42_filter_collect_tid_keys(' in am
+    assert 'scope_filter_fully_resolved' in am
+    assert 'cleanup->tid_filter.scope_bitmap' in am
+    assert 'cleanup->tid_filter.scope_document_slot_count' in am
+    assert 'resolved_predicate_count == predicate_count' in filter_source
+    assert 'resolved_predicate_count == 0' in filter_source
     segment_pages = (
         ROOT / 'src' / 'ii42_segment_pages.c'
     ).read_text(encoding='utf-8')
     assert 'root->active_l0.record_count != 0' in segment_pages
     assert 'root->pending_l0.record_count != 0' in segment_pages
     assert 'ii42_filter_scope_parse(' in filter_source
+    assert 'ii42_filter_scope_add_ilike(' in filter_source
+    assert 'DirectFunctionCall2Coll(' in filter_source
+    assert 'texticlike' in filter_source
+    assert 'II42_FILTER_SCOPE_ILIKE_MAX_COMPARISONS' in filter_source
+    assert (
+        'context->manifest.semantic_accelerator_directory.\n'
+        '                owner_manifest_id'
+    ) in segment_pages
+
+
+def test_bounded_scope_residual_uses_parallel_materialization() -> None:
+    am = (ROOT / 'src' / 'ii42_am.c').read_text(encoding='utf-8')
+    source = (ROOT / 'src' / 'ii42_filter.c').read_text(encoding='utf-8')
+
+    assert 'II42_FILTER_MATERIALIZE_MAX_ROWS' in source
+    assert 'Max(work_mem, 1)' in source
+    assert 'result_upper_bound > 0' in source
+    assert 'SPI_execute_plan(' in source
+    assert 'SPI_cursor_open(' in source
+    assert (
+        'scope_filter_resolved\n'
+        '                            ? cleanup->filter.allowed_document_count'
+    ) in am
+
+
+def test_text_filters_match_postgresql_trigram_expression_indexes() -> None:
+    source = (ROOT / 'src' / 'ii42_filter.c').read_text(encoding='utf-8')
+
+    assert 'source.%s::text ILIKE (%s #>>' in source
+    assert 'source.%s::text ILIKE ANY (ARRAY(SELECT' in source

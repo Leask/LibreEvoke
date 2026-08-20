@@ -11,6 +11,11 @@ ALTER EXTENSION ii42 UPDATE;
 The upgrade changes SQL catalog objects only. It does not rebuild an index or
 rewrite relation-owned postings. Older research/runtime transitions remain
 unsupported; migrate them through the source-table boundary described below.
+The runtime accepts only the current semantic accelerator directory and
+forward-row formats. It does not retain readers for retired pre-scope or
+pre-adaptive generations. Rebuild every older `sae=true` index with the new
+binary before restoring traffic; an old physical generation fails closed
+rather than silently using a compatibility path.
 
 The supported compatibility boundary is narrower:
 

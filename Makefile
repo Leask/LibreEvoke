@@ -131,6 +131,7 @@ OBJS = \
     src/ii42_page_query.o \
     src/ii42_query.o \
     src/ii42_p2_runtime.o \
+	src/ii42_document_tid_lookup.o \
     src/ii42_document_cow.o \
     src/ii42_lexicon_cow.o \
     src/ii42_prefix_cow.o \

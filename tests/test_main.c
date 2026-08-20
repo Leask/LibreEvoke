@@ -1,6 +1,7 @@
 #include "ii42_block_ranges.h"
 #include "ii42_core.h"
 #include "ii42_document_cow.h"
+#include "ii42_document_tid_lookup.h"
 #include "ii42_lexicon_cow.h"
 #include "ii42_prefix_cow.h"
 #include "ii42_posting_heat.h"
@@ -1964,6 +1965,74 @@ test_semantic_accelerator_manifest_lifecycle(void)
 }
 
 static void
+test_document_tid_lookup_roundtrip(void)
+{
+    const uint64_t keys[] = {
+        UINT64_C(0x00010002),
+        UINT64_C(0x00020001),
+        UINT64_C(0x00030004)
+    };
+    const uint32_t slots[] = {3, 0, 4};
+    ii42_document_tid_lookup_view view;
+    uint8_t *bytes = NULL;
+    size_t size = 0;
+    uint64_t key = 0;
+    uint32_t slot = 0;
+
+    ASSERT_STATUS_OK(ii42_document_tid_lookup_serialize(
+        UINT64_C(0x1020304050607080),
+        keys,
+        slots,
+        3,
+        5,
+        &bytes,
+        &size
+    ));
+    ASSERT_STATUS_OK(ii42_document_tid_lookup_open(
+        bytes,
+        size,
+        UINT64_C(0x1020304050607080),
+        3,
+        5,
+        &view
+    ));
+    ASSERT_TRUE(view.entry_count == 3);
+    ASSERT_TRUE(view.document_slot_count == 5);
+    ASSERT_STATUS_OK(ii42_document_tid_lookup_entry(
+        &view,
+        1,
+        &key,
+        &slot
+    ));
+    ASSERT_TRUE(key == keys[1] && slot == slots[1]);
+    ASSERT_TRUE(ii42_document_tid_lookup_find(&view, keys[2], &slot));
+    ASSERT_TRUE(slot == slots[2]);
+    ASSERT_TRUE(!ii42_document_tid_lookup_find(
+        &view,
+        UINT64_C(0x00040001),
+        &slot
+    ));
+    ASSERT_TRUE(ii42_document_tid_lookup_open(
+        bytes,
+        size,
+        UINT64_C(0x1020304050607081),
+        3,
+        5,
+        &view
+    ) == II42_ERR_FORMAT);
+    bytes[size - 1U] ^= UINT8_C(1);
+    ASSERT_TRUE(ii42_document_tid_lookup_open(
+        bytes,
+        size,
+        UINT64_C(0x1020304050607080),
+        3,
+        5,
+        &view
+    ) == II42_ERR_FORMAT);
+    free(bytes);
+}
+
+static void
 test_semantic_accelerator_directory_roundtrip(void)
 {
     ii42_semantic_accelerator_directory directory;
@@ -1971,10 +2040,8 @@ test_semantic_accelerator_directory_roundtrip(void)
     ii42_semantic_accelerator_directory restored;
     ii42_semantic_accelerator_directory_summary summary;
     uint8_t *bytes = NULL;
-    uint8_t *legacy_bytes = NULL;
     size_t forward_offset = 0;
     size_t forward_size = 0;
-    size_t legacy_size = 0;
     size_t size = 0;
 
     ii42_semantic_accelerator_directory_init(&directory);
@@ -2053,6 +2120,16 @@ test_semantic_accelerator_directory_roundtrip(void)
         UINT64_C(0x301)
     );
     directory.scope_object.owner_manifest_id = directory.owner_manifest_id;
+    initialize_test_object_ref(
+        &directory.tid_lookup_object,
+        II42_SEGMENT_OBJECT_SEMANTIC_ACCELERATOR_TID_LOOKUP,
+        140,
+        2,
+        1,
+        UINT64_C(0x302)
+    );
+    directory.tid_lookup_object.owner_manifest_id =
+        directory.owner_manifest_id;
 
     ASSERT_STATUS_OK(ii42_semantic_accelerator_directory_validate(
         &directory
@@ -2076,6 +2153,11 @@ test_semantic_accelerator_directory_roundtrip(void)
     ASSERT_TRUE(summary.forward_chunk_count == 2);
     ASSERT_TRUE(
         ii42_semantic_accelerator_directory_summary_has_scope(&summary)
+    );
+    ASSERT_TRUE(
+        ii42_semantic_accelerator_directory_summary_has_tid_lookup(
+            &summary
+        )
     );
     ASSERT_TRUE(
         ii42_semantic_accelerator_directory_summary_is_current(&summary)
@@ -2127,6 +2209,9 @@ test_semantic_accelerator_directory_roundtrip(void)
     ASSERT_TRUE(restored.term_count == 2);
     ASSERT_TRUE(restored.forward_chunk_count == 2);
     ASSERT_TRUE(ii42_semantic_accelerator_directory_has_scope(&restored));
+    ASSERT_TRUE(
+        ii42_semantic_accelerator_directory_has_tid_lookup(&restored)
+    );
     ASSERT_TRUE(ii42_semantic_accelerator_directory_is_current(&restored));
     ASSERT_TRUE(
         restored.retained_document_cap ==
@@ -2148,69 +2233,7 @@ test_semantic_accelerator_directory_roundtrip(void)
         ) == &restored.forward_chunks[1]
     );
 
-    legacy_size = size -
-        (II42_SEMANTIC_ACCELERATOR_DIRECTORY_HEADER_SIZE - 80U);
-    legacy_bytes = calloc(1, legacy_size);
-    ASSERT_TRUE(legacy_bytes != NULL);
-    memcpy(legacy_bytes, bytes, 80U);
-    memcpy(
-        legacy_bytes + 80U,
-        bytes + II42_SEMANTIC_ACCELERATOR_DIRECTORY_HEADER_SIZE,
-        size - II42_SEMANTIC_ACCELERATOR_DIRECTORY_HEADER_SIZE
-    );
-    test_write_u16_le(legacy_bytes + 4, 3);
-    test_write_u16_le(legacy_bytes + 6, 80);
-    test_write_u64_le(legacy_bytes + 56, legacy_size);
-    test_write_u32_le(
-        legacy_bytes + 72,
-        II42_SEMANTIC_ACCELERATOR_POLICY_ADAPTIVE_FORWARD_INT8
-    );
-    test_write_u64_le(legacy_bytes + 64, 0);
-    test_write_u64_le(
-        legacy_bytes + 64,
-        test_semantic_accelerator_directory_checksum(
-            legacy_bytes,
-            legacy_size
-        )
-    );
-    ASSERT_STATUS_OK(
-        ii42_semantic_accelerator_directory_summary_deserialize(
-            legacy_bytes,
-            80U,
-            &summary
-        )
-    );
-    ASSERT_TRUE(summary.format_version == 3);
-    ASSERT_TRUE(summary.header_size == 80);
-    ASSERT_TRUE(
-        !ii42_semantic_accelerator_directory_summary_has_scope(&summary)
-    );
-    ASSERT_TRUE(
-        !ii42_semantic_accelerator_directory_summary_is_current(&summary)
-    );
-    ASSERT_TRUE(
-        ii42_semantic_accelerator_directory_summary_has_complete_forward(
-            &summary
-        )
-    );
-    ASSERT_STATUS_OK(ii42_semantic_accelerator_directory_deserialize(
-        legacy_bytes,
-        legacy_size,
-        &restored
-    ));
-    ASSERT_TRUE(!ii42_semantic_accelerator_directory_has_scope(&restored));
-    ASSERT_TRUE(!ii42_semantic_accelerator_directory_is_current(&restored));
-    ASSERT_TRUE(ii42_semantic_accelerator_directory_has_complete_forward(
-        &restored
-    ));
-    ASSERT_TRUE(
-        ii42_semantic_accelerator_directory_find_forward(
-            &restored,
-            700
-        ) == &restored.forward_chunks[1]
-    );
-
-    test_write_u16_le(bytes + 4, 2);
+    test_write_u16_le(bytes + 4, 4);
     test_write_u64_le(bytes + 64, 0);
     test_write_u64_le(
         bytes + 64,
@@ -2222,7 +2245,7 @@ test_semantic_accelerator_directory_roundtrip(void)
         &restored
     ) == II42_ERR_FORMAT);
 
-    test_write_u16_le(bytes + 4, 4);
+    test_write_u16_le(bytes + 4, 5);
     test_write_u64_le(bytes + 64, 0);
     test_write_u64_le(
         bytes + 64,
@@ -2235,7 +2258,6 @@ test_semantic_accelerator_directory_roundtrip(void)
         &restored
     ) == II42_ERR_FORMAT);
 
-    free(legacy_bytes);
     free(bytes);
     ii42_semantic_accelerator_directory_free(&forward_only);
     ii42_semantic_accelerator_directory_free(&restored);
@@ -2627,7 +2649,7 @@ test_semantic_forward_chunk_roundtrip(void)
         chunk.source_authority_checksum,
         &restored
     ) == II42_ERR_FORMAT);
-    bytes[4] ^= UINT8_C(0x01);
+    test_write_u16_le(bytes + 4, 5);
     ASSERT_TRUE(ii42_semantic_forward_header_deserialize(
         bytes,
         ii42_semantic_forward_header_size(),
@@ -2635,7 +2657,7 @@ test_semantic_forward_chunk_roundtrip(void)
         chunk.source_authority_checksum,
         &header
     ) == II42_ERR_FORMAT);
-    bytes[4] ^= UINT8_C(0x01);
+    test_write_u16_le(bytes + 4, II42_SEMANTIC_FORWARD_TRANSPOSE_VERSION);
     ASSERT_TRUE(ii42_semantic_forward_header_deserialize(
         bytes,
         ii42_semantic_forward_header_size(),
@@ -17646,6 +17668,7 @@ main(void)
     test_segment_manifest_roundtrip_and_validation();
     test_cow_segment_manifest_roundtrip_and_validation();
     test_semantic_accelerator_manifest_lifecycle();
+    test_document_tid_lookup_roundtrip();
     test_semantic_accelerator_directory_roundtrip();
     test_scope_roundtrip_and_validation();
     test_semantic_forward_chunk_roundtrip();

@@ -252,8 +252,8 @@ On page-native v3 the function first tries an exact-root resident fold:
 4. for a larger index, validates the sealed manifest and query contract, then warms
    query-critical roots and a bounded payload prefix without materializing or
    traversing the complete COW closure;
-5. for a large page-native index, prepares a compact root-scoped TID-to-slot
-   directory used by filtered top-k without creating another durable index;
+5. for a large page-native index, projects the compact, same-root durable
+   TID-to-slot child into shared memory for filtered top-k;
 6. uses durable same-root scope postings for eligible exact scalar
    `eq`/`in`/`range` and array `overlap` predicates on declared `INCLUDE`
    columns; these are relation pages, not shared residency;
@@ -272,10 +272,18 @@ entire shared allocation: relation pages and their checksummed closure remain
 the authority, while scanning a multi-gigabyte disposable projection would add
 restart latency without adding an attach-time integrity guarantee.
 
-The TID-to-slot directory is also disposable shared state. It is built only
-for page-native generations; a resident fold already carries the required TID
-projection. Both artifacts use the same root identity and are retired by the
-existing preload lifecycle when publication changes.
+The TID-to-slot authority is a compact child of the durable semantic
+accelerator root. It is generated from TIDs already collected by the existing
+publication pass, so it adds no source-table scan or semantic inference. The
+preload worker publishes a disposable shared projection before attempting
+whole-fold residency; a foreground query never constructs shared state. If the
+projection is absent after restart, the query reads the compact child rather
+than scanning the full document COW stream. A resident fold carries an
+equivalent projection, but the compact child remains available to the
+page-native filtered route. Shared projections use the same root identity and
+are retired by the existing preload lifecycle when publication changes. They
+cannot evict each other; when the arena cannot hold both, resident-fold
+admission fails without removing the reverse-directory projection.
 
 Bounded preload is a startup latency operation, not a replacement for the
 complete health and maintenance diagnostics. COW readers validate each object

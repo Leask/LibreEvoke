@@ -50,6 +50,32 @@ def test_background_workers_defer_shutdown_outside_critical_sections() -> None:
         assert 'bgworker_die' not in worker
 
 
+def test_runtime_worker_releases_cached_onnx_sessions_before_exit() -> None:
+    semantic_source = (REPO_ROOT / 'src' / 'ii42_semantic.c').read_text(
+        encoding='utf-8',
+    )
+    cache_exit = function_body(
+        semantic_source,
+        'static void\nii42_ort_cache_shmem_exit(int code, Datum arg)',
+    )
+    session_loader = function_body(
+        semantic_source,
+        'static OrtSession *\nii42_ort_cache_session(',
+    )
+
+    assert 'ii42_ort_cache_apply_size_limit(ort, 0);' in cache_exit
+    assert (
+        'before_shmem_exit(ii42_ort_cache_shmem_exit, 0);'
+        in session_loader
+    )
+
+    worker_exit = function_body(
+        semantic_source,
+        'static void\nii42_runtime_worker_shmem_exit(int code, Datum arg)',
+    )
+    assert 'if (ProcDiePending)' in worker_exit
+
+
 def test_maintenance_launch_is_bounded_before_database_connection() -> None:
     am_source = (REPO_ROOT / 'src' / 'ii42_am.c').read_text(
         encoding='utf-8',

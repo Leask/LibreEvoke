@@ -7,10 +7,8 @@
 #include <string.h>
 
 #define II42_SEMANTIC_FORWARD_MAGIC UINT32_C(0x31574653)
-#define II42_SEMANTIC_FORWARD_LEGACY_VERSION UINT16_C(4)
 #define II42_SEMANTIC_FORWARD_VERSION \
     II42_SEMANTIC_FORWARD_TRANSPOSE_VERSION
-#define II42_SEMANTIC_FORWARD_LEGACY_HEADER_SIZE 64U
 #define II42_SEMANTIC_FORWARD_HEADER_SIZE \
     II42_SEMANTIC_FORWARD_HEADER_BYTES
 #define II42_SEMANTIC_FORWARD_CHECKSUM_OFFSET 40U
@@ -208,10 +206,13 @@ ii42_semantic_forward_header_deserialize(
     uint16_t declared_header_size;
     uint16_t version;
 
-    if (bytes == NULL || header_out == NULL ||
-        size < II42_SEMANTIC_FORWARD_LEGACY_HEADER_SIZE)
+    if (bytes == NULL || header_out == NULL)
     {
         return II42_ERR_INVALID;
+    }
+    if (size < II42_SEMANTIC_FORWARD_HEADER_SIZE)
+    {
+        return II42_ERR_FORMAT;
     }
     memset(&header, 0, sizeof(header));
     version = ii42_semantic_forward_read_u16(bytes + 4);
@@ -226,14 +227,8 @@ ii42_semantic_forward_header_deserialize(
     header.object_size = object_size;
     if (ii42_semantic_forward_read_u32(bytes + 0) !=
             II42_SEMANTIC_FORWARD_MAGIC ||
-        (version != II42_SEMANTIC_FORWARD_LEGACY_VERSION &&
-         version != II42_SEMANTIC_FORWARD_SPARSE_TRANSPOSE_VERSION &&
-         version != II42_SEMANTIC_FORWARD_VERSION) ||
-        ((version == II42_SEMANTIC_FORWARD_VERSION &&
-          declared_header_size != II42_SEMANTIC_FORWARD_HEADER_SIZE) ||
-         (version != II42_SEMANTIC_FORWARD_VERSION &&
-          declared_header_size !=
-            II42_SEMANTIC_FORWARD_LEGACY_HEADER_SIZE)) ||
+        version != II42_SEMANTIC_FORWARD_VERSION ||
+        declared_header_size != II42_SEMANTIC_FORWARD_HEADER_SIZE ||
         size < declared_header_size ||
         header.document_count == 0 ||
         header.document_count > (uint32_t) UINT16_MAX + UINT32_C(1) ||
@@ -265,15 +260,6 @@ ii42_semantic_forward_header_deserialize(
     {
         return II42_ERR_FORMAT;
     }
-    if (version == II42_SEMANTIC_FORWARD_LEGACY_VERSION &&
-        (ii42_semantic_forward_read_u64(bytes + 48) != 0 ||
-         ii42_semantic_forward_read_u32(bytes + 56) != 0 ||
-         ii42_semantic_forward_read_u32(bytes + 60) != 0))
-    {
-        return II42_ERR_FORMAT;
-    }
-    if (version == II42_SEMANTIC_FORWARD_SPARSE_TRANSPOSE_VERSION ||
-        version == II42_SEMANTIC_FORWARD_VERSION)
     {
         uint64_t transpose_offset =
             ii42_semantic_forward_read_u64(bytes + 48);
@@ -308,19 +294,14 @@ ii42_semantic_forward_header_deserialize(
             return II42_ERR_RANGE;
         }
         header.transpose_postings_offset = transpose_size;
-        header.transpose_sparse_posting_count = header.posting_count;
-        if (version == II42_SEMANTIC_FORWARD_VERSION)
+        header.transpose_sparse_posting_count =
+            ii42_semantic_forward_read_u32(bytes + 64);
+        header.transpose_dense_term_count =
+            ii42_semantic_forward_read_u32(bytes + 68);
+        if (header.transpose_sparse_posting_count > header.posting_count ||
+            header.transpose_dense_term_count > header.vocab_size)
         {
-            header.transpose_sparse_posting_count =
-                ii42_semantic_forward_read_u32(bytes + 64);
-            header.transpose_dense_term_count =
-                ii42_semantic_forward_read_u32(bytes + 68);
-            if (header.transpose_sparse_posting_count >
-                    header.posting_count ||
-                header.transpose_dense_term_count > header.vocab_size)
-            {
-                return II42_ERR_FORMAT;
-            }
+            return II42_ERR_FORMAT;
         }
         if (!ii42_semantic_forward_add_size(
                 &transpose_size,
@@ -367,11 +348,9 @@ ii42_semantic_forward_validate_transpose_equivalence(
     uint32_t previous_offset = 0;
     ii42_status status = II42_OK;
 
-    if (header->format_version !=
-            II42_SEMANTIC_FORWARD_SPARSE_TRANSPOSE_VERSION &&
-        header->format_version != II42_SEMANTIC_FORWARD_VERSION)
+    if (header->format_version != II42_SEMANTIC_FORWARD_VERSION)
     {
-        return II42_OK;
+        return II42_ERR_FORMAT;
     }
     dense_term_indexes = malloc(
         (size_t) header->vocab_size * sizeof(*dense_term_indexes)
@@ -1171,10 +1150,13 @@ ii42_semantic_forward_chunk_deserialize(
     uint32_t posting_cursor = 0;
     ii42_status status;
 
-    if (bytes == NULL || chunk_out == NULL ||
-        size < II42_SEMANTIC_FORWARD_LEGACY_HEADER_SIZE)
+    if (bytes == NULL || chunk_out == NULL)
     {
         return II42_ERR_INVALID;
+    }
+    if (size < II42_SEMANTIC_FORWARD_HEADER_SIZE)
+    {
+        return II42_ERR_FORMAT;
     }
     ii42_semantic_forward_chunk_init(&chunk);
     status = ii42_semantic_forward_header_deserialize(
@@ -1663,9 +1645,7 @@ ii42_semantic_forward_score_transposed_sorted(
         &header
     );
     if (status != II42_OK ||
-        (header.format_version !=
-            II42_SEMANTIC_FORWARD_SPARSE_TRANSPOSE_VERSION &&
-         header.format_version != II42_SEMANTIC_FORWARD_VERSION) ||
+        header.format_version != II42_SEMANTIC_FORWARD_VERSION ||
         ii42_semantic_forward_read_u64(
             bytes + II42_SEMANTIC_FORWARD_CHECKSUM_OFFSET) !=
             ii42_semantic_forward_checksum(bytes, size) ||

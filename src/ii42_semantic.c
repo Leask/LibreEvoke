@@ -2433,6 +2433,7 @@ typedef struct Ii42OrtRunResources
 } Ii42OrtRunResources;
 
 static Ii42OrtSessionCache ii42_ort_session_cache = {0};
+static bool ii42_ort_cache_exit_registered = false;
 
 static void
 ii42_ort_release_session_build(
@@ -2651,6 +2652,21 @@ ii42_ort_cache_apply_size_limit(const OrtApi *ort, int max_sessions)
         ii42_ort_session_cache.evictions++;
         ii42_ort_cache_remove_entry(ort, ii42_ort_cache_lru_index());
     }
+}
+
+static void
+ii42_ort_cache_shmem_exit(int code, Datum arg)
+{
+    const OrtApi *ort;
+
+    (void) code;
+    (void) arg;
+    if (ii42_ort_session_cache.entry_count == 0)
+    {
+        return;
+    }
+    ort = ii42_ort_api();
+    ii42_ort_cache_apply_size_limit(ort, 0);
 }
 
 static void
@@ -3278,6 +3294,11 @@ ii42_ort_cache_session(
         ii42_ort_cache_remove_entry(ort, ii42_ort_cache_lru_index());
     }
     Assert(ii42_ort_session_cache.entry_count < max_sessions);
+    if (!ii42_ort_cache_exit_registered)
+    {
+        before_shmem_exit(ii42_ort_cache_shmem_exit, 0);
+        ii42_ort_cache_exit_registered = true;
+    }
     entry = &ii42_ort_session_cache.entries[
         ii42_ort_session_cache.entry_count
     ];
@@ -11697,6 +11718,11 @@ ii42_runtime_worker_shmem_exit(int code, Datum arg)
     ProcNumber interrupted_owner_proc_number = INVALID_PROC_NUMBER;
 
     (void) code;
+    /* The complete shared service is disappearing during postmaster stop. */
+    if (ProcDiePending)
+    {
+        return;
+    }
     if (ii42_runtime_service == NULL ||
         ii42_runtime_service_lock == NULL ||
         worker_id >= II42_RUNTIME_SERVICE_MAX_WORKERS)

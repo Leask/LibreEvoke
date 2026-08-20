@@ -27,6 +27,7 @@ typedef struct ii42_page_query_stats
     uint64 postings_skipped;
     uint64 postings_examined;
     uint64 semantic_bmp_super_ref_reads;
+    uint64 semantic_bmp_filtered_sequential_scans;
     uint64 semantic_bmp_ref_reads;
     uint64 semantic_bmp_record_reads;
     uint64 semantic_bmp_postings_examined;
