@@ -23,7 +23,6 @@ BEGIN
     FOR filter_row IN
         SELECT name
         FROM bench.cq3_full_filter_sets
-        WHERE name IN ('p006', 'unfiltered')
         ORDER BY name
     LOOP
         FOR attempt_index IN 1..5 LOOP
@@ -106,8 +105,7 @@ CROSS JOIN LATERAL ii42_index_semantic_query_native_internal(
     NULL,
     filter_set.tids,
     NULL
-) AS hit
-WHERE filter_set.name IN ('p006', 'unfiltered');
+) AS hit;
 
 WITH route_summary AS (
     SELECT
@@ -131,10 +129,31 @@ WITH route_summary AS (
         max((trace->>'accelerator_forward_bytes')::int8) AS forward_bytes,
         max((trace->>'accelerator_forward_postings_examined')::int8)
             AS forward_postings,
+        max((trace->>'ranked_prefix_probe_attempts')::int4)
+            AS prefix_attempts,
+        max((trace->>'ranked_prefix_probe_documents_examined')::int8)
+            AS prefix_documents,
+        max((trace->>'ranked_prefix_probe_postings_examined')::int8)
+            AS prefix_postings,
+        max((trace->>'ranked_prefix_probe_memory_bytes')::int8)
+            AS prefix_memory_bytes,
         max((trace->>'semantic_bmp_ref_reads')::int8) AS bound_refs,
         max((trace->>'semantic_bmp_postings_examined')::int8)
             AS semantic_postings,
         max((trace->>'documents_examined')::int8) AS documents_examined,
+        max((trace->>'memory_bytes')::int8) AS memory_bytes,
+        max((trace->>'semantic_accelerator_query_bytes')::int8)
+            AS accelerator_query_bytes,
+        max((trace->>'accelerator_owned_index_bytes')::int8)
+            AS owned_index_bytes,
+        max((trace->>'accelerator_membership_bytes')::int8)
+            AS membership_bytes,
+        max((trace->>'accelerator_forward_scratch_bytes')::int8)
+            AS forward_scratch_bytes,
+        max((trace->>'accelerator_residual_scratch_bytes')::int8)
+            AS residual_scratch_bytes,
+        max((trace->>'semantic_bmp_query_bytes')::int8)
+            AS semantic_bmp_query_bytes,
         min(backend_rss_bytes) AS minimum_backend_rss_bytes,
         max(backend_rss_bytes) AS maximum_backend_rss_bytes
     FROM bench.cq3_full_results

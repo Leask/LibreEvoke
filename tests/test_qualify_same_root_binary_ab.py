@@ -259,6 +259,9 @@ def test_endpoint_identity_rejects_other_cluster(monkeypatch) -> None:
 def test_full_root_fixture_guards_generation_identity() -> None:
     setup_sql = (FIXTURE_ROOT / 'setup.sql').read_text(encoding='utf-8')
     run_sql = (FIXTURE_ROOT / 'run.sql').read_text(encoding='utf-8')
+    normal_sql = (FIXTURE_ROOT / 'normal_probe.sql').read_text(
+        encoding='utf-8'
+    )
     compare_sql = (FIXTURE_ROOT / 'compare.sql').read_text(
         encoding='utf-8'
     )
@@ -269,3 +272,12 @@ def test_full_root_fixture_guards_generation_identity() -> None:
     assert 'ii42_index_generation_status_internal' in run_sql
     assert 'count(DISTINCT identity) = 1' in compare_sql
     assert 'root identity changed during A/B' in compare_sql
+    assert "WHERE name IN ('p006', 'unfiltered')" not in normal_sql
+    for telemetry in (
+        'ranked_prefix_probe_postings_examined',
+        'accelerator_forward_postings_examined',
+        'accelerator_owned_index_bytes',
+        'accelerator_residual_scratch_bytes',
+        'semantic_bmp_query_bytes',
+    ):
+        assert telemetry in normal_sql

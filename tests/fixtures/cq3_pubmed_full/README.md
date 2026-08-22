@@ -9,7 +9,8 @@ Run them only through `scripts/qualify_same_root_binary_ab.py`. The runner uses
 a private mount namespace, guards the production postmaster and installed
 library, refuses an active index build, freezes maintenance through a
 postmaster-only override during both measurements, and restores the isolated
-baseline without changing its persistent maintenance configuration.
+baseline or candidate requested by the caller without changing its persistent
+maintenance configuration.
 The fixtures also record bounded generation identity before and after each
 binary. Any root, contract, accelerator-source, or relation-size change fails
 the comparison, so background publication cannot contaminate a same-root A/B.
@@ -24,3 +25,9 @@ blocks or documents outside the allowed subset. Product latency SLOs remain in
 the normal-route Commons matrix rather than this forced exact-path fixture.
 These are physical qualification fixtures, not application-level Commons
 predicates; the full Commons matrix remains a separate CQ-7 gate.
+
+After exact A/B, `normal_probe.sql` measures all four filter sets through the
+unforced product router. It records ranked-prefix probe work, forward layout
+work, exact-BMP work, all accelerator memory owners, backend RSS, and overlap
+with the forced exact candidate. This matrix is the CQ-3A route-selection
+authority; the forced A/B alone cannot promote a route.
