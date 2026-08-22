@@ -440,6 +440,17 @@ but PubMed date-plus-journal does not form the same bitmap intersection. macOS
 `ii_dev` has no Commons schema and is therefore not a planner-health surface
 for this gate.
 
+The Commons matrix now records `EXPLAIN (FORMAT JSON)` for every declared
+filter predicate before running ranked queries. It preserves the complete plan
+and a compact node/index/estimate summary, so targeted statistics refreshes can
+be compared without executing the predicate. A read-only Elm run captured the
+expected selective B-tree, GIN/trigram, and bitmap plans while broad arXiv and
+PubMed date predicates correctly selected sequential scans. It also failed
+closed on the PubMed partial-date case because Elm has not yet installed the
+generated `publish_date_start_bound`, `publish_date_end_bound`, and
+`publish_date_has_day` columns. This is deployment schema drift, not a slow
+planner shape, and must be resolved before Elm can qualify.
+
 #### CQ-6: Prove lifecycle correctness for filter scope
 
 - [x] Extend CRUD tests so inserts, updates, deletes, aborted transactions,
@@ -574,6 +585,15 @@ local lifecycle qualification. Numerous older local benchmark databases retain
 0.2.0--0.2.3 research catalogs; they are historical fixtures, not product
 deployments, and must not be bulk-mutated as part of CQ-8. The release cleanup
 targets the declared product databases and current package only.
+
+Elm also predates the current Commons PubMed filter schema. Shadow already has
+the three generated partial-date columns, their two B-tree indexes, and a
+current candidate root that includes all three values. Elm has only the raw
+`publish_date`. CQ-8 must therefore run the reviewed Commons schema preparation
+before rebuilding its current PubMed root. Do not emulate missing application
+columns inside II42 or add an intermediate parser branch; the generated columns
+are the PostgreSQL predicate and planner authority, while same-root scope
+metadata is their retrieval projection.
 
 ### Stop and Escalation Conditions
 

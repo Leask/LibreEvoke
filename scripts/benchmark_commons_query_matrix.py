@@ -38,6 +38,7 @@ class BenchmarkCase:
     expected_max_ms: float
     oracle_sql: str | None = None
     rank_oracle_sql: str | None = None
+    planner_sql: str | None = None
 
 
 def parse_args() -> argparse.Namespace:
@@ -237,9 +238,16 @@ def timed_search_case(
 ) -> BenchmarkCase:
     oracle_sql = None
     ranked_oracle_sql = None
+    planner_sql = None
     if table_name is not None:
         regclass_literal(table_name)
         oracle_sql = filter_oracle_sql(table_name, violation_sql)
+        planner_sql = f"""
+        EXPLAIN (FORMAT JSON, COSTS true, SETTINGS true)
+        SELECT source.ctid
+        FROM ONLY {table_name} AS source
+        WHERE NOT ({violation_sql});
+        """
         if allowed_search_sql is not None:
             ranked_oracle_sql = rank_oracle_sql(
                 table_name,
@@ -291,6 +299,7 @@ def timed_search_case(
         expected_max_ms,
         oracle_sql,
         ranked_oracle_sql,
+        planner_sql,
     )
 
 
@@ -1198,6 +1207,69 @@ def catalog_contract_qualified(contract: Any) -> bool:
     )
 
 
+def summarize_plan_nodes(plan: Any) -> list[dict[str, Any]]:
+    nodes: list[dict[str, Any]] = []
+
+    def visit(node: Any) -> None:
+        if not isinstance(node, dict):
+            return
+        summary = {
+            key: node[key]
+            for key in (
+                'Node Type',
+                'Relation Name',
+                'Alias',
+                'Index Name',
+                'Plan Rows',
+                'Total Cost',
+                'Index Cond',
+                'Recheck Cond',
+                'Filter',
+            )
+            if key in node
+        }
+        nodes.append(summary)
+        for child in node.get('Plans', []):
+            visit(child)
+
+    visit(plan)
+    return nodes
+
+
+def collect_planner_plans(
+    args: argparse.Namespace,
+    cases: list[BenchmarkCase],
+) -> dict[str, Any]:
+    plans: dict[str, Any] = {}
+    for case in cases:
+        if case.planner_sql is None:
+            continue
+        result = run_psql(
+            args,
+            case.planner_sql,
+            timeout_seconds=15.0,
+        )
+        if result.returncode != 0:
+            plans[case.name] = {
+                'error': result.stderr.strip() or result.stdout.strip(),
+            }
+            continue
+        try:
+            document = json.loads(result.stdout.strip())
+            root = document[0]['Plan']
+        except (IndexError, KeyError, TypeError, json.JSONDecodeError) as exc:
+            plans[case.name] = {'error': f'invalid EXPLAIN JSON: {exc}'}
+            continue
+        plans[case.name] = {
+            'nodes': summarize_plan_nodes(root),
+            'raw': document,
+        }
+    return {
+        'captured': all('error' not in plan for plan in plans.values()),
+        'cases': plans,
+    }
+
+
 def collect_index_status(
     args: argparse.Namespace,
     index_name: str,
@@ -1276,15 +1348,23 @@ def main() -> int:
             raise ValueError(f'unknown --only cases: {unknown}')
         cases = [case for case in cases if case.name in selected]
 
+    environment = collect_environment(
+        args,
+        pubmed_index,
+        pubmed_source,
+    )
+    planner_plans = collect_planner_plans(args, cases)
+    environment['planner_plans'] = planner_plans['cases']
+    environment['planner_capture_qualified'] = planner_plans['captured']
+    environment['qualified'] = (
+        environment.get('qualified') is True and planner_plans['captured']
+    )
+
     output: dict[str, Any] = {
         'suite': 'commons_query_matrix',
         'started_at_epoch': time.time(),
         'concurrency': args.concurrency,
-        'environment': collect_environment(
-            args,
-            pubmed_index,
-            pubmed_source,
-        ),
+        'environment': environment,
         'cases': [],
     }
     if output['environment'].get('catalog_qualified') is True:

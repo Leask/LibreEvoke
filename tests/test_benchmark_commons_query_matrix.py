@@ -82,6 +82,13 @@ def test_matrix_uses_exact_subset_filter_contract() -> None:
         category.rank_oracle_sql
     )
     assert 'allowed.tids' in category.rank_oracle_sql
+    assert partial_date.planner_sql is not None
+    assert 'EXPLAIN (FORMAT JSON, COSTS true, SETTINGS true)' in (
+        partial_date.planner_sql
+    )
+    assert 'publish_date_end_bound' in partial_date.planner_sql
+    assert category.planner_sql is not None
+    assert 'unnest(source.categories)' in category.planner_sql
 
 
 def test_rank_oracle_rejects_result_mismatch() -> None:
@@ -355,6 +362,60 @@ def test_environment_records_planner_health(monkeypatch) -> None:
     assert 'ii42_query_trace_internal()' in environment_sql
 
 
+def test_planner_capture_records_physical_nodes(monkeypatch) -> None:
+    module = load_module()
+    document = [{
+        'Plan': {
+            'Node Type': 'Bitmap Heap Scan',
+            'Relation Name': 'data_arxiv',
+            'Plan Rows': 2911,
+            'Total Cost': 42.5,
+            'Plans': [{
+                'Node Type': 'Bitmap Index Scan',
+                'Index Name': 'data_arxiv_categories_idx',
+                'Index Cond': "categories && '{cs.LG}'::text[]",
+            }],
+        },
+    }]
+    monkeypatch.setattr(
+        module,
+        'run_psql',
+        lambda *_args, **_kwargs: SimpleNamespace(
+            returncode=0,
+            stdout=json.dumps(document),
+            stderr='',
+        ),
+    )
+    cases = [
+        module.BenchmarkCase(
+            'filtered',
+            'SELECT 1',
+            500.0,
+            planner_sql='EXPLAIN SELECT 1',
+        ),
+        module.BenchmarkCase('unfiltered', 'SELECT 1', 300.0),
+    ]
+
+    result = module.collect_planner_plans(SimpleNamespace(), cases)
+
+    assert result['captured'] is True
+    assert list(result['cases']) == ['filtered']
+    assert result['cases']['filtered']['nodes'] == [
+        {
+            'Node Type': 'Bitmap Heap Scan',
+            'Relation Name': 'data_arxiv',
+            'Plan Rows': 2911,
+            'Total Cost': 42.5,
+        },
+        {
+            'Node Type': 'Bitmap Index Scan',
+            'Index Name': 'data_arxiv_categories_idx',
+            'Index Cond': "categories && '{cs.LG}'::text[]",
+        },
+    ]
+    assert result['cases']['filtered']['raw'] == document
+
+
 def test_environment_rejects_incomplete_catalog_contract(monkeypatch) -> None:
     module = load_module()
 
@@ -470,6 +531,11 @@ def test_main_skips_queries_when_catalog_contract_is_incomplete(
             'catalog_qualified': False,
             'qualified': False,
         },
+    )
+    monkeypatch.setattr(
+        module,
+        'collect_planner_plans',
+        lambda *_args: {'captured': True, 'cases': {}},
     )
     monkeypatch.setattr(
         module,
