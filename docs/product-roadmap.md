@@ -696,6 +696,14 @@ score comparison then passed without tolerance. This closes the candidate's
 staged lifecycle controller evidence, but it does not replace installed-package
 binding, full Shadow matrices, or post-install host qualification.
 
+The matching macOS candidate package has completed the same four staged
+lifecycle surfaces without changing the installed Homebrew extension. Mutable
+SAE passed 56/56 gates, shared-preload closure completed, physical replication
+replayed the exact primary generation before strict score comparison, and
+standby auto-preload completed generation replacement plus exact preload. This
+closes detached macOS candidate-lifecycle evidence only. The installed macOS
+catalogs, package binding, and query matrices remain CQ-8 requirements.
+
 #### CQ-8: Roll out and remove transitional state
 
 - [ ] Repeat the staged-package and query matrix gates on Elm and local macOS.
