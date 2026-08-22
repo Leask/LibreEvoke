@@ -547,6 +547,9 @@ def test_scope_ilike_work_limit_is_exposed_in_query_trace() -> None:
     assert 'trace->ilike_values' in filter_source
     assert 'trace->ilike_comparison_limit_exceeded = true;' in filter_source
     assert '\\"scope_ilike_values\\"' in am
+    assert '\\"scope_ilike_values_examined\\"' in am
+    assert '\\"scope_ilike_blocks_considered\\"' in am
+    assert '\\"scope_ilike_blocks_skipped\\"' in am
     assert '\\"scope_ilike_comparisons\\"' in am
     assert '\\"scope_ilike_comparison_limit_exceeded\\"' in am
 

@@ -13,6 +13,9 @@ typedef struct ii42_filter_scope_trace
     uint32 predicate_count;
     uint32 resolved_predicate_count;
     uint64 ilike_comparisons;
+    uint64 ilike_values_examined;
+    uint64 ilike_blocks_considered;
+    uint64 ilike_blocks_skipped;
     uint32 ilike_values;
     bool ilike_comparison_limit_exceeded;
 } ii42_filter_scope_trace;

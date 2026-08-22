@@ -45592,6 +45592,9 @@ typedef struct ii42_am_semantic_query_trace
     uint32 scope_predicates;
     uint32 scope_resolved_predicates;
     uint64 scope_ilike_comparisons;
+    uint64 scope_ilike_values_examined;
+    uint64 scope_ilike_blocks_considered;
+    uint64 scope_ilike_blocks_skipped;
     uint32 scope_ilike_values;
     uint64 allowed_documents;
     ii42_page_query_stats query;
@@ -45632,6 +45635,12 @@ ii42_am_semantic_query_trace_finish(
         scope_trace->resolved_predicate_count;
     ii42_am_last_semantic_query_trace.scope_ilike_comparisons =
         scope_trace->ilike_comparisons;
+    ii42_am_last_semantic_query_trace.scope_ilike_values_examined =
+        scope_trace->ilike_values_examined;
+    ii42_am_last_semantic_query_trace.scope_ilike_blocks_considered =
+        scope_trace->ilike_blocks_considered;
+    ii42_am_last_semantic_query_trace.scope_ilike_blocks_skipped =
+        scope_trace->ilike_blocks_skipped;
     ii42_am_last_semantic_query_trace.scope_ilike_values =
         scope_trace->ilike_values;
     ii42_am_last_semantic_query_trace
@@ -46242,6 +46251,9 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
         "\"scope_predicates\":%u,"
         "\"scope_resolved_predicates\":%u,"
         "\"scope_ilike_values\":%u,"
+        "\"scope_ilike_values_examined\":\"" UINT64_FORMAT "\","
+        "\"scope_ilike_blocks_considered\":\"" UINT64_FORMAT "\","
+        "\"scope_ilike_blocks_skipped\":\"" UINT64_FORMAT "\","
         "\"scope_ilike_comparisons\":\"" UINT64_FORMAT "\","
         "\"scope_ilike_comparison_limit_exceeded\":%s,"
         "\"sql_filter_residual\":%s,"
@@ -46260,6 +46272,9 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
         ii42_am_last_semantic_query_trace.scope_predicates,
         ii42_am_last_semantic_query_trace.scope_resolved_predicates,
         ii42_am_last_semantic_query_trace.scope_ilike_values,
+        ii42_am_last_semantic_query_trace.scope_ilike_values_examined,
+        ii42_am_last_semantic_query_trace.scope_ilike_blocks_considered,
+        ii42_am_last_semantic_query_trace.scope_ilike_blocks_skipped,
         ii42_am_last_semantic_query_trace.scope_ilike_comparisons,
         ii42_am_last_semantic_query_trace
             .scope_ilike_comparison_limit_exceeded

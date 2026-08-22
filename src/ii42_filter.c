@@ -12,6 +12,7 @@
 #include "utils/jsonb.h"
 #include "utils/lsyscache.h"
 #include "utils/memutils.h"
+#include "utils/pg_locale.h"
 #include "utils/rel.h"
 #include "utils/typcache.h"
 
@@ -32,6 +33,8 @@
 #define II42_FILTER_SCOPE_ILIKE_VALUE_WINDOW 4096U
 #define II42_FILTER_SCOPE_ILIKE_DICTIONARY_WINDOW_BYTES \
     (4U * 1024U * 1024U)
+#define II42_FILTER_SCOPE_GRAM_CACHE_BLOCKS 256U
+#define II42_FILTER_SCOPE_PATTERN_GRAMS 8U
 
 static char *
 ii42_filter_json_key(const JsonbValue *value)
@@ -2323,6 +2326,176 @@ ii42_filter_scope_add_operand(
     return true;
 }
 
+typedef struct ii42_filter_scope_pattern_grams
+{
+    uint16 bits[II42_FILTER_SCOPE_PATTERN_GRAMS];
+    uint8 count;
+} ii42_filter_scope_pattern_grams;
+
+typedef struct ii42_filter_scope_gram_reader
+{
+    const ii42_filter_scope_reader *scope;
+    uint8 *cache;
+    uint32 cache_first_block;
+    uint32 cache_block_count;
+} ii42_filter_scope_gram_reader;
+
+static bool
+ii42_filter_scope_pattern_grams_build(
+    const text *pattern,
+    ii42_filter_scope_pattern_grams *grams_out
+)
+{
+    const uint8 *bytes = (const uint8 *) VARDATA_ANY(pattern);
+    Size size = VARSIZE_ANY_EXHDR(pattern);
+    uint8 previous[2] = {0, 0};
+    uint32 literal_size = 0;
+
+    memset(grams_out, 0, sizeof(*grams_out));
+    for (Size offset = 0; offset < size; offset++)
+    {
+        uint8 value = bytes[offset];
+
+        if (value == (uint8) '\\')
+        {
+            if (++offset >= size)
+            {
+                literal_size = 0;
+                break;
+            }
+            value = bytes[offset];
+        }
+        else if (value == (uint8) '%' || value == (uint8) '_')
+        {
+            literal_size = 0;
+            continue;
+        }
+        if (value >= UINT8_C(0x80))
+        {
+            literal_size = 0;
+            continue;
+        }
+        if (literal_size >= 2)
+        {
+            uint16 bit = (uint16) ii42_scope_ascii_gram_bit(
+                previous[0],
+                previous[1],
+                value
+            );
+            bool duplicate = false;
+
+            for (uint8 index = 0; index < grams_out->count; index++)
+            {
+                if (grams_out->bits[index] == bit)
+                {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if (!duplicate &&
+                grams_out->count < II42_FILTER_SCOPE_PATTERN_GRAMS)
+            {
+                grams_out->bits[grams_out->count++] = bit;
+            }
+        }
+        previous[0] = literal_size == 0 ? value : previous[1];
+        previous[1] = value;
+        literal_size++;
+    }
+    return grams_out->count > 0;
+}
+
+static void
+ii42_filter_scope_gram_reader_free(ii42_filter_scope_gram_reader *reader)
+{
+    if (reader->cache != NULL)
+    {
+        pfree(reader->cache);
+    }
+    memset(reader, 0, sizeof(*reader));
+}
+
+static const uint8 *
+ii42_filter_scope_gram_reader_block(
+    ii42_filter_scope_gram_reader *reader,
+    uint32 block
+)
+{
+    uint64 total_blocks = reader->scope->header.value_count == 0
+        ? 0
+        : ((uint64) reader->scope->header.value_count +
+            II42_SCOPE_GRAM_BLOCK_VALUES - 1U) /
+            II42_SCOPE_GRAM_BLOCK_VALUES;
+
+    if (block >= total_blocks)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 scope gram-filter block")));
+    }
+    if (reader->cache == NULL || block < reader->cache_first_block ||
+        block >= reader->cache_first_block + reader->cache_block_count)
+    {
+        uint32 first =
+            block - block % II42_FILTER_SCOPE_GRAM_CACHE_BLOCKS;
+        uint32 count = (uint32) Min(
+            (uint64) II42_FILTER_SCOPE_GRAM_CACHE_BLOCKS,
+            total_blocks - first
+        );
+
+        if (reader->cache == NULL)
+        {
+            reader->cache = palloc(
+                (Size) II42_FILTER_SCOPE_GRAM_CACHE_BLOCKS *
+                    II42_SCOPE_GRAM_FILTER_BYTES
+            );
+        }
+        ii42_filter_scope_read(
+            reader->scope,
+            reader->scope->header.gram_filter_offset +
+                (uint64) first * II42_SCOPE_GRAM_FILTER_BYTES,
+            (uint64) count * II42_SCOPE_GRAM_FILTER_BYTES,
+            reader->cache
+        );
+        reader->cache_first_block = first;
+        reader->cache_block_count = count;
+    }
+    return reader->cache +
+        (Size) (block - reader->cache_first_block) *
+            II42_SCOPE_GRAM_FILTER_BYTES;
+}
+
+static bool
+ii42_filter_scope_gram_block_matches(
+    ii42_filter_scope_gram_reader *reader,
+    uint32 block,
+    const ii42_filter_scope_pattern_grams *patterns,
+    uint32 pattern_count
+)
+{
+    const uint8 *filter = ii42_filter_scope_gram_reader_block(reader, block);
+
+    for (uint32 pattern = 0; pattern < pattern_count; pattern++)
+    {
+        bool matches = true;
+
+        for (uint8 gram = 0; gram < patterns[pattern].count; gram++)
+        {
+            uint16 bit = patterns[pattern].bits[gram];
+
+            if ((filter[bit / 8U] &
+                 (uint8) (UINT8_C(1) << (bit % 8U))) == 0)
+            {
+                matches = false;
+                break;
+            }
+        }
+        if (matches)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool
 ii42_filter_scope_add_ilike(
     const ii42_filter_scope_reader *reader,
@@ -2342,6 +2515,9 @@ ii42_filter_scope_add_ilike(
     uint8 *metadata = NULL;
     uint8 *dictionary = NULL;
     uint8 *matched_entries = NULL;
+    ii42_filter_scope_pattern_grams *pattern_grams = NULL;
+    ii42_filter_scope_gram_reader gram_reader;
+    uint64 candidate_values;
     uint32 pattern_count = 0;
     Oid comparison_type;
     char type_category;
@@ -2349,7 +2525,11 @@ ii42_filter_scope_add_ilike(
     uint8 kind;
     MemoryContext caller_context = CurrentMemoryContext;
     MemoryContext value_context = NULL;
+    bool gram_pruning = false;
     bool supported = false;
+
+    memset(&gram_reader, 0, sizeof(gram_reader));
+    gram_reader.scope = reader;
 
     if (scope_column->heap_attribute >
         RelationGetDescr(heap_relation)->natts)
@@ -2445,21 +2625,75 @@ ii42_filter_scope_add_ilike(
         supported = true;
         goto cleanup;
     }
+    pattern_grams = palloc0(
+        (Size) pattern_count * sizeof(*pattern_grams)
+    );
+    if (reader->header.gram_filter_size > 0 &&
+        OidIsValid(attribute->attcollation))
+    {
+        pg_locale_t locale = pg_newlocale_from_collation(
+            attribute->attcollation
+        );
+
+        gram_pruning = locale != NULL && locale->ctype_is_c;
+    }
+    for (uint32 pattern = 0; gram_pruning && pattern < pattern_count; pattern++)
+    {
+        gram_pruning = ii42_filter_scope_pattern_grams_build(
+            patterns[pattern],
+            &pattern_grams[pattern]
+        );
+    }
+    candidate_values = scope_column->value_count;
+    if (gram_pruning)
+    {
+        uint64 first = scope_column->first_value;
+        uint64 end = first + scope_column->value_count;
+
+        candidate_values = 0;
+        while (first < end)
+        {
+            uint32 block = (uint32) (
+                first / II42_SCOPE_GRAM_BLOCK_VALUES
+            );
+            uint64 block_end = Min(
+                end,
+                ((uint64) block + 1U) * II42_SCOPE_GRAM_BLOCK_VALUES
+            );
+            bool block_matches = ii42_filter_scope_gram_block_matches(
+                &gram_reader,
+                block,
+                pattern_grams,
+                pattern_count
+            );
+
+            if (trace != NULL)
+            {
+                trace->ilike_blocks_considered++;
+                if (!block_matches)
+                {
+                    trace->ilike_blocks_skipped++;
+                }
+            }
+            if (block_matches)
+            {
+                candidate_values += block_end - first;
+            }
+            first = block_end;
+        }
+    }
     if (trace != NULL)
     {
-        uint64 comparisons =
-            (uint64) scope_column->value_count * pattern_count;
-
         trace->ilike_values = trace->ilike_values >
                 UINT32_MAX - scope_column->value_count
             ? UINT32_MAX
             : trace->ilike_values + scope_column->value_count;
-        trace->ilike_comparisons = trace->ilike_comparisons >
-                UINT64_MAX - comparisons
+        trace->ilike_values_examined = trace->ilike_values_examined >
+                UINT64_MAX - candidate_values
             ? UINT64_MAX
-            : trace->ilike_comparisons + comparisons;
+            : trace->ilike_values_examined + candidate_values;
     }
-    if ((uint64) scope_column->value_count >
+    if (candidate_values >
         II42_FILTER_SCOPE_ILIKE_MAX_COMPARISONS / pattern_count)
     {
         if (trace != NULL)
@@ -2486,12 +2720,43 @@ ii42_filter_scope_add_ilike(
     for (uint32 first_value = 0;
          first_value < scope_column->value_count;)
     {
-        uint32 window_count = Min(
-            II42_FILTER_SCOPE_ILIKE_VALUE_WINDOW,
-            scope_column->value_count - first_value
-        );
+        uint32 window_count;
         uint64 dictionary_start;
         uint64 dictionary_end;
+
+        if (gram_pruning)
+        {
+            uint64 global_value =
+                scope_column->first_value + first_value;
+            uint32 block = (uint32) (
+                global_value / II42_SCOPE_GRAM_BLOCK_VALUES
+            );
+            uint64 block_end = Min(
+                (uint64) scope_column->first_value +
+                    scope_column->value_count,
+                ((uint64) block + 1U) * II42_SCOPE_GRAM_BLOCK_VALUES
+            );
+
+            if (!ii42_filter_scope_gram_block_matches(
+                    &gram_reader,
+                    block,
+                    pattern_grams,
+                    pattern_count))
+            {
+                first_value = (uint32) (
+                    block_end - scope_column->first_value
+                );
+                continue;
+            }
+            window_count = (uint32) (block_end - global_value);
+        }
+        else
+        {
+            window_count = Min(
+                II42_FILTER_SCOPE_ILIKE_VALUE_WINDOW,
+                scope_column->value_count - first_value
+            );
+        }
 
         for (;;)
         {
@@ -2590,6 +2855,13 @@ ii42_filter_scope_add_ilike(
             );
             for (uint32 pattern = 0; pattern < pattern_count; pattern++)
             {
+                if (trace != NULL)
+                {
+                    trace->ilike_comparisons =
+                        trace->ilike_comparisons == UINT64_MAX
+                            ? UINT64_MAX
+                            : trace->ilike_comparisons + 1U;
+                }
                 if (DatumGetBool(DirectFunctionCall2Coll(
                         texticlike,
                         attribute->attcollation,
@@ -2636,6 +2908,7 @@ ii42_filter_scope_add_ilike(
 
 cleanup:
     MemoryContextSwitchTo(caller_context);
+    ii42_filter_scope_gram_reader_free(&gram_reader);
     if (value_context != NULL)
     {
         MemoryContextDelete(value_context);
@@ -2666,6 +2939,10 @@ cleanup:
     if (metadata != NULL)
     {
         pfree(metadata);
+    }
+    if (pattern_grams != NULL)
+    {
+        pfree(pattern_grams);
     }
     return supported;
 }
