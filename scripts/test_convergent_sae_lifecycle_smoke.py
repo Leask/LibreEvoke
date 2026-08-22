@@ -2133,12 +2133,54 @@ def run_same_transaction_audit(
     try:
         with connection.cursor() as cursor:
             cursor.execute(
-                'INSERT INTO convergent_sae.docs (id, body) '
-                'VALUES (900, %s)',
-                (SAME_TRANSACTION_TEXT,),
+                'INSERT INTO convergent_sae.docs '
+                '(id, body, categories) VALUES (900, %s, %s)',
+                (SAME_TRANSACTION_TEXT, ['transaction-visible']),
             )
         visible_hits = fetch_hits(connection, SAME_TRANSACTION_TEXT)
         score_for_id(visible_hits, 900)
+        visible_filtered_hits = fetch_structured_filtered_hits(
+            connection,
+            SAME_TRANSACTION_TEXT,
+            {'categories': {'overlap': ['transaction-visible']}},
+            limit=1,
+        )
+        score_for_id(visible_filtered_hits, 900)
+
+        with connection.cursor() as cursor:
+            cursor.execute('SAVEPOINT ii42_filter_scope_savepoint')
+            cursor.execute(
+                'UPDATE convergent_sae.docs '
+                'SET categories = %s WHERE id = 900',
+                (['savepoint-visible'],),
+            )
+        savepoint_hits = fetch_structured_filtered_hits(
+            connection,
+            SAME_TRANSACTION_TEXT,
+            {'categories': {'overlap': ['savepoint-visible']}},
+            limit=1,
+        )
+        score_for_id(savepoint_hits, 900)
+        with connection.cursor() as cursor:
+            cursor.execute('ROLLBACK TO SAVEPOINT ii42_filter_scope_savepoint')
+            cursor.execute('RELEASE SAVEPOINT ii42_filter_scope_savepoint')
+        restored_hits = fetch_structured_filtered_hits(
+            connection,
+            SAME_TRANSACTION_TEXT,
+            {'categories': {'overlap': ['transaction-visible']}},
+            limit=1,
+        )
+        score_for_id(restored_hits, 900)
+        rolled_back_savepoint_hits = fetch_structured_filtered_hits(
+            connection,
+            SAME_TRANSACTION_TEXT,
+            {'categories': {'overlap': ['savepoint-visible']}},
+            limit=1,
+        )
+        if rolled_back_savepoint_hits:
+            raise AssertionError(
+                'rolled-back savepoint metadata remained query-visible'
+            )
         connection.rollback()
     except Exception:
         connection.rollback()
@@ -2147,13 +2189,28 @@ def run_same_transaction_audit(
         connection.autocommit = True
 
     rolled_back_hits = fetch_hits(connection, SAME_TRANSACTION_TEXT)
+    rolled_back_filtered_hits = fetch_structured_filtered_hits(
+        connection,
+        SAME_TRANSACTION_TEXT,
+        {'categories': {'overlap': ['transaction-visible']}},
+        limit=1,
+    )
     if any(row_id == 900 for row_id, _score in rolled_back_hits):
         raise AssertionError(
             'rolled-back same-transaction row remained query-visible'
         )
+    if rolled_back_filtered_hits:
+        raise AssertionError(
+            'rolled-back same-transaction scope remained query-visible'
+        )
     return {
         'visible_hits': visible_hits,
+        'visible_filtered_hits': visible_filtered_hits,
+        'savepoint_hits': savepoint_hits,
+        'restored_hits': restored_hits,
+        'rolled_back_savepoint_hits': rolled_back_savepoint_hits,
         'rolled_back_hits': rolled_back_hits,
+        'rolled_back_filtered_hits': rolled_back_filtered_hits,
     }
 
 
@@ -3613,6 +3670,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
 
         same_transaction = run_same_transaction_audit(connection)
         gates['default_sae_same_transaction_visibility_is_exact'] = True
+        gates['filter_scope_savepoint_and_abort_visibility_is_exact'] = True
 
         evidence = {
             'initial_status': initial_status,

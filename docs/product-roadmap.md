@@ -266,6 +266,13 @@ one-off manual planner setting.
 Completion gate: exact filter results survive the complete mutable lifecycle
 and storage/RSS plateau tests without orphan pages or a manual repair step.
 
+The staged convergent SAE lifecycle now exercises filter membership inside the
+writing transaction, across a metadata UPDATE rolled back to a savepoint, and
+after the whole transaction aborts. It passed all 53 gates together with the
+existing INSERT/UPDATE/DELETE, semantic completion, VACUUM, REINDEX, immediate
+crash, and cold-restart checks. The checkbox remains open until the 2PC scope
+check passes in the replication slice.
+
 #### CQ-7: Qualify Shadow and perform the PubMed swap
 
 - [ ] Run the full matrix at concurrency 1, 4, and 8 with cold and warm panels.
