@@ -43,6 +43,10 @@ typedef struct ii42_page_query_stats
     uint64 accelerator_forward_row_reads;
     uint64 accelerator_forward_postings_examined;
     uint64 accelerator_forward_bytes;
+    uint64 semantic_accelerator_query_bytes;
+    uint64 accelerator_owned_index_bytes;
+    uint64 accelerator_membership_bytes;
+    uint64 accelerator_residual_scratch_bytes;
     uint64 accelerator_clusters_opened;
     uint64 accelerator_clusters_skipped;
     uint64 accelerator_document_refs_examined;

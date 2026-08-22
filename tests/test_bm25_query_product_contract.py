@@ -795,6 +795,10 @@ def test_scope_ilike_work_limit_is_exposed_in_query_trace() -> None:
     assert '\\"semantic_bmp_direct_flat_filtered\\"' in am
     assert '\\"document_block_reads\\"' in am
     assert '\\"memory_bytes\\"' in am
+    assert '\\"semantic_accelerator_query_bytes\\"' in am
+    assert '\\"accelerator_owned_index_bytes\\"' in am
+    assert '\\"accelerator_membership_bytes\\"' in am
+    assert '\\"accelerator_residual_scratch_bytes\\"' in am
     assert '\\"visibility_rank_attempts\\"' in am
     assert '\\"ranked_prefix_probe_attempts\\"' in am
     assert '\\"ranked_prefix_probe_documents_examined\\"' in am

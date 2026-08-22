@@ -3179,6 +3179,33 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         gates['semantic_accelerator_residual_candidate_canary_is_bounded'] = (
             True
         )
+        accelerator_memory_parts = (
+            'accelerator_owned_index_bytes',
+            'accelerator_membership_bytes',
+            'accelerator_residual_scratch_bytes',
+        )
+        if any(
+            field not in accelerator_bounded_probe
+            or int(accelerator_bounded_probe[field]) < 0
+            for field in accelerator_memory_parts
+        ):
+            raise AssertionError(
+                'accelerator ownership telemetry is incomplete'
+            )
+        accelerator_query_bytes = int(
+            accelerator_bounded_probe.get(
+                'semantic_accelerator_query_bytes',
+                -1,
+            )
+        )
+        if accelerator_query_bytes <= 0 or accelerator_query_bytes != sum(
+            int(accelerator_bounded_probe[field])
+            for field in accelerator_memory_parts
+        ):
+            raise AssertionError(
+                'accelerator ownership telemetry does not reconcile'
+            )
+        gates['accelerator_query_memory_is_observable'] = True
 
         accelerator_budget_probe = fetch_semantic_accelerator_probe(
             connection,

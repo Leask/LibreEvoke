@@ -339,6 +339,21 @@ lifecycle passed 60/60 gates; its structured-filter probe reported two
 visibility attempts, exactly one failed ranked-prefix attempt plus one final
 exact subset-scoring attempt.
 
+The `CQ-3C` ownership audit found that the previous trace counted forward I/O
+and examined document references but omitted the memory retained by fully
+deserialized query-term indexes, document bitmaps, and residual accumulators.
+The query path now reports deserialized indexes, membership state, and residual
+scratch as three disjoint counters and includes their total in the statement-
+level memory estimate. This is an observability
+prerequisite, not a lazy-loading claim:
+full-root evidence must first identify whether term-index document references,
+block scratch, or residual state dominates before changing materialization.
+The fresh staged real-model lifecycle passed 61/61 gates. Its bounded
+accelerator probe reconciled 135,005 query bytes as 3,800 bytes of owned term
+indexes, 1 byte of membership state, and 131,204 bytes of residual scratch.
+The small fixture correctly identifies residual scratch as its dominant owner;
+the production-sized Shadow root remains the required scale measurement.
+
 Architectural decision: filtering must be a first-class input to the scorer,
 not a post-filter over a global ranked prefix. The current exact-BMP product
 slice implements that interface with root-stable document membership, allowed

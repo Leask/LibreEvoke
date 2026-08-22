@@ -2895,7 +2895,7 @@ def check_c_contract(errors: list[str]) -> None:
             'changed from 4'
         )
     saturating_u64_functions = (
-        ('ii42_u64_saturating_add', 71, 3, 1, 4),
+        ('ii42_u64_saturating_add', 76, 3, 1, 4),
         ('ii42_u64_saturating_mul', 14, 6, 0, 0),
     )
     for function, am_callers, build_callers, meta_callers, scheduler_callers in (
@@ -5371,6 +5371,7 @@ def check_lifecycle_smoke(errors: list[str]) -> None:
         'multicolumn_sae_supports_fused_and_field_aware_modes',
         'semantic_bmp_survives_immediate_crash_recovery',
         'page_native_exact_route_survives_cold_restart',
+        'accelerator_query_memory_is_observable',
         'visibility_rank_attempts_are_observable',
     ):
         if gate not in convergent_sae_smoke:

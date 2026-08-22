@@ -37788,6 +37788,14 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
             "\"accelerator_forward_postings_examined\":\""
                 UINT64_FORMAT "\","
             "\"accelerator_forward_bytes\":\"" UINT64_FORMAT "\","
+            "\"semantic_accelerator_query_bytes\":\""
+                UINT64_FORMAT "\","
+            "\"accelerator_owned_index_bytes\":\""
+                UINT64_FORMAT "\","
+            "\"accelerator_membership_bytes\":\""
+                UINT64_FORMAT "\","
+            "\"accelerator_residual_scratch_bytes\":\""
+                UINT64_FORMAT "\","
             "\"accelerator_clusters_opened\":\"" UINT64_FORMAT "\","
             "\"accelerator_clusters_skipped\":\"" UINT64_FORMAT "\","
             "\"accelerator_document_refs_examined\":\""
@@ -37875,6 +37883,10 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
             stats.accelerator_forward_row_reads,
             stats.accelerator_forward_postings_examined,
             stats.accelerator_forward_bytes,
+            stats.semantic_accelerator_query_bytes,
+            stats.accelerator_owned_index_bytes,
+            stats.accelerator_membership_bytes,
+            stats.accelerator_residual_scratch_bytes,
             stats.accelerator_clusters_opened,
             stats.accelerator_clusters_skipped,
             stats.accelerator_document_refs_examined,
@@ -44430,6 +44442,22 @@ ii42_am_page_native_stats_accumulate(
         total->accelerator_forward_bytes,
         attempt->accelerator_forward_bytes
     );
+    total->semantic_accelerator_query_bytes = ii42_u64_saturating_add(
+        total->semantic_accelerator_query_bytes,
+        attempt->semantic_accelerator_query_bytes
+    );
+    total->accelerator_owned_index_bytes = ii42_u64_saturating_add(
+        total->accelerator_owned_index_bytes,
+        attempt->accelerator_owned_index_bytes
+    );
+    total->accelerator_membership_bytes = ii42_u64_saturating_add(
+        total->accelerator_membership_bytes,
+        attempt->accelerator_membership_bytes
+    );
+    total->accelerator_residual_scratch_bytes = ii42_u64_saturating_add(
+        total->accelerator_residual_scratch_bytes,
+        attempt->accelerator_residual_scratch_bytes
+    );
     total->accelerator_clusters_opened = ii42_u64_saturating_add(
         total->accelerator_clusters_opened,
         attempt->accelerator_clusters_opened
@@ -44662,6 +44690,10 @@ ii42_am_page_native_memory_estimate(
     bytes = ii42_u64_saturating_add(
         bytes,
         stats->semantic_bmp_query_bytes
+    );
+    bytes = ii42_u64_saturating_add(
+        bytes,
+        stats->semantic_accelerator_query_bytes
     );
     if (stats->term_at_a_time_query_path)
     {
@@ -47037,6 +47069,14 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
         "\"accelerator_forward_postings_examined\":\""
             UINT64_FORMAT "\","
         "\"accelerator_forward_bytes\":\"" UINT64_FORMAT "\","
+        "\"semantic_accelerator_query_bytes\":\""
+            UINT64_FORMAT "\","
+        "\"accelerator_owned_index_bytes\":\""
+            UINT64_FORMAT "\","
+        "\"accelerator_membership_bytes\":\""
+            UINT64_FORMAT "\","
+        "\"accelerator_residual_scratch_bytes\":\""
+            UINT64_FORMAT "\","
         "\"semantic_bmp_query_bytes\":\"" UINT64_FORMAT "\","
         "\"semantic_bmp_super_ref_reads\":\"" UINT64_FORMAT "\","
         "\"semantic_bmp_query_super_ref_count\":\""
@@ -47104,6 +47144,14 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
         ii42_am_last_semantic_query_trace.query
             .accelerator_forward_postings_examined,
         ii42_am_last_semantic_query_trace.query.accelerator_forward_bytes,
+        ii42_am_last_semantic_query_trace.query
+            .semantic_accelerator_query_bytes,
+        ii42_am_last_semantic_query_trace.query
+            .accelerator_owned_index_bytes,
+        ii42_am_last_semantic_query_trace.query
+            .accelerator_membership_bytes,
+        ii42_am_last_semantic_query_trace.query
+            .accelerator_residual_scratch_bytes,
         ii42_am_last_semantic_query_trace.query.semantic_bmp_query_bytes,
         ii42_am_last_semantic_query_trace.query
             .semantic_bmp_super_ref_reads,
