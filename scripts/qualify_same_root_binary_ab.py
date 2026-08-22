@@ -139,10 +139,16 @@ def namespace_start_command(
     args: argparse.Namespace,
     binary: Path,
     library_target: Path,
+    *,
+    freeze_maintenance: bool,
 ) -> list[str]:
     script = """
 set -eu
 mount --bind "$1" "$2"
+if [ "$8" = "freeze" ]; then
+    exec runuser -u "$3" -- "$4" -D "$5" \
+        -o "-k $6 -p $7 -c ii42.maintenance_worker_limit=0" -w start
+fi
 exec runuser -u "$3" -- "$4" -D "$5" \
     -o "-k $6 -p $7" -w start
 """.strip()
@@ -165,6 +171,7 @@ exec runuser -u "$3" -- "$4" -D "$5" \
         str(args.data_dir),
         str(args.socket_dir),
         str(args.port),
+        'freeze' if freeze_maintenance else 'normal',
     ]
 
 
@@ -258,9 +265,16 @@ def start_server(
     binary: Path,
     expected_hash: str,
     library_target: Path,
+    *,
+    freeze_maintenance: bool,
 ) -> int:
     run_command(
-        namespace_start_command(args, binary, library_target),
+        namespace_start_command(
+            args,
+            binary,
+            library_target,
+            freeze_maintenance=freeze_maintenance,
+        ),
         timeout=args.command_timeout_seconds,
     )
     pid = isolated_postmaster_pid(args)
@@ -272,6 +286,16 @@ def start_server(
             f'expected={expected_hash}, actual={actual_hash}'
         )
     assert_endpoint_identity(args)
+    if freeze_maintenance:
+        limit = int(
+            query_scalar(args, 'SHOW ii42.maintenance_worker_limit')
+        )
+        if limit != 0:
+            stop_server(args)
+            raise RuntimeError(
+                'isolated measurement server did not freeze maintenance: '
+                f'actual={limit}'
+            )
     return pid
 
 
@@ -401,11 +425,19 @@ def main() -> int:
             args,
             args.baseline_binary,
             library_target,
+            freeze_maintenance=True,
         )
         manifest['candidate_start_command'] = namespace_start_command(
             args,
             args.candidate_binary,
             library_target,
+            freeze_maintenance=True,
+        )
+        manifest['restore_start_command'] = namespace_start_command(
+            args,
+            args.baseline_binary,
+            library_target,
+            freeze_maintenance=False,
         )
         manifest_path.write_text(
             json.dumps(manifest, indent=2, sort_keys=True) + '\n',
@@ -427,6 +459,7 @@ def main() -> int:
             args.baseline_binary,
             baseline_hash,
             library_target,
+            freeze_maintenance=True,
         )
         run_sql_file(
             args,
@@ -446,6 +479,7 @@ def main() -> int:
             args.candidate_binary,
             candidate_hash,
             library_target,
+            freeze_maintenance=True,
         )
         run_sql_file(
             args,
@@ -477,6 +511,7 @@ def main() -> int:
                     args.baseline_binary,
                     baseline_hash,
                     library_target,
+                    freeze_maintenance=False,
                 )
             except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
                 cleanup_errors.append(

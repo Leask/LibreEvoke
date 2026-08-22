@@ -27,7 +27,12 @@ def test_namespace_start_command_keeps_paths_as_arguments() -> None:
     binary = Path('/data/candidate;not-shell.so')
     target = Path('/usr/lib/postgresql/18/lib/ii42.so')
 
-    command = MODULE.namespace_start_command(args, binary, target)
+    command = MODULE.namespace_start_command(
+        args,
+        binary,
+        target,
+        freeze_maintenance=True,
+    )
 
     assert command[:8] == [
         'sudo',
@@ -42,10 +47,32 @@ def test_namespace_start_command_keeps_paths_as_arguments() -> None:
     assert str(binary) in command
     assert str(args.data_dir) in command
     assert str(args.socket_dir) in command
+    assert command[-1] == 'freeze'
     shell_program = command[9]
     assert str(binary) not in shell_program
     assert str(args.data_dir) not in shell_program
     assert str(args.socket_dir) not in shell_program
+    assert 'ii42.maintenance_worker_limit=0' in shell_program
+
+
+def test_namespace_restore_command_does_not_freeze_maintenance() -> None:
+    args = Namespace(
+        postgres_user='postgres',
+        pg_ctl='/usr/lib/postgresql/18/bin/pg_ctl',
+        data_dir=Path('/data/isolated'),
+        socket_dir=Path('/tmp/isolated'),
+        port=56544,
+    )
+
+    command = MODULE.namespace_start_command(
+        args,
+        Path('/data/baseline.so'),
+        Path('/usr/lib/postgresql/18/lib/ii42.so'),
+        freeze_maintenance=False,
+    )
+
+    assert command[-1] == 'normal'
+    assert 'if [ "$8" = "freeze" ]' in command[9]
 
 
 def test_psql_command_is_bound_to_isolated_endpoint() -> None:
