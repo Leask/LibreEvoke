@@ -5077,7 +5077,12 @@ ii42_segment_pages_load_query_bmp_term(
             term.ref_count > header.ref_count - term.first_ref ||
             term.first_super_ref > header.super_ref_count ||
             term.super_ref_count >
-                header.super_ref_count - term.first_super_ref)
+                header.super_ref_count - term.first_super_ref ||
+            term.first_block_membership_byte >
+                header.block_membership_bytes ||
+            term.block_membership_bytes >
+                header.block_membership_bytes -
+                    term.first_block_membership_byte)
         {
             return status == II42_OK ? II42_ERR_FORMAT : status;
         }
@@ -5096,6 +5101,8 @@ ii42_segment_pages_load_query_bmp_term(
             term_out->super_refs_offset =
                 section_offset + header.super_refs_offset;
             term_out->refs_offset = section_offset + header.refs_offset;
+            term_out->block_membership_offset =
+                section_offset + header.block_membership_offset;
             term_out->doc_deltas_offset =
                 section_offset + header.doc_deltas_offset;
             term_out->impacts_offset = section_offset + header.impacts_offset;
@@ -5108,6 +5115,10 @@ ii42_segment_pages_load_query_bmp_term(
             term_out->ref_count = term.ref_count;
             term_out->first_super_ref = term.first_super_ref;
             term_out->super_ref_count = term.super_ref_count;
+            term_out->first_block_membership_byte =
+                term.first_block_membership_byte;
+            term_out->block_membership_bytes =
+                term.block_membership_bytes;
             term_out->first_doc_byte = term.first_doc_byte;
             term_out->first_document = term.first_document;
             term_out->doc_delta_width = term.doc_delta_width;
@@ -6973,6 +6984,128 @@ ii42_segment_pages_load_query_bmp_packed_super_ref(
             status == II42_OK ? II42_ERR_FORMAT : status
         );
     }
+}
+
+uint32
+ii42_segment_pages_load_query_bmp_block_membership(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_segment_query_term_plan *plan,
+    uint32 run_index,
+    uint8 *membership_out,
+    uint32 membership_capacity
+)
+{
+    const ii42_segment_query_run *run;
+    const ii42_segment_query_bmp_term *bmp;
+
+    if (index_relation == NULL || context == NULL || plan == NULL ||
+        membership_out == NULL || run_index >= plan->run_count)
+    {
+        ereport(ERROR, (errmsg(
+            "invalid ii42 semantic BMP membership load"
+        )));
+    }
+    run = &plan->runs[run_index];
+    bmp = &run->semantic_bmp;
+    if (run->kind != II42_POSTING_EXTENT_SEMANTIC_IMPACT ||
+        !bmp->available || bmp->block_membership_bytes == 0 ||
+        membership_capacity < bmp->block_membership_bytes ||
+        bmp->block_membership_offset > SIZE_MAX -
+            bmp->first_block_membership_byte)
+    {
+        ereport(ERROR, (errmsg(
+            "invalid ii42 semantic BMP membership range"
+        )));
+    }
+    ii42_segment_pages_read_query_range(
+        index_relation,
+        context,
+        &run->ref,
+        (Size) (bmp->block_membership_offset +
+            bmp->first_block_membership_byte),
+        (Size) bmp->block_membership_bytes,
+        membership_out
+    );
+    return bmp->block_membership_bytes;
+}
+
+void
+ii42_segment_pages_load_query_bmp_bound_by_rank(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_segment_query_term_plan *plan,
+    uint32 run_index,
+    uint32 relative_ref_index,
+    uint32 expected_block_id,
+    float *min_impact_out,
+    float *max_impact_out
+)
+{
+    const ii42_segment_query_run *run;
+    const ii42_segment_query_bmp_term *bmp;
+    ii42_semantic_bmp_packed_ref packed;
+    uint8 bytes[II42_SEMANTIC_BMP_PACKED_REF_SIZE];
+    uint64 absolute_ref;
+    ii42_status status;
+
+    if (index_relation == NULL || context == NULL || plan == NULL ||
+        min_impact_out == NULL || max_impact_out == NULL ||
+        run_index >= plan->run_count)
+    {
+        ereport(ERROR, (errmsg(
+            "invalid ii42 semantic BMP ranked bound load"
+        )));
+    }
+    run = &plan->runs[run_index];
+    bmp = &run->semantic_bmp;
+    if (run->kind != II42_POSTING_EXTENT_SEMANTIC_IMPACT ||
+        !bmp->available || relative_ref_index >= bmp->ref_count ||
+        expected_block_id >= bmp->block_count ||
+        bmp->first_ref > UINT32_MAX - relative_ref_index)
+    {
+        ereport(ERROR, (errmsg(
+            "invalid ii42 semantic BMP ranked bound range"
+        )));
+    }
+    absolute_ref = (uint64) bmp->first_ref + relative_ref_index;
+    if (absolute_ref > UINT64_MAX /
+            II42_SEMANTIC_BMP_PACKED_REF_SIZE ||
+        bmp->refs_offset > SIZE_MAX - absolute_ref *
+            II42_SEMANTIC_BMP_PACKED_REF_SIZE)
+    {
+        ii42_segment_pages_report_codec_error(
+            "semantic BMP ranked bound range",
+            II42_ERR_RANGE
+        );
+    }
+    ii42_segment_pages_read_query_range(
+        index_relation,
+        context,
+        &run->ref,
+        (Size) (bmp->refs_offset + absolute_ref *
+            II42_SEMANTIC_BMP_PACKED_REF_SIZE),
+        sizeof(bytes),
+        bytes
+    );
+    status = ii42_semantic_bmp_packed_ref_decode(
+        bytes,
+        sizeof(bytes),
+        bmp->min_impact,
+        bmp->max_impact,
+        &packed
+    );
+    if (status != II42_OK ||
+        packed.local_block_id !=
+            (expected_block_id & UINT32_C(15)))
+    {
+        ii42_segment_pages_report_codec_error(
+            "semantic BMP ranked bound",
+            status == II42_OK ? II42_ERR_FORMAT : status
+        );
+    }
+    *min_impact_out = packed.min_impact;
+    *max_impact_out = packed.max_impact;
 }
 
 uint32

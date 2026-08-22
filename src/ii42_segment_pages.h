@@ -224,6 +224,7 @@ typedef struct ii42_segment_query_bmp_term
     uint64 section_size;
     uint64 super_refs_offset;
     uint64 refs_offset;
+    uint64 block_membership_offset;
     uint64 doc_deltas_offset;
     uint64 impacts_offset;
     uint32 document_count;
@@ -235,6 +236,8 @@ typedef struct ii42_segment_query_bmp_term
     uint32 ref_count;
     uint32 first_super_ref;
     uint32 super_ref_count;
+    uint32 first_block_membership_byte;
+    uint32 block_membership_bytes;
     uint32 first_doc_byte;
     uint32 first_impact;
     uint32 first_document;
@@ -1039,6 +1042,28 @@ uint32 ii42_segment_pages_load_query_bmp_ref_window(
     uint32 first_ref_index,
     ii42_semantic_bmp_ref *refs_out,
     uint32 ref_capacity
+);
+
+/* Read one term's optional dense fine-block membership directory. */
+uint32 ii42_segment_pages_load_query_bmp_block_membership(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_segment_query_term_plan *plan,
+    uint32 run_index,
+    uint8 *membership_out,
+    uint32 membership_capacity
+);
+
+/* Read one exact fine-block bound by its rank in the term-local directory. */
+void ii42_segment_pages_load_query_bmp_bound_by_rank(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_segment_query_term_plan *plan,
+    uint32 run_index,
+    uint32 relative_ref_index,
+    uint32 expected_block_id,
+    float *min_impact_out,
+    float *max_impact_out
 );
 
 /* Read coarse semantic superblock references without child block bounds. */
