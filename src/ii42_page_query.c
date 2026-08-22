@@ -7743,7 +7743,8 @@ typedef struct ii42_page_query_forward_score_context
 #define II42_PAGE_QUERY_FILTER_PREFETCH_MIN_DOCUMENTS UINT64_C(1024)
 #define II42_PAGE_QUERY_FILTER_PREFETCH_BATCH_DOCUMENTS UINT32_C(1024)
 #define II42_PAGE_QUERY_FILTER_PREFIX_FIRST_MAX_K ((size_t) 128)
-#define II42_PAGE_QUERY_FILTER_PREFIX_MAX_K ((size_t) 256)
+#define II42_PAGE_QUERY_FILTER_PREFIX_MAX_K ((size_t) 1024)
+#define II42_PAGE_QUERY_FILTER_PREFIX_RESCUE_WORK_RATIO UINT64_C(32)
 
 static bool
 ii42_page_query_filter_prefix_probe_plan(
@@ -7758,6 +7759,7 @@ ii42_page_query_filter_prefix_probe_plan(
     uint64 expected;
     size_t final_probe_k = 1;
     size_t first_probe_k;
+    bool capped_rescue = false;
 
     if (filter == NULL || first_probe_k_out == NULL ||
         final_probe_k_out == NULL || k == 0 ||
@@ -7778,7 +7780,21 @@ ii42_page_query_filter_prefix_probe_plan(
     }
     if (expected > II42_PAGE_QUERY_FILTER_PREFIX_MAX_K)
     {
-        return false;
+        uint64 rescue_minimum =
+            II42_PAGE_QUERY_FILTER_PREFIX_MAX_K *
+            II42_PAGE_QUERY_FILTER_PREFIX_RESCUE_WORK_RATIO;
+
+        /*
+         * Query/filter correlation can make the global density estimate too
+         * pessimistic.  Pay for one bounded rescue only when the exact
+         * forward route would examine at least 32 times as many documents.
+         */
+        if (filter->allowed_document_count < rescue_minimum)
+        {
+            return false;
+        }
+        expected = II42_PAGE_QUERY_FILTER_PREFIX_MAX_K;
+        capped_rescue = true;
     }
     while (final_probe_k < (size_t) expected)
     {
@@ -7789,8 +7805,9 @@ ii42_page_query_filter_prefix_probe_plan(
     {
         return false;
     }
-    first_probe_k = final_probe_k >
-        II42_PAGE_QUERY_FILTER_PREFIX_FIRST_MAX_K
+    first_probe_k = capped_rescue
+        ? final_probe_k
+        : final_probe_k > II42_PAGE_QUERY_FILTER_PREFIX_FIRST_MAX_K
             ? final_probe_k >> 1U
             : final_probe_k;
     first_probe_k = Max(first_probe_k, k);

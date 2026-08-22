@@ -120,6 +120,11 @@ def test_broad_filters_probe_the_ranked_prefix_before_forward_scoring() -> None:
     assert prefix < forward
     assert 'II42_PAGE_QUERY_FILTER_PREFIX_FIRST_MAX_K' in PAGE_QUERY
     assert 'II42_PAGE_QUERY_FILTER_PREFIX_MAX_K' in PAGE_QUERY
+    assert 'II42_PAGE_QUERY_FILTER_PREFIX_RESCUE_WORK_RATIO' in PAGE_QUERY
+    assert 'if (filter->allowed_document_count < rescue_minimum)' in (
+        PAGE_QUERY
+    )
+    assert 'first_probe_k = capped_rescue' in PAGE_QUERY
     assert 'ii42_page_query_document_allowed(' in PAGE_QUERY[prefix:forward]
     assert 'if (retained == k)' in PAGE_QUERY[prefix:forward]
     assert 'prefix_k = final_probe_k' in PAGE_QUERY[prefix:forward]
