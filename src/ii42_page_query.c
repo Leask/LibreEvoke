@@ -4893,10 +4893,11 @@ ii42_page_query_try_score_semantic_bmp(
      * metadata work.  Unfiltered queries retain hierarchical pruning.
      */
     direct_flat_filtered = restrict_to_allowed_blocks;
-    if (direct_flat_filtered)
-    {
-        cache_super_refs = false;
-    }
+    /*
+     * The flat route skips coarse bound accumulation, not record addressing.
+     * Retain the bounded selected-superblock cache so exact record reads do
+     * not repeat page-native super-ref searches for every scored block.
+     */
     stats->semantic_bmp_direct_flat_filtered = direct_flat_filtered;
     stats->semantic_bmp_query_bytes = memory_bytes;
 

@@ -459,11 +459,15 @@ def test_filtered_bmp_streams_fine_bounds_when_super_ref_cache_is_bounded(
     source = (ROOT / 'src' / 'ii42_page_query.c').read_text()
 
     assert 'direct_flat_filtered = restrict_to_allowed_blocks;' in source
+    assert 'semantic_run_count * allowed_superblock_count' in source
+    assert 'cache_ref_count = Min(cache_ref_count, selective_capacity);' in (
+        source
+    )
     assert (
         'if (direct_flat_filtered)\n'
         '    {\n'
         '        cache_super_refs = false;'
-    ) in source
+    ) not in source
     semantic_bounds = source.index(
         'if (run->kind == II42_POSTING_EXTENT_SEMANTIC_IMPACT)',
         source.index('direct_flat_filtered ='),
