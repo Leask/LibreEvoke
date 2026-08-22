@@ -302,10 +302,6 @@ def resident(cache_state: str) -> bool:
     return state_value(cache_state, 'shared_preload_resident') == 'true'
 
 
-def shared_entries(cache_state: str) -> int:
-    return int(state_value(cache_state, 'shared_preload_entries'))
-
-
 def assert_worker_phase_counters_visible(cache_state: str) -> None:
     state_value(cache_state, 'active_background_workers')
     state_value(cache_state, 'active_preload_workers')
@@ -339,12 +335,17 @@ def wait_for_auto_preload(
                 raise AssertionError(f'unmarked index was preloaded: {cold}')
             saw_first_resident = True
 
-        if saw_first_resident and resident(stale) and resident(low):
+        if saw_first_resident and resident(low):
             if resident(cold):
                 raise AssertionError(f'unmarked index was preloaded: {cold}')
+            if resident(stale):
+                raise AssertionError(
+                    'manual stale generation was preloaded before maintenance: '
+                    f'{stale}'
+                )
             if state_value(stale, 'payload_health') != 'stale':
                 raise AssertionError(
-                    'stale generation was preloaded but not reported stale: '
+                    'manual stale generation did not report stale health: '
                     f'{stale}'
                 )
             return high, low, stale, cold
@@ -362,20 +363,36 @@ def wait_for_many_preload(
     pgdata: Path,
     port: int,
 ) -> str:
-    target = 3 + MANY_INDEX_COUNT
     deadline = time.monotonic() + args.timeout
     high = ''
+    resident_count = 0
 
     while time.monotonic() < deadline:
         high = state(args, pgdata, port, 'docs_high_bm25_idx')
-        if shared_entries(high) >= target:
+        resident_count = int(psql(
+            args,
+            pgdata,
+            port,
+            r'''
+            SELECT count(*)
+            FROM pg_catalog.pg_class AS relation
+            JOIN pg_catalog.pg_namespace AS namespace
+              ON namespace.oid = relation.relnamespace
+            WHERE namespace.nspname = 'public'
+              AND relation.relname ~ '^docs_many_bm25_[0-9]{3}_idx$'
+              AND public.ii42_index_shared_preload_resident(
+                    relation.oid
+                  );
+            ''',
+        ))
+        if resident_count == MANY_INDEX_COUNT:
             assert_worker_phase_counters_visible(high)
             return high
         time.sleep(0.1)
 
     raise AssertionError(
         'auto_preload registry did not admit all marked indexes: '
-        f'target={target} state={high}'
+        f'resident={resident_count}/{MANY_INDEX_COUNT} state={high}'
     )
 
 

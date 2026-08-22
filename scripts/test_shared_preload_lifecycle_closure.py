@@ -117,6 +117,7 @@ def init_cluster(
     pgdata: Path,
     port: int,
     cache_mb: int,
+    prewarm_max_mb: int = 1,
 ) -> None:
     bindir = Path(args.bindir)
 
@@ -151,7 +152,9 @@ def init_cluster(
         conf.write(f'port = {port}\n')
         conf.write("shared_preload_libraries = 'ii42'\n")
         conf.write(f"ii42.shared_runtime_size = '{cache_mb}MB'\n")
-        conf.write("ii42.prewarm_max_bytes = '1MB'\n")
+        conf.write(
+            f"ii42.prewarm_max_bytes = '{prewarm_max_mb}MB'\n"
+        )
         conf.write('ii42.maintenance_worker_limit = 1\n')
         conf.write("ii42.preload_timer_interval_ms = '1000ms'\n")
         conf.write("ii42.maintenance_timer_interval_ms = '1000ms'\n")
@@ -617,7 +620,13 @@ def run_registry_isolation_case(args: argparse.Namespace) -> None:
     port = free_port()
 
     try:
-        init_cluster(args, pgdata, port, cache_mb=8)
+        init_cluster(
+            args,
+            pgdata,
+            port,
+            cache_mb=8,
+            prewarm_max_mb=4,
+        )
         require_extension(args, pgdata, port)
         psql(
             args,
@@ -783,7 +792,13 @@ def run_resident_root_replacement_case(args: argparse.Namespace) -> None:
     port = free_port()
 
     try:
-        init_cluster(args, pgdata, port, cache_mb=8)
+        init_cluster(
+            args,
+            pgdata,
+            port,
+            cache_mb=8,
+            prewarm_max_mb=4,
+        )
         require_extension(args, pgdata, port)
         set_maintenance_worker_limit(args, pgdata, port, 0)
         psql(
