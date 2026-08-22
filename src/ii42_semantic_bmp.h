@@ -16,10 +16,10 @@
 #define II42_SEMANTIC_BMP_SUPER_REF_SIZE 16U
 #define II42_SEMANTIC_BMP_BLOCK_SIZE 12U
 #define II42_SEMANTIC_BMP_RECORD_SIZE 12U
-#define II42_SEMANTIC_BMP_PACKED_TERM_SIZE 44U
+#define II42_SEMANTIC_BMP_PACKED_TERM_SIZE 52U
 #define II42_SEMANTIC_BMP_PACKED_REF_SIZE 5U
 #define II42_SEMANTIC_BMP_PACKED_SUPER_REF_SIZE 16U
-#define II42_SEMANTIC_BMP_PACKED_FORMAT_VERSION 1U
+#define II42_SEMANTIC_BMP_PACKED_FORMAT_VERSION 2U
 
 typedef struct ii42_semantic_bmp_disk_header
 {
@@ -177,6 +177,8 @@ typedef struct ii42_semantic_bmp_packed_term
     uint32_t posting_count;
     uint32_t first_document;
     uint32_t doc_delta_width;
+    uint32_t first_block_membership_byte;
+    uint32_t block_membership_bytes;
     float min_impact;
     float max_impact;
 } ii42_semantic_bmp_packed_term;
@@ -192,11 +194,13 @@ typedef struct ii42_semantic_bmp_packed_disk_header
     uint32_t record_count;
     uint32_t super_ref_bytes;
     uint32_t ref_bytes;
+    uint32_t block_membership_bytes;
     uint32_t doc_delta_bytes;
     uint64_t posting_count;
     uint64_t terms_offset;
     uint64_t super_refs_offset;
     uint64_t refs_offset;
+    uint64_t block_membership_offset;
     uint64_t doc_deltas_offset;
     uint64_t impacts_offset;
     uint64_t total_size;
@@ -236,6 +240,8 @@ typedef struct ii42_semantic_bmp_packed_index
     uint32_t super_ref_bytes;
     uint8_t *refs;
     uint32_t ref_bytes;
+    uint8_t *block_membership;
+    uint32_t block_membership_bytes;
     uint8_t *doc_deltas;
     uint32_t doc_delta_bytes;
     float *impacts;

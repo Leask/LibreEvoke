@@ -30,6 +30,7 @@ typedef struct ii42_semantic_bmp_packed_layout
     size_t terms_offset;
     size_t super_refs_offset;
     size_t refs_offset;
+    size_t block_membership_offset;
     size_t doc_deltas_offset;
     size_t impacts_offset;
     size_t total_size;
@@ -399,6 +400,7 @@ ii42_semantic_bmp_packed_layout_build(
     uint32_t term_count,
     uint32_t super_ref_bytes,
     uint32_t ref_bytes,
+    uint32_t block_membership_bytes,
     uint32_t doc_delta_bytes,
     uint64_t posting_count,
     ii42_semantic_bmp_packed_layout *layout_out
@@ -424,6 +426,10 @@ ii42_semantic_bmp_packed_layout_build(
         !ii42_semantic_bmp_checked_add(
             layout.refs_offset,
             ref_bytes,
+            &layout.block_membership_offset) ||
+        !ii42_semantic_bmp_checked_add(
+            layout.block_membership_offset,
+            block_membership_bytes,
             &layout.doc_deltas_offset) ||
         !ii42_semantic_bmp_checked_add(
             layout.doc_deltas_offset,
@@ -2783,6 +2789,32 @@ ii42_semantic_bmp_mask_count(uint16_t mask)
     return count;
 }
 
+static uint32_t
+ii42_semantic_bmp_packed_membership_bytes(
+    uint32_t block_count,
+    uint32_t ref_count
+)
+{
+    uint32_t bitmap_bytes = (block_count + UINT32_C(7)) >> 3U;
+
+    /* Keep the derived directory below one byte per exact fine reference. */
+    return bitmap_bytes != 0 && bitmap_bytes <= ref_count
+        ? bitmap_bytes
+        : 0;
+}
+
+static uint32_t
+ii42_semantic_bmp_bytes_popcount(const uint8_t *bytes, uint32_t size)
+{
+    uint32_t count = 0;
+
+    for (uint32_t index = 0; index < size; index++)
+    {
+        count += (uint32_t) __builtin_popcount((unsigned) bytes[index]);
+    }
+    return count;
+}
+
 static const ii42_semantic_bmp_packed_term *
 ii42_semantic_bmp_packed_find_term(
     const ii42_semantic_bmp_packed_index *index,
@@ -2833,6 +2865,7 @@ ii42_semantic_bmp_packed_index_free(
     free(index->terms);
     free(index->super_refs);
     free(index->refs);
+    free(index->block_membership);
     free(index->doc_deltas);
     free(index->impacts);
     ii42_semantic_bmp_packed_index_init(index);
@@ -2906,6 +2939,20 @@ ii42_semantic_bmp_packed_index_build(
         term->term_id = source_term->term_id;
         term->ref_count = source_term->ref_count;
         term->super_ref_count = source_term->super_ref_count;
+        term->first_block_membership_byte =
+            index.block_membership_bytes;
+        term->block_membership_bytes =
+            ii42_semantic_bmp_packed_membership_bytes(
+                index.block_count,
+                term->ref_count
+            );
+        if (term->block_membership_bytes > UINT32_MAX -
+                index.block_membership_bytes)
+        {
+            status = II42_ERR_RANGE;
+            goto cleanup;
+        }
+        index.block_membership_bytes += term->block_membership_bytes;
         term->first_doc_byte = index.doc_delta_bytes;
         term->min_impact = source_term->min_impact;
         term->max_impact = source_term->max_impact;
@@ -2976,6 +3023,7 @@ ii42_semantic_bmp_packed_index_build(
     }
     index.super_refs = malloc(index.super_ref_bytes);
     index.refs = malloc(index.ref_bytes);
+    index.block_membership = calloc(index.block_membership_bytes, 1U);
     index.doc_deltas = malloc(index.doc_delta_bytes);
     if (index.posting_count > 0)
     {
@@ -2986,6 +3034,8 @@ ii42_semantic_bmp_packed_index_build(
     if ((index.term_count > 0 && index.terms == NULL) ||
         (index.super_ref_bytes > 0 && index.super_refs == NULL) ||
         (index.ref_bytes > 0 && index.refs == NULL) ||
+        (index.block_membership_bytes > 0 &&
+         index.block_membership == NULL) ||
         (index.doc_delta_bytes > 0 && index.doc_deltas == NULL) ||
         (index.posting_count > 0 && index.impacts == NULL))
     {
@@ -3077,6 +3127,15 @@ ii42_semantic_bmp_packed_index_build(
                     term->min_impact,
                     term->max_impact
                 );
+                if (term->block_membership_bytes != 0)
+                {
+                    index.block_membership[
+                        term->first_block_membership_byte +
+                            (ref->block_id >> 3U)
+                    ] |= (uint8_t) (
+                        UINT8_C(1) << (ref->block_id & UINT32_C(7))
+                    );
+                }
                 memcpy(
                     index.impacts + impact_cursor,
                     source->impacts + record->first_impact,
@@ -3303,6 +3362,20 @@ ii42_semantic_bmp_packed_index_build_runs(
             }
             previous_document = document_id;
         }
+        term->first_block_membership_byte =
+            index.block_membership_bytes;
+        term->block_membership_bytes =
+            ii42_semantic_bmp_packed_membership_bytes(
+                index.block_count,
+                term->ref_count
+            );
+        if (term->block_membership_bytes > UINT32_MAX -
+                index.block_membership_bytes)
+        {
+            status = II42_ERR_RANGE;
+            goto cleanup;
+        }
+        index.block_membership_bytes += term->block_membership_bytes;
         term->doc_delta_width = term->posting_count == 1U
             ? 0U
             : max_delta <= UINT8_MAX
@@ -3343,6 +3416,7 @@ ii42_semantic_bmp_packed_index_build_runs(
     index.ref_bytes = ref_count * II42_SEMANTIC_BMP_PACKED_REF_SIZE;
     index.super_refs = malloc(index.super_ref_bytes);
     index.refs = malloc(index.ref_bytes);
+    index.block_membership = calloc(index.block_membership_bytes, 1U);
     index.doc_deltas = malloc(index.doc_delta_bytes);
     if (posting_count > 0)
     {
@@ -3352,6 +3426,8 @@ ii42_semantic_bmp_packed_index_build_runs(
     }
     if ((index.super_ref_bytes > 0 && index.super_refs == NULL) ||
         (index.ref_bytes > 0 && index.refs == NULL) ||
+        (index.block_membership_bytes > 0 &&
+         index.block_membership == NULL) ||
         (index.doc_delta_bytes > 0 && index.doc_deltas == NULL) ||
         (posting_count > 0 && index.impacts == NULL))
     {
@@ -3515,6 +3591,15 @@ ii42_semantic_bmp_packed_index_build_runs(
                     term->min_impact,
                     term->max_impact
                 );
+                if (term->block_membership_bytes != 0)
+                {
+                    index.block_membership[
+                        term->first_block_membership_byte +
+                            (block_id >> 3U)
+                    ] |= (uint8_t) (
+                        UINT8_C(1) << (block_id & UINT32_C(7))
+                    );
+                }
                 ref_cursor++;
                 if (!has_super_impact)
                 {
@@ -3630,6 +3715,7 @@ ii42_semantic_bmp_packed_index_validate(
 {
     uint32_t expected_ref = 0;
     uint32_t expected_super_ref = 0;
+    uint32_t expected_block_membership_byte = 0;
     uint32_t expected_doc_byte = 0;
     uint64_t expected_impact = 0;
 
@@ -3649,6 +3735,8 @@ ii42_semantic_bmp_packed_index_validate(
         (index->term_count > 0 && index->terms == NULL) ||
         (index->super_ref_bytes > 0 && index->super_refs == NULL) ||
         (index->ref_bytes > 0 && index->refs == NULL) ||
+        (index->block_membership_bytes > 0 &&
+         index->block_membership == NULL) ||
         (index->doc_delta_bytes > 0 && index->doc_deltas == NULL) ||
         (index->posting_count > 0 && index->impacts == NULL))
     {
@@ -3682,6 +3770,11 @@ ii42_semantic_bmp_packed_index_validate(
         uint32_t doc_limit = term_index + 1U < index->term_count
             ? index->terms[term_index + 1U].first_doc_byte
             : index->doc_delta_bytes;
+        uint32_t membership_limit = term_index + 1U < index->term_count
+            ? index->terms[
+                term_index + 1U
+            ].first_block_membership_byte
+            : index->block_membership_bytes;
         uint32_t previous_superblock = 0;
         uint64_t term_first_impact = expected_impact;
 
@@ -3689,6 +3782,8 @@ ii42_semantic_bmp_packed_index_validate(
              term->term_id <= index->terms[term_index - 1U].term_id) ||
             term->first_ref != expected_ref ||
             term->first_super_ref != expected_super_ref ||
+            term->first_block_membership_byte !=
+                expected_block_membership_byte ||
             term->first_doc_byte != expected_doc_byte ||
             !isfinite(term->min_impact) ||
             !isfinite(term->max_impact) ||
@@ -3700,6 +3795,19 @@ ii42_semantic_bmp_packed_index_validate(
             term->super_ref_count >
                 super_limit - term->first_super_ref ||
             term->first_super_ref + term->super_ref_count != super_limit)
+        {
+            return II42_ERR_FORMAT;
+        }
+        if (term->first_block_membership_byte > membership_limit ||
+            term->block_membership_bytes > membership_limit -
+                term->first_block_membership_byte ||
+            term->first_block_membership_byte +
+                term->block_membership_bytes != membership_limit ||
+            term->block_membership_bytes !=
+                ii42_semantic_bmp_packed_membership_bytes(
+                    index->block_count,
+                    term->ref_count
+                ))
         {
             return II42_ERR_FORMAT;
         }
@@ -3780,12 +3888,31 @@ ii42_semantic_bmp_packed_index_validate(
                 {
                     return II42_ERR_FORMAT;
                 }
+                if (term->block_membership_bytes != 0 &&
+                    (index->block_membership[
+                        term->first_block_membership_byte +
+                            (block_id >> 3U)
+                    ] & (uint8_t) (
+                        UINT8_C(1) << (block_id & UINT32_C(7))
+                    )) == 0)
+                {
+                    return II42_ERR_FORMAT;
+                }
                 expected_impact += impact_count;
                 expected_ref++;
             }
             expected_super_ref++;
         }
         if (expected_ref != ref_limit || expected_super_ref != super_limit)
+        {
+            return II42_ERR_FORMAT;
+        }
+        if (term->block_membership_bytes != 0 &&
+            ii42_semantic_bmp_bytes_popcount(
+                index->block_membership +
+                    term->first_block_membership_byte,
+                term->block_membership_bytes
+            ) != term->ref_count)
         {
             return II42_ERR_FORMAT;
         }
@@ -3846,9 +3973,12 @@ ii42_semantic_bmp_packed_index_validate(
             }
         }
         expected_doc_byte = doc_limit;
+        expected_block_membership_byte = membership_limit;
     }
     return expected_ref == index->ref_count &&
         expected_super_ref == index->super_ref_count &&
+        expected_block_membership_byte ==
+            index->block_membership_bytes &&
         expected_doc_byte == index->doc_delta_bytes &&
         expected_impact == index->posting_count
         ? II42_OK
@@ -3876,6 +4006,7 @@ ii42_semantic_bmp_packed_serialized_size(
         index->term_count,
         index->super_ref_bytes,
         index->ref_bytes,
+        index->block_membership_bytes,
         index->doc_delta_bytes,
         index->posting_count,
         &layout
@@ -3914,6 +4045,7 @@ ii42_semantic_bmp_packed_serialize(
         index->term_count,
         index->super_ref_bytes,
         index->ref_bytes,
+        index->block_membership_bytes,
         index->doc_delta_bytes,
         index->posting_count,
         &layout
@@ -3966,6 +4098,7 @@ ii42_semantic_bmp_packed_serialize_into(
         index->term_count,
         index->super_ref_bytes,
         index->ref_bytes,
+        index->block_membership_bytes,
         index->doc_delta_bytes,
         index->posting_count,
         &layout
@@ -4009,6 +4142,14 @@ ii42_semantic_bmp_packed_serialize_into(
     ii42_semantic_bmp_write_u64(bytes + 80, layout.doc_deltas_offset);
     ii42_semantic_bmp_write_u64(bytes + 88, layout.impacts_offset);
     ii42_semantic_bmp_write_u64(bytes + 96, layout.total_size);
+    ii42_semantic_bmp_write_u32(
+        bytes + 104,
+        index->block_membership_bytes
+    );
+    ii42_semantic_bmp_write_u64(
+        bytes + 120,
+        layout.block_membership_offset
+    );
 
     for (uint32_t term_index = 0;
          term_index < index->term_count;
@@ -4054,6 +4195,14 @@ ii42_semantic_bmp_packed_serialize_into(
             destination + 40,
             term->max_impact
         );
+        ii42_semantic_bmp_write_u32(
+            destination + 44,
+            term->first_block_membership_byte
+        );
+        ii42_semantic_bmp_write_u32(
+            destination + 48,
+            term->block_membership_bytes
+        );
     }
     if (index->super_ref_bytes > 0)
     {
@@ -4066,6 +4215,14 @@ ii42_semantic_bmp_packed_serialize_into(
     if (index->ref_bytes > 0)
     {
         memcpy(bytes + layout.refs_offset, index->refs, index->ref_bytes);
+    }
+    if (index->block_membership_bytes > 0)
+    {
+        memcpy(
+            bytes + layout.block_membership_offset,
+            index->block_membership,
+            index->block_membership_bytes
+        );
     }
     if (index->doc_delta_bytes > 0)
     {
@@ -4114,8 +4271,7 @@ ii42_semantic_bmp_packed_disk_header_decode(
             II42_SEMANTIC_BMP_PACKED_VERSION ||
         ii42_semantic_bmp_read_u16(bytes + 6) !=
             II42_SEMANTIC_BMP_HEADER_SIZE ||
-        ii42_semantic_bmp_read_u64(bytes + 104) != 0 ||
-        ii42_semantic_bmp_read_u64(bytes + 120) != 0 ||
+        ii42_semantic_bmp_read_u32(bytes + 108) != 0 ||
         ii42_semantic_bmp_read_u64(bytes + 128) != 0)
     {
         return II42_ERR_FORMAT;
@@ -4131,10 +4287,14 @@ ii42_semantic_bmp_packed_disk_header_decode(
     header.super_ref_bytes = ii42_semantic_bmp_read_u32(bytes + 36);
     header.ref_bytes = ii42_semantic_bmp_read_u32(bytes + 40);
     header.doc_delta_bytes = ii42_semantic_bmp_read_u32(bytes + 44);
+    header.block_membership_bytes =
+        ii42_semantic_bmp_read_u32(bytes + 104);
     header.posting_count = ii42_semantic_bmp_read_u64(bytes + 48);
     header.terms_offset = ii42_semantic_bmp_read_u64(bytes + 56);
     header.super_refs_offset = ii42_semantic_bmp_read_u64(bytes + 64);
     header.refs_offset = ii42_semantic_bmp_read_u64(bytes + 72);
+    header.block_membership_offset =
+        ii42_semantic_bmp_read_u64(bytes + 120);
     header.doc_deltas_offset = ii42_semantic_bmp_read_u64(bytes + 80);
     header.impacts_offset = ii42_semantic_bmp_read_u64(bytes + 88);
     header.total_size = ii42_semantic_bmp_read_u64(bytes + 96);
@@ -4166,6 +4326,7 @@ ii42_semantic_bmp_packed_disk_header_decode(
         header.term_count,
         header.super_ref_bytes,
         header.ref_bytes,
+        header.block_membership_bytes,
         header.doc_delta_bytes,
         header.posting_count,
         &layout
@@ -4174,6 +4335,8 @@ ii42_semantic_bmp_packed_disk_header_decode(
         header.terms_offset != layout.terms_offset ||
         header.super_refs_offset != layout.super_refs_offset ||
         header.refs_offset != layout.refs_offset ||
+        header.block_membership_offset !=
+            layout.block_membership_offset ||
         header.doc_deltas_offset != layout.doc_deltas_offset ||
         header.impacts_offset != layout.impacts_offset ||
         header.total_size != layout.total_size)
@@ -4210,6 +4373,10 @@ ii42_semantic_bmp_packed_term_decode(
     term.doc_delta_width = ii42_semantic_bmp_read_u32(bytes + 32);
     term.min_impact = ii42_semantic_bmp_read_float(bytes + 36);
     term.max_impact = ii42_semantic_bmp_read_float(bytes + 40);
+    term.first_block_membership_byte =
+        ii42_semantic_bmp_read_u32(bytes + 44);
+    term.block_membership_bytes =
+        ii42_semantic_bmp_read_u32(bytes + 48);
     if (term.ref_count == 0 || term.super_ref_count == 0 ||
         term.posting_count == 0 ||
         (term.posting_count == 1 && term.doc_delta_width != 0) ||
@@ -4331,8 +4498,7 @@ ii42_semantic_bmp_packed_deserialize(
             II42_SEMANTIC_BMP_PACKED_VERSION ||
         ii42_semantic_bmp_read_u16(bytes + 6) !=
             II42_SEMANTIC_BMP_HEADER_SIZE ||
-        ii42_semantic_bmp_read_u64(bytes + 104) != 0 ||
-        ii42_semantic_bmp_read_u64(bytes + 120) != 0 ||
+        ii42_semantic_bmp_read_u32(bytes + 108) != 0 ||
         ii42_semantic_bmp_read_u64(bytes + 128) != 0)
     {
         return II42_ERR_FORMAT;
@@ -4341,6 +4507,7 @@ ii42_semantic_bmp_packed_deserialize(
         ii42_semantic_bmp_read_u32(bytes + 20),
         ii42_semantic_bmp_read_u32(bytes + 36),
         ii42_semantic_bmp_read_u32(bytes + 40),
+        ii42_semantic_bmp_read_u32(bytes + 104),
         ii42_semantic_bmp_read_u32(bytes + 44),
         ii42_semantic_bmp_read_u64(bytes + 48),
         &layout
@@ -4351,6 +4518,8 @@ ii42_semantic_bmp_packed_deserialize(
         ii42_semantic_bmp_read_u64(bytes + 64) !=
             layout.super_refs_offset ||
         ii42_semantic_bmp_read_u64(bytes + 72) != layout.refs_offset ||
+        ii42_semantic_bmp_read_u64(bytes + 120) !=
+            layout.block_membership_offset ||
         ii42_semantic_bmp_read_u64(bytes + 80) !=
             layout.doc_deltas_offset ||
         ii42_semantic_bmp_read_u64(bytes + 88) !=
@@ -4378,6 +4547,8 @@ ii42_semantic_bmp_packed_deserialize(
     index.super_ref_bytes = ii42_semantic_bmp_read_u32(bytes + 36);
     index.ref_bytes = ii42_semantic_bmp_read_u32(bytes + 40);
     index.doc_delta_bytes = ii42_semantic_bmp_read_u32(bytes + 44);
+    index.block_membership_bytes =
+        ii42_semantic_bmp_read_u32(bytes + 104);
     index.posting_count = ii42_semantic_bmp_read_u64(bytes + 48);
     if (index.posting_count > UINT32_MAX ||
         index.posting_count > SIZE_MAX / sizeof(*index.impacts))
@@ -4388,6 +4559,7 @@ ii42_semantic_bmp_packed_deserialize(
     index.terms = calloc(index.term_count, sizeof(*index.terms));
     index.super_refs = malloc(index.super_ref_bytes);
     index.refs = malloc(index.ref_bytes);
+    index.block_membership = malloc(index.block_membership_bytes);
     index.doc_deltas = malloc(index.doc_delta_bytes);
     index.impacts = malloc(
         (size_t) index.posting_count * sizeof(*index.impacts)
@@ -4395,6 +4567,8 @@ ii42_semantic_bmp_packed_deserialize(
     if ((index.term_count > 0 && index.terms == NULL) ||
         (index.super_ref_bytes > 0 && index.super_refs == NULL) ||
         (index.ref_bytes > 0 && index.refs == NULL) ||
+        (index.block_membership_bytes > 0 &&
+         index.block_membership == NULL) ||
         (index.doc_delta_bytes > 0 && index.doc_deltas == NULL) ||
         (index.posting_count > 0 && index.impacts == NULL))
     {
@@ -4422,6 +4596,10 @@ ii42_semantic_bmp_packed_deserialize(
         term->doc_delta_width = ii42_semantic_bmp_read_u32(source + 32);
         term->min_impact = ii42_semantic_bmp_read_float(source + 36);
         term->max_impact = ii42_semantic_bmp_read_float(source + 40);
+        term->first_block_membership_byte =
+            ii42_semantic_bmp_read_u32(source + 44);
+        term->block_membership_bytes =
+            ii42_semantic_bmp_read_u32(source + 48);
     }
     if (index.super_ref_bytes > 0)
     {
@@ -4434,6 +4612,14 @@ ii42_semantic_bmp_packed_deserialize(
     if (index.ref_bytes > 0)
     {
         memcpy(index.refs, bytes + layout.refs_offset, index.ref_bytes);
+    }
+    if (index.block_membership_bytes > 0)
+    {
+        memcpy(
+            index.block_membership,
+            bytes + layout.block_membership_offset,
+            index.block_membership_bytes
+        );
     }
     if (index.doc_delta_bytes > 0)
     {
