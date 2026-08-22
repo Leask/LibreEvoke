@@ -432,7 +432,10 @@ same-root query metadata ready before the matrix starts. The first serial query
 or complete first concurrent wave must also finish within the declared two-
 second cold-query ceiling; warm p50/p95 retain their case-specific bounds. This
 prevents a nominally passing matrix from using its first application query as a
-hidden prewarm job. Full resident-fold warmth remains optional for large roots.
+hidden prewarm job. A qualification environment that lacks a current catalog,
+generation, query-metadata projection, planner health, or plan capture does not
+execute ranked cases at all; `--plans-only` remains the non-warming diagnostic
+surface. Full resident-fold warmth remains optional for large roots.
 The matrix records contract version 2, and promotion/finalization reject older
 evidence that predates these cold-readiness gates even if it contains a stale
 `passed=true` value. Contract v2 also fixes the complete eighteen-case Commons

@@ -1593,7 +1593,7 @@ def main() -> int:
     }
     if (
         not plans_only
-        and output['environment'].get('catalog_qualified') is True
+        and output['environment'].get('qualified') is True
     ):
         for case in cases:
             summary = run_case(args, case)
@@ -1605,7 +1605,7 @@ def main() -> int:
                 f"violations={summary['violations']}"
             )
     elif not plans_only:
-        print('catalog contract is incomplete; skipped query cases')
+        print('qualification environment is incomplete; skipped query cases')
     output['active_sessions_after'] = active_sessions(args)
     output['finished_at_epoch'] = time.time()
     output['capture_passed'] = bool(
