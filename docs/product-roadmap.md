@@ -630,6 +630,16 @@ columns inside II42 or add an intermediate parser branch; the generated columns
 are the PostgreSQL predicate and planner authority, while same-root scope
 metadata is their retrieval projection.
 
+The Commons schema preparation is now independently deployable from its II42
+candidate builds. One idempotent script adds all three stored PubMed bounds in
+a single `ALTER TABLE`, then builds only the two planner B-trees concurrently;
+the scope-index script includes that step before starting its versioned II42
+candidates. An isolated PostgreSQL 18 smoke validated year-only, month-only,
+and exact-day values plus a repeated idempotent execution, and the complete
+Commons library suite passed. This closes the deployment-tooling gap, not the
+Elm host gate: the production-size heap rewrite still requires a declared
+maintenance window after Shadow qualification.
+
 ### Stop and Escalation Conditions
 
 - Stop before swap on any filter mismatch, timeout, unbounded RSS, catalog and
