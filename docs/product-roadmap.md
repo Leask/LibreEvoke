@@ -397,6 +397,30 @@ accelerator workspaces do not. Statement telemetry therefore retains the peak
 accelerator attempt and copies its four owner components together instead of
 adding released workspaces or mixing components from different attempts.
 
+The subsequent `CQ-3C` line-level audit identified the exact materialization
+boundary. Each query term is one page-chain object containing its header,
+cluster directory, complete document-reference array, and summaries. The
+current loader reads and verifies the complete object, then allocates and
+copies all four arrays before block scoring begins. The serialized order also
+places document references before summaries, so the block bounds needed for
+pruning are not available as a compact leading range. Consequently every
+accelerated high-DF query term pays complete document-reference I/O and memory
+before any cluster or block can be rejected.
+
+The storage layer already supports checked range reads: every selected page is
+validated against the immutable object identity and its payload checksum, and
+the generation page-validation bitmap safely reuses that result. Therefore
+`CQ-3C` does not require another sidecar, root, worker, or lifecycle. If the
+full-root owner matrix confirms term materialization as the dominant cost, the
+correct product change is a new sole-authority term layout under the existing
+accelerator directory: compact cluster bounds and summaries first, followed by
+page-addressable document-reference ranges. Query execution must load the
+compact metadata first and fetch document references only for opened blocks.
+Publication, WAL, retirement, compaction, and rebuild remain owned by the same
+accelerator root. The current in-progress Shadow build is evidence for the
+existing layout and must not be restarted; format work remains gated on that
+measurement so a structural migration is not justified by a small fixture.
+
 Architectural decision: filtering must be a first-class input to the scorer,
 not a post-filter over a global ranked prefix. The current exact-BMP product
 slice implements that interface with root-stable document membership, allowed
