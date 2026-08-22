@@ -487,6 +487,15 @@ argument validation, before any stop or namespace mount. The current root will
 be qualified with the frozen latest runner and the correct `admin` identity
 after the older guard exits; changing a live guard is explicitly avoided.
 
+The first corrected-owner run exposed a second fail-closed runner defect before
+executing SQL. The isolated postmaster inherited the runner's captured standard
+output and error pipes, so `pg_ctl start` had already reached a healthy server
+while Python waited indefinitely for pipe EOF. The root was unchanged and the
+isolated server was stopped normally. Namespace starts now pass a data-directory
+log file to `pg_ctl -l`, preventing the detached postmaster from retaining the
+runner's pipes. This is qualification-tool isolation, not a PostgreSQL or index
+lifecycle change.
+
 Architectural decision: filtering must be a first-class input to the scorer,
 not a post-filter over a global ranked prefix. The current exact-BMP product
 slice implements that interface with root-stable document membership, allowed

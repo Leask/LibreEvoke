@@ -148,9 +148,11 @@ set -eu
 mount --bind "$1" "$2"
 if [ "$8" = "freeze" ]; then
     exec runuser -u "$3" -- "$4" -D "$5" \
+        -l "$5/ii42-same-root-ab-postgres.log" \
         -o "-k $6 -p $7 -c ii42.maintenance_worker_limit=0" -w start
 fi
 exec runuser -u "$3" -- "$4" -D "$5" \
+    -l "$5/ii42-same-root-ab-postgres.log" \
     -o "-k $6 -p $7" -w start
 """.strip()
     return [

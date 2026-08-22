@@ -56,6 +56,7 @@ def test_namespace_start_command_keeps_paths_as_arguments() -> None:
     assert str(args.data_dir) not in shell_program
     assert str(args.socket_dir) not in shell_program
     assert 'ii42.maintenance_worker_limit=0' in shell_program
+    assert '-l "$5/ii42-same-root-ab-postgres.log"' in shell_program
 
 
 def test_namespace_restore_command_does_not_freeze_maintenance() -> None:
