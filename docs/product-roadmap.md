@@ -276,6 +276,17 @@ updated staged package passed 58/58 real-model lifecycle gates and emitted the
 new field through the live PostgreSQL JSON trace; full-root Shadow probes remain
 the authority for nonzero forward/transpose measurements.
 
+The current normal filtered call order is now an explicit `CQ-3A` constraint.
+It attempts the lossy forward accelerator before loading page-query term plans
+and returns immediately when direct-row or transpose scoring succeeds. The
+exact-BMP scorer therefore cannot compete for the same normal statement; a
+forced exact-BMP A/B proves representation correctness but cannot qualify the
+product router. Full-root qualification must measure one immutable root under
+ranked-prefix, direct-row, transpose, and exact-BMP execution, including failed
+probe work and the complete query-memory owner breakdown. Only those same-root
+measurements may define the planner boundary. Reordering the routes without
+that matrix would replace one publication-content heuristic with another.
+
 `CQ-6A` passed on 2026-08-22. The immutable TID directory is now keyed and
 rekeyed by manifest authority rather than linked-L0 bytes. Root entries
 shadowed by L0 are rejected while replacement TIDs come from the bounded
