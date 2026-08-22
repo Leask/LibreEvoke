@@ -4547,6 +4547,7 @@ ii42_page_query_try_score_semantic_bmp(
     bool pruning_initialized = false;
     bool needs_flat_fallback = false;
     bool cache_super_refs = false;
+    bool direct_flat_filtered = false;
     bool lexical_document_block_loaded = false;
     bool materialize_document_lengths = false;
     bool restrict_to_allowed_blocks = false;
@@ -4833,6 +4834,15 @@ ii42_page_query_try_score_semantic_bmp(
             memory_bytes = cached_memory_bytes;
         }
     }
+    /*
+     * A scattered filter can touch nearly every 256-document superblock while
+     * retaining only a small fraction of the 16-document blocks.  If the
+     * query-local super-ref cache does not fit, the hierarchical path would
+     * rescan every term's complete super-ref stream for each ranked batch.
+     * Build fine-block bounds once instead; this preserves the same sign-aware
+     * upper bound and exact scoring contract without quadratic metadata work.
+     */
+    direct_flat_filtered = restrict_to_allowed_blocks && !cache_super_refs;
     stats->semantic_bmp_query_bytes = memory_bytes;
 
     scores = calloc((size_t) document_slot_count, sizeof(*scores));
@@ -5325,6 +5335,10 @@ validate_cached_super_refs:
                             run_index
                     ];
 
+                if (direct_flat_filtered)
+                {
+                    continue;
+                }
                 if (run_cache->super_refs != NULL)
                 {
                     for (uint32 ref_index = 0;
@@ -5575,6 +5589,7 @@ validate_cached_super_refs:
         sizeof(*ranked_superblocks),
         ii42_page_query_compare_bmp_blocks
     );
+    needs_flat_fallback = direct_flat_filtered;
     status = ii42_topk_accumulator_init(&pruning_accumulator, k);
     if (status != II42_OK)
     {

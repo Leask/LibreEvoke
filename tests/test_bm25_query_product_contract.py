@@ -454,6 +454,28 @@ def test_fragmented_filtered_bmp_uses_adaptive_sequential_metadata_scan(
     assert 'semantic_bmp_filtered_sequential_scans++' in sequential
 
 
+def test_filtered_bmp_streams_fine_bounds_when_super_ref_cache_is_bounded(
+) -> None:
+    source = (ROOT / 'src' / 'ii42_page_query.c').read_text()
+
+    assert (
+        'direct_flat_filtered = restrict_to_allowed_blocks && '
+        '!cache_super_refs;' in source
+    )
+    semantic_bounds = source.index(
+        'if (run->kind == II42_POSTING_EXTENT_SEMANTIC_IMPACT)',
+        source.index('direct_flat_filtered ='),
+    )
+    assert source.index(
+        'if (direct_flat_filtered)',
+        semantic_bounds,
+    ) < source.index(
+        'if (run_cache->super_refs != NULL)',
+        semantic_bounds,
+    )
+    assert 'needs_flat_fallback = direct_flat_filtered;' in source
+
+
 def test_filtered_bmp_batches_probe_selected_superblocks_only() -> None:
     source = (ROOT / 'src' / 'ii42_page_query.c').read_text()
     batch_start = source.index(
