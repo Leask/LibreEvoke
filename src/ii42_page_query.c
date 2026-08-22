@@ -9485,6 +9485,17 @@ ii42_page_query_try_semantic_accelerator(
                 sizeof(*residual_candidate_result.doc_ids),
                 ii42_page_query_compare_document_id
             );
+            if (residual_candidate_result.len >=
+                II42_PAGE_QUERY_FILTER_PREFETCH_MIN_DOCUMENTS)
+            {
+                ii42_segment_pages_prefetch_semantic_accelerator_forward_rows(
+                    index_relation,
+                    context,
+                    &directory,
+                    residual_candidate_result.doc_ids,
+                    residual_candidate_result.len
+                );
+            }
             for (size_t candidate_index = 0;
                  candidate_index < residual_candidate_result.len;
                  candidate_index++)

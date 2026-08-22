@@ -174,6 +174,24 @@ def test_filtered_cold_rows_use_bounded_same_root_prefetch() -> None:
         assert required in SEGMENT_PAGES
 
 
+def test_residual_completion_prefetches_sorted_forward_rows() -> None:
+    sort_at = PAGE_QUERY.index(
+        'qsort(\n'
+        '                residual_candidate_result.doc_ids,'
+    )
+    score_at = PAGE_QUERY.index(
+        'ii42_page_query_score_forward_document(',
+        sort_at,
+    )
+    completion = PAGE_QUERY[sort_at:score_at]
+
+    assert (
+        'ii42_segment_pages_prefetch_semantic_accelerator_forward_rows('
+        in completion
+    )
+    assert 'residual_candidate_result.len' in completion
+
+
 def test_preload_prioritizes_current_filter_pruning_metadata() -> None:
     start = AM.index('\nii42_am_prewarm_semantic_query_metadata(')
     end = AM.index(
