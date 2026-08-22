@@ -9,6 +9,8 @@
 #define II42_SCOPE_HEADER_SIZE 80U
 #define II42_SCOPE_COLUMN_ENTRY_SIZE 40U
 #define II42_SCOPE_VALUE_ENTRY_SIZE 32U
+#define II42_SCOPE_GRAM_BLOCK_VALUES 256U
+#define II42_SCOPE_GRAM_FILTER_BYTES 1024U
 
 typedef enum ii42_scope_value_kind
 {
@@ -49,9 +51,14 @@ typedef struct ii42_scope_header
     uint64_t dictionary_size;
     uint64_t postings_offset;
     uint64_t postings_size;
+    uint64_t gram_filter_offset;
+    uint64_t gram_filter_size;
     uint32_t document_count;
     uint32_t column_count;
     uint32_t value_count;
+    uint16_t version;
+    uint16_t gram_block_values;
+    uint16_t gram_filter_bytes;
 } ii42_scope_header;
 
 typedef struct ii42_scope_column_entry
@@ -126,6 +133,12 @@ ii42_status ii42_scope_validate(
     const uint8_t *bytes,
     size_t size,
     uint64_t expected_source_authority_checksum
+);
+
+uint32_t ii42_scope_ascii_gram_bit(
+    uint8_t first,
+    uint8_t second,
+    uint8_t third
 );
 
 #endif

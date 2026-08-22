@@ -2348,7 +2348,21 @@ test_scope_roundtrip_and_validation(void)
     ASSERT_TRUE(header.document_count == 3);
     ASSERT_TRUE(header.column_count == 2);
     ASSERT_TRUE(header.value_count == 3);
+    ASSERT_TRUE(header.version == 3);
+    ASSERT_TRUE(header.gram_block_values == II42_SCOPE_GRAM_BLOCK_VALUES);
+    ASSERT_TRUE(header.gram_filter_bytes == II42_SCOPE_GRAM_FILTER_BYTES);
+    ASSERT_TRUE(header.gram_filter_offset ==
+        header.dictionary_offset + header.dictionary_size);
+    ASSERT_TRUE(header.gram_filter_size == II42_SCOPE_GRAM_FILTER_BYTES);
+    ASSERT_TRUE(header.postings_offset ==
+        header.gram_filter_offset + header.gram_filter_size);
     ASSERT_TRUE(header.total_size == size);
+    {
+        uint32_t bit = ii42_scope_ascii_gram_bit('s', '.', 'a');
+
+        ASSERT_TRUE((bytes[header.gram_filter_offset + bit / 8U] &
+            (uint8_t) (1U << (bit % 8U))) != 0);
+    }
     ASSERT_STATUS_OK(ii42_scope_column_entry_deserialize(
         bytes + II42_SCOPE_HEADER_SIZE,
         2 * II42_SCOPE_COLUMN_ENTRY_SIZE,

@@ -5,7 +5,8 @@
 #include <string.h>
 
 #define II42_SCOPE_MAGIC UINT32_C(0x50435332)
-#define II42_SCOPE_VERSION UINT16_C(2)
+#define II42_SCOPE_VERSION_V2 UINT16_C(2)
+#define II42_SCOPE_VERSION UINT16_C(3)
 #define II42_SCOPE_CHECKSUM_OFFSET 72U
 
 static void
@@ -91,6 +92,64 @@ ii42_scope_add_size(size_t *total, size_t value)
     return true;
 }
 
+static uint8_t
+ii42_scope_ascii_lower(uint8_t value)
+{
+    if (value >= (uint8_t) 'A' && value <= (uint8_t) 'Z')
+    {
+        return (uint8_t) (value + ((uint8_t) 'a' - (uint8_t) 'A'));
+    }
+    return value;
+}
+
+uint32_t
+ii42_scope_ascii_gram_bit(uint8_t first, uint8_t second, uint8_t third)
+{
+    uint32_t hash = UINT32_C(2166136261);
+    const uint8_t gram[3] = {
+        ii42_scope_ascii_lower(first),
+        ii42_scope_ascii_lower(second),
+        ii42_scope_ascii_lower(third)
+    };
+
+    for (size_t index = 0; index < sizeof(gram); index++)
+    {
+        hash ^= gram[index];
+        hash *= UINT32_C(16777619);
+    }
+    return hash % (II42_SCOPE_GRAM_FILTER_BYTES * 8U);
+}
+
+static void
+ii42_scope_add_value_grams(
+    uint8_t *filter,
+    const uint8_t *value,
+    uint32_t value_size
+)
+{
+    if (filter == NULL || value == NULL || value_size < 3)
+    {
+        return;
+    }
+    for (uint32_t offset = 0; offset + 2U < value_size; offset++)
+    {
+        uint32_t bit;
+
+        if (value[offset] >= UINT8_C(0x80) ||
+            value[offset + 1U] >= UINT8_C(0x80) ||
+            value[offset + 2U] >= UINT8_C(0x80))
+        {
+            continue;
+        }
+        bit = ii42_scope_ascii_gram_bit(
+            value[offset],
+            value[offset + 1U],
+            value[offset + 2U]
+        );
+        filter[bit / 8U] |= (uint8_t) (UINT8_C(1) << (bit % 8U));
+    }
+}
+
 ii42_status
 ii42_scope_serialize(
     uint64_t source_authority_checksum,
@@ -106,8 +165,10 @@ ii42_scope_serialize(
     size_t column_bytes;
     size_t value_bytes;
     size_t dictionary_size = 0;
+    size_t gram_filter_size;
     size_t postings_size = 0;
     size_t dictionary_offset;
+    size_t gram_filter_offset;
     size_t postings_offset;
     size_t total_size;
     uint8_t *bytes;
@@ -131,6 +192,15 @@ ii42_scope_serialize(
     {
         return II42_ERR_RANGE;
     }
+    gram_filter_size = value_count == 0
+        ? 0
+        : ((size_t) value_count + II42_SCOPE_GRAM_BLOCK_VALUES - 1U) /
+            II42_SCOPE_GRAM_BLOCK_VALUES;
+    if (gram_filter_size > SIZE_MAX / II42_SCOPE_GRAM_FILTER_BYTES)
+    {
+        return II42_ERR_RANGE;
+    }
+    gram_filter_size *= II42_SCOPE_GRAM_FILTER_BYTES;
     for (uint32_t column = 0; column < column_count; column++)
     {
         const ii42_scope_column *input = &columns[column];
@@ -245,6 +315,11 @@ ii42_scope_serialize(
     {
         return II42_ERR_RANGE;
     }
+    gram_filter_offset = total_size;
+    if (!ii42_scope_add_size(&total_size, gram_filter_size))
+    {
+        return II42_ERR_RANGE;
+    }
     postings_offset = total_size;
     if (!ii42_scope_add_size(&total_size, postings_size))
     {
@@ -260,6 +335,8 @@ ii42_scope_serialize(
     ii42_scope_write_u16(bytes + 6, II42_SCOPE_HEADER_SIZE);
     ii42_scope_write_u16(bytes + 8, II42_SCOPE_COLUMN_ENTRY_SIZE);
     ii42_scope_write_u16(bytes + 10, II42_SCOPE_VALUE_ENTRY_SIZE);
+    ii42_scope_write_u16(bytes + 12, II42_SCOPE_GRAM_BLOCK_VALUES);
+    ii42_scope_write_u16(bytes + 14, II42_SCOPE_GRAM_FILTER_BYTES);
     ii42_scope_write_u64(bytes + 16, source_authority_checksum);
     ii42_scope_write_u32(bytes + 24, document_count);
     ii42_scope_write_u32(bytes + 28, column_count);
@@ -310,6 +387,13 @@ ii42_scope_serialize(
                 input->value,
                 input->value_size
             );
+            ii42_scope_add_value_grams(
+                bytes + gram_filter_offset +
+                    ((size_t) value / II42_SCOPE_GRAM_BLOCK_VALUES) *
+                        II42_SCOPE_GRAM_FILTER_BYTES,
+                input->value,
+                input->value_size
+            );
         }
         dictionary_cursor += input->value_size;
         for (uint32_t document = 0;
@@ -345,9 +429,12 @@ ii42_scope_header_deserialize(
 )
 {
     ii42_scope_header header;
+    uint16_t version;
     uint64_t column_bytes;
     uint64_t value_bytes;
     uint64_t metadata_end;
+    uint64_t gram_block_count;
+    uint64_t expected_gram_filter_size;
 
     if (bytes == NULL || header_out == NULL ||
         size < II42_SCOPE_HEADER_SIZE || object_size < size)
@@ -355,14 +442,19 @@ ii42_scope_header_deserialize(
         return II42_ERR_INVALID;
     }
     memset(&header, 0, sizeof(header));
+    version = ii42_scope_read_u16(bytes + 4);
     if (ii42_scope_read_u32(bytes + 0) != II42_SCOPE_MAGIC ||
-        ii42_scope_read_u16(bytes + 4) != II42_SCOPE_VERSION ||
+        (version != II42_SCOPE_VERSION_V2 &&
+         version != II42_SCOPE_VERSION) ||
         ii42_scope_read_u16(bytes + 6) != II42_SCOPE_HEADER_SIZE ||
         ii42_scope_read_u16(bytes + 8) != II42_SCOPE_COLUMN_ENTRY_SIZE ||
         ii42_scope_read_u16(bytes + 10) != II42_SCOPE_VALUE_ENTRY_SIZE)
     {
         return II42_ERR_FORMAT;
     }
+    header.version = version;
+    header.gram_block_values = ii42_scope_read_u16(bytes + 12);
+    header.gram_filter_bytes = ii42_scope_read_u16(bytes + 14);
     header.source_authority_checksum = ii42_scope_read_u64(bytes + 16);
     header.document_count = ii42_scope_read_u32(bytes + 24);
     header.column_count = ii42_scope_read_u32(bytes + 28);
@@ -378,6 +470,18 @@ ii42_scope_header_deserialize(
     value_bytes = (uint64_t) header.value_count *
         II42_SCOPE_VALUE_ENTRY_SIZE;
     metadata_end = II42_SCOPE_HEADER_SIZE + column_bytes + value_bytes;
+    gram_block_count = header.value_count == 0
+        ? 0
+        : ((uint64_t) header.value_count +
+            II42_SCOPE_GRAM_BLOCK_VALUES - 1U) /
+            II42_SCOPE_GRAM_BLOCK_VALUES;
+    expected_gram_filter_size =
+        gram_block_count * II42_SCOPE_GRAM_FILTER_BYTES;
+    header.gram_filter_offset =
+        header.dictionary_offset + header.dictionary_size;
+    header.gram_filter_size = version == II42_SCOPE_VERSION
+        ? expected_gram_filter_size
+        : 0;
     if (header.source_authority_checksum == 0 ||
         header.source_authority_checksum !=
             expected_source_authority_checksum ||
@@ -385,11 +489,21 @@ ii42_scope_header_deserialize(
         metadata_end > object_size ||
         header.dictionary_offset != metadata_end ||
         header.dictionary_size > object_size - metadata_end ||
+        header.gram_filter_offset < header.dictionary_offset ||
+        header.gram_filter_offset > object_size ||
+        header.gram_filter_size >
+            object_size - header.gram_filter_offset ||
         header.postings_offset !=
-            header.dictionary_offset + header.dictionary_size ||
+            header.gram_filter_offset + header.gram_filter_size ||
         header.postings_size > object_size - header.postings_offset ||
         header.postings_offset + header.postings_size != object_size ||
-        header.object_checksum == 0)
+        header.object_checksum == 0 || ii42_scope_read_u32(bytes + 36) != 0 ||
+        (version == II42_SCOPE_VERSION_V2 &&
+         (header.gram_block_values != 0 ||
+          header.gram_filter_bytes != 0)) ||
+        (version == II42_SCOPE_VERSION &&
+         (header.gram_block_values != II42_SCOPE_GRAM_BLOCK_VALUES ||
+          header.gram_filter_bytes != II42_SCOPE_GRAM_FILTER_BYTES)))
     {
         return II42_ERR_FORMAT;
     }
