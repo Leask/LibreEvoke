@@ -533,6 +533,24 @@ def test_include_scope_filter_uses_same_root_and_exact_fallback() -> None:
     ) in segment_pages
 
 
+def test_scope_ilike_work_limit_is_exposed_in_query_trace() -> None:
+    header = (ROOT / 'src' / 'ii42_filter.h').read_text(encoding='utf-8')
+    filter_source = (
+        ROOT / 'src' / 'ii42_filter.c'
+    ).read_text(encoding='utf-8')
+    am = (ROOT / 'src' / 'ii42_am.c').read_text(encoding='utf-8')
+
+    assert 'uint64 ilike_comparisons;' in header
+    assert 'uint32 ilike_values;' in header
+    assert 'bool ilike_comparison_limit_exceeded;' in header
+    assert 'trace->ilike_comparisons' in filter_source
+    assert 'trace->ilike_values' in filter_source
+    assert 'trace->ilike_comparison_limit_exceeded = true;' in filter_source
+    assert '\\"scope_ilike_values\\"' in am
+    assert '\\"scope_ilike_comparisons\\"' in am
+    assert '\\"scope_ilike_comparison_limit_exceeded\\"' in am
+
+
 def test_bounded_scope_residual_uses_parallel_materialization() -> None:
     am = (ROOT / 'src' / 'ii42_am.c').read_text(encoding='utf-8')
     source = (ROOT / 'src' / 'ii42_filter.c').read_text(encoding='utf-8')

@@ -45591,9 +45591,12 @@ typedef struct ii42_am_semantic_query_trace
     char query_route[32];
     uint32 scope_predicates;
     uint32 scope_resolved_predicates;
+    uint64 scope_ilike_comparisons;
+    uint32 scope_ilike_values;
     uint64 allowed_documents;
     ii42_page_query_stats query;
     bool sql_filter_residual;
+    bool scope_ilike_comparison_limit_exceeded;
     bool valid;
 } ii42_am_semantic_query_trace;
 
@@ -45627,6 +45630,13 @@ ii42_am_semantic_query_trace_finish(
         scope_trace->predicate_count;
     ii42_am_last_semantic_query_trace.scope_resolved_predicates =
         scope_trace->resolved_predicate_count;
+    ii42_am_last_semantic_query_trace.scope_ilike_comparisons =
+        scope_trace->ilike_comparisons;
+    ii42_am_last_semantic_query_trace.scope_ilike_values =
+        scope_trace->ilike_values;
+    ii42_am_last_semantic_query_trace
+        .scope_ilike_comparison_limit_exceeded =
+            scope_trace->ilike_comparison_limit_exceeded;
     ii42_am_last_semantic_query_trace.sql_filter_residual =
         sql_filter_residual;
     ii42_am_last_semantic_query_trace.allowed_documents = allowed_documents;
@@ -46231,6 +46241,9 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
         "{\"query_route\":\"%s\","
         "\"scope_predicates\":%u,"
         "\"scope_resolved_predicates\":%u,"
+        "\"scope_ilike_values\":%u,"
+        "\"scope_ilike_comparisons\":\"" UINT64_FORMAT "\","
+        "\"scope_ilike_comparison_limit_exceeded\":%s,"
         "\"sql_filter_residual\":%s,"
         "\"allowed_documents\":\"" UINT64_FORMAT "\","
         "\"accelerator_attempted\":%s,"
@@ -46246,6 +46259,12 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
         ii42_am_last_semantic_query_trace.query_route,
         ii42_am_last_semantic_query_trace.scope_predicates,
         ii42_am_last_semantic_query_trace.scope_resolved_predicates,
+        ii42_am_last_semantic_query_trace.scope_ilike_values,
+        ii42_am_last_semantic_query_trace.scope_ilike_comparisons,
+        ii42_am_last_semantic_query_trace
+            .scope_ilike_comparison_limit_exceeded
+                ? "true"
+                : "false",
         ii42_am_last_semantic_query_trace.sql_filter_residual
             ? "true"
             : "false",

@@ -12,6 +12,9 @@ typedef struct ii42_filter_scope_trace
 {
     uint32 predicate_count;
     uint32 resolved_predicate_count;
+    uint64 ilike_comparisons;
+    uint32 ilike_values;
+    bool ilike_comparison_limit_exceeded;
 } ii42_filter_scope_trace;
 
 /* True only when every structured predicate is a numeric range. */

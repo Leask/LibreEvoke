@@ -2330,7 +2330,8 @@ ii42_filter_scope_add_ilike(
     uint32 column_index,
     const JsonbValue *operand,
     bool multiple_patterns,
-    uint8 *bitmap
+    uint8 *bitmap,
+    ii42_filter_scope_trace *trace
 )
 {
     const ii42_scope_column_entry *scope_column =
@@ -2444,9 +2445,27 @@ ii42_filter_scope_add_ilike(
         supported = true;
         goto cleanup;
     }
+    if (trace != NULL)
+    {
+        uint64 comparisons =
+            (uint64) scope_column->value_count * pattern_count;
+
+        trace->ilike_values = trace->ilike_values >
+                UINT32_MAX - scope_column->value_count
+            ? UINT32_MAX
+            : trace->ilike_values + scope_column->value_count;
+        trace->ilike_comparisons = trace->ilike_comparisons >
+                UINT64_MAX - comparisons
+            ? UINT64_MAX
+            : trace->ilike_comparisons + comparisons;
+    }
     if ((uint64) scope_column->value_count >
         II42_FILTER_SCOPE_ILIKE_MAX_COMPARISONS / pattern_count)
     {
+        if (trace != NULL)
+        {
+            trace->ilike_comparison_limit_exceeded = true;
+        }
         goto cleanup;
     }
     metadata = palloc(
@@ -2658,7 +2677,8 @@ ii42_filter_scope_build_predicate(
     uint32 column_index,
     const char *operation,
     const JsonbValue *operand,
-    uint8 *bitmap
+    uint8 *bitmap,
+    ii42_filter_scope_trace *trace
 )
 {
     const ii42_scope_column_entry *column = &reader->columns[column_index];
@@ -2673,7 +2693,8 @@ ii42_filter_scope_build_predicate(
             column_index,
             operand,
             ii42_filter_string_equals(operation, "ilike_any"),
-            bitmap
+            bitmap,
+            trace
         );
     }
 
@@ -2858,7 +2879,8 @@ ii42_filter_scope_parse(
             (uint32) column_index,
             operation,
             &operand,
-            predicate_bitmap
+            predicate_bitmap,
+            trace_out
         );
         if (!supported)
         {
