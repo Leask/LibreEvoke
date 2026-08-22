@@ -629,11 +629,18 @@ def main() -> int:
         args.package_root,
         system_sharedir,
     )
+    staged_extension_args: list[str | Path] = [
+        '--extension-libdir',
+        staged_pkglibdir,
+        '--extension-control-dir',
+        staged_sharedir,
+    ]
     empty_lifecycle_cmd: list[str | Path] = [
         sys.executable,
         'scripts/test_empty_unlogged_lifecycle_smoke.py',
         '--pg-bin',
         args.pg_bin,
+        *staged_extension_args,
     ]
     if args.model_path is not None:
         empty_lifecycle_cmd.extend(['--model-path', args.model_path])
@@ -697,6 +704,7 @@ def main() -> int:
                 'scripts/test_extension_regression_temp_pg.py',
                 '--pg-bin',
                 args.pg_bin,
+                *staged_extension_args,
             ],
         ),
         (
@@ -706,6 +714,7 @@ def main() -> int:
                 'scripts/test_extension_schema_smoke.py',
                 '--pg-bin',
                 args.pg_bin,
+                *staged_extension_args,
             ],
         ),
         (
@@ -817,6 +826,7 @@ def main() -> int:
                 'scripts/test_storage_layout_boundary.py',
                 '--pg-bin',
                 args.pg_bin,
+                *staged_extension_args,
                 '--json-output',
                 args.output.with_name(
                     f'{args.output.stem}.v3-storage-boundary.json'
@@ -851,6 +861,7 @@ def main() -> int:
                 'scripts/test_onnxruntime_smoke.py',
                 '--pg-bin',
                 args.pg_bin,
+                *staged_extension_args,
             ],
         ),
         (
@@ -877,6 +888,7 @@ def main() -> int:
                 'scripts/test_same_index_writer_concurrency_temp_pg.py',
                 '--pg-bin',
                 args.pg_bin,
+                *staged_extension_args,
                 '--model-path',
                 args.model_path,
                 '--output',
@@ -892,6 +904,7 @@ def main() -> int:
                 'scripts/test_transactional_delta_lifecycle.py',
                 '--pg-bin',
                 args.pg_bin,
+                *staged_extension_args,
                 '--model-path',
                 args.model_path,
                 '--output',
@@ -907,6 +920,7 @@ def main() -> int:
                 'scripts/test_sae_transaction_many_index_budget.py',
                 '--pg-bin',
                 args.pg_bin,
+                *staged_extension_args,
                 '--model-path',
                 args.model_path,
                 '--output',
@@ -939,6 +953,7 @@ def main() -> int:
                 'scripts/test_eventual_semantic_quarantine.py',
                 '--pg-bin',
                 args.pg_bin,
+                *staged_extension_args,
                 '--model-path',
                 args.model_path,
                 '--output',
@@ -973,6 +988,7 @@ def main() -> int:
                 'scripts/test_cache_failure_safety_temp_pg.py',
                 '--pg-bin',
                 args.pg_bin,
+                *staged_extension_args,
             ],
         ),
         (
@@ -995,6 +1011,7 @@ def main() -> int:
                 'scripts/test_runtime_service_required_smoke.py',
                 '--pg-bin',
                 args.pg_bin,
+                *staged_extension_args,
                 '--model-path',
                 args.model_path,
             ],
@@ -1006,6 +1023,7 @@ def main() -> int:
                 'scripts/test_runtime_service_privilege_smoke.py',
                 '--pg-bin',
                 args.pg_bin,
+                *staged_extension_args,
                 '--model-path',
                 args.model_path,
             ],
@@ -1017,6 +1035,7 @@ def main() -> int:
                 'scripts/test_runtime_service_temp_pg.py',
                 '--pg-bin',
                 args.pg_bin,
+                *staged_extension_args,
                 '--model-path',
                 args.model_path,
                 '--runtime-server-binary',
@@ -1073,6 +1092,7 @@ def main() -> int:
                 'scripts/test_replication_lifecycle_smoke.py',
                 '--pg-bin',
                 args.pg_bin,
+                *staged_extension_args,
                 '--model-path',
                 args.model_path,
             ],
@@ -1101,6 +1121,7 @@ def main() -> int:
                 'scripts/test_onnxruntime_resource_soak.py',
                 '--pg-bin',
                 args.pg_bin,
+                *staged_extension_args,
                 '--iterations',
                 '1000',
                 '--sample-every',
@@ -1123,6 +1144,7 @@ def main() -> int:
                     'scripts/test_unified_index_lifecycle_smoke.py',
                     '--pg-bin',
                     args.pg_bin,
+                    *staged_extension_args,
                     '--model-path',
                     args.model_path,
                     '--soak-queries',

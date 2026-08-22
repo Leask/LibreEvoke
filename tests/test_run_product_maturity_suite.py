@@ -439,6 +439,40 @@ def test_maturity_suite_uses_only_current_catalog_stages(
     assert 'shared preload automatic warmup smoke' in commands
     assert 'standby exact-root automatic preload smoke' in commands
     assert 'runtime service restart smoke' in commands
+    staged_extension_args = [
+        '--extension-libdir',
+        str(run_product_maturity_suite.staged_install_path(
+            args.package_root,
+            tmp_path / 'pg-lib',
+        )),
+        '--extension-control-dir',
+        str(run_product_maturity_suite.staged_install_path(
+            args.package_root,
+            tmp_path / 'pg-share',
+        )),
+    ]
+    staged_steps = (
+        'isolated product regression',
+        'isolated extension schema placement smoke',
+        'retired storage fail-closed and REINDEX recovery smoke',
+        'isolated ONNX Runtime ABI smoke',
+        'empty and UNLOGGED lifecycle smoke',
+        'same-index writer concurrency smoke',
+        'SAE two-phase transaction lifecycle smoke',
+        'SAE page-native transaction memory and RSS smoke',
+        'eventual semantic quarantine smoke',
+        'cache publication and allocation failure-safety smoke',
+        'runtime service required smoke',
+        'runtime service privilege smoke',
+        'runtime service temp pg smoke',
+        'physical replication lifecycle smoke',
+        'ONNX Runtime resource soak',
+        'production model unified lifecycle smoke',
+    )
+    for step in staged_steps:
+        command = commands[step]
+        start = command.index('--extension-libdir')
+        assert command[start:start + 4] == staged_extension_args
     runtime_temp_pg = commands['runtime service temp pg smoke']
     assert runtime_temp_pg[-2:] == [
         '--runtime-server-binary',

@@ -123,9 +123,11 @@ def runtime_required_sql(model_path: Path) -> str:
         IF service_status->>'queue_policy'
             <> 'bounded_affinity_worker_pool'
             OR service_status->>'queue_timeout_policy' <> 'none'
-            OR (service_status->>'document_queue_limit')::int <> 1 THEN
+            OR (service_status->>'document_pipeline_depth')::int <> 0
+            OR (service_status->>'document_queue_limit')::int <> 0
+            OR (service_status->>'worker_count_configured')::int <> 0 THEN
             RAISE EXCEPTION
-                'runtime queue policy contract changed: %',
+                'unavailable runtime capacity contract changed: %',
                 service_status;
         END IF;
         IF NOT (service_status ? 'canceled_requests')
@@ -310,6 +312,9 @@ def runtime_enabled_sql(model_path: Path) -> str:
                 service_status->>'backend_model_loading_allowed'
             )::boolean IS DISTINCT FROM false
             OR service_status->>'model_owner' <> 'runtime_worker_pool'
+            OR (service_status->>'worker_count_configured')::int <= 0
+            OR (service_status->>'document_pipeline_depth')::int <= 0
+            OR (service_status->>'document_queue_limit')::int <> 1
             OR (service_status->>'session_cache_loads')::int8 <= 0
             OR EXISTS (
                 SELECT 1
