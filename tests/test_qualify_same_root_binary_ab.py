@@ -75,6 +75,81 @@ def test_namespace_restore_command_does_not_freeze_maintenance() -> None:
     assert 'if [ "$8" = "freeze" ]' in command[9]
 
 
+def test_final_runtime_binary_selects_requested_variant() -> None:
+    args = Namespace(
+        leave_running='candidate',
+        baseline_binary=Path('/data/baseline.so'),
+        candidate_binary=Path('/data/candidate.so'),
+    )
+
+    assert MODULE.final_runtime_binary(
+        args,
+        'baseline-hash',
+        'candidate-hash',
+    ) == (Path('/data/candidate.so'), 'candidate-hash')
+
+    args.leave_running = 'baseline'
+    assert MODULE.final_runtime_binary(
+        args,
+        'baseline-hash',
+        'candidate-hash',
+    ) == (Path('/data/baseline.so'), 'baseline-hash')
+
+    args.leave_running = 'stopped'
+    assert MODULE.final_runtime_binary(
+        args,
+        'baseline-hash',
+        'candidate-hash',
+    ) is None
+
+
+def test_start_server_stops_endpoint_rejected_after_start(monkeypatch) -> None:
+    args = Namespace(command_timeout_seconds=60)
+    stopped: list[bool] = []
+
+    monkeypatch.setattr(
+        MODULE,
+        'namespace_start_command',
+        lambda *unused_args, **unused_kwargs: ['start'],
+    )
+    monkeypatch.setattr(
+        MODULE,
+        'run_command',
+        lambda *unused_args, **unused_kwargs: Namespace(returncode=0),
+    )
+    monkeypatch.setattr(MODULE, 'isolated_postmaster_pid', lambda unused: 42)
+    monkeypatch.setattr(
+        MODULE,
+        'namespace_binary_hash',
+        lambda *unused_args: 'expected',
+    )
+    monkeypatch.setattr(
+        MODULE,
+        'assert_endpoint_identity',
+        lambda unused: (_ for _ in ()).throw(RuntimeError('wrong endpoint')),
+    )
+    monkeypatch.setattr(
+        MODULE,
+        'stop_server',
+        lambda unused: stopped.append(True),
+    )
+
+    try:
+        MODULE.start_server(
+            args,
+            Path('/data/candidate.so'),
+            'expected',
+            Path('/usr/lib/postgresql/18/lib/ii42.so'),
+            freeze_maintenance=False,
+        )
+    except RuntimeError as exc:
+        assert str(exc) == 'wrong endpoint'
+    else:
+        raise AssertionError('rejected endpoint was accepted')
+
+    assert stopped == [True]
+
+
 def test_psql_command_is_bound_to_isolated_endpoint() -> None:
     args = Namespace(
         psql='/usr/lib/postgresql/18/bin/psql',

@@ -39,7 +39,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         '--leave-running',
-        choices=('baseline', 'stopped'),
+        choices=('baseline', 'candidate', 'stopped'),
         default='baseline',
     )
     parser.add_argument(
@@ -277,26 +277,33 @@ def start_server(
         ),
         timeout=args.command_timeout_seconds,
     )
-    pid = isolated_postmaster_pid(args)
-    actual_hash = namespace_binary_hash(args, pid, library_target)
-    if actual_hash != expected_hash:
-        stop_server(args)
-        raise RuntimeError(
-            'isolated PostgreSQL loaded the wrong II42 binary: '
-            f'expected={expected_hash}, actual={actual_hash}'
-        )
-    assert_endpoint_identity(args)
-    if freeze_maintenance:
-        limit = int(
-            query_scalar(args, 'SHOW ii42.maintenance_worker_limit')
-        )
-        if limit != 0:
-            stop_server(args)
+    try:
+        pid = isolated_postmaster_pid(args)
+        actual_hash = namespace_binary_hash(args, pid, library_target)
+        if actual_hash != expected_hash:
             raise RuntimeError(
-                'isolated measurement server did not freeze maintenance: '
-                f'actual={limit}'
+                'isolated PostgreSQL loaded the wrong II42 binary: '
+                f'expected={expected_hash}, actual={actual_hash}'
             )
-    return pid
+        assert_endpoint_identity(args)
+        if freeze_maintenance:
+            limit = int(
+                query_scalar(args, 'SHOW ii42.maintenance_worker_limit')
+            )
+            if limit != 0:
+                raise RuntimeError(
+                    'isolated measurement server did not freeze maintenance: '
+                    f'actual={limit}'
+                )
+        return pid
+    except BaseException as exc:
+        try:
+            stop_server(args)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as stop_exc:
+            raise RuntimeError(
+                f'{exc}; failed to stop rejected isolated server: {stop_exc}'
+            ) from exc
+        raise
 
 
 def run_sql_file(
@@ -365,6 +372,18 @@ def validate_args(args: argparse.Namespace) -> None:
             )
 
 
+def final_runtime_binary(
+    args: argparse.Namespace,
+    baseline_hash: str,
+    candidate_hash: str,
+) -> tuple[Path, str] | None:
+    if args.leave_running == 'baseline':
+        return args.baseline_binary, baseline_hash
+    if args.leave_running == 'candidate':
+        return args.candidate_binary, candidate_hash
+    return None
+
+
 def main() -> int:
     args = parse_args()
     validate_args(args)
@@ -380,6 +399,11 @@ def main() -> int:
     candidate_hash = sha256_file(args.candidate_binary)
     if baseline_hash == candidate_hash:
         raise RuntimeError('baseline and candidate binaries are identical')
+    final_runtime = final_runtime_binary(
+        args,
+        baseline_hash,
+        candidate_hash,
+    )
 
     guard_pid_before = (
         read_guard_pid(args.guard_pid_file)
@@ -433,12 +457,14 @@ def main() -> int:
             library_target,
             freeze_maintenance=True,
         )
-        manifest['restore_start_command'] = namespace_start_command(
-            args,
-            args.baseline_binary,
-            library_target,
-            freeze_maintenance=False,
-        )
+        if final_runtime is not None:
+            final_binary = final_runtime[0]
+            manifest['restore_start_command'] = namespace_start_command(
+                args,
+                final_binary,
+                library_target,
+                freeze_maintenance=False,
+            )
         manifest_path.write_text(
             json.dumps(manifest, indent=2, sort_keys=True) + '\n',
             encoding='utf-8',
@@ -449,6 +475,7 @@ def main() -> int:
     completed = False
     failure: BaseException | None = None
     cleanup_errors: list[str] = []
+    final_postmaster_pid: int | None = None
     try:
         if original_running:
             assert_no_active_build(args)
@@ -504,18 +531,20 @@ def main() -> int:
             stop_server(args)
         except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
             cleanup_errors.append(f'could not stop isolated PostgreSQL: {exc}')
-        if args.leave_running == 'baseline':
+        if final_runtime is not None:
+            final_binary, final_hash = final_runtime
             try:
-                start_server(
+                final_postmaster_pid = start_server(
                     args,
-                    args.baseline_binary,
-                    baseline_hash,
+                    final_binary,
+                    final_hash,
                     library_target,
                     freeze_maintenance=False,
                 )
             except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
                 cleanup_errors.append(
-                    f'could not restore isolated baseline PostgreSQL: {exc}'
+                    'could not start requested final isolated PostgreSQL '
+                    f'variant ({args.leave_running}): {exc}'
                 )
 
         host_hash_after = sha256_file(library_target)
@@ -539,6 +568,12 @@ def main() -> int:
                 'finished_at_epoch': time.time(),
                 'host_hash_after': host_hash_after,
                 'guard_pid_after': guard_pid_after,
+                'final_postmaster_pid': final_postmaster_pid,
+                'final_running_variant': (
+                    args.leave_running
+                    if final_postmaster_pid is not None
+                    else 'stopped'
+                ),
                 'cleanup_errors': cleanup_errors,
                 'failure': str(failure) if failure is not None else None,
                 'output_hashes': output_hashes,
