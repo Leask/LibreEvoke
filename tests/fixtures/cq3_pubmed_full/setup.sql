@@ -8,7 +8,7 @@ DROP TABLE IF EXISTS bench.cq3_full_hits;
 
 CREATE UNLOGGED TABLE bench.cq3_full_filter_sets(
     name text PRIMARY KEY,
-    tids tid[] NOT NULL
+    tids tid[]
 );
 WITH aggregated AS (
     SELECT
@@ -32,6 +32,9 @@ CROSS JOIN LATERAL (
         ('p100', aggregated.p100),
         ('p500', aggregated.p500)
 ) AS filter_set(name, tids);
+
+INSERT INTO bench.cq3_full_filter_sets(name, tids)
+VALUES ('unfiltered', NULL);
 
 CREATE UNLOGGED TABLE bench.cq3_full_query_vector AS
 WITH encoded AS MATERIALIZED (

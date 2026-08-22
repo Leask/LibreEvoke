@@ -1,7 +1,11 @@
 \set ON_ERROR_STOP on
 
 WITH expected(filter_name, expected_hits) AS (
-    VALUES ('p006', 50), ('p100', 50), ('p500', 50)
+    VALUES
+        ('p006', 50),
+        ('p100', 50),
+        ('p500', 50),
+        ('unfiltered', 50)
 ), expected_rank AS (
     SELECT expected.*, rank
     FROM expected
@@ -19,11 +23,11 @@ WITH expected(filter_name, expected_hits) AS (
         ) AS mismatched_ranks
     FROM expected_rank
     LEFT JOIN bench.cq3_full_hits AS baseline
-      ON baseline.route = 'full_baseline'
+      ON baseline.route = :'baseline_route'
      AND baseline.filter_name = expected_rank.filter_name
      AND baseline.rank = expected_rank.rank
     LEFT JOIN bench.cq3_full_hits AS candidate
-      ON candidate.route = 'full_candidate'
+      ON candidate.route = :'candidate_route'
      AND candidate.filter_name = expected_rank.filter_name
      AND candidate.rank = expected_rank.rank
     GROUP BY expected_rank.filter_name, expected_rank.expected_hits
@@ -70,6 +74,105 @@ SELECT
     bool_and((trace->>'semantic_bmp_direct_flat_filtered')::boolean)
         AS direct_flat_filtered
 FROM bench.cq3_full_results
-WHERE route IN ('full_baseline', 'full_candidate')
+WHERE route IN (:'baseline_route', :'candidate_route')
 GROUP BY route, filter_name
 ORDER BY filter_name, route;
+
+WITH expected(filter_name, expected_hits) AS (
+    VALUES
+        ('p006', 50),
+        ('p100', 50),
+        ('p500', 50),
+        ('unfiltered', 50)
+), expected_rank AS (
+    SELECT expected.*, rank
+    FROM expected
+    CROSS JOIN LATERAL generate_series(1, expected.expected_hits) AS rank
+), compared AS (
+    SELECT
+        expected_rank.filter_name,
+        count(baseline.rank) AS baseline_hits,
+        count(candidate.rank) AS candidate_hits,
+        count(*) FILTER (
+            WHERE baseline.doc_ord IS DISTINCT FROM candidate.doc_ord
+               OR float8send(baseline.score) IS DISTINCT FROM
+                    float8send(candidate.score)
+        ) AS mismatched_ranks
+    FROM expected_rank
+    LEFT JOIN bench.cq3_full_hits AS baseline
+      ON baseline.route = :'baseline_route'
+     AND baseline.filter_name = expected_rank.filter_name
+     AND baseline.rank = expected_rank.rank
+    LEFT JOIN bench.cq3_full_hits AS candidate
+      ON candidate.route = :'candidate_route'
+     AND candidate.filter_name = expected_rank.filter_name
+     AND candidate.rank = expected_rank.rank
+    GROUP BY expected_rank.filter_name
+)
+SELECT bool_and(
+    baseline_hits = 50 AND
+    candidate_hits = 50 AND
+    mismatched_ranks = 0
+) AS parity_ok
+FROM compared
+\gset
+\if :parity_ok
+\else
+    \echo 'CQ-3 qualification failed: baseline/candidate parity mismatch'
+    \quit 3
+\endif
+
+SELECT
+    count(*) = 80 AND bool_and(hit_count = 50) AS runs_complete
+FROM bench.cq3_full_results
+WHERE route IN (:'baseline_route', :'candidate_route')
+  AND filter_name IN ('p006', 'p100', 'p500', 'unfiltered')
+\gset
+\if :runs_complete
+\else
+    \echo 'CQ-3 qualification failed: repeated top-k runs are incomplete'
+    \quit 3
+\endif
+
+WITH work AS (
+    SELECT
+        filter_name,
+        max((trace->>'semantic_bmp_ref_reads')::int8) AS bound_refs,
+        max((trace->>'semantic_bmp_postings_examined')::int8)
+            AS semantic_postings
+    FROM bench.cq3_full_results
+    WHERE route = :'candidate_route'
+    GROUP BY filter_name
+)
+SELECT
+    selective.bound_refs < unfiltered.bound_refs AND
+    selective.semantic_postings < unfiltered.semantic_postings
+        AS selective_work_reduced
+FROM work AS selective
+JOIN work AS unfiltered ON unfiltered.filter_name = 'unfiltered'
+WHERE selective.filter_name = 'p006'
+\gset
+\if :selective_work_reduced
+\else
+    \echo 'CQ-3 qualification failed: selective filter did not reduce work'
+    \quit 3
+\endif
+
+WITH tail AS (
+    SELECT
+        filter_name,
+        max(backend_memory_bytes) - min(backend_memory_bytes)
+            AS memory_range
+    FROM bench.cq3_full_results
+    WHERE route = :'candidate_route'
+      AND attempt >= 6
+    GROUP BY filter_name
+)
+SELECT bool_and(memory_range <= 16 * 1024 * 1024) AS memory_plateau
+FROM tail
+\gset
+\if :memory_plateau
+\else
+    \echo 'CQ-3 qualification failed: backend memory did not plateau'
+    \quit 3
+\endif

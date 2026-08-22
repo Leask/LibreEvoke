@@ -344,6 +344,13 @@ evidence manifest. A live Shadow dry run resolved the two frozen binaries and
 all three SQL artifacts without touching either PostgreSQL instance. Execution
 remains gated on completion of the full PubMed root.
 
+The A/B now fails closed rather than treating its comparison log as acceptance.
+It includes an unfiltered exact-BMP control under the same query and root,
+requires bit-identical baseline/candidate ranks and score bytes, requires the
+dispersed 0.6% filter to reduce both bound and posting work, and rejects an
+unbounded repeated-query backend-memory range. Operating-system RSS and the
+application-level Commons matrix remain separate CQ-3/CQ-7 evidence.
+
 #### CQ-4: Close cold-start and residency gaps
 
 - [x] Define accelerator-ready separately from query-warm. Auto-preload must

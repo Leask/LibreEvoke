@@ -280,11 +280,12 @@ def run_sql_file(
     path: Path,
     output_path: Path,
     *,
-    route: str | None = None,
+    variables: dict[str, str] | None = None,
 ) -> None:
     command = psql_command(args)
-    if route is not None:
-        command.extend(['--set', f'route={route}'])
+    if variables is not None:
+        for name, value in variables.items():
+            command.extend(['--set', f'{name}={value}'])
     command.extend(['--file', str(path)])
     with output_path.open('w', encoding='utf-8') as output:
         result = run_command(
@@ -418,7 +419,7 @@ def main() -> int:
             args,
             args.run_sql,
             args.output_dir / 'baseline.log',
-            route=args.baseline_route,
+            variables={'route': args.baseline_route},
         )
         stop_server(args)
 
@@ -432,12 +433,16 @@ def main() -> int:
             args,
             args.run_sql,
             args.output_dir / 'candidate.log',
-            route=args.candidate_route,
+            variables={'route': args.candidate_route},
         )
         run_sql_file(
             args,
             args.compare_sql,
             args.output_dir / 'comparison.log',
+            variables={
+                'baseline_route': args.baseline_route,
+                'candidate_route': args.candidate_route,
+            },
         )
         completed = True
     except BaseException as exc:

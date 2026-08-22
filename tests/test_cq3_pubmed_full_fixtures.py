@@ -12,12 +12,14 @@ def fixture(name: str) -> str:
 
 def test_run_fixture_records_complete_hits_and_memory() -> None:
     source = fixture('run.sql')
+    setup = fixture('setup.sql')
 
     assert "SET application_name = :'route';" in source
     assert 'FOR attempt_index IN 1..10 LOOP' in source
     assert 'SELECT count(*)::int4' in source
     assert 'FROM pg_backend_memory_contexts' in source
     assert 'ii42_query_trace_internal()' in source
+    assert "VALUES ('unfiltered', NULL);" in setup
 
 
 def test_compare_uses_only_exported_trace_fields() -> None:
@@ -53,3 +55,16 @@ def test_compare_requires_bit_identical_scores() -> None:
     assert 'baseline.doc_ord IS DISTINCT FROM candidate.doc_ord' in source
     assert 'float8send(baseline.score) IS DISTINCT FROM' in source
     assert 'float8send(candidate.score)' in source
+    assert "baseline.route = :'baseline_route'" in source
+    assert "candidate.route = :'candidate_route'" in source
+    assert '\\quit 3' in source
+
+
+def test_compare_requires_selective_work_reduction_and_memory_plateau() -> None:
+    source = fixture('compare.sql')
+
+    assert "selective.filter_name = 'p006'" in source
+    assert 'selective.bound_refs < unfiltered.bound_refs' in source
+    assert 'selective.semantic_postings < unfiltered.semantic_postings' in source
+    assert 'attempt >= 6' in source
+    assert 'memory_range <= 16 * 1024 * 1024' in source

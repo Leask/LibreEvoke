@@ -74,6 +74,43 @@ def test_psql_command_is_bound_to_isolated_endpoint() -> None:
     ]
 
 
+def test_run_sql_file_passes_named_variables(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    args = Namespace(
+        psql='/usr/lib/postgresql/18/bin/psql',
+        socket_dir=Path('/tmp/isolated'),
+        port=56544,
+        database='postgres',
+        command_timeout_seconds=60,
+    )
+    sql_path = tmp_path / 'compare.sql'
+    output_path = tmp_path / 'compare.log'
+    commands: list[list[str]] = []
+    sql_path.write_text('SELECT 1;\n', encoding='utf-8')
+
+    def fake_run_command(command, **unused_kwargs):
+        commands.append(list(command))
+        return Namespace(returncode=0, stderr='')
+
+    monkeypatch.setattr(MODULE, 'run_command', fake_run_command)
+
+    MODULE.run_sql_file(
+        args,
+        sql_path,
+        output_path,
+        variables={
+            'baseline_route': 'baseline-custom',
+            'candidate_route': 'candidate-custom',
+        },
+    )
+
+    assert '--set' in commands[0]
+    assert 'baseline_route=baseline-custom' in commands[0]
+    assert 'candidate_route=candidate-custom' in commands[0]
+
+
 def test_sha256_file_reads_complete_payload(tmp_path: Path) -> None:
     payload = tmp_path / 'payload.bin'
     payload.write_bytes(b'a' * (1024 * 1024 + 17))
