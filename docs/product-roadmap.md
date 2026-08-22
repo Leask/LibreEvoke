@@ -247,11 +247,23 @@ For the 51,033-document PubMed date-plus-category filter, only 1,651,658 of
 that can address those references from the allowed-block set before decoding
 therefore removes 91.53% of bound reads, an 11.81x reduction. The diagnostic
 does not alter routing, scoring, or publication; all three attempts returned
-the same top-50 identities and scores with zero predicate violations. This
-justifies a same-generation block-major bound child. It does not justify using
-the approximate accelerator terms as exact authority or duplicating impacts.
-The next implementation must retain one exact posting authority and store only
-term-searchable signed bounds plus references into that authority.
+the same top-50 identities and scores with zero predicate violations. The
+second locality audit narrows the required representation. The same query
+has 2,185,173 query-term super references, of which 792,821 intersect the
+filter's allowed superblocks (36.28%), while only 8.47% of the fine references
+intersect allowed 16-document blocks. Coarse superblock pruning alone can
+therefore remove at most 2.76x of the bound directory work and cannot realize
+the 11.81x fine-reference opportunity.
+
+This justifies a same-generation, query-term-selective fine-block directory,
+not a block-major scan over every term in an allowed block. The preferred
+shape is adaptive block membership plus rank/select into the existing exact
+packed references: dense high-DF runs use a bitset, sparse runs retain a
+compact ordered representation. A selected child must expose its exact signed
+bound and impact offset without decoding preceding children. Approximate
+accelerator terms remain ineligible as exact authority, impacts are not
+duplicated, and publication, validation, retirement, and reclamation stay
+under the pinned root and existing worker lifecycle.
 
 #### CQ-4: Close cold-start and residency gaps
 

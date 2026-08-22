@@ -37606,10 +37606,14 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
             "\"semantic_bmp_query_path\":%s,"
             "\"semantic_bmp_query_bytes\":\"" UINT64_FORMAT "\","
             "\"semantic_bmp_super_ref_reads\":\"" UINT64_FORMAT "\","
+            "\"semantic_bmp_query_super_ref_count\":\""
+                UINT64_FORMAT "\","
             "\"semantic_bmp_filtered_sequential_scans\":\""
                 UINT64_FORMAT "\","
             "\"semantic_bmp_ref_reads\":\"" UINT64_FORMAT "\","
             "\"filtered_bmp_matching_ref_count\":\""
+                UINT64_FORMAT "\","
+            "\"filtered_bmp_matching_super_ref_count\":\""
                 UINT64_FORMAT "\","
             "\"semantic_bmp_record_reads\":\"" UINT64_FORMAT "\","
             "\"semantic_bmp_postings_examined\":\""
@@ -37688,9 +37692,11 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
             stats.semantic_bmp_query_path ? "true" : "false",
             stats.semantic_bmp_query_bytes,
             stats.semantic_bmp_super_ref_reads,
+            stats.semantic_bmp_query_super_ref_count,
             stats.semantic_bmp_filtered_sequential_scans,
             stats.semantic_bmp_ref_reads,
             stats.filtered_bmp_matching_ref_count,
+            stats.filtered_bmp_matching_super_ref_count,
             stats.semantic_bmp_record_reads,
             stats.semantic_bmp_postings_examined,
             stats.semantic_accelerator_attempted ? "true" : "false",
@@ -44168,6 +44174,10 @@ ii42_am_page_native_stats_accumulate(
         total->semantic_bmp_super_ref_reads,
         attempt->semantic_bmp_super_ref_reads
     );
+    total->semantic_bmp_query_super_ref_count = ii42_u64_saturating_add(
+        total->semantic_bmp_query_super_ref_count,
+        attempt->semantic_bmp_query_super_ref_count
+    );
     total->semantic_bmp_filtered_sequential_scans =
         ii42_u64_saturating_add(
             total->semantic_bmp_filtered_sequential_scans,
@@ -44181,6 +44191,11 @@ ii42_am_page_native_stats_accumulate(
         total->filtered_bmp_matching_ref_count,
         attempt->filtered_bmp_matching_ref_count
     );
+    total->filtered_bmp_matching_super_ref_count =
+        ii42_u64_saturating_add(
+            total->filtered_bmp_matching_super_ref_count,
+            attempt->filtered_bmp_matching_super_ref_count
+        );
     total->semantic_bmp_record_reads = ii42_u64_saturating_add(
         total->semantic_bmp_record_reads,
         attempt->semantic_bmp_record_reads
@@ -46746,10 +46761,14 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
         "\"accelerator_forward_bytes\":\"" UINT64_FORMAT "\","
         "\"semantic_bmp_query_bytes\":\"" UINT64_FORMAT "\","
         "\"semantic_bmp_super_ref_reads\":\"" UINT64_FORMAT "\","
+        "\"semantic_bmp_query_super_ref_count\":\""
+            UINT64_FORMAT "\","
         "\"semantic_bmp_filtered_sequential_scans\":\""
             UINT64_FORMAT "\","
         "\"semantic_bmp_ref_reads\":\"" UINT64_FORMAT "\","
         "\"filtered_bmp_matching_ref_count\":\""
+            UINT64_FORMAT "\","
+        "\"filtered_bmp_matching_super_ref_count\":\""
             UINT64_FORMAT "\","
         "\"semantic_bmp_record_reads\":\"" UINT64_FORMAT "\","
         "\"semantic_bmp_postings_examined\":\"" UINT64_FORMAT "\","
@@ -46800,10 +46819,14 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
         ii42_am_last_semantic_query_trace.query
             .semantic_bmp_super_ref_reads,
         ii42_am_last_semantic_query_trace.query
+            .semantic_bmp_query_super_ref_count,
+        ii42_am_last_semantic_query_trace.query
             .semantic_bmp_filtered_sequential_scans,
         ii42_am_last_semantic_query_trace.query.semantic_bmp_ref_reads,
         ii42_am_last_semantic_query_trace.query
             .filtered_bmp_matching_ref_count,
+        ii42_am_last_semantic_query_trace.query
+            .filtered_bmp_matching_super_ref_count,
         ii42_am_last_semantic_query_trace.query.semantic_bmp_record_reads,
         ii42_am_last_semantic_query_trace.query
             .semantic_bmp_postings_examined,

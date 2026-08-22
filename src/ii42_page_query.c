@@ -4714,6 +4714,7 @@ ii42_page_query_try_score_semantic_bmp(
     {
         return II42_OK;
     }
+    stats->semantic_bmp_query_super_ref_count = semantic_super_ref_count;
     /*
      * Dense term-by-superblock metadata predicts the quarter-corpus fallback
      * that makes the BMP preflight slower than the exact packed stream.  This
@@ -6124,6 +6125,7 @@ validate_cached_super_refs:
                 const ii42_segment_query_run *run =
                     &term->plan.runs[run_index];
                 uint32 first_ref = 0;
+                uint32 previous_matching_superblock = UINT32_MAX;
 
                 if (run->kind != II42_POSTING_EXTENT_SEMANTIC_IMPACT)
                 {
@@ -6174,7 +6176,17 @@ validate_cached_super_refs:
                         }
                         if (allowed_blocks != NULL)
                         {
+                            uint32 superblock_id = ref->block_id >>
+                                UINT32_C(4);
+
                             stats->filtered_bmp_matching_ref_count++;
+                            if (superblock_id !=
+                                previous_matching_superblock)
+                            {
+                                stats->
+                                    filtered_bmp_matching_super_ref_count++;
+                                previous_matching_superblock = superblock_id;
+                            }
                         }
 
                         flat_upper_bounds[ref->block_id] = next > FLT_MAX

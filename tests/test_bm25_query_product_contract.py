@@ -694,8 +694,10 @@ def test_scope_ilike_work_limit_is_exposed_in_query_trace() -> None:
     assert '\\"scope_ilike_comparison_limit_exceeded\\"' in am
     assert '\\"semantic_bmp_query_bytes\\"' in am
     assert '\\"semantic_bmp_super_ref_reads\\"' in am
+    assert '\\"semantic_bmp_query_super_ref_count\\"' in am
     assert '\\"semantic_bmp_ref_reads\\"' in am
     assert '\\"filtered_bmp_matching_ref_count\\"' in am
+    assert '\\"filtered_bmp_matching_super_ref_count\\"' in am
     assert '\\"semantic_bmp_record_reads\\"' in am
     assert '\\"semantic_bmp_postings_examined\\"' in am
     assert '\\"filtered_bmp_allowed_blocks\\"' in am
