@@ -529,6 +529,14 @@ ranked query. It reports capture success separately but always keeps matrix
 stale-statistics baseline to be preserved without warming query pages or
 turning diagnostic evidence into release evidence.
 
+The contract-v4 Shadow before snapshot is stored at
+`/data/ii42-builds/cq5-shadow-plans-before-v4.json` with SHA-256
+`47321ad2df97821f7f53af0c0810ff0cf3121c5c078cc63e126d679cd51c6ff1`.
+It captured all ten declared planner cases, passed the canonical generated-
+column schema contract, and failed planner qualification for the expected
+pre-refresh reasons: `autovacuum = off`, unknown table cardinalities, missing
+analyze evidence, and missing `pg_stats` rows. No ranked query was executed.
+
 #### CQ-6: Prove lifecycle correctness for filter scope
 
 - [x] Extend CRUD tests so inserts, updates, deletes, aborted transactions,
