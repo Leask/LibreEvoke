@@ -474,6 +474,9 @@ def test_filtered_bmp_streams_fine_bounds_when_super_ref_cache_is_bounded(
         semantic_bounds,
     )
     assert 'needs_flat_fallback = direct_flat_filtered;' in source
+    assert 'materialize_filtered_document_lengths =' in source
+    assert 'filtered_document_block_offsets[block_id]' in source
+    assert 'else if (filtered_document_lengths != NULL)' in source
 
 
 def test_filtered_bmp_batches_probe_selected_superblocks_only() -> None:

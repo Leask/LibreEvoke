@@ -4521,6 +4521,8 @@ ii42_page_query_try_score_semantic_bmp(
     uint32 *document_slots = NULL;
     ii42_posting_value *values = NULL;
     uint32 *owned_document_lengths = NULL;
+    uint32 *filtered_document_block_offsets = NULL;
+    uint32 *filtered_document_lengths = NULL;
     const uint32 *document_lengths = NULL;
     uint8 *liveness = NULL;
     ii42_semantic_bmp_ref *refs = NULL;
@@ -4535,6 +4537,7 @@ ii42_page_query_try_score_semantic_bmp(
     size_t ranked_superblock_count = 0;
     size_t exact_block_count = 0;
     size_t allowed_block_count = 0;
+    size_t filtered_document_block_count = 0;
     size_t allowed_superblock_count = 0;
     size_t allowed_superblock_range_count = 0;
     size_t run_cache_count;
@@ -4550,6 +4553,7 @@ ii42_page_query_try_score_semantic_bmp(
     bool direct_flat_filtered = false;
     bool lexical_document_block_loaded = false;
     bool materialize_document_lengths = false;
+    bool materialize_filtered_document_lengths = false;
     bool restrict_to_allowed_blocks = false;
     uint32 super_batch = (uint32) Min(
         Max(ii42_test_query_semantic_bmp_super_batch, 1),
@@ -4804,6 +4808,32 @@ ii42_page_query_try_score_semantic_bmp(
         {
             return II42_OK;
         }
+        if (needs_document_lengths &&
+            !materialize_document_lengths &&
+            (context->resident_document_lengths == NULL ||
+             context->resident_document_length_count !=
+                document_slot_count))
+        {
+            uint64 filtered_length_memory_bytes = memory_bytes;
+
+            materialize_filtered_document_lengths =
+                ii42_page_query_bounded_add(
+                    &filtered_length_memory_bytes,
+                    block_count64,
+                    sizeof(*filtered_document_block_offsets),
+                    II42_PAGE_QUERY_TERM_AT_A_TIME_LIMIT
+                ) &&
+                ii42_page_query_bounded_add(
+                    &filtered_length_memory_bytes,
+                    (uint64) allowed_block_count * UINT64_C(16),
+                    sizeof(*filtered_document_lengths),
+                    II42_PAGE_QUERY_TERM_AT_A_TIME_LIMIT
+                );
+            if (materialize_filtered_document_lengths)
+            {
+                memory_bytes = filtered_length_memory_bytes;
+            }
+        }
     }
     {
         uint64 cached_memory_bytes = memory_bytes;
@@ -4899,6 +4929,17 @@ ii42_page_query_try_score_semantic_bmp(
             allowed_superblock_count *
                 sizeof(*allowed_superblock_ranges)
         );
+        if (materialize_filtered_document_lengths)
+        {
+            filtered_document_block_offsets = malloc(
+                (size_t) block_count64 *
+                    sizeof(*filtered_document_block_offsets)
+            );
+            filtered_document_lengths = calloc(
+                allowed_block_count * UINT64_C(16),
+                sizeof(*filtered_document_lengths)
+            );
+        }
     }
     if (needs_liveness)
     {
@@ -4913,7 +4954,10 @@ ii42_page_query_try_score_semantic_bmp(
         run_caches == NULL ||
         (restrict_to_allowed_blocks &&
          (allowed_blocks == NULL || allowed_superblocks == NULL ||
-          allowed_superblock_ranges == NULL)) ||
+          allowed_superblock_ranges == NULL ||
+          (materialize_filtered_document_lengths &&
+           (filtered_document_block_offsets == NULL ||
+            filtered_document_lengths == NULL)))) ||
         (needs_liveness && liveness == NULL))
     {
         status = II42_ERR_NOMEM;
@@ -4927,6 +4971,16 @@ ii42_page_query_try_score_semantic_bmp(
                 cleanup->filter->document_slot_count,
                 document_slot_count
             ) + UINT64_C(7)) >> 3;
+
+        if (filtered_document_block_offsets != NULL)
+        {
+            memset(
+                filtered_document_block_offsets,
+                0xff,
+                (size_t) block_count64 *
+                    sizeof(*filtered_document_block_offsets)
+            );
+        }
 
         for (uint64 byte_index = 0;
              byte_index < bitmap_byte_count;
@@ -4957,12 +5011,23 @@ ii42_page_query_try_score_semantic_bmp(
                 if (allowed_blocks[block_id] == 0)
                 {
                     allowed_blocks[block_id] = UINT8_C(1);
+                    if (filtered_document_block_offsets != NULL)
+                    {
+                        filtered_document_block_offsets[block_id] =
+                            (uint32) filtered_document_block_count++;
+                    }
                 }
                 allowed_superblocks[superblock_id] = UINT8_C(1);
             }
         }
         if (allowed_block_count == 0)
         {
+            goto done;
+        }
+        if (filtered_document_block_offsets != NULL &&
+            filtered_document_block_count != allowed_block_count)
+        {
+            status = II42_ERR_FORMAT;
             goto done;
         }
         for (uint32 superblock_id = 0;
@@ -5309,6 +5374,76 @@ validate_cached_super_refs:
             }
             document_lengths = owned_document_lengths;
         }
+        else if (materialize_filtered_document_lengths)
+        {
+            uint64 bitmap_byte_count =
+                (Min(
+                    cleanup->filter->document_slot_count,
+                    document_slot_count
+                ) + UINT64_C(7)) >> 3;
+
+            for (uint64 byte_index = 0;
+                 byte_index < bitmap_byte_count;
+                 byte_index++)
+            {
+                uint8 candidates = cleanup->filter->
+                    allowed_document_bitmap[byte_index];
+
+                while (candidates != 0)
+                {
+                    const ii42_document_cow_record *document = NULL;
+                    unsigned bit_index = (unsigned) __builtin_ctz(
+                        (unsigned) candidates
+                    );
+                    uint64 document_slot_u64 =
+                        byte_index * UINT64_C(8) + bit_index;
+                    uint32 document_slot;
+                    uint32 block_id;
+                    uint32 compact_block;
+
+                    candidates &= (uint8) (candidates - UINT8_C(1));
+                    if (document_slot_u64 >= document_slot_count)
+                    {
+                        continue;
+                    }
+                    document_slot = (uint32) document_slot_u64;
+                    block_id = document_slot >>
+                        II42_SEMANTIC_BMP_BLOCK_SHIFT;
+                    compact_block =
+                        filtered_document_block_offsets[block_id];
+                    if (compact_block >= filtered_document_block_count)
+                    {
+                        status = II42_ERR_FORMAT;
+                        goto done;
+                    }
+                    status = ii42_page_query_load_document(
+                        index_relation,
+                        context,
+                        document_slot,
+                        cleanup,
+                        &lexical_document_block_loaded,
+                        &document,
+                        stats
+                    );
+                    if (status != II42_OK)
+                    {
+                        goto done;
+                    }
+                    if (!ii42_page_query_document_is_live(document))
+                    {
+                        continue;
+                    }
+                    filtered_document_lengths[
+                        (size_t) compact_block * UINT32_C(16) +
+                            (document_slot & UINT32_C(15))
+                    ] = document->version.document_length;
+                }
+                if ((byte_index & UINT64_C(4095)) == 0)
+                {
+                    CHECK_FOR_INTERRUPTS();
+                }
+            }
+        }
     }
 
     for (size_t term_index = 0; term_index < term_count; term_index++)
@@ -5481,6 +5616,22 @@ validate_cached_super_refs:
                         {
                             document_length =
                                 document_lengths[document_slot];
+                        }
+                        else if (filtered_document_lengths != NULL)
+                        {
+                            uint32 compact_block =
+                                filtered_document_block_offsets[block_id];
+
+                            if (compact_block >=
+                                filtered_document_block_count)
+                            {
+                                status = II42_ERR_FORMAT;
+                                goto done;
+                            }
+                            document_length = filtered_document_lengths[
+                                (size_t) compact_block * UINT32_C(16) +
+                                    (document_slot & UINT32_C(15))
+                            ];
                         }
                         else
                         {
@@ -6373,6 +6524,8 @@ done:
     free(values);
     free(document_slots);
     free(owned_document_lengths);
+    free(filtered_document_lengths);
+    free(filtered_document_block_offsets);
     free(liveness);
     free(ranked_flat_blocks);
     free(ranked_batch_blocks);
