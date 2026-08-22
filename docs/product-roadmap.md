@@ -554,6 +554,16 @@ remove the affected indexes, recreate the extension from one coherent current
 package, and rebuild the six roots under the same product lifecycle. Then
 repeat the complete matrix before removing transition support.
 
+The catalog audit also bounds the remaining host work. Shadow `ii_dev` owns the
+current trace function and is the full-root qualification surface. Elm is the
+mixed-format deployment described above. On macOS, the product-facing
+`ii_dev` and `postgres` catalogs also report version 0.2.4 without the current
+trace object and therefore require the same clean catalog recreation before
+local lifecycle qualification. Numerous older local benchmark databases retain
+0.2.0--0.2.3 research catalogs; they are historical fixtures, not product
+deployments, and must not be bulk-mutated as part of CQ-8. The release cleanup
+targets the declared product databases and current package only.
+
 ### Stop and Escalation Conditions
 
 - Stop before swap on any filter mismatch, timeout, unbounded RSS, catalog and
