@@ -182,8 +182,34 @@ def test_resident_fold_materialization_has_admission_preflight() -> None:
     assert preflight < materialize
     assert 'resident_fold_admitted' in prewarm
     assert 'II42_AM_PRELOAD_ADMISSION_ADMISSIBLE' in prewarm
+    assert 'ii42_am_resident_fold_materialization_fits(' in prewarm
+    lock = prewarm.index('ii42_am_try_resident_build_lock(')
+    recheck = prewarm.index(
+        'II42_AM_PRELOAD_RESIDENT_FOLD',
+        lock,
+    )
+    assert preflight < lock < recheck < materialize
+    assert 'ii42_am_resident_build_unlock();' in prewarm
     marker_check = prewarm.index('II42_AM_PRELOAD_UNIFIED_WARM')
     assert marker_check < preflight
+
+
+def test_resident_fold_materialization_budget_keeps_scratch_headroom() -> None:
+    resident = (
+        ROOT / 'src' / 'ii42_am_resident_fold.c'
+    ).read_text(encoding='utf-8')
+    start = resident.index(
+        '\nii42_am_resident_fold_materialization_fits('
+    )
+    end = resident.index(
+        '\nii42_am_resident_fold_publish(',
+        start,
+    )
+    budget = resident[start:end]
+
+    assert 'physical_bytes / 8' in budget
+    assert 'UINT64_C(8) * 1024 * 1024 * 1024' in budget
+    assert 'relation_bytes <= scratch_bytes / 2' in budget
 
 
 def test_unified_warm_marker_reports_query_metadata_readiness() -> None:

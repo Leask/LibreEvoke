@@ -924,6 +924,40 @@ ii42_am_resident_fold_fill(
     return ii42_am_resident_fold_block_valid(block, block_size);
 }
 
+bool
+ii42_am_resident_fold_materialization_fits(
+    uint64 relation_bytes,
+    uint64 arena_bytes,
+    uint64 physical_bytes,
+    uint64 shared_buffer_bytes
+)
+{
+    const uint64 minimum_headroom = UINT64_C(8) * 1024 * 1024 * 1024;
+    uint64 safety_headroom;
+    uint64 fixed_bytes;
+    uint64 scratch_bytes;
+
+    if (relation_bytes == 0 || physical_bytes == 0)
+    {
+        return false;
+    }
+    safety_headroom = Max(physical_bytes / 8, minimum_headroom);
+    if (arena_bytes > physical_bytes ||
+        shared_buffer_bytes > physical_bytes - arena_bytes)
+    {
+        return false;
+    }
+    fixed_bytes = arena_bytes + shared_buffer_bytes;
+    if (safety_headroom > physical_bytes - fixed_bytes)
+    {
+        return false;
+    }
+    scratch_bytes = physical_bytes - fixed_bytes - safety_headroom;
+
+    /* The decoded snapshot and publication copy coexist while publishing. */
+    return relation_bytes <= scratch_bytes / 2;
+}
+
 ii42_am_resident_fold_publish_result
 ii42_am_resident_fold_publish(
     Relation index_relation,

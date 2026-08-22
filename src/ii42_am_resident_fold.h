@@ -86,6 +86,13 @@ Size ii42_am_resident_fold_required_size(
     const ii42_segment_storage_snapshot *snapshot
 );
 
+bool ii42_am_resident_fold_materialization_fits(
+    uint64 relation_bytes,
+    uint64 arena_bytes,
+    uint64 physical_bytes,
+    uint64 shared_buffer_bytes
+);
+
 ii42_am_resident_fold_publish_result ii42_am_resident_fold_publish(
     Relation index_relation,
     const ii42_am_meta_page *meta,

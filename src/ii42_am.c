@@ -2048,7 +2048,12 @@ ii42_am_prewarm_unified_generation(
     Size resident_size = 0;
     uint64 relation_bytes;
     uint64 arena_bytes;
+    uint64 physical_bytes = 0;
+    uint64 shared_buffer_bytes;
+    long physical_pages;
+    long physical_page_size;
     bool resident_fold_admitted = false;
+    bool resident_build_locked = false;
     bool resident = false;
     bool loading = false;
     bool marker_published = false;
@@ -2125,7 +2130,22 @@ ii42_am_prewarm_unified_generation(
         BLCKSZ;
     arena_bytes = (uint64) ii42_am_preload_configured_mb() *
         1024ULL * 1024ULL;
-    if (relation_bytes <= arena_bytes)
+    physical_pages = sysconf(_SC_PHYS_PAGES);
+    physical_page_size = sysconf(_SC_PAGESIZE);
+    if (physical_pages > 0 && physical_page_size > 0 &&
+        (uint64) physical_pages <=
+            UINT64_MAX / (uint64) physical_page_size)
+    {
+        physical_bytes = (uint64) physical_pages *
+            (uint64) physical_page_size;
+    }
+    shared_buffer_bytes = (uint64) NBuffers * BLCKSZ;
+    if (relation_bytes <= arena_bytes &&
+        ii42_am_resident_fold_materialization_fits(
+            relation_bytes,
+            arena_bytes,
+            physical_bytes,
+            shared_buffer_bytes))
     {
         ii42_am_preload_status_snapshot(
             indexRelation,
@@ -2141,35 +2161,61 @@ ii42_am_prewarm_unified_generation(
         root.pending_l0.record_count == 0 &&
         resident_fold_admitted)
     {
+        resident_build_locked = ii42_am_try_resident_build_lock();
+        if (!resident_build_locked)
+        {
+            return II42_AM_AUTO_PRELOAD_BUSY;
+        }
         ii42_segment_storage_snapshot_init(&snapshot);
         PG_TRY();
         {
-            ii42_segment_pages_load_sealed_snapshot(
-                indexRelation,
-                &root,
-                &snapshot
-            );
-            ii42_am_require_segment_runtime_contract(
-                indexRelation,
-                &snapshot
-            );
-            if (!ii42_am_rebuild_document_tie_break_order(&snapshot))
-            {
-                ereport(
-                    ERROR,
-                    (errmsg("failed to build ii42 resident tie-break order"))
-                );
-            }
-            publish_result = ii42_am_resident_fold_publish(
+            ii42_am_preload_exact_state(
                 indexRelation,
                 meta,
-                &snapshot,
-                &resident_size
+                II42_AM_PRELOAD_RESIDENT_FOLD,
+                &resident,
+                &loading
             );
+            if (resident)
+            {
+                publish_result = II42_AM_RESIDENT_FOLD_PUBLISH_READY;
+            }
+            else if (loading)
+            {
+                publish_result = II42_AM_RESIDENT_FOLD_PUBLISH_LOADING;
+            }
+            else
+            {
+                ii42_segment_pages_load_sealed_snapshot(
+                    indexRelation,
+                    &root,
+                    &snapshot
+                );
+                ii42_am_require_segment_runtime_contract(
+                    indexRelation,
+                    &snapshot
+                );
+                if (!ii42_am_rebuild_document_tie_break_order(&snapshot))
+                {
+                    ereport(
+                        ERROR,
+                        (errmsg(
+                            "failed to build ii42 resident tie-break order"
+                        ))
+                    );
+                }
+                publish_result = ii42_am_resident_fold_publish(
+                    indexRelation,
+                    meta,
+                    &snapshot,
+                    &resident_size
+                );
+            }
         }
         PG_FINALLY();
         {
             ii42_segment_storage_snapshot_free(&snapshot);
+            ii42_am_resident_build_unlock();
         }
         PG_END_TRY();
         if (publish_result == II42_AM_RESIDENT_FOLD_PUBLISH_DONE ||
