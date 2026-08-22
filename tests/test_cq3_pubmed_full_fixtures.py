@@ -26,6 +26,12 @@ def test_run_fixture_records_complete_hits_and_memory() -> None:
         "trace->>'accelerator_forward_postings_examined'" in normal_probe
     )
     assert "VALUES ('unfiltered', NULL);" in setup
+    assert 'CREATE UNLOGGED TABLE' not in setup
+    assert "index_persistence <> 'p'" in setup
+    assert "heap_persistence <> 'p'" in setup
+    assert "generation_status->>'docs'" in setup
+    assert "generation_status#>>'{primary,segment_count}'" in setup
+    assert "generation_status#>>'{posting,record_count}'" in setup
 
 
 def test_compare_uses_only_exported_trace_fields() -> None:

@@ -528,6 +528,27 @@ cluster stopped on every failed A/B and can keep maintenance frozen on a
 successful final variant for the normal-route follow-up. A failed diagnostic
 can no longer publish a successor root during cleanup.
 
+The next same-root run exposed a more fundamental surface-authority failure.
+The 8.2-million-row PubMed qualification heap had been created as `UNLOGGED`,
+so its II42 index was unlogged as well. An earlier emergency `immediate` stop,
+used to prevent a failed diagnostic from running normal maintenance, caused
+PostgreSQL crash recovery to reset both relations. Catalog statistics still
+reported about 8.2 million rows, but the heap count, generation document count,
+segment count, and posting-record count were all zero; the index relation was a
+32 KiB empty shell and both tested binaries correctly returned no hits. This
+invalidates that root as query evidence. It does not indicate scorer parity or
+performance.
+
+Restart-qualified A/B surfaces must therefore use a permanent heap and index.
+The runner now requires an explicit qualified index and rejects the run before
+setup when the heap or index is not permanent, the catalog index is not
+valid/ready/live, or the II42 generation has no documents, immutable segments,
+or posting records. The fixture repeats this fail-closed assertion and stores
+its evidence tables as permanent relations. Qualification cleanup uses only a
+normal fast shutdown and leaves every failed run stopped; destructive shutdown
+is not a diagnostic cleanup mechanism. A new logged PubMed root is required
+before CQ-3A/C route or latency conclusions can resume.
+
 Architectural decision: filtering must be a first-class input to the scorer,
 not a post-filter over a global ranked prefix. The current exact-BMP product
 slice implements that interface with root-stable document membership, allowed

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import json
 import os
 import pwd
 from argparse import Namespace
@@ -118,6 +119,67 @@ def test_failed_run_cannot_start_requested_final_variant() -> None:
 
     assert 'if completed and final_runtime is not None:' in source
     assert 'freeze_maintenance=args.freeze_final_maintenance' in source
+
+
+def test_qualified_index_requires_persistent_nonempty_root(monkeypatch) -> None:
+    identity = {
+        'index_name': 'bench.docs_idx',
+        'index_persistence': 'p',
+        'heap_persistence': 'p',
+        'access_method': 'ii42',
+        'valid': True,
+        'ready': True,
+        'live': True,
+        'status': {
+            'valid': True,
+            'docs': 3,
+            'primary': {'segment_count': 1},
+            'posting': {'record_count': 7},
+        },
+    }
+    monkeypatch.setattr(
+        MODULE,
+        'query_scalar',
+        lambda unused_args, unused_sql: json.dumps(identity),
+    )
+
+    assert MODULE.assert_qualified_index(
+        Namespace(qualified_index='bench.docs_idx')
+    ) == identity
+
+
+def test_qualified_index_rejects_unlogged_or_empty_root(monkeypatch) -> None:
+    identity = {
+        'index_name': 'bench.docs_idx',
+        'index_persistence': 'u',
+        'heap_persistence': 'u',
+        'access_method': 'ii42',
+        'valid': True,
+        'ready': True,
+        'live': True,
+        'status': {
+            'valid': True,
+            'docs': 0,
+            'primary': {'segment_count': 0},
+            'posting': {'record_count': 0},
+        },
+    }
+    monkeypatch.setattr(
+        MODULE,
+        'query_scalar',
+        lambda unused_args, unused_sql: json.dumps(identity),
+    )
+
+    try:
+        MODULE.assert_qualified_index(
+            Namespace(qualified_index='bench.docs_idx')
+        )
+    except RuntimeError as exc:
+        assert 'index is not permanent' in str(exc)
+        assert 'heap is not permanent' in str(exc)
+        assert 'generation has no documents' in str(exc)
+    else:
+        raise AssertionError('unlogged empty root was accepted')
 
 
 def test_start_server_stops_endpoint_rejected_after_start(monkeypatch) -> None:

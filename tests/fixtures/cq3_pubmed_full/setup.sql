@@ -1,13 +1,69 @@
 \set ON_ERROR_STOP on
 SET statement_timeout = '10min';
 
+DO $preflight$
+DECLARE
+    index_persistence "char";
+    heap_persistence "char";
+    index_valid bool;
+    index_ready bool;
+    index_live bool;
+    generation_status jsonb;
+BEGIN
+    SELECT
+        index_relation.relpersistence,
+        heap_relation.relpersistence,
+        index_catalog.indisvalid,
+        index_catalog.indisready,
+        index_catalog.indislive,
+        ii42_index_generation_status_internal(
+            index_relation.oid
+        )::jsonb
+    INTO
+        index_persistence,
+        heap_persistence,
+        index_valid,
+        index_ready,
+        index_live,
+        generation_status
+    FROM pg_class AS index_relation
+    JOIN pg_index AS index_catalog
+      ON index_catalog.indexrelid = index_relation.oid
+    JOIN pg_class AS heap_relation
+      ON heap_relation.oid = index_catalog.indrelid
+    WHERE index_relation.oid = 'bench.pubmed_full_v2_idx'::regclass;
+
+    IF index_persistence <> 'p' OR heap_persistence <> 'p' THEN
+        RAISE EXCEPTION
+            'CQ-3 qualification requires a permanent heap and index';
+    END IF;
+    IF NOT index_valid OR NOT index_ready OR NOT index_live THEN
+        RAISE EXCEPTION 'CQ-3 qualification index is not query-ready';
+    END IF;
+    IF NOT coalesce((generation_status->>'valid')::bool, false) OR
+       coalesce((generation_status->>'docs')::int8, 0) <= 0 OR
+       coalesce(
+           (generation_status#>>'{primary,segment_count}')::int8,
+           0
+       ) <= 0 OR
+       coalesce(
+           (generation_status#>>'{posting,record_count}')::int8,
+           0
+       ) <= 0 THEN
+        RAISE EXCEPTION
+            'CQ-3 qualification root is empty or invalid: %',
+            generation_status;
+    END IF;
+END
+$preflight$;
+
 DROP TABLE IF EXISTS bench.cq3_full_filter_sets;
 DROP TABLE IF EXISTS bench.cq3_full_query_vector;
 DROP TABLE IF EXISTS bench.cq3_full_root_identity;
 DROP TABLE IF EXISTS bench.cq3_full_results;
 DROP TABLE IF EXISTS bench.cq3_full_hits;
 
-CREATE UNLOGGED TABLE bench.cq3_full_filter_sets(
+CREATE TABLE bench.cq3_full_filter_sets(
     name text PRIMARY KEY,
     tids tid[]
 );
@@ -37,7 +93,7 @@ CROSS JOIN LATERAL (
 INSERT INTO bench.cq3_full_filter_sets(name, tids)
 VALUES ('unfiltered', NULL);
 
-CREATE UNLOGGED TABLE bench.cq3_full_query_vector AS
+CREATE TABLE bench.cq3_full_query_vector AS
 WITH encoded AS MATERIALIZED (
     SELECT ii42_encode_text_internal(
         'bench.pubmed_full_v2_idx'::regclass,
@@ -60,7 +116,7 @@ SELECT
     encoded.value->>'runtime_signature' AS signature
 FROM encoded;
 
-CREATE UNLOGGED TABLE bench.cq3_full_results(
+CREATE TABLE bench.cq3_full_results(
     route text NOT NULL,
     filter_name text NOT NULL,
     attempt int4 NOT NULL,
@@ -70,13 +126,13 @@ CREATE UNLOGGED TABLE bench.cq3_full_results(
     backend_rss_bytes int8 NOT NULL,
     trace jsonb NOT NULL
 );
-CREATE UNLOGGED TABLE bench.cq3_full_root_identity(
+CREATE TABLE bench.cq3_full_root_identity(
     route text NOT NULL,
     checkpoint text NOT NULL,
     identity jsonb NOT NULL,
     PRIMARY KEY (route, checkpoint)
 );
-CREATE UNLOGGED TABLE bench.cq3_full_hits(
+CREATE TABLE bench.cq3_full_hits(
     route text NOT NULL,
     filter_name text NOT NULL,
     rank int4 NOT NULL,

@@ -29,6 +29,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--baseline-binary', type=Path, required=True)
     parser.add_argument('--candidate-binary', type=Path, required=True)
     parser.add_argument(
+        '--qualified-index',
+        required=True,
+        help=(
+            'Permanent, non-empty II42 index whose immutable root is being '
+            'qualified.'
+        ),
+    )
+    parser.add_argument(
         '--library-target',
         dest='library_targets',
         action='append',
@@ -254,6 +262,10 @@ def query_scalar(args: argparse.Namespace, sql: str) -> str:
     return lines[0]
 
 
+def sql_literal(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
 def assert_endpoint_identity(args: argparse.Namespace) -> None:
     identity = query_scalar(
         args,
@@ -314,6 +326,74 @@ def assert_catalog_library_targets(
                 'II42 catalog library target is not isolated by the A/B: '
                 f'{catalog_target}'
             )
+
+
+def assert_qualified_index(args: argparse.Namespace) -> dict[str, Any]:
+    index_literal = sql_literal(args.qualified_index)
+    raw_identity = query_scalar(
+        args,
+        'WITH target AS ('
+        f' SELECT {index_literal}::regclass AS oid'
+        '), identity AS ('
+        ' SELECT index_relation.oid::regclass::text AS index_name,'
+        ' index_relation.relpersistence AS index_persistence,'
+        ' heap_relation.relpersistence AS heap_persistence,'
+        ' access_method.amname AS access_method,'
+        ' index_catalog.indisvalid AS valid,'
+        ' index_catalog.indisready AS ready,'
+        ' index_catalog.indislive AS live,'
+        ' ii42_index_generation_status_internal('
+        ' index_relation.oid)::jsonb AS status'
+        ' FROM target'
+        ' JOIN pg_class AS index_relation'
+        ' ON index_relation.oid = target.oid'
+        ' JOIN pg_index AS index_catalog'
+        ' ON index_catalog.indexrelid = index_relation.oid'
+        ' JOIN pg_class AS heap_relation'
+        ' ON heap_relation.oid = index_catalog.indrelid'
+        ' JOIN pg_am AS access_method'
+        ' ON access_method.oid = index_relation.relam'
+        ')'
+        ' SELECT jsonb_build_object('
+        " 'index_name', index_name,"
+        " 'index_persistence', index_persistence,"
+        " 'heap_persistence', heap_persistence,"
+        " 'access_method', access_method,"
+        " 'valid', valid, 'ready', ready, 'live', live,"
+        " 'status', status)::text"
+        ' FROM identity',
+    )
+    identity = json.loads(raw_identity)
+    status = identity.get('status') or {}
+    primary = status.get('primary') or {}
+    posting = status.get('posting') or {}
+    failures: list[str] = []
+
+    if identity.get('index_persistence') != 'p':
+        failures.append('index is not permanent')
+    if identity.get('heap_persistence') != 'p':
+        failures.append('heap is not permanent')
+    if identity.get('access_method') != 'ii42':
+        failures.append('access method is not ii42')
+    for field in ('valid', 'ready', 'live'):
+        if identity.get(field) is not True:
+            failures.append(f'index is not {field}')
+    if status.get('valid') is not True:
+        failures.append('generation is not valid')
+    if int(status.get('docs') or 0) <= 0:
+        failures.append('generation has no documents')
+    if int(primary.get('segment_count') or 0) <= 0:
+        failures.append('generation has no immutable segments')
+    if int(posting.get('record_count') or 0) <= 0:
+        failures.append('generation has no posting records')
+
+    if failures:
+        detail = ', '.join(failures)
+        raise RuntimeError(
+            'qualified index is not a persistent non-empty II42 root: '
+            f'{detail}; identity={raw_identity}'
+        )
+    return identity
 
 
 def isolated_postmaster_pid(args: argparse.Namespace) -> int:
@@ -454,6 +534,8 @@ def validate_args(args: argparse.Namespace) -> None:
         raise ValueError('--port must be between 1 and 65535')
     if args.command_timeout_seconds < 1:
         raise ValueError('--command-timeout-seconds must be positive')
+    if not args.qualified_index.strip():
+        raise ValueError('--qualified-index cannot be empty')
     for option in getattr(args, 'server_options', []):
         if '\x00' in option or '\n' in option or '\r' in option:
             raise ValueError('--server-option cannot contain control bytes')
@@ -564,6 +646,7 @@ def main() -> int:
         'host_hash_before': host_hash_before,
         'baseline_hash': baseline_hash,
         'candidate_hash': candidate_hash,
+        'qualified_index': args.qualified_index,
         'guard_pid_before': guard_pid_before,
         'leave_running': args.leave_running,
         'freeze_final_maintenance': args.freeze_final_maintenance,
@@ -604,6 +687,8 @@ def main() -> int:
     failure: BaseException | None = None
     cleanup_errors: list[str] = []
     final_postmaster_pid: int | None = None
+    baseline_index_identity: dict[str, Any] | None = None
+    candidate_index_identity: dict[str, Any] | None = None
     try:
         if original_running:
             assert_no_active_build(args)
@@ -617,6 +702,7 @@ def main() -> int:
             freeze_maintenance=True,
         )
         assert_catalog_library_targets(args, library_targets)
+        baseline_index_identity = assert_qualified_index(args)
         run_sql_file(
             args,
             args.setup_sql,
@@ -638,6 +724,7 @@ def main() -> int:
             freeze_maintenance=True,
         )
         assert_catalog_library_targets(args, library_targets)
+        candidate_index_identity = assert_qualified_index(args)
         run_sql_file(
             args,
             args.run_sql,
@@ -711,6 +798,8 @@ def main() -> int:
                 ),
                 'cleanup_errors': cleanup_errors,
                 'failure': str(failure) if failure is not None else None,
+                'baseline_index_identity': baseline_index_identity,
+                'candidate_index_identity': candidate_index_identity,
                 'output_hashes': output_hashes,
                 'host_binary_unchanged': (
                     host_hashes_after == host_hashes_before
