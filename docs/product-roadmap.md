@@ -217,6 +217,16 @@ Completion gate: the first admitted query has a declared latency bound, warm
 performance returns after restart without manual queries, and shared plus
 backend RSS reaches a stable plateau.
 
+The startup scheduler previously allowed auto-preload to acquire the same
+per-index maintenance lock before a format-stale semantic accelerator was
+republished. On Shadow PubMed this spent more than three minutes constructing
+the reverse TID residency for a derived generation that maintenance would then
+replace. Auto-preload now detects an eligible stale accelerator, marks the
+normal maintenance hint, and yields without warming; healthy current roots
+retain preload-first behavior. Build, focused scheduler contracts, and the
+staged 52/52 lifecycle pass. Shadow restart-order qualification remains open;
+the change will not interrupt the v4 publication already in progress.
+
 #### CQ-5: Restore PostgreSQL metadata planning health
 
 - [ ] Run targeted `ANALYZE` on the Commons filter columns and confirm normal

@@ -816,6 +816,10 @@ static uint64 ii42_am_prewarm_convergent_generation_pages(
     Relation indexRelation,
     const ii42_am_meta_page *meta
 );
+static bool ii42_am_convergent_accelerator_due(
+    Relation index_relation,
+    const ii42_segment_read_root *root
+);
 static void ii42_am_read_weighted_query_arrays(
     ArrayType *ids_array,
     ArrayType *weights_array,
@@ -40963,6 +40967,7 @@ ii42_am_try_auto_preload_index_oid(Oid index_oid)
     Relation volatile indexRelation = NULL;
     ii42_am_meta_page meta;
     ii42_am_payload_health_state health;
+    ii42_segment_read_root root;
     ii42_am_auto_preload_attempt attempt = II42_AM_AUTO_PRELOAD_NONE;
 
     if (!ii42_am_try_maintenance_lock(index_oid))
@@ -40987,17 +40992,38 @@ ii42_am_try_auto_preload_index_oid(Oid index_oid)
         {
             goto auto_preload_done;
         }
+        if (ii42_am_segment_read_root_from_meta(&meta, &root) != II42_OK)
+        {
+            ereport(ERROR, (errmsg("invalid ii42 auto-preload root")));
+        }
 
         ii42_am_payload_health(indexRelation, &meta, &health);
         if (ii42_am_auto_preload_priority(indexRelation) > 0 &&
             !health.corrupt &&
             !health.rebuild_required)
         {
-            attempt = ii42_am_prewarm_unified_generation(
-                indexRelation,
-                &meta,
-                NULL
-            );
+            if (ii42_am_convergent_accelerator_due(
+                    indexRelation,
+                    &root))
+            {
+                /*
+                 * Do not warm a derived generation that maintenance is about
+                 * to replace. The same worker falls through to maintenance,
+                 * and publication will enqueue preload for the new root.
+                 */
+                ii42_am_work_hint_mark(
+                    index_oid,
+                    II42_AM_WORK_HINT_MAINTENANCE
+                );
+            }
+            else
+            {
+                attempt = ii42_am_prewarm_unified_generation(
+                    indexRelation,
+                    &meta,
+                    NULL
+                );
+            }
         }
 
 auto_preload_done:

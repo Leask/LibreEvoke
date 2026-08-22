@@ -169,6 +169,18 @@ def test_filtered_cold_rows_use_bounded_same_root_prefetch() -> None:
         assert required in SEGMENT_PAGES
 
 
+def test_stale_accelerator_is_republished_before_preload() -> None:
+    start = AM.index('\nii42_am_try_auto_preload_index_oid(')
+    end = AM.index('\nstatic int\nii42_am_auto_preload_due_indexes(', start)
+    worker = AM[start:end]
+
+    due = worker.index('ii42_am_convergent_accelerator_due(')
+    maintenance_hint = worker.index('II42_AM_WORK_HINT_MAINTENANCE', due)
+    prewarm = worker.index('ii42_am_prewarm_unified_generation(', due)
+
+    assert due < maintenance_hint < prewarm
+
+
 def test_unqualified_lossy_routes_remain_disabled_by_default() -> None:
     for required in (
         'bool ii42_test_semantic_accelerator_seed_bmp = false;',
