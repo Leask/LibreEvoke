@@ -325,6 +325,8 @@ def test_environment_records_planner_health(monkeypatch) -> None:
                 'accelerator_state': 'ready',
                 'forward_complete': True,
                 'builder_policy_id': 7,
+                'warm_expected': True,
+                'query_warm': True,
             }
         return {
             'ok': True,
@@ -348,6 +350,8 @@ def test_environment_records_planner_health(monkeypatch) -> None:
 
     assert result['ok'] is True
     assert result['catalog_qualified'] is True
+    assert result['generation_qualified'] is True
+    assert result['query_warm_qualified'] is True
     assert result['qualified'] is True
     assert len(result['indexes']) == 9
     environment_sql = captured['sql'][0]
@@ -359,7 +363,32 @@ def test_environment_records_planner_health(monkeypatch) -> None:
     assert "'publish_date_end_bound'" in environment_sql
     assert "'policy_ca_doc_id'" in environment_sql
     assert 'pg_available_extensions' in environment_sql
+    assert 'ii42_index_runtime_state_json(regclass)' in environment_sql
     assert 'ii42_query_trace_internal()' in environment_sql
+    index_status_sql = captured['sql'][1]
+    assert 'ii42_index_runtime_state_json' in index_status_sql
+    assert "'{shared_preload,query_metadata_warm}'" in index_status_sql
+    assert "'{shared_preload,query_warm_pages}'" in index_status_sql
+
+
+def test_query_warm_qualification_is_separate_from_generation() -> None:
+    module = load_module()
+
+    assert module.index_query_warm_qualified({
+        'warm_expected': False,
+        'query_warm': False,
+    }) is True
+    assert module.index_query_warm_qualified({
+        'warm_expected': True,
+        'query_warm': False,
+    }) is False
+    assert module.index_query_warm_qualified({
+        'warm_expected': True,
+        'query_warm': True,
+    }) is True
+    assert module.index_query_warm_qualified({
+        'error': 'invalid serialized format',
+    }) is False
 
 
 def test_planner_capture_records_physical_nodes(monkeypatch) -> None:
@@ -437,6 +466,7 @@ def test_environment_rejects_incomplete_catalog_contract(monkeypatch) -> None:
                 'versions_match': True,
                 'required_functions': {
                     'ii42_index_generation_status_internal(regclass)': True,
+                    'ii42_index_runtime_state_json(regclass)': True,
                     'ii42_query_trace_internal()': False,
                 },
             },

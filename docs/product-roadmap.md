@@ -346,7 +346,7 @@ remains gated on completion of the full PubMed root.
 
 #### CQ-4: Close cold-start and residency gaps
 
-- [ ] Define accelerator-ready separately from query-warm. Auto-preload must
+- [x] Define accelerator-ready separately from query-warm. Auto-preload must
   warm the pages and directories required by the admitted query route, or
   expose that warming is incomplete.
 - [x] Measure the actual shared projections needed to retain every Commons
@@ -405,6 +405,17 @@ complete index relations total far more than the arena. The host has 248 GiB
 of physical memory and was already using swap during the isolated full-root
 build, so increasing the arena to 144/160/176 GiB has no evidence-backed
 benefit and would reduce the operational safety margin.
+
+The Commons matrix now records generation readiness and query warmth as
+separate gates. Generation qualification still requires a healthy current
+accelerator and complete forward view. Query-warm qualification is required
+only for indexes with `auto_preload > 0`, and accepts either a current resident
+fold or a valid same-root query-metadata warm marker. The evidence includes
+the marker validity, warmed-page count, resident/loading state, and shared TID
+projection count. An incomplete warm state is therefore visible without being
+misreported as an accelerator failure. This closes the observability contract,
+not the remaining production restart, eviction, and concurrent-first-query
+qualification.
 
 #### CQ-5: Restore PostgreSQL metadata planning health
 

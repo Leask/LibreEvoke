@@ -20,6 +20,7 @@ DEFAULT_OUTPUT = Path('/tmp/ii42-commons-query-matrix.json')
 APPLICATION_NAME = 'ii42_commons_query_matrix'
 REQUIRED_CATALOG_SIGNATURES = (
     'ii42_index_generation_status_internal(regclass)',
+    'ii42_index_runtime_state_json(regclass)',
     'ii42_query_trace_internal()',
 )
 DEFAULT_QUERY = 'consumer privacy data deletion rights'
@@ -1183,13 +1184,21 @@ def collect_environment(
     environment['catalog_qualified'] = catalog_contract_qualified(
         environment.get('catalog_contract')
     )
-    environment['qualified'] = (
+    environment['generation_qualified'] = (
         environment['catalog_qualified']
         and all(
             index_status_qualified(status)
             for status in environment['indexes'].values()
         )
     )
+    environment['query_warm_qualified'] = (
+        environment['catalog_qualified']
+        and all(
+            index_query_warm_qualified(status)
+            for status in environment['indexes'].values()
+        )
+    )
+    environment['qualified'] = environment['generation_qualified']
     return environment
 
 
@@ -1279,6 +1288,11 @@ def collect_index_status(
         SELECT ii42_index_generation_status_internal(
             {regclass_literal(index_name)}
         )::jsonb AS status
+    ),
+    runtime_source AS (
+        SELECT ii42_index_runtime_state_json(
+            {regclass_literal(index_name)}
+        )::jsonb AS runtime
     )
     SELECT json_build_object(
         'generation_id', status ->> 'generation_id',
@@ -1289,9 +1303,46 @@ def collect_index_status(
         'forward_complete',
             status #> '{{semantic_accelerator,forward_complete}}',
         'builder_policy_id',
-            status #> '{{semantic_accelerator,builder_policy_id}}'
+            status #> '{{semantic_accelerator,builder_policy_id}}',
+        'auto_preload_priority',
+            runtime #> '{{generation,auto_preload_priority}}',
+        'shared_preload_available',
+            runtime #> '{{shared_preload,available}}',
+        'shared_preload_resident',
+            runtime #> '{{shared_preload,resident}}',
+        'shared_preload_loading',
+            runtime #> '{{shared_preload,loading}}',
+        'resident_fold_current',
+            runtime #> '{{shared_preload,resident_fold_current}}',
+        'resident_fold_loading',
+            runtime #> '{{shared_preload,resident_fold_loading}}',
+        'document_tid_lookup_entries',
+            runtime #> '{{shared_preload,document_tid_lookup_entries}}',
+        'query_warm_marker_valid',
+            runtime #> '{{shared_preload,query_warm_marker_valid}}',
+        'query_metadata_warm',
+            runtime #> '{{shared_preload,query_metadata_warm}}',
+        'query_warm_pages',
+            runtime #> '{{shared_preload,query_warm_pages}}',
+        'warm_expected',
+            COALESCE(
+                (runtime #>>
+                    '{{generation,auto_preload_priority}}')::int4,
+                0
+            ) > 0,
+        'query_warm',
+            COALESCE(
+                (runtime #>>
+                    '{{shared_preload,resident_fold_current}}')::boolean,
+                false
+            ) OR COALESCE(
+                (runtime #>>
+                    '{{shared_preload,query_metadata_warm}}')::boolean,
+                false
+            )
     )
-    FROM source;
+    FROM source
+    CROSS JOIN runtime_source;
     """
     result = query_json(args, sql_text)
     if not isinstance(result, dict):
@@ -1308,6 +1359,14 @@ def index_status_qualified(status: dict[str, Any]) -> bool:
         and status.get('accelerator_state') == 'ready'
         and status.get('forward_complete') is True
     )
+
+
+def index_query_warm_qualified(status: dict[str, Any]) -> bool:
+    if 'error' in status:
+        return False
+    if status.get('warm_expected') is not True:
+        return True
+    return status.get('query_warm') is True
 
 
 def active_sessions(args: argparse.Namespace) -> list[dict[str, Any]]:
