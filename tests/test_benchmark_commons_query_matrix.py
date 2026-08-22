@@ -336,6 +336,23 @@ def test_environment_records_planner_health(monkeypatch) -> None:
             }
         return {
             'ok': True,
+            'settings': {
+                'autovacuum': 'on',
+                'track_counts': 'on',
+            },
+            'table_stats': {
+                table_name: {
+                    'reltuples': 100.0,
+                    'last_analyze': '2026-08-22T00:00:00Z',
+                    'last_autoanalyze': None,
+                }
+                for table_name in module.REQUIRED_FILTER_STATS
+            },
+            'filter_stats': {
+                table_name: sorted(columns)
+                for table_name, columns in
+                module.REQUIRED_FILTER_STATS.items()
+            },
             'catalog_contract': {
                 'installed_version': '0.2.4',
                 'available_version': '0.2.4',
@@ -359,6 +376,11 @@ def test_environment_records_planner_health(monkeypatch) -> None:
     assert result['generation_qualified'] is True
     assert result['query_metadata_qualified'] is True
     assert result['query_warm_qualified'] is False
+    assert result['planner_qualified'] is True
+    assert result['planner_health'] == {
+        'qualified': True,
+        'reasons': [],
+    }
     assert result['qualified'] is True
     assert len(result['indexes']) == 9
     assert all(
@@ -372,6 +394,8 @@ def test_environment_records_planner_health(monkeypatch) -> None:
     assert "'reltuples'" in environment_sql
     assert "'filter_stats'" in environment_sql
     assert "'publish_date_end_bound'" in environment_sql
+    assert "'publish_date_has_day'" in environment_sql
+    assert "'nlm_ta'" in environment_sql
     assert "'policy_ca_doc_id'" in environment_sql
     assert 'pg_available_extensions' in environment_sql
     assert 'ii42_index_runtime_state_json(regclass)' in environment_sql
@@ -380,6 +404,44 @@ def test_environment_records_planner_health(monkeypatch) -> None:
     assert 'ii42_index_runtime_state_json' in index_status_sql
     assert "'{shared_preload,query_metadata_warm}'" in index_status_sql
     assert "'{shared_preload,query_warm_pages}'" in index_status_sql
+
+
+def test_planner_health_rejects_disabled_maintenance_and_missing_stats() -> None:
+    module = load_module()
+    environment = {
+        'settings': {
+            'autovacuum': 'off',
+            'track_counts': 'on',
+        },
+        'table_stats': {
+            table_name: {
+                'reltuples': 100.0,
+                'last_analyze': '2026-08-22T00:00:00Z',
+                'last_autoanalyze': None,
+            }
+            for table_name in module.REQUIRED_FILTER_STATS
+        },
+        'filter_stats': {
+            table_name: sorted(columns)
+            for table_name, columns in module.REQUIRED_FILTER_STATS.items()
+        },
+    }
+    environment['table_stats']['data_pubmed'] = {
+        'reltuples': -1.0,
+        'last_analyze': None,
+        'last_autoanalyze': None,
+    }
+    environment['filter_stats']['data_arxiv'].remove('categories')
+
+    result = module.evaluate_planner_health(environment)
+
+    assert result['qualified'] is False
+    assert result['reasons'] == [
+        'autovacuum is not on',
+        'data_arxiv missing pg_stats columns: categories',
+        'data_pubmed cardinality is unknown',
+        'data_pubmed has no analyze evidence',
+    ]
 
 
 def test_query_warm_state_is_separate_from_generation() -> None:

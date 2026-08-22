@@ -23,6 +23,26 @@ REQUIRED_CATALOG_SIGNATURES = (
     'ii42_index_runtime_state_json(regclass)',
     'ii42_query_trace_internal()',
 )
+REQUIRED_FILTER_STATS = {
+    'data_arxiv': {
+        'categories',
+        'organizations',
+        'publish_date',
+    },
+    'data_pubmed': {
+        'categories',
+        'journal_title',
+        'nlm_ta',
+        'publish_date',
+        'publish_date_end_bound',
+        'publish_date_has_day',
+        'publish_date_start_bound',
+    },
+    'data_policy_ca_chunks': {'policy_ca_doc_id'},
+    'data_policy_tx_chunks': {'policy_tx_doc_id'},
+    'data_policy_wa_chunks': {'policy_wa_doc_id'},
+    'sys_chunks': {'document_id'},
+}
 DEFAULT_QUERY = 'consumer privacy data deletion rights'
 ARXIV_QUERY = 'graph neural network optimization'
 PUBMED_QUERY = 'cancer immunotherapy survival'
@@ -1116,7 +1136,8 @@ def collect_environment(
               'data_policy_tx',
               'data_policy_tx_chunks',
               'data_policy_wa',
-              'data_policy_wa_chunks'
+              'data_policy_wa_chunks',
+              'sys_chunks'
           )
     ),
     filter_stats AS (
@@ -1146,12 +1167,14 @@ def collect_environment(
                   'categories',
                   'document_id',
                   'journal_title',
+                  'nlm_ta',
                   'organizations',
                   'policy_ca_doc_id',
                   'policy_tx_doc_id',
                   'policy_wa_doc_id',
                   'publish_date',
                   'publish_date_end_bound',
+                  'publish_date_has_day',
                   'publish_date_start_bound'
               )
             GROUP BY tablename
@@ -1205,7 +1228,14 @@ def collect_environment(
             for status in environment['indexes'].values()
         )
     )
-    environment['qualified'] = environment['generation_qualified']
+    environment['planner_health'] = evaluate_planner_health(environment)
+    environment['planner_qualified'] = environment[
+        'planner_health'
+    ]['qualified']
+    environment['qualified'] = (
+        environment['generation_qualified']
+        and environment['planner_qualified']
+    )
     return environment
 
 
@@ -1221,6 +1251,55 @@ def catalog_contract_qualified(contract: Any) -> bool:
             for signature in REQUIRED_CATALOG_SIGNATURES
         )
     )
+
+
+def evaluate_planner_health(environment: dict[str, Any]) -> dict[str, Any]:
+    reasons: list[str] = []
+    settings = environment.get('settings')
+    table_stats = environment.get('table_stats')
+    filter_stats = environment.get('filter_stats')
+
+    if not isinstance(settings, dict):
+        reasons.append('settings are missing')
+    else:
+        if settings.get('autovacuum') != 'on':
+            reasons.append('autovacuum is not on')
+        if settings.get('track_counts') != 'on':
+            reasons.append('track_counts is not on')
+
+    for table_name, required_columns in REQUIRED_FILTER_STATS.items():
+        stats = (
+            table_stats.get(table_name)
+            if isinstance(table_stats, dict)
+            else None
+        )
+        if not isinstance(stats, dict):
+            reasons.append(f'{table_name} table statistics are missing')
+        else:
+            reltuples = stats.get('reltuples')
+            if not isinstance(reltuples, (int, float)) or reltuples < 0:
+                reasons.append(f'{table_name} cardinality is unknown')
+            if (stats.get('last_analyze') is None and
+                    stats.get('last_autoanalyze') is None):
+                reasons.append(f'{table_name} has no analyze evidence')
+
+        observed_columns = (
+            set(filter_stats.get(table_name, []))
+            if isinstance(filter_stats, dict)
+            and isinstance(filter_stats.get(table_name), list)
+            else set()
+        )
+        missing_columns = sorted(required_columns - observed_columns)
+        if missing_columns:
+            reasons.append(
+                f'{table_name} missing pg_stats columns: '
+                f'{", ".join(missing_columns)}'
+            )
+
+    return {
+        'qualified': not reasons,
+        'reasons': reasons,
+    }
 
 
 def summarize_plan_nodes(plan: Any) -> list[dict[str, Any]]:

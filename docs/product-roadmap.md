@@ -483,6 +483,14 @@ scan II42 relations. An Elm smoke stopped on the first missing generated column
 before any `ANALYZE`, confirming that schema preparation must precede the
 statistics and matrix gates.
 
+The Commons matrix now also fails planner qualification when autovacuum or
+`track_counts` is disabled, a declared filter table has unknown cardinality or
+no analyze evidence, or any declared filter column lacks `pg_stats`. The plan
+capture remains descriptive rather than requiring one brittle node or index
+name: broad predicates may legitimately select a sequential scan. This turns
+CQ-5 into an environment gate without confusing planner support with scorer
+correctness.
+
 #### CQ-6: Prove lifecycle correctness for filter scope
 
 - [x] Extend CRUD tests so inserts, updates, deletes, aborted transactions,
