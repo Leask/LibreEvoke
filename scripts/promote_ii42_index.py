@@ -18,6 +18,26 @@ from typing import Any
 IDENTIFIER_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_$]*$')
 COMMONS_MATRIX_CONTRACT_VERSION = 2
 REQUIRED_CONCURRENCIES = {1, 4, 8}
+REQUIRED_COMMONS_CASES = {
+    'arxiv_broad_date',
+    'arxiv_date_category',
+    'arxiv_organization_broad',
+    'arxiv_organization_selective',
+    'arxiv_unfiltered',
+    'ca_chunk_scope_ordinary',
+    'ca_chunk_scope_stress',
+    'ca_policy_union',
+    'pubmed_broad_date',
+    'pubmed_date_category',
+    'pubmed_date_journal',
+    'pubmed_partial_date',
+    'pubmed_unfiltered',
+    'system_chunk_scope',
+    'tx_chunk_scope_ordinary',
+    'tx_policy_union',
+    'wa_chunk_scope_ordinary',
+    'wa_policy_union',
+}
 REQUIRED_SERIAL_RANK_ORACLE_CASES = {
     'arxiv_date_category',
     'ca_chunk_scope_stress',
@@ -381,6 +401,17 @@ def validate_qualification_evidence(
             or not all(case.get('passed') is True for case in cases)
         ):
             raise ValueError(f'unqualified Commons matrix: {path}')
+        case_names = {
+            str(case.get('name'))
+            for case in cases
+            if isinstance(case, dict) and case.get('name') is not None
+        }
+        if case_names != REQUIRED_COMMONS_CASES:
+            raise ValueError(
+                'Commons matrix does not cover the contract-v2 case set: '
+                f'{path}; missing={sorted(REQUIRED_COMMONS_CASES - case_names)}; '
+                f'unexpected={sorted(case_names - REQUIRED_COMMONS_CASES)}'
+            )
         concurrency = int(document.get('concurrency', 0))
         observed_concurrency.add(concurrency)
         index_status = environment.get('indexes', {}).get(candidate_name, {})
@@ -458,6 +489,17 @@ def validate_post_swap_evidence(
         or not all(case.get('passed') is True for case in cases)
     ):
         raise ValueError('post-swap evidence is not a passing stable-name matrix')
+    case_names = {
+        str(case.get('name'))
+        for case in cases
+        if isinstance(case, dict) and case.get('name') is not None
+    }
+    if case_names != REQUIRED_COMMONS_CASES:
+        raise ValueError(
+            'post-swap matrix does not cover the contract-v2 case set: '
+            f'missing={sorted(REQUIRED_COMMONS_CASES - case_names)}; '
+            f'unexpected={sorted(case_names - REQUIRED_COMMONS_CASES)}'
+        )
     rank_oracles = {
         str(case.get('name')): case['rank_oracle']
         for case in cases

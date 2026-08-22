@@ -435,7 +435,9 @@ prevents a nominally passing matrix from using its first application query as a
 hidden prewarm job. Full resident-fold warmth remains optional for large roots.
 The matrix records contract version 2, and promotion/finalization reject older
 evidence that predates these cold-readiness gates even if it contains a stale
-`passed=true` value.
+`passed=true` value. Contract v2 also fixes the complete eighteen-case Commons
+surface; an `--only` diagnostic or a partial c1/c4/c8 panel cannot qualify a
+candidate or finalize the stable name.
 This closes the observability and release-gate contract, not the remaining
 production restart, eviction, and concurrent-first-query qualification.
 

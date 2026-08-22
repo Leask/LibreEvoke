@@ -15,6 +15,26 @@ SERIAL_RANK_CASES = {
     'pubmed_date_journal',
     'system_chunk_scope',
 }
+COMMONS_CASES = {
+    'arxiv_broad_date',
+    'arxiv_date_category',
+    'arxiv_organization_broad',
+    'arxiv_organization_selective',
+    'arxiv_unfiltered',
+    'ca_chunk_scope_ordinary',
+    'ca_chunk_scope_stress',
+    'ca_policy_union',
+    'pubmed_broad_date',
+    'pubmed_date_category',
+    'pubmed_date_journal',
+    'pubmed_partial_date',
+    'pubmed_unfiltered',
+    'system_chunk_scope',
+    'tx_chunk_scope_ordinary',
+    'tx_policy_union',
+    'wa_chunk_scope_ordinary',
+    'wa_policy_union',
+}
 
 
 def load_module():
@@ -27,7 +47,7 @@ def load_module():
 
 def matrix(path: Path, concurrency: int, index_name: str) -> Path:
     cases = []
-    for name in sorted(SERIAL_RANK_CASES | {'unfiltered'}):
+    for name in sorted(COMMONS_CASES):
         case = {'name': name, 'passed': True}
         if concurrency == 1 and name in SERIAL_RANK_CASES:
             case['rank_oracle'] = {'passed': True}
@@ -93,6 +113,24 @@ def test_qualification_rejects_older_matrix_contract(tmp_path) -> None:
     paths[0].write_text(json.dumps(document))
 
     with pytest.raises(ValueError, match='unqualified Commons matrix'):
+        module.validate_qualification_evidence(paths, index_name)
+
+
+def test_qualification_rejects_incomplete_case_surface(tmp_path) -> None:
+    module = load_module()
+    index_name = 'commons.pubmed_candidate'
+    paths = [
+        matrix(tmp_path / f'c{concurrency}.json', concurrency, index_name)
+        for concurrency in (1, 4, 8)
+    ]
+    document = json.loads(paths[1].read_text())
+    document['cases'] = [
+        case for case in document['cases']
+        if case['name'] != 'pubmed_broad_date'
+    ]
+    paths[1].write_text(json.dumps(document))
+
+    with pytest.raises(ValueError, match='contract-v2 case set'):
         module.validate_qualification_evidence(paths, index_name)
 
 
@@ -218,6 +256,19 @@ def test_post_swap_evidence_requires_stable_name(tmp_path) -> None:
 
     assert len(identity['sha256']) == 64
     assert identity['generation_id'] == '1/2/3'
+
+    document = json.loads(path.read_text())
+    document['cases'] = [
+        case for case in document['cases']
+        if case['name'] != 'arxiv_broad_date'
+    ]
+    path.write_text(json.dumps(document))
+    with pytest.raises(ValueError, match='contract-v2 case set'):
+        module.validate_post_swap_evidence(
+            path,
+            'commons.stable_idx',
+            '0.2.4',
+        )
 
 
 def test_transaction_renames_stable_before_candidate() -> None:
