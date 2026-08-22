@@ -208,9 +208,12 @@ must close the following items before CQ-3 through CQ-8 can complete:
   shadowed/tombstoned root documents. Read-your-writes and filtered subset
   semantics must remain exact; accelerator eligibility must not depend on L0
   being empty.
-- [ ] `CQ-3B`: replace corpus-sized residual candidate state with a bounded
-  sparse accumulator. A residual term must not allocate and scan
-  `float[document_count]`, or disable the accelerator above 16,777,216 slots.
+- [x] `CQ-3B`: replace corpus-sized residual candidate state with a bounded
+  exact document-slot merge. A residual term no longer allocates and scans
+  `float[document_count]`, or disables the accelerator above 16,777,216 slots.
+  The remaining CQ-3B gate is full-root bit/tie, latency, statement-memory,
+  and backend-RSS qualification of that implementation, not another residual
+  algorithm.
 - [ ] `CQ-3C`: load accelerator term metadata and document references lazily
   enough to prune before materializing a complete high-DF term. Query telemetry
   must count all owned accelerator indexes, bitmaps, and residual scratch.
@@ -232,13 +235,16 @@ must close the following items before CQ-3 through CQ-8 can complete:
   source-contract tests that preserve dead routing rather than product
   behavior.
 
-Implementation order is `CQ-6A`, `CQ-3A`, `CQ-6B`, `CQ-3B`, `CQ-3C`,
-`CQ-3D`, `CQ-7A`, then `CQ-8A`; `CQ-3E` is an independent build/publication
-slice and must not disturb the in-progress full-root query qualification.
-Each slice requires focused source-contract
-tests plus staged PostgreSQL behavior evidence. Full-root CQ-3 A/B remains the
-promotion authority for the normal route; a forced test route cannot close the
-item by itself.
+The completed implementation slices are `CQ-6A`, `CQ-6B`, `CQ-3B`, `CQ-3D`,
+`CQ-7A`, and `CQ-8A`. The remaining critical order is now: finish the permanent
+full-root build; qualify `CQ-3A` and the existing bounded `CQ-3B` on that one
+root; use the owner matrix to decide whether `CQ-3C` needs a format change;
+then run `CQ-4`, `CQ-5`, and `CQ-7`. `CQ-3E` is an independent
+build/publication slice and must not disturb the in-progress full-root query
+qualification. Each slice requires focused source-contract tests plus staged
+PostgreSQL behavior evidence. Full-root CQ-3 A/B remains the promotion
+authority for the normal route; a forced test route cannot close the item by
+itself.
 
 `CQ-3D` was closed independently on 2026-08-22 before the remaining route
 planner work because it removed an unconditional `O(|allowed|)` completion
@@ -560,6 +566,15 @@ sequence is deliberately strict: nonzero source count, nonzero generation
 documents/segments/postings, clean fast restart with the same root identity,
 then baseline/candidate measurement with maintenance frozen. No query-path
 conclusion is valid before those checks pass.
+
+The permanent binary COPY completed with 7,791,171 source rows. The earlier
+8.2-million figure was a progress estimate derived from stale production
+statistics, not an acceptance cardinality. Qualification binds to the copied
+heap's counted cardinality and the resulting generation identity; it must not
+reject or silently pad a valid root to match that estimate. The logged runner
+entered `ANALYZE` after COPY and will start the II42 build only after the
+permanent heap count and persistence checks finish. This is the only active
+full-root build and must not be restarted or duplicated.
 
 The accompanying source audit narrows the remaining code work. `CQ-3B` no
 longer contains the old corpus-sized score array: the product default now uses
