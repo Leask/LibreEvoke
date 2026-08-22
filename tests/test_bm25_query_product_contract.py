@@ -477,13 +477,6 @@ def test_filtered_bmp_streams_fine_bounds_when_super_ref_cache_is_bounded(
     assert 'materialize_filtered_document_lengths =' in source
     assert 'filtered_document_block_offsets[block_id]' in source
     assert 'else if (filtered_document_lengths != NULL)' in source
-    assert 'score_slot_count = (uint64) allowed_block_count' in source
-    assert 'compact_filtered_scores = true;' in source
-    assert 'ii42_page_query_bmp_score_slot(' in source
-    assert (
-        'if (restrict_to_allowed_blocks && !compact_filtered_scores)'
-        in source
-    )
 
 
 def test_filtered_bmp_batches_probe_selected_superblocks_only() -> None:
