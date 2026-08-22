@@ -4516,7 +4516,9 @@ ii42_page_query_try_score_semantic_bmp(
     float *flat_upper_bounds = NULL;
     int32 *selected_superblocks = NULL;
     uint8 *allowed_blocks = NULL;
+    uint8 *allowed_block_bits = NULL;
     uint8 *allowed_superblocks = NULL;
+    uint8 *block_membership_scratch = NULL;
     bool *exact_blocks = NULL;
     uint32 *document_slots = NULL;
     ii42_posting_value *values = NULL;
@@ -4654,6 +4656,18 @@ ii42_page_query_try_score_semantic_bmp(
           ) ||
           !ii42_page_query_bounded_add(
               &memory_bytes,
+              (block_count64 + UINT64_C(7)) >> 3,
+              sizeof(*allowed_block_bits),
+              II42_PAGE_QUERY_TERM_AT_A_TIME_LIMIT
+          ) ||
+          !ii42_page_query_bounded_add(
+              &memory_bytes,
+              (block_count64 + UINT64_C(7)) >> 3,
+              sizeof(*block_membership_scratch),
+              II42_PAGE_QUERY_TERM_AT_A_TIME_LIMIT
+          ) ||
+          !ii42_page_query_bounded_add(
+              &memory_bytes,
               superblock_count64,
               sizeof(*allowed_superblocks),
               II42_PAGE_QUERY_TERM_AT_A_TIME_LIMIT
@@ -4691,7 +4705,10 @@ ii42_page_query_try_score_semantic_bmp(
             if (!run->semantic_bmp.available ||
                 run->semantic_bmp.document_count > document_slot_count ||
                 run->semantic_bmp.block_count > block_count64 ||
-                run->semantic_bmp.superblock_count > superblock_count64)
+                run->semantic_bmp.superblock_count > superblock_count64 ||
+                (run->semantic_bmp.block_membership_bytes != 0 &&
+                 run->semantic_bmp.block_membership_bytes !=
+                    ((run->semantic_bmp.block_count + UINT32_C(7)) >> 3)))
             {
                 return II42_OK;
             }
@@ -4929,6 +4946,13 @@ ii42_page_query_try_score_semantic_bmp(
             (size_t) block_count64,
             sizeof(*allowed_blocks)
         );
+        allowed_block_bits = calloc(
+            (size_t) ((block_count64 + UINT64_C(7)) >> 3),
+            sizeof(*allowed_block_bits)
+        );
+        block_membership_scratch = malloc(
+            (size_t) ((block_count64 + UINT64_C(7)) >> 3)
+        );
         allowed_superblocks = calloc(
             (size_t) superblock_count64,
             sizeof(*allowed_superblocks)
@@ -4961,7 +4985,9 @@ ii42_page_query_try_score_semantic_bmp(
         refs == NULL || super_refs == NULL || cached_super_refs == NULL ||
         run_caches == NULL ||
         (restrict_to_allowed_blocks &&
-         (allowed_blocks == NULL || allowed_superblocks == NULL ||
+         (allowed_blocks == NULL || allowed_block_bits == NULL ||
+          block_membership_scratch == NULL ||
+          allowed_superblocks == NULL ||
           allowed_superblock_ranges == NULL ||
           (materialize_filtered_document_lengths &&
            (filtered_document_block_offsets == NULL ||
@@ -5019,6 +5045,9 @@ ii42_page_query_try_score_semantic_bmp(
                 if (allowed_blocks[block_id] == 0)
                 {
                     allowed_blocks[block_id] = UINT8_C(1);
+                    allowed_block_bits[block_id >> 3U] |=
+                        (uint8) (UINT8_C(1) <<
+                            (block_id & UINT32_C(7)));
                     if (filtered_document_block_offsets != NULL)
                     {
                         filtered_document_block_offsets[block_id] =
@@ -6131,6 +6160,100 @@ validate_cached_super_refs:
                 {
                     continue;
                 }
+                if (allowed_block_bits != NULL &&
+                    run->semantic_bmp.block_membership_bytes != 0)
+                {
+                    uint32 relative_ref = 0;
+                    uint32 membership_bytes =
+                        ii42_segment_pages_load_query_bmp_block_membership(
+                            index_relation,
+                            context,
+                            &term->plan,
+                            run_index,
+                            block_membership_scratch,
+                            (uint32) ((block_count64 + UINT64_C(7)) >> 3)
+                        );
+
+                    for (uint32 byte_index = 0;
+                         byte_index < membership_bytes;
+                         byte_index++)
+                    {
+                        uint8 present = block_membership_scratch[byte_index];
+                        uint8 matching = present &
+                            allowed_block_bits[byte_index];
+
+                        if ((byte_index & UINT32_C(4095)) == 0)
+                        {
+                            CHECK_FOR_INTERRUPTS();
+                        }
+                        while (matching != 0)
+                        {
+                            unsigned bit_index = (unsigned) __builtin_ctz(
+                                (unsigned) matching
+                            );
+                            uint8 lower_mask = (uint8) (
+                                (UINT32_C(1) << bit_index) - UINT32_C(1)
+                            );
+                            uint32 ref_rank = relative_ref +
+                                (uint32) __builtin_popcount(
+                                    (unsigned) (present & lower_mask)
+                                );
+                            uint32 block_id = byte_index * UINT32_C(8) +
+                                bit_index;
+                            uint32 superblock_id = block_id >> UINT32_C(4);
+                            float min_impact;
+                            float max_impact;
+                            float contribution;
+                            double next;
+
+                            matching &= (uint8) (
+                                matching - UINT8_C(1)
+                            );
+                            ii42_segment_pages_load_query_bmp_bound_by_rank(
+                                index_relation,
+                                context,
+                                &term->plan,
+                                run_index,
+                                ref_rank,
+                                block_id,
+                                &min_impact,
+                                &max_impact
+                            );
+                            contribution =
+                                ii42_semantic_bmp_contribution_bound(
+                                    term->query_weight,
+                                    min_impact,
+                                    max_impact
+                                );
+                            next = nextafter(
+                                (double) flat_upper_bounds[block_id] +
+                                    contribution,
+                                INFINITY
+                            );
+                            flat_upper_bounds[block_id] = next > FLT_MAX
+                                ? INFINITY
+                                : nextafterf((float) next, INFINITY);
+                            stats->semantic_bmp_ref_reads++;
+                            stats->filtered_bmp_matching_ref_count++;
+                            if (superblock_id !=
+                                previous_matching_superblock)
+                            {
+                                stats->
+                                    filtered_bmp_matching_super_ref_count++;
+                                previous_matching_superblock = superblock_id;
+                            }
+                        }
+                        relative_ref += (uint32) __builtin_popcount(
+                            (unsigned) present
+                        );
+                    }
+                    if (relative_ref != run->semantic_bmp.ref_count)
+                    {
+                        status = II42_ERR_FORMAT;
+                        goto done;
+                    }
+                    continue;
+                }
                 while (first_ref < run->semantic_bmp.ref_count)
                 {
                     uint32 ref_count =
@@ -6556,7 +6679,9 @@ done:
     free(batch_upper_bounds);
     free(flat_upper_bounds);
     free(allowed_superblock_ranges);
+    free(block_membership_scratch);
     free(allowed_superblocks);
+    free(allowed_block_bits);
     free(allowed_blocks);
     free(selected_superblocks);
     free(super_upper_bounds);

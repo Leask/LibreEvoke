@@ -37604,6 +37604,7 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
             "\"semantic_bmp_admission_skipped\":%s,"
             "\"semantic_bmp_fallback\":%s,"
             "\"semantic_bmp_query_path\":%s,"
+            "\"semantic_bmp_direct_flat_filtered\":%s,"
             "\"semantic_bmp_query_bytes\":\"" UINT64_FORMAT "\","
             "\"semantic_bmp_super_ref_reads\":\"" UINT64_FORMAT "\","
             "\"semantic_bmp_query_super_ref_count\":\""
@@ -37690,6 +37691,7 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
             stats.semantic_bmp_admission_skipped ? "true" : "false",
             stats.semantic_bmp_fallback ? "true" : "false",
             stats.semantic_bmp_query_path ? "true" : "false",
+            stats.semantic_bmp_direct_flat_filtered ? "true" : "false",
             stats.semantic_bmp_query_bytes,
             stats.semantic_bmp_super_ref_reads,
             stats.semantic_bmp_query_super_ref_count,

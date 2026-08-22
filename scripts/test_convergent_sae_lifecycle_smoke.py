@@ -577,6 +577,64 @@ def fetch_page_native_exactness_probe(
     return row[0]
 
 
+def fetch_filtered_bmp_exactness_probe(
+    connection: psycopg.Connection[Any],
+    query: str,
+    allowed_document_slots: list[int],
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_catalog.set_config("
+            "'ii42.test_disable_semantic_accelerator', 'on', false)"
+        )
+        cursor.execute(
+            "SELECT pg_catalog.set_config("
+            "'ii42.test_force_semantic_bmp', 'on', false)"
+        )
+        try:
+            cursor.execute(
+                """
+                WITH encoded AS (
+                    SELECT ii42_encode_text_internal(
+                        'convergent_sae.docs_idx'::regclass,
+                        %s
+                    ) AS value
+                ), atoms AS (
+                    SELECT
+                        array_agg(atom.value::int4 ORDER BY atom.ordinality)
+                            AS ids,
+                        array_agg(weight.value::real ORDER BY weight.ordinality)
+                            AS weights
+                    FROM encoded
+                    CROSS JOIN LATERAL jsonb_array_elements_text(
+                        encoded.value->'atoms'
+                    ) WITH ORDINALITY AS atom(value, ordinality)
+                    JOIN LATERAL jsonb_array_elements_text(
+                        encoded.value->'weights'
+                    ) WITH ORDINALITY AS weight(value, ordinality)
+                      ON weight.ordinality = atom.ordinality
+                )
+                SELECT convergent_sae.test_query_page_native_topk_filtered(
+                    'convergent_sae.docs_idx'::regclass,
+                    atoms.ids,
+                    atoms.weights,
+                    %s,
+                    true,
+                    %s::int4[]
+                )
+                FROM atoms
+                """,
+                (query, len(allowed_document_slots), allowed_document_slots),
+            )
+            row = cursor.fetchone()
+        finally:
+            cursor.execute('RESET ii42.test_force_semantic_bmp')
+            cursor.execute('RESET ii42.test_disable_semantic_accelerator')
+    if row is None or not isinstance(row[0], dict):
+        raise AssertionError('invalid filtered semantic BMP probe')
+    return row[0]
+
+
 def fetch_semantic_accelerator_probe(
     connection: psycopg.Connection[Any],
     query: str,
@@ -1563,6 +1621,14 @@ def setup(
         )
         cursor.execute(
             'CREATE FUNCTION '
+            'convergent_sae.test_query_page_native_topk_filtered('
+            'regclass, int4[], real[], int4, boolean, int4[]) '
+            'RETURNS jsonb '
+            "AS '$libdir/ii42', 'ii42_test_query_page_native_topk' "
+            'LANGUAGE C STRICT'
+        )
+        cursor.execute(
+            'CREATE FUNCTION '
             'convergent_sae.test_semantic_accelerator_publish(regclass) '
             'RETURNS jsonb '
             "AS '$libdir/ii42', "
@@ -2487,6 +2553,37 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 f'fused={fallback_probe}, legacy={legacy_stream_probe}'
             )
         gates['fused_semantic_taat_matches_materialized_stream'] = True
+
+        allowed_document_slots = bmp_probe['page_native_doc_ids'][::2]
+        filtered_bmp_probe = fetch_filtered_bmp_exactness_probe(
+            connection,
+            INITIAL_ROWS[0][1],
+            allowed_document_slots,
+        )
+        expected_filtered_slots = [
+            document_slot
+            for document_slot in bmp_probe['page_native_doc_ids']
+            if document_slot in allowed_document_slots
+        ]
+        if not (
+            filtered_bmp_probe['filtered'] is True
+            and filtered_bmp_probe['semantic_bmp_query_path'] is True
+            and filtered_bmp_probe[
+                'semantic_bmp_direct_flat_filtered'
+            ] is True
+            and filtered_bmp_probe['topk_complete'] is True
+            and int(filtered_bmp_probe['semantic_bmp_ref_reads']) > 0
+            and filtered_bmp_probe['semantic_bmp_ref_reads'] ==
+                filtered_bmp_probe['filtered_bmp_matching_ref_count']
+            and filtered_bmp_probe['page_native_doc_ids'] ==
+                expected_filtered_slots
+        ):
+            raise AssertionError(
+                'filtered semantic BMP membership path failed: '
+                f'{filtered_bmp_probe}'
+            )
+        evidence['filtered_bmp_membership_probe'] = filtered_bmp_probe
+        gates['filtered_semantic_bmp_uses_exact_membership'] = True
 
         error_budget_ratio = 1.0
         error_budget_probe = fetch_page_native_exactness_probe(
@@ -3835,6 +3932,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             'initial_status': initial_status,
             'semantic_bmp_probe': bmp_probe,
             'semantic_bmp_fallback_probe': fallback_probe,
+            'filtered_bmp_membership_probe': filtered_bmp_probe,
             'semantic_error_budget_probe': error_budget_probe,
             'post_semantic_error_budget_exact_probe': (
                 post_budget_exact_probe
