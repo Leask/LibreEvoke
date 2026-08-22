@@ -454,6 +454,24 @@ def test_fragmented_filtered_bmp_uses_adaptive_sequential_metadata_scan(
     assert 'semantic_bmp_filtered_sequential_scans++' in sequential
 
 
+def test_filtered_bmp_batches_probe_selected_superblocks_only() -> None:
+    source = (ROOT / 'src' / 'ii42_page_query.c').read_text()
+    batch_start = source.index(
+        'for (size_t batch_start = 0;',
+        source.index('ii42_page_query_try_score_semantic_bmp('),
+    )
+    batch_end = source.index('if (needs_flat_fallback)', batch_start)
+    batch = source[batch_start:batch_end]
+    cached = batch.split(
+        'if (run_cache->super_refs != NULL)',
+        1,
+    )[1].split('else', 1)[0]
+
+    assert 'batch_index < batch_count' in cached
+    assert 'ii42_page_query_bmp_run_cache_find_super_ref(' in cached
+    assert 'super_ref_index < run_cache->super_ref_count' not in cached
+
+
 def test_filtered_exact_path_prefers_bmp_before_block_cursor_fallback() -> None:
     source = (ROOT / 'src' / 'ii42_page_query.c').read_text()
     filtered_branch = source.split(

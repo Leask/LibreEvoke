@@ -5675,13 +5675,30 @@ validate_cached_super_refs:
                 }
                 if (run_cache->super_refs != NULL)
                 {
-                    for (uint32 super_ref_index = 0;
-                         super_ref_index < run_cache->super_ref_count;
-                         super_ref_index++)
+                    for (size_t batch_index = 0;
+                         batch_index < batch_count;
+                         batch_index++)
                     {
                         const ii42_segment_query_bmp_cached_super_ref
-                            *super_ref =
-                                &run_cache->super_refs[super_ref_index];
+                            *super_ref;
+                        uint32 superblock_id = ranked_superblocks[
+                            batch_start + batch_index
+                        ].block_id;
+
+                        /*
+                         * The cache is sorted by superblock.  Scanning every
+                         * cached ref for every ranked batch makes fragmented
+                         * filters quadratic in the number of allowed blocks.
+                         */
+                        super_ref =
+                            ii42_page_query_bmp_run_cache_find_super_ref(
+                                run_cache,
+                                superblock_id
+                            );
+                        if (super_ref == NULL)
+                        {
+                            continue;
+                        }
 
                         status = ii42_page_query_accumulate_bmp_fine_bounds(
                             index_relation,
