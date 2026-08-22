@@ -300,3 +300,28 @@ def test_rank_oracle_is_separate_from_concurrent_qualification() -> None:
 
     args.concurrency = 1
     module.validate_args(args)
+
+
+def test_environment_records_planner_health(monkeypatch) -> None:
+    module = load_module()
+    captured = {}
+
+    def fake_query_json(args, sql_text):
+        captured['sql'] = sql_text
+        return {'ok': True}
+
+    monkeypatch.setattr(module, 'query_json', fake_query_json)
+    result = module.collect_environment(
+        SimpleNamespace(),
+        'commons.data_pubmed__title_abstract__current_next_idx',
+        'explicit',
+    )
+
+    assert result == {'ok': True}
+    assert "'autovacuum'" in captured['sql']
+    assert "'default_statistics_target'" in captured['sql']
+    assert "'track_counts'" in captured['sql']
+    assert "'reltuples'" in captured['sql']
+    assert "'filter_stats'" in captured['sql']
+    assert "'publish_date_end_bound'" in captured['sql']
+    assert "'policy_ca_doc_id'" in captured['sql']

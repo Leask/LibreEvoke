@@ -526,6 +526,18 @@ pass and a separate bounded-concurrency pass over the same cases.
 Completion gate: Shadow, Elm, and macOS run one current product path with no
 intermediate index-format compatibility or unpublished candidate artifacts.
 
+A current read-only Elm audit confirms that this gate is still necessary.
+The installed binary can read the accelerator summaries for the TX title, WA
+title, and system-chunk indexes, but rejects the summaries for arXiv, PubMed,
+CA title/chunks, TX chunks, and WA chunks as an invalid serialized format.
+An arXiv product query still completed, while the PubMed unfiltered probe did
+not complete within a five-second diagnostic timeout. The matrix environment
+snapshot intentionally fails closed on this mixed-format state. Do not add a
+permanent parser fallback merely to make status green: after Shadow qualifies
+the current root, republish or rebuild these six Elm roots under the same
+product lifecycle, then repeat the complete matrix before removing transition
+support.
+
 ### Stop and Escalation Conditions
 
 - Stop before swap on any filter mismatch, timeout, unbounded RSS, catalog and

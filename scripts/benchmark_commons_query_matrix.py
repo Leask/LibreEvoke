@@ -1020,31 +1020,77 @@ def collect_environment(
         SELECT jsonb_object_agg(name, setting ORDER BY name) AS value
         FROM pg_settings
         WHERE name IN (
+            'autovacuum',
+            'default_statistics_target',
             'ii42.shared_runtime_size',
             'ii42.maintenance_worker_limit',
             'ii42.test_disable_semantic_accelerator',
-            'shared_preload_libraries'
+            'shared_preload_libraries',
+            'track_counts'
         )
     ),
     table_stats AS (
         SELECT jsonb_object_agg(
-            relname,
+            stats.relname,
             jsonb_build_object(
-                'n_live_tup', n_live_tup,
-                'last_analyze', last_analyze,
-                'last_autoanalyze', last_autoanalyze
+                'reltuples', relation.reltuples,
+                'n_live_tup', stats.n_live_tup,
+                'last_analyze', stats.last_analyze,
+                'last_autoanalyze', stats.last_autoanalyze
             )
-            ORDER BY relname
+            ORDER BY stats.relname
         ) AS value
-        FROM pg_stat_user_tables
-        WHERE schemaname = 'commons'
-          AND relname IN (
+        FROM pg_stat_user_tables AS stats
+        JOIN pg_class AS relation ON relation.oid = stats.relid
+        WHERE stats.schemaname = 'commons'
+          AND stats.relname IN (
               'data_arxiv',
               'data_pubmed',
+              'data_policy_ca',
               'data_policy_ca_chunks',
+              'data_policy_tx',
               'data_policy_tx_chunks',
+              'data_policy_wa',
               'data_policy_wa_chunks'
           )
+    ),
+    filter_stats AS (
+        SELECT jsonb_object_agg(
+            filter_columns.tablename,
+            filter_columns.columns
+            ORDER BY filter_columns.tablename
+        ) AS value
+        FROM (
+            SELECT
+                tablename,
+                jsonb_agg(attname ORDER BY attname) AS columns
+            FROM pg_stats
+            WHERE schemaname = 'commons'
+              AND tablename IN (
+                  'data_arxiv',
+                  'data_pubmed',
+                  'data_policy_ca',
+                  'data_policy_ca_chunks',
+                  'data_policy_tx',
+                  'data_policy_tx_chunks',
+                  'data_policy_wa',
+                  'data_policy_wa_chunks',
+                  'sys_chunks'
+              )
+              AND attname IN (
+                  'categories',
+                  'document_id',
+                  'journal_title',
+                  'organizations',
+                  'policy_ca_doc_id',
+                  'policy_tx_doc_id',
+                  'policy_wa_doc_id',
+                  'publish_date',
+                  'publish_date_end_bound',
+                  'publish_date_start_bound'
+              )
+            GROUP BY tablename
+        ) AS filter_columns
     )
     SELECT json_build_object(
         'database', current_database(),
@@ -1056,6 +1102,7 @@ def collect_environment(
         'pubmed_index_source', {sql_literal(pubmed_source)},
         'settings', (SELECT value FROM settings),
         'table_stats', (SELECT value FROM table_stats),
+        'filter_stats', (SELECT value FROM filter_stats),
         'indexes', (
             SELECT jsonb_object_agg(
                 index_name,
