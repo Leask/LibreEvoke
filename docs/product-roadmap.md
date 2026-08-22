@@ -568,6 +568,13 @@ means scale qualification, float/tie equivalence, latency, and RSS remain to be
 proved; it is not permission to add another residual algorithm. `CQ-3C` is a
 different boundary: the current term loader reads the complete immutable term
 object and deserializes its complete document-reference array before pruning.
+The block-major scorer also derives each cluster's block from the first and
+last document reference, so merely range-reading the existing summaries would
+still require document-reference I/O for every cluster before ranking. A lazy
+sole-authority layout must carry the cluster's block identity in compact
+metadata, alongside its summary bound, and load the cluster's document range
+only after that block survives pruning. Existing checked range reads are
+sufficient for the opened range; no second root or side artifact is needed.
 `CQ-3A` still runs a bounded global prefix probe before selecting direct-row or
 transpose forward scoring, while exact BMP cannot compete in the normal
 filtered route. Until the permanent same-root matrix reports all probe and
