@@ -18,6 +18,10 @@ from typing import Any
 
 DEFAULT_OUTPUT = Path('/tmp/ii42-commons-query-matrix.json')
 APPLICATION_NAME = 'ii42_commons_query_matrix'
+REQUIRED_CATALOG_SIGNATURES = (
+    'ii42_index_generation_status_internal(regclass)',
+    'ii42_query_trace_internal()',
+)
 DEFAULT_QUERY = 'consumer privacy data deletion rights'
 ARXIV_QUERY = 'graph neural network optimization'
 PUBMED_QUERY = 'cancer immunotherapy survival'
@@ -1003,8 +1007,71 @@ def collect_environment(
         'commons.data_policy_wa_chunks__content__bm25_idx',
         'commons.sys_chunks__content__bm25_idx',
     ]
+    required_catalog_values = ','.join(
+        f'({sql_literal(signature)})'
+        for signature in REQUIRED_CATALOG_SIGNATURES
+    )
     sql_text = f"""
-    WITH settings AS (
+    WITH extension_catalog AS (
+        SELECT
+            installed.oid AS extension_oid,
+            installed.extversion AS installed_version,
+            available.default_version AS available_version,
+            namespace.nspname AS extension_schema
+        FROM pg_extension AS installed
+        JOIN pg_namespace AS namespace
+          ON namespace.oid = installed.extnamespace
+        JOIN pg_available_extensions AS available
+          ON available.name = installed.extname
+        WHERE installed.extname = 'ii42'
+    ),
+    required_catalog_function(signature) AS (
+        VALUES {required_catalog_values}
+    ),
+    resolved_catalog_function AS (
+        SELECT
+            required.signature,
+            to_regprocedure(
+                format(
+                    '%I.%s',
+                    extension_catalog.extension_schema,
+                    required.signature
+                )
+            ) AS procedure_oid,
+            extension_catalog.extension_oid
+        FROM required_catalog_function AS required
+        CROSS JOIN extension_catalog
+    ),
+    catalog_contract AS (
+        SELECT jsonb_build_object(
+            'installed_version', extension_catalog.installed_version,
+            'available_version', extension_catalog.available_version,
+            'versions_match',
+                extension_catalog.installed_version =
+                    extension_catalog.available_version,
+            'required_functions', (
+                SELECT jsonb_object_agg(
+                    resolved.signature,
+                    resolved.procedure_oid IS NOT NULL
+                    AND EXISTS (
+                        SELECT 1
+                        FROM pg_depend AS dependency
+                        WHERE dependency.classid = 'pg_proc'::regclass
+                          AND dependency.objid = resolved.procedure_oid
+                          AND dependency.refclassid =
+                              'pg_extension'::regclass
+                          AND dependency.refobjid =
+                              resolved.extension_oid
+                          AND dependency.deptype = 'e'
+                    )
+                    ORDER BY resolved.signature
+                )
+                FROM resolved_catalog_function AS resolved
+            )
+        ) AS value
+        FROM extension_catalog
+    ),
+    settings AS (
         SELECT jsonb_object_agg(name, setting ORDER BY name) AS value
         FROM pg_settings
         WHERE name IN (
@@ -1086,6 +1153,7 @@ def collect_environment(
         'extension_version', (
             SELECT extversion FROM pg_extension WHERE extname = 'ii42'
         ),
+        'catalog_contract', (SELECT value FROM catalog_contract),
         'pubmed_index', {sql_literal(pubmed_index)},
         'pubmed_index_source', {sql_literal(pubmed_source)},
         'settings', (SELECT value FROM settings),
@@ -1103,11 +1171,31 @@ def collect_environment(
             )
         except RuntimeError as exc:
             environment['indexes'][index_name] = {'error': str(exc)}
-    environment['qualified'] = all(
-        index_status_qualified(status)
-        for status in environment['indexes'].values()
+    environment['catalog_qualified'] = catalog_contract_qualified(
+        environment.get('catalog_contract')
+    )
+    environment['qualified'] = (
+        environment['catalog_qualified']
+        and all(
+            index_status_qualified(status)
+            for status in environment['indexes'].values()
+        )
     )
     return environment
+
+
+def catalog_contract_qualified(contract: Any) -> bool:
+    if not isinstance(contract, dict):
+        return False
+    required_functions = contract.get('required_functions')
+    return (
+        contract.get('versions_match') is True
+        and isinstance(required_functions, dict)
+        and all(
+            required_functions.get(signature) is True
+            for signature in REQUIRED_CATALOG_SIGNATURES
+        )
+    )
 
 
 def collect_index_status(
@@ -1199,15 +1287,18 @@ def main() -> int:
         ),
         'cases': [],
     }
-    for case in cases:
-        summary = run_case(args, case)
-        output['cases'].append(summary)
-        warm = summary.get('warm', {})
-        print(
-            f"{case.name}: passed={summary['passed']} "
-            f"p50_ms={warm.get('p50_ms')} "
-            f"violations={summary['violations']}"
-        )
+    if output['environment'].get('catalog_qualified') is True:
+        for case in cases:
+            summary = run_case(args, case)
+            output['cases'].append(summary)
+            warm = summary.get('warm', {})
+            print(
+                f"{case.name}: passed={summary['passed']} "
+                f"p50_ms={warm.get('p50_ms')} "
+                f"violations={summary['violations']}"
+            )
+    else:
+        print('catalog contract is incomplete; skipped query cases')
     output['active_sessions_after'] = active_sessions(args)
     output['finished_at_epoch'] = time.time()
     output['passed'] = bool(

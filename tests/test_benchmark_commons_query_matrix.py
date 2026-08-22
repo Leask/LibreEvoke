@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -308,7 +309,7 @@ def test_environment_records_planner_health(monkeypatch) -> None:
 
     def fake_query_json(args, sql_text):
         captured.setdefault('sql', []).append(sql_text)
-        if 'ii42_index_generation_status_internal' in sql_text:
+        if 'WITH source AS (' in sql_text:
             return {
                 'generation_id': '1/2/3',
                 'health': 'ok',
@@ -318,7 +319,18 @@ def test_environment_records_planner_health(monkeypatch) -> None:
                 'forward_complete': True,
                 'builder_policy_id': 7,
             }
-        return {'ok': True}
+        return {
+            'ok': True,
+            'catalog_contract': {
+                'installed_version': '0.2.4',
+                'available_version': '0.2.4',
+                'versions_match': True,
+                'required_functions': {
+                    signature: True
+                    for signature in module.REQUIRED_CATALOG_SIGNATURES
+                },
+            },
+        }
 
     monkeypatch.setattr(module, 'query_json', fake_query_json)
     result = module.collect_environment(
@@ -328,6 +340,7 @@ def test_environment_records_planner_health(monkeypatch) -> None:
     )
 
     assert result['ok'] is True
+    assert result['catalog_qualified'] is True
     assert result['qualified'] is True
     assert len(result['indexes']) == 9
     environment_sql = captured['sql'][0]
@@ -338,6 +351,45 @@ def test_environment_records_planner_health(monkeypatch) -> None:
     assert "'filter_stats'" in environment_sql
     assert "'publish_date_end_bound'" in environment_sql
     assert "'policy_ca_doc_id'" in environment_sql
+    assert 'pg_available_extensions' in environment_sql
+    assert 'ii42_query_trace_internal()' in environment_sql
+
+
+def test_environment_rejects_incomplete_catalog_contract(monkeypatch) -> None:
+    module = load_module()
+
+    def fake_query_json(args, sql_text):
+        if 'WITH source AS (' in sql_text:
+            return {
+                'generation_id': '1/2/3',
+                'health': 'ok',
+                'valid': True,
+                'runtime_contract_matches': True,
+                'accelerator_state': 'ready',
+                'forward_complete': True,
+                'builder_policy_id': 7,
+            }
+        return {
+            'catalog_contract': {
+                'installed_version': '0.2.4',
+                'available_version': '0.2.4',
+                'versions_match': True,
+                'required_functions': {
+                    'ii42_index_generation_status_internal(regclass)': True,
+                    'ii42_query_trace_internal()': False,
+                },
+            },
+        }
+
+    monkeypatch.setattr(module, 'query_json', fake_query_json)
+    result = module.collect_environment(
+        SimpleNamespace(),
+        'commons.data_pubmed__title_abstract__current_next_idx',
+        'explicit',
+    )
+
+    assert result['qualified'] is False
+    assert result['catalog_qualified'] is False
 
 
 def test_environment_records_stale_index_without_hiding_failure(
@@ -348,8 +400,18 @@ def test_environment_records_stale_index_without_hiding_failure(
 
     def fake_query_json(args, sql_text):
         nonlocal status_calls
-        if 'ii42_index_generation_status_internal' not in sql_text:
-            return {}
+        if 'WITH source AS (' not in sql_text:
+            return {
+                'catalog_contract': {
+                    'installed_version': '0.2.4',
+                    'available_version': '0.2.4',
+                    'versions_match': True,
+                    'required_functions': {
+                        signature: True
+                        for signature in module.REQUIRED_CATALOG_SIGNATURES
+                    },
+                },
+            }
         status_calls += 1
         if status_calls == 1:
             raise RuntimeError('invalid serialized format')
@@ -372,3 +434,51 @@ def test_environment_records_stale_index_without_hiding_failure(
 
     assert result['qualified'] is False
     assert sum('error' in status for status in result['indexes'].values()) == 1
+
+
+def test_main_skips_queries_when_catalog_contract_is_incomplete(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    module = load_module()
+    output_path = tmp_path / 'matrix.json'
+    args = SimpleNamespace(
+        ca_stress_document_id='example',
+        concurrency=1,
+        only=[],
+        output=output_path,
+    )
+
+    monkeypatch.setattr(module, 'parse_args', lambda: args)
+    monkeypatch.setattr(module, 'validate_args', lambda _args: None)
+    monkeypatch.setattr(
+        module,
+        'resolve_pubmed_index',
+        lambda _args: ('commons.pubmed_idx', 'explicit'),
+    )
+    monkeypatch.setattr(
+        module,
+        'build_cases',
+        lambda _index, _document_id: [
+            module.BenchmarkCase('must_not_run', 'SELECT 1', 1.0),
+        ],
+    )
+    monkeypatch.setattr(
+        module,
+        'collect_environment',
+        lambda *_args: {
+            'catalog_qualified': False,
+            'qualified': False,
+        },
+    )
+    monkeypatch.setattr(
+        module,
+        'run_case',
+        lambda *_args: pytest.fail('query ran with an incomplete catalog'),
+    )
+    monkeypatch.setattr(module, 'active_sessions', lambda _args: [])
+
+    assert module.main() == 1
+    payload = json.loads(output_path.read_text())
+    assert payload['cases'] == []
+    assert payload['passed'] is False

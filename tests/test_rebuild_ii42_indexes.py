@@ -151,6 +151,12 @@ def test_extension_catalog_contract_requires_owned_precision_overloads(
     runner.require_extension_catalog('postgres', 'ii42_ext')
 
     sql = statements[0]
+    assert ('ii42_query_trace_internal', '') in (
+        runner.REQUIRED_EXTENSION_FUNCTIONS
+    )
+    assert ('ii42_index_generation_status_internal', 'regclass') in (
+        runner.REQUIRED_EXTENSION_FUNCTIONS
+    )
     for signature in runner.required_extension_signatures('ii42_ext'):
         assert signature in sql
     assert 'pg_catalog.pg_depend' in sql

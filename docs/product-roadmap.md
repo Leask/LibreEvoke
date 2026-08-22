@@ -547,11 +547,12 @@ snapshot intentionally fails closed on this mixed-format state. Elm also lacks
 the catalog entry for `ii42_query_trace_internal()` even though the installed
 same-version SQL file declares it. Replacing SQL and the binary under an
 unchanged extension version does not update PostgreSQL's extension catalog and
-is not a valid staged deployment. Do not add a permanent parser fallback or an
-ad hoc function merely to make status green: after Shadow qualifies the current
-root, use one explicit catalog/package transition, republish or rebuild these
-six Elm roots under the same product lifecycle, then repeat the complete
-matrix before removing transition support.
+is not a valid staged deployment. Do not add a permanent parser fallback, an
+ad hoc function, or a beta-to-beta `ALTER EXTENSION` path merely to make status
+green. After Shadow qualifies the current root, preserve the source tables,
+remove the affected indexes, recreate the extension from one coherent current
+package, and rebuild the six roots under the same product lifecycle. Then
+repeat the complete matrix before removing transition support.
 
 ### Stop and Escalation Conditions
 

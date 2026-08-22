@@ -69,6 +69,8 @@ SEMANTIC_FORCED_KEYS = {
     'runtime_precision',
 }
 REQUIRED_EXTENSION_FUNCTIONS = (
+    ('ii42_index_generation_status_internal', 'regclass'),
+    ('ii42_query_trace_internal', ''),
     ('ii42_runtime_service_query_atoms', 'text,text,text'),
     ('ii42_runtime_service_query_atoms_batch', 'text,text,text[]'),
     ('ii42_runtime_service_document_atoms_batch', 'text,text,text[]'),
