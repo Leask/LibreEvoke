@@ -349,6 +349,11 @@ It includes an unfiltered exact-BMP control under the same query and root,
 requires bit-identical baseline/candidate ranks and score bytes, requires the
 dispersed 0.6% filter to reduce both bound and posting work, and rejects an
 unbounded repeated-query PostgreSQL memory-context or Linux backend-RSS range.
+Every filtered control must remain on the exact BMP route without fallback,
+stay within the 64 MiB statement-work limit, and avoid considering or scoring
+blocks and documents outside its allowed subset. Normal-route latency SLOs
+remain a separate CQ-7 gate so forced exact-path diagnostics cannot substitute
+for application qualification.
 The application-level Commons matrix remains separate CQ-7 evidence.
 
 #### CQ-4: Close cold-start and residency gaps
