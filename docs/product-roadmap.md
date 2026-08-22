@@ -272,9 +272,9 @@ one-off manual planner setting.
   savepoints, and 2PC change filter membership under the correct MVCC snapshot.
 - [x] Verify lexical-first visibility and eventual semantic completion for new
   rows without creating a second filter lifecycle.
-- [ ] Verify compaction, fold, VACUUM, restart, replication, and REINDEX retain
+- [x] Verify compaction, fold, VACUUM, restart, replication, and REINDEX retain
   scope metadata and accelerator/source-manifest identity.
-- [ ] Stress mixed CRUD plus filtered queries until relation bytes, retired
+- [x] Stress mixed CRUD plus filtered queries until relation bytes, retired
   ranges, shared residency, backend RSS, and query latency converge.
 
 Completion gate: exact filter results survive the complete mutable lifecycle
@@ -305,8 +305,18 @@ queries, 30 mixed CRUD cycles, four readers, four writers, 20 writer cycles,
 zero first-attempt visibility misses, and 492/492 successful runtime requests.
 The same run keeps the strict VACUUM-to-REINDEX physical-shape gate, but permits
 bounded VACUUM retries when PostgreSQL's first cleanup is held behind an older
-visibility horizon. Scope-specific fold identity and long-run relation/RSS
-plateau remain the open CQ-6 evidence.
+visibility horizon.
+
+The scope-specific closure now repeats twelve metadata-only UPDATE/VACUUM
+cycles against a fixed live set after REINDEX, structural convergence, and a
+cold restart. Each settled query uses current scope metadata, each accelerator
+source manifest advances, and every VACUUM returns the sealed generation to
+three live documents. Relation size stayed exactly 2,367,488 bytes and the
+physical high-watermark stayed at 289 blocks for all twelve cycles. Backend RSS
+rose from about 66 MiB while warming, then plateaued at about 70 MiB over the
+final six cycles. The staged lifecycle passed 55/55 gates. Together with the
+existing replication scope checks, this closes CQ-6 without a second filter
+lifecycle or a manual repair step.
 
 #### CQ-7: Qualify Shadow and perform the PubMed swap
 

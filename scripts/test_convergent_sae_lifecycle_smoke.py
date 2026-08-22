@@ -940,12 +940,167 @@ def semantic_accelerator_is_ready(status: dict[str, Any]) -> bool:
         accelerator['present'] is True
         and accelerator['eligible'] is True
         and accelerator['state'] == 'ready'
+        and int(accelerator['source_manifest_id']) > 0
         and accelerator['forward_complete'] is True
         and int(accelerator['term_count']) > 0
         and int(accelerator['forward_chunk_count']) > 0
         and accelerator['tid_lookup_present'] is True
         and int(accelerator['tid_lookup_bytes']) > 0
     )
+
+
+def fetch_scope_plateau_footprint(
+    connection: psycopg.Connection[Any],
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_relation_size("
+            "'convergent_sae.docs_idx'::regclass), pg_backend_pid()"
+        )
+        row = cursor.fetchone()
+    if row is None:
+        raise AssertionError('scope plateau footprint returned no row')
+
+    status = fetch_status(connection)
+    if not is_converged(status):
+        raise AssertionError(
+            f'scope plateau observed a non-converged root: {status}'
+        )
+    rss_result = run(
+        ['ps', '-o', 'rss=', '-p', str(int(row[1]))],
+        check=False,
+    )
+    rss_kib = int(rss_result.stdout.strip() or '0')
+    primary = status['generation']['primary']
+    accelerator = status['generation']['semantic_accelerator']
+    return {
+        'relation_bytes': int(row[0]),
+        'physical_blocks': int(primary['physical_blocks']),
+        'backend_rss_bytes': rss_kib * 1024,
+        'generation': int(status['generation']['generation']),
+        'source_manifest_id': int(accelerator['source_manifest_id']),
+    }
+
+
+def run_scope_plateau_audit(
+    connection: psycopg.Connection[Any],
+    *,
+    cycles: int = 12,
+) -> dict[str, Any]:
+    observations: list[dict[str, Any]] = []
+    categories = ('scope-plateau-even', 'scope-plateau-odd')
+    with connection.cursor() as cursor:
+        cursor.execute('VACUUM (INDEX_CLEANUP ON) convergent_sae.docs')
+    maintain_until_converged(connection, expected_docs=3)
+    for cycle in range(cycles):
+        category = categories[cycle % len(categories)]
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'UPDATE convergent_sae.docs '
+                'SET categories = %s, source_name = %s, '
+                "published_on = DATE '2024-01-01' + %s "
+                'WHERE id = 2',
+                ([category], f'scope-source-{cycle % 3}', cycle),
+            )
+
+        immediate_hits = fetch_structured_filtered_hits(
+            connection,
+            INITIAL_ROWS[1][1],
+            {'categories': {'overlap': [category]}},
+            limit=1,
+            exact=True,
+        )
+        score_for_id(immediate_hits, 2)
+        update_phases, _update_status = maintain_until_converged(
+            connection,
+            expected_docs=None,
+        )
+
+        vacuum_phases: list[dict[str, Any]] = []
+        for _vacuum_attempt in range(4):
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    'VACUUM (INDEX_CLEANUP ON) convergent_sae.docs'
+                )
+            phases, vacuum_status = maintain_until_converged(
+                connection,
+                expected_docs=None,
+            )
+            vacuum_phases.extend(phases)
+            if int(vacuum_status['generation']['docs']) == 3:
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError(
+                'scope metadata retirement did not return to the fixed '
+                f'live set: status={vacuum_status}'
+            )
+        settled_hits = fetch_structured_filtered_hits(
+            connection,
+            INITIAL_ROWS[1][1],
+            {'categories': {'overlap': [category]}},
+            limit=1,
+            exact=True,
+            require_scope=True,
+        )
+        score_for_id(settled_hits, 2)
+        footprint = fetch_scope_plateau_footprint(connection)
+        footprint.update(
+            {
+                'cycle': cycle,
+                'category': category,
+                'update_maintenance_rounds': len(update_phases),
+                'vacuum_maintenance_rounds': len(vacuum_phases),
+            }
+        )
+        observations.append(footprint)
+
+    middle = observations[cycles // 3 : 2 * cycles // 3]
+    tail = observations[2 * cycles // 3 :]
+    relation_ceiling = max(
+        item['relation_bytes'] for item in middle
+    ) + 2 * 1024 * 1024
+    block_ceiling = max(
+        item['physical_blocks'] for item in middle
+    ) + 256
+    rss_ceiling = max(
+        item['backend_rss_bytes'] for item in middle
+    ) + 16 * 1024 * 1024
+    if max(item['relation_bytes'] for item in tail) > relation_ceiling:
+        raise AssertionError(
+            'scope metadata updates did not reach a relation-size plateau: '
+            f'observations={observations}'
+        )
+    if max(item['physical_blocks'] for item in tail) > block_ceiling:
+        raise AssertionError(
+            'scope metadata updates did not reach a block-count plateau: '
+            f'observations={observations}'
+        )
+    if max(item['backend_rss_bytes'] for item in tail) > rss_ceiling:
+        raise AssertionError(
+            'scope metadata updates did not reach a backend-RSS plateau: '
+            f'observations={observations}'
+        )
+    source_manifest_ids = [
+        item['source_manifest_id'] for item in observations
+    ]
+    if any(
+        current <= previous
+        for previous, current in zip(
+            source_manifest_ids,
+            source_manifest_ids[1:],
+        )
+    ):
+        raise AssertionError(
+            'scope metadata updates did not advance source identity: '
+            f'observations={observations}'
+        )
+    return {
+        'observations': observations,
+        'relation_ceiling_bytes': relation_ceiling,
+        'block_ceiling': block_ceiling,
+        'backend_rss_ceiling_bytes': rss_ceiling,
+    }
 
 
 def is_converged(status: dict[str, Any]) -> bool:
@@ -3672,6 +3827,10 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         gates['default_sae_same_transaction_visibility_is_exact'] = True
         gates['filter_scope_savepoint_and_abort_visibility_is_exact'] = True
 
+        scope_plateau = run_scope_plateau_audit(connection)
+        gates['filter_scope_tracks_the_current_source_manifest'] = True
+        gates['filter_scope_storage_and_backend_rss_reach_a_plateau'] = True
+
         evidence = {
             'initial_status': initial_status,
             'semantic_bmp_probe': bmp_probe,
@@ -3766,6 +3925,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 restarted_fallback_probe
             ),
             'same_transaction': same_transaction,
+            'scope_plateau': scope_plateau,
             'failed_touch_retry': failed_touch_retry,
             'owner_bm25_diagnostic_contract': (
                 owner_bm25_diagnostic_contract
