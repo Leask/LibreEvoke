@@ -32,6 +32,7 @@ class BenchmarkCase:
     sql: str
     expected_max_ms: float
     oracle_sql: str | None = None
+    rank_oracle_sql: str | None = None
 
 
 def parse_args() -> argparse.Namespace:
@@ -51,6 +52,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--timeout-ms', type=int, default=30_000)
     parser.add_argument('--only', action='append', default=[])
     parser.add_argument('--pubmed-index')
+    parser.add_argument(
+        '--verify-rank-oracle',
+        action='store_true',
+        help=(
+            'compare selected bounded JSON filters with the exact tid[] '
+            'ranking route'
+        ),
+    )
     parser.add_argument(
         '--ca-stress-document-id',
         default=CA_STRESS_DOCUMENT_ID,
@@ -122,6 +131,52 @@ def filter_oracle_sql(table_name: str, violation_sql: str) -> str:
     """
 
 
+def hit_signature_sql(hit_alias: str) -> str:
+    return f"""
+        COALESCE(
+            jsonb_agg(
+                jsonb_build_array(
+                    {hit_alias}.ctid::text,
+                    {hit_alias}.doc_id,
+                    encode(float4send({hit_alias}.score), 'hex')
+                )
+                ORDER BY {hit_alias}.score DESC, {hit_alias}.doc_id
+            ),
+            '[]'::jsonb
+        )
+    """
+
+
+def rank_oracle_sql(
+    table_name: str,
+    violation_sql: str,
+    allowed_search_sql: str,
+) -> str:
+    regclass_literal(table_name)
+    return f"""
+    WITH allowed AS MATERIALIZED (
+        SELECT COALESCE(
+            array_agg(source.ctid ORDER BY source.ctid),
+            ARRAY[]::tid[]
+        ) AS tids
+        FROM ONLY {table_name} AS source
+        WHERE NOT ({violation_sql})
+    ),
+    hits AS MATERIALIZED (
+        SELECT hit.*
+        FROM allowed
+        CROSS JOIN LATERAL {allowed_search_sql} AS hit
+    )
+    SELECT json_build_object(
+        'allowed_documents', (SELECT cardinality(tids) FROM allowed),
+        'hit_signature', (
+            SELECT {hit_signature_sql('hits')}
+            FROM hits
+        )
+    );
+    """
+
+
 def resolve_pubmed_index(args: argparse.Namespace) -> tuple[str, str]:
     if args.pubmed_index:
         regclass_literal(args.pubmed_index)
@@ -152,22 +207,34 @@ def timed_search_case(
     search_sql: str,
     table_name: str | None = None,
     violation_sql: str = 'FALSE',
+    allowed_search_sql: str | None = None,
     expected_max_ms: float,
 ) -> BenchmarkCase:
     oracle_sql = None
+    ranked_oracle_sql = None
     if table_name is not None:
         regclass_literal(table_name)
         oracle_sql = filter_oracle_sql(table_name, violation_sql)
+        if allowed_search_sql is not None:
+            ranked_oracle_sql = rank_oracle_sql(
+                table_name,
+                violation_sql,
+                allowed_search_sql,
+            )
         summary_sql = f"""
         SELECT
             count(*)::bigint AS hits,
-            count(*) FILTER (WHERE {violation_sql})::bigint AS violations
+            count(*) FILTER (WHERE {violation_sql})::bigint AS violations,
+            {hit_signature_sql('h')} AS hit_signature
         FROM hits AS h
         JOIN {table_name} AS source ON source.ctid = h.ctid
         """
     else:
-        summary_sql = """
-        SELECT count(*)::bigint AS hits, 0::bigint AS violations
+        summary_sql = f"""
+        SELECT
+            count(*)::bigint AS hits,
+            0::bigint AS violations,
+            {hit_signature_sql('hits')} AS hit_signature
         FROM hits
         """
     sql_text = f"""
@@ -186,13 +253,20 @@ def timed_search_case(
         'name', {sql_literal(name)},
         'hits', summary.hits,
         'violations', summary.violations,
+        'hit_signature', summary.hit_signature,
         'elapsed_ms', extract(
             epoch FROM clock_timestamp() - started.started_at
         ) * 1000.0
     )
     FROM started CROSS JOIN summary;
     """
-    return BenchmarkCase(name, sql_text, expected_max_ms, oracle_sql)
+    return BenchmarkCase(
+        name,
+        sql_text,
+        expected_max_ms,
+        oracle_sql,
+        ranked_oracle_sql,
+    )
 
 
 def field_search(
@@ -215,6 +289,24 @@ def field_search(
         arguments.append(json_literal(filters))
     arguments.append(str(k))
     return f'ii42_search({", ".join(arguments)})'
+
+
+def field_search_allowed(
+    index_name: str,
+    query_text: str,
+    fields: list[str],
+    weights: list[float],
+    allowed_tids_sql: str,
+    k: int = 50,
+) -> str:
+    field_sql = 'ARRAY[' + ','.join(sql_literal(item) for item in fields) + ']'
+    weight_sql = 'ARRAY[' + ','.join(str(item) for item in weights) + ']'
+    return (
+        'ii42_search('
+        f'{regclass_literal(index_name)}, {sql_literal(query_text)}, '
+        f'{field_sql}::text[], {weight_sql}::real[], '
+        f'{allowed_tids_sql}, {k})'
+    )
 
 
 def single_search(
@@ -361,6 +453,18 @@ def build_cases(
     arxiv_weights = [2.0, 1.0]
     pubmed_fields = ['title', 'abstract']
     pubmed_weights = [2.0, 1.0]
+    pubmed_category_filters = {
+        'publish_date': {
+            'range': {'gte': 20240101, 'lte': 20241231},
+        },
+        'categories': {'ilike_any': ['%cancer%']},
+    }
+    pubmed_category_violation = (
+        'source.publish_date < 20240101 OR '
+        'source.publish_date > 20241231 OR NOT EXISTS ('
+        'SELECT 1 FROM unnest(source.categories) AS item(value) '
+        "WHERE item.value ILIKE '%cancer%')"
+    )
     cases = [
         timed_search_case(
             name='arxiv_unfiltered',
@@ -511,19 +615,16 @@ def build_cases(
                 PUBMED_QUERY,
                 pubmed_fields,
                 pubmed_weights,
-                {
-                    'publish_date': {
-                        'range': {'gte': 20240101, 'lte': 20241231},
-                    },
-                    'categories': {'ilike_any': ['%cancer%']},
-                },
+                pubmed_category_filters,
             ),
             table_name='commons.data_pubmed',
-            violation_sql=(
-                'source.publish_date < 20240101 OR '
-                'source.publish_date > 20241231 OR NOT EXISTS ('
-                'SELECT 1 FROM unnest(source.categories) AS item(value) '
-                "WHERE item.value ILIKE '%cancer%')"
+            violation_sql=pubmed_category_violation,
+            allowed_search_sql=field_search_allowed(
+                pubmed_index,
+                PUBMED_QUERY,
+                pubmed_fields,
+                pubmed_weights,
+                'allowed.tids',
             ),
             expected_max_ms=500.0,
         ),
@@ -573,6 +674,7 @@ def summarize_attempts(
     case: BenchmarkCase,
     attempts: list[dict[str, Any]],
     oracle: dict[str, Any] | None = None,
+    rank_oracle: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     completed = [
         item for item in attempts if item.get('status') == 'completed'
@@ -609,6 +711,25 @@ def summarize_attempts(
             ),
         }
         summary['filter_oracle'] = oracle
+    if rank_oracle is not None:
+        expected_signature = rank_oracle['hit_signature']
+        observed_signatures = [
+            item.get('hit_signature')
+            for item in completed
+            if item.get('hit_signature') is not None
+        ]
+        rank_oracle = {
+            **rank_oracle,
+            'native_hit_signatures': observed_signatures,
+            'passed': bool(
+                len(observed_signatures) == len(completed)
+                and all(
+                    signature == expected_signature
+                    for signature in observed_signatures
+                )
+            ),
+        }
+        summary['rank_oracle'] = rank_oracle
     if elapsed:
         summary['first_ms'] = elapsed[0]
         summary['warm'] = {
@@ -625,6 +746,7 @@ def summarize_attempts(
         and warm
         and statistics.median(warm) <= case.expected_max_ms
         and (oracle is None or oracle['passed'])
+        and (rank_oracle is None or rank_oracle['passed'])
     )
     return summary
 
@@ -635,8 +757,14 @@ def run_case(
 ) -> dict[str, Any]:
     attempts: list[dict[str, Any]] = []
     oracle = None
+    rank_oracle = None
     if case.oracle_sql is not None:
         oracle = query_json(args, case.oracle_sql)
+    if (
+        getattr(args, 'verify_rank_oracle', False)
+        and case.rank_oracle_sql is not None
+    ):
+        rank_oracle = query_json(args, case.rank_oracle_sql)
     sql_text = (
         f"SET statement_timeout = '{args.timeout_ms}ms';\n"
         + case.sql
@@ -689,7 +817,7 @@ def run_case(
             'wall_ms': wall_ms,
         })
         attempts.append(payload)
-    return summarize_attempts(case, attempts, oracle)
+    return summarize_attempts(case, attempts, oracle, rank_oracle)
 
 
 def collect_environment(

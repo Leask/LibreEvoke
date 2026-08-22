@@ -76,6 +76,34 @@ def test_matrix_uses_exact_subset_filter_contract() -> None:
     assert category.oracle_sql is not None
     assert 'count(*)::bigint' in category.oracle_sql
     assert 'NOT EXISTS' in category.oracle_sql
+    assert category.rank_oracle_sql is not None
+    assert 'array_agg(source.ctid ORDER BY source.ctid)' in (
+        category.rank_oracle_sql
+    )
+    assert 'allowed.tids' in category.rank_oracle_sql
+
+
+def test_rank_oracle_rejects_result_mismatch() -> None:
+    module = load_module()
+    case = module.BenchmarkCase('example', 'SELECT 1', 100.0)
+    signature = [['(0,1)', 1, '3f800000']]
+    summary = module.summarize_attempts(
+        case,
+        [{
+            'status': 'completed',
+            'elapsed_ms': 80.0,
+            'violations': 0,
+            'hit_signature': signature,
+        }],
+        rank_oracle={
+            'allowed_documents': 1,
+            'hit_signature': [['(0,2)', 2, '3f800000']],
+        },
+    )
+
+    assert summary['rank_oracle']['passed'] is False
+    assert summary['rank_oracle']['native_hit_signatures'] == [signature]
+    assert summary['passed'] is False
 
 
 def test_filter_oracle_rejects_native_membership_mismatch() -> None:
