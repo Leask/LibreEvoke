@@ -60,6 +60,7 @@ typedef struct ii42_page_query_stats
     uint64 zero_score_heap_peak;
     uint32 query_term_count;
     uint32 query_run_count;
+    uint32 visibility_rank_attempts;
     uint32 query_df_pruned_term_count;
     uint32 query_error_budget_pruned_term_count;
     uint32 max_document_block_records;

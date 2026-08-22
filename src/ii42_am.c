@@ -44505,6 +44505,10 @@ ii42_am_page_native_stats_accumulate(
     );
     total->query_term_count = attempt->query_term_count;
     total->query_run_count = attempt->query_run_count;
+    total->visibility_rank_attempts = ii42_u32_saturating_add(
+        total->visibility_rank_attempts,
+        attempt->visibility_rank_attempts
+    );
     total->query_df_pruned_term_count = Max(
         total->query_df_pruned_term_count,
         attempt->query_df_pruned_term_count
@@ -45029,6 +45033,7 @@ ii42_am_try_shared_resident_fold_search(
     size_t rank_limit;
     size_t rank_max;
     size_t visible = 0;
+    uint32 visibility_rank_attempts = 0;
     bool visibility_started = false;
     bool scoring_failed = false;
     bool success = false;
@@ -45107,6 +45112,10 @@ ii42_am_try_shared_resident_fold_search(
                 ii42_blockmax_stats attempt_stats = {0};
                 ii42_status status;
 
+                visibility_rank_attempts = ii42_u32_saturating_add(
+                    visibility_rank_attempts,
+                    1
+                );
                 status = ii42_am_resident_fold_topk(
                     &view,
                     effective_query_ids,
@@ -45218,6 +45227,7 @@ resident_done:
     memset(trace_out, 0, sizeof(*trace_out));
     trace_out->visible_document_count = rank_max;
     trace_out->query.query_term_count = query_len;
+    trace_out->query.visibility_rank_attempts = visibility_rank_attempts;
     trace_out->query.shared_resident_fold_query_path = true;
     trace_out->query.blocks_considered = total_stats.blocks_considered;
     trace_out->query.blocks_scored = total_stats.blocks_scored;
@@ -45907,6 +45917,7 @@ ii42_am_prepare_page_native_filtered_search_state_at_root(
                     &cleanup->ranked,
                     &attempt_stats
                 );
+                attempt_stats.visibility_rank_attempts = 1;
                 if (status != II42_OK)
                 {
                     ereport(
@@ -46336,6 +46347,14 @@ ii42_am_semantic_query_trace_finish(
             failed_prefix_trace->memory_bytes;
     }
     ii42_am_last_semantic_query_trace.query = *query;
+    if (failed_prefix_trace != NULL)
+    {
+        ii42_am_last_semantic_query_trace.query.visibility_rank_attempts =
+            ii42_u32_saturating_add(
+                query->visibility_rank_attempts,
+                failed_prefix_trace->query.visibility_rank_attempts
+            );
+    }
     strlcpy(
         ii42_am_last_semantic_query_trace.query_route,
         route,
@@ -47008,6 +47027,7 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
         "\"sql_filter_residual\":%s,"
         "\"allowed_documents\":\"" UINT64_FORMAT "\","
         "\"memory_bytes\":\"" UINT64_FORMAT "\","
+        "\"visibility_rank_attempts\":%u,"
         "\"query_term_count\":%u,"
         "\"query_run_count\":%u,"
         "\"accelerator_attempted\":%s,"
@@ -47066,6 +47086,7 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
             : "false",
         ii42_am_last_semantic_query_trace.allowed_documents,
         ii42_am_last_semantic_query_trace.memory_bytes,
+        ii42_am_last_semantic_query_trace.query.visibility_rank_attempts,
         ii42_am_last_semantic_query_trace.query.query_term_count,
         ii42_am_last_semantic_query_trace.query.query_run_count,
         ii42_am_last_semantic_query_trace.query

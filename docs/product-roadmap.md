@@ -217,7 +217,7 @@ must close the following items before CQ-3 through CQ-8 can complete:
 - [x] `CQ-3D`: make filtered zero-score completion bounded by `k`, including
   linked-L0 queries. It must not allocate, load, and sort every allowed
   document merely to fill a short result.
-- [ ] `CQ-7A`: account for or reuse every visibility retry. Repeated rank-limit
+- [x] `CQ-7A`: account for or reuse every visibility retry. Repeated rank-limit
   attempts must be visible in trace work and must not silently repeat an entire
   global scorer under stale/dead tuple pressure.
 - [x] `CQ-8A`: remove the unreachable filtered resident-fold branch and any
@@ -316,6 +316,28 @@ explicitly restricted to unfiltered queries. Filtered search continues through
 the same page-native exact scorer and no compatibility or replacement route
 was introduced. The helper itself is now unfiltered-only: its unreachable
 filter parameter and filtered scorer branch were removed as well.
+
+`CQ-3B` has prior bounded-algorithm evidence, but not yet the required scale
+evidence. The fixed 648-query FIQA run in
+[semantic-accelerator-bounded-execution.md](performance/semantic-accelerator-bounded-execution.md)
+shows that a 14,400-counter weighted Space-Saving summary keeps about 1.05 MiB
+of corpus-independent state, with mean exact O@100 0.998688 and unchanged
+NDCG@10, Recall@100, and MRR@20. Its minimum O@100 is still 0.81 and its p50 is
+about 111 ms versus 61 ms for exact packed scoring, so it remains a large-root
+qualification candidate rather than a new default. The current Shadow root
+must compare accumulated and summarized residual routes with the same query
+set before this item can close; a small-corpus metric match does not justify a
+silent approximation on PubMed-scale residual competition.
+
+`CQ-7A` passed on 2026-08-22. Every page-native and shared-resident scorer call
+now increments a saturating `visibility_rank_attempts` counter. Physical work
+from each page-native attempt was already accumulated; the trace now also
+combines attempts spent by a failed ranked-prefix proof with attempts in the
+final subset scorer. This makes MVCC-driven rank-limit expansion explicit
+instead of reporting only the last attempt. The fresh staged real-model
+lifecycle passed 60/60 gates; its structured-filter probe reported two
+visibility attempts, exactly one failed ranked-prefix attempt plus one final
+exact subset-scoring attempt.
 
 Architectural decision: filtering must be a first-class input to the scorer,
 not a post-filter over a global ranked prefix. The current exact-BMP product

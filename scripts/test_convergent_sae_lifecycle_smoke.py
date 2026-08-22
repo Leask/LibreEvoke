@@ -2923,6 +2923,9 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             or structured_query_trace.get('scope_resolved_predicates') != 2
             or structured_query_trace.get('sql_filter_residual') is not False
             or int(structured_query_trace.get('allowed_documents', -1)) != 1
+            or int(
+                structured_query_trace.get('visibility_rank_attempts', 0)
+            ) < 1
         ):
             raise AssertionError(
                 'structured query telemetry does not describe the native '
@@ -2930,6 +2933,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             )
         evidence['structured_query_trace'] = structured_query_trace
         gates['structured_filter_route_is_observable'] = True
+        gates['visibility_rank_attempts_are_observable'] = True
         if (
             structured_query_trace.get('ranked_prefix_probe_attempts') != 1
             or int(

@@ -2884,10 +2884,10 @@ def check_c_contract(errors: list[str]) -> None:
             f'{CORE_HEADER_PATH.name}: u32 saturation does not have one '
             'declaration'
         )
-    if source.count(f'{saturating_add}(') != 2:
+    if source.count(f'{saturating_add}(') != 5:
         errors.append(
             f'{AM_SOURCE_PATH.name}: u32 saturation caller count changed '
-            'from 2'
+            'from 5'
         )
     if meta_source.count(f'{saturating_add}(') != 4:
         errors.append(
@@ -5371,6 +5371,7 @@ def check_lifecycle_smoke(errors: list[str]) -> None:
         'multicolumn_sae_supports_fused_and_field_aware_modes',
         'semantic_bmp_survives_immediate_crash_recovery',
         'page_native_exact_route_survives_cold_restart',
+        'visibility_rank_attempts_are_observable',
     ):
         if gate not in convergent_sae_smoke:
             errors.append(

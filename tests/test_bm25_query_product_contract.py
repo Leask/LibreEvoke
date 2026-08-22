@@ -795,6 +795,7 @@ def test_scope_ilike_work_limit_is_exposed_in_query_trace() -> None:
     assert '\\"semantic_bmp_direct_flat_filtered\\"' in am
     assert '\\"document_block_reads\\"' in am
     assert '\\"memory_bytes\\"' in am
+    assert '\\"visibility_rank_attempts\\"' in am
     assert '\\"ranked_prefix_probe_attempts\\"' in am
     assert '\\"ranked_prefix_probe_documents_examined\\"' in am
     assert '\\"ranked_prefix_probe_postings_examined\\"' in am
@@ -802,6 +803,27 @@ def test_scope_ilike_work_limit_is_exposed_in_query_trace() -> None:
     assert (
         'ii42_am_last_semantic_query_trace.memory_bytes = memory_bytes;'
         in am
+    )
+
+
+def test_page_native_visibility_retries_are_accounted() -> None:
+    query_path = function_body(
+        'ii42_am_prepare_page_native_filtered_search_state_at_root',
+        'ii42_am_prepare_page_native_search_state_at_root',
+    )
+    accumulator = function_body(
+        'ii42_am_page_native_stats_accumulate',
+        'ii42_am_page_native_memory_estimate',
+    )
+
+    assert 'attempt_stats.visibility_rank_attempts = 1;' in query_path
+    assert (
+        'total->visibility_rank_attempts = ii42_u32_saturating_add('
+        in accumulator
+    )
+    assert (
+        'failed_prefix_trace->query.visibility_rank_attempts'
+        in AM
     )
 
 
