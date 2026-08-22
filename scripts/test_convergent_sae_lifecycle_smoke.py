@@ -1336,37 +1336,48 @@ def setup(
 ) -> None:
     with connection.cursor() as cursor:
         cursor.execute('CREATE EXTENSION ii42')
+        cursor.execute('CREATE EXTENSION pg_trgm')
         cursor.execute('CREATE SCHEMA convergent_sae')
+        cursor.execute(
+            'CREATE FUNCTION convergent_sae.array_search_text(text[]) '
+            'RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$ '
+            "SELECT array_to_string(COALESCE($1, ARRAY[]::text[]), ' ') "
+            '$$'
+        )
         cursor.execute(
             'CREATE TABLE convergent_sae.docs ('
             'id int PRIMARY KEY, '
             'body text NOT NULL, '
             'revision int NOT NULL DEFAULT 0, '
             "categories text[] NOT NULL DEFAULT ARRAY['general']::text[], "
+            'tags text[], '
             "source_name text NOT NULL DEFAULT '', "
             "published_on date NOT NULL DEFAULT DATE '2024-01-01'"
             ') WITH (fillfactor = 50)'
         )
         cursor.executemany(
             'INSERT INTO convergent_sae.docs '
-            '(id, body, categories, source_name, published_on) '
-            'VALUES (%s, %s, %s, %s, %s)',
+            '(id, body, categories, tags, source_name, published_on) '
+            'VALUES (%s, %s, %s, %s, %s, %s)',
             (
                 (
                     *INITIAL_ROWS[0],
                     ['database', 'systems'],
+                    ['data', 'base', '数据库'],
                     'NVIDIA Research',
                     '2024-01-15',
                 ),
                 (
                     *INITIAL_ROWS[1],
                     ['retrieval'],
+                    None,
                     'PostgreSQL Journal',
                     '2024-02-15',
                 ),
                 (
                     *INITIAL_ROWS[2],
                     ['archive'],
+                    ['historical', 'archive'],
                     'Archive Proceedings',
                     '2024-03-15',
                 ),
@@ -1383,6 +1394,11 @@ def setup(
         cursor.execute(
             'CREATE INDEX docs_categories_idx '
             'ON convergent_sae.docs USING gin (categories)'
+        )
+        cursor.execute(
+            'CREATE INDEX docs_tags_text_idx ON convergent_sae.docs '
+            'USING gin (convergent_sae.array_search_text(tags) '
+            'gin_trgm_ops) WHERE cardinality(tags) > 0'
         )
         cursor.execute(
             'CREATE FUNCTION convergent_sae.test_query_page_native_topk('
@@ -2377,6 +2393,18 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 {'categories': {'ilike_any': ['%base%', '%archive%']}},
                 [1, 3],
             ),
+            'array_ilike_residual': (
+                {'tags': {'ilike_any': ['%base%', '%archive%']}},
+                [1, 3],
+            ),
+            'array_ilike_residual_empty': (
+                {'tags': {'ilike_any': []}},
+                [],
+            ),
+            'array_ilike_residual_unicode': (
+                {'tags': {'ilike_any': ['%数据%']}},
+                [1],
+            ),
             'range_and_overlap': (
                 {
                     'id': {'range': {'gte': 1, 'lte': 2}},
@@ -2422,7 +2450,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 connection,
                 INITIAL_ROWS[0][1],
                 filters,
-                limit=len(allowed_ids),
+                limit=max(len(allowed_ids), 1),
                 exact=True,
             )
             if not same_hits(expected, observed):
@@ -2511,6 +2539,19 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         evidence['partial_scope_trace'] = partial_scope_trace
         gates['structured_filter_preserves_partial_native_scope'] = True
         gates['structured_filter_intersects_independent_ranges'] = True
+        cross_element_hits = fetch_structured_filtered_hits(
+            connection,
+            INITIAL_ROWS[0][1],
+            {'tags': {'ilike': '%a b%'}},
+            limit=3,
+            exact=True,
+        )
+        if cross_element_hits:
+            raise AssertionError(
+                'array trigram candidate bypassed element-level exactness: '
+                f'{cross_element_hits}'
+            )
+        gates['array_trigram_candidate_preserves_element_exactness'] = True
         observed = fetch_structured_filtered_hits(
             connection,
             INITIAL_ROWS[0][1],

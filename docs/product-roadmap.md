@@ -106,22 +106,28 @@ telemetry explains every fallback. No ranking behavior changes in this step.
 
 #### CQ-2: Repair array and text filter candidate construction
 
-- [ ] Replace the PubMed category path that currently expands
+- [x] Replace the PubMed category path that currently expands
   `unnest(categories)` across the heap. Prefer current-root scope metadata; use
   an indexable SQL residual only when native scope cannot represent the exact
   operation.
-- [ ] Apply the same rule to arXiv organizations and PubMed journal/category
+- [x] Apply the same rule to arXiv organizations and PubMed journal/category
   `ilike_any`: candidate generation must use a native scope or an expression
   that matches the deployed PostgreSQL index, followed by an exact residual.
-- [ ] Keep array element semantics exact. Concatenated text may generate
+- [x] Keep array element semantics exact. Concatenated text may generate
   candidates, but it cannot be the final membership authority when it changes
   element boundaries.
-- [ ] Add selective, medium, broad, empty, NULL, and Unicode cases. Include
+- [x] Add selective, medium, broad, empty, NULL, and Unicode cases. Include
   multiple patterns and combinations with date filters.
 
 Completion gate: no category or organization benchmark times out, no false
 positive reaches ranking, and a broad pattern has an explicit bounded route
 rather than a heap-wide element expansion.
+
+Shadow evidence on the candidate binary: broad arXiv organization filtering
+resolved natively at about 930-940 ms warm with 873,163 allowed documents.
+PubMed date plus category stopped timing out and completed at about 1.29-1.31
+seconds warm with 51,033 exact allowed documents. Its remaining 94 MB of
+forward-row reads belongs to CQ-3 route selection, not filter construction.
 
 #### CQ-3: Select an exact scoring route from measured work
 

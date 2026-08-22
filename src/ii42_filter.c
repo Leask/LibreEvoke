@@ -29,6 +29,9 @@
 #define II42_FILTER_SCOPE_RANGE_MAX_VALUES 262144U
 #define II42_FILTER_SCOPE_RANGE_MAX_DICTIONARY_BYTES (16U * 1024U * 1024U)
 #define II42_FILTER_SCOPE_ILIKE_MAX_COMPARISONS UINT64_C(4194304)
+#define II42_FILTER_SCOPE_ILIKE_VALUE_WINDOW 4096U
+#define II42_FILTER_SCOPE_ILIKE_DICTIONARY_WINDOW_BYTES \
+    (4U * 1024U * 1024U)
 
 static char *
 ii42_filter_json_key(const JsonbValue *value)
@@ -392,6 +395,90 @@ ii42_filter_append_range(
     }
 }
 
+static char *
+ii42_filter_find_array_trigram_expression(
+    Relation heap_relation,
+    AttrNumber attribute_number,
+    char **predicate_out
+)
+{
+    static const char query[] =
+        "SELECT pg_catalog.pg_get_expr(i.indexprs, i.indrelid, true), "
+        "pg_catalog.pg_get_expr(i.indpred, i.indrelid, true) "
+        "FROM pg_catalog.pg_index AS i "
+        "JOIN pg_catalog.pg_class AS index_relation "
+        "ON index_relation.oid = i.indexrelid "
+        "JOIN pg_catalog.pg_am AS access_method "
+        "ON access_method.oid = index_relation.relam "
+        "JOIN pg_catalog.pg_opclass AS operator_class "
+        "ON operator_class.oid = i.indclass[0] "
+        "WHERE i.indrelid = $1 "
+        "AND i.indisvalid AND i.indisready AND i.indislive "
+        "AND i.indnkeyatts = 1 AND i.indexprs IS NOT NULL "
+        "AND access_method.amname = 'gin' "
+        "AND operator_class.opcname = 'gin_trgm_ops' "
+        "AND EXISTS ("
+        "SELECT 1 FROM pg_catalog.pg_depend AS dependency "
+        "WHERE dependency.classid = 'pg_catalog.pg_class'::regclass "
+        "AND dependency.objid = i.indexrelid "
+        "AND dependency.refclassid = 'pg_catalog.pg_class'::regclass "
+        "AND dependency.refobjid = i.indrelid "
+        "AND dependency.refobjsubid = $2) "
+        "AND NOT EXISTS ("
+        "SELECT 1 FROM pg_catalog.pg_depend AS dependency "
+        "WHERE dependency.classid = 'pg_catalog.pg_class'::regclass "
+        "AND dependency.objid = i.indexrelid "
+        "AND dependency.refclassid = 'pg_catalog.pg_class'::regclass "
+        "AND dependency.refobjid = i.indrelid "
+        "AND dependency.refobjsubid <> 0 "
+        "AND dependency.refobjsubid <> $2) "
+        "ORDER BY i.indexrelid LIMIT 1";
+    Oid parameter_types[2] = {OIDOID, INT2OID};
+    Datum parameter_values[2] = {
+        ObjectIdGetDatum(RelationGetRelid(heap_relation)),
+        Int16GetDatum(attribute_number),
+    };
+    char parameter_nulls[2] = {' ', ' '};
+    char *expression = NULL;
+    int status;
+
+    *predicate_out = NULL;
+    status = SPI_execute_with_args(
+        query,
+        lengthof(parameter_types),
+        parameter_types,
+        parameter_values,
+        parameter_nulls,
+        true,
+        1
+    );
+    if (status != SPI_OK_SELECT)
+    {
+        ereport(
+            ERROR,
+            (errmsg("could not inspect ii42 filter support indexes"))
+        );
+    }
+    if (SPI_processed == 1)
+    {
+        expression = SPI_getvalue(
+            SPI_tuptable->vals[0],
+            SPI_tuptable->tupdesc,
+            1
+        );
+        *predicate_out = SPI_getvalue(
+            SPI_tuptable->vals[0],
+            SPI_tuptable->tupdesc,
+            2
+        );
+    }
+    if (SPI_tuptable != NULL)
+    {
+        SPI_freetuptable(SPI_tuptable);
+    }
+    return expression;
+}
+
 static void
 ii42_filter_append_predicate(
     StringInfo query,
@@ -412,6 +499,8 @@ ii42_filter_append_predicate(
     char *column_literal;
     char *operation_literal;
     char *json_expression;
+    char *array_candidate_expression = NULL;
+    char *array_candidate_predicate = NULL;
 
     attribute_number = get_attnum(RelationGetRelid(heap_relation), column);
     if (attribute_number <= 0)
@@ -470,6 +559,15 @@ ii42_filter_append_predicate(
             );
         }
         string_array = element_type != InvalidOid;
+        if (string_array)
+        {
+            array_candidate_expression =
+                ii42_filter_find_array_trigram_expression(
+                    heap_relation,
+                    attribute_number,
+                    &array_candidate_predicate
+                );
+        }
     }
 
     quoted_column = quote_identifier(column);
@@ -557,6 +655,24 @@ ii42_filter_append_predicate(
         ii42_filter_require_string(operand, column, operation);
         if (string_array)
         {
+            appendStringInfoChar(query, '(');
+            if (array_candidate_expression != NULL)
+            {
+                if (array_candidate_predicate != NULL)
+                {
+                    appendStringInfo(
+                        query,
+                        "(%s) AND ",
+                        array_candidate_predicate
+                    );
+                }
+                appendStringInfo(
+                    query,
+                    "(%s)::text ILIKE (%s #>> '{}') AND ",
+                    array_candidate_expression,
+                    json_expression
+                );
+            }
             appendStringInfo(
                 query,
                 "EXISTS (SELECT 1 FROM unnest(source.%s) AS "
@@ -565,6 +681,7 @@ ii42_filter_append_predicate(
                 quoted_column,
                 json_expression
             );
+            appendStringInfoChar(query, ')');
         }
         else
         {
@@ -587,6 +704,26 @@ ii42_filter_append_predicate(
         {
             if (string_array)
             {
+                appendStringInfoChar(query, '(');
+                if (array_candidate_expression != NULL)
+                {
+                    if (array_candidate_predicate != NULL)
+                    {
+                        appendStringInfo(
+                            query,
+                            "(%s) AND ",
+                            array_candidate_predicate
+                        );
+                    }
+                    appendStringInfo(
+                        query,
+                        "(%s)::text ILIKE ANY (ARRAY(SELECT "
+                        "item.value #>> '{}' FROM jsonb_array_elements(%s) "
+                        "AS item(value))) AND ",
+                        array_candidate_expression,
+                        json_expression
+                    );
+                }
                 appendStringInfo(
                     query,
                     "EXISTS (SELECT 1 FROM unnest(source.%s) AS "
@@ -596,6 +733,7 @@ ii42_filter_append_predicate(
                     quoted_column,
                     json_expression
                 );
+                appendStringInfoChar(query, ')');
             }
             else
             {
@@ -627,6 +765,14 @@ ii42_filter_append_predicate(
     pfree(json_expression);
     pfree(operation_literal);
     pfree(column_literal);
+    if (array_candidate_predicate != NULL)
+    {
+        pfree(array_candidate_predicate);
+    }
+    if (array_candidate_expression != NULL)
+    {
+        pfree(array_candidate_expression);
+    }
 }
 
 static char *
@@ -806,7 +952,7 @@ ii42_filter_collect_tid_keys(
     char parameter_nulls[1] = {' '};
     SPIPlanPtr plan = NULL;
     Portal portal = NULL;
-    char *query;
+    char *query = NULL;
     uint64 *keys = NULL;
     size_t capacity = 0;
     size_t count = 0;
@@ -827,7 +973,6 @@ ii42_filter_collect_tid_keys(
     }
     *keys_out = NULL;
     *key_count_out = 0;
-    query = ii42_filter_build_query(heap_relation, filters, false);
     parameter_values[0] = JsonbPGetDatum(filters);
 
     PG_TRY();
@@ -839,6 +984,14 @@ ii42_filter_collect_tid_keys(
             ereport(ERROR, (errmsg("SPI_connect failed: %d", status)));
         }
         spi_connected = true;
+        {
+            MemoryContext previous_context = MemoryContextSwitchTo(
+                caller_context
+            );
+
+            query = ii42_filter_build_query(heap_relation, filters, false);
+            MemoryContextSwitchTo(previous_context);
+        }
         plan = SPI_prepare(query, 1, parameter_types);
         if (plan == NULL)
         {
@@ -936,12 +1089,18 @@ ii42_filter_collect_tid_keys(
         {
             pfree(keys);
         }
-        pfree(query);
+        if (query != NULL)
+        {
+            pfree(query);
+        }
         PG_RE_THROW();
     }
     PG_END_TRY();
 
-    pfree(query);
+    if (query != NULL)
+    {
+        pfree(query);
+    }
     if (count > 1)
     {
         size_t unique_count = 1;
@@ -984,8 +1143,9 @@ ii42_filter_match_tid_candidates(
     Datum *candidate_datums;
     ArrayType *candidate_array;
     SPIPlanPtr plan = NULL;
-    char *query;
+    char *query = NULL;
     bool spi_connected = false;
+    MemoryContext caller_context = CurrentMemoryContext;
 
     if (heap_relation == NULL || filters == NULL ||
         candidate_tids == NULL || candidate_count == 0 ||
@@ -1017,7 +1177,6 @@ ii42_filter_match_tid_candidates(
         false,
         TYPALIGN_SHORT
     );
-    query = ii42_filter_build_query(heap_relation, filters, true);
     parameter_values[0] = JsonbPGetDatum(filters);
     parameter_values[1] = PointerGetDatum(candidate_array);
 
@@ -1030,6 +1189,14 @@ ii42_filter_match_tid_candidates(
             ereport(ERROR, (errmsg("SPI_connect failed: %d", status)));
         }
         spi_connected = true;
+        {
+            MemoryContext previous_context = MemoryContextSwitchTo(
+                caller_context
+            );
+
+            query = ii42_filter_build_query(heap_relation, filters, true);
+            MemoryContextSwitchTo(previous_context);
+        }
         plan = SPI_prepare(query, 2, parameter_types);
         if (plan == NULL)
         {
@@ -1102,14 +1269,20 @@ ii42_filter_match_tid_candidates(
         {
             SPI_finish();
         }
-        pfree(query);
+        if (query != NULL)
+        {
+            pfree(query);
+        }
         pfree(candidate_array);
         pfree(candidate_datums);
         PG_RE_THROW();
     }
     PG_END_TRY();
 
-    pfree(query);
+    if (query != NULL)
+    {
+        pfree(query);
+    }
     pfree(candidate_array);
     pfree(candidate_datums);
 }
@@ -2112,13 +2285,12 @@ ii42_filter_scope_add_ilike(
     uint8 *dictionary = NULL;
     uint8 *matched_entries = NULL;
     uint32 pattern_count = 0;
-    uint64 metadata_size;
-    uint64 dictionary_start = 0;
-    uint64 dictionary_end = 0;
     Oid comparison_type;
     char type_category;
     bool type_preferred;
     uint8 kind;
+    MemoryContext caller_context = CurrentMemoryContext;
+    MemoryContext value_context = NULL;
     bool supported = false;
 
     if (scope_column->heap_attribute >
@@ -2220,131 +2392,178 @@ ii42_filter_scope_add_ilike(
     {
         goto cleanup;
     }
-    if (scope_column->value_count > II42_FILTER_SCOPE_RANGE_MAX_VALUES)
-    {
-        goto cleanup;
-    }
-    metadata_size = (uint64) scope_column->value_count *
-        II42_SCOPE_VALUE_ENTRY_SIZE;
-    if (metadata_size > MaxAllocSize)
-    {
-        goto cleanup;
-    }
-    metadata = palloc((Size) metadata_size);
+    metadata = palloc(
+        (Size) II42_FILTER_SCOPE_ILIKE_VALUE_WINDOW *
+            II42_SCOPE_VALUE_ENTRY_SIZE
+    );
     entries = palloc(
-        sizeof(*entries) * (Size) scope_column->value_count
+        (Size) II42_FILTER_SCOPE_ILIKE_VALUE_WINDOW * sizeof(*entries)
     );
-    ii42_filter_scope_read(
-        reader,
-        II42_SCOPE_HEADER_SIZE +
-            (uint64) reader->header.column_count *
-                II42_SCOPE_COLUMN_ENTRY_SIZE +
-            (uint64) scope_column->first_value *
-                II42_SCOPE_VALUE_ENTRY_SIZE,
-        metadata_size,
-        metadata
+    matched_entries = palloc(
+        (Size) II42_FILTER_SCOPE_ILIKE_VALUE_WINDOW
     );
-    for (uint32 value = 0; value < scope_column->value_count; value++)
+    value_context = AllocSetContextCreate(
+        caller_context,
+        "ii42 scope ILIKE value",
+        ALLOCSET_SMALL_SIZES
+    );
+    for (uint32 first_value = 0;
+         first_value < scope_column->value_count;)
     {
-        ii42_status status = ii42_scope_value_entry_deserialize_one(
-            metadata + (Size) value * II42_SCOPE_VALUE_ENTRY_SIZE,
-            II42_SCOPE_VALUE_ENTRY_SIZE,
-            &reader->header,
-            scope_column->first_value + value,
-            &entries[value]
+        uint32 window_count = Min(
+            II42_FILTER_SCOPE_ILIKE_VALUE_WINDOW,
+            scope_column->value_count - first_value
         );
+        uint64 dictionary_start;
+        uint64 dictionary_end;
 
-        if (status != II42_OK ||
-            entries[value].column_index != column_index ||
-            entries[value].kind != kind)
+        for (;;)
         {
-            ereport(ERROR, (errmsg("invalid ii42 scope ILIKE metadata")));
-        }
-        if (value == 0)
-        {
-            dictionary_start = entries[value].value_offset;
-            dictionary_end = dictionary_start;
-        }
-        if (entries[value].value_offset != dictionary_end ||
-            entries[value].value_size >
-                reader->header.dictionary_size - dictionary_end)
-        {
-            ereport(ERROR, (errmsg("invalid ii42 scope ILIKE dictionary")));
-        }
-        dictionary_end += entries[value].value_size;
-    }
-    if (dictionary_end < dictionary_start ||
-        dictionary_end - dictionary_start >
-            II42_FILTER_SCOPE_RANGE_MAX_DICTIONARY_BYTES ||
-        dictionary_end - dictionary_start > MaxAllocSize)
-    {
-        goto cleanup;
-    }
-    dictionary = palloc(Max(
-        (Size) (dictionary_end - dictionary_start),
-        (Size) 1
-    ));
-    matched_entries = palloc0((Size) scope_column->value_count);
-    if (dictionary_end > dictionary_start)
-    {
-        ii42_filter_scope_read(
-            reader,
-            reader->header.dictionary_offset + dictionary_start,
-            dictionary_end - dictionary_start,
-            dictionary
-        );
-    }
-    for (uint32 value = 0; value < scope_column->value_count; value++)
-    {
-        text *candidate = cstring_to_text_with_len(
-            (const char *) dictionary +
-                entries[value].value_offset - dictionary_start,
-            entries[value].value_size
-        );
+            uint64 metadata_size =
+                (uint64) window_count * II42_SCOPE_VALUE_ENTRY_SIZE;
 
-        for (uint32 pattern = 0; pattern < pattern_count; pattern++)
-        {
-            if (DatumGetBool(DirectFunctionCall2Coll(
-                    texticlike,
-                    attribute->attcollation,
-                    PointerGetDatum(candidate),
-                    PointerGetDatum(patterns[pattern]))))
+            ii42_filter_scope_read(
+                reader,
+                II42_SCOPE_HEADER_SIZE +
+                    (uint64) reader->header.column_count *
+                        II42_SCOPE_COLUMN_ENTRY_SIZE +
+                    (uint64) (scope_column->first_value + first_value) *
+                        II42_SCOPE_VALUE_ENTRY_SIZE,
+                metadata_size,
+                metadata
+            );
+            dictionary_start = 0;
+            dictionary_end = 0;
+            for (uint32 value = 0; value < window_count; value++)
             {
-                matched_entries[value] = 1;
+                ii42_status status =
+                    ii42_scope_value_entry_deserialize_one(
+                        metadata +
+                            (Size) value * II42_SCOPE_VALUE_ENTRY_SIZE,
+                        II42_SCOPE_VALUE_ENTRY_SIZE,
+                        &reader->header,
+                        scope_column->first_value + first_value + value,
+                        &entries[value]
+                    );
+
+                if (status != II42_OK ||
+                    entries[value].column_index != column_index ||
+                    entries[value].kind != kind)
+                {
+                    ereport(
+                        ERROR,
+                        (errmsg("invalid ii42 scope ILIKE metadata"))
+                    );
+                }
+                if (value == 0)
+                {
+                    dictionary_start = entries[value].value_offset;
+                    dictionary_end = dictionary_start;
+                }
+                if (entries[value].value_offset != dictionary_end ||
+                    entries[value].value_size >
+                        reader->header.dictionary_size - dictionary_end)
+                {
+                    ereport(
+                        ERROR,
+                        (errmsg("invalid ii42 scope ILIKE dictionary"))
+                    );
+                }
+                dictionary_end += entries[value].value_size;
+            }
+            if (dictionary_end < dictionary_start)
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("invalid ii42 scope ILIKE dictionary"))
+                );
+            }
+            if (dictionary_end - dictionary_start <=
+                    II42_FILTER_SCOPE_ILIKE_DICTIONARY_WINDOW_BYTES ||
+                window_count == 1)
+            {
                 break;
             }
+            window_count = Max(window_count / 2U, 1U);
         }
-        pfree(candidate);
-        if ((value & UINT32_C(4095)) == 0)
+        dictionary = palloc(Max(
+            (Size) (dictionary_end - dictionary_start),
+            (Size) 1
+        ));
+        memset(matched_entries, 0, (Size) window_count);
+        if (dictionary_end > dictionary_start)
         {
-            CHECK_FOR_INTERRUPTS();
+            ii42_filter_scope_read(
+                reader,
+                reader->header.dictionary_offset + dictionary_start,
+                dictionary_end - dictionary_start,
+                dictionary
+            );
         }
-    }
-    for (uint32 value = 0; value < scope_column->value_count;)
-    {
-        uint32 first;
+        for (uint32 value = 0; value < window_count; value++)
+        {
+            MemoryContext previous_context;
+            text *candidate;
 
-        if (matched_entries[value] == 0)
-        {
-            value++;
-            continue;
+            MemoryContextReset(value_context);
+            previous_context = MemoryContextSwitchTo(value_context);
+            candidate = cstring_to_text_with_len(
+                (const char *) dictionary +
+                    entries[value].value_offset - dictionary_start,
+                entries[value].value_size
+            );
+            for (uint32 pattern = 0; pattern < pattern_count; pattern++)
+            {
+                if (DatumGetBool(DirectFunctionCall2Coll(
+                        texticlike,
+                        attribute->attcollation,
+                        PointerGetDatum(candidate),
+                        PointerGetDatum(patterns[pattern]))))
+                {
+                    matched_entries[value] = 1;
+                    break;
+                }
+            }
+            MemoryContextSwitchTo(previous_context);
+            if (((first_value + value) & UINT32_C(4095)) == 0)
+            {
+                CHECK_FOR_INTERRUPTS();
+            }
         }
-        first = value++;
-        while (value < scope_column->value_count &&
-               matched_entries[value] != 0)
+        for (uint32 value = 0; value < window_count;)
         {
-            value++;
+            uint32 first_match;
+
+            if (matched_entries[value] == 0)
+            {
+                value++;
+                continue;
+            }
+            first_match = value++;
+            while (value < window_count && matched_entries[value] != 0)
+            {
+                value++;
+            }
+            ii42_filter_scope_add_posting_entries(
+                reader,
+                &entries[first_match],
+                value - first_match,
+                bitmap
+            );
         }
-        ii42_filter_scope_add_posting_entries(
-            reader,
-            &entries[first],
-            value - first,
-            bitmap
-        );
+        pfree(dictionary);
+        dictionary = NULL;
+        first_value += window_count;
+        CHECK_FOR_INTERRUPTS();
     }
     supported = true;
 
 cleanup:
+    MemoryContextSwitchTo(caller_context);
+    if (value_context != NULL)
+    {
+        MemoryContextDelete(value_context);
+    }
     if (patterns != NULL)
     {
         for (uint32 pattern = 0; pattern < pattern_count; pattern++)
