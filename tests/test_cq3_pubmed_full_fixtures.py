@@ -87,3 +87,17 @@ def test_compare_requires_bounded_filtered_exact_work() -> None:
     assert 'documents_examined <= allowed_documents' in source
     assert 'fallback_postings = 0' in source
     assert 'filtered_work_bounded' in source
+
+
+def test_normal_probe_is_bounded_and_diagnostic_only() -> None:
+    source = fixture('normal_probe.sql')
+
+    assert 'SET ii42.test_disable_semantic_accelerator = off;' in source
+    assert 'SET ii42.test_force_semantic_bmp = off;' in source
+    assert "WHERE name IN ('p006', 'unfiltered')" in source
+    assert 'FOR attempt_index IN 1..5 LOOP' in source
+    assert "trace->>'query_route'" in source
+    assert "exact.route = :'candidate_route'" in source
+    assert 'shared_hits' in source
+    assert 'qualification failed' not in source
+    assert "RAISE EXCEPTION 'could not read backend VmRSS'" in source
