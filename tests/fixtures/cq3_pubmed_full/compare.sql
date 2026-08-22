@@ -1,0 +1,74 @@
+\set ON_ERROR_STOP on
+
+WITH expected(filter_name, expected_hits) AS (
+    VALUES ('p006', 50), ('p100', 50), ('p500', 50)
+), expected_rank AS (
+    SELECT expected.*, rank
+    FROM expected
+    CROSS JOIN LATERAL generate_series(1, expected.expected_hits) AS rank
+), compared AS (
+    SELECT
+        expected_rank.filter_name,
+        expected_rank.expected_hits,
+        count(baseline.rank) AS baseline_hits,
+        count(candidate.rank) AS candidate_hits,
+        count(*) FILTER (
+            WHERE baseline.doc_ord IS DISTINCT FROM candidate.doc_ord
+               OR float8send(baseline.score) IS DISTINCT FROM
+                    float8send(candidate.score)
+        ) AS mismatched_ranks
+    FROM expected_rank
+    LEFT JOIN bench.cq3_full_hits AS baseline
+      ON baseline.route = 'full_baseline'
+     AND baseline.filter_name = expected_rank.filter_name
+     AND baseline.rank = expected_rank.rank
+    LEFT JOIN bench.cq3_full_hits AS candidate
+      ON candidate.route = 'full_candidate'
+     AND candidate.filter_name = expected_rank.filter_name
+     AND candidate.rank = expected_rank.rank
+    GROUP BY expected_rank.filter_name, expected_rank.expected_hits
+)
+SELECT *
+FROM compared
+ORDER BY filter_name;
+
+SELECT
+    route,
+    filter_name,
+    count(*) AS attempts,
+    bool_and(hit_count = 50) AS topk_complete,
+    round(
+        percentile_cont(0.5) WITHIN GROUP (ORDER BY elapsed_ms)::numeric,
+        3
+    ) AS p50_ms,
+    round(
+        percentile_cont(0.95) WITHIN GROUP (ORDER BY elapsed_ms)::numeric,
+        3
+    ) AS p95_ms,
+    min(backend_memory_bytes) AS minimum_backend_memory_bytes,
+    max(backend_memory_bytes) AS maximum_backend_memory_bytes,
+    max((trace->>'filtered_bmp_allowed_blocks')::int8)
+        AS allowed_blocks,
+    max((trace->>'filtered_bmp_allowed_superblocks')::int8)
+        AS allowed_superblocks,
+    max((trace->>'filtered_bmp_matching_ref_count')::int8)
+        AS matching_refs,
+    max((trace->>'filtered_bmp_matching_super_ref_count')::int8)
+        AS matching_super_refs,
+    max((trace->>'semantic_bmp_ref_reads')::int8) AS bound_refs,
+    max((trace->>'semantic_bmp_record_reads')::int8) AS record_reads,
+    max((trace->>'blocks_considered')::int8) AS blocks_considered,
+    max((trace->>'blocks_scored')::int8) AS blocks_scored,
+    max((trace->>'blocks_skipped')::int8) AS blocks_skipped,
+    max((trace->>'semantic_bmp_postings_examined')::int8)
+        AS semantic_postings_examined,
+    max((trace->>'postings_examined')::int8)
+        AS fallback_postings_examined,
+    max((trace->>'documents_examined')::int8) AS documents_examined,
+    max((trace->>'semantic_bmp_query_bytes')::int8) AS query_bytes,
+    bool_and((trace->>'semantic_bmp_direct_flat_filtered')::boolean)
+        AS direct_flat_filtered
+FROM bench.cq3_full_results
+WHERE route IN ('full_baseline', 'full_candidate')
+GROUP BY route, filter_name
+ORDER BY filter_name, route;
