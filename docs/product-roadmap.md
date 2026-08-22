@@ -486,6 +486,13 @@ SLO and warm p95 remains within twice that bound. This makes the required 1/4/8
 matrix reproducible; it does not qualify Shadow until the full-root run is
 executed.
 
+A live four-session, two-wave smoke against Shadow's small system-chunk scope
+completed all eight requests with zero predicate violations and no residual
+benchmark sessions. Every backend selected `accelerator_block_major`; warm p50
+was 362.8 ms and warm p95 was 672.9 ms against the 500/1000 ms gates. The host
+was concurrently building the isolated PubMed root, so this validates harness
+semantics and bounded concurrency only, not the final performance panel.
+
 #### CQ-8: Roll out and remove transitional state
 
 - [ ] Repeat the staged-package and query matrix gates on Elm and local macOS.
