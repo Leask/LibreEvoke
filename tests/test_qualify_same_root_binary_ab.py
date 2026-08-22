@@ -113,6 +113,13 @@ def test_final_runtime_binary_selects_requested_variant() -> None:
     ) is None
 
 
+def test_failed_run_cannot_start_requested_final_variant() -> None:
+    source = MODULE_PATH.read_text(encoding='utf-8')
+
+    assert 'if completed and final_runtime is not None:' in source
+    assert 'freeze_maintenance=args.freeze_final_maintenance' in source
+
+
 def test_start_server_stops_endpoint_rejected_after_start(monkeypatch) -> None:
     args = Namespace(command_timeout_seconds=60)
     stopped: list[bool] = []

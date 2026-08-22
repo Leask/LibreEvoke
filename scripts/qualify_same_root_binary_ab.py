@@ -56,6 +56,14 @@ def parse_args() -> argparse.Namespace:
         default='baseline',
     )
     parser.add_argument(
+        '--freeze-final-maintenance',
+        action='store_true',
+        help=(
+            'Keep II42 maintenance frozen on the successful final variant '
+            'for a follow-up same-root probe.'
+        ),
+    )
+    parser.add_argument(
         '--command-timeout-seconds',
         type=int,
         default=3600,
@@ -558,6 +566,7 @@ def main() -> int:
         'candidate_hash': candidate_hash,
         'guard_pid_before': guard_pid_before,
         'leave_running': args.leave_running,
+        'freeze_final_maintenance': args.freeze_final_maintenance,
         'server_options': args.server_options,
         'dry_run': args.dry_run,
     }
@@ -582,7 +591,7 @@ def main() -> int:
                 args,
                 final_binary,
                 library_targets,
-                freeze_maintenance=False,
+                freeze_maintenance=args.freeze_final_maintenance,
             )
         manifest_path.write_text(
             json.dumps(manifest, indent=2, sort_keys=True) + '\n',
@@ -652,7 +661,7 @@ def main() -> int:
             stop_server(args)
         except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
             cleanup_errors.append(f'could not stop isolated PostgreSQL: {exc}')
-        if final_runtime is not None:
+        if completed and final_runtime is not None:
             final_binary, final_hash = final_runtime
             try:
                 final_postmaster_pid = start_server(
@@ -660,7 +669,7 @@ def main() -> int:
                     final_binary,
                     final_hash,
                     library_targets,
-                    freeze_maintenance=False,
+                    freeze_maintenance=args.freeze_final_maintenance,
                 )
             except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
                 cleanup_errors.append(

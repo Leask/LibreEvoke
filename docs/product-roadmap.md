@@ -517,6 +517,17 @@ start, records all host hashes, and rejects any host-path change afterward.
 This preserves the catalog unchanged while making the tested query hot loop
 unambiguous.
 
+The first true handler invocation then rejected the nominal baseline's neutral
+fold format. Source identity showed that the full root was written by the
+catalog's staged binary, not the older system-library copy named by the pending
+guard. Qualification must therefore freeze that exact writer hash as baseline;
+using a convenient installed binary is not equivalent evidence. The failed
+run also showed that unconditional `leave-running` cleanup can start normal
+maintenance after a measurement failure. The runner now leaves the isolated
+cluster stopped on every failed A/B and can keep maintenance frozen on a
+successful final variant for the normal-route follow-up. A failed diagnostic
+can no longer publish a successor root during cleanup.
+
 Architectural decision: filtering must be a first-class input to the scorer,
 not a post-filter over a global ranked prefix. The current exact-BMP product
 slice implements that interface with root-stable document membership, allowed
