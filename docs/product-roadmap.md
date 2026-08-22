@@ -20,6 +20,221 @@ Historical plans and issue ledgers belong under `docs/archive/` or
 - [ ] Record the clean commit and package fingerprint in release evidence. Do
   not reuse the qualification of an older binary.
 
+## Active Plan: CSG-BETA-COMMONS-QUERY-1
+
+Status: active as of 2026-08-21.
+
+### Objective
+
+Qualify the current unified II42 index for every query shape used by Commons.
+Filtered search must compute exact top-k inside the predicate-defined subset,
+remain bounded on selective and broad predicates, and preserve the existing
+single-root lifecycle. The work ends with one current-format PubMed index under
+the stable product name and a reproducible Shadow qualification matrix.
+
+This plan does not permit application-side post-filtering, a parallel metadata
+index lifecycle, query-specific approximation, or a second semantic scorer.
+Existing PostgreSQL indexes and the scope metadata published in the II42 root
+may be used, but II42 remains the only ranking authority.
+
+### Observed Shadow Baseline
+
+The following measurements were collected on AWS Shadow with II42 0.2.4,
+current semantic accelerators, and warm query state unless noted otherwise.
+They are routing evidence for this plan, not release qualification.
+
+| Query shape | Observed latency | Result |
+| --- | ---: | --- |
+| arXiv unfiltered field-aware top-50 | about 132 ms p50 | usable |
+| arXiv date plus category | about 259 ms | exact, usable |
+| arXiv broad date range | about 776 ms | exact, bounded |
+| arXiv Stanford organization | about 4.7 s | too slow |
+| arXiv broad organization | over 15 s | timeout |
+| PubMed candidate unfiltered field-aware top-50 | about 225 ms p50 | usable |
+| PubMed date plus journal | about 445 ms p50 | exact, usable |
+| PubMed broad date range | about 662 ms | exact, bounded |
+| PubMed partial-date interval | over 30 s | timeout |
+| PubMed date plus category | over 20 s | timeout |
+| TX complete policy candidate union | about 119 ms | usable |
+| WA complete policy candidate union | about 200 ms | usable |
+| CA complete policy candidate union, warm | about 227 ms | usable |
+| ordinary chunk-in-document | about 57-151 ms warm | exact, usable |
+| CA document with about 39k chunks | over 20 s | timeout |
+
+Cold observations ranged from several seconds to more than 20 seconds even
+when the resident fold and accelerator reported ready. The 112 GiB shared arena
+was almost full and could not admit the roughly 24 GiB CA chunk index. The
+Commons stable PubMed index name was absent; only
+`data_pubmed__title_abstract__current_next_idx` existed. The relevant Commons
+tables also had no current PostgreSQL `ANALYZE` statistics.
+
+### Execution Order
+
+#### CQ-0: Freeze the benchmark and route evidence
+
+- [ ] Add one repeatable, read-only Commons query matrix runner. It must record
+  extension/catalog identity, index generation, accelerator/source-manifest
+  identity, residency, query route telemetry, hit count, violations, latency,
+  timeout, and active backend cleanup.
+- [ ] Cover arXiv, PubMed, CA/TX/WA policy documents, policy chunks, and system
+  chunks using the exact Commons field names, field weights, filter JSON, and
+  candidate limits.
+- [ ] Separate first admitted query, cold-after-restart, and warm steady-state
+  measurements. Never report a warmed retry as cold performance.
+- [ ] Preserve a SQL oracle for every filter and compare membership before
+  optimizing the scorer.
+
+Completion gate: the runner reproduces every baseline row above without
+leaving active sessions and can identify native scope, SQL residual, forward
+row, and posting/block-intersection routes.
+
+#### CQ-1: Make filter planning observable and compositional
+
+- [ ] Expose per-query telemetry for scope predicates resolved natively,
+  predicates delegated to an SQL residual, allowed-document cardinality,
+  selected scoring route, blocks considered/skipped, and forward rows read.
+- [ ] Preserve each supported scope bitmap when another predicate needs SQL
+  residual evaluation. One unsupported predicate must not discard useful date,
+  equality, or overlap scope information.
+- [ ] Make the two PubMed partial-date ranges intersect as native ordered scope
+  constraints before any residual check.
+- [ ] Prove the filter plan is independent of JSON key order and returns the
+  same allowed set as the SQL oracle.
+
+Completion gate: partial-date planning produces a bounded intersection and the
+telemetry explains every fallback. No ranking behavior changes in this step.
+
+#### CQ-2: Repair array and text filter candidate construction
+
+- [ ] Replace the PubMed category path that currently expands
+  `unnest(categories)` across the heap. Prefer current-root scope metadata; use
+  an indexable SQL residual only when native scope cannot represent the exact
+  operation.
+- [ ] Apply the same rule to arXiv organizations and PubMed journal/category
+  `ilike_any`: candidate generation must use a native scope or an expression
+  that matches the deployed PostgreSQL index, followed by an exact residual.
+- [ ] Keep array element semantics exact. Concatenated text may generate
+  candidates, but it cannot be the final membership authority when it changes
+  element boundaries.
+- [ ] Add selective, medium, broad, empty, NULL, and Unicode cases. Include
+  multiple patterns and combinations with date filters.
+
+Completion gate: no category or organization benchmark times out, no false
+positive reaches ranking, and a broad pattern has an explicit bounded route
+rather than a heap-wide element expansion.
+
+#### CQ-3: Select an exact scoring route from measured work
+
+- [ ] Keep direct forward-row scoring for genuinely small allowed sets.
+- [ ] For medium and broad sets, intersect the allowed bitmap during the
+  existing posting/block-major candidate traversal so excluded blocks and
+  documents are not decoded or scored.
+- [ ] Base route selection on explicit work estimates such as allowed density,
+  touched chunks, query posting bounds, and forward rows. Do not add a learned
+  gate or an unexplained threshold grid.
+- [ ] Preserve exact subset top-k. Candidate exhaustion must use a deterministic
+  exact continuation or zero-score completion, never global top-k post-filter.
+- [ ] Bound statement memory and release all statement-local bitmaps, row
+  buffers, and readers on success, error, and timeout.
+
+Completion gate: selective filters do less ranking work than unfiltered search;
+broad filters remain bounded; repeated mixed queries show stable RSS and no
+backend-local index-sized state.
+
+#### CQ-4: Close cold-start and residency gaps
+
+- [ ] Define accelerator-ready separately from query-warm. Auto-preload must
+  warm the pages and directories required by the admitted query route, or
+  expose that warming is incomplete.
+- [ ] Measure the minimum shared arena needed to retain every Commons business
+  index without evicting the runtime safety margin. Evaluate 144, 160, and
+  176 GiB against Shadow's physical memory instead of assuming the largest
+  value is safe.
+- [ ] Admit the CA chunk index or prove a bounded disk-backed route. Large index
+  state must remain shared; no PostgreSQL backend may acquire index-sized RSS.
+- [ ] Test restart, preload completion, eviction, re-admission, and concurrent
+  first queries. A cold query cannot silently become a 20-second prewarm job.
+
+Completion gate: the first admitted query has a declared latency bound, warm
+performance returns after restart without manual queries, and shared plus
+backend RSS reaches a stable plateau.
+
+#### CQ-5: Restore PostgreSQL metadata planning health
+
+- [ ] Run targeted `ANALYZE` on the Commons filter columns and confirm normal
+  autovacuum/analyze policy will refresh them after ingestion.
+- [ ] Record plans for selective and broad date, category, organization,
+  journal, and document-id predicates before and after statistics refresh.
+- [ ] Treat statistics as planner support, not as a substitute for a bounded
+  II42 filter route. Qualification must remain correct after statistics age.
+
+Completion gate: production tables have current statistics, expected metadata
+indexes are selected where appropriate, and performance does not depend on a
+one-off manual planner setting.
+
+#### CQ-6: Prove lifecycle correctness for filter scope
+
+- [ ] Extend CRUD tests so inserts, updates, deletes, aborted transactions,
+  savepoints, and 2PC change filter membership under the correct MVCC snapshot.
+- [ ] Verify lexical-first visibility and eventual semantic completion for new
+  rows without creating a second filter lifecycle.
+- [ ] Verify compaction, fold, VACUUM, restart, replication, and REINDEX retain
+  scope metadata and accelerator/source-manifest identity.
+- [ ] Stress mixed CRUD plus filtered queries until relation bytes, retired
+  ranges, shared residency, backend RSS, and query latency converge.
+
+Completion gate: exact filter results survive the complete mutable lifecycle
+and storage/RSS plateau tests without orphan pages or a manual repair step.
+
+#### CQ-7: Qualify Shadow and perform the PubMed swap
+
+- [ ] Run the full matrix at concurrency 1, 4, and 8 with cold and warm panels.
+- [ ] Require zero predicate violations and symmetric-difference zero against
+  the SQL allowed-set oracle for sampled and boundary cases.
+- [ ] Require warm p50 at or below 300 ms for ordinary unfiltered queries,
+  500 ms for selective filters, 1 s for broad filters, and 2 s for the explicit
+  large-document stress case. No qualified query may time out; p95 must remain
+  bounded under the declared concurrency.
+- [ ] Build an immutable staged package and verify source, binary, installed
+  SQL, model, and index generation identities together.
+- [ ] Only after every gate passes, publish the current PubMed candidate under
+  `data_pubmed__title_abstract__field_aware_bm25_idx`, run the actual Commons
+  CTEs, and retain a rollback name until the post-swap smoke succeeds.
+
+Completion gate: Commons uses only stable product index names and every
+application query shape passes exactness, latency, lifecycle, restart, and
+concurrency gates on the same binary and index generation.
+
+#### CQ-8: Roll out and remove transitional state
+
+- [ ] Repeat the staged-package and query matrix gates on Elm and local macOS.
+- [ ] Update bootstrap and operational documentation to the qualified filter,
+  residency, statistics, and preload contract.
+- [ ] Remove candidate names, temporary scripts, obsolete format branches, and
+  compatibility code only after all supported deployments use the current
+  generation. Keep only the direct `psql_bm25s` to II42 migration boundary.
+- [ ] Record the package fingerprint, per-host generation identities, complete
+  performance matrix, and cleanup evidence in release evidence.
+
+Completion gate: Shadow, Elm, and macOS run one current product path with no
+intermediate index-format compatibility or unpublished candidate artifacts.
+
+### Stop and Escalation Conditions
+
+- Stop before swap on any filter mismatch, timeout, unbounded RSS, catalog and
+  binary mismatch, stale accelerator, incomplete semantic convergence, or
+  active maintenance/rebuild ambiguity.
+- Do not compensate for a slow exact route by weakening membership, reducing
+  candidate competition, or moving post-filtering into Commons.
+- Do not create a second persistent filter artifact or worker. If current-root
+  scope metadata cannot support a required predicate, document the format gap
+  and extend the single publication lifecycle deliberately.
+- Do not use `ANALYZE`, larger shared memory, or page-cache warming to hide an
+  algorithm that still performs heap-wide array expansion or linear forward
+  scoring for broad filters.
+- Any format change must first pass a small local lifecycle fixture, then a
+  medium corpus, then a Shadow side-by-side candidate before a large rebuild.
+
 ## Deferred Post-Beta Work
 
 ### CSG-I114: remaining access-method orchestration
