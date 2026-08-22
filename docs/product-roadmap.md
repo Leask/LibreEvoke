@@ -156,6 +156,14 @@ to about 593 ms, forward bytes fell from 131 MB to 54.7 MB, and all 50 results
 remained inside the 38,983-document scope. Medium PubMed filters and broad
 range construction remain open; CQ-3 is therefore not complete.
 
+Rejected Shadow experiment: replacing each sparse chunk's contiguous offset
+directory read with per-row offset-pair reads reduced the nominal byte range
+but turned sequential I/O into thousands of tiny reads. Both measured queries
+timed out at 60 seconds and one backend terminated with `SIGSEGV`, after which
+PostgreSQL completed crash recovery on the prior binary. This route is not in
+the product. Further CQ-3 work must preserve batched contiguous reads or prove
+an exact ranked prefix before constructing the full scope bitmap.
+
 #### CQ-4: Close cold-start and residency gaps
 
 - [ ] Define accelerator-ready separately from query-warm. Auto-preload must

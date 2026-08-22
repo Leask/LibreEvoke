@@ -101,7 +101,7 @@ def test_filtered_accelerator_prefers_transposed_forward_route() -> None:
         filtered.split('ii42_page_query_score_filtered_forward(')[0]
     )
     assert 'prefer_direct_rows = active_chunk_count > 0' in filtered
-    assert 'II42_PAGE_QUERY_DIRECT_ROWS_PER_FORWARD_CHUNK' in filtered
+    assert 'directory.retained_document_cap' in filtered
     assert 'if (!prefer_direct_rows)' in filtered
     assert 'if (prefer_direct_rows || !transposed_available)' in filtered
 
@@ -129,17 +129,20 @@ def test_broad_filters_probe_the_ranked_prefix_before_forward_scoring() -> None:
 
 def test_filtered_direct_rows_buffer_multi_row_chunks() -> None:
     assert (
-        '#define II42_PAGE_QUERY_DIRECT_ROWS_PER_FORWARD_CHUNK '
-        'UINT32_C(32)'
-    ) in PAGE_QUERY
-    assert (
         '#define II42_PAGE_QUERY_EXACT_ROWS_PER_FORWARD_CHUNK '
         'UINT32_C(1)'
+    ) in PAGE_QUERY
+    assert (
+        '#define II42_PAGE_QUERY_EXACT_DATA_ROWS_PER_FORWARD_CHUNK '
+        'UINT32_C(32)'
     ) in PAGE_QUERY
     assert (
         'allowed_count <=\n'
         '                    '
         'II42_PAGE_QUERY_EXACT_ROWS_PER_FORWARD_CHUNK'
+    ) in PAGE_QUERY
+    assert (
+        'II42_PAGE_QUERY_EXACT_DATA_ROWS_PER_FORWARD_CHUNK'
     ) in PAGE_QUERY
     assert (
         '#define II42_SEGMENT_FORWARD_ROW_WINDOW_BYTES ((Size) BLCKSZ)'
