@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import re
@@ -49,6 +50,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--psql', default='psql')
     parser.add_argument('--output', type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument('--repeats', type=int, default=3)
+    parser.add_argument(
+        '--concurrency',
+        type=int,
+        default=1,
+        help='independent PostgreSQL sessions per benchmark wave',
+    )
     parser.add_argument('--timeout-ms', type=int, default=30_000)
     parser.add_argument('--only', action='append', default=[])
     parser.add_argument('--pubmed-index')
@@ -678,11 +685,34 @@ def summarize_attempts(
         item for item in attempts if item.get('status') == 'completed'
     ]
     elapsed = [float(item['elapsed_ms']) for item in completed]
-    warm = elapsed[1:] if len(elapsed) > 1 else elapsed
+    concurrent_run = any('wave' in item for item in attempts)
+    if concurrent_run:
+        first = [
+            float(item['elapsed_ms'])
+            for item in completed
+            if item.get('wave') == 1
+        ]
+        warm = [
+            float(item['elapsed_ms'])
+            for item in completed
+            if int(item.get('wave', 1)) > 1
+        ]
+        if not first:
+            first = elapsed[:1]
+        if not warm:
+            warm = first
+    else:
+        first = elapsed[:1]
+        warm = elapsed[1:] if len(elapsed) > 1 else elapsed
     violations = sum(int(item.get('violations', 0)) for item in completed)
     summary: dict[str, Any] = {
         'name': case.name,
         'expected_max_ms': case.expected_max_ms,
+        'expected_p95_max_ms': case.expected_max_ms * 2.0,
+        'concurrency': max(
+            (int(item.get('client', 1)) for item in attempts),
+            default=1,
+        ),
         'attempts': attempts,
         'completed': len(completed),
         'violations': violations,
@@ -710,6 +740,14 @@ def summarize_attempts(
             filter_oracle_passed = filter_oracle_passed and passed
             oracle_attempts.append({
                 'attempt': item['attempt'],
+                **(
+                    {
+                        'wave': item['wave'],
+                        'client': item['client'],
+                    }
+                    if 'wave' in item
+                    else {}
+                ),
                 'sql_allowed_documents': expected,
                 'native_allowed_documents': observed,
                 'passed': passed,
@@ -741,6 +779,14 @@ def summarize_attempts(
             rank_oracle_passed = rank_oracle_passed and passed
             rank_attempts.append({
                 'attempt': item['attempt'],
+                **(
+                    {
+                        'wave': item['wave'],
+                        'client': item['client'],
+                    }
+                    if 'wave' in item
+                    else {}
+                ),
                 'allowed_documents': (
                     oracle.get('allowed_documents')
                     if isinstance(oracle, dict)
@@ -757,7 +803,15 @@ def summarize_attempts(
             'passed': rank_oracle_passed,
         }
     if elapsed:
-        summary['first_ms'] = elapsed[0]
+        summary['first_ms'] = max(first)
+        summary['first'] = {
+            'count': len(first),
+            'min_ms': min(first),
+            'p50_ms': statistics.median(first),
+            'p95_ms': percentile(first, 0.95),
+            'max_ms': max(first),
+            'mean_ms': statistics.fmean(first),
+        }
         summary['warm'] = {
             'count': len(warm),
             'min_ms': min(warm),
@@ -771,10 +825,93 @@ def summarize_attempts(
         and violations == 0
         and warm
         and statistics.median(warm) <= case.expected_max_ms
+        and percentile(warm, 0.95) <= case.expected_max_ms * 2.0
         and filter_oracle_passed
         and rank_oracle_passed
     )
     return summary
+
+
+def run_case_attempt(
+    args: argparse.Namespace,
+    case: BenchmarkCase,
+    sql_text: str,
+    *,
+    attempt: int,
+    verify_rank_oracle: bool,
+    wave: int | None = None,
+    client: int | None = None,
+) -> dict[str, Any]:
+    identity: dict[str, Any] = {'attempt': attempt}
+
+    if wave is not None:
+        identity['wave'] = wave
+    if client is not None:
+        identity['client'] = client
+
+    started = time.monotonic()
+    try:
+        result = run_psql(
+            args,
+            sql_text,
+            timeout_seconds=max(5.0, args.timeout_ms / 1000.0 + 5.0),
+        )
+    except subprocess.TimeoutExpired:
+        return {
+            **identity,
+            'status': 'client_timeout',
+            'wall_ms': (time.monotonic() - started) * 1000.0,
+        }
+    wall_ms = (time.monotonic() - started) * 1000.0
+    if result.returncode != 0:
+        error = (result.stderr or result.stdout).strip()
+        status = (
+            'statement_timeout'
+            if 'statement timeout' in error
+            else 'error'
+        )
+        return {
+            **identity,
+            'status': status,
+            'wall_ms': wall_ms,
+            'error': error,
+        }
+    lines = [line for line in result.stdout.splitlines() if line.strip()]
+    try:
+        payload = json.loads(lines[0])
+        trace_payload = json.loads(lines[1])
+        next_line = 2
+        oracle_payload = None
+        rank_oracle_payload = None
+        if case.oracle_sql is not None:
+            oracle_payload = json.loads(lines[next_line])
+            next_line += 1
+        if verify_rank_oracle:
+            rank_oracle_payload = json.loads(lines[next_line])
+            next_line += 1
+        if next_line != len(lines):
+            raise ValueError(
+                f'expected {next_line} JSON rows, got {len(lines)}'
+            )
+    except (IndexError, json.JSONDecodeError, ValueError) as exc:
+        return {
+            **identity,
+            'status': 'parse_error',
+            'wall_ms': wall_ms,
+            'error': str(exc),
+            'stdout': result.stdout,
+        }
+    payload['ii42_trace'] = trace_payload.get('ii42_trace')
+    if oracle_payload is not None:
+        payload['filter_oracle'] = oracle_payload
+    if rank_oracle_payload is not None:
+        payload['rank_oracle'] = rank_oracle_payload
+    payload.update({
+        **identity,
+        'status': 'completed',
+        'wall_ms': wall_ms,
+    })
+    return payload
 
 
 def run_case(
@@ -782,6 +919,7 @@ def run_case(
     case: BenchmarkCase,
 ) -> dict[str, Any]:
     attempts: list[dict[str, Any]] = []
+    concurrency = int(getattr(args, 'concurrency', 1))
     verify_rank_oracle = bool(
         getattr(args, 'verify_rank_oracle', False)
         and case.rank_oracle_sql is not None
@@ -801,69 +939,37 @@ def run_case(
         sql_parts.append(case.rank_oracle_sql)
     sql_parts.append('COMMIT;')
     sql_text = '\n'.join(sql_parts)
-    for attempt in range(args.repeats):
-        started = time.monotonic()
-        try:
-            result = run_psql(
-                args,
-                sql_text,
-                timeout_seconds=max(5.0, args.timeout_ms / 1000.0 + 5.0),
-            )
-        except subprocess.TimeoutExpired:
-            attempts.append({
-                'attempt': attempt + 1,
-                'status': 'client_timeout',
-                'wall_ms': (time.monotonic() - started) * 1000.0,
-            })
-            continue
-        wall_ms = (time.monotonic() - started) * 1000.0
-        if result.returncode != 0:
-            error = (result.stderr or result.stdout).strip()
-            status = 'statement_timeout' if 'statement timeout' in error else 'error'
-            attempts.append({
-                'attempt': attempt + 1,
-                'status': status,
-                'wall_ms': wall_ms,
-                'error': error,
-            })
-            continue
-        lines = [line for line in result.stdout.splitlines() if line.strip()]
-        try:
-            payload = json.loads(lines[0])
-            trace_payload = json.loads(lines[1])
-            next_line = 2
-            oracle_payload = None
-            rank_oracle_payload = None
-            if case.oracle_sql is not None:
-                oracle_payload = json.loads(lines[next_line])
-                next_line += 1
-            if verify_rank_oracle:
-                rank_oracle_payload = json.loads(lines[next_line])
-                next_line += 1
-            if next_line != len(lines):
-                raise ValueError(
-                    f'expected {next_line} JSON rows, got {len(lines)}'
+
+    if concurrency == 1:
+        for attempt in range(1, args.repeats + 1):
+            attempts.append(
+                run_case_attempt(
+                    args,
+                    case,
+                    sql_text,
+                    attempt=attempt,
+                    verify_rank_oracle=verify_rank_oracle,
                 )
-        except (IndexError, json.JSONDecodeError, ValueError) as exc:
-            attempts.append({
-                'attempt': attempt + 1,
-                'status': 'parse_error',
-                'wall_ms': wall_ms,
-                'error': str(exc),
-                'stdout': result.stdout,
-            })
-            continue
-        payload['ii42_trace'] = trace_payload.get('ii42_trace')
-        if oracle_payload is not None:
-            payload['filter_oracle'] = oracle_payload
-        if rank_oracle_payload is not None:
-            payload['rank_oracle'] = rank_oracle_payload
-        payload.update({
-            'attempt': attempt + 1,
-            'status': 'completed',
-            'wall_ms': wall_ms,
-        })
-        attempts.append(payload)
+            )
+    else:
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=concurrency,
+        ) as executor:
+            for wave in range(1, args.repeats + 1):
+                futures = [
+                    executor.submit(
+                        run_case_attempt,
+                        args,
+                        case,
+                        sql_text,
+                        attempt=(wave - 1) * concurrency + client,
+                        verify_rank_oracle=verify_rank_oracle,
+                        wave=wave,
+                        client=client,
+                    )
+                    for client in range(1, concurrency + 1)
+                ]
+                attempts.extend(future.result() for future in futures)
     return summarize_attempts(case, attempts)
 
 
@@ -989,6 +1095,8 @@ def main() -> int:
     args = parse_args()
     if args.repeats < 1:
         raise ValueError('--repeats must be positive')
+    if args.concurrency < 1:
+        raise ValueError('--concurrency must be positive')
     if args.timeout_ms < 1:
         raise ValueError('--timeout-ms must be positive')
 
@@ -1005,6 +1113,7 @@ def main() -> int:
     output: dict[str, Any] = {
         'suite': 'commons_query_matrix',
         'started_at_epoch': time.time(),
+        'concurrency': args.concurrency,
         'environment': collect_environment(
             args,
             pubmed_index,

@@ -192,6 +192,30 @@ def test_summary_rejects_timeouts_and_slo_regressions() -> None:
     assert timeout['passed'] is False
 
 
+def test_summary_rejects_unbounded_warm_p95() -> None:
+    module = load_module()
+    case = module.BenchmarkCase('example', 'SELECT 1', 100.0)
+    attempts = [
+        {
+            'attempt': attempt,
+            'status': 'completed',
+            'elapsed_ms': elapsed_ms,
+            'violations': 0,
+        }
+        for attempt, elapsed_ms in enumerate(
+            (50.0, 50.0, 60.0, 250.0),
+            start=1,
+        )
+    ]
+
+    summary = module.summarize_attempts(case, attempts)
+
+    assert summary['warm']['p50_ms'] == 60.0
+    assert summary['warm']['p95_ms'] == 250.0
+    assert summary['expected_p95_max_ms'] == 200.0
+    assert summary['passed'] is False
+
+
 def test_runner_records_backend_local_query_trace(monkeypatch) -> None:
     module = load_module()
     case = module.BenchmarkCase('example', 'SELECT 1;', 100.0)
@@ -210,6 +234,40 @@ def test_runner_records_backend_local_query_trace(monkeypatch) -> None:
 
     assert result['attempts'][0]['ii42_trace'] == {
         'query_route': 'forward_rows',
+    }
+
+
+def test_runner_groups_concurrent_sessions_into_waves(monkeypatch) -> None:
+    module = load_module()
+    case = module.BenchmarkCase('example', 'SELECT 1;', 100.0)
+    args = SimpleNamespace(
+        timeout_ms=1_000,
+        repeats=2,
+        concurrency=4,
+    )
+    completed = SimpleNamespace(
+        returncode=0,
+        stdout=(
+            '{"elapsed_ms":12,"violations":0}\n'
+            '{"ii42_trace":{"query_route":"forward_rows"}}\n'
+        ),
+        stderr='',
+    )
+
+    monkeypatch.setattr(module, 'run_psql', lambda *args, **kwargs: completed)
+    result = module.run_case(args, case)
+
+    assert result['concurrency'] == 4
+    assert result['completed'] == 8
+    assert result['first']['count'] == 4
+    assert result['warm']['count'] == 4
+    assert {
+        (attempt['wave'], attempt['client'])
+        for attempt in result['attempts']
+    } == {
+        (wave, client)
+        for wave in (1, 2)
+        for client in range(1, 5)
     }
 
 

@@ -476,6 +476,16 @@ Completion gate: Commons uses only stable product index names and every
 application query shape passes exactness, latency, lifecycle, restart, and
 concurrency gates on the same binary and index generation.
 
+The read-only Commons matrix runner now supports explicit concurrency waves.
+At concurrency greater than one, each wave launches independent PostgreSQL
+sessions, preserves every backend-local II42 trace and exact membership/rank
+oracle, treats the complete first wave as concurrent first-query evidence, and
+summarizes later waves separately as warm load. Concurrency one retains the
+previous output contract. A case passes only when warm p50 meets its declared
+SLO and warm p95 remains within twice that bound. This makes the required 1/4/8
+matrix reproducible; it does not qualify Shadow until the full-root run is
+executed.
+
 #### CQ-8: Roll out and remove transitional state
 
 - [ ] Repeat the staged-package and query matrix gates on Elm and local macOS.
