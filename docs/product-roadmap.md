@@ -667,6 +667,22 @@ records the source commit, package fingerprint, model manifest, and model id.
 Rollback remains available without package evidence so a broken release can be
 reverted even when the candidate package is no longer readable.
 
+Clean immutable macOS and Linux candidate packages now bind commit
+`db03e4d1b5cd48d66996dd80c0b0aaf30c31f0f4`, ONNX Runtime 1.26.0, and model
+manifest SHA-256
+`419e3521eff91bdca149d7014dc71a5cd9538d6904854849056f4f327dd30364`.
+The macOS archive SHA-256 is
+`02475319346263b0b5b51cc29831472c351ea6769aeb5c336824e8435a8436bc`; the
+Linux archive SHA-256 is
+`d770d817d64907ba036caa5d7988ca1bfbb8fb8f92f623913354b4f7f54f8e94`.
+Both archives pass integrity and bundled-runtime inspection. The Linux staged
+library/control pair also passes the runtime-required and runtime-privilege
+smokes without modifying Elm's installed files. The installed Elm and macOS
+binary/SQL boundaries intentionally remain older and therefore fail the full
+package-binding preflight. These artifacts are release candidates, not
+deployment qualification; installation, catalog recreation, complete maturity
+evidence, and the Commons matrix remain CQ-7/CQ-8 gates.
+
 #### CQ-8: Roll out and remove transitional state
 
 - [ ] Repeat the staged-package and query matrix gates on Elm and local macOS.
