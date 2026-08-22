@@ -26,6 +26,7 @@ FORWARD = (ROOT / 'src' / 'ii42_semantic_forward.c').read_text(
 FORWARD_HEADER = (ROOT / 'src' / 'ii42_semantic_forward.h').read_text(
     encoding='utf-8',
 )
+SCOPE_HEADER = (ROOT / 'src' / 'ii42_scope.h').read_text(encoding='utf-8')
 
 
 def test_promoted_accelerator_policy_is_the_product_default() -> None:
@@ -273,3 +274,9 @@ def test_residual_lexical_candidates_use_the_product_bm25_score() -> None:
 
     assert 'ii42_am_attach_page_native_document_lengths(' in AM
     assert '&cleanup->document_lengths_lease' in AM
+
+
+def test_scope_format_upgrade_uses_existing_maintenance_lifecycle() -> None:
+    assert '#define II42_SCOPE_CURRENT_VERSION 3U' in SCOPE_HEADER
+    assert 'ii42_scope_header_is_current(&scope_header)' in AM
+    assert 'ii42_segment_pages_open_semantic_accelerator_scope(' in AM

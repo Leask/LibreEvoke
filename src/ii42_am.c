@@ -39498,6 +39498,9 @@ ii42_am_semantic_accelerator_current(
 )
 {
     ii42_semantic_accelerator_directory directory;
+    ii42_segment_query_context context;
+    ii42_segment_object_ref scope_ref;
+    ii42_scope_header scope_header;
     bool current = false;
 
     if (index_relation == NULL || root == NULL || manifest == NULL ||
@@ -39507,6 +39510,7 @@ ii42_am_semantic_accelerator_current(
         return false;
     }
     ii42_semantic_accelerator_directory_init(&directory);
+    ii42_segment_query_context_init(&context);
     PG_TRY();
     {
         ii42_segment_pages_load_semantic_accelerator_directory(
@@ -39517,9 +39521,26 @@ ii42_am_semantic_accelerator_current(
         );
         current =
             ii42_semantic_accelerator_directory_is_current(&directory);
+        if (current)
+        {
+            ii42_segment_pages_load_query_context(
+                index_relation,
+                root,
+                &context
+            );
+            current =
+                ii42_segment_pages_open_semantic_accelerator_scope(
+                    index_relation,
+                    &context,
+                    &scope_ref,
+                    &scope_header
+                ) &&
+                ii42_scope_header_is_current(&scope_header);
+        }
     }
     PG_FINALLY();
     {
+        ii42_segment_query_context_free(&context);
         ii42_semantic_accelerator_directory_free(&directory);
     }
     PG_END_TRY();

@@ -6,7 +6,7 @@
 
 #define II42_SCOPE_MAGIC UINT32_C(0x50435332)
 #define II42_SCOPE_VERSION_V2 UINT16_C(2)
-#define II42_SCOPE_VERSION UINT16_C(3)
+#define II42_SCOPE_VERSION UINT16_C(II42_SCOPE_CURRENT_VERSION)
 #define II42_SCOPE_CHECKSUM_OFFSET 72U
 
 static void
@@ -118,6 +118,15 @@ ii42_scope_ascii_gram_bit(uint8_t first, uint8_t second, uint8_t third)
         hash *= UINT32_C(16777619);
     }
     return hash % (II42_SCOPE_GRAM_FILTER_BYTES * 8U);
+}
+
+bool
+ii42_scope_header_is_current(const ii42_scope_header *header)
+{
+    return header != NULL &&
+        header->version == II42_SCOPE_CURRENT_VERSION &&
+        header->gram_block_values == II42_SCOPE_GRAM_BLOCK_VALUES &&
+        header->gram_filter_bytes == II42_SCOPE_GRAM_FILTER_BYTES;
 }
 
 static void

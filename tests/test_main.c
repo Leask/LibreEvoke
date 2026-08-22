@@ -2348,7 +2348,8 @@ test_scope_roundtrip_and_validation(void)
     ASSERT_TRUE(header.document_count == 3);
     ASSERT_TRUE(header.column_count == 2);
     ASSERT_TRUE(header.value_count == 3);
-    ASSERT_TRUE(header.version == 3);
+    ASSERT_TRUE(header.version == II42_SCOPE_CURRENT_VERSION);
+    ASSERT_TRUE(ii42_scope_header_is_current(&header));
     ASSERT_TRUE(header.gram_block_values == II42_SCOPE_GRAM_BLOCK_VALUES);
     ASSERT_TRUE(header.gram_filter_bytes == II42_SCOPE_GRAM_FILTER_BYTES);
     ASSERT_TRUE(header.gram_filter_offset ==

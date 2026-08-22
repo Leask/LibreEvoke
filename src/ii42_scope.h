@@ -11,6 +11,7 @@
 #define II42_SCOPE_VALUE_ENTRY_SIZE 32U
 #define II42_SCOPE_GRAM_BLOCK_VALUES 256U
 #define II42_SCOPE_GRAM_FILTER_BYTES 1024U
+#define II42_SCOPE_CURRENT_VERSION 3U
 
 typedef enum ii42_scope_value_kind
 {
@@ -134,6 +135,8 @@ ii42_status ii42_scope_validate(
     size_t size,
     uint64_t expected_source_authority_checksum
 );
+
+bool ii42_scope_header_is_current(const ii42_scope_header *header);
 
 uint32_t ii42_scope_ascii_gram_bit(
     uint8_t first,
