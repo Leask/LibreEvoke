@@ -51,6 +51,63 @@ ii42_filter_string_equals(const char *value, const char *expected)
         strcmp(value, expected) == 0;
 }
 
+bool
+ii42_filter_is_range_only(Jsonb *filters)
+{
+    JsonbIterator *iterator;
+    JsonbValue item;
+    JsonbIteratorToken token;
+    uint32 predicate_count = 0;
+
+    if (filters == NULL || !JB_ROOT_IS_OBJECT(filters) ||
+        JB_ROOT_COUNT(filters) == 0)
+    {
+        return false;
+    }
+    iterator = JsonbIteratorInit(&filters->root);
+    if (JsonbIteratorNext(&iterator, &item, true) != WJB_BEGIN_OBJECT)
+    {
+        return false;
+    }
+    while ((token = JsonbIteratorNext(&iterator, &item, true)) !=
+           WJB_END_OBJECT)
+    {
+        JsonbValue predicate;
+        JsonbIterator *predicate_iterator;
+        JsonbValue operation;
+
+        if (token != WJB_KEY ||
+            JsonbIteratorNext(&iterator, &predicate, true) != WJB_VALUE ||
+            predicate.type != jbvBinary ||
+            !JsonContainerIsObject(predicate.val.binary.data) ||
+            JsonContainerSize(predicate.val.binary.data) != 1)
+        {
+            return false;
+        }
+        predicate_iterator = JsonbIteratorInit(predicate.val.binary.data);
+        if (JsonbIteratorNext(
+                &predicate_iterator,
+                &operation,
+                true) != WJB_BEGIN_OBJECT ||
+            JsonbIteratorNext(
+                &predicate_iterator,
+                &operation,
+                true) != WJB_KEY ||
+            operation.type != jbvString ||
+            operation.val.string.len != strlen("range") ||
+            memcmp(
+                operation.val.string.val,
+                "range",
+                operation.val.string.len
+            ) != 0)
+        {
+            return false;
+        }
+        predicate_count++;
+    }
+    return predicate_count == JB_ROOT_COUNT(filters);
+}
+
 static uint64
 ii42_filter_tid_key(const ItemPointerData *tid)
 {

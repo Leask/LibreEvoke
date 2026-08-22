@@ -14,6 +14,9 @@ typedef struct ii42_filter_scope_trace
     uint32 resolved_predicate_count;
 } ii42_filter_scope_trace;
 
+/* True only when every structured predicate is a numeric range. */
+bool ii42_filter_is_range_only(Jsonb *filters);
+
 /*
  * Resolve every supported predicate from same-root INCLUDE scope postings.
  * A partial result is retained so an exact SQL residual can be intersected

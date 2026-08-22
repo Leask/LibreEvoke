@@ -164,6 +164,18 @@ PostgreSQL completed crash recovery on the prior binary. This route is not in
 the product. Further CQ-3 work must preserve batched contiguous reads or prove
 an exact ranked prefix before constructing the full scope bitmap.
 
+The range-only ranked-prefix slice now supplies that proof for expensive
+ordered predicates. It estimates the next power-of-two prefix from the observed
+match rate, but returns only after the prefix contains `k` actual predicate
+matches; other predicate shapes retain the previous 128-result probe and scope
+route. On Shadow PubMed, the partial-date case moved from a 30-60 second timeout
+to an 809 ms warm p50 with zero violations. The admitted query read 35,040
+forward rows and 324 MB instead of the earlier 67,749 rows and 577 MB. The
+date-plus-category case remained on `forward_rows` at about 1.34 seconds, so
+medium mixed filters remain open. The first partial-date query after restart
+still took 59.9 seconds despite the resident marker; that is CQ-4 evidence, not
+a qualified cold result.
+
 #### CQ-4: Close cold-start and residency gaps
 
 - [ ] Define accelerator-ready separately from query-warm. Auto-preload must

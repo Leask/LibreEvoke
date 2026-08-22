@@ -249,7 +249,9 @@ def test_filtered_search_bypasses_term_major_shared_fold() -> None:
 
 
 def test_structured_filters_probe_ranked_candidates_before_scope() -> None:
+    estimator_start = AM.index('\nii42_am_filter_prefix_next_probe(')
     helper_start = AM.index('\nii42_am_try_structured_filter_prefix(')
+    estimator = AM[estimator_start:helper_start]
     helper_end = AM.index(
         '\nPG_FUNCTION_INFO_V1(ii42_index_semantic_query_native_internal);',
         helper_start,
@@ -264,9 +266,16 @@ def test_structured_filters_probe_ranked_candidates_before_scope() -> None:
 
     assert 'II42_AM_FILTER_PREFIX_FIRST_MAX_K' in helper
     assert 'II42_AM_FILTER_PREFIX_MAX_K' in helper
+    assert 'ii42_am_filter_prefix_next_probe(' in helper
+    assert 'adaptive_range_prefix = ii42_filter_is_range_only(filters)' in helper
+    assert '!adaptive_range_prefix' in helper
     assert 'ii42_am_prepare_page_native_search_state_at_root(' in helper
     assert 'ii42_filter_match_tid_candidates(' in helper
     assert 'matched_count >= requested_k' in helper
+    assert (
+        'required_probe > II42_AM_FILTER_PREFIX_MAX_K'
+        in estimator
+    )
     assert '*root_inout = probe_root;' in helper
     assert query.index(
         'ii42_am_try_structured_filter_prefix('

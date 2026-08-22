@@ -45490,7 +45490,52 @@ ii42_am_prepare_page_native_search_state(
 
 #define II42_AM_FILTER_PREFIX_MIN_K ((size_t) 64)
 #define II42_AM_FILTER_PREFIX_FIRST_MAX_K ((size_t) 128)
-#define II42_AM_FILTER_PREFIX_MAX_K ((size_t) 256)
+#define II42_AM_FILTER_PREFIX_MAX_K ((size_t) 8192)
+
+static bool
+ii42_am_filter_prefix_next_probe(
+    size_t probe_k,
+    size_t matched_count,
+    size_t requested_k,
+    size_t *next_probe_k_out
+)
+{
+    size_t required_probe;
+    size_t next_probe_k = 1;
+
+    if (probe_k == 0 || matched_count == 0 ||
+        matched_count >= requested_k || matched_count > probe_k ||
+        requested_k == 0 || next_probe_k_out == NULL)
+    {
+        return false;
+    }
+    if (requested_k > SIZE_MAX / probe_k)
+    {
+        return false;
+    }
+    /* The estimate schedules work; actual matches remain the exact gate. */
+    required_probe = (requested_k * probe_k) / matched_count;
+    if ((requested_k * probe_k) % matched_count != 0)
+    {
+        required_probe++;
+    }
+    if (required_probe > II42_AM_FILTER_PREFIX_MAX_K)
+    {
+        return false;
+    }
+    while (next_probe_k < required_probe &&
+           next_probe_k < II42_AM_FILTER_PREFIX_MAX_K)
+    {
+        next_probe_k <<= 1U;
+    }
+    if (next_probe_k <= probe_k ||
+        next_probe_k > II42_AM_FILTER_PREFIX_MAX_K)
+    {
+        return false;
+    }
+    *next_probe_k_out = next_probe_k;
+    return true;
+}
 
 static const char *
 ii42_am_semantic_query_route_name(
@@ -45614,6 +45659,7 @@ ii42_am_try_structured_filter_prefix(
 )
 {
     size_t first_probe_k = II42_AM_FILTER_PREFIX_MIN_K;
+    bool adaptive_range_prefix;
 
     if (index_relation == NULL || heap_relation == NULL ||
         query_ids == NULL || query_len == 0 || filters == NULL ||
@@ -45623,6 +45669,7 @@ ii42_am_try_structured_filter_prefix(
     {
         return false;
     }
+    adaptive_range_prefix = ii42_filter_is_range_only(filters);
     while (first_probe_k < requested_k &&
            first_probe_k < II42_AM_FILTER_PREFIX_FIRST_MAX_K)
     {
@@ -45713,11 +45760,16 @@ ii42_am_try_structured_filter_prefix(
         pfree(matches);
         ii42_am_search_state_reset(&probe_state);
         if (probe_k >= II42_AM_FILTER_PREFIX_MAX_K ||
-            matched_count == 0 || matched_count < requested_k / 2U)
+            !adaptive_range_prefix ||
+            !ii42_am_filter_prefix_next_probe(
+                probe_k,
+                matched_count,
+                requested_k,
+                &probe_k
+            ))
         {
             return false;
         }
-        probe_k = II42_AM_FILTER_PREFIX_MAX_K;
     }
 }
 
