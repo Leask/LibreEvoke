@@ -142,6 +142,12 @@ def test_filter_oracle_rejects_native_membership_mismatch() -> None:
     }
     assert summary['passed'] is False
 
+    no_result = module.summarize_attempts(
+        case,
+        [{'attempt': 1, 'status': 'statement_timeout'}],
+    )
+    assert no_result['filter_oracle']['passed'] is False
+
 
 def test_relation_names_are_restricted() -> None:
     module = load_module()

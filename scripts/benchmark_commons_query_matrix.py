@@ -715,7 +715,8 @@ def summarize_attempts(
                 'passed': passed,
             })
         filter_oracle_passed = bool(
-            len(oracle_attempts) == len(completed)
+            completed
+            and len(oracle_attempts) == len(completed)
             and filter_oracle_passed
         )
         summary['filter_oracle'] = {
