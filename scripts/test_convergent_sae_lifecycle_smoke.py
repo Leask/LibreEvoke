@@ -2930,6 +2930,21 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             )
         evidence['structured_query_trace'] = structured_query_trace
         gates['structured_filter_route_is_observable'] = True
+        if (
+            structured_query_trace.get('ranked_prefix_probe_attempts') != 1
+            or int(
+                structured_query_trace.get(
+                    'ranked_prefix_probe_documents_examined',
+                    0,
+                )
+            ) <= 0
+            or structured_query_trace.get('accelerator_attempted') is not False
+        ):
+            raise AssertionError(
+                'structured filter repeated or hid ranked-prefix work: '
+                f'{structured_query_trace}'
+            )
+        gates['structured_filter_prefix_has_one_accounted_authority'] = True
         empty_structured_hits = fetch_structured_filtered_hits(
             connection,
             INITIAL_ROWS[0][1],

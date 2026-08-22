@@ -359,9 +359,16 @@ def test_structured_filters_probe_ranked_candidates_before_scope() -> None:
         in estimator
     )
     assert '*root_inout = probe_root;' in helper
+    assert 'ii42_am_page_native_stats_accumulate(' in helper
+    assert '(*attempt_count_out)++;' in helper
+    assert '*trace_out = probe_trace;' not in helper
     assert query.index(
         'ii42_am_try_structured_filter_prefix('
     ) < query.index('ii42_filter_try_scope_bitmap(')
+    assert 'structured_prefix_attempts > 0' in query
+    assert 'ranked_prefix_probe_attempts' in query
+    assert 'ranked_prefix_probe_documents_examined' in query
+    assert 'ranked_prefix_probe_postings_examined' in query
 
 
 def test_ranked_filter_probe_uses_candidate_tid_scans() -> None:
@@ -741,6 +748,10 @@ def test_scope_ilike_work_limit_is_exposed_in_query_trace() -> None:
     assert '\\"semantic_bmp_direct_flat_filtered\\"' in am
     assert '\\"document_block_reads\\"' in am
     assert '\\"memory_bytes\\"' in am
+    assert '\\"ranked_prefix_probe_attempts\\"' in am
+    assert '\\"ranked_prefix_probe_documents_examined\\"' in am
+    assert '\\"ranked_prefix_probe_postings_examined\\"' in am
+    assert '\\"ranked_prefix_probe_memory_bytes\\"' in am
     assert (
         'ii42_am_last_semantic_query_trace.memory_bytes = memory_bytes;'
         in am

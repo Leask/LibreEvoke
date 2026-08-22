@@ -248,6 +248,7 @@ typedef struct ii42_page_query_filter
     uint64 document_slot_count;
     uint64 allowed_document_count;
     bool live_membership_verified;
+    bool ranked_prefix_already_attempted;
 } ii42_page_query_filter;
 
 /*

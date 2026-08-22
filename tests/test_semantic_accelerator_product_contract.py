@@ -128,6 +128,7 @@ def test_broad_filters_probe_the_ranked_prefix_before_forward_scoring() -> None:
     assert 'ii42_page_query_document_allowed(' in PAGE_QUERY[prefix:forward]
     assert 'if (retained == k)' in PAGE_QUERY[prefix:forward]
     assert 'prefix_k = final_probe_k' in PAGE_QUERY[prefix:forward]
+    assert 'filter->ranked_prefix_already_attempted' in PAGE_QUERY
     assert 'ii42_topk_result_free(&prefix_result)' in PAGE_QUERY[
         prefix:forward
     ]

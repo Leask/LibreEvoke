@@ -949,6 +949,7 @@ static void ii42_am_prepare_page_native_filtered_search_state_at_root(
     size_t query_len,
     bool numeric_source,
     size_t requested_k,
+    bool ranked_prefix_already_attempted,
     const ii42_page_query_filter *filter,
     const uint64 *allowed_tid_keys,
     size_t allowed_tid_count,
@@ -45329,6 +45330,7 @@ ii42_am_prepare_page_native_filtered_search_state_at_root(
     size_t query_len,
     bool numeric_source,
     size_t requested_k,
+    bool ranked_prefix_already_attempted,
     const ii42_page_query_filter *filter,
     const uint64 *allowed_tid_keys,
     size_t allowed_tid_count,
@@ -45349,6 +45351,7 @@ ii42_am_prepare_page_native_filtered_search_state_at_root(
     const char *const *effective_query_tokens;
     const bool *effective_query_prefixes;
     const ii42_page_query_filter *effective_filter = filter;
+    ii42_page_query_filter effective_filter_copy;
     size_t effective_query_len;
     uint64 visible_document_count;
     size_t rank_max;
@@ -45792,6 +45795,12 @@ ii42_am_prepare_page_native_filtered_search_state_at_root(
             );
             effective_filter = &cleanup->resolved_filter;
         }
+        if (effective_filter != NULL && ranked_prefix_already_attempted)
+        {
+            effective_filter_copy = *effective_filter;
+            effective_filter_copy.ranked_prefix_already_attempted = true;
+            effective_filter = &effective_filter_copy;
+        }
         if (effective_filter != NULL && fixed_root != NULL &&
             root.pending_l0.record_count == 0 &&
             root.active_l0.record_count == 0)
@@ -46084,6 +46093,7 @@ ii42_am_prepare_page_native_search_state_at_root(
         query_len,
         numeric_source,
         requested_k,
+        false,
         NULL,
         NULL,
         0,
@@ -46231,6 +46241,10 @@ ii42_am_semantic_query_route_name(
 typedef struct ii42_am_semantic_query_trace
 {
     char query_route[32];
+    uint32 ranked_prefix_probe_attempts;
+    uint64 ranked_prefix_probe_documents_examined;
+    uint64 ranked_prefix_probe_postings_examined;
+    uint64 ranked_prefix_probe_memory_bytes;
     uint32 scope_predicates;
     uint32 scope_resolved_predicates;
     uint64 scope_ilike_comparisons;
@@ -46265,6 +46279,8 @@ ii42_am_semantic_query_trace_finish(
     bool sql_filter_residual,
     uint64 allowed_documents,
     uint64 memory_bytes,
+    const ii42_am_page_native_search_trace *failed_prefix_trace,
+    uint32 failed_prefix_attempts,
     const ii42_page_query_stats *query
 )
 {
@@ -46294,6 +46310,19 @@ ii42_am_semantic_query_trace_finish(
         sql_filter_residual;
     ii42_am_last_semantic_query_trace.allowed_documents = allowed_documents;
     ii42_am_last_semantic_query_trace.memory_bytes = memory_bytes;
+    if (failed_prefix_trace != NULL)
+    {
+        ii42_am_last_semantic_query_trace.ranked_prefix_probe_attempts =
+            failed_prefix_attempts;
+        ii42_am_last_semantic_query_trace
+            .ranked_prefix_probe_documents_examined =
+                failed_prefix_trace->query.documents_examined;
+        ii42_am_last_semantic_query_trace
+            .ranked_prefix_probe_postings_examined =
+                failed_prefix_trace->query.postings_examined;
+        ii42_am_last_semantic_query_trace.ranked_prefix_probe_memory_bytes =
+            failed_prefix_trace->memory_bytes;
+    }
     ii42_am_last_semantic_query_trace.query = *query;
     strlcpy(
         ii42_am_last_semantic_query_trace.query_route,
@@ -46319,7 +46348,8 @@ ii42_am_try_structured_filter_prefix(
     size_t requested_k,
     ii42_segment_read_root *root_inout,
     ii42_search_state *state_out,
-    ii42_am_page_native_search_trace *trace_out
+    ii42_am_page_native_search_trace *trace_out,
+    uint32 *attempt_count_out
 )
 {
     size_t first_probe_k = II42_AM_FILTER_PREFIX_MIN_K;
@@ -46328,11 +46358,13 @@ ii42_am_try_structured_filter_prefix(
     if (index_relation == NULL || heap_relation == NULL ||
         query_ids == NULL || query_len == 0 || filters == NULL ||
         requested_k == 0 || root_inout == NULL || state_out == NULL ||
-        trace_out == NULL ||
+        trace_out == NULL || attempt_count_out == NULL ||
         requested_k > II42_AM_FILTER_PREFIX_MAX_K)
     {
         return false;
     }
+    memset(trace_out, 0, sizeof(*trace_out));
+    *attempt_count_out = 0;
     adaptive_range_prefix = ii42_filter_is_range_only(filters);
     while (first_probe_k < requested_k &&
            first_probe_k < II42_AM_FILTER_PREFIX_FIRST_MAX_K)
@@ -46381,6 +46413,25 @@ ii42_am_try_structured_filter_prefix(
             &probe_state,
             &probe_trace
         );
+        if (*attempt_count_out < UINT32_MAX)
+        {
+            (*attempt_count_out)++;
+        }
+        ii42_am_page_native_stats_accumulate(
+            &trace_out->query,
+            &probe_trace.query
+        );
+        trace_out->visible_document_count =
+            probe_trace.visible_document_count;
+        trace_out->l0_visited_records = probe_trace.l0_visited_records;
+        trace_out->l0_visible_records = probe_trace.l0_visible_records;
+        trace_out->l0_document_count = probe_trace.l0_document_count;
+        trace_out->l0_contribution_count =
+            probe_trace.l0_contribution_count;
+        trace_out->memory_bytes = Max(
+            trace_out->memory_bytes,
+            probe_trace.memory_bytes
+        );
         *root_inout = probe_root;
         if (probe_state.topk.len == 0)
         {
@@ -46418,7 +46469,6 @@ ii42_am_try_structured_filter_prefix(
             probe_state.topk.len = retained;
             pfree(matches);
             *state_out = probe_state;
-            *trace_out = probe_trace;
             return true;
         }
         pfree(matches);
@@ -46508,16 +46558,20 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
     {
         ii42_am_meta_page meta;
         ii42_am_page_native_search_trace page_trace;
+        ii42_am_page_native_search_trace prefix_trace;
         ii42_segment_read_root root;
         uint64 candidate_docs;
+        uint64 documents_examined;
         size_t rank;
         size_t requested_k;
         Jsonb *structured_filters = NULL;
+        uint32 structured_prefix_attempts = 0;
         bool structured_prefix_complete = false;
         bool sql_filter_residual = false;
         ii42_filter_scope_trace scope_trace = {0};
         ii42_status status;
 
+        memset(&prefix_trace, 0, sizeof(prefix_trace));
         ii42_init_reloptions();
         index_oid = PG_GETARG_OID(0);
         cleanup->index_relation = index_open(index_oid, AccessShareLock);
@@ -46684,8 +46738,13 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
                     requested_k,
                     &root,
                     &cleanup->state,
-                    &page_trace
+                    &prefix_trace,
+                    &structured_prefix_attempts
                 );
+            if (structured_prefix_complete)
+            {
+                page_trace = prefix_trace;
+            }
             if (!structured_prefix_complete)
             {
                 bool scope_filter_fully_resolved = false;
@@ -46771,6 +46830,7 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
                 query_len,
                 true,
                 requested_k,
+                structured_prefix_attempts > 0,
                 cleanup->allowed_document_bitmap != NULL
                     ? &cleanup->filter
                     : NULL,
@@ -46803,8 +46863,17 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
         }
 
         candidate_docs = page_trace.visible_document_count;
+        documents_examined = page_trace.query.documents_examined;
+        if (!structured_prefix_complete &&
+            structured_prefix_attempts > 0)
+        {
+            documents_examined = ii42_u64_saturating_add(
+                documents_examined,
+                prefix_trace.query.documents_examined
+            );
+        }
         if (candidate_docs > (uint64) INT_MAX ||
-            page_trace.query.documents_examined > (uint64) INT_MAX ||
+            documents_examined > (uint64) INT_MAX ||
             query_len > (size_t) INT_MAX)
         {
             ereport(
@@ -46816,6 +46885,19 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
         entry_visits = page_trace.query.query_run_count;
         decoded_postings = page_trace.query.postings_examined;
         memory_bytes = page_trace.memory_bytes;
+        if (!structured_prefix_complete &&
+            structured_prefix_attempts > 0)
+        {
+            entry_visits = ii42_u64_saturating_add(
+                entry_visits,
+                prefix_trace.query.query_run_count
+            );
+            decoded_postings = ii42_u64_saturating_add(
+                decoded_postings,
+                prefix_trace.query.postings_examined
+            );
+            memory_bytes = Max(memory_bytes, prefix_trace.memory_bytes);
+        }
         ii42_am_semantic_query_trace_finish(
             structured_prefix_complete,
             &scope_trace,
@@ -46823,7 +46905,9 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
             cleanup->tid_filter_active
                 ? (uint64) cleanup->allowed_tid_count
                 : cleanup->filter.allowed_document_count,
-            page_trace.memory_bytes,
+            memory_bytes,
+            structured_prefix_complete ? NULL : &prefix_trace,
+            structured_prefix_complete ? 0 : structured_prefix_attempts,
             &page_trace.query
         );
         for (rank = 0; rank < cleanup->state.topk.len; rank++)
@@ -46842,7 +46926,7 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
             values[4] = Int32GetDatum((int32) selected_terms);
             values[5] = Int32GetDatum((int32) candidate_docs);
             values[6] = Int32GetDatum(
-                (int32) page_trace.query.documents_examined
+                (int32) documents_examined
             );
             values[7] = Int64GetDatum(ii42_am_trace_i64(entry_visits));
             values[8] = Int64GetDatum(
@@ -46894,6 +46978,13 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
     appendStringInfo(
         &json,
         "{\"query_route\":\"%s\","
+        "\"ranked_prefix_probe_attempts\":%u,"
+        "\"ranked_prefix_probe_documents_examined\":\""
+            UINT64_FORMAT "\","
+        "\"ranked_prefix_probe_postings_examined\":\""
+            UINT64_FORMAT "\","
+        "\"ranked_prefix_probe_memory_bytes\":\""
+            UINT64_FORMAT "\","
         "\"scope_predicates\":%u,"
         "\"scope_resolved_predicates\":%u,"
         "\"scope_ilike_values\":%u,"
@@ -46938,6 +47029,13 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
         "\"postings_examined\":\"" UINT64_FORMAT "\","
         "\"documents_examined\":\"" UINT64_FORMAT "\"}",
         ii42_am_last_semantic_query_trace.query_route,
+        ii42_am_last_semantic_query_trace.ranked_prefix_probe_attempts,
+        ii42_am_last_semantic_query_trace
+            .ranked_prefix_probe_documents_examined,
+        ii42_am_last_semantic_query_trace
+            .ranked_prefix_probe_postings_examined,
+        ii42_am_last_semantic_query_trace
+            .ranked_prefix_probe_memory_bytes,
         ii42_am_last_semantic_query_trace.scope_predicates,
         ii42_am_last_semantic_query_trace.scope_resolved_predicates,
         ii42_am_last_semantic_query_trace.scope_ilike_values,

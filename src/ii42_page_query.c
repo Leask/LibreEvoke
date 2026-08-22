@@ -8257,6 +8257,7 @@ ii42_page_query_filter_prefix_probe_plan(
         k > II42_PAGE_QUERY_FILTER_PREFIX_MAX_K ||
         filter->allowed_document_bitmap == NULL ||
         !filter->live_membership_verified ||
+        filter->ranked_prefix_already_attempted ||
         filter->allowed_document_count < k || document_count < k ||
         filter->allowed_document_count > document_count ||
         (uint64) k > UINT64_MAX / document_count)

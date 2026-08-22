@@ -242,6 +242,18 @@ gates. Its active-L0 `k=3` exactness gate examined six COW records, reached a
 heap peak of six, and added exactly three deterministic zero-score documents;
 the real-model SAE lifecycle remained 57/57.
 
+The first `CQ-3A` authority/accounting slice passed on 2026-08-22. A
+structured-filter ranked-prefix probe is now owned by the AM layer for that
+statement; if it cannot prove the subset top-k, the page scorer receives an
+explicit already-attempted marker and cannot repeat the same global prefix.
+Failed probe work remains separate from the final scorer's route flags but is
+reported as probe attempts, documents, postings, and peak memory in
+`ii42_query_trace_internal()`. The staged real-model lifecycle passed 58/58
+gates. Its exact structured-filter case recorded one failed prefix probe over
+three documents and five postings, then selected exact semantic BMP without a
+second accelerator attempt. `CQ-3A` remains open for measured selection among
+forward rows, transpose, and exact BMP.
+
 `CQ-6A` passed on 2026-08-22. The immutable TID directory is now keyed and
 rekeyed by manifest authority rather than linked-L0 bytes. Root entries
 shadowed by L0 are rejected while replacement TIDs come from the bounded
