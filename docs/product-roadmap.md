@@ -433,6 +433,9 @@ or complete first concurrent wave must also finish within the declared two-
 second cold-query ceiling; warm p50/p95 retain their case-specific bounds. This
 prevents a nominally passing matrix from using its first application query as a
 hidden prewarm job. Full resident-fold warmth remains optional for large roots.
+The matrix records contract version 2, and promotion/finalization reject older
+evidence that predates these cold-readiness gates even if it contains a stale
+`passed=true` value.
 This closes the observability and release-gate contract, not the remaining
 production restart, eviction, and concurrent-first-query qualification.
 

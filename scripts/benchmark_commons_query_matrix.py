@@ -18,6 +18,7 @@ from typing import Any
 
 DEFAULT_OUTPUT = Path('/tmp/ii42-commons-query-matrix.json')
 APPLICATION_NAME = 'ii42_commons_query_matrix'
+MATRIX_CONTRACT_VERSION = 2
 FIRST_QUERY_MAX_MS = 2_000.0
 REQUIRED_CATALOG_SIGNATURES = (
     'ii42_index_generation_status_internal(regclass)',
@@ -1583,6 +1584,7 @@ def main() -> int:
 
     output: dict[str, Any] = {
         'suite': 'commons_query_matrix',
+        'contract_version': MATRIX_CONTRACT_VERSION,
         'mode': 'plans_only' if plans_only else 'qualification',
         'started_at_epoch': time.time(),
         'concurrency': args.concurrency,

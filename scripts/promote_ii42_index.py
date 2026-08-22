@@ -16,6 +16,7 @@ from typing import Any
 
 
 IDENTIFIER_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_$]*$')
+COMMONS_MATRIX_CONTRACT_VERSION = 2
 REQUIRED_CONCURRENCIES = {1, 4, 8}
 REQUIRED_SERIAL_RANK_ORACLE_CASES = {
     'arxiv_date_category',
@@ -358,6 +359,9 @@ def validate_qualification_evidence(
         cases = document.get('cases')
         if (
             document.get('suite') != 'commons_query_matrix'
+            or document.get('contract_version') != (
+                COMMONS_MATRIX_CONTRACT_VERSION
+            )
             or document.get('mode') != 'qualification'
             or document.get('passed') is not True
             or not isinstance(environment, dict)
@@ -430,6 +434,9 @@ def validate_post_swap_evidence(
     cases = document.get('cases')
     if (
         document.get('suite') != 'commons_query_matrix'
+        or document.get('contract_version') != (
+            COMMONS_MATRIX_CONTRACT_VERSION
+        )
         or document.get('mode') != 'qualification'
         or document.get('passed') is not True
         or document.get('concurrency') != 1

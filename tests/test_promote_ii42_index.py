@@ -34,6 +34,7 @@ def matrix(path: Path, concurrency: int, index_name: str) -> Path:
         cases.append(case)
     path.write_text(json.dumps({
         'suite': 'commons_query_matrix',
+        'contract_version': 2,
         'mode': 'qualification',
         'passed': True,
         'concurrency': concurrency,
@@ -77,6 +78,21 @@ def test_qualification_rejects_missing_concurrency(tmp_path) -> None:
     ]
 
     with pytest.raises(ValueError, match='concurrency 1, 4, and 8'):
+        module.validate_qualification_evidence(paths, index_name)
+
+
+def test_qualification_rejects_older_matrix_contract(tmp_path) -> None:
+    module = load_module()
+    index_name = 'commons.pubmed_candidate'
+    paths = [
+        matrix(tmp_path / f'c{concurrency}.json', concurrency, index_name)
+        for concurrency in (1, 4, 8)
+    ]
+    document = json.loads(paths[0].read_text())
+    document.pop('contract_version')
+    paths[0].write_text(json.dumps(document))
+
+    with pytest.raises(ValueError, match='unqualified Commons matrix'):
         module.validate_qualification_evidence(paths, index_name)
 
 
