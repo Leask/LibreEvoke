@@ -353,6 +353,10 @@ accelerator probe reconciled 135,105 bytes as 3,800 bytes of owned indexes,
 1 byte of membership state, 100 bytes of forward scratch, and 131,204 bytes of
 residual scratch. The small fixture establishes the counter contract;
 the production-sized Shadow root remains the required scale measurement.
+Visibility retries are sequential, so their work counters accumulate but their
+accelerator workspaces do not. Statement telemetry therefore retains the peak
+accelerator attempt and copies its four owner components together instead of
+adding released workspaces or mixing components from different attempts.
 
 Architectural decision: filtering must be a first-class input to the scorer,
 not a post-filter over a global ranked prefix. The current exact-BMP product

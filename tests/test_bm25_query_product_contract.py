@@ -832,6 +832,27 @@ def test_page_native_visibility_retries_are_accounted() -> None:
     )
 
 
+def test_accelerator_memory_tracks_peak_visibility_attempt() -> None:
+    accumulator = function_body(
+        'ii42_am_page_native_stats_accumulate',
+        'ii42_am_page_native_memory_estimate',
+    )
+
+    assert (
+        'attempt->semantic_accelerator_query_bytes >\n'
+        '        total->semantic_accelerator_query_bytes'
+        in accumulator
+    )
+    for field in (
+        'semantic_accelerator_query_bytes',
+        'accelerator_owned_index_bytes',
+        'accelerator_membership_bytes',
+        'accelerator_forward_scratch_bytes',
+        'accelerator_residual_scratch_bytes',
+    ):
+        assert f'total->{field} =\n            attempt->{field};' in accumulator
+
+
 def test_bounded_scope_residual_uses_parallel_materialization() -> None:
     am = (ROOT / 'src' / 'ii42_am.c').read_text(encoding='utf-8')
     source = (ROOT / 'src' / 'ii42_filter.c').read_text(encoding='utf-8')
