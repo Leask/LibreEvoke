@@ -323,10 +323,10 @@ required physical qualification.
 - [ ] Define accelerator-ready separately from query-warm. Auto-preload must
   warm the pages and directories required by the admitted query route, or
   expose that warming is incomplete.
-- [ ] Measure the minimum shared arena needed to retain every Commons business
-  index without evicting the runtime safety margin. Evaluate 144, 160, and
-  176 GiB against Shadow's physical memory instead of assuming the largest
-  value is safe.
+- [x] Measure the actual shared projections needed to retain every Commons
+  business index without evicting the runtime safety margin. Reject arena
+  sizing based on complete relation bytes when large roots use bounded query
+  metadata and TID projections rather than resident folds.
 - [ ] Admit the CA chunk index or prove a bounded disk-backed route. Large index
   state must remain shared; no PostgreSQL backend may acquire index-sized RSS.
 - [ ] Test restart, preload completion, eviction, re-admission, and concurrent
@@ -367,7 +367,18 @@ runtime reported eight successes, zero failures, two model-session loads, six
 session-cache hits, a maximum queue depth of six, and no backend model loading;
 subsequent queries stabilized at 26--37 ms. This proves the local scheduler and
 shared-runtime contract, but not the production-size page-cache bound or the
-144/160/176 GiB Shadow arena choice.
+production-size page-cache bound.
+
+The live Shadow projection audit also closes the arena-sizing question. All
+nine Commons business indexes report a resident same-root marker under the
+existing 112 GiB arena. Large ArXiv, PubMed, CA-chunk, WA-chunk, and TX-chunk
+roots retain bounded query metadata/TID projections; only the small TX-title
+and system-chunk roots use resident folds. Global arena use is approximately
+245 MiB with 21 ready entries and zero relation evictions, even though the
+complete index relations total far more than the arena. The host has 248 GiB
+of physical memory and was already using swap during the isolated full-root
+build, so increasing the arena to 144/160/176 GiB has no evidence-backed
+benefit and would reduce the operational safety margin.
 
 #### CQ-5: Restore PostgreSQL metadata planning health
 
