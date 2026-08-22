@@ -163,6 +163,26 @@ test_semantic_forward_checksum(const uint8_t *bytes, size_t size)
     return checksum;
 }
 
+static uint64_t
+test_scope_checksum(const uint8_t *bytes, size_t size)
+{
+    const size_t checksum_offset = 72;
+    uint64_t checksum = UINT64_C(14695981039346656037);
+
+    for (size_t index = 0; index < size; index++)
+    {
+        uint8_t value =
+            index >= checksum_offset &&
+            index < checksum_offset + sizeof(uint64_t)
+                ? 0
+                : bytes[index];
+
+        checksum ^= value;
+        checksum *= UINT64_C(1099511628211);
+    }
+    return checksum;
+}
+
 static void
 assert_float_close(float actual, float expected)
 {
@@ -2324,6 +2344,7 @@ test_scope_roundtrip_and_validation(void)
     ii42_scope_value_entry value;
     uint8_t *bytes = NULL;
     uint8_t *corrupted = NULL;
+    uint8_t *legacy = NULL;
     size_t size = 0;
 
     ASSERT_STATUS_OK(ii42_scope_serialize(
@@ -2389,6 +2410,43 @@ test_scope_roundtrip_and_validation(void)
     ASSERT_TRUE(test_read_u32_le(
         bytes + header.postings_offset + value.postings_offset + 4
     ) == 2);
+
+    {
+        size_t legacy_size = size - header.gram_filter_size;
+
+        legacy = malloc(legacy_size);
+        ASSERT_TRUE(legacy != NULL);
+        memcpy(legacy, bytes, header.gram_filter_offset);
+        memcpy(
+            legacy + header.gram_filter_offset,
+            bytes + header.postings_offset,
+            header.postings_size
+        );
+        test_write_u16_le(legacy + 4, 2);
+        test_write_u32_le(legacy + 12, 0);
+        test_write_u64_le(legacy + 56, header.gram_filter_offset);
+        test_write_u64_le(legacy + 72, test_scope_checksum(
+            legacy,
+            legacy_size
+        ));
+        ASSERT_STATUS_OK(ii42_scope_validate(
+            legacy,
+            legacy_size,
+            authority
+        ));
+        ASSERT_STATUS_OK(ii42_scope_header_deserialize(
+            legacy,
+            II42_SCOPE_HEADER_SIZE,
+            legacy_size,
+            authority,
+            &header
+        ));
+        ASSERT_TRUE(header.version == 2);
+        ASSERT_TRUE(header.gram_filter_size == 0);
+        ASSERT_TRUE(!ii42_scope_header_is_current(&header));
+        free(legacy);
+        legacy = NULL;
+    }
 
     corrupted = malloc(size);
     ASSERT_TRUE(corrupted != NULL);
