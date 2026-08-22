@@ -66,6 +66,7 @@ CREATE UNLOGGED TABLE bench.cq3_full_results(
     elapsed_ms float8 NOT NULL,
     hit_count int4 NOT NULL,
     backend_memory_bytes int8 NOT NULL,
+    backend_rss_bytes int8 NOT NULL,
     trace jsonb NOT NULL
 );
 CREATE UNLOGGED TABLE bench.cq3_full_hits(

@@ -51,6 +51,8 @@ SELECT
     ) AS p95_ms,
     min(backend_memory_bytes) AS minimum_backend_memory_bytes,
     max(backend_memory_bytes) AS maximum_backend_memory_bytes,
+    min(backend_rss_bytes) AS minimum_backend_rss_bytes,
+    max(backend_rss_bytes) AS maximum_backend_rss_bytes,
     max((trace->>'memory_bytes')::int8) AS scorer_memory_bytes,
     max((trace->>'filtered_bmp_allowed_blocks')::int8)
         AS allowed_blocks,
@@ -118,8 +120,12 @@ FROM compared
 \gset
 \if :parity_ok
 \else
-    \echo 'CQ-3 qualification failed: baseline/candidate parity mismatch'
-    \quit 3
+    DO $failure$
+    BEGIN
+        RAISE EXCEPTION
+            'CQ-3 qualification failed: baseline/candidate parity mismatch';
+    END
+    $failure$;
 \endif
 
 SELECT
@@ -130,8 +136,12 @@ WHERE route IN (:'baseline_route', :'candidate_route')
 \gset
 \if :runs_complete
 \else
-    \echo 'CQ-3 qualification failed: repeated top-k runs are incomplete'
-    \quit 3
+    DO $failure$
+    BEGIN
+        RAISE EXCEPTION
+            'CQ-3 qualification failed: repeated top-k runs are incomplete';
+    END
+    $failure$;
 \endif
 
 WITH work AS (
@@ -154,25 +164,38 @@ WHERE selective.filter_name = 'p006'
 \gset
 \if :selective_work_reduced
 \else
-    \echo 'CQ-3 qualification failed: selective filter did not reduce work'
-    \quit 3
+    DO $failure$
+    BEGIN
+        RAISE EXCEPTION
+            'CQ-3 qualification failed: selective filter did not reduce work';
+    END
+    $failure$;
 \endif
 
 WITH tail AS (
     SELECT
         filter_name,
         max(backend_memory_bytes) - min(backend_memory_bytes)
-            AS memory_range
+            AS memory_range,
+        max(backend_rss_bytes) - min(backend_rss_bytes)
+            AS rss_range
     FROM bench.cq3_full_results
     WHERE route = :'candidate_route'
       AND attempt >= 6
     GROUP BY filter_name
 )
-SELECT bool_and(memory_range <= 16 * 1024 * 1024) AS memory_plateau
+SELECT bool_and(
+    memory_range <= 16 * 1024 * 1024 AND
+    rss_range <= 64 * 1024 * 1024
+) AS memory_plateau
 FROM tail
 \gset
 \if :memory_plateau
 \else
-    \echo 'CQ-3 qualification failed: backend memory did not plateau'
-    \quit 3
+    DO $failure$
+    BEGIN
+        RAISE EXCEPTION
+            'CQ-3 qualification failed: backend memory did not plateau';
+    END
+    $failure$;
 \endif

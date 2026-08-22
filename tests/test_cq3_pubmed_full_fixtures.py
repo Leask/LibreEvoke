@@ -18,6 +18,8 @@ def test_run_fixture_records_complete_hits_and_memory() -> None:
     assert 'FOR attempt_index IN 1..10 LOOP' in source
     assert 'SELECT count(*)::int4' in source
     assert 'FROM pg_backend_memory_contexts' in source
+    assert "pg_read_file('/proc/self/status')" in source
+    assert "'VmRSS:[[:space:]]+([0-9]+) kB'" in source
     assert 'ii42_query_trace_internal()' in source
     assert "VALUES ('unfiltered', NULL);" in setup
 
@@ -57,7 +59,8 @@ def test_compare_requires_bit_identical_scores() -> None:
     assert 'float8send(candidate.score)' in source
     assert "baseline.route = :'baseline_route'" in source
     assert "candidate.route = :'candidate_route'" in source
-    assert '\\quit 3' in source
+    assert "RAISE EXCEPTION" in source
+    assert '\\q' not in source
 
 
 def test_compare_requires_selective_work_reduction_and_memory_plateau() -> None:
@@ -68,3 +71,4 @@ def test_compare_requires_selective_work_reduction_and_memory_plateau() -> None:
     assert 'selective.semantic_postings < unfiltered.semantic_postings' in source
     assert 'attempt >= 6' in source
     assert 'memory_range <= 16 * 1024 * 1024' in source
+    assert 'rss_range <= 64 * 1024 * 1024' in source

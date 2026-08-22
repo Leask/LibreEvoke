@@ -17,6 +17,7 @@ DECLARE
     elapsed_ms float8;
     hit_count int4;
     backend_memory_bytes int8;
+    backend_rss_bytes int8;
     trace_value jsonb;
 BEGIN
     FOR filter_row IN
@@ -48,6 +49,15 @@ BEGIN
             SELECT sum(total_bytes)::int8
             INTO backend_memory_bytes
             FROM pg_backend_memory_contexts;
+            SELECT rss.value[1]::int8 * 1024
+            INTO backend_rss_bytes
+            FROM regexp_match(
+                pg_read_file('/proc/self/status'),
+                'VmRSS:[[:space:]]+([0-9]+) kB'
+            ) AS rss(value);
+            IF backend_rss_bytes IS NULL THEN
+                RAISE EXCEPTION 'could not read backend VmRSS';
+            END IF;
             INSERT INTO bench.cq3_full_results(
                 route,
                 filter_name,
@@ -55,6 +65,7 @@ BEGIN
                 elapsed_ms,
                 hit_count,
                 backend_memory_bytes,
+                backend_rss_bytes,
                 trace
             )
             VALUES (
@@ -64,6 +75,7 @@ BEGIN
                 elapsed_ms,
                 hit_count,
                 backend_memory_bytes,
+                backend_rss_bytes,
                 trace_value
             );
         END LOOP;
@@ -108,6 +120,8 @@ SELECT
     ) AS p95_ms,
     min(backend_memory_bytes) AS minimum_backend_memory_bytes,
     max(backend_memory_bytes) AS maximum_backend_memory_bytes,
+    min(backend_rss_bytes) AS minimum_backend_rss_bytes,
+    max(backend_rss_bytes) AS maximum_backend_rss_bytes,
     max((trace->>'semantic_bmp_ref_reads')::int8) AS bound_refs,
     max((trace->>'semantic_bmp_super_ref_reads')::int8) AS super_refs,
     max((trace->>'semantic_bmp_record_reads')::int8) AS records,

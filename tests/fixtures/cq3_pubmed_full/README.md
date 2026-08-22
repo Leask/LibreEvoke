@@ -12,6 +12,6 @@ library, refuses an active index build, and restores the isolated baseline.
 The comparison fails closed unless all four routes return 50 hits, every rank
 has the same document ordinal and `float8send(score)` bytes, the 0.6% filter
 performs less bound and posting work than the unfiltered control, and repeated-
-query backend memory reaches a bounded plateau. These are physical
-qualification fixtures, not application-level Commons predicates; the full
-Commons matrix remains a separate CQ-7 gate.
+query PostgreSQL memory contexts and Linux backend RSS reach bounded plateaus.
+These are physical qualification fixtures, not application-level Commons
+predicates; the full Commons matrix remains a separate CQ-7 gate.
