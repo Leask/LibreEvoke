@@ -241,6 +241,18 @@ or posting payloads, retain forward rows for genuinely small sets, and preserve
 an exact deterministic continuation. No backend-local index-sized state or
 independently maintained side artifact is permitted.
 
+The first representation oracle now passes that admission gate on Shadow.
+For the 51,033-document PubMed date-plus-category filter, only 1,651,658 of
+19,505,054 query-term fine references belong to allowed b16 blocks. A layout
+that can address those references from the allowed-block set before decoding
+therefore removes 91.53% of bound reads, an 11.81x reduction. The diagnostic
+does not alter routing, scoring, or publication; all three attempts returned
+the same top-50 identities and scores with zero predicate violations. This
+justifies a same-generation block-major bound child. It does not justify using
+the approximate accelerator terms as exact authority or duplicating impacts.
+The next implementation must retain one exact posting authority and store only
+term-searchable signed bounds plus references into that authority.
+
 #### CQ-4: Close cold-start and residency gaps
 
 - [ ] Define accelerator-ready separately from query-warm. Auto-preload must

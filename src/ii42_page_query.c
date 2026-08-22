@@ -6172,6 +6172,10 @@ validate_cached_super_refs:
                         {
                             continue;
                         }
+                        if (allowed_blocks != NULL)
+                        {
+                            stats->filtered_bmp_matching_ref_count++;
+                        }
 
                         flat_upper_bounds[ref->block_id] = next > FLT_MAX
                             ? INFINITY
