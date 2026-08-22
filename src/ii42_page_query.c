@@ -8818,21 +8818,24 @@ ii42_page_query_try_semantic_accelerator(
             {
                 goto cleanup;
             }
-            stats->semantic_accelerator_forward_direct_rows = true;
         }
-        else
-        {
-            stats->semantic_accelerator_forward_transposed = true;
-        }
+        stats->accelerator_forward_chunk_reads = score_context.chunk_reads;
+        stats->accelerator_forward_row_reads = score_context.row_reads;
+        stats->accelerator_forward_bytes = score_context.bytes_read;
         if (result_out->len < k)
         {
             ii42_topk_result_free(result_out);
             stats->semantic_accelerator_fallback = true;
             goto cleanup;
         }
-        stats->accelerator_forward_chunk_reads = score_context.chunk_reads;
-        stats->accelerator_forward_row_reads = score_context.row_reads;
-        stats->accelerator_forward_bytes = score_context.bytes_read;
+        if (prefer_direct_rows || !transposed_available)
+        {
+            stats->semantic_accelerator_forward_direct_rows = true;
+        }
+        else
+        {
+            stats->semantic_accelerator_forward_transposed = true;
+        }
         stats->documents_examined = filtered_documents_scored;
         stats->accelerator_document_refs_examined =
             filtered_documents_scored;

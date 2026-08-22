@@ -46181,6 +46181,8 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
         "\"scope_resolved_predicates\":%u,"
         "\"sql_filter_residual\":%s,"
         "\"allowed_documents\":\"" UINT64_FORMAT "\","
+        "\"accelerator_attempted\":%s,"
+        "\"accelerator_fallback\":%s,"
         "\"accelerator_forward_chunk_reads\":\"" UINT64_FORMAT "\","
         "\"accelerator_forward_row_reads\":\"" UINT64_FORMAT "\","
         "\"accelerator_forward_bytes\":\"" UINT64_FORMAT "\","
@@ -46196,6 +46198,14 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
             ? "true"
             : "false",
         ii42_am_last_semantic_query_trace.allowed_documents,
+        ii42_am_last_semantic_query_trace.query
+            .semantic_accelerator_attempted
+                ? "true"
+                : "false",
+        ii42_am_last_semantic_query_trace.query
+            .semantic_accelerator_fallback
+                ? "true"
+                : "false",
         ii42_am_last_semantic_query_trace.query
             .accelerator_forward_chunk_reads,
         ii42_am_last_semantic_query_trace.query
