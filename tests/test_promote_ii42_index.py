@@ -8,6 +8,13 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'scripts' / 'promote_ii42_index.py'
+SERIAL_RANK_CASES = {
+    'arxiv_date_category',
+    'ca_chunk_scope_stress',
+    'pubmed_date_category',
+    'pubmed_date_journal',
+    'system_chunk_scope',
+}
 
 
 def load_module():
@@ -19,24 +26,29 @@ def load_module():
 
 
 def matrix(path: Path, concurrency: int, index_name: str) -> Path:
-    rank_oracle = (
-        {'rank_oracle': {'passed': True}}
-        if concurrency == 1
-        else {}
-    )
+    cases = []
+    for name in sorted(SERIAL_RANK_CASES | {'unfiltered'}):
+        case = {'name': name, 'passed': True}
+        if concurrency == 1 and name in SERIAL_RANK_CASES:
+            case['rank_oracle'] = {'passed': True}
+        cases.append(case)
     path.write_text(json.dumps({
         'suite': 'commons_query_matrix',
         'passed': True,
         'concurrency': concurrency,
         'environment': {
             'qualified': True,
+            'catalog_qualified': True,
+            'generation_qualified': True,
+            'planner_qualified': True,
+            'planner_capture_qualified': True,
             'query_metadata_qualified': True,
             'extension_version': '0.2.4',
             'pubmed_index': index_name,
             'pubmed_index_source': 'explicit',
             'indexes': {index_name: {'generation_id': '1/2/3'}},
         },
-        'cases': [{'passed': True, **rank_oracle}],
+        'cases': cases,
     }))
     return path
 
@@ -163,10 +175,14 @@ def test_qualification_rejects_serial_run_without_rank_oracle(
         for concurrency in (1, 4, 8)
     ]
     document = json.loads(paths[0].read_text())
-    document['cases'][0].pop('rank_oracle')
+    target = next(
+        case for case in document['cases']
+        if case['name'] == 'pubmed_date_category'
+    )
+    target.pop('rank_oracle')
     paths[0].write_text(json.dumps(document))
 
-    with pytest.raises(ValueError, match='serial rank oracle'):
+    with pytest.raises(ValueError, match='serial rank oracle set'):
         module.validate_qualification_evidence(paths, index_name)
 
 
@@ -180,9 +196,11 @@ def test_post_swap_evidence_requires_stable_name(tmp_path) -> None:
     identity = module.validate_post_swap_evidence(
         path,
         'commons.stable_idx',
+        '0.2.4',
     )
 
     assert len(identity['sha256']) == 64
+    assert identity['generation_id'] == '1/2/3'
 
 
 def test_transaction_renames_stable_before_candidate() -> None:

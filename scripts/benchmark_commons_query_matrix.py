@@ -377,6 +377,19 @@ def single_search(
     return f'ii42_search({", ".join(arguments)})'
 
 
+def single_search_allowed(
+    index_name: str,
+    query_text: str,
+    allowed_tids_sql: str,
+    k: int = 50,
+) -> str:
+    return (
+        'ii42_search('
+        f'{regclass_literal(index_name)}, {sql_literal(query_text)}, '
+        f'{allowed_tids_sql}, {k})'
+    )
+
+
 def policy_union_case(
     jurisdiction: str,
     doc_index: str,
@@ -493,6 +506,11 @@ def ca_stress_scope_case(index_name: str, document_id: str) -> BenchmarkCase:
             'source.policy_ca_doc_id <> '
             f'{sql_literal(document_id)}::uuid'
         ),
+        allowed_search_sql=single_search_allowed(
+            index_name,
+            DEFAULT_QUERY,
+            'allowed.tids',
+        ),
         expected_max_ms=2_000.0,
     )
 
@@ -550,6 +568,13 @@ def build_cases(
                 'source.publish_date < 20260501 OR '
                 'source.publish_date > 20261231 OR '
                 "NOT source.categories && ARRAY['cs.LG']::text[]"
+            ),
+            allowed_search_sql=field_search_allowed(
+                arxiv_index,
+                ARXIV_QUERY,
+                arxiv_fields,
+                arxiv_weights,
+                'allowed.tids',
             ),
             expected_max_ms=500.0,
         ),
@@ -624,6 +649,13 @@ def build_cases(
             violation_sql=(
                 'source.publish_date < 20240101 OR '
                 "source.journal_title::text NOT ILIKE '%nature%'"
+            ),
+            allowed_search_sql=field_search_allowed(
+                pubmed_index,
+                PUBMED_QUERY,
+                pubmed_fields,
+                pubmed_weights,
+                'allowed.tids',
             ),
             expected_max_ms=500.0,
         ),
@@ -713,6 +745,11 @@ def build_cases(
             ),
             table_name='commons.sys_chunks',
             violation_sql="source.document_id <> 'arXiv:2604.10074'",
+            allowed_search_sql=single_search_allowed(
+                'commons.sys_chunks__content__bm25_idx',
+                DEFAULT_QUERY,
+                'allowed.tids',
+            ),
             expected_max_ms=500.0,
         )
     )

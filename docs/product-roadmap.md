@@ -585,6 +585,16 @@ it inside a concurrent latency wave would both multiply database load and
 contaminate the measured cache state. CQ-7 therefore uses one serial exactness
 pass and a separate bounded-concurrency pass over the same cases.
 
+The serial exactness pass now requires five named shapes rather than accepting
+one arbitrary oracle: arXiv date-plus-category, PubMed date-plus-journal,
+PubMed date-plus-category, the large CA document scope, and the system document
+scope. These cover selective mixed predicates, the prior PubMed blocker, and
+document-local boundaries without constructing million-TID broad-date oracles.
+Promotion rejects an old matrix that lacks current catalog, generation,
+planner, plan-capture, or query-metadata qualification. Finalization requires
+the same serial oracle set under the stable name and binds its matrix generation
+and extension version to the qualified package and live stable generation.
+
 Stable-name publication now has a dedicated fail-closed promotion tool rather
 than reusing the general rebuild runner. Promotion requires passing matrix
 evidence for concurrency 1, 4, and 8 on one candidate generation, including a

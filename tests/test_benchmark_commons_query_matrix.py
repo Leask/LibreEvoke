@@ -91,6 +91,27 @@ def test_matrix_uses_exact_subset_filter_contract() -> None:
     assert 'unnest(source.categories)' in category.planner_sql
 
 
+def test_serial_matrix_covers_representative_rank_oracles() -> None:
+    module = load_module()
+    cases = module.build_cases(
+        'commons.data_pubmed__title_abstract__current_next_idx',
+        module.CA_STRESS_DOCUMENT_ID,
+    )
+    observed = {
+        case.name
+        for case in cases
+        if case.rank_oracle_sql is not None
+    }
+
+    assert observed == {
+        'arxiv_date_category',
+        'ca_chunk_scope_stress',
+        'pubmed_date_category',
+        'pubmed_date_journal',
+        'system_chunk_scope',
+    }
+
+
 def test_rank_oracle_rejects_result_mismatch() -> None:
     module = load_module()
     case = module.BenchmarkCase('example', 'SELECT 1', 100.0)

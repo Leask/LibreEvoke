@@ -17,6 +17,13 @@ from typing import Any
 
 IDENTIFIER_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_$]*$')
 REQUIRED_CONCURRENCIES = {1, 4, 8}
+REQUIRED_SERIAL_RANK_ORACLE_CASES = {
+    'arxiv_date_category',
+    'ca_chunk_scope_stress',
+    'pubmed_date_category',
+    'pubmed_date_journal',
+    'system_chunk_scope',
+}
 
 
 def parse_args() -> argparse.Namespace:
@@ -344,7 +351,7 @@ def validate_qualification_evidence(
     identities = []
     observed_concurrency = set()
     generation_ids = set()
-    serial_rank_oracles = 0
+    serial_rank_oracles: set[str] = set()
     for path in paths:
         document, identity = file_evidence(path)
         environment = document.get('environment')
@@ -354,6 +361,10 @@ def validate_qualification_evidence(
             or document.get('passed') is not True
             or not isinstance(environment, dict)
             or environment.get('qualified') is not True
+            or environment.get('catalog_qualified') is not True
+            or environment.get('generation_qualified') is not True
+            or environment.get('planner_qualified') is not True
+            or environment.get('planner_capture_qualified') is not True
             or environment.get('query_metadata_qualified') is not True
             or environment.get('pubmed_index') != candidate_name
             or (
@@ -373,16 +384,21 @@ def validate_qualification_evidence(
             raise ValueError(f'missing candidate generation identity: {path}')
         generation_ids.add(str(generation_id))
         if concurrency == 1:
-            rank_oracles = [
-                case['rank_oracle']
+            rank_oracles = {
+                str(case.get('name')): case['rank_oracle']
                 for case in cases
                 if isinstance(case.get('rank_oracle'), dict)
-            ]
-            if not rank_oracles or not all(
-                oracle.get('passed') is True for oracle in rank_oracles
+            }
+            missing = REQUIRED_SERIAL_RANK_ORACLE_CASES - rank_oracles.keys()
+            if missing or not all(
+                oracle.get('passed') is True
+                for oracle in rank_oracles.values()
             ):
-                raise ValueError(f'serial rank oracle did not pass: {path}')
-            serial_rank_oracles += len(rank_oracles)
+                raise ValueError(
+                    'serial rank oracle set did not pass: '
+                    f'{path}; missing={sorted(missing)}'
+                )
+            serial_rank_oracles.update(rank_oracles)
         identity['concurrency'] = concurrency
         identity['generation_id'] = str(generation_id)
         identities.append(identity)
@@ -391,7 +407,12 @@ def validate_qualification_evidence(
             'qualification evidence must contain concurrency 1, 4, and 8; '
             f'got {sorted(observed_concurrency)}'
         )
-    if len(generation_ids) != 1 or serial_rank_oracles == 0:
+    if (
+        len(generation_ids) != 1
+        or not REQUIRED_SERIAL_RANK_ORACLE_CASES.issubset(
+            serial_rank_oracles
+        )
+    ):
         raise ValueError('qualification evidence does not identify one generation')
     return identities
 
@@ -399,20 +420,53 @@ def validate_qualification_evidence(
 def validate_post_swap_evidence(
     path: Path | None,
     stable_name: str,
+    release_version: str | None = None,
 ) -> dict[str, Any]:
     if path is None:
         raise ValueError('finalize requires --post-swap-evidence')
     document, identity = file_evidence(path)
     environment = document.get('environment')
+    cases = document.get('cases')
     if (
         document.get('suite') != 'commons_query_matrix'
         or document.get('passed') is not True
+        or document.get('concurrency') != 1
         or not isinstance(environment, dict)
         or environment.get('qualified') is not True
+        or environment.get('catalog_qualified') is not True
+        or environment.get('generation_qualified') is not True
+        or environment.get('planner_qualified') is not True
+        or environment.get('planner_capture_qualified') is not True
+        or environment.get('query_metadata_qualified') is not True
         or environment.get('pubmed_index') != stable_name
         or environment.get('pubmed_index_source') != 'stable'
+        or (
+            release_version is not None
+            and environment.get('extension_version') != release_version
+        )
+        or not isinstance(cases, list)
+        or not cases
+        or not all(case.get('passed') is True for case in cases)
     ):
         raise ValueError('post-swap evidence is not a passing stable-name matrix')
+    rank_oracles = {
+        str(case.get('name')): case['rank_oracle']
+        for case in cases
+        if isinstance(case.get('rank_oracle'), dict)
+    }
+    missing = REQUIRED_SERIAL_RANK_ORACLE_CASES - rank_oracles.keys()
+    if missing or not all(
+        oracle.get('passed') is True for oracle in rank_oracles.values()
+    ):
+        raise ValueError(
+            'post-swap serial rank oracle set did not pass: '
+            f'missing={sorted(missing)}'
+        )
+    index_status = environment.get('indexes', {}).get(stable_name, {})
+    generation_id = index_status.get('generation_id')
+    if not generation_id:
+        raise ValueError('post-swap evidence has no stable generation identity')
+    identity['generation_id'] = str(generation_id)
     return identity
 
 
@@ -566,7 +620,15 @@ def main() -> int:
         post_swap_evidence = validate_post_swap_evidence(
             args.post_swap_evidence,
             stable_name,
+            release_evidence['extension_version'],
         )
+        if (
+            post_swap_evidence['generation_id']
+            != str(before_generation.get('generation_id'))
+        ):
+            raise RuntimeError(
+                'post-swap evidence identifies a different stable generation'
+            )
         statements = [
             identity_guard_sql({
                 'stable': (stable_name, stable_snapshot['oid']),
