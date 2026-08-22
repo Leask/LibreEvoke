@@ -99,5 +99,8 @@ def test_normal_probe_is_bounded_and_diagnostic_only() -> None:
     assert "trace->>'query_route'" in source
     assert "exact.route = :'candidate_route'" in source
     assert 'shared_hits' in source
+    assert "'suite', 'cq3_normal_route_probe'" in source
+    assert "'summaries'" in source
+    assert "'overlap'" in source
     assert 'qualification failed' not in source
     assert "RAISE EXCEPTION 'could not read backend VmRSS'" in source
