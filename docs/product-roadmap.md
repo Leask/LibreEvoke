@@ -548,6 +548,9 @@ its evidence tables as permanent relations. Qualification cleanup uses only a
 normal fast shutdown and leaves every failed run stopped; destructive shutdown
 is not a diagnostic cleanup mechanism. A new logged PubMed root is required
 before CQ-3A/C route or latency conclusions can resume.
+The manifest records the guarded postmaster PID file as well as its before and
+after PID, so a later qualification step never has to infer the protected
+cluster from process state or an older shell guard.
 
 Architectural decision: filtering must be a first-class input to the scorer,
 not a post-filter over a global ranked prefix. The current exact-BMP product

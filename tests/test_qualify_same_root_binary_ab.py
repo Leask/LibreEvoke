@@ -119,6 +119,7 @@ def test_failed_run_cannot_start_requested_final_variant() -> None:
 
     assert 'if completed and final_runtime is not None:' in source
     assert 'freeze_maintenance=args.freeze_final_maintenance' in source
+    assert "'guard_pid_file': (" in source
 
 
 def test_qualified_index_requires_persistent_nonempty_root(monkeypatch) -> None:

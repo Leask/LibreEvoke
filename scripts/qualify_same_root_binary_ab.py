@@ -647,6 +647,11 @@ def main() -> int:
         'baseline_hash': baseline_hash,
         'candidate_hash': candidate_hash,
         'qualified_index': args.qualified_index,
+        'guard_pid_file': (
+            str(args.guard_pid_file)
+            if args.guard_pid_file is not None
+            else None
+        ),
         'guard_pid_before': guard_pid_before,
         'leave_running': args.leave_running,
         'freeze_final_maintenance': args.freeze_final_maintenance,
