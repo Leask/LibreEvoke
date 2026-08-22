@@ -6,6 +6,10 @@
 DO $preflight$
 DECLARE
     required_column record;
+    generated_column record;
+    actual_type text;
+    actual_generated "char";
+    actual_expression text;
 BEGIN
     IF current_setting('autovacuum') <> 'on' THEN
         RAISE EXCEPTION
@@ -52,6 +56,73 @@ BEGIN
                 'missing required Commons filter column %.%',
                 required_column.table_name,
                 required_column.column_name;
+        END IF;
+    END LOOP;
+
+    FOR generated_column IN
+        SELECT *
+        FROM (VALUES
+            (
+                'publish_date_start_bound',
+                'integer',
+                'CASE WHEN (((publish_date / 100) % 100) = 0) '
+                'THEN (((publish_date / 10000) * 10000) + 101) '
+                'WHEN ((publish_date % 100) = 0) '
+                'THEN (((publish_date / 100) * 100) + 1) '
+                'ELSE publish_date END'
+            ),
+            (
+                'publish_date_end_bound',
+                'integer',
+                'CASE WHEN (((publish_date / 100) % 100) = 0) '
+                'THEN (((publish_date / 10000) * 10000) + 1231) '
+                'WHEN ((publish_date % 100) = 0) '
+                'THEN (((publish_date / 100) * 100) + 31) '
+                'ELSE publish_date END'
+            ),
+            (
+                'publish_date_has_day',
+                'boolean',
+                '((publish_date % 100) <> 0)'
+            )
+        ) AS expected(column_name, type_name, expression)
+    LOOP
+        SELECT
+            format_type(attribute.atttypid, attribute.atttypmod),
+            attribute.attgenerated,
+            pg_get_expr(definition.adbin, definition.adrelid)
+        INTO actual_type, actual_generated, actual_expression
+        FROM pg_attribute AS attribute
+        JOIN pg_class AS relation
+          ON relation.oid = attribute.attrelid
+        JOIN pg_namespace AS namespace
+          ON namespace.oid = relation.relnamespace
+        LEFT JOIN pg_attrdef AS definition
+          ON definition.adrelid = attribute.attrelid
+         AND definition.adnum = attribute.attnum
+        WHERE namespace.nspname = 'commons'
+          AND relation.relname = 'data_pubmed'
+          AND attribute.attname = generated_column.column_name
+          AND attribute.attnum > 0
+          AND NOT attribute.attisdropped;
+
+        IF actual_type IS DISTINCT FROM generated_column.type_name OR
+           actual_generated IS DISTINCT FROM 's'::"char" OR
+           regexp_replace(
+               actual_expression,
+               '[[:space:]]',
+               '',
+               'g'
+           ) IS DISTINCT FROM regexp_replace(
+               generated_column.expression,
+               '[[:space:]]',
+               '',
+               'g'
+           ) THEN
+            RAISE EXCEPTION
+                'invalid generated-column contract for '
+                'commons.data_pubmed.%',
+                generated_column.column_name;
         END IF;
     END LOOP;
 END

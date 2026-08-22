@@ -12,6 +12,10 @@ def test_statistics_refresh_requires_normal_production_policy() -> None:
     assert "current_setting('track_counts') <> 'on'" in SQL
     assert 'ALTER SYSTEM' not in SQL
     assert 'SET enable_' not in SQL
+    assert 'attribute.attgenerated' in SQL
+    assert 'pg_get_expr(' in SQL
+    assert "actual_generated IS DISTINCT FROM 's'" in SQL
+    assert 'invalid generated-column contract' in SQL
 
 
 def test_statistics_refresh_covers_every_filter_authority() -> None:

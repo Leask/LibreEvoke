@@ -436,9 +436,10 @@ hidden prewarm job. A qualification environment that lacks a current catalog,
 generation, query-metadata projection, planner health, or plan capture does not
 execute ranked cases at all; `--plans-only` remains the non-warming diagnostic
 surface. Full resident-fold warmth remains optional for large roots.
-The matrix records contract version 3, and promotion/finalization reject older
-evidence that predates the cold-readiness and restart-binding gates even if it
-contains a stale `passed=true` value. Release qualification records the
+The matrix records contract version 4, and promotion/finalization reject older
+evidence that predates the cold-readiness, restart-binding, and generated-
+column schema gates even if it contains a stale `passed=true` value. Release
+qualification records the
 postmaster start time and requires each c1/c4/c8 panel to begin inside an
 explicit `--require-restart-within-seconds` window capped at ten minutes. A
 large root whose bounded query metadata cannot become ready inside that window
@@ -505,6 +506,13 @@ and analyzes only those heap columns. It does not alter planner switches or
 scan II42 relations. An Elm smoke stopped on the first missing generated column
 before any `ANALYZE`, confirming that schema preparation must precede the
 statistics and matrix gates.
+
+The release matrix and statistics refresh also verify that the three PubMed
+partial-date columns have the expected types, are stored generated columns,
+and retain the canonical generation expressions. This prevents an idempotent
+`ADD COLUMN IF NOT EXISTS` deployment from silently accepting a same-named but
+incompatible column. Matrix contract v4 makes this schema check mandatory for
+promotion and post-swap finalization.
 
 The Commons matrix now also fails planner qualification when autovacuum or
 `track_counts` is disabled, a declared filter table has unknown cardinality or

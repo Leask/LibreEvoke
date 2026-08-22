@@ -69,13 +69,14 @@ def matrix(path: Path, concurrency: int, index_name: str) -> Path:
     indexes[index_name] = {'generation_id': '1/2/3'}
     path.write_text(json.dumps({
         'suite': 'commons_query_matrix',
-        'contract_version': 3,
+        'contract_version': 4,
         'mode': 'qualification',
         'passed': True,
         'concurrency': concurrency,
         'environment': {
             'qualified': True,
             'catalog_qualified': True,
+            'schema_qualified': True,
             'generation_qualified': True,
             'planner_qualified': True,
             'planner_capture_qualified': True,
@@ -185,6 +186,21 @@ def test_qualification_rejects_older_matrix_contract(tmp_path) -> None:
     ).read_text())
     document['environment']['restart_requirement_seconds'] = 601
     paths[2].write_text(json.dumps(document))
+    with pytest.raises(ValueError, match='unqualified Commons matrix'):
+        module.validate_qualification_evidence(paths, index_name)
+
+
+def test_qualification_rejects_failed_schema_contract(tmp_path) -> None:
+    module = load_module()
+    index_name = 'commons.pubmed_candidate'
+    paths = [
+        matrix(tmp_path / f'c{concurrency}.json', concurrency, index_name)
+        for concurrency in (1, 4, 8)
+    ]
+    document = json.loads(paths[0].read_text())
+    document['environment']['schema_qualified'] = False
+    paths[0].write_text(json.dumps(document))
+
     with pytest.raises(ValueError, match='unqualified Commons matrix'):
         module.validate_qualification_evidence(paths, index_name)
 

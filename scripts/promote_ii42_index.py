@@ -16,7 +16,7 @@ from typing import Any
 
 
 IDENTIFIER_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_$]*$')
-COMMONS_MATRIX_CONTRACT_VERSION = 3
+COMMONS_MATRIX_CONTRACT_VERSION = 4
 MAX_RESTART_EVIDENCE_AGE_SECONDS = 600.0
 REQUIRED_CONCURRENCIES = {1, 4, 8}
 REQUIRED_COMMONS_CASES = {
@@ -399,6 +399,7 @@ def validate_qualification_evidence(
             or not isinstance(environment, dict)
             or environment.get('qualified') is not True
             or environment.get('catalog_qualified') is not True
+            or environment.get('schema_qualified') is not True
             or environment.get('generation_qualified') is not True
             or environment.get('planner_qualified') is not True
             or environment.get('planner_capture_qualified') is not True
@@ -510,6 +511,7 @@ def validate_post_swap_evidence(
         or not isinstance(environment, dict)
         or environment.get('qualified') is not True
         or environment.get('catalog_qualified') is not True
+        or environment.get('schema_qualified') is not True
         or environment.get('generation_qualified') is not True
         or environment.get('planner_qualified') is not True
         or environment.get('planner_capture_qualified') is not True

@@ -26,6 +26,18 @@ def load_module():
     return module
 
 
+def valid_generated_columns(module):
+    return {
+        column_name: {
+            'type': expected['type'],
+            'generated': 's',
+            'expression': expected['expression'],
+        }
+        for column_name, expected in
+        module.REQUIRED_GENERATED_COLUMNS.items()
+    }
+
+
 def test_matrix_contains_every_commons_query_shape() -> None:
     module = load_module()
     cases = module.build_cases(
@@ -456,6 +468,7 @@ def test_environment_records_planner_health(monkeypatch) -> None:
                 for table_name, columns in
                 module.REQUIRED_FILTER_STATS.items()
             },
+            'generated_columns': valid_generated_columns(module),
             'catalog_contract': {
                 'installed_version': '0.2.4',
                 'available_version': '0.2.4',
@@ -476,6 +489,7 @@ def test_environment_records_planner_health(monkeypatch) -> None:
 
     assert result['ok'] is True
     assert result['catalog_qualified'] is True
+    assert result['schema_qualified'] is True
     assert result['generation_qualified'] is True
     assert result['query_metadata_qualified'] is True
     assert result['query_warm_qualified'] is False
@@ -499,6 +513,9 @@ def test_environment_records_planner_health(monkeypatch) -> None:
     assert "'track_counts'" in environment_sql
     assert "'reltuples'" in environment_sql
     assert "'filter_stats'" in environment_sql
+    assert "'generated_columns'" in environment_sql
+    assert 'attribute.attgenerated' in environment_sql
+    assert 'pg_get_expr(' in environment_sql
     assert "'publish_date_end_bound'" in environment_sql
     assert "'publish_date_has_day'" in environment_sql
     assert "'nlm_ta'" in environment_sql
@@ -551,6 +568,36 @@ def test_planner_health_rejects_disabled_maintenance_and_missing_stats() -> None
         'data_pubmed cardinality is unknown',
         'data_pubmed has no analyze evidence',
     ]
+
+
+def test_schema_health_rejects_wrong_generated_column_contract() -> None:
+    module = load_module()
+    generated_columns = valid_generated_columns(module)
+    generated_columns['publish_date_start_bound']['type'] = 'bigint'
+    generated_columns['publish_date_end_bound']['generated'] = ''
+    generated_columns['publish_date_has_day']['expression'] = 'true'
+
+    result = module.evaluate_schema_health({
+        'generated_columns': generated_columns,
+    })
+
+    assert result == {
+        'qualified': False,
+        'reasons': [
+            'publish_date_start_bound has the wrong type',
+            'publish_date_end_bound is not stored generated',
+            'publish_date_has_day has the wrong expression',
+        ],
+    }
+
+
+def test_schema_health_rejects_missing_contract() -> None:
+    module = load_module()
+
+    assert module.evaluate_schema_health({}) == {
+        'qualified': False,
+        'reasons': ['PubMed generated-column contract is missing'],
+    }
 
 
 def test_query_warm_state_is_separate_from_generation() -> None:
@@ -630,6 +677,7 @@ def test_environment_requires_query_metadata_readiness(monkeypatch) -> None:
                 for table_name, columns in
                 module.REQUIRED_FILTER_STATS.items()
             },
+            'generated_columns': valid_generated_columns(module),
             'catalog_contract': {
                 'installed_version': '0.2.4',
                 'available_version': '0.2.4',
@@ -649,6 +697,7 @@ def test_environment_requires_query_metadata_readiness(monkeypatch) -> None:
     )
 
     assert result['generation_qualified'] is True
+    assert result['schema_qualified'] is True
     assert result['planner_qualified'] is True
     assert result['query_metadata_qualified'] is False
     assert result['qualified'] is False

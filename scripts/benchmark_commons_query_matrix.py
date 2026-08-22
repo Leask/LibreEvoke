@@ -18,7 +18,7 @@ from typing import Any
 
 DEFAULT_OUTPUT = Path('/tmp/ii42-commons-query-matrix.json')
 APPLICATION_NAME = 'ii42_commons_query_matrix'
-MATRIX_CONTRACT_VERSION = 3
+MATRIX_CONTRACT_VERSION = 4
 FIRST_QUERY_MAX_MS = 2_000.0
 MAX_RESTART_EVIDENCE_AGE_SECONDS = 600
 REQUIRED_CATALOG_SIGNATURES = (
@@ -45,6 +45,32 @@ REQUIRED_FILTER_STATS = {
     'data_policy_tx_chunks': {'policy_tx_doc_id'},
     'data_policy_wa_chunks': {'policy_wa_doc_id'},
     'sys_chunks': {'document_id'},
+}
+REQUIRED_GENERATED_COLUMNS = {
+    'publish_date_start_bound': {
+        'type': 'integer',
+        'expression': (
+            'CASE WHEN (((publish_date / 100) % 100) = 0) '
+            'THEN (((publish_date / 10000) * 10000) + 101) '
+            'WHEN ((publish_date % 100) = 0) '
+            'THEN (((publish_date / 100) * 100) + 1) '
+            'ELSE publish_date END'
+        ),
+    },
+    'publish_date_end_bound': {
+        'type': 'integer',
+        'expression': (
+            'CASE WHEN (((publish_date / 100) % 100) = 0) '
+            'THEN (((publish_date / 10000) * 10000) + 1231) '
+            'WHEN ((publish_date % 100) = 0) '
+            'THEN (((publish_date / 100) * 100) + 31) '
+            'ELSE publish_date END'
+        ),
+    },
+    'publish_date_has_day': {
+        'type': 'boolean',
+        'expression': '((publish_date % 100) <> 0)',
+    },
 }
 DEFAULT_QUERY = 'consumer privacy data deletion rights'
 ARXIV_QUERY = 'graph neural network optimization'
@@ -1249,6 +1275,40 @@ def collect_environment(
               )
             GROUP BY tablename
         ) AS filter_columns
+    ),
+    generated_columns AS (
+        SELECT jsonb_object_agg(
+            attribute.attname,
+            jsonb_build_object(
+                'type', format_type(
+                    attribute.atttypid,
+                    attribute.atttypmod
+                ),
+                'generated', attribute.attgenerated,
+                'expression', pg_get_expr(
+                    definition.adbin,
+                    definition.adrelid
+                )
+            )
+            ORDER BY attribute.attname
+        ) AS value
+        FROM pg_attribute AS attribute
+        JOIN pg_class AS relation
+          ON relation.oid = attribute.attrelid
+        JOIN pg_namespace AS namespace
+          ON namespace.oid = relation.relnamespace
+        LEFT JOIN pg_attrdef AS definition
+          ON definition.adrelid = attribute.attrelid
+         AND definition.adnum = attribute.attnum
+        WHERE namespace.nspname = 'commons'
+          AND relation.relname = 'data_pubmed'
+          AND attribute.attname IN (
+              'publish_date_start_bound',
+              'publish_date_end_bound',
+              'publish_date_has_day'
+          )
+          AND attribute.attnum > 0
+          AND NOT attribute.attisdropped
     )
     SELECT json_build_object(
         'database', current_database(),
@@ -1266,7 +1326,8 @@ def collect_environment(
         'pubmed_index_source', {sql_literal(pubmed_source)},
         'settings', (SELECT value FROM settings),
         'table_stats', (SELECT value FROM table_stats),
-        'filter_stats', (SELECT value FROM filter_stats)
+        'filter_stats', (SELECT value FROM filter_stats),
+        'generated_columns', (SELECT value FROM generated_columns)
     );
     """
     environment = query_json(args, sql_text)
@@ -1282,6 +1343,10 @@ def collect_environment(
     environment['catalog_qualified'] = catalog_contract_qualified(
         environment.get('catalog_contract')
     )
+    environment['schema_health'] = evaluate_schema_health(environment)
+    environment['schema_qualified'] = environment[
+        'schema_health'
+    ]['qualified']
     environment['generation_qualified'] = (
         environment['catalog_qualified']
         and all(
@@ -1316,7 +1381,8 @@ def collect_environment(
         and 0.0 <= float(postmaster_age) <= float(restart_limit)
     )
     environment['qualified'] = (
-        environment['generation_qualified']
+        environment['schema_qualified']
+        and environment['generation_qualified']
         and environment['query_metadata_qualified']
         and environment['planner_qualified']
         and (
@@ -1339,6 +1405,37 @@ def catalog_contract_qualified(contract: Any) -> bool:
             for signature in REQUIRED_CATALOG_SIGNATURES
         )
     )
+
+
+def normalized_expression(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    return re.sub(r'\s+', '', value)
+
+
+def evaluate_schema_health(environment: dict[str, Any]) -> dict[str, Any]:
+    reasons: list[str] = []
+    observed = environment.get('generated_columns')
+
+    if not isinstance(observed, dict):
+        reasons.append('PubMed generated-column contract is missing')
+        return {'qualified': False, 'reasons': reasons}
+
+    for column_name, expected in REQUIRED_GENERATED_COLUMNS.items():
+        column = observed.get(column_name)
+        if not isinstance(column, dict):
+            reasons.append(f'{column_name} is missing')
+            continue
+        if column.get('type') != expected['type']:
+            reasons.append(f'{column_name} has the wrong type')
+        if column.get('generated') != 's':
+            reasons.append(f'{column_name} is not stored generated')
+        if normalized_expression(column.get('expression')) != (
+            normalized_expression(expected['expression'])
+        ):
+            reasons.append(f'{column_name} has the wrong expression')
+
+    return {'qualified': not reasons, 'reasons': reasons}
 
 
 def evaluate_planner_health(environment: dict[str, Any]) -> dict[str, Any]:
