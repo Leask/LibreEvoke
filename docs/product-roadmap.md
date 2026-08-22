@@ -214,6 +214,14 @@ must close the following items before CQ-3 through CQ-8 can complete:
 - [ ] `CQ-3C`: load accelerator term metadata and document references lazily
   enough to prune before materializing a complete high-DF term. Query telemetry
   must count all owned accelerator indexes, bitmaps, and residual scratch.
+- [ ] `CQ-3E`: remove the corpus-sized semantic handoff at segment publication.
+  The semantic-stream builder must publish page-addressable semantic terms
+  directly from its bounded temporary stream under the existing root, WAL,
+  retirement, and reclamation authority. It must not first materialize all
+  postings and then allocate a second sortable payload copy. Explicit
+  `CREATE INDEX` may exceed the automatic-maintenance admission budget, but it
+  must still have a documented and enforced peak-memory bound independent of
+  corpus posting count.
 - [x] `CQ-3D`: make filtered zero-score completion bounded by `k`, including
   linked-L0 queries. It must not allocate, load, and sort every allowed
   document merely to fill a short result.
@@ -225,7 +233,9 @@ must close the following items before CQ-3 through CQ-8 can complete:
   behavior.
 
 Implementation order is `CQ-6A`, `CQ-3A`, `CQ-6B`, `CQ-3B`, `CQ-3C`,
-`CQ-3D`, `CQ-7A`, then `CQ-8A`. Each slice requires focused source-contract
+`CQ-3D`, `CQ-7A`, then `CQ-8A`; `CQ-3E` is an independent build/publication
+slice and must not disturb the in-progress full-root query qualification.
+Each slice requires focused source-contract
 tests plus staged PostgreSQL behavior evidence. Full-root CQ-3 A/B remains the
 promotion authority for the normal route; a forced test route cannot close the
 item by itself.
@@ -441,6 +451,31 @@ Publication, WAL, retirement, compaction, and rebuild remain owned by the same
 accelerator root. The current in-progress Shadow build is evidence for the
 existing layout and must not be restarted; format work remains gated on that
 measurement so a structural migration is not justified by a small fixture.
+
+The same full-root run exposed a separate publication-memory boundary,
+`CQ-3E`, before query qualification completed. The admission estimator reported
+95,835,652,096 bytes against a 34,359,738,368-byte rebuild budget and correctly
+warned that the explicit build would continue. The temporary-backed semantic
+stream kept the encoding/drain phase restartable, but the final handoff still
+called `ii42_am_semantic_build_segment_source()` to materialize a corpus-wide
+posting array and `ii42_segment_payload_attach_semantic()` to allocate and sort
+another payload representation. On the 8.2-million-document isolated PubMed
+root, the backend was observed at about 113.4 GiB RSS during semantic drain,
+then released most temporary state and entered `segment publish` at about
+50.1 GiB RSS. Host swap grew from about 36 GiB to 66 GiB. This matches the
+estimator and source ownership; it is not evidence of an unexplained leak, but
+it violates the intended corpus-independent builder-memory contract.
+
+The current build must finish unchanged so its root remains usable for the
+CQ-3A/C query matrix. The corrective implementation must reuse the existing
+temporary semantic term order and write the sole-authority segment pages in one
+bounded publication pass. It may retain term-local sort and page buffers, but
+must not retain corpus-wide postings or create a side artifact, lifecycle, or
+second authority. Acceptance requires bit-identical small-root bytes/scores,
+successful CRUD/REINDEX/restart/replication lifecycle gates, a full-root peak
+RSS below the configured explicit-build ceiling, and no second source-table or
+semantic-inference pass. The final peak, index size, and build completion state
+remain open until the current Shadow process exits.
 
 Architectural decision: filtering must be a first-class input to the scorer,
 not a post-filter over a global ranked prefix. The current exact-BMP product
