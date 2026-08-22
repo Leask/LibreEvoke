@@ -735,6 +735,25 @@ remove the affected indexes, recreate the extension from one coherent current
 package, and rebuild the six roots under the same product lifecycle. Then
 repeat the complete matrix before removing transition support.
 
+A second live boundary audit on 2026-08-22 binds that diagnosis to exact
+artifacts. Elm's installed `ii42.so` SHA-256 is `27ad2f346b4c81982c32424d2b024e7c38bdb6af3039da942133974876f71606`,
+while the staged Linux candidate is `40430b19437a7a5b7b497217a7efb3ee451a4a0ed4b4b5024e626414b45fbecd`.
+Its installed SQL is `fa6d2a4c639b88485f8cf91c12aaf6a160d01ee819e5b55b3604c324f6b2c8b5`,
+not the candidate SQL `3af61761e7f7d63189fbd83cd53c867662ef37d352a910a0898bd6ad6e94304b`;
+the catalog still lacks `ii42_query_trace_internal()`. Elm has twelve II42
+indexes, including the PubMed `scope_next`, arXiv `legacy`, and CA-title
+`current_next` candidates that must be resolved after qualification rather
+than retained as product names.
+
+The local Homebrew boundary is independently stale: installed `ii42.dylib`
+SHA-256 `ecb921d7511d85c93bf374f34193098a3f3622bb4e826db2fefb897aaf5481ec`
+differs from candidate `cdd13068401c5acbd2fc85a833d391710e9c42d6bc9f184ae221c67f12ad498c`,
+and its installed/candidate SQL hashes match the same old/current pair above.
+Both local product catalogs lack the trace function. The nineteen II42 indexes
+in local `postgres` remain research data and are outside automatic CQ-8
+migration; only declared product catalogs are recreated from the qualified
+package.
+
 The catalog audit also bounds the remaining host work. Shadow `ii_dev` owns the
 current trace function and is the full-root qualification surface. Elm is the
 mixed-format deployment described above. On macOS, the product-facing
