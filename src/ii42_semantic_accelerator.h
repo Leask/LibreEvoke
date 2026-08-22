@@ -89,6 +89,7 @@ typedef struct ii42_semantic_accelerator_options
 
 typedef struct ii42_semantic_accelerator_stats
 {
+    uint64_t query_scratch_peak_bytes;
     uint64_t summary_entries_examined;
     uint64_t clusters_considered;
     uint64_t clusters_opened;

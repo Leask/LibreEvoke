@@ -277,6 +277,7 @@ def test_full_root_fixture_guards_generation_identity() -> None:
         'ranked_prefix_probe_postings_examined',
         'accelerator_forward_postings_examined',
         'accelerator_owned_index_bytes',
+        'accelerator_candidate_scratch_bytes',
         'accelerator_residual_scratch_bytes',
         'semantic_bmp_query_bytes',
     ):

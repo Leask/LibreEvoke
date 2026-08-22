@@ -798,6 +798,7 @@ def test_scope_ilike_work_limit_is_exposed_in_query_trace() -> None:
     assert '\\"semantic_accelerator_query_bytes\\"' in am
     assert '\\"accelerator_owned_index_bytes\\"' in am
     assert '\\"accelerator_membership_bytes\\"' in am
+    assert '\\"accelerator_candidate_scratch_bytes\\"' in am
     assert '\\"accelerator_forward_scratch_bytes\\"' in am
     assert '\\"accelerator_residual_scratch_bytes\\"' in am
     assert '\\"visibility_rank_attempts\\"' in am
@@ -847,6 +848,7 @@ def test_accelerator_memory_tracks_peak_visibility_attempt() -> None:
         'semantic_accelerator_query_bytes',
         'accelerator_owned_index_bytes',
         'accelerator_membership_bytes',
+        'accelerator_candidate_scratch_bytes',
         'accelerator_forward_scratch_bytes',
         'accelerator_residual_scratch_bytes',
     ):

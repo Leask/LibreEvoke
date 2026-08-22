@@ -46,6 +46,7 @@ typedef struct ii42_page_query_stats
     uint64 semantic_accelerator_query_bytes;
     uint64 accelerator_owned_index_bytes;
     uint64 accelerator_membership_bytes;
+    uint64 accelerator_candidate_scratch_bytes;
     uint64 accelerator_forward_scratch_bytes;
     uint64 accelerator_residual_scratch_bytes;
     uint64 accelerator_clusters_opened;

@@ -37794,6 +37794,8 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
                 UINT64_FORMAT "\","
             "\"accelerator_membership_bytes\":\""
                 UINT64_FORMAT "\","
+            "\"accelerator_candidate_scratch_bytes\":\""
+                UINT64_FORMAT "\","
             "\"accelerator_forward_scratch_bytes\":\""
                 UINT64_FORMAT "\","
             "\"accelerator_residual_scratch_bytes\":\""
@@ -37888,6 +37890,7 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
             stats.semantic_accelerator_query_bytes,
             stats.accelerator_owned_index_bytes,
             stats.accelerator_membership_bytes,
+            stats.accelerator_candidate_scratch_bytes,
             stats.accelerator_forward_scratch_bytes,
             stats.accelerator_residual_scratch_bytes,
             stats.accelerator_clusters_opened,
@@ -44454,6 +44457,8 @@ ii42_am_page_native_stats_accumulate(
             attempt->accelerator_owned_index_bytes;
         total->accelerator_membership_bytes =
             attempt->accelerator_membership_bytes;
+        total->accelerator_candidate_scratch_bytes =
+            attempt->accelerator_candidate_scratch_bytes;
         total->accelerator_forward_scratch_bytes =
             attempt->accelerator_forward_scratch_bytes;
         total->accelerator_residual_scratch_bytes =
@@ -47076,6 +47081,8 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
             UINT64_FORMAT "\","
         "\"accelerator_membership_bytes\":\""
             UINT64_FORMAT "\","
+        "\"accelerator_candidate_scratch_bytes\":\""
+            UINT64_FORMAT "\","
         "\"accelerator_forward_scratch_bytes\":\""
             UINT64_FORMAT "\","
         "\"accelerator_residual_scratch_bytes\":\""
@@ -47153,6 +47160,8 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
             .accelerator_owned_index_bytes,
         ii42_am_last_semantic_query_trace.query
             .accelerator_membership_bytes,
+        ii42_am_last_semantic_query_trace.query
+            .accelerator_candidate_scratch_bytes,
         ii42_am_last_semantic_query_trace.query
             .accelerator_forward_scratch_bytes,
         ii42_am_last_semantic_query_trace.query

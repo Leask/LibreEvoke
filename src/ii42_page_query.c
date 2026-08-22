@@ -10903,6 +10903,8 @@ cleanup:
     {
         uint64 owned_index_bytes = 0;
         uint64 membership_bytes = 0;
+        uint64 candidate_scratch_bytes =
+            accelerator_stats.query_scratch_peak_bytes;
         uint64 forward_scratch_bytes;
         uint64 residual_scratch_bytes = 0;
 
@@ -11025,6 +11027,8 @@ cleanup:
             ii42_page_query_forward_scratch_bytes(&score_context);
         stats->accelerator_owned_index_bytes = owned_index_bytes;
         stats->accelerator_membership_bytes = membership_bytes;
+        stats->accelerator_candidate_scratch_bytes =
+            candidate_scratch_bytes;
         stats->accelerator_forward_scratch_bytes = forward_scratch_bytes;
         stats->accelerator_residual_scratch_bytes =
             residual_scratch_bytes;
@@ -11035,8 +11039,11 @@ cleanup:
                     membership_bytes
                 ),
                 ii42_u64_saturating_add(
-                    forward_scratch_bytes,
-                    residual_scratch_bytes
+                    candidate_scratch_bytes,
+                    ii42_u64_saturating_add(
+                        forward_scratch_bytes,
+                        residual_scratch_bytes
+                    )
                 )
             );
     }

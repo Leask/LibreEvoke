@@ -17464,6 +17464,7 @@ test_semantic_accelerator_roundtrip_and_search(void)
     ASSERT_TRUE(stats.clusters_skipped == 1);
     ASSERT_TRUE(stats.documents_scored == 5);
     ASSERT_TRUE(stats.duplicate_documents_skipped == 1);
+    ASSERT_TRUE(stats.query_scratch_peak_bytes > 0);
     ASSERT_STATUS_OK(ii42_semantic_accelerator_index_build(
         index.source_root_checksum,
         index.document_count,
@@ -17568,6 +17569,7 @@ test_semantic_accelerator_roundtrip_and_search(void)
         ASSERT_TRUE(block_stats.documents_scored == 6);
         ASSERT_TRUE(block_stats.duplicate_documents_skipped == 2);
         ASSERT_TRUE(block_stats.block_major_query);
+        ASSERT_TRUE(block_stats.query_scratch_peak_bytes > 0);
     }
     serialized[serialized_size - 1U] ^= UINT8_C(1);
     ASSERT_TRUE(ii42_semantic_accelerator_deserialize(

@@ -148,6 +148,8 @@ WITH route_summary AS (
             AS owned_index_bytes,
         max((trace->>'accelerator_membership_bytes')::int8)
             AS membership_bytes,
+        max((trace->>'accelerator_candidate_scratch_bytes')::int8)
+            AS candidate_scratch_bytes,
         max((trace->>'accelerator_forward_scratch_bytes')::int8)
             AS forward_scratch_bytes,
         max((trace->>'accelerator_residual_scratch_bytes')::int8)

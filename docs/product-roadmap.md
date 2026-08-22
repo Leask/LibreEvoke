@@ -381,20 +381,25 @@ exact subset-scoring attempt.
 The `CQ-3C` ownership audit found that the previous trace counted forward I/O
 and examined document references but omitted the memory retained by fully
 deserialized query-term indexes, document bitmaps, and residual accumulators.
-The query path now reports deserialized indexes, membership state, forward
-reader scratch, and residual scratch as four disjoint counters and includes
-their total in the statement-level memory estimate. This is an observability
+The query path first reported deserialized indexes, membership state, forward
+reader scratch, and residual scratch, but the follow-up source audit found one
+missing owner: the accelerator core's query arrays, block/ref directories,
+visited bitmap, ranked-cluster buffer, candidate heap, and result buffers. It
+now reports that state separately as candidate scratch and includes all five
+components in the statement-level memory estimate. This is an observability
 prerequisite, not a lazy-loading claim:
 full-root evidence must first identify whether term-index document references,
 block scratch, or residual state dominates before changing materialization.
 The fresh staged real-model lifecycle passed 61/61 gates. Its bounded
-accelerator probe reconciled 135,105 bytes as 3,800 bytes of owned indexes,
-1 byte of membership state, 100 bytes of forward scratch, and 131,204 bytes of
-residual scratch. The small fixture establishes the counter contract;
+accelerator probe now reconciles 867,818 bytes as 3,800 bytes of owned indexes,
+1 byte of membership state, 901 bytes of candidate scratch, 100 bytes of
+forward scratch, and 863,016 bytes of exact residual-merge scratch. The fresh
+staged real-model lifecycle passed all 62 gates. The small fixture establishes
+the counter contract;
 the production-sized Shadow root remains the required scale measurement.
 Visibility retries are sequential, so their work counters accumulate but their
 accelerator workspaces do not. Statement telemetry therefore retains the peak
-accelerator attempt and copies its four owner components together instead of
+accelerator attempt and copies its five owner components together instead of
 adding released workspaces or mixing components from different attempts.
 
 The subsequent `CQ-3C` line-level audit identified the exact materialization

@@ -98,7 +98,8 @@ def test_normal_probe_is_bounded_and_diagnostic_only() -> None:
 
     assert 'SET ii42.test_disable_semantic_accelerator = off;' in source
     assert 'SET ii42.test_force_semantic_bmp = off;' in source
-    assert "WHERE name IN ('p006', 'unfiltered')" in source
+    assert 'FROM bench.cq3_full_filter_sets' in source
+    assert 'WHERE name IN' not in source
     assert 'FOR attempt_index IN 1..5 LOOP' in source
     assert "trace->>'query_route'" in source
     assert "exact.route = :'candidate_route'" in source
