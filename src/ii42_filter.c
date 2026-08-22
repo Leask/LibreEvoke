@@ -2498,7 +2498,8 @@ ii42_filter_scope_parse(
     Jsonb *filters,
     uint8 **bitmap_out,
     uint64 *allowed_count_out,
-    bool *fully_resolved_out
+    bool *fully_resolved_out,
+    ii42_filter_scope_trace *trace_out
 )
 {
     JsonbIterator *iterator;
@@ -2643,6 +2644,11 @@ unsupported:
     *bitmap_out = result;
     *fully_resolved_out =
         resolved_predicate_count == predicate_count;
+    if (trace_out != NULL)
+    {
+        trace_out->predicate_count = predicate_count;
+        trace_out->resolved_predicate_count = resolved_predicate_count;
+    }
     return true;
 }
 
@@ -2655,7 +2661,8 @@ ii42_filter_try_scope_bitmap(
     uint8 **bitmap_out,
     uint64 *document_slot_count_out,
     uint64 *allowed_document_count_out,
-    bool *fully_resolved_out
+    bool *fully_resolved_out,
+    ii42_filter_scope_trace *trace_out
 )
 {
     ii42_filter_scope_reader reader;
@@ -2672,6 +2679,14 @@ ii42_filter_try_scope_bitmap(
     *document_slot_count_out = 0;
     *allowed_document_count_out = 0;
     *fully_resolved_out = false;
+    if (trace_out != NULL)
+    {
+        memset(trace_out, 0, sizeof(*trace_out));
+        if (JB_ROOT_IS_OBJECT(filters))
+        {
+            trace_out->predicate_count = JB_ROOT_COUNT(filters);
+        }
+    }
     ii42_filter_scope_reader_init(&reader);
     PG_TRY();
     {
@@ -2683,7 +2698,8 @@ ii42_filter_try_scope_bitmap(
                 filters,
                 bitmap_out,
                 allowed_document_count_out,
-                fully_resolved_out
+                fully_resolved_out,
+                trace_out
             );
             if (resolved)
             {

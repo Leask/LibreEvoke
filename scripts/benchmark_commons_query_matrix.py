@@ -596,7 +596,10 @@ def run_case(
 ) -> dict[str, Any]:
     attempts: list[dict[str, Any]] = []
     sql_text = (
-        f"SET statement_timeout = '{args.timeout_ms}ms';\n" + case.sql
+        f"SET statement_timeout = '{args.timeout_ms}ms';\n"
+        + case.sql
+        + "\nSELECT json_build_object("
+        + "'ii42_trace', ii42_query_trace_internal());\n"
     )
     for attempt in range(args.repeats):
         started = time.monotonic()
@@ -626,7 +629,8 @@ def run_case(
             continue
         lines = [line for line in result.stdout.splitlines() if line.strip()]
         try:
-            payload = json.loads(lines[-1])
+            payload = json.loads(lines[-2])
+            trace_payload = json.loads(lines[-1])
         except (IndexError, json.JSONDecodeError) as exc:
             attempts.append({
                 'attempt': attempt + 1,
@@ -636,6 +640,7 @@ def run_case(
                 'stdout': result.stdout,
             })
             continue
+        payload['ii42_trace'] = trace_payload.get('ii42_trace')
         payload.update({
             'attempt': attempt + 1,
             'status': 'completed',

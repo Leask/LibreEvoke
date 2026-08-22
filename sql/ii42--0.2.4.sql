@@ -4420,6 +4420,14 @@ COMMENT ON FUNCTION ii42_index_semantic_query_native_internal(
 ) IS
 'Internal scorer over one convergent mixed-extent posting snapshot, pinned to the runtime signature used to encode the query.';
 
+CREATE FUNCTION ii42_query_trace_internal()
+RETURNS jsonb
+AS 'MODULE_PATHNAME', 'ii42_query_trace_internal'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+COMMENT ON FUNCTION ii42_query_trace_internal() IS
+'Return bounded backend-local telemetry for the most recent semantic query in this session.';
+
 CREATE FUNCTION ii42_search_semantic_internal(
     index_name regclass,
     query_text text,
@@ -5138,6 +5146,7 @@ REVOKE EXECUTE ON FUNCTION ii42_encode_document_batch_internal(
 REVOKE EXECUTE ON FUNCTION ii42_index_semantic_query_native_internal(
     regclass, int4[], real[], text[], real[], int4, text, int4[], tid[], jsonb
 ) FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION ii42_query_trace_internal() FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_search_semantic_internal(
     regclass, text, int4, text[], real[], int4[], tid[], jsonb
 ) FROM PUBLIC;

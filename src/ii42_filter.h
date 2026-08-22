@@ -8,6 +8,12 @@
 
 #include "ii42_segments.h"
 
+typedef struct ii42_filter_scope_trace
+{
+    uint32 predicate_count;
+    uint32 resolved_predicate_count;
+} ii42_filter_scope_trace;
+
 /*
  * Resolve every supported predicate from same-root INCLUDE scope postings.
  * A partial result is retained so an exact SQL residual can be intersected
@@ -21,7 +27,8 @@ bool ii42_filter_try_scope_bitmap(
     uint8 **bitmap_out,
     uint64 *document_slot_count_out,
     uint64 *allowed_document_count_out,
-    bool *fully_resolved_out
+    bool *fully_resolved_out,
+    ii42_filter_scope_trace *trace_out
 );
 
 /* Resolve a structured predicate under the caller's active MVCC snapshot. */

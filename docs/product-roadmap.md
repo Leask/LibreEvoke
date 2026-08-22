@@ -90,7 +90,7 @@ row, and posting/block-intersection routes.
 
 #### CQ-1: Make filter planning observable and compositional
 
-- [ ] Expose per-query telemetry for scope predicates resolved natively,
+- [x] Expose per-query telemetry for scope predicates resolved natively,
   predicates delegated to an SQL residual, allowed-document cardinality,
   selected scoring route, blocks considered/skipped, and forward rows read.
 - [ ] Preserve each supported scope bitmap when another predicate needs SQL

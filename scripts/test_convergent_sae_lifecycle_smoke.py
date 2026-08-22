@@ -2442,6 +2442,38 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                     f'scope {case_name} filter changed subset ranking: '
                     f'expected={expected}, observed={observed}'
                 )
+        observed = fetch_structured_filtered_hits(
+            connection,
+            INITIAL_ROWS[0][1],
+            structured_cases['date_range_and_ilike'][0],
+            limit=2,
+            exact=True,
+            require_scope=True,
+        )
+        if not same_hits(
+            [hit for hit in filtered_full_hits if hit[0] == 3],
+            observed,
+        ):
+            raise AssertionError(
+                'scope trace probe changed exact subset ranking: '
+                f'observed={observed}'
+            )
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT ii42_query_trace_internal()')
+            structured_query_trace = cursor.fetchone()[0]
+        if (
+            structured_query_trace is None
+            or structured_query_trace.get('scope_predicates') != 2
+            or structured_query_trace.get('scope_resolved_predicates') != 2
+            or structured_query_trace.get('sql_filter_residual') is not False
+            or int(structured_query_trace.get('allowed_documents', -1)) != 1
+        ):
+            raise AssertionError(
+                'structured query telemetry does not describe the native '
+                f'scope intersection: {structured_query_trace}'
+            )
+        evidence['structured_query_trace'] = structured_query_trace
+        gates['structured_filter_route_is_observable'] = True
         empty_structured_hits = fetch_structured_filtered_hits(
             connection,
             INITIAL_ROWS[0][1],
@@ -3474,6 +3506,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             ),
             'consistency_contract': consistency_contract,
             'multicolumn_contract': multicolumn_contract,
+            'structured_query_trace': structured_query_trace,
             'reindex_maintenance': reindex_maintenance,
             'reindexed_status': reindexed_status,
             'reindexed_hits': reindexed_hits,

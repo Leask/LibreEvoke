@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -115,3 +116,24 @@ def test_summary_rejects_timeouts_and_slo_regressions() -> None:
 
     assert passing['passed'] is True
     assert timeout['passed'] is False
+
+
+def test_runner_records_backend_local_query_trace(monkeypatch) -> None:
+    module = load_module()
+    case = module.BenchmarkCase('example', 'SELECT 1;', 100.0)
+    args = SimpleNamespace(timeout_ms=1_000, repeats=1)
+    completed = SimpleNamespace(
+        returncode=0,
+        stdout=(
+            '{"elapsed_ms":12,"violations":0}\n'
+            '{"ii42_trace":{"query_route":"forward_rows"}}\n'
+        ),
+        stderr='',
+    )
+
+    monkeypatch.setattr(module, 'run_psql', lambda *args, **kwargs: completed)
+    result = module.run_case(args, case)
+
+    assert result['attempts'][0]['ii42_trace'] == {
+        'query_route': 'forward_rows',
+    }

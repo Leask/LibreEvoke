@@ -74,6 +74,8 @@ typedef struct ii42_page_query_stats
     bool semantic_accelerator_fallback;
     bool semantic_accelerator_query_path;
     bool semantic_accelerator_block_major;
+    bool semantic_accelerator_forward_direct_rows;
+    bool semantic_accelerator_forward_transposed;
     bool semantic_accelerator_residual_candidates_bounded;
     bool semantic_accelerator_residual_candidates_accumulated;
     bool semantic_accelerator_residual_candidates_summarized;

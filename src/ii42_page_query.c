@@ -8818,6 +8818,11 @@ ii42_page_query_try_semantic_accelerator(
             {
                 goto cleanup;
             }
+            stats->semantic_accelerator_forward_direct_rows = true;
+        }
+        else
+        {
+            stats->semantic_accelerator_forward_transposed = true;
         }
         if (result_out->len < k)
         {

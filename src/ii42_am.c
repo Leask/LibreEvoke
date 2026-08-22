@@ -843,6 +843,7 @@ Datum ii42_index_generation_audit_internal_c(PG_FUNCTION_ARGS);
 Datum ii42_index_generation_readiness_internal_c(PG_FUNCTION_ARGS);
 Datum ii42_index_semantic_quarantine_internal_c(PG_FUNCTION_ARGS);
 Datum ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS);
+Datum ii42_query_trace_internal(PG_FUNCTION_ARGS);
 Datum ii42_index_shared_preload_resident(PG_FUNCTION_ARGS);
 Datum ii42_index_preload(PG_FUNCTION_ARGS);
 Datum ii42_field_aware_query_tokens(PG_FUNCTION_ARGS);
@@ -43906,6 +43907,12 @@ ii42_am_page_native_stats_accumulate(
     total->semantic_accelerator_block_major =
         total->semantic_accelerator_block_major ||
         attempt->semantic_accelerator_block_major;
+    total->semantic_accelerator_forward_direct_rows =
+        total->semantic_accelerator_forward_direct_rows ||
+        attempt->semantic_accelerator_forward_direct_rows;
+    total->semantic_accelerator_forward_transposed =
+        total->semantic_accelerator_forward_transposed ||
+        attempt->semantic_accelerator_forward_transposed;
     total->semantic_accelerator_residual_candidates_bounded =
         total->semantic_accelerator_residual_candidates_bounded ||
         attempt->semantic_accelerator_residual_candidates_bounded;
@@ -45485,6 +45492,108 @@ ii42_am_prepare_page_native_search_state(
 #define II42_AM_FILTER_PREFIX_FIRST_MAX_K ((size_t) 128)
 #define II42_AM_FILTER_PREFIX_MAX_K ((size_t) 256)
 
+static const char *
+ii42_am_semantic_query_route_name(
+    bool structured_prefix_complete,
+    const ii42_page_query_stats *stats
+)
+{
+    if (structured_prefix_complete)
+    {
+        return "ranked_prefix";
+    }
+    if (stats->shared_resident_fold_query_path)
+    {
+        return "resident_fold";
+    }
+    if (stats->semantic_accelerator_forward_direct_rows)
+    {
+        return "forward_rows";
+    }
+    if (stats->semantic_accelerator_forward_transposed)
+    {
+        return "forward_transpose";
+    }
+    if (stats->semantic_accelerator_block_major)
+    {
+        return "accelerator_block_major";
+    }
+    if (stats->semantic_accelerator_query_path)
+    {
+        return "semantic_accelerator";
+    }
+    if (stats->semantic_bmp_query_path)
+    {
+        return "semantic_bmp";
+    }
+    if (stats->materialized_query_path)
+    {
+        return "materialized";
+    }
+    if (stats->term_at_a_time_query_path)
+    {
+        return "term_at_a_time";
+    }
+    if (stats->ordered_block_query_path)
+    {
+        return "ordered_block";
+    }
+    return "page_native";
+}
+
+typedef struct ii42_am_semantic_query_trace
+{
+    char query_route[32];
+    uint32 scope_predicates;
+    uint32 scope_resolved_predicates;
+    uint64 allowed_documents;
+    ii42_page_query_stats query;
+    bool sql_filter_residual;
+    bool valid;
+} ii42_am_semantic_query_trace;
+
+static ii42_am_semantic_query_trace ii42_am_last_semantic_query_trace;
+
+static void
+ii42_am_semantic_query_trace_reset(void)
+{
+    memset(
+        &ii42_am_last_semantic_query_trace,
+        0,
+        sizeof(ii42_am_last_semantic_query_trace)
+    );
+}
+
+static void
+ii42_am_semantic_query_trace_finish(
+    bool structured_prefix_complete,
+    const ii42_filter_scope_trace *scope_trace,
+    bool sql_filter_residual,
+    uint64 allowed_documents,
+    const ii42_page_query_stats *query
+)
+{
+    const char *route = ii42_am_semantic_query_route_name(
+        structured_prefix_complete,
+        query
+    );
+
+    ii42_am_last_semantic_query_trace.scope_predicates =
+        scope_trace->predicate_count;
+    ii42_am_last_semantic_query_trace.scope_resolved_predicates =
+        scope_trace->resolved_predicate_count;
+    ii42_am_last_semantic_query_trace.sql_filter_residual =
+        sql_filter_residual;
+    ii42_am_last_semantic_query_trace.allowed_documents = allowed_documents;
+    ii42_am_last_semantic_query_trace.query = *query;
+    strlcpy(
+        ii42_am_last_semantic_query_trace.query_route,
+        route,
+        sizeof(ii42_am_last_semantic_query_trace.query_route)
+    );
+    ii42_am_last_semantic_query_trace.valid = true;
+}
+
 /*
  * A ranked prefix containing k predicate matches proves the exact filtered
  * top-k. Otherwise discard it and let the same-root subset scorer complete.
@@ -45631,6 +45740,8 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
     uint64 decoded_postings = 0;
     uint64 memory_bytes = 0;
 
+    ii42_am_semantic_query_trace_reset();
+
     if (PG_ARGISNULL(0) || PG_ARGISNULL(1) || PG_ARGISNULL(2) ||
         PG_ARGISNULL(5) || PG_ARGISNULL(6))
     {
@@ -45687,6 +45798,8 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
         size_t requested_k;
         Jsonb *structured_filters = NULL;
         bool structured_prefix_complete = false;
+        bool sql_filter_residual = false;
+        ii42_filter_scope_trace scope_trace = {0};
         ii42_status status;
 
         ii42_init_reloptions();
@@ -45841,6 +45954,8 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
         requested_k = (size_t) top_k;
         if (structured_filters != NULL)
         {
+            scope_trace.predicate_count =
+                (uint32) JB_ROOT_COUNT(structured_filters);
             structured_prefix_complete =
                 ii42_am_try_structured_filter_prefix(
                     cleanup->index_relation,
@@ -45867,7 +45982,8 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
                         &cleanup->allowed_document_bitmap,
                         &cleanup->filter.document_slot_count,
                         &cleanup->filter.allowed_document_count,
-                        &scope_filter_fully_resolved
+                        &scope_filter_fully_resolved,
+                        &scope_trace
                     );
 
                 if (scope_filter_resolved &&
@@ -45900,6 +46016,7 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
                         &cleanup->allowed_tid_keys,
                         &cleanup->allowed_tid_count
                     );
+                    sql_filter_residual = true;
                     cleanup->tid_filter_active = true;
                     if (scope_filter_resolved)
                     {
@@ -45983,6 +46100,15 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
         entry_visits = page_trace.query.query_run_count;
         decoded_postings = page_trace.query.postings_examined;
         memory_bytes = page_trace.memory_bytes;
+        ii42_am_semantic_query_trace_finish(
+            structured_prefix_complete,
+            &scope_trace,
+            sql_filter_residual,
+            cleanup->tid_filter_active
+                ? (uint64) cleanup->allowed_tid_count
+                : cleanup->filter.allowed_document_count,
+            &page_trace.query
+        );
         for (rank = 0; rank < cleanup->state.topk.len; rank++)
         {
             Datum values[II42_AM_SEMANTIC_QUERY_RESULT_COLS];
@@ -46025,6 +46151,65 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
 
     MemoryContextSwitchTo(oldcontext);
     return (Datum) 0;
+}
+
+PG_FUNCTION_INFO_V1(ii42_query_trace_internal);
+Datum
+ii42_query_trace_internal(PG_FUNCTION_ARGS)
+{
+    StringInfoData json;
+
+    if (!superuser())
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                errmsg("ii42 query trace is superuser-only")
+            )
+        );
+    }
+    if (!ii42_am_last_semantic_query_trace.valid)
+    {
+        PG_RETURN_NULL();
+    }
+    initStringInfo(&json);
+    appendStringInfo(
+        &json,
+        "{\"query_route\":\"%s\","
+        "\"scope_predicates\":%u,"
+        "\"scope_resolved_predicates\":%u,"
+        "\"sql_filter_residual\":%s,"
+        "\"allowed_documents\":\"" UINT64_FORMAT "\","
+        "\"accelerator_forward_chunk_reads\":\"" UINT64_FORMAT "\","
+        "\"accelerator_forward_row_reads\":\"" UINT64_FORMAT "\","
+        "\"accelerator_forward_bytes\":\"" UINT64_FORMAT "\","
+        "\"blocks_considered\":\"" UINT64_FORMAT "\","
+        "\"blocks_scored\":\"" UINT64_FORMAT "\","
+        "\"blocks_skipped\":\"" UINT64_FORMAT "\","
+        "\"postings_examined\":\"" UINT64_FORMAT "\","
+        "\"documents_examined\":\"" UINT64_FORMAT "\"}",
+        ii42_am_last_semantic_query_trace.query_route,
+        ii42_am_last_semantic_query_trace.scope_predicates,
+        ii42_am_last_semantic_query_trace.scope_resolved_predicates,
+        ii42_am_last_semantic_query_trace.sql_filter_residual
+            ? "true"
+            : "false",
+        ii42_am_last_semantic_query_trace.allowed_documents,
+        ii42_am_last_semantic_query_trace.query
+            .accelerator_forward_chunk_reads,
+        ii42_am_last_semantic_query_trace.query
+            .accelerator_forward_row_reads,
+        ii42_am_last_semantic_query_trace.query.accelerator_forward_bytes,
+        ii42_am_last_semantic_query_trace.query.blocks_considered,
+        ii42_am_last_semantic_query_trace.query.blocks_scored,
+        ii42_am_last_semantic_query_trace.query.blocks_skipped,
+        ii42_am_last_semantic_query_trace.query.postings_examined,
+        ii42_am_last_semantic_query_trace.query.documents_examined
+    );
+    PG_RETURN_DATUM(
+        DirectFunctionCall1(jsonb_in, CStringGetDatum(json.data))
+    );
 }
 
 static void
