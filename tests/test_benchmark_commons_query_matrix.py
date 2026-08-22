@@ -391,6 +391,20 @@ def test_rank_oracle_is_separate_from_concurrent_qualification() -> None:
     module.validate_args(args)
 
 
+def test_restart_window_must_be_positive() -> None:
+    module = load_module()
+    args = SimpleNamespace(
+        repeats=2,
+        concurrency=1,
+        timeout_ms=1_000,
+        verify_rank_oracle=False,
+        require_restart_within_seconds=0,
+    )
+
+    with pytest.raises(ValueError, match='restart-within-seconds'):
+        module.validate_args(args)
+
+
 def test_environment_records_planner_health(monkeypatch) -> None:
     module = load_module()
     captured = {}
@@ -418,6 +432,9 @@ def test_environment_records_planner_health(monkeypatch) -> None:
             }
         return {
             'ok': True,
+            'captured_at_epoch': 1_000.0,
+            'postmaster_start_epoch': 950.0,
+            'postmaster_age_seconds': 50.0,
             'settings': {
                 'autovacuum': 'on',
                 'track_counts': 'on',
@@ -448,7 +465,7 @@ def test_environment_records_planner_health(monkeypatch) -> None:
 
     monkeypatch.setattr(module, 'query_json', fake_query_json)
     result = module.collect_environment(
-        SimpleNamespace(),
+        SimpleNamespace(require_restart_within_seconds=300),
         'commons.data_pubmed__title_abstract__current_next_idx',
         'explicit',
     )
@@ -459,6 +476,8 @@ def test_environment_records_planner_health(monkeypatch) -> None:
     assert result['query_metadata_qualified'] is True
     assert result['query_warm_qualified'] is False
     assert result['planner_qualified'] is True
+    assert result['restart_requirement_seconds'] == 300
+    assert result['restart_qualified'] is True
     assert result['planner_health'] == {
         'qualified': True,
         'reasons': [],
@@ -471,6 +490,7 @@ def test_environment_records_planner_health(monkeypatch) -> None:
     )
     environment_sql = captured['sql'][0]
     assert "'autovacuum'" in environment_sql
+    assert 'pg_postmaster_start_time()' in environment_sql
     assert "'default_statistics_target'" in environment_sql
     assert "'track_counts'" in environment_sql
     assert "'reltuples'" in environment_sql

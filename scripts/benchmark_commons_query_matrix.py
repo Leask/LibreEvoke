@@ -18,7 +18,7 @@ from typing import Any
 
 DEFAULT_OUTPUT = Path('/tmp/ii42-commons-query-matrix.json')
 APPLICATION_NAME = 'ii42_commons_query_matrix'
-MATRIX_CONTRACT_VERSION = 2
+MATRIX_CONTRACT_VERSION = 3
 FIRST_QUERY_MAX_MS = 2_000.0
 REQUIRED_CATALOG_SIGNATURES = (
     'ii42_index_generation_status_internal(regclass)',
@@ -85,6 +85,14 @@ def parse_args() -> argparse.Namespace:
         help='independent PostgreSQL sessions per benchmark wave',
     )
     parser.add_argument('--timeout-ms', type=int, default=30_000)
+    parser.add_argument(
+        '--require-restart-within-seconds',
+        type=int,
+        help=(
+            'fail qualification unless PostgreSQL started within this many '
+            'seconds before environment capture'
+        ),
+    )
     parser.add_argument('--only', action='append', default=[])
     parser.add_argument('--pubmed-index')
     parser.add_argument(
@@ -117,6 +125,9 @@ def validate_args(args: argparse.Namespace) -> None:
         raise ValueError('--concurrency must be positive')
     if args.timeout_ms < 1:
         raise ValueError('--timeout-ms must be positive')
+    restart_limit = getattr(args, 'require_restart_within_seconds', None)
+    if restart_limit is not None and restart_limit < 1:
+        raise ValueError('--require-restart-within-seconds must be positive')
     if args.verify_rank_oracle and args.concurrency != 1:
         raise ValueError(
             '--verify-rank-oracle requires --concurrency 1; run exactness '
@@ -1233,6 +1244,11 @@ def collect_environment(
     SELECT json_build_object(
         'database', current_database(),
         'server_version', current_setting('server_version'),
+        'captured_at_epoch', extract(epoch FROM clock_timestamp()),
+        'postmaster_start_epoch',
+            extract(epoch FROM pg_postmaster_start_time()),
+        'postmaster_age_seconds',
+            extract(epoch FROM clock_timestamp() - pg_postmaster_start_time()),
         'extension_version', (
             SELECT extversion FROM pg_extension WHERE extname = 'ii42'
         ),
@@ -1282,10 +1298,22 @@ def collect_environment(
     environment['planner_qualified'] = environment[
         'planner_health'
     ]['qualified']
+    restart_limit = getattr(args, 'require_restart_within_seconds', None)
+    postmaster_age = environment.get('postmaster_age_seconds')
+    environment['restart_requirement_seconds'] = restart_limit
+    environment['restart_qualified'] = bool(
+        restart_limit is not None
+        and isinstance(postmaster_age, (int, float))
+        and 0.0 <= float(postmaster_age) <= float(restart_limit)
+    )
     environment['qualified'] = (
         environment['generation_qualified']
         and environment['query_metadata_qualified']
         and environment['planner_qualified']
+        and (
+            restart_limit is None
+            or environment['restart_qualified']
+        )
     )
     return environment
 

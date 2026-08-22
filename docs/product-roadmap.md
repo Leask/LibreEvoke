@@ -436,11 +436,13 @@ hidden prewarm job. A qualification environment that lacks a current catalog,
 generation, query-metadata projection, planner health, or plan capture does not
 execute ranked cases at all; `--plans-only` remains the non-warming diagnostic
 surface. Full resident-fold warmth remains optional for large roots.
-The matrix records contract version 2, and promotion/finalization reject older
-evidence that predates these cold-readiness gates even if it contains a stale
-`passed=true` value. Contract v2 also fixes the complete eighteen-case Commons
-surface; an `--only` diagnostic or a partial c1/c4/c8 panel cannot qualify a
-candidate or finalize the stable name.
+The matrix records contract version 3, and promotion/finalization reject older
+evidence that predates the cold-readiness and restart-binding gates even if it
+contains a stale `passed=true` value. Release qualification records the
+postmaster start time and requires each c1/c4/c8 panel to begin inside an
+explicit `--require-restart-within-seconds` window. Contract v3 also fixes the
+complete eighteen-case Commons surface; an `--only` diagnostic or a partial
+c1/c4/c8 panel cannot qualify a candidate or finalize the stable name.
 This closes the observability and release-gate contract, not the remaining
 production restart, eviction, and concurrent-first-query qualification.
 

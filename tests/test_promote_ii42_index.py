@@ -69,7 +69,7 @@ def matrix(path: Path, concurrency: int, index_name: str) -> Path:
     indexes[index_name] = {'generation_id': '1/2/3'}
     path.write_text(json.dumps({
         'suite': 'commons_query_matrix',
-        'contract_version': 2,
+        'contract_version': 3,
         'mode': 'qualification',
         'passed': True,
         'concurrency': concurrency,
@@ -80,6 +80,10 @@ def matrix(path: Path, concurrency: int, index_name: str) -> Path:
             'planner_qualified': True,
             'planner_capture_qualified': True,
             'query_metadata_qualified': True,
+            'restart_qualified': True,
+            'restart_requirement_seconds': 300,
+            'postmaster_start_epoch': 900.0,
+            'postmaster_age_seconds': 100.0,
             'extension_version': '0.2.4',
             'pubmed_index': index_name,
             'pubmed_index_source': 'explicit',
@@ -175,6 +179,31 @@ def test_qualification_rejects_older_matrix_contract(tmp_path) -> None:
         module.validate_qualification_evidence(paths, index_name)
 
 
+def test_qualification_rejects_missing_restart_evidence(tmp_path) -> None:
+    module = load_module()
+    index_name = 'commons.pubmed_candidate'
+    paths = [
+        matrix(tmp_path / f'c{concurrency}.json', concurrency, index_name)
+        for concurrency in (1, 4, 8)
+    ]
+    document = json.loads(paths[2].read_text())
+    document['environment']['restart_qualified'] = False
+    paths[2].write_text(json.dumps(document))
+
+    with pytest.raises(ValueError, match='unqualified Commons matrix'):
+        module.validate_qualification_evidence(paths, index_name)
+
+    document = json.loads(matrix(
+        paths[2],
+        8,
+        index_name,
+    ).read_text())
+    document['environment']['postmaster_age_seconds'] = 301.0
+    paths[2].write_text(json.dumps(document))
+    with pytest.raises(ValueError, match='unqualified Commons matrix'):
+        module.validate_qualification_evidence(paths, index_name)
+
+
 def test_qualification_rejects_incomplete_case_surface(tmp_path) -> None:
     module = load_module()
     index_name = 'commons.pubmed_candidate'
@@ -189,7 +218,7 @@ def test_qualification_rejects_incomplete_case_surface(tmp_path) -> None:
     ]
     paths[1].write_text(json.dumps(document))
 
-    with pytest.raises(ValueError, match='contract-v2 case set'):
+    with pytest.raises(ValueError, match='current contract case set'):
         module.validate_qualification_evidence(paths, index_name)
 
 
@@ -204,7 +233,7 @@ def test_qualification_rejects_duplicate_case_surface(tmp_path) -> None:
     document['cases'].append(document['cases'][0])
     paths[1].write_text(json.dumps(document))
 
-    with pytest.raises(ValueError, match='contract-v2 case set'):
+    with pytest.raises(ValueError, match='current contract case set'):
         module.validate_qualification_evidence(paths, index_name)
 
 
@@ -338,7 +367,7 @@ def test_post_swap_evidence_requires_stable_name(tmp_path) -> None:
         if case['name'] != 'arxiv_broad_date'
     ]
     path.write_text(json.dumps(document))
-    with pytest.raises(ValueError, match='contract-v2 case set'):
+    with pytest.raises(ValueError, match='current contract case set'):
         module.validate_post_swap_evidence(
             path,
             'commons.stable_idx',
@@ -353,7 +382,7 @@ def test_post_swap_evidence_requires_stable_name(tmp_path) -> None:
     document['environment']['pubmed_index_source'] = 'stable'
     document['cases'].append(document['cases'][0])
     path.write_text(json.dumps(document))
-    with pytest.raises(ValueError, match='contract-v2 case set'):
+    with pytest.raises(ValueError, match='current contract case set'):
         module.validate_post_swap_evidence(
             path,
             'commons.stable_idx',

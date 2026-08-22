@@ -16,7 +16,7 @@ from typing import Any
 
 
 IDENTIFIER_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_$]*$')
-COMMONS_MATRIX_CONTRACT_VERSION = 2
+COMMONS_MATRIX_CONTRACT_VERSION = 3
 REQUIRED_CONCURRENCIES = {1, 4, 8}
 REQUIRED_COMMONS_CASES = {
     'arxiv_broad_date',
@@ -402,6 +402,7 @@ def validate_qualification_evidence(
             or environment.get('planner_qualified') is not True
             or environment.get('planner_capture_qualified') is not True
             or environment.get('query_metadata_qualified') is not True
+            or not restart_evidence_qualified(environment)
             or environment.get('pubmed_index') != candidate_name
             or (
                 release_version is not None
@@ -422,7 +423,7 @@ def validate_qualification_evidence(
             or case_names != REQUIRED_COMMONS_CASES
         ):
             raise ValueError(
-                'Commons matrix does not cover the contract-v2 case set: '
+                'Commons matrix does not cover the current contract case set: '
                 f'{path}; count={len(cases)}; '
                 f'missing={sorted(REQUIRED_COMMONS_CASES - case_names)}; '
                 f'unexpected={sorted(case_names - REQUIRED_COMMONS_CASES)}'
@@ -512,6 +513,7 @@ def validate_post_swap_evidence(
         or environment.get('planner_qualified') is not True
         or environment.get('planner_capture_qualified') is not True
         or environment.get('query_metadata_qualified') is not True
+        or not restart_evidence_qualified(environment)
         or environment.get('pubmed_index') != stable_name
         or environment.get('pubmed_index_source') != 'stable'
         or (
@@ -533,7 +535,7 @@ def validate_post_swap_evidence(
         or case_names != REQUIRED_COMMONS_CASES
     ):
         raise ValueError(
-            'post-swap matrix does not cover the contract-v2 case set: '
+            'post-swap matrix does not cover the current contract case set: '
             f'count={len(cases)}; '
             f'missing={sorted(REQUIRED_COMMONS_CASES - case_names)}; '
             f'unexpected={sorted(case_names - REQUIRED_COMMONS_CASES)}'
@@ -588,6 +590,21 @@ def commons_index_generations(
             )
         generations[index_name] = str(generation_id)
     return generations
+
+
+def restart_evidence_qualified(environment: dict[str, Any]) -> bool:
+    requirement = environment.get('restart_requirement_seconds')
+    age = environment.get('postmaster_age_seconds')
+    start = environment.get('postmaster_start_epoch')
+    return bool(
+        environment.get('restart_qualified') is True
+        and isinstance(requirement, (int, float))
+        and float(requirement) > 0.0
+        and isinstance(age, (int, float))
+        and 0.0 <= float(age) <= float(requirement)
+        and isinstance(start, (int, float))
+        and float(start) > 0.0
+    )
 
 
 def live_commons_index_generations(
