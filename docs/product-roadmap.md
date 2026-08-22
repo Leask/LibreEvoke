@@ -506,6 +506,17 @@ measurements and removed for the requested final server. This keeps runtime
 availability, shared-memory sizing, and other postmaster settings explicit
 instead of relying on a different cluster's persistent configuration.
 
+That startup fix exposed a separate catalog identity boundary. This isolated
+database records an absolute staged library path in `pg_proc.probin` and the AM
+handler, while shared preload uses the installed `$libdir` target. Replacing
+only the preload target either loads II42 twice and rejects duplicate GUC
+registration or leaves the query handler on the wrong binary, invalidating the
+A/B. The runner now bind-mounts each variant over every declared library target
+inside the same private namespace, verifies every namespaced target hash after
+start, records all host hashes, and rejects any host-path change afterward.
+This preserves the catalog unchanged while making the tested query hot loop
+unambiguous.
+
 Architectural decision: filtering must be a first-class input to the scorer,
 not a post-filter over a global ranked prefix. The current exact-BMP product
 slice implements that interface with root-stable document membership, allowed

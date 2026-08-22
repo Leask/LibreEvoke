@@ -37,7 +37,7 @@ def test_namespace_start_command_keeps_paths_as_arguments() -> None:
     command = MODULE.namespace_start_command(
         args,
         binary,
-        target,
+        [target],
         freeze_maintenance=True,
     )
 
@@ -53,15 +53,15 @@ def test_namespace_start_command_keeps_paths_as_arguments() -> None:
     ]
     assert str(binary) in command
     assert str(args.data_dir) in command
-    assert str(args.socket_dir) in command
+    assert str(args.socket_dir) in command[-3]
     assert command[-2] == 'freeze'
-    assert 'shared_preload_libraries=ii42' in command[-1]
+    assert 'shared_preload_libraries=ii42' in command[-3]
     shell_program = command[9]
     assert str(binary) not in shell_program
     assert str(args.data_dir) not in shell_program
     assert str(args.socket_dir) not in shell_program
     assert 'ii42.maintenance_worker_limit=0' in shell_program
-    assert '-l "$5/ii42-same-root-ab-postgres.log"' in shell_program
+    assert '-l "$data_dir/ii42-same-root-ab-postgres.log"' in shell_program
 
 
 def test_namespace_restore_command_does_not_freeze_maintenance() -> None:
@@ -77,12 +77,12 @@ def test_namespace_restore_command_does_not_freeze_maintenance() -> None:
     command = MODULE.namespace_start_command(
         args,
         Path('/data/baseline.so'),
-        Path('/usr/lib/postgresql/18/lib/ii42.so'),
+        [Path('/usr/lib/postgresql/18/lib/ii42.so')],
         freeze_maintenance=False,
     )
 
     assert command[-2] == 'normal'
-    assert 'if [ "$8" = "freeze" ]' in command[9]
+    assert 'if [ "$mode" = "freeze" ]' in command[9]
 
 
 def test_final_runtime_binary_selects_requested_variant() -> None:
@@ -149,7 +149,7 @@ def test_start_server_stops_endpoint_rejected_after_start(monkeypatch) -> None:
             args,
             Path('/data/candidate.so'),
             'expected',
-            Path('/usr/lib/postgresql/18/lib/ii42.so'),
+            [Path('/usr/lib/postgresql/18/lib/ii42.so')],
             freeze_maintenance=False,
         )
     except RuntimeError as exc:
@@ -158,6 +158,44 @@ def test_start_server_stops_endpoint_rejected_after_start(monkeypatch) -> None:
         raise AssertionError('rejected endpoint was accepted')
 
     assert stopped == [True]
+
+
+def test_start_server_verifies_every_library_target(monkeypatch) -> None:
+    args = Namespace(command_timeout_seconds=60)
+    targets = [
+        Path('/usr/lib/postgresql/18/lib/ii42.so'),
+        Path('/data/staged/lib/ii42'),
+    ]
+    observed: list[Path] = []
+
+    monkeypatch.setattr(
+        MODULE,
+        'namespace_start_command',
+        lambda *unused_args, **unused_kwargs: ['start'],
+    )
+    monkeypatch.setattr(
+        MODULE,
+        'run_command',
+        lambda *unused_args, **unused_kwargs: Namespace(returncode=0),
+    )
+    monkeypatch.setattr(MODULE, 'isolated_postmaster_pid', lambda unused: 42)
+
+    def fake_hash(unused_args, unused_pid, target):
+        observed.append(target)
+        return 'expected'
+
+    monkeypatch.setattr(MODULE, 'namespace_binary_hash', fake_hash)
+    monkeypatch.setattr(MODULE, 'assert_endpoint_identity', lambda unused: None)
+
+    MODULE.start_server(
+        args,
+        Path('/data/candidate.so'),
+        'expected',
+        targets,
+        freeze_maintenance=False,
+    )
+
+    assert observed == targets
 
 
 def test_psql_command_is_bound_to_isolated_endpoint() -> None:
@@ -302,6 +340,38 @@ def test_endpoint_identity_rejects_other_cluster(monkeypatch) -> None:
         assert 'unexpected isolated endpoint identity' in str(exc)
     else:
         raise AssertionError('wrong PostgreSQL endpoint was accepted')
+
+
+def test_catalog_library_targets_require_every_absolute_probin(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    installed = tmp_path / 'installed-ii42.so'
+    staged = tmp_path / 'staged-ii42'
+    installed.write_bytes(b'binary')
+    staged.write_bytes(b'binary')
+    monkeypatch.setattr(
+        MODULE,
+        'query_scalar',
+        lambda unused_args, unused_sql: (
+            f'["$libdir/ii42", "{staged}"]'
+        ),
+    )
+
+    try:
+        MODULE.assert_catalog_library_targets(
+            Namespace(),
+            [installed],
+        )
+    except RuntimeError as exc:
+        assert str(staged) in str(exc)
+    else:
+        raise AssertionError('unisolated absolute catalog target was accepted')
+
+    MODULE.assert_catalog_library_targets(
+        Namespace(),
+        [installed, staged],
+    )
 
 
 def test_full_root_fixture_guards_generation_identity() -> None:

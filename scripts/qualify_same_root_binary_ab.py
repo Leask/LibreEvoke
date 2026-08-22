@@ -28,6 +28,17 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--psql', default='psql')
     parser.add_argument('--baseline-binary', type=Path, required=True)
     parser.add_argument('--candidate-binary', type=Path, required=True)
+    parser.add_argument(
+        '--library-target',
+        dest='library_targets',
+        action='append',
+        type=Path,
+        default=[],
+        help=(
+            'Additional absolute catalog library path to bind to the tested '
+            'binary; repeat for every distinct probin target.'
+        ),
+    )
     parser.add_argument('--setup-sql', type=Path, required=True)
     parser.add_argument('--run-sql', type=Path, required=True)
     parser.add_argument('--compare-sql', type=Path, required=True)
@@ -150,22 +161,32 @@ def psql_command(args: argparse.Namespace, *command: str) -> list[str]:
 def namespace_start_command(
     args: argparse.Namespace,
     binary: Path,
-    library_target: Path,
+    library_targets: Sequence[Path],
     *,
     freeze_maintenance: bool,
 ) -> list[str]:
+    if not library_targets:
+        raise ValueError('at least one II42 library target is required')
     script = """
 set -eu
-mount --bind "$1" "$2"
-options="$9"
-if [ "$8" = "freeze" ]; then
+binary="$1"
+postgres_user="$2"
+pg_ctl="$3"
+data_dir="$4"
+options="$5"
+mode="$6"
+shift 6
+for library_target in "$@"; do
+    mount --bind "$binary" "$library_target"
+done
+if [ "$mode" = "freeze" ]; then
     options="$options -c ii42.maintenance_worker_limit=0"
-    exec runuser -u "$3" -- "$4" -D "$5" \
-        -l "$5/ii42-same-root-ab-postgres.log" \
+    exec runuser -u "$postgres_user" -- "$pg_ctl" -D "$data_dir" \
+        -l "$data_dir/ii42-same-root-ab-postgres.log" \
         -o "$options" -w start
 fi
-exec runuser -u "$3" -- "$4" -D "$5" \
-    -l "$5/ii42-same-root-ab-postgres.log" \
+exec runuser -u "$postgres_user" -- "$pg_ctl" -D "$data_dir" \
+    -l "$data_dir/ii42-same-root-ab-postgres.log" \
     -o "$options" -w start
 """.strip()
     start_options = shlex.join([
@@ -188,14 +209,12 @@ exec runuser -u "$3" -- "$4" -D "$5" \
         script,
         'sh',
         str(binary),
-        str(library_target),
         args.postgres_user,
         args.pg_ctl,
         str(args.data_dir),
-        str(args.socket_dir),
-        str(args.port),
-        'freeze' if freeze_maintenance else 'normal',
         start_options,
+        'freeze' if freeze_maintenance else 'normal',
+        *(str(target) for target in library_targets),
     ]
 
 
@@ -256,6 +275,36 @@ def assert_no_active_build(args: argparse.Namespace) -> None:
         )
 
 
+def assert_catalog_library_targets(
+    args: argparse.Namespace,
+    library_targets: Sequence[Path],
+) -> None:
+    raw_targets = query_scalar(
+        args,
+        "SELECT coalesce(json_agg(probin ORDER BY probin)::text, '[]') "
+        "FROM (SELECT DISTINCT probin FROM pg_proc "
+        "WHERE probin LIKE '%ii42%') AS targets",
+    )
+    catalog_targets = json.loads(raw_targets)
+    declared_targets = {
+        target.resolve(strict=True)
+        for target in library_targets
+    }
+    for catalog_target in catalog_targets:
+        if catalog_target in ('$libdir/ii42', '$libdir/ii42.so'):
+            continue
+        if not catalog_target.startswith('/'):
+            raise RuntimeError(
+                f'unsupported II42 catalog library target: {catalog_target}'
+            )
+        resolved = Path(catalog_target).resolve(strict=True)
+        if resolved not in declared_targets:
+            raise RuntimeError(
+                'II42 catalog library target is not isolated by the A/B: '
+                f'{resolved}'
+            )
+
+
 def isolated_postmaster_pid(args: argparse.Namespace) -> int:
     result = run_command(
         postgres_admin_command(
@@ -288,7 +337,7 @@ def start_server(
     args: argparse.Namespace,
     binary: Path,
     expected_hash: str,
-    library_target: Path,
+    library_targets: Sequence[Path],
     *,
     freeze_maintenance: bool,
 ) -> int:
@@ -296,19 +345,25 @@ def start_server(
         namespace_start_command(
             args,
             binary,
-            library_target,
+            library_targets,
             freeze_maintenance=freeze_maintenance,
         ),
         timeout=args.command_timeout_seconds,
     )
     try:
         pid = isolated_postmaster_pid(args)
-        actual_hash = namespace_binary_hash(args, pid, library_target)
-        if actual_hash != expected_hash:
-            raise RuntimeError(
-                'isolated PostgreSQL loaded the wrong II42 binary: '
-                f'expected={expected_hash}, actual={actual_hash}'
+        for library_target in library_targets:
+            actual_hash = namespace_binary_hash(
+                args,
+                pid,
+                library_target,
             )
+            if actual_hash != expected_hash:
+                raise RuntimeError(
+                    'isolated PostgreSQL loaded the wrong II42 binary: '
+                    f'target={library_target}, expected={expected_hash}, '
+                    f'actual={actual_hash}'
+                )
         assert_endpoint_identity(args)
         if freeze_maintenance:
             limit = int(
@@ -402,6 +457,10 @@ def validate_args(args: argparse.Namespace) -> None:
         args.candidate_binary,
         'candidate binary',
     )
+    args.library_targets = [
+        validate_file(target, 'library target')
+        for target in getattr(args, 'library_targets', [])
+    ]
     args.setup_sql = validate_file(args.setup_sql, 'setup SQL')
     args.run_sql = validate_file(args.run_sql, 'run SQL')
     args.compare_sql = validate_file(args.compare_sql, 'compare SQL')
@@ -439,8 +498,16 @@ def main() -> int:
     library_target = Path(pkglibdir) / 'ii42.so'
     if not library_target.is_file():
         raise RuntimeError(f'installed II42 library is absent: {library_target}')
+    library_targets = list(dict.fromkeys([
+        library_target.resolve(strict=True),
+        *args.library_targets,
+    ]))
 
-    host_hash_before = sha256_file(library_target)
+    host_hashes_before = {
+        str(target): sha256_file(target)
+        for target in library_targets
+    }
+    host_hash_before = host_hashes_before[str(library_targets[0])]
     baseline_hash = sha256_file(args.baseline_binary)
     candidate_hash = sha256_file(args.candidate_binary)
     if baseline_hash == candidate_hash:
@@ -480,7 +547,9 @@ def main() -> int:
         'socket_dir': str(args.socket_dir),
         'port': args.port,
         'database': args.database,
-        'library_target': str(library_target),
+        'library_target': str(library_targets[0]),
+        'library_targets': [str(target) for target in library_targets],
+        'host_hashes_before': host_hashes_before,
         'host_hash_before': host_hash_before,
         'baseline_hash': baseline_hash,
         'candidate_hash': candidate_hash,
@@ -495,13 +564,13 @@ def main() -> int:
         manifest['baseline_start_command'] = namespace_start_command(
             args,
             args.baseline_binary,
-            library_target,
+            library_targets,
             freeze_maintenance=True,
         )
         manifest['candidate_start_command'] = namespace_start_command(
             args,
             args.candidate_binary,
-            library_target,
+            library_targets,
             freeze_maintenance=True,
         )
         if final_runtime is not None:
@@ -509,7 +578,7 @@ def main() -> int:
             manifest['restore_start_command'] = namespace_start_command(
                 args,
                 final_binary,
-                library_target,
+                library_targets,
                 freeze_maintenance=False,
             )
         manifest_path.write_text(
@@ -532,9 +601,10 @@ def main() -> int:
             args,
             args.baseline_binary,
             baseline_hash,
-            library_target,
+            library_targets,
             freeze_maintenance=True,
         )
+        assert_catalog_library_targets(args, library_targets)
         run_sql_file(
             args,
             args.setup_sql,
@@ -552,9 +622,10 @@ def main() -> int:
             args,
             args.candidate_binary,
             candidate_hash,
-            library_target,
+            library_targets,
             freeze_maintenance=True,
         )
+        assert_catalog_library_targets(args, library_targets)
         run_sql_file(
             args,
             args.run_sql,
@@ -585,7 +656,7 @@ def main() -> int:
                     args,
                     final_binary,
                     final_hash,
-                    library_target,
+                    library_targets,
                     freeze_maintenance=False,
                 )
             except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
@@ -594,7 +665,11 @@ def main() -> int:
                     f'variant ({args.leave_running}): {exc}'
                 )
 
-        host_hash_after = sha256_file(library_target)
+        host_hashes_after = {
+            str(target): sha256_file(target)
+            for target in library_targets
+        }
+        host_hash_after = host_hashes_after[str(library_targets[0])]
         try:
             guard_pid_after = (
                 read_guard_pid(args.guard_pid_file)
@@ -614,6 +689,7 @@ def main() -> int:
                 'completed': completed,
                 'finished_at_epoch': time.time(),
                 'host_hash_after': host_hash_after,
+                'host_hashes_after': host_hashes_after,
                 'guard_pid_after': guard_pid_after,
                 'final_postmaster_pid': final_postmaster_pid,
                 'final_running_variant': (
@@ -625,7 +701,7 @@ def main() -> int:
                 'failure': str(failure) if failure is not None else None,
                 'output_hashes': output_hashes,
                 'host_binary_unchanged': (
-                    host_hash_after == host_hash_before
+                    host_hashes_after == host_hashes_before
                 ),
                 'guard_pid_unchanged': (
                     guard_pid_before is None or
@@ -637,8 +713,10 @@ def main() -> int:
             json.dumps(manifest, indent=2, sort_keys=True) + '\n',
             encoding='utf-8',
         )
-        if host_hash_after != host_hash_before:
-            raise RuntimeError('host II42 binary changed during isolated A/B')
+        if host_hashes_after != host_hashes_before:
+            raise RuntimeError(
+                'host II42 library targets changed during isolated A/B'
+            )
         if (
             guard_pid_before is not None and
             guard_pid_after != guard_pid_before
