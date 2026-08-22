@@ -581,6 +581,44 @@ filtered route. Until the permanent same-root matrix reports all probe and
 final-route work, changing that order or its thresholds would replace one
 unmeasured heuristic with another.
 
+The publication audit also fixes the implementation boundary for `CQ-3E`.
+Semantic inference, field-budget selection, lexical transpose, and unified-row
+merge already end in bounded `BufFile` streams. The corpus-sized ownership is
+introduced only afterward: `ii42_am_semantic_build_segment_source()` expands
+the semantic rows into one `ii42_segment_semantic_posting[]`, transfers that
+array through `ii42_am_rebuild_output`, and
+`ii42_segment_payload_attach_semantic()` then sorts a second copy while building
+the complete in-memory segment payload. The full rebuild additionally retains
+the corpus lexical index, TID map, fingerprints, document versions, and payload
+arrays until that attachment finishes. This is the observed publication peak;
+it is not a semantic-runtime leak or a reason to replace the earlier bounded
+builder.
+
+The corrective boundary is therefore the full-rebuild handoff and page writer,
+not the incremental mutation attachment API. Full rebuild must transfer the
+existing document-major temporary streams and their checked row offsets to a
+bounded publisher, construct and serialize one partition at a time, and release
+each partition before advancing. Manifest statistics, query contract, document
+identity, fingerprints, term authority, WAL, root publication, retirement, and
+reclamation remain unchanged. Incremental linked-L0 publication may continue to
+use `ii42_segment_payload_attach_semantic()` because its input is admitted by
+the existing mutation budget and is not corpus-sized. A compliant solution
+must not rescan the heap, rerun inference, create a side artifact, or retain all
+partition payloads merely to feed the final document/term directories.
+
+The active decision ledger is now explicit:
+
+- `CQ-3A`: no route-order or threshold change before the permanent same-root
+  matrix reports prefix, forward, transpose, and exact-BMP work.
+- `CQ-3B`: no new residual algorithm; close only with full-root bit/tie,
+  latency, statement-memory, and RSS evidence for the current exact merge.
+- `CQ-3C`: no format migration unless the same-root owner matrix shows complete
+  term-reference materialization is material. If required, publish block
+  identity and signed summary bounds in leading compact cluster metadata, then
+  range-read only opened reference spans from the same object authority.
+- `CQ-3E`: proceed independently with the bounded full-rebuild publisher, but
+  do not alter or restart the in-progress permanent qualification root.
+
 Architectural decision: filtering must be a first-class input to the scorer,
 not a post-filter over a global ranked prefix. The current exact-BMP product
 slice implements that interface with root-stable document membership, allowed
