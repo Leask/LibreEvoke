@@ -17,6 +17,7 @@ from typing import Any
 
 IDENTIFIER_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_$]*$')
 COMMONS_MATRIX_CONTRACT_VERSION = 3
+MAX_RESTART_EVIDENCE_AGE_SECONDS = 600.0
 REQUIRED_CONCURRENCIES = {1, 4, 8}
 REQUIRED_COMMONS_CASES = {
     'arxiv_broad_date',
@@ -599,7 +600,7 @@ def restart_evidence_qualified(environment: dict[str, Any]) -> bool:
     return bool(
         environment.get('restart_qualified') is True
         and isinstance(requirement, (int, float))
-        and float(requirement) > 0.0
+        and 0.0 < float(requirement) <= MAX_RESTART_EVIDENCE_AGE_SECONDS
         and isinstance(age, (int, float))
         and 0.0 <= float(age) <= float(requirement)
         and isinstance(start, (int, float))

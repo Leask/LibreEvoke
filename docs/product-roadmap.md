@@ -440,9 +440,11 @@ The matrix records contract version 3, and promotion/finalization reject older
 evidence that predates the cold-readiness and restart-binding gates even if it
 contains a stale `passed=true` value. Release qualification records the
 postmaster start time and requires each c1/c4/c8 panel to begin inside an
-explicit `--require-restart-within-seconds` window. Contract v3 also fixes the
-complete eighteen-case Commons surface; an `--only` diagnostic or a partial
-c1/c4/c8 panel cannot qualify a candidate or finalize the stable name.
+explicit `--require-restart-within-seconds` window capped at ten minutes. A
+large root whose bounded query metadata cannot become ready inside that window
+fails CQ-4 rather than weakening the restart evidence. Contract v3 also fixes
+the complete eighteen-case Commons surface; an `--only` diagnostic or a
+partial c1/c4/c8 panel cannot qualify a candidate or finalize the stable name.
 This closes the observability and release-gate contract, not the remaining
 production restart, eviction, and concurrent-first-query qualification.
 

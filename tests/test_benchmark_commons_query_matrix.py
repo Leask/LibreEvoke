@@ -404,6 +404,10 @@ def test_restart_window_must_be_positive() -> None:
     with pytest.raises(ValueError, match='restart-within-seconds'):
         module.validate_args(args)
 
+    args.require_restart_within_seconds = 601
+    with pytest.raises(ValueError, match='cannot exceed 600'):
+        module.validate_args(args)
+
 
 def test_environment_records_planner_health(monkeypatch) -> None:
     module = load_module()

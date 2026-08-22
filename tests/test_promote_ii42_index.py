@@ -178,6 +178,16 @@ def test_qualification_rejects_older_matrix_contract(tmp_path) -> None:
     with pytest.raises(ValueError, match='unqualified Commons matrix'):
         module.validate_qualification_evidence(paths, index_name)
 
+    document = json.loads(matrix(
+        paths[2],
+        8,
+        index_name,
+    ).read_text())
+    document['environment']['restart_requirement_seconds'] = 601
+    paths[2].write_text(json.dumps(document))
+    with pytest.raises(ValueError, match='unqualified Commons matrix'):
+        module.validate_qualification_evidence(paths, index_name)
+
 
 def test_qualification_rejects_missing_restart_evidence(tmp_path) -> None:
     module = load_module()

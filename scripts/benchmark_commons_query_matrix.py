@@ -20,6 +20,7 @@ DEFAULT_OUTPUT = Path('/tmp/ii42-commons-query-matrix.json')
 APPLICATION_NAME = 'ii42_commons_query_matrix'
 MATRIX_CONTRACT_VERSION = 3
 FIRST_QUERY_MAX_MS = 2_000.0
+MAX_RESTART_EVIDENCE_AGE_SECONDS = 600
 REQUIRED_CATALOG_SIGNATURES = (
     'ii42_index_generation_status_internal(regclass)',
     'ii42_index_runtime_state_json(regclass)',
@@ -128,6 +129,14 @@ def validate_args(args: argparse.Namespace) -> None:
     restart_limit = getattr(args, 'require_restart_within_seconds', None)
     if restart_limit is not None and restart_limit < 1:
         raise ValueError('--require-restart-within-seconds must be positive')
+    if (
+        restart_limit is not None
+        and restart_limit > MAX_RESTART_EVIDENCE_AGE_SECONDS
+    ):
+        raise ValueError(
+            '--require-restart-within-seconds cannot exceed '
+            f'{MAX_RESTART_EVIDENCE_AGE_SECONDS}'
+        )
     if args.verify_rank_oracle and args.concurrency != 1:
         raise ValueError(
             '--verify-rank-oracle requires --concurrency 1; run exactness '
