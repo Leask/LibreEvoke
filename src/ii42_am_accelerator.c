@@ -14,6 +14,7 @@
 #include "miscadmin.h"
 #include "parser/parse_oper.h"
 #include "storage/buffile.h"
+#include "storage/lmgr.h"
 #include "utils/backend_status.h"
 #include "utils/array.h"
 #include "utils/lsyscache.h"
@@ -1778,6 +1779,8 @@ ii42_am_prepare_converged_accelerator(
     ii42_am_accelerator_source source;
     ii42_segment_cow_write_outcome write_outcome;
     ii42_status status;
+    Oid scope_heap_oid = InvalidOid;
+    volatile bool scope_heap_locked = false;
     bool prepared = false;
 
     if (index_relation == NULL || root == NULL || context == NULL ||
@@ -1838,6 +1841,18 @@ ii42_am_prepare_converged_accelerator(
                 )
             );
         }
+        if (index_relation->rd_index->indnatts >
+            index_relation->rd_index->indnkeyatts)
+        {
+            scope_heap_oid = index_relation->rd_index->indrelid;
+            if (!ConditionalLockRelationOid(
+                    scope_heap_oid,
+                    AccessShareLock))
+            {
+                goto accelerator_done;
+            }
+            scope_heap_locked = true;
+        }
         status = ii42_scope_build_for_index(
             index_relation,
             source.document_tids,
@@ -1846,6 +1861,11 @@ ii42_am_prepare_converged_accelerator(
             &source.scope_bytes,
             &source.scope_size
         );
+        if (scope_heap_locked)
+        {
+            UnlockRelationOid(scope_heap_oid, AccessShareLock);
+            scope_heap_locked = false;
+        }
         if (status != II42_OK)
         {
             ereport(
@@ -1944,6 +1964,10 @@ accelerator_done:
     }
     PG_FINALLY();
     {
+        if (scope_heap_locked)
+        {
+            UnlockRelationOid(scope_heap_oid, AccessShareLock);
+        }
         ii42_am_accelerator_source_free(&source);
     }
     PG_END_TRY();

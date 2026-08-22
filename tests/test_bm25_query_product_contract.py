@@ -539,13 +539,22 @@ def test_include_scope_filter_uses_same_root_and_exact_fallback() -> None:
     filter_source = (
         ROOT / 'src' / 'ii42_filter.c'
     ).read_text(encoding='utf-8')
+    accelerator = (
+        ROOT / 'src' / 'ii42_am_accelerator.c'
+    ).read_text(encoding='utf-8')
 
     assert 'amroutine->amcaninclude = true;' in am
     assert 'return index_relation->rd_index->indnkeyatts;' in options
     assert 'ii42_scope_build_for_index(' in scope
-    assert 'source.document_tids' in (
-        ROOT / 'src' / 'ii42_am_accelerator.c'
-    ).read_text(encoding='utf-8')
+    assert 'source.document_tids' in accelerator
+    scope_build = accelerator.index('ii42_scope_build_for_index(')
+    scope_lock = accelerator.rfind(
+        'ConditionalLockRelationOid(',
+        0,
+        scope_build,
+    )
+    assert scope_lock >= 0
+    assert 'scope_heap_locked' in accelerator[scope_lock:scope_build]
     assert 'ii42_filter_try_scope_bitmap(' in am
     assert 'ii42_filter_collect_tid_keys(' in am
     assert 'scope_filter_fully_resolved' in am

@@ -170,18 +170,25 @@ def semantic_pending(status: dict[str, Any]) -> int:
 def acquire_maintenance_lock(
     dsn: str,
     index_name: str,
+    *,
+    timeout_seconds: float = 30.0,
 ) -> psycopg.Connection[Any]:
-    conn = psycopg.connect(dsn, autocommit=False)
-    row = conn.execute(
-        'SELECT ii42_index_try_maintenance_lock(%s::regclass)',
-        (index_name,),
-    ).fetchone()
-    if row is None or row[0] is not True:
+    deadline = time.monotonic() + timeout_seconds
+    while True:
+        conn = psycopg.connect(dsn, autocommit=False)
+        row = conn.execute(
+            'SELECT ii42_index_try_maintenance_lock(%s::regclass)',
+            (index_name,),
+        ).fetchone()
+        if row is not None and row[0] is True:
+            return conn
         conn.close()
-        raise RuntimeError(
-            f'could not acquire maintenance lock for {index_name}'
-        )
-    return conn
+        if time.monotonic() >= deadline:
+            raise RuntimeError(
+                'could not acquire maintenance lock within '
+                f'{timeout_seconds:.1f}s for {index_name}'
+            )
+        time.sleep(0.1)
 
 
 def release_maintenance_lock(
@@ -203,12 +210,15 @@ def maintain_until_converged(
     index_name: str,
     *,
     max_attempts: int = 8,
+    timeout_seconds: float = 30.0,
 ) -> dict[str, Any]:
     results: list[str] = []
     statuses: list[dict[str, Any]] = []
+    attempts = 0
+    deadline = time.monotonic() + timeout_seconds
 
     with psycopg.connect(dsn, autocommit=True) as conn:
-        for _ in range(max_attempts):
+        while attempts < max_attempts and time.monotonic() < deadline:
             status = index_status(conn, index_name)
             if (
                 semantic_pending(status) == 0
@@ -227,11 +237,17 @@ def maintain_until_converged(
                 raise RuntimeError(
                     f'maintenance returned no result for {index_name}'
                 )
-            results.append(str(row[0]))
+            result = str(row[0])
+            results.append(result)
             statuses.append(index_status(conn, index_name))
+            if 'reason=lock_busy' in result:
+                time.sleep(0.1)
+                continue
+            attempts += 1
 
     raise RuntimeError(
-        f'{index_name} did not converge after {max_attempts} attempts: '
+        f'{index_name} did not converge after {attempts} attempts '
+        f'within {timeout_seconds:.1f}s: '
         f'{results}'
     )
 
@@ -364,6 +380,31 @@ def semantic_hits(
         table_name='docs_semantic',
         query=query,
     )
+
+
+def semantic_filtered_hits(
+    conn: psycopg.Connection[Any],
+    query: str,
+    scope: str,
+) -> list[tuple[int, float]]:
+    rows = conn.execute(
+        '''
+        SELECT docs.id, hit.score
+        FROM ii42_search(
+            'docs_semantic_idx'::regclass,
+            %s,
+            jsonb_build_object(
+                'scope',
+                jsonb_build_object('eq', %s::text)
+            ),
+            100
+        ) AS hit
+        JOIN docs_semantic AS docs ON docs.ctid = hit.ctid
+        ORDER BY hit.score DESC, docs.id
+        ''',
+        (query, scope),
+    ).fetchall()
+    return [(int(row[0]), float(row[1])) for row in rows]
 
 
 def text_hits(
@@ -554,17 +595,19 @@ def main() -> None:
                 '''
                 CREATE TABLE docs_semantic (
                     id int PRIMARY KEY,
-                    body text NOT NULL
+                    body text NOT NULL,
+                    scope text NOT NULL
                 )
                 ''',
             )
             with conn.cursor() as cur:
                 cur.executemany(
-                    'INSERT INTO docs_semantic (id, body) VALUES (%s, %s)',
+                    'INSERT INTO docs_semantic (id, body, scope) '
+                    'VALUES (%s, %s, %s)',
                     [
-                        (1, 'alpha runtime'),
-                        (2, 'semantic replication'),
-                        (3, 'unified posting'),
+                        (1, 'alpha runtime', 'alpha'),
+                        (2, 'semantic replication', 'replication'),
+                        (3, 'unified posting', 'unified'),
                     ],
                 )
             conn.execute(
@@ -635,7 +678,7 @@ def main() -> None:
             conn.execute(
                 f'''
                 CREATE INDEX docs_semantic_idx
-                ON docs_semantic USING ii42 (body)
+                ON docs_semantic USING ii42 (body) INCLUDE (scope)
                 WITH (
                     sae = true,
                     model_path = '{escaped_model_path}'
@@ -659,6 +702,11 @@ def main() -> None:
                 conn,
                 initial_semantic_query,
             )
+            primary_initial_filtered_hits = semantic_filtered_hits(
+                conn,
+                initial_semantic_query,
+                'alpha',
+            )
             primary_initial_conversion_hits = text_hits(
                 conn,
                 index_name='docs_convert_idx',
@@ -670,6 +718,13 @@ def main() -> None:
         ):
             raise RuntimeError(
                 'primary semantic query did not retrieve its lexical anchor'
+            )
+        if not any(
+            doc_id == 1
+            for doc_id, _score in primary_initial_filtered_hits
+        ):
+            raise RuntimeError(
+                'primary filtered semantic query did not retrieve its scope'
             )
         if not any(
             doc_id == 1 for doc_id, _score in primary_initial_conversion_hits
@@ -703,6 +758,11 @@ def main() -> None:
                     conn,
                     initial_semantic_query,
                 )
+                standby_filtered_hits = semantic_filtered_hits(
+                    conn,
+                    initial_semantic_query,
+                    'alpha',
+                )
                 standby_conversion_hits = text_hits(
                     conn,
                     index_name='docs_convert_idx',
@@ -717,6 +777,10 @@ def main() -> None:
                     'semantic_hits_match': (
                         standby_semantic_hits
                         == primary_initial_semantic_hits
+                    ),
+                    'semantic_filtered_hits_match': (
+                        standby_filtered_hits
+                        == primary_initial_filtered_hits
                     ),
                     'conversion_hits_match': (
                         standby_conversion_hits
@@ -743,6 +807,10 @@ def main() -> None:
                             primary_initial_semantic_hits
                         ),
                         'standby_semantic_hits': standby_semantic_hits,
+                        'primary_filtered_hits': (
+                            primary_initial_filtered_hits
+                        ),
+                        'standby_filtered_hits': standby_filtered_hits,
                         'primary_conversion_hits': (
                             primary_initial_conversion_hits
                         ),
@@ -757,6 +825,9 @@ def main() -> None:
                     'conversion': conversion,
                     'conversion_hits': primary_initial_conversion_hits,
                     'semantic_hits': primary_initial_semantic_hits,
+                    'semantic_filtered_hits': (
+                        primary_initial_filtered_hits
+                    ),
                 }
 
         initial = wait_until_timed(
@@ -776,14 +847,36 @@ def main() -> None:
             ),
             'conversion_hits': initial['conversion_hits'],
             'semantic_hits': initial['semantic_hits'],
+            'semantic_filtered_hits': initial['semantic_filtered_hits'],
         }
 
-        initial_semantic_generation = str(
-            initial['semantic']['generation']['generation_id']
-        )
         semantic_maintenance_lock = acquire_maintenance_lock(
             primary_dsn,
             'docs_semantic_idx',
+        )
+        with psycopg.connect(primary_dsn) as conn:
+            initial_semantic_generation = str(
+                index_status(conn, 'docs_semantic_idx')[
+                    'generation'
+                ]['generation_id']
+            )
+
+        def stable_generation_replay() -> bool | None:
+            with psycopg.connect(standby_dsn) as conn:
+                observed = str(
+                    index_status(conn, 'docs_semantic_idx')[
+                        'generation'
+                    ]['generation_id']
+                )
+                return True if observed == initial_semantic_generation else None
+
+        stable_generation_started = time.monotonic()
+        wait_until_timed(
+            summary,
+            'stable_semantic_generation',
+            'stable semantic generation replay before 2PC',
+            stable_generation_replay,
+            started_at=stable_generation_started,
         )
         rollback_gid = 'ii42_replication_rollback_prepared'
         commit_gid = 'ii42_replication_commit_prepared'
@@ -814,8 +907,8 @@ def main() -> None:
         with psycopg.connect(primary_dsn, autocommit=True) as conn:
             conn.execute('BEGIN')
             conn.execute(
-                'INSERT INTO docs_semantic VALUES (%s, %s)',
-                (90, rollback_query),
+                'INSERT INTO docs_semantic VALUES (%s, %s, %s)',
+                (90, rollback_query, 'rollback-prepared'),
             )
             conn.execute(
                 sql.SQL('PREPARE TRANSACTION {}').format(
@@ -824,29 +917,71 @@ def main() -> None:
             )
             rollback_prepare_lsn = primary_flush_lsn(conn)
         rollback_prepare_started = time.monotonic()
+        rollback_prepare_observation: dict[str, Any] = {}
 
         def rollback_prepare_replay() -> dict[str, Any] | None:
             with psycopg.connect(standby_dsn) as conn:
-                if not standby_has_replayed(conn, rollback_prepare_lsn):
+                replayed = standby_has_replayed(conn, rollback_prepare_lsn)
+                if not replayed:
+                    rollback_prepare_observation.clear()
+                    rollback_prepare_observation['wal_replayed'] = False
                     return None
                 status = index_status(conn, 'docs_semantic_idx')
                 hits = semantic_hits(conn, rollback_query)
+                filtered_hits = semantic_filtered_hits(
+                    conn,
+                    rollback_query,
+                    'rollback-prepared',
+                )
+                heap_visible = bool(
+                    conn.execute(
+                        'SELECT EXISTS ('
+                        'SELECT 1 FROM docs_semantic WHERE id = 90'
+                        ')',
+                    ).fetchone()[0]
+                )
+                rollback_prepare_observation.clear()
+                rollback_prepare_observation.update(
+                    {
+                        'wal_replayed': True,
+                        'heap_visible': heap_visible,
+                        'generation_id': (
+                            status['generation']['generation_id']
+                        ),
+                        'delta_records': (
+                            status['details']['delta_records']
+                        ),
+                        'hits': hits,
+                        'filtered_hits': filtered_hits,
+                    }
+                )
                 if (
                     status['generation']['generation_id']
                     != initial_semantic_generation
                     or int(status['details']['delta_records']) < 1
                     or any(doc_id == 90 for doc_id, _score in hits)
+                    or filtered_hits
                 ):
                     return None
-                return {'status': status, 'hits': hits}
+                return {
+                    'status': status,
+                    'hits': hits,
+                    'filtered_hits': filtered_hits,
+                }
 
-        rollback_prepared = wait_until_timed(
-            summary,
-            'rollback_prepare',
-            'prepared rollback delta replay',
-            rollback_prepare_replay,
-            started_at=rollback_prepare_started,
-        )
+        try:
+            rollback_prepared = wait_until_timed(
+                summary,
+                'rollback_prepare',
+                'prepared rollback delta replay',
+                rollback_prepare_replay,
+                started_at=rollback_prepare_started,
+            )
+        except RuntimeError as exc:
+            raise RuntimeError(
+                f'{exc}; last_observation='
+                f'{json.dumps(rollback_prepare_observation, sort_keys=True)}'
+            ) from exc
         with psycopg.connect(primary_dsn, autocommit=True) as conn:
             conn.execute(
                 sql.SQL('ROLLBACK PREPARED {}').format(
@@ -862,14 +997,24 @@ def main() -> None:
                     return None
                 status = index_status(conn, 'docs_semantic_idx')
                 hits = semantic_hits(conn, rollback_query)
+                filtered_hits = semantic_filtered_hits(
+                    conn,
+                    rollback_query,
+                    'rollback-prepared',
+                )
                 if (
                     status['generation']['generation_id']
                     != initial_semantic_generation
                     or int(status['details']['delta_records']) < 1
                     or any(doc_id == 90 for doc_id, _score in hits)
+                    or filtered_hits
                 ):
                     return None
-                return {'status': status, 'hits': hits}
+                return {
+                    'status': status,
+                    'hits': hits,
+                    'filtered_hits': filtered_hits,
+                }
 
         rolled_back = wait_until_timed(
             summary,
@@ -882,8 +1027,8 @@ def main() -> None:
         with psycopg.connect(primary_dsn, autocommit=True) as conn:
             conn.execute('BEGIN')
             conn.execute(
-                'INSERT INTO docs_semantic VALUES (%s, %s)',
-                (91, commit_query),
+                'INSERT INTO docs_semantic VALUES (%s, %s, %s)',
+                (91, commit_query, 'commit-prepared'),
             )
             conn.execute(
                 sql.SQL('PREPARE TRANSACTION {}').format(
@@ -899,14 +1044,24 @@ def main() -> None:
                     return None
                 status = index_status(conn, 'docs_semantic_idx')
                 hits = semantic_hits(conn, commit_query)
+                filtered_hits = semantic_filtered_hits(
+                    conn,
+                    commit_query,
+                    'commit-prepared',
+                )
                 if (
                     status['generation']['generation_id']
                     != initial_semantic_generation
                     or int(status['details']['delta_records']) < 2
                     or any(doc_id == 91 for doc_id, _score in hits)
+                    or filtered_hits
                 ):
                     return None
-                return {'status': status, 'hits': hits}
+                return {
+                    'status': status,
+                    'hits': hits,
+                    'filtered_hits': filtered_hits,
+                }
 
         commit_prepared = wait_until_timed(
             summary,
@@ -922,6 +1077,19 @@ def main() -> None:
                 )
             )
             commit_lsn = primary_flush_lsn(conn)
+        with psycopg.connect(primary_dsn) as conn:
+            primary_committed_filtered_hits = semantic_filtered_hits(
+                conn,
+                commit_query,
+                'commit-prepared',
+            )
+        if not any(
+            doc_id == 91
+            for doc_id, _score in primary_committed_filtered_hits
+        ):
+            raise RuntimeError(
+                'committed prepared scope was not visible on the primary'
+            )
         commit_started = time.monotonic()
         commit_replay_observation: dict[str, Any] = {}
 
@@ -934,6 +1102,11 @@ def main() -> None:
                     return None
                 status = index_status(conn, 'docs_semantic_idx')
                 hits = semantic_hits(conn, commit_query)
+                filtered_hits = semantic_filtered_hits(
+                    conn,
+                    commit_query,
+                    'commit-prepared',
+                )
                 heap_visible = bool(
                     conn.execute(
                         'SELECT EXISTS ('
@@ -953,15 +1126,21 @@ def main() -> None:
                             status['details']['delta_records']
                         ),
                         'hits': hits,
+                        'filtered_hits': filtered_hits,
                     }
                 )
                 if (
                     status['generation']['generation_id']
                     != initial_semantic_generation
                     or not any(doc_id == 91 for doc_id, _score in hits)
+                    or filtered_hits != primary_committed_filtered_hits
                 ):
                     return None
-                return {'status': status, 'hits': hits}
+                return {
+                    'status': status,
+                    'hits': hits,
+                    'filtered_hits': filtered_hits,
+                }
 
         try:
             committed = wait_until_timed(
@@ -982,6 +1161,9 @@ def main() -> None:
             'rollback': rolled_back,
             'commit_prepare': commit_prepared,
             'commit': committed,
+            'primary_committed_filtered_hits': (
+                primary_committed_filtered_hits
+            ),
         }
         release_maintenance_lock(
             semantic_maintenance_lock,
@@ -1024,6 +1206,11 @@ def main() -> None:
                             f'{rollback_query} {commit_query}',
                         )
                     )
+                    or semantic_filtered_hits(
+                        conn,
+                        commit_query,
+                        'commit-prepared',
+                    )
                 ):
                     return None
                 return status
@@ -1052,7 +1239,7 @@ def main() -> None:
         with psycopg.connect(primary_dsn) as conn:
             conn.execute(
                 "INSERT INTO docs_semantic VALUES "
-                "(4, 'new semantic replication row')",
+                "(4, 'new semantic replication row', 'pending')",
             )
             conn.commit()
         unified_delta_replay_started = time.monotonic()
@@ -1070,12 +1257,19 @@ def main() -> None:
                 conn,
                 updated_semantic_query,
             )
+            primary_pending_filtered_hits = semantic_filtered_hits(
+                conn,
+                updated_semantic_query,
+                'pending',
+            )
             primary_delta_cache_after = generation_cache_state(
                 conn,
                 'docs_semantic_idx',
             )
         if not any(
             doc_id == 4 for doc_id, _score in primary_pending_semantic_hits
+        ) or not any(
+            doc_id == 4 for doc_id, _score in primary_pending_filtered_hits
         ) or semantic_pending(primary_pending_status) != 1:
             raise RuntimeError(
                 'primary lexical-pending delta was not visible before '
@@ -1116,6 +1310,11 @@ def main() -> None:
                 conn,
                 updated_semantic_query,
             )
+            standby_delta_filtered_hits = semantic_filtered_hits(
+                conn,
+                updated_semantic_query,
+                'pending',
+            )
             standby_delta_cache_after_warm = generation_cache_state(
                 conn,
                 'docs_semantic_idx',
@@ -1141,6 +1340,7 @@ def main() -> None:
         if (
             standby_delta_cold_hits != primary_pending_semantic_hits
             or standby_delta_warm_hits != primary_pending_semantic_hits
+            or standby_delta_filtered_hits != primary_pending_filtered_hits
             or not decoded_cache_contract_absent(primary_before_shared)
             or not decoded_cache_contract_absent(primary_after_shared)
             or not decoded_cache_contract_absent(standby_before_shared)
@@ -1153,6 +1353,7 @@ def main() -> None:
                 f'primary_hits={primary_pending_semantic_hits}, '
                 f'standby_cold_hits={standby_delta_cold_hits}, '
                 f'standby_warm_hits={standby_delta_warm_hits}, '
+                f'standby_filtered_hits={standby_delta_filtered_hits}, '
                 f'primary_before={primary_before_shared}, '
                 f'primary_after={primary_after_shared}, '
                 f'standby_before={standby_before_shared}, '
@@ -1172,6 +1373,7 @@ def main() -> None:
             'standby_after_cold': standby_delta_cache_after_cold,
             'standby_after_warm': standby_delta_cache_after_warm,
             'pending_semantic_hits': standby_delta_warm_hits,
+            'pending_filtered_hits': standby_delta_filtered_hits,
         }
 
         with psycopg.connect(primary_dsn) as conn:
@@ -1287,7 +1489,8 @@ def main() -> None:
             conn.execute(
                 '''
                 UPDATE docs_semantic
-                SET body = 'updated semantic replication target'
+                SET body = 'updated semantic replication target',
+                    scope = 'updated'
                 WHERE id = 2
                 ''',
             )
@@ -1309,6 +1512,11 @@ def main() -> None:
             primary_final_semantic_hits = semantic_hits(
                 conn,
                 final_semantic_query,
+            )
+            primary_final_filtered_hits = semantic_filtered_hits(
+                conn,
+                final_semantic_query,
+                'updated',
             )
             primary_final_bm25_status = index_status(
                 conn,
@@ -1332,6 +1540,14 @@ def main() -> None:
                 'primary semantic update/delete was not visible to native '
                 'search'
             )
+        final_filtered_ids = {
+            doc_id for doc_id, _score in primary_final_filtered_hits
+        }
+        if final_filtered_ids != {2}:
+            raise RuntimeError(
+                'primary semantic scope update/delete was not exact: '
+                f'{primary_final_filtered_hits}'
+            )
 
         def delete_and_update_replay() -> dict[str, Any] | None:
             with psycopg.connect(standby_dsn) as conn:
@@ -1350,12 +1566,18 @@ def main() -> None:
                     semantic=True,
                 )
                 hits = semantic_hits(conn, final_semantic_query)
+                filtered_hits = semantic_filtered_hits(
+                    conn,
+                    final_semantic_query,
+                    'updated',
+                )
                 bm25_top = bm25_top_hit(conn)
                 if (
                     bm25 is None
                     or semantic is None
                     or bm25_top != 4
                     or hits != primary_final_semantic_hits
+                    or filtered_hits != primary_final_filtered_hits
                 ):
                     raise RuntimeError(
                         'standby delete/update replay is not converged: '
@@ -1371,8 +1593,12 @@ def main() -> None:
                                     {},
                                 ).get('docs'),
                                 'semantic_hits': hits,
+                                'semantic_filtered_hits': filtered_hits,
                                 'expected_semantic_hits': (
                                     primary_final_semantic_hits
+                                ),
+                                'expected_semantic_filtered_hits': (
+                                    primary_final_filtered_hits
                                 ),
                             },
                             sort_keys=True,
@@ -1382,6 +1608,7 @@ def main() -> None:
                     'bm25': bm25,
                     'semantic': semantic,
                     'semantic_hits': hits,
+                    'semantic_filtered_hits': filtered_hits,
                 }
 
         final = wait_until_timed(
@@ -1399,6 +1626,7 @@ def main() -> None:
             ),
             'semantic_physical_docs': primary_final_semantic_docs,
             'semantic_hits': final['semantic_hits'],
+            'semantic_filtered_hits': final['semantic_filtered_hits'],
             'semantic_maintenance': semantic_update_maintenance,
         }
 
@@ -1416,6 +1644,11 @@ def main() -> None:
             primary_reindexed_semantic_hits = semantic_hits(
                 conn,
                 final_semantic_query,
+            )
+            primary_reindexed_filtered_hits = semantic_filtered_hits(
+                conn,
+                final_semantic_query,
+                'updated',
             )
 
         def reindex_replay() -> dict[str, int] | None:
@@ -1444,6 +1677,11 @@ def main() -> None:
                     or bm25_top_hit(conn) != 4
                     or semantic_hits(conn, final_semantic_query)
                     != primary_reindexed_semantic_hits
+                    or semantic_filtered_hits(
+                        conn,
+                        final_semantic_query,
+                        'updated',
+                    ) != primary_reindexed_filtered_hits
                 ):
                     return None
                 return after
@@ -1459,6 +1697,7 @@ def main() -> None:
             'before': before,
             'after': after,
             'semantic_hits': primary_reindexed_semantic_hits,
+            'semantic_filtered_hits': primary_reindexed_filtered_hits,
         }
 
         with psycopg.connect(standby_dsn) as conn:

@@ -254,7 +254,7 @@ one-off manual planner setting.
 
 #### CQ-6: Prove lifecycle correctness for filter scope
 
-- [ ] Extend CRUD tests so inserts, updates, deletes, aborted transactions,
+- [x] Extend CRUD tests so inserts, updates, deletes, aborted transactions,
   savepoints, and 2PC change filter membership under the correct MVCC snapshot.
 - [ ] Verify lexical-first visibility and eventual semantic completion for new
   rows without creating a second filter lifecycle.
@@ -266,12 +266,17 @@ one-off manual planner setting.
 Completion gate: exact filter results survive the complete mutable lifecycle
 and storage/RSS plateau tests without orphan pages or a manual repair step.
 
-The staged convergent SAE lifecycle now exercises filter membership inside the
+The staged convergent SAE lifecycle exercises filter membership inside the
 writing transaction, across a metadata UPDATE rolled back to a savepoint, and
 after the whole transaction aborts. It passed all 53 gates together with the
 existing INSERT/UPDATE/DELETE, semantic completion, VACUUM, REINDEX, immediate
-crash, and cold-restart checks. The checkbox remains open until the 2PC scope
-check passes in the replication slice.
+crash, and cold-restart checks. The physical replication smoke now also passes
+scope membership across prepared rollback/commit, linked-L0 replay, eventual
+completion, UPDATE/DELETE, REINDEX, and index DROP. That run exposed and closed
+an accelerator scope-publication lock inversion: the derived publisher now
+conditionally admits the heap lock and defers behind DDL rather than deadlocking
+while holding the index lock. Fold identity and mixed-CRUD storage/RSS plateau
+qualification remain open.
 
 #### CQ-7: Qualify Shadow and perform the PubMed swap
 
