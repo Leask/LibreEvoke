@@ -20,6 +20,7 @@ DEFAULT_OUTPUT = Path('/Volumes/Betty/Tmp/ii42_product_maturity_suite.json')
 PINNED_ONNXRUNTIME_VERSION = (
     REPO_ROOT / 'packaging/onnxruntime.version'
 ).read_text(encoding='utf-8').strip()
+MILESTONE_MODEL_LOCK = REPO_ROOT / 'packaging/milestone-model.json'
 
 
 def parse_args() -> argparse.Namespace:
@@ -243,6 +244,133 @@ def artifact_identity(path: Path) -> dict[str, str]:
     }
 
 
+def load_json_object(path: Path) -> dict[str, Any]:
+    value = json.loads(path.read_text(encoding='utf-8'))
+    if not isinstance(value, dict):
+        raise ValueError(f'{path} must contain a JSON object')
+    return value
+
+
+def inspect_model_binding(
+    package_root: Path,
+    sharedir: Path,
+    build_info: dict[str, str],
+) -> dict[str, Any]:
+    report: dict[str, Any] = {
+        'passed': False,
+        'errors': [],
+        'artifacts': [],
+    }
+    errors: list[str] = report['errors']
+    try:
+        expected_location = sharedir / 'ii42/models/default'
+        location_text = build_info.get('Milestone model location')
+        if location_text != str(expected_location):
+            raise ValueError(
+                'BUILD-INFO milestone model location does not match '
+                'PostgreSQL sharedir'
+            )
+        staged_model = staged_install_path(package_root, expected_location)
+        installed_model = expected_location
+        report['staged_model'] = str(staged_model)
+        report['installed_model'] = str(installed_model)
+
+        lock = load_json_object(MILESTONE_MODEL_LOCK)
+        manifest_path = staged_model / 'manifest.json'
+        if not manifest_path.is_file() or manifest_path.is_symlink():
+            raise ValueError('staged milestone model manifest is missing')
+        manifest = load_json_object(manifest_path)
+        manifest_sha256 = sha256_file(manifest_path)
+        if manifest_sha256 != lock.get('manifest_sha256'):
+            errors.append('staged model manifest does not match source lock')
+        if manifest_sha256 != build_info.get(
+            'Milestone model manifest SHA-256'
+        ):
+            errors.append('staged model manifest does not match BUILD-INFO')
+        if manifest.get('model_id') != build_info.get('Milestone model'):
+            errors.append('staged model id does not match BUILD-INFO')
+        if manifest.get('artifacts') != lock.get('artifacts'):
+            errors.append('staged model artifact map does not match source lock')
+
+        expected_files = {'manifest.json'}
+        artifact_specs: list[tuple[str, str]] = [
+            ('manifest.json', manifest_sha256),
+        ]
+        locked_artifacts = lock.get('artifacts')
+        if not isinstance(locked_artifacts, dict):
+            raise ValueError('milestone model lock has no artifact map')
+        for name, entry in sorted(locked_artifacts.items()):
+            if not isinstance(entry, dict):
+                raise ValueError(f'invalid milestone model lock entry: {name}')
+            relative = entry.get('path')
+            expected_sha256 = entry.get('sha256')
+            if not isinstance(relative, str) or not isinstance(
+                expected_sha256,
+                str,
+            ):
+                raise ValueError(
+                    f'invalid milestone model artifact identity: {name}'
+                )
+            relative_path = Path(relative)
+            if relative_path.is_absolute() or '..' in relative_path.parts:
+                raise ValueError(
+                    f'unsafe milestone model artifact path: {relative}'
+                )
+            expected_files.add(relative)
+            artifact_specs.append((relative, expected_sha256))
+
+        for label, root in (
+            ('staged', staged_model),
+            ('installed', installed_model),
+        ):
+            actual_files = {
+                str(path.relative_to(root))
+                for path in root.rglob('*')
+                if path.is_file() and not path.is_symlink()
+            } if root.is_dir() else set()
+            symlinks = sorted(
+                str(path.relative_to(root))
+                for path in root.rglob('*')
+                if path.is_symlink()
+            ) if root.is_dir() else []
+            if symlinks:
+                errors.append(
+                    f'{label} milestone model contains symlinks: {symlinks}'
+                )
+            if actual_files != expected_files:
+                errors.append(
+                    f'{label} milestone model inventory mismatch: '
+                    f'unexpected={sorted(actual_files - expected_files)}, '
+                    f'missing={sorted(expected_files - actual_files)}'
+                )
+
+        artifacts: list[dict[str, Any]] = report['artifacts']
+        for relative, expected_sha256 in artifact_specs:
+            staged_path = staged_model / relative
+            installed_path = installed_model / relative
+            artifact = compare_package_artifact(staged_path, installed_path)
+            artifact['name'] = relative
+            artifact['expected_sha256'] = expected_sha256
+            artifacts.append(artifact)
+            if not staged_path.is_file() or staged_path.is_symlink():
+                errors.append(f'staged model artifact is missing: {relative}')
+                continue
+            if sha256_file(staged_path) != expected_sha256:
+                errors.append(
+                    f'staged model artifact digest mismatch: {relative}'
+                )
+            if not artifact['matched']:
+                errors.append(
+                    f'installed model artifact mismatch: {relative}'
+                )
+        report['model_id'] = manifest.get('model_id')
+        report['manifest_sha256'] = manifest_sha256
+    except (OSError, ValueError) as exc:
+        errors.append(str(exc))
+    report['passed'] = not errors
+    return report
+
+
 def compare_package_artifact(
     staged_path: Path,
     installed_path: Path,
@@ -327,6 +455,10 @@ def inspect_package_binding(
             'sharedir': str(sharedir),
             'version': pg_version,
         }
+        if build_info.get('PostgreSQL pkglibdir') != str(pkglibdir):
+            errors.append('BUILD-INFO pkglibdir does not match --pg-bin')
+        if build_info.get('PostgreSQL sharedir') != str(sharedir):
+            errors.append('BUILD-INFO sharedir does not match --pg-bin')
 
         major_match = re.search(r'PostgreSQL\s+(\d+)', pg_version)
         if major_match is None:
@@ -395,6 +527,14 @@ def inspect_package_binding(
                     f'package binding mismatch: {staged_path.name}'
                 )
 
+        model_binding = inspect_model_binding(
+            package_root,
+            sharedir,
+            build_info,
+        )
+        report['model_binding'] = model_binding
+        errors.extend(model_binding['errors'])
+
         fingerprint_payload = {
             'build_info_sha256': report['build_info_sha256'],
             'artifacts': [
@@ -410,6 +550,13 @@ def inspect_package_binding(
                     'identity': artifact.get('identity'),
                 }
                 for artifact in metadata_artifacts
+            ],
+            'model_artifacts': [
+                {
+                    'name': artifact['name'],
+                    'staged': artifact.get('staged'),
+                }
+                for artifact in model_binding['artifacts']
             ],
         }
         fingerprint_json = json.dumps(

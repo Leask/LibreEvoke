@@ -31,6 +31,7 @@ def matrix(path: Path, concurrency: int, index_name: str) -> Path:
         'environment': {
             'qualified': True,
             'query_metadata_qualified': True,
+            'extension_version': '0.2.4',
             'pubmed_index': index_name,
             'pubmed_index_source': 'explicit',
             'indexes': {index_name: {'generation_id': '1/2/3'}},
@@ -64,6 +65,92 @@ def test_qualification_rejects_missing_concurrency(tmp_path) -> None:
 
     with pytest.raises(ValueError, match='concurrency 1, 4, and 8'):
         module.validate_qualification_evidence(paths, index_name)
+
+
+def test_qualification_rejects_release_version_mismatch(tmp_path) -> None:
+    module = load_module()
+    index_name = 'commons.pubmed_candidate'
+    paths = [
+        matrix(tmp_path / f'c{concurrency}.json', concurrency, index_name)
+        for concurrency in (1, 4, 8)
+    ]
+
+    with pytest.raises(ValueError, match='unqualified Commons matrix'):
+        module.validate_qualification_evidence(
+            paths,
+            index_name,
+            '0.2.5',
+        )
+
+
+def test_release_evidence_revalidates_installed_artifacts(tmp_path) -> None:
+    module = load_module()
+    package_root = tmp_path / 'package'
+    package_root.mkdir()
+    build_info = package_root / 'BUILD-INFO.txt'
+    staged = package_root / 'ii42.so'
+    installed = tmp_path / 'installed-ii42.so'
+    staged_model = package_root / 'manifest.json'
+    installed_model = tmp_path / 'installed-manifest.json'
+    build_info.write_text('qualified\n')
+    for path in (staged, installed):
+        path.write_bytes(b'binary')
+    for path in (staged_model, installed_model):
+        path.write_bytes(b'model')
+
+    def identity(path: Path) -> dict[str, str]:
+        return module.current_artifact_identity(path)
+
+    artifact = {
+        'name': 'ii42.so',
+        'staged_path': str(staged),
+        'installed_path': str(installed),
+        'staged': identity(staged),
+        'installed': identity(installed),
+    }
+    model_artifact = {
+        'name': 'manifest.json',
+        'staged_path': str(staged_model),
+        'installed_path': str(installed_model),
+        'staged': identity(staged_model),
+        'installed': identity(installed_model),
+    }
+    binding = {
+        'passed': True,
+        'fingerprint': 'release-fingerprint',
+        'package_root': str(package_root),
+        'build_info_sha256': identity(build_info)['sha256'],
+        'build_info': {
+            'Git tree': 'clean',
+            'Git commit': 'abc123',
+            'Version': '0.2.4',
+        },
+        'artifacts': [artifact],
+        'model_binding': {
+            'passed': True,
+            'model_id': 'model-v1',
+            'manifest_sha256': identity(staged_model)['sha256'],
+            'artifacts': [model_artifact],
+        },
+    }
+    evidence_path = tmp_path / 'maturity.json'
+    evidence_path.write_text(json.dumps({
+        'suite': 'ii42_product_maturity',
+        'passed': True,
+        'package_binding': {
+            'stable': True,
+            'preflight': binding,
+            'postflight': binding,
+        },
+    }))
+
+    result = module.validate_release_evidence(evidence_path)
+    assert result['fingerprint'] == 'release-fingerprint'
+    assert result['model_id'] == 'model-v1'
+
+    installed.write_bytes(b'changed')
+    with pytest.raises(ValueError, match='changed after qualification'):
+        module.validate_release_evidence(evidence_path)
 
 
 def test_qualification_rejects_serial_run_without_rank_oracle(
@@ -186,6 +273,7 @@ def test_promote_dry_run_retains_both_indexes(monkeypatch, tmp_path) -> None:
         candidate='commons.candidate',
         rollback='commons.rollback',
         qualification_evidence=paths,
+        release_evidence=tmp_path / 'release.json',
         post_swap_evidence=None,
         output=tmp_path / 'promotion.json',
         dry_run=True,
@@ -214,6 +302,11 @@ def test_promote_dry_run_retains_both_indexes(monkeypatch, tmp_path) -> None:
         module,
         'run_psql',
         lambda *_args: pytest.fail('dry run executed SQL'),
+    )
+    monkeypatch.setattr(
+        module,
+        'validate_release_evidence',
+        lambda _path: {'extension_version': '0.2.4'},
     )
 
     assert module.main() == 0

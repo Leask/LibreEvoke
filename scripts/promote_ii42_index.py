@@ -40,6 +40,14 @@ def parse_args() -> argparse.Namespace:
         help='CQ-7 matrix JSON; promotion requires concurrency 1, 4, and 8',
     )
     parser.add_argument(
+        '--release-evidence',
+        type=Path,
+        help=(
+            'passing ii42_product_maturity JSON for the installed staged '
+            'package; required for promotion and finalization'
+        ),
+    )
+    parser.add_argument(
         '--post-swap-evidence',
         type=Path,
         help='passing stable-name matrix required before finalize',
@@ -215,9 +223,121 @@ def file_evidence(path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
     return value, identity
 
 
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open('rb') as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def current_artifact_identity(path: Path) -> dict[str, str]:
+    if path.is_symlink():
+        return {'kind': 'symlink', 'target': os.readlink(path)}
+    if not path.is_file():
+        raise ValueError(f'release artifact is missing: {path}')
+    return {'kind': 'file', 'sha256': sha256_file(path)}
+
+
+def require_current_artifacts(
+    artifacts: list[Any],
+    label: str,
+) -> None:
+    if not artifacts:
+        raise ValueError(f'release evidence has no {label} artifacts')
+    for artifact in artifacts:
+        if not isinstance(artifact, dict):
+            raise ValueError(f'invalid {label} artifact evidence')
+        for side in ('staged', 'installed'):
+            path_value = artifact.get(f'{side}_path')
+            expected = artifact.get(side)
+            if not isinstance(path_value, str) or not isinstance(
+                expected,
+                dict,
+            ):
+                raise ValueError(
+                    f'incomplete {label} artifact evidence: '
+                    f'{artifact.get("name")}'
+                )
+            actual = current_artifact_identity(Path(path_value))
+            if actual != expected:
+                raise ValueError(
+                    f'{label} artifact changed after qualification: '
+                    f'{path_value}'
+                )
+
+
+def validate_release_evidence(path: Path | None) -> dict[str, Any]:
+    if path is None:
+        raise ValueError('promotion requires --release-evidence')
+    document, identity = file_evidence(path)
+    binding = document.get('package_binding')
+    if (
+        document.get('suite') != 'ii42_product_maturity'
+        or document.get('passed') is not True
+        or not isinstance(binding, dict)
+        or binding.get('stable') is not True
+    ):
+        raise ValueError('release evidence is not a passing maturity suite')
+    preflight = binding.get('preflight')
+    postflight = binding.get('postflight')
+    if not isinstance(preflight, dict) or not isinstance(postflight, dict):
+        raise ValueError('release evidence has no package binding snapshots')
+    if (
+        preflight.get('passed') is not True
+        or postflight.get('passed') is not True
+        or not preflight.get('fingerprint')
+        or preflight.get('fingerprint') != postflight.get('fingerprint')
+    ):
+        raise ValueError('release package binding is not stable')
+    build_info = postflight.get('build_info')
+    model_binding = postflight.get('model_binding')
+    if (
+        not isinstance(build_info, dict)
+        or build_info.get('Git tree') != 'clean'
+        or not build_info.get('Git commit')
+        or not build_info.get('Version')
+        or not isinstance(model_binding, dict)
+        or model_binding.get('passed') is not True
+        or not model_binding.get('model_id')
+        or not model_binding.get('manifest_sha256')
+    ):
+        raise ValueError('release source or model identity is incomplete')
+    require_current_artifacts(
+        postflight.get('artifacts', []),
+        'package',
+    )
+    require_current_artifacts(
+        model_binding.get('artifacts', []),
+        'model',
+    )
+    package_root = postflight.get('package_root')
+    build_info_sha256 = postflight.get('build_info_sha256')
+    if not isinstance(package_root, str) or not isinstance(
+        build_info_sha256,
+        str,
+    ):
+        raise ValueError('release BUILD-INFO identity is incomplete')
+    build_info_path = Path(package_root) / 'BUILD-INFO.txt'
+    if current_artifact_identity(build_info_path) != {
+        'kind': 'file',
+        'sha256': build_info_sha256,
+    }:
+        raise ValueError('release BUILD-INFO changed after qualification')
+    identity.update({
+        'fingerprint': postflight['fingerprint'],
+        'git_commit': build_info['Git commit'],
+        'extension_version': build_info['Version'],
+        'model_id': model_binding['model_id'],
+        'model_manifest_sha256': model_binding['manifest_sha256'],
+    })
+    return identity
+
+
 def validate_qualification_evidence(
     paths: list[Path],
     candidate_name: str,
+    release_version: str | None = None,
 ) -> list[dict[str, Any]]:
     if not paths:
         raise ValueError('promotion requires --qualification-evidence')
@@ -236,6 +356,10 @@ def validate_qualification_evidence(
             or environment.get('qualified') is not True
             or environment.get('query_metadata_qualified') is not True
             or environment.get('pubmed_index') != candidate_name
+            or (
+                release_version is not None
+                and environment.get('extension_version') != release_version
+            )
             or not isinstance(cases, list)
             or not cases
             or not all(case.get('passed') is True for case in cases)
@@ -362,12 +486,14 @@ def main() -> int:
     }
     qualification_evidence: list[dict[str, Any]] = []
     post_swap_evidence: dict[str, Any] | None = None
+    release_evidence: dict[str, Any] | None = None
     before_generation: dict[str, Any] | None = None
     after_generation: dict[str, Any] | None = None
     stable_name = '.'.join(stable)
     candidate_name = '.'.join(candidate)
 
     if args.action == 'promote':
+        release_evidence = validate_release_evidence(args.release_evidence)
         stable_snapshot = require_catalog_index(before['stable'], 'stable')
         candidate_snapshot = require_catalog_index(
             before['candidate'],
@@ -383,6 +509,7 @@ def main() -> int:
         qualification_evidence = validate_qualification_evidence(
             args.qualification_evidence,
             candidate_name,
+            release_evidence['extension_version'],
         )
         statements = [
             identity_guard_sql({
@@ -423,6 +550,7 @@ def main() -> int:
             'candidate_oid': stable_snapshot['oid'],
         }
     else:
+        release_evidence = validate_release_evidence(args.release_evidence)
         stable_snapshot = require_catalog_index(before['stable'], 'stable')
         rollback_snapshot = require_catalog_index(
             before['rollback'],
@@ -503,6 +631,7 @@ def main() -> int:
         'after_generation': after_generation,
         'qualification_evidence': qualification_evidence,
         'post_swap_evidence': post_swap_evidence,
+        'release_evidence': release_evidence,
         'transaction_sha256': hashlib.sha256(sql.encode()).hexdigest(),
     }
     write_evidence(args.output, evidence)

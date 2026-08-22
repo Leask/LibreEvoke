@@ -580,6 +580,16 @@ name; rollback remains a separate atomic operation. The tool records matrix
 hashes plus before/after catalog and generation identities. It must not be run
 until the full-root and complete Commons gates above pass.
 
+Promotion and finalization also require passing product-maturity evidence for
+the installed staged package. The package fingerprint covers the complete
+locked milestone-model bundle in addition to the extension binary, current
+install SQL, control file, and bundled ONNX Runtime. Immediately before the
+catalog transaction, the promotion tool re-hashes staged and installed
+artifacts, requires the matrix extension version to match `BUILD-INFO`, and
+records the source commit, package fingerprint, model manifest, and model id.
+Rollback remains available without package evidence so a broken release can be
+reverted even when the candidate package is no longer readable.
+
 #### CQ-8: Roll out and remove transitional state
 
 - [ ] Repeat the staged-package and query matrix gates on Elm and local macOS.

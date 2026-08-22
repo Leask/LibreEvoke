@@ -209,6 +209,80 @@ def test_validate_build_info_rejects_stale_or_dirty_package() -> None:
     ]
 
 
+def test_model_binding_covers_staged_and_installed_bundle(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    sharedir = tmp_path / 'pg-share'
+    package = tmp_path / 'package'
+    staged_model = (
+        package / sharedir.relative_to(sharedir.anchor)
+        / 'ii42/models/default'
+    )
+    installed_model = sharedir / 'ii42/models/default'
+    staged_model.mkdir(parents=True)
+    installed_model.mkdir(parents=True)
+    artifact_identity = {
+        'path': 'encoder/model.onnx',
+        'sha256': run_product_maturity_suite.hashlib.sha256(
+            b'model'
+        ).hexdigest(),
+    }
+    manifest = {
+        'model_id': 'model-v1',
+        'artifacts': {'encoder': artifact_identity},
+    }
+    manifest_bytes = json.dumps(manifest, sort_keys=True).encode()
+    manifest_sha256 = run_product_maturity_suite.hashlib.sha256(
+        manifest_bytes
+    ).hexdigest()
+    lock = {
+        'manifest_sha256': manifest_sha256,
+        'artifacts': {'encoder': artifact_identity},
+    }
+    lock_path = tmp_path / 'milestone-model.json'
+    lock_path.write_text(json.dumps(lock), encoding='utf-8')
+    monkeypatch.setattr(
+        run_product_maturity_suite,
+        'MILESTONE_MODEL_LOCK',
+        lock_path,
+    )
+    for root in (staged_model, installed_model):
+        (root / 'encoder').mkdir()
+        (root / 'encoder/model.onnx').write_bytes(b'model')
+        (root / 'manifest.json').write_bytes(manifest_bytes)
+
+    result = run_product_maturity_suite.inspect_model_binding(
+        package,
+        sharedir,
+        {
+            'Milestone model location': str(installed_model),
+            'Milestone model manifest SHA-256': manifest_sha256,
+            'Milestone model': 'model-v1',
+        },
+    )
+
+    assert result['passed'] is True
+    assert result['model_id'] == 'model-v1'
+    assert len(result['artifacts']) == 2
+
+    (installed_model / 'encoder/model.onnx').write_bytes(b'changed')
+    result = run_product_maturity_suite.inspect_model_binding(
+        package,
+        sharedir,
+        {
+            'Milestone model location': str(installed_model),
+            'Milestone model manifest SHA-256': manifest_sha256,
+            'Milestone model': 'model-v1',
+        },
+    )
+    assert result['passed'] is False
+    assert any(
+        'installed model artifact mismatch' in error
+        for error in result['errors']
+    )
+
+
 def test_inspect_package_metadata_rejects_missing_or_changed_files(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
