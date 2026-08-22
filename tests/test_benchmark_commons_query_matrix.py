@@ -189,6 +189,37 @@ def test_relation_names_are_restricted() -> None:
         module.regclass_literal('commons.data_arxiv; DROP TABLE x')
 
 
+def test_index_status_requires_current_scope_metadata() -> None:
+    module = load_module()
+    current = {
+        'health': 'ok',
+        'valid': True,
+        'runtime_contract_matches': True,
+        'accelerator_state': 'ready',
+        'forward_complete': True,
+        'scope_present': True,
+        'scope_version': 5,
+        'scope_current': True,
+    }
+
+    assert module.index_status_qualified(current) is True
+    assert module.index_status_qualified({
+        **current,
+        'scope_version': 4,
+        'scope_current': False,
+    }) is False
+    assert module.index_status_qualified({
+        key: value
+        for key, value in current.items()
+        if key != 'scope_current'
+    }) is False
+    assert module.index_status_qualified({
+        **current,
+        'scope_present': False,
+        'scope_version': 0,
+    }) is True
+
+
 def test_summary_rejects_timeouts_and_slo_regressions() -> None:
     module = load_module()
     case = module.BenchmarkCase('example', 'SELECT 1', 100.0)
@@ -348,6 +379,9 @@ def test_environment_records_planner_health(monkeypatch) -> None:
                 'accelerator_state': 'ready',
                 'forward_complete': True,
                 'builder_policy_id': 7,
+                'scope_present': True,
+                'scope_version': 5,
+                'scope_current': True,
                 'warm_expected': True,
                 'shared_preload_available': True,
                 'shared_preload_loading': False,
@@ -423,6 +457,9 @@ def test_environment_records_planner_health(monkeypatch) -> None:
     assert 'ii42_query_trace_internal()' in environment_sql
     index_status_sql = captured['sql'][1]
     assert 'ii42_index_runtime_state_json' in index_status_sql
+    assert "'{semantic_accelerator,scope_present}'" in index_status_sql
+    assert "'{semantic_accelerator,scope_version}'" in index_status_sql
+    assert "'{semantic_accelerator,scope_current}'" in index_status_sql
     assert "'{shared_preload,query_metadata_warm}'" in index_status_sql
     assert "'{shared_preload,query_warm_pages}'" in index_status_sql
 
@@ -568,6 +605,9 @@ def test_environment_rejects_incomplete_catalog_contract(monkeypatch) -> None:
                 'accelerator_state': 'ready',
                 'forward_complete': True,
                 'builder_policy_id': 7,
+                'scope_present': True,
+                'scope_version': 5,
+                'scope_current': True,
             }
         return {
             'catalog_contract': {
@@ -624,6 +664,9 @@ def test_environment_records_stale_index_without_hiding_failure(
             'accelerator_state': 'ready',
             'forward_complete': True,
             'builder_policy_id': 7,
+            'scope_present': True,
+            'scope_version': 5,
+            'scope_current': True,
         }
 
     monkeypatch.setattr(module, 'query_json', fake_query_json)

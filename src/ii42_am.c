@@ -10685,6 +10685,65 @@ ii42_am_corrupt_generation_status_datum(
     return result;
 }
 
+typedef struct ii42_am_scope_readiness
+{
+    bool present;
+    bool current;
+    uint16 version;
+} ii42_am_scope_readiness;
+
+static void
+ii42_am_read_scope_readiness(
+    Relation index_relation,
+    const ii42_segment_object_ref *scope_object,
+    uint64 source_authority_checksum,
+    bool scope_present,
+    ii42_am_scope_readiness *readiness_out
+)
+{
+    ii42_scope_header scope_header;
+    uint8 scope_bytes[II42_SCOPE_HEADER_SIZE];
+    ii42_status status;
+
+    if (index_relation == NULL || scope_object == NULL ||
+        readiness_out == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 scope readiness request")));
+    }
+    memset(readiness_out, 0, sizeof(*readiness_out));
+    readiness_out->current = !scope_present;
+    if (!scope_present)
+    {
+        return;
+    }
+    if (scope_object->object_bytes < II42_SCOPE_HEADER_SIZE ||
+        scope_object->object_bytes > SIZE_MAX)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 scope readiness object")));
+    }
+    ii42_segment_pages_read_range(
+        index_relation,
+        scope_object,
+        0,
+        sizeof(scope_bytes),
+        scope_bytes
+    );
+    status = ii42_scope_header_deserialize(
+        scope_bytes,
+        sizeof(scope_bytes),
+        (Size) scope_object->object_bytes,
+        source_authority_checksum,
+        &scope_header
+    );
+    if (status != II42_OK)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 scope readiness header")));
+    }
+    readiness_out->present = true;
+    readiness_out->version = scope_header.version;
+    readiness_out->current = ii42_scope_header_is_current(&scope_header);
+}
+
 static Datum
 ii42_am_convergent_generation_readiness_datum(
     Relation indexRelation,
@@ -10696,6 +10755,7 @@ ii42_am_convergent_generation_readiness_datum(
     ii42_segment_read_root root;
     ii42_segment_manifest manifest;
     ii42_semantic_accelerator_directory_summary accelerator_summary;
+    ii42_am_scope_readiness accelerator_scope;
     uint8 runtime_hash[II42_SEGMENT_CONTRACT_HASH_BYTES];
     char contract_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
     uint64 retired_hint_blocks = 0;
@@ -10760,6 +10820,8 @@ ii42_am_convergent_generation_readiness_datum(
 
     ii42_segment_manifest_init(&manifest);
     memset(&accelerator_summary, 0, sizeof(accelerator_summary));
+    memset(&accelerator_scope, 0, sizeof(accelerator_scope));
+    accelerator_scope.current = true;
     PG_TRY();
     {
         /*
@@ -10868,10 +10930,23 @@ ii42_am_convergent_generation_readiness_datum(
                 ii42_semantic_accelerator_directory_summary_has_complete_forward(
                     &accelerator_summary
                 );
+            ii42_am_read_scope_readiness(
+                indexRelation,
+                &accelerator_summary.scope_object,
+                accelerator_summary.source_authority_checksum,
+                ii42_semantic_accelerator_directory_summary_has_scope(
+                    &accelerator_summary
+                ),
+                &accelerator_scope
+            );
         }
         if (accelerator_present && !accelerator_policy_current)
         {
             accelerator_state = "stale_policy";
+        }
+        else if (accelerator_present && !accelerator_scope.current)
+        {
+            accelerator_state = "stale_scope";
         }
         else if (accelerator_present && accelerator_eligible &&
                  accelerator_forward_complete)
@@ -10991,6 +11066,8 @@ ii42_am_convergent_generation_readiness_datum(
             "\"eligible\":%s,\"state\":\"%s\","
             "\"source_manifest_id\":\"" UINT64_FORMAT "\","
             "\"builder_policy_id\":%u,"
+            "\"scope_present\":%s,\"scope_version\":%u,"
+            "\"scope_current\":%s,"
             "\"retained_document_cap\":%u,"
             "\"term_count\":%u,\"forward_complete\":%s,"
             "\"forward_chunk_count\":%u,"
@@ -11080,6 +11157,9 @@ ii42_am_convergent_generation_readiness_datum(
             accelerator_present
                 ? accelerator_summary.builder_policy_id
                 : 0,
+            accelerator_scope.present ? "true" : "false",
+            accelerator_scope.version,
+            accelerator_scope.current ? "true" : "false",
             accelerator_present
                 ? accelerator_summary.retained_document_cap
                 : 0,
@@ -11159,6 +11239,7 @@ ii42_am_convergent_generation_audit_datum(
     ii42_segment_manifest manifest;
     ii42_segment_reachability_inventory reachability;
     ii42_semantic_accelerator_directory accelerator_directory;
+    ii42_am_scope_readiness accelerator_scope;
     uint8 runtime_hash[II42_SEGMENT_CONTRACT_HASH_BYTES];
     char contract_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
     uint64 object_bytes;
@@ -11229,6 +11310,8 @@ ii42_am_convergent_generation_audit_datum(
     ii42_segment_manifest_init(&manifest);
     ii42_segment_reachability_inventory_init(&reachability);
     ii42_semantic_accelerator_directory_init(&accelerator_directory);
+    memset(&accelerator_scope, 0, sizeof(accelerator_scope));
+    accelerator_scope.current = true;
     PG_TRY();
     {
         ii42_segment_pages_load_sealed_manifest(
@@ -11386,10 +11469,23 @@ ii42_am_convergent_generation_audit_datum(
                 ii42_semantic_accelerator_directory_is_current(
                     &accelerator_directory
                 );
+            ii42_am_read_scope_readiness(
+                indexRelation,
+                &accelerator_directory.scope_object,
+                accelerator_directory.source_authority_checksum,
+                ii42_semantic_accelerator_directory_has_scope(
+                    &accelerator_directory
+                ),
+                &accelerator_scope
+            );
         }
         if (accelerator_present && !accelerator_policy_current)
         {
             accelerator_state = "stale_policy";
+        }
+        else if (accelerator_present && !accelerator_scope.current)
+        {
+            accelerator_state = "stale_scope";
         }
         else if (accelerator_eligible && accelerator_forward_complete)
         {
@@ -11519,6 +11615,8 @@ ii42_am_convergent_generation_audit_datum(
             "\"eligible\":%s,\"state\":\"%s\","
             "\"source_manifest_id\":\"" UINT64_FORMAT "\","
             "\"builder_policy_id\":%u,"
+            "\"scope_present\":%s,\"scope_version\":%u,"
+            "\"scope_current\":%s,"
             "\"retained_document_cap\":%u,"
             "\"term_count\":%u,\"forward_complete\":%s,"
             "\"forward_chunk_count\":%u,"
@@ -11616,6 +11714,9 @@ ii42_am_convergent_generation_audit_datum(
             accelerator_present
                 ? accelerator_directory.builder_policy_id
                 : 0,
+            accelerator_scope.present ? "true" : "false",
+            accelerator_scope.version,
+            accelerator_scope.current ? "true" : "false",
             accelerator_present
                 ? accelerator_directory.retained_document_cap
                 : 0,

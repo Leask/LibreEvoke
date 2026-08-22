@@ -680,6 +680,14 @@ The transition-removal inventory is deliberately narrow:
 | Direct migration boundary | Existing `psql_bm25s` data may be rebuilt as a current II42 index | Preserve this one supported migration boundary and its documentation; it does not imply support for intermediate II42 formats. |
 | BM25-only versus SAE generation contracts | Lexical and unified contracts are both current product modes | Retain both. They select `sae = false` or `sae = true`; they are not format-compatibility debt. |
 
+Generation readiness and the Commons matrix now expose `scope_present`,
+`scope_version`, and `scope_current` from the fixed-size scope header under the
+pinned accelerator root. Scope-less indexes are current by definition; indexes
+with scope metadata qualify only when the header is current v5. Older v2-v4
+objects remain query-readable during convergence, but report `stale_scope` and
+cannot pass the release matrix. This read is bounded to one header and does not
+scan the relation or create a second lifecycle.
+
 Removal is a post-convergence source change, not part of host repair. Before
 deleting any reader branch, release evidence must contain the installed package
 fingerprint, catalog function inventory, stable generation identity, scope

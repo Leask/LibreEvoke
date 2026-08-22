@@ -1435,6 +1435,12 @@ def collect_index_status(
             status #> '{{semantic_accelerator,forward_complete}}',
         'builder_policy_id',
             status #> '{{semantic_accelerator,builder_policy_id}}',
+        'scope_present',
+            status #> '{{semantic_accelerator,scope_present}}',
+        'scope_version',
+            status #> '{{semantic_accelerator,scope_version}}',
+        'scope_current',
+            status #> '{{semantic_accelerator,scope_current}}',
         'auto_preload_priority',
             runtime #> '{{generation,auto_preload_priority}}',
         'shared_preload_available',
@@ -1490,6 +1496,7 @@ def index_status_qualified(status: dict[str, Any]) -> bool:
         and status.get('runtime_contract_matches') is True
         and status.get('accelerator_state') == 'ready'
         and status.get('forward_complete') is True
+        and status.get('scope_current') is True
     )
 
 

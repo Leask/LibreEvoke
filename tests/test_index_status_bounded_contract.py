@@ -55,6 +55,34 @@ def test_bounded_reader_does_not_walk_relation_sized_diagnostics() -> None:
         assert forbidden not in readiness
 
 
+def test_bounded_reader_reports_current_scope_from_fixed_header() -> None:
+    helper = c_function(
+        'ii42_am_read_scope_readiness',
+        'ii42_am_convergent_generation_readiness_datum',
+    )
+    readiness = c_function(
+        'ii42_am_convergent_generation_readiness_datum',
+        'ii42_am_convergent_generation_audit_datum',
+    )
+    audit = c_function(
+        'ii42_am_convergent_generation_audit_datum',
+        'ii42_am_generation_audit_datum',
+    )
+
+    assert 'uint8 scope_bytes[II42_SCOPE_HEADER_SIZE]' in helper
+    assert 'ii42_segment_pages_read_range(' in helper
+    assert 'ii42_scope_header_deserialize(' in helper
+    assert 'ii42_scope_header_is_current(&scope_header)' in helper
+    assert '"scope_present\\\":%s' in readiness
+    assert '"scope_version\\\":%u' in readiness
+    assert '"scope_current\\\":%s' in readiness
+    assert 'accelerator_state = "stale_scope";' in readiness
+    assert '"scope_present\\\":%s' in audit
+    assert '"scope_version\\\":%u' in audit
+    assert '"scope_current\\\":%s' in audit
+    assert 'accelerator_state = "stale_scope";' in audit
+
+
 def test_bounded_reader_reports_missing_accelerator_as_absent() -> None:
     readiness = c_function(
         'ii42_am_convergent_generation_readiness_datum',
