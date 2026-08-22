@@ -131,14 +131,14 @@ forward-row reads belongs to CQ-3 route selection, not filter construction.
 
 #### CQ-3: Select an exact scoring route from measured work
 
-- [ ] Keep direct forward-row scoring for genuinely small allowed sets.
+- [x] Keep direct forward-row scoring for genuinely small allowed sets.
 - [ ] For medium and broad sets, intersect the allowed bitmap during the
   existing posting/block-major candidate traversal so excluded blocks and
   documents are not decoded or scored.
-- [ ] Base route selection on explicit work estimates such as allowed density,
+- [x] Base route selection on explicit work estimates such as allowed density,
   touched chunks, query posting bounds, and forward rows. Do not add a learned
   gate or an unexplained threshold grid.
-- [ ] Preserve exact subset top-k. Candidate exhaustion must use a deterministic
+- [x] Preserve exact subset top-k. Candidate exhaustion must use a deterministic
   exact continuation or zero-score completion, never global top-k post-filter.
 - [ ] Bound statement memory and release all statement-local bitmaps, row
   buffers, and readers on success, error, and timeout.
@@ -146,6 +146,15 @@ forward-row reads belongs to CQ-3 route selection, not filter construction.
 Completion gate: selective filters do less ranking work than unfiltered search;
 broad filters remain bounded; repeated mixed queries show stable RSS and no
 backend-local index-sized state.
+
+Interim Shadow evidence: the CA document scope stress case exposed an
+insufficient transpose followed by an unnecessary exact posting scan. Route
+selection now uses the accelerator publication's retained-document cap, and
+exact direct-row exhaustion uses the same-root COW born-prefix cursor for
+deterministic zero-score completion. Warm latency fell from about 6.23 seconds
+to about 593 ms, forward bytes fell from 131 MB to 54.7 MB, and all 50 results
+remained inside the 38,983-document scope. Medium PubMed filters and broad
+range construction remain open; CQ-3 is therefore not complete.
 
 #### CQ-4: Close cold-start and residency gaps
 
