@@ -13,6 +13,7 @@ assert SPEC is not None
 assert SPEC.loader is not None
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
+FIXTURE_ROOT = ROOT / 'tests' / 'fixtures' / 'cq3_pubmed_full'
 
 
 def test_namespace_start_command_keeps_paths_as_arguments() -> None:
@@ -151,3 +152,18 @@ def test_endpoint_identity_rejects_other_cluster(monkeypatch) -> None:
         assert 'unexpected isolated endpoint identity' in str(exc)
     else:
         raise AssertionError('wrong PostgreSQL endpoint was accepted')
+
+
+def test_full_root_fixture_guards_generation_identity() -> None:
+    setup_sql = (FIXTURE_ROOT / 'setup.sql').read_text(encoding='utf-8')
+    run_sql = (FIXTURE_ROOT / 'run.sql').read_text(encoding='utf-8')
+    compare_sql = (FIXTURE_ROOT / 'compare.sql').read_text(
+        encoding='utf-8'
+    )
+
+    assert 'cq3_full_root_identity' in setup_sql
+    assert "'before'" in run_sql
+    assert "'after'" in run_sql
+    assert 'ii42_index_generation_status_internal' in run_sql
+    assert 'count(DISTINCT identity) = 1' in compare_sql
+    assert 'root identity changed during A/B' in compare_sql

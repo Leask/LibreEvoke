@@ -1,5 +1,34 @@
 \set ON_ERROR_STOP on
 
+SELECT route, checkpoint, identity
+FROM bench.cq3_full_root_identity
+WHERE route IN (:'baseline_route', :'candidate_route')
+ORDER BY route, checkpoint;
+
+SELECT
+    count(*) = 4 AND
+    count(DISTINCT identity) = 1 AND
+    bool_and(coalesce((identity->>'valid')::boolean, false)) AND
+    bool_and(coalesce(
+        (identity->>'runtime_contract_matches')::boolean,
+        false
+    )) AND
+    bool_and(identity->>'health' = 'ok')
+        AS root_identity_stable
+FROM bench.cq3_full_root_identity
+WHERE route IN (:'baseline_route', :'candidate_route')
+  AND checkpoint IN ('before', 'after')
+\gset
+\if :root_identity_stable
+\else
+    DO $failure$
+    BEGIN
+        RAISE EXCEPTION
+            'CQ-3 qualification failed: root identity changed during A/B';
+    END
+    $failure$;
+\endif
+
 WITH expected(filter_name, expected_hits) AS (
     VALUES
         ('p006', 50),

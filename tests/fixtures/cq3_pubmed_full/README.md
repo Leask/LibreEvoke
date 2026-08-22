@@ -8,6 +8,9 @@ baseline and candidate binaries see identical query and membership inputs.
 Run them only through `scripts/qualify_same_root_binary_ab.py`. The runner uses
 a private mount namespace, guards the production postmaster and installed
 library, refuses an active index build, and restores the isolated baseline.
+The fixtures also record bounded generation identity before and after each
+binary. Any root, contract, accelerator-source, or relation-size change fails
+the comparison, so background publication cannot contaminate a same-root A/B.
 
 The comparison fails closed unless all four routes return 50 hits, every rank
 has the same document ordinal and `float8send(score)` bytes, the 0.6% filter

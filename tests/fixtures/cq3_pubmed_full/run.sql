@@ -8,6 +8,34 @@ DELETE FROM bench.cq3_full_results
 WHERE route = current_setting('application_name');
 DELETE FROM bench.cq3_full_hits
 WHERE route = current_setting('application_name');
+DELETE FROM bench.cq3_full_root_identity
+WHERE route = current_setting('application_name');
+
+WITH source AS (
+    SELECT ii42_index_generation_status_internal(
+        'bench.pubmed_full_v2_idx'::regclass
+    )::jsonb AS status
+)
+INSERT INTO bench.cq3_full_root_identity(route, checkpoint, identity)
+SELECT
+    current_setting('application_name'),
+    'before',
+    jsonb_build_object(
+        'generation_id', status->>'generation_id',
+        'contract_signature', status->>'contract_signature',
+        'valid', status->'valid',
+        'runtime_contract_matches', status->'runtime_contract_matches',
+        'health', status->>'health',
+        'accelerator_source_manifest_id',
+            status#>'{semantic_accelerator,source_manifest_id}',
+        'accelerator_builder_policy_id',
+            status#>'{semantic_accelerator,builder_policy_id}',
+        'accelerator_state',
+            status#>>'{semantic_accelerator,state}',
+        'relation_bytes',
+            pg_relation_size('bench.pubmed_full_v2_idx'::regclass)
+    )
+FROM source;
 
 DO $do$
 DECLARE
@@ -105,6 +133,32 @@ CROSS JOIN LATERAL ii42_index_semantic_query_native_internal(
     NULL
 ) AS hit;
 
+WITH source AS (
+    SELECT ii42_index_generation_status_internal(
+        'bench.pubmed_full_v2_idx'::regclass
+    )::jsonb AS status
+)
+INSERT INTO bench.cq3_full_root_identity(route, checkpoint, identity)
+SELECT
+    current_setting('application_name'),
+    'after',
+    jsonb_build_object(
+        'generation_id', status->>'generation_id',
+        'contract_signature', status->>'contract_signature',
+        'valid', status->'valid',
+        'runtime_contract_matches', status->'runtime_contract_matches',
+        'health', status->>'health',
+        'accelerator_source_manifest_id',
+            status#>'{semantic_accelerator,source_manifest_id}',
+        'accelerator_builder_policy_id',
+            status#>'{semantic_accelerator,builder_policy_id}',
+        'accelerator_state',
+            status#>>'{semantic_accelerator,state}',
+        'relation_bytes',
+            pg_relation_size('bench.pubmed_full_v2_idx'::regclass)
+    )
+FROM source;
+
 SELECT
     route,
     filter_name,
@@ -132,3 +186,8 @@ FROM bench.cq3_full_results
 WHERE route = current_setting('application_name')
 GROUP BY route, filter_name
 ORDER BY filter_name;
+
+SELECT route, checkpoint, identity
+FROM bench.cq3_full_root_identity
+WHERE route = current_setting('application_name')
+ORDER BY checkpoint;

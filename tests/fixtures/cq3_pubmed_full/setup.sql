@@ -3,6 +3,7 @@ SET statement_timeout = '10min';
 
 DROP TABLE IF EXISTS bench.cq3_full_filter_sets;
 DROP TABLE IF EXISTS bench.cq3_full_query_vector;
+DROP TABLE IF EXISTS bench.cq3_full_root_identity;
 DROP TABLE IF EXISTS bench.cq3_full_results;
 DROP TABLE IF EXISTS bench.cq3_full_hits;
 
@@ -68,6 +69,12 @@ CREATE UNLOGGED TABLE bench.cq3_full_results(
     backend_memory_bytes int8 NOT NULL,
     backend_rss_bytes int8 NOT NULL,
     trace jsonb NOT NULL
+);
+CREATE UNLOGGED TABLE bench.cq3_full_root_identity(
+    route text NOT NULL,
+    checkpoint text NOT NULL,
+    identity jsonb NOT NULL,
+    PRIMARY KEY (route, checkpoint)
 );
 CREATE UNLOGGED TABLE bench.cq3_full_hits(
     route text NOT NULL,
