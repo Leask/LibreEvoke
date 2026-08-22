@@ -594,6 +594,11 @@ lifecycle or a manual repair step.
 - [ ] Run the full matrix at concurrency 1, 4, and 8 with cold and warm panels.
 - [ ] Require zero predicate violations and symmetric-difference zero against
   the SQL allowed-set oracle for sampled and boundary cases.
+- [ ] Require the normal-route trace to record the measured-work decision and
+  reject a medium or broad forward scan when the same-root exact block-major
+  estimate is lower. A qualified selective route must use filtered exact BMP
+  or a ranked prefix that completes its exact proof; route admission must not
+  depend on allowed-document count alone.
 - [ ] Require warm p50 at or below 300 ms for ordinary unfiltered queries,
   500 ms for selective filters, 1 s for broad filters, and 2 s for the explicit
   large-document stress case. No qualified query may time out; p95 must remain
