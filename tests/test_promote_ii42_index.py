@@ -1,0 +1,227 @@
+import importlib.util
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / 'scripts' / 'promote_ii42_index.py'
+
+
+def load_module():
+    spec = importlib.util.spec_from_file_location('promote_ii42_index', SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def matrix(path: Path, concurrency: int, index_name: str) -> Path:
+    rank_oracle = (
+        {'rank_oracle': {'passed': True}}
+        if concurrency == 1
+        else {}
+    )
+    path.write_text(json.dumps({
+        'suite': 'commons_query_matrix',
+        'passed': True,
+        'concurrency': concurrency,
+        'environment': {
+            'qualified': True,
+            'query_metadata_qualified': True,
+            'pubmed_index': index_name,
+            'pubmed_index_source': 'explicit',
+            'indexes': {index_name: {'generation_id': '1/2/3'}},
+        },
+        'cases': [{'passed': True, **rank_oracle}],
+    }))
+    return path
+
+
+def test_qualification_requires_same_generation_at_1_4_8(tmp_path) -> None:
+    module = load_module()
+    index_name = 'commons.pubmed_candidate'
+    paths = [
+        matrix(tmp_path / f'c{concurrency}.json', concurrency, index_name)
+        for concurrency in (1, 4, 8)
+    ]
+
+    evidence = module.validate_qualification_evidence(paths, index_name)
+
+    assert {item['concurrency'] for item in evidence} == {1, 4, 8}
+    assert {item['generation_id'] for item in evidence} == {'1/2/3'}
+
+
+def test_qualification_rejects_missing_concurrency(tmp_path) -> None:
+    module = load_module()
+    index_name = 'commons.pubmed_candidate'
+    paths = [
+        matrix(tmp_path / f'c{concurrency}.json', concurrency, index_name)
+        for concurrency in (1, 4)
+    ]
+
+    with pytest.raises(ValueError, match='concurrency 1, 4, and 8'):
+        module.validate_qualification_evidence(paths, index_name)
+
+
+def test_qualification_rejects_serial_run_without_rank_oracle(
+    tmp_path,
+) -> None:
+    module = load_module()
+    index_name = 'commons.pubmed_candidate'
+    paths = [
+        matrix(tmp_path / f'c{concurrency}.json', concurrency, index_name)
+        for concurrency in (1, 4, 8)
+    ]
+    document = json.loads(paths[0].read_text())
+    document['cases'][0].pop('rank_oracle')
+    paths[0].write_text(json.dumps(document))
+
+    with pytest.raises(ValueError, match='serial rank oracle'):
+        module.validate_qualification_evidence(paths, index_name)
+
+
+def test_post_swap_evidence_requires_stable_name(tmp_path) -> None:
+    module = load_module()
+    path = matrix(tmp_path / 'stable.json', 1, 'commons.stable_idx')
+    document = json.loads(path.read_text())
+    document['environment']['pubmed_index_source'] = 'stable'
+    path.write_text(json.dumps(document))
+
+    identity = module.validate_post_swap_evidence(
+        path,
+        'commons.stable_idx',
+    )
+
+    assert len(identity['sha256']) == 64
+
+
+def test_transaction_renames_stable_before_candidate() -> None:
+    module = load_module()
+    stable = ('commons', 'stable_idx')
+    candidate = ('commons', 'candidate_idx')
+    rollback = ('commons', 'rollback_idx')
+
+    sql = module.transaction_sql([
+        module.identity_guard_sql({
+            'stable': ('commons.stable_idx', 10),
+            'candidate': ('commons.candidate_idx', 20),
+            'rollback': ('commons.rollback_idx', None),
+        }),
+        module.rename_sql(stable, rollback),
+        module.rename_sql(candidate, stable),
+    ], 'commons.stable_idx')
+
+    assert sql.startswith('BEGIN;')
+    assert 'pg_advisory_xact_lock' in sql
+    assert "to_regclass('commons.stable_idx')::oid = 10::oid" in sql
+    assert "to_regclass('commons.rollback_idx')::oid IS NULL" in sql
+    assert sql.index('II42 promotion identity changed') < sql.index(
+        'ALTER INDEX',
+    )
+    assert sql.index('"stable_idx"') < sql.index('"candidate_idx"')
+    assert sql.endswith('COMMIT;')
+
+
+def test_names_must_share_one_schema() -> None:
+    module = load_module()
+
+    with pytest.raises(ValueError, match='share one schema'):
+        module.validate_names(
+            ('commons', 'stable'),
+            ('other', 'candidate'),
+            ('commons', 'rollback'),
+        )
+
+
+def test_generation_gate_requires_complete_accelerator() -> None:
+    module = load_module()
+    qualified = {
+        'generation_id': '1/2/3',
+        'valid': True,
+        'health': 'ok',
+        'runtime_contract_matches': True,
+        'semantic_accelerator': {
+            'state': 'ready',
+            'forward_complete': True,
+        },
+    }
+
+    assert module.generation_qualified(qualified) is True
+    qualified['semantic_accelerator']['forward_complete'] = False
+    assert module.generation_qualified(qualified) is False
+
+
+def test_promote_dry_run_retains_both_indexes(monkeypatch, tmp_path) -> None:
+    module = load_module()
+    stable = {
+        'oid': 10,
+        'table_oid': 1,
+        'access_method': 'ii42',
+        'valid': True,
+        'ready': True,
+        'live': True,
+    }
+    candidate = {**stable, 'oid': 20}
+    snapshots = {
+        ('commons', 'stable'): stable,
+        ('commons', 'candidate'): candidate,
+        ('commons', 'rollback'): None,
+    }
+    paths = [
+        matrix(
+            tmp_path / f'c{concurrency}.json',
+            concurrency,
+            'commons.candidate',
+        )
+        for concurrency in (1, 4, 8)
+    ]
+    args = SimpleNamespace(
+        action='promote',
+        dsn='',
+        psql='psql',
+        stable='commons.stable',
+        candidate='commons.candidate',
+        rollback='commons.rollback',
+        qualification_evidence=paths,
+        post_swap_evidence=None,
+        output=tmp_path / 'promotion.json',
+        dry_run=True,
+    )
+    monkeypatch.setattr(module, 'parse_args', lambda: args)
+    monkeypatch.setattr(
+        module,
+        'catalog_snapshot',
+        lambda _args, name: snapshots[name],
+    )
+    monkeypatch.setattr(
+        module,
+        'generation_snapshot',
+        lambda *_args: {
+            'generation_id': '1/2/3',
+            'valid': True,
+            'health': 'ok',
+            'runtime_contract_matches': True,
+            'semantic_accelerator': {
+                'state': 'ready',
+                'forward_complete': True,
+            },
+        },
+    )
+    monkeypatch.setattr(
+        module,
+        'run_psql',
+        lambda *_args: pytest.fail('dry run executed SQL'),
+    )
+
+    assert module.main() == 0
+    evidence = json.loads(args.output.read_text())
+    assert evidence['expected'] == {
+        'candidate_oid': None,
+        'rollback_oid': 10,
+        'stable_oid': 20,
+    }
+    assert evidence['before']['stable']['oid'] == 10
+    assert evidence['before']['candidate']['oid'] == 20

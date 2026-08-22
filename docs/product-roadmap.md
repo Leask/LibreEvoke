@@ -570,6 +570,16 @@ it inside a concurrent latency wave would both multiply database load and
 contaminate the measured cache state. CQ-7 therefore uses one serial exactness
 pass and a separate bounded-concurrency pass over the same cases.
 
+Stable-name publication now has a dedicated fail-closed promotion tool rather
+than reusing the general rebuild runner. Promotion requires passing matrix
+evidence for concurrency 1, 4, and 8 on one candidate generation, including a
+serial rank oracle. One transaction renames the former stable index to an
+explicit rollback name and the candidate to the stable name while preserving
+both OIDs. Final cleanup requires a second passing matrix through the stable
+name; rollback remains a separate atomic operation. The tool records matrix
+hashes plus before/after catalog and generation identities. It must not be run
+until the full-root and complete Commons gates above pass.
+
 #### CQ-8: Roll out and remove transitional state
 
 - [ ] Repeat the staged-package and query matrix gates on Elm and local macOS.
