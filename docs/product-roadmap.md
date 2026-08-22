@@ -265,6 +265,22 @@ accelerator terms remain ineligible as exact authority, impacts are not
 duplicated, and publication, validation, retirement, and reclamation stay
 under the pinned root and existing worker lifecycle.
 
+The first product-format implementation and medium-corpus check now pass. The
+packed semantic format emits a dense fine-block membership bitset only when its
+bytes do not exceed the existing compact-reference count; sparse terms retain
+the ordered reference stream. The filtered exact scorer intersects that bitset
+with the statement-local allowed-block bitmap, uses rank/select to address the
+matching exact signed bounds, and leaves record scoring unchanged. A 57,638
+document FIQA root built successfully as a 183 MiB index. On one 128-atom
+query, a dispersed 0.62% filter read 132 matching bounds and completed warm in
+18.1--19.4 ms. Ten-percent, fifty-percent, and full-corpus filtered exact runs
+completed in 16.4--19.6 ms, with every run reporting complete top-k. The
+existing forward scorer remains better for the smallest subset at 5.5--7.7 ms,
+so the result supports route specialization rather than replacing the small-set
+path. This closes the representation and local execution oracle, but not CQ-3:
+the new format still requires a Shadow-scale I/O and latency qualification
+before it can become the broad-filter product route.
+
 #### CQ-4: Close cold-start and residency gaps
 
 - [ ] Define accelerator-ready separately from query-warm. Auto-preload must

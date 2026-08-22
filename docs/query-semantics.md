@@ -323,7 +323,13 @@ These structures remain inside the published semantic accelerator object and
 share its root identity, publication, retirement, and reclamation lifecycle;
 filtering does not create a side index or persistent cache. Without an eligible
 accelerator, the exact posting path skips posting blocks that contain no
-allowed document.
+allowed document. Dense high-DF packed runs carry an adaptive fine-block
+membership bitset in the same exact semantic section. The scorer intersects it
+with the allowed-block bitmap before reading exact signed bounds, then uses the
+bit rank to address the canonical compact bound record. Sparse runs keep the
+ordered reference stream when a dense membership directory would cost more.
+This directory is exact query metadata, not accelerator score authority; the
+approximate accelerator cannot satisfy an exact continuation proof.
 
 The scorer accumulates only matching documents, so `k` is selected inside the
 filtered corpus rather than globally and then reduced by `WHERE`. Broad
