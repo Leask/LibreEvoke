@@ -1191,10 +1191,17 @@ def collect_environment(
             for status in environment['indexes'].values()
         )
     )
+    environment['query_metadata_qualified'] = (
+        environment['catalog_qualified']
+        and all(
+            index_query_metadata_qualified(status)
+            for status in environment['indexes'].values()
+        )
+    )
     environment['query_warm_qualified'] = (
         environment['catalog_qualified']
         and all(
-            index_query_warm_qualified(status)
+            index_query_warm_state(status) in ('resident', 'not_requested')
             for status in environment['indexes'].values()
         )
     )
@@ -1347,6 +1354,7 @@ def collect_index_status(
     result = query_json(args, sql_text)
     if not isinstance(result, dict):
         raise RuntimeError(f'invalid status result for {index_name}')
+    result['query_warm_state'] = index_query_warm_state(result)
     return result
 
 
@@ -1361,12 +1369,29 @@ def index_status_qualified(status: dict[str, Any]) -> bool:
     )
 
 
-def index_query_warm_qualified(status: dict[str, Any]) -> bool:
+def index_query_warm_state(status: dict[str, Any]) -> str:
     if 'error' in status:
-        return False
+        return 'error'
     if status.get('warm_expected') is not True:
-        return True
-    return status.get('query_warm') is True
+        return 'not_requested'
+    if status.get('resident_fold_current') is True:
+        return 'resident'
+    if (status.get('resident_fold_loading') is True or
+            status.get('shared_preload_loading') is True):
+        return 'loading'
+    if status.get('query_metadata_warm') is True:
+        return 'metadata_only'
+    if status.get('shared_preload_available') is not True:
+        return 'unavailable'
+    return 'cold'
+
+
+def index_query_metadata_qualified(status: dict[str, Any]) -> bool:
+    return index_query_warm_state(status) in (
+        'resident',
+        'metadata_only',
+        'not_requested',
+    )
 
 
 def active_sessions(args: argparse.Namespace) -> list[dict[str, Any]]:

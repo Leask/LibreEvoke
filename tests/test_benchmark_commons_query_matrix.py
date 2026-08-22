@@ -326,7 +326,11 @@ def test_environment_records_planner_health(monkeypatch) -> None:
                 'forward_complete': True,
                 'builder_policy_id': 7,
                 'warm_expected': True,
-                'query_warm': True,
+                'shared_preload_available': True,
+                'shared_preload_loading': False,
+                'resident_fold_current': False,
+                'resident_fold_loading': False,
+                'query_metadata_warm': True,
             }
         return {
             'ok': True,
@@ -351,9 +355,14 @@ def test_environment_records_planner_health(monkeypatch) -> None:
     assert result['ok'] is True
     assert result['catalog_qualified'] is True
     assert result['generation_qualified'] is True
-    assert result['query_warm_qualified'] is True
+    assert result['query_metadata_qualified'] is True
+    assert result['query_warm_qualified'] is False
     assert result['qualified'] is True
     assert len(result['indexes']) == 9
+    assert all(
+        status['query_warm_state'] == 'metadata_only'
+        for status in result['indexes'].values()
+    )
     environment_sql = captured['sql'][0]
     assert "'autovacuum'" in environment_sql
     assert "'default_statistics_target'" in environment_sql
@@ -371,23 +380,39 @@ def test_environment_records_planner_health(monkeypatch) -> None:
     assert "'{shared_preload,query_warm_pages}'" in index_status_sql
 
 
-def test_query_warm_qualification_is_separate_from_generation() -> None:
+def test_query_warm_state_is_separate_from_generation() -> None:
     module = load_module()
 
-    assert module.index_query_warm_qualified({
+    assert module.index_query_warm_state({
         'warm_expected': False,
-        'query_warm': False,
-    }) is True
-    assert module.index_query_warm_qualified({
+    }) == 'not_requested'
+    assert module.index_query_warm_state({
         'warm_expected': True,
-        'query_warm': False,
-    }) is False
-    assert module.index_query_warm_qualified({
+        'shared_preload_available': True,
+        'query_metadata_warm': True,
+    }) == 'metadata_only'
+    assert module.index_query_warm_state({
         'warm_expected': True,
-        'query_warm': True,
-    }) is True
-    assert module.index_query_warm_qualified({
+        'resident_fold_current': True,
+    }) == 'resident'
+    assert module.index_query_warm_state({
+        'warm_expected': True,
+        'resident_fold_loading': True,
+    }) == 'loading'
+    assert module.index_query_warm_state({
+        'warm_expected': True,
+        'shared_preload_available': True,
+    }) == 'cold'
+    assert module.index_query_warm_state({
         'error': 'invalid serialized format',
+    }) == 'error'
+    assert module.index_query_metadata_qualified({
+        'warm_expected': True,
+        'query_metadata_warm': True,
+    }) is True
+    assert module.index_query_metadata_qualified({
+        'warm_expected': True,
+        'shared_preload_available': True,
     }) is False
 
 

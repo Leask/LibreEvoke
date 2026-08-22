@@ -408,14 +408,15 @@ benefit and would reduce the operational safety margin.
 
 The Commons matrix now records generation readiness and query warmth as
 separate gates. Generation qualification still requires a healthy current
-accelerator and complete forward view. Query-warm qualification is required
-only for indexes with `auto_preload > 0`, and accepts either a current resident
-fold or a valid same-root query-metadata warm marker. The evidence includes
-the marker validity, warmed-page count, resident/loading state, and shared TID
-projection count. An incomplete warm state is therefore visible without being
-misreported as an accelerator failure. This closes the observability contract,
-not the remaining production restart, eviction, and concurrent-first-query
-qualification.
+accelerator and complete forward view. Query-metadata qualification accepts a
+current resident fold or a valid same-root metadata marker. Full query warmth
+requires a current resident fold; large disk-backed roots are reported as
+`metadata_only`, not warm, even when their pruning directories and TID
+projection are ready. The evidence includes marker validity, warmed-page count,
+resident/loading state, and shared TID projection count. An incomplete warm
+state is therefore visible without being misreported as an accelerator failure.
+This closes the observability contract, not the remaining production restart,
+eviction, and concurrent-first-query qualification.
 
 #### CQ-5: Restore PostgreSQL metadata planning health
 
