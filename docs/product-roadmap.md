@@ -169,7 +169,7 @@ exactness, and latency qualification remain open.
 #### CQ-3: Select an exact scoring route from measured work
 
 - [x] Keep direct forward-row scoring for genuinely small allowed sets.
-- [ ] For medium and broad sets, intersect the allowed bitmap during the
+- [x] For medium and broad exact sets, intersect the allowed bitmap during the
   existing posting/block-major candidate traversal so excluded blocks and
   documents are not decoded or scored.
 - [x] Base route selection on explicit work estimates such as allowed density,
@@ -177,8 +177,12 @@ exactness, and latency qualification remain open.
   gate or an unexplained threshold grid.
 - [x] Preserve exact subset top-k. Candidate exhaustion must use a deterministic
   exact continuation or zero-score completion, never global top-k post-filter.
-- [ ] Bound statement memory and release all statement-local bitmaps, row
+- [x] Bound statement memory and release all statement-local bitmaps, row
   buffers, and readers on success, error, and timeout.
+- [ ] Qualify the filter-aware exact BMP route on the full current-format
+  PubMed root. Promote it only if exact subset top-k remains bit-identical,
+  selective filters perform less bound/posting work than unfiltered search,
+  broad filters stay bounded, and repeated queries hold a stable RSS plateau.
 
 Completion gate: selective filters do less ranking work than unfiltered search;
 broad filters remain bounded; repeated mixed queries show stable RSS and no
