@@ -1963,6 +1963,7 @@ def exercise_extent_pressure(
             'WITH (sae=false, consistency=realtime)'
         )
 
+    acquire_maintenance_guard(connection, 'parity.extent_v3_idx')
     atom_counts = (16, 5000, 12000, 25000, 50000, 100000)
     next_term = 1000
     maintenance_results: list[str] = []
@@ -2048,6 +2049,7 @@ def exercise_extent_pressure(
                     'RESET ii42.test_convergent_l0_rotation_records'
                 )
 
+    release_maintenance_guard(connection, 'parity.extent_v3_idx')
     status = fetch_status(connection, 'parity.extent_v3_idx')
     reference_hits = fetch_ids(connection, 'parity.extent_reference_idx', [1])
     v3_hits = fetch_ids(connection, 'parity.extent_v3_idx', [1])
