@@ -35,6 +35,16 @@ COMMONS_CASES = {
     'wa_chunk_scope_ordinary',
     'wa_policy_union',
 }
+COMMONS_FIXED_INDEXES = {
+    'commons.data_arxiv__title_abstract__field_aware_bm25_idx',
+    'commons.data_policy_ca__title_description__field_aware_bm25_idx',
+    'commons.data_policy_ca_chunks__content__bm25_idx',
+    'commons.data_policy_tx__title_description__field_aware_bm25_idx',
+    'commons.data_policy_tx_chunks__content__bm25_idx',
+    'commons.data_policy_wa__title_description__field_aware_bm25_idx',
+    'commons.data_policy_wa_chunks__content__bm25_idx',
+    'commons.sys_chunks__content__bm25_idx',
+}
 
 
 def load_module():
@@ -52,6 +62,11 @@ def matrix(path: Path, concurrency: int, index_name: str) -> Path:
         if concurrency == 1 and name in SERIAL_RANK_CASES:
             case['rank_oracle'] = {'passed': True}
         cases.append(case)
+    indexes = {
+        name: {'generation_id': f'fixed/{offset}'}
+        for offset, name in enumerate(sorted(COMMONS_FIXED_INDEXES), start=1)
+    }
+    indexes[index_name] = {'generation_id': '1/2/3'}
     path.write_text(json.dumps({
         'suite': 'commons_query_matrix',
         'contract_version': 2,
@@ -68,7 +83,7 @@ def matrix(path: Path, concurrency: int, index_name: str) -> Path:
             'extension_version': '0.2.4',
             'pubmed_index': index_name,
             'pubmed_index_source': 'explicit',
-            'indexes': {index_name: {'generation_id': '1/2/3'}},
+            'indexes': indexes,
         },
         'cases': cases,
     }))
@@ -111,6 +126,38 @@ def test_qualification_rejects_duplicate_concurrency(tmp_path) -> None:
     paths.append(matrix(tmp_path / 'c8-copy.json', 8, index_name))
 
     with pytest.raises(ValueError, match='exactly one matrix'):
+        module.validate_qualification_evidence(paths, index_name)
+
+
+def test_qualification_rejects_mixed_commons_generation_set(tmp_path) -> None:
+    module = load_module()
+    index_name = 'commons.pubmed_candidate'
+    paths = [
+        matrix(tmp_path / f'c{concurrency}.json', concurrency, index_name)
+        for concurrency in (1, 4, 8)
+    ]
+    document = json.loads(paths[1].read_text())
+    arxiv = 'commons.data_arxiv__title_abstract__field_aware_bm25_idx'
+    document['environment']['indexes'][arxiv]['generation_id'] = 'changed'
+    paths[1].write_text(json.dumps(document))
+
+    with pytest.raises(ValueError, match='complete Commons generation set'):
+        module.validate_qualification_evidence(paths, index_name)
+
+
+def test_qualification_rejects_incomplete_commons_index_set(tmp_path) -> None:
+    module = load_module()
+    index_name = 'commons.pubmed_candidate'
+    paths = [
+        matrix(tmp_path / f'c{concurrency}.json', concurrency, index_name)
+        for concurrency in (1, 4, 8)
+    ]
+    document = json.loads(paths[2].read_text())
+    missing = 'commons.data_policy_tx_chunks__content__bm25_idx'
+    document['environment']['indexes'].pop(missing)
+    paths[2].write_text(json.dumps(document))
+
+    with pytest.raises(ValueError, match='complete index set'):
         module.validate_qualification_evidence(paths, index_name)
 
 
@@ -284,6 +331,7 @@ def test_post_swap_evidence_requires_stable_name(tmp_path) -> None:
 
     assert len(identity['sha256']) == 64
     assert identity['generation_id'] == '1/2/3'
+    assert len(identity['index_generations']) == 9
 
     document = json.loads(path.read_text())
     document['cases'] = [

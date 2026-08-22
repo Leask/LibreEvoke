@@ -45,6 +45,16 @@ REQUIRED_SERIAL_RANK_ORACLE_CASES = {
     'pubmed_date_journal',
     'system_chunk_scope',
 }
+REQUIRED_COMMONS_FIXED_INDEXES = {
+    'commons.data_arxiv__title_abstract__field_aware_bm25_idx',
+    'commons.data_policy_ca__title_description__field_aware_bm25_idx',
+    'commons.data_policy_ca_chunks__content__bm25_idx',
+    'commons.data_policy_tx__title_description__field_aware_bm25_idx',
+    'commons.data_policy_tx_chunks__content__bm25_idx',
+    'commons.data_policy_wa__title_description__field_aware_bm25_idx',
+    'commons.data_policy_wa_chunks__content__bm25_idx',
+    'commons.sys_chunks__content__bm25_idx',
+}
 
 
 def parse_args() -> argparse.Namespace:
@@ -372,6 +382,7 @@ def validate_qualification_evidence(
     identities = []
     observed_concurrency = set()
     generation_ids = set()
+    commons_generation_sets: list[dict[str, str]] = []
     serial_rank_oracles: set[str] = set()
     for path in paths:
         document, identity = file_evidence(path)
@@ -418,7 +429,11 @@ def validate_qualification_evidence(
             )
         concurrency = int(document.get('concurrency', 0))
         observed_concurrency.add(concurrency)
-        index_status = environment.get('indexes', {}).get(candidate_name, {})
+        index_generations = commons_index_generations(
+            environment,
+            candidate_name,
+        )
+        index_status = environment['indexes'][candidate_name]
         generation_id = index_status.get('generation_id')
         if not generation_id:
             raise ValueError(f'missing candidate generation identity: {path}')
@@ -441,6 +456,8 @@ def validate_qualification_evidence(
             serial_rank_oracles.update(rank_oracles)
         identity['concurrency'] = concurrency
         identity['generation_id'] = str(generation_id)
+        identity['index_generations'] = index_generations
+        commons_generation_sets.append(index_generations)
         identities.append(identity)
     if observed_concurrency != REQUIRED_CONCURRENCIES:
         raise ValueError(
@@ -459,6 +476,14 @@ def validate_qualification_evidence(
         )
     ):
         raise ValueError('qualification evidence does not identify one generation')
+    if any(
+        generation_set != commons_generation_sets[0]
+        for generation_set in commons_generation_sets[1:]
+    ):
+        raise ValueError(
+            'qualification evidence does not identify one complete Commons '
+            'generation set'
+        )
     return identities
 
 
@@ -526,12 +551,43 @@ def validate_post_swap_evidence(
             'post-swap serial rank oracle set did not pass: '
             f'missing={sorted(missing)}'
         )
-    index_status = environment.get('indexes', {}).get(stable_name, {})
+    index_generations = commons_index_generations(environment, stable_name)
+    index_status = environment['indexes'][stable_name]
     generation_id = index_status.get('generation_id')
     if not generation_id:
         raise ValueError('post-swap evidence has no stable generation identity')
     identity['generation_id'] = str(generation_id)
+    identity['index_generations'] = index_generations
     return identity
+
+
+def commons_index_generations(
+    environment: dict[str, Any],
+    pubmed_index: str,
+) -> dict[str, str]:
+    indexes = environment.get('indexes')
+    expected = REQUIRED_COMMONS_FIXED_INDEXES | {pubmed_index}
+    if not isinstance(indexes, dict) or set(indexes) != expected:
+        observed = set(indexes) if isinstance(indexes, dict) else set()
+        raise ValueError(
+            'Commons matrix does not identify the complete index set: '
+            f'missing={sorted(expected - observed)}; '
+            f'unexpected={sorted(observed - expected)}'
+        )
+    generations: dict[str, str] = {}
+    for index_name in sorted(expected):
+        status = indexes[index_name]
+        generation_id = (
+            status.get('generation_id')
+            if isinstance(status, dict)
+            else None
+        )
+        if not generation_id:
+            raise ValueError(
+                f'missing generation identity for Commons index {index_name}'
+            )
+        generations[index_name] = str(generation_id)
+    return generations
 
 
 def validate_names(

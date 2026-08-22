@@ -620,6 +620,10 @@ Promotion rejects an old matrix that lacks current catalog, generation,
 planner, plan-capture, or query-metadata qualification. Finalization requires
 the same serial oracle set under the stable name and binds its matrix generation
 and extension version to the qualified package and live stable generation.
+The three pre-swap matrices must also identify the same complete nine-index
+Commons generation map; sharing only the PubMed candidate generation is not
+sufficient evidence when another business index changes between concurrency
+panels.
 
 Stable-name publication now has a dedicated fail-closed promotion tool rather
 than reusing the general rebuild runner. Promotion requires passing matrix
