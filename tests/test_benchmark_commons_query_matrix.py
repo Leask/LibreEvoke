@@ -1,0 +1,117 @@
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+
+import pytest
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SCRIPT_PATH = REPO_ROOT / 'scripts/benchmark_commons_query_matrix.py'
+
+
+def load_module():
+    spec = importlib.util.spec_from_file_location(
+        'benchmark_commons_query_matrix',
+        SCRIPT_PATH,
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_matrix_contains_every_commons_query_shape() -> None:
+    module = load_module()
+    cases = module.build_cases(
+        'commons.data_pubmed__title_abstract__current_next_idx',
+        module.CA_STRESS_DOCUMENT_ID,
+    )
+    names = {case.name for case in cases}
+
+    assert names == {
+        'arxiv_unfiltered',
+        'arxiv_date_category',
+        'arxiv_broad_date',
+        'arxiv_organization_selective',
+        'arxiv_organization_broad',
+        'pubmed_unfiltered',
+        'pubmed_date_journal',
+        'pubmed_broad_date',
+        'pubmed_partial_date',
+        'pubmed_date_category',
+        'ca_policy_union',
+        'ca_chunk_scope_ordinary',
+        'tx_policy_union',
+        'tx_chunk_scope_ordinary',
+        'wa_policy_union',
+        'wa_chunk_scope_ordinary',
+        'ca_chunk_scope_stress',
+        'system_chunk_scope',
+    }
+
+
+def test_matrix_uses_exact_subset_filter_contract() -> None:
+    module = load_module()
+    cases = module.build_cases(
+        'commons.data_pubmed__title_abstract__current_next_idx',
+        module.CA_STRESS_DOCUMENT_ID,
+    )
+    partial_date = next(
+        case for case in cases if case.name == 'pubmed_partial_date'
+    )
+    category = next(
+        case for case in cases if case.name == 'pubmed_date_category'
+    )
+
+    assert 'publish_date_end_bound' in partial_date.sql
+    assert 'publish_date_start_bound' in partial_date.sql
+    assert 'source.publish_date_end_bound < 20240101' in partial_date.sql
+    assert "unnest(source.categories)" in category.sql
+    assert "'violations'" in category.sql
+
+
+def test_relation_names_are_restricted() -> None:
+    module = load_module()
+
+    assert (
+        module.regclass_literal('commons.data_arxiv')
+        == "'commons.data_arxiv'::regclass"
+    )
+    with pytest.raises(ValueError, match='unsafe'):
+        module.regclass_literal('commons.data_arxiv; DROP TABLE x')
+
+
+def test_summary_rejects_timeouts_and_slo_regressions() -> None:
+    module = load_module()
+    case = module.BenchmarkCase('example', 'SELECT 1', 100.0)
+    passing = module.summarize_attempts(
+        case,
+        [
+            {
+                'status': 'completed',
+                'elapsed_ms': 120.0,
+                'violations': 0,
+            },
+            {
+                'status': 'completed',
+                'elapsed_ms': 80.0,
+                'violations': 0,
+            },
+        ],
+    )
+    timeout = module.summarize_attempts(
+        case,
+        [
+            {
+                'status': 'statement_timeout',
+                'wall_ms': 1_000.0,
+            },
+        ],
+    )
+
+    assert passing['passed'] is True
+    assert timeout['passed'] is False

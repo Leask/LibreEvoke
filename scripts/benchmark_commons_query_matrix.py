@@ -1,0 +1,820 @@
+#!/usr/bin/env python3
+"""Benchmark the read-only II42 query contract used by Commons."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import statistics
+import subprocess
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+
+DEFAULT_OUTPUT = Path('/tmp/ii42-commons-query-matrix.json')
+DEFAULT_QUERY = 'consumer privacy data deletion rights'
+ARXIV_QUERY = 'graph neural network optimization'
+PUBMED_QUERY = 'cancer immunotherapy survival'
+CA_STRESS_DOCUMENT_ID = '5fff0827-f141-456c-bdae-315b8f8cf9fb'
+IDENTIFIER_RE = re.compile(
+    r'^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$'
+)
+
+
+@dataclass(frozen=True)
+class BenchmarkCase:
+    name: str
+    sql: str
+    expected_max_ms: float
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description=(
+            'Run the exact Commons II42 query matrix against one PostgreSQL '
+            'database without mutating tables or indexes.'
+        ),
+    )
+    parser.add_argument(
+        '--dsn',
+        default=os.environ.get('II42_COMMONS_DSN', 'dbname=ii_dev'),
+    )
+    parser.add_argument('--psql', default='psql')
+    parser.add_argument('--output', type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument('--repeats', type=int, default=3)
+    parser.add_argument('--timeout-ms', type=int, default=30_000)
+    parser.add_argument('--only', action='append', default=[])
+    parser.add_argument('--pubmed-index')
+    parser.add_argument(
+        '--ca-stress-document-id',
+        default=CA_STRESS_DOCUMENT_ID,
+    )
+    return parser.parse_args()
+
+
+def sql_literal(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def regclass_literal(value: str) -> str:
+    if not IDENTIFIER_RE.fullmatch(value):
+        raise ValueError(f'unsafe schema-qualified relation name: {value!r}')
+    return f'{sql_literal(value)}::regclass'
+
+
+def json_literal(value: dict[str, Any]) -> str:
+    return f'{sql_literal(json.dumps(value, separators=(",", ":")))}::jsonb'
+
+
+def psql_command(args: argparse.Namespace) -> list[str]:
+    return [
+        args.psql,
+        '--dbname',
+        args.dsn,
+        '-X',
+        '-qAt',
+        '-v',
+        'ON_ERROR_STOP=1',
+    ]
+
+
+def run_psql(
+    args: argparse.Namespace,
+    sql_text: str,
+    *,
+    timeout_seconds: float | None = None,
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        psql_command(args),
+        input=sql_text,
+        text=True,
+        capture_output=True,
+        timeout=timeout_seconds,
+        check=False,
+    )
+
+
+def query_json(args: argparse.Namespace, sql_text: str) -> Any:
+    result = run_psql(args, sql_text, timeout_seconds=15.0)
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.strip() or result.stdout.strip())
+    lines = [line for line in result.stdout.splitlines() if line.strip()]
+    if len(lines) != 1:
+        raise RuntimeError(f'expected one JSON row, got {lines!r}')
+    return json.loads(lines[0])
+
+
+def resolve_pubmed_index(args: argparse.Namespace) -> tuple[str, str]:
+    if args.pubmed_index:
+        regclass_literal(args.pubmed_index)
+        return args.pubmed_index, 'explicit'
+    result = query_json(
+        args,
+        """
+        SELECT json_build_object(
+            'stable', to_regclass(
+                'commons.data_pubmed__title_abstract__field_aware_bm25_idx'
+            )::text,
+            'candidate', to_regclass(
+                'commons.data_pubmed__title_abstract__current_next_idx'
+            )::text
+        );
+        """,
+    )
+    if result['stable']:
+        return result['stable'], 'stable'
+    if result['candidate']:
+        return result['candidate'], 'candidate_fallback'
+    raise RuntimeError('no Commons PubMed II42 index is present')
+
+
+def timed_search_case(
+    *,
+    name: str,
+    search_sql: str,
+    table_name: str | None = None,
+    violation_sql: str = 'FALSE',
+    expected_max_ms: float,
+) -> BenchmarkCase:
+    if table_name is not None:
+        regclass_literal(table_name)
+        summary_sql = f"""
+        SELECT
+            count(*)::bigint AS hits,
+            count(*) FILTER (WHERE {violation_sql})::bigint AS violations
+        FROM hits AS h
+        JOIN {table_name} AS source ON source.ctid = h.ctid
+        """
+    else:
+        summary_sql = """
+        SELECT count(*)::bigint AS hits, 0::bigint AS violations
+        FROM hits
+        """
+    sql_text = f"""
+    WITH started AS MATERIALIZED (
+        SELECT clock_timestamp() AS started_at
+    ),
+    hits AS MATERIALIZED (
+        SELECT hit.*
+        FROM started
+        CROSS JOIN LATERAL {search_sql} AS hit
+    ),
+    summary AS MATERIALIZED (
+        {summary_sql}
+    )
+    SELECT json_build_object(
+        'name', {sql_literal(name)},
+        'hits', summary.hits,
+        'violations', summary.violations,
+        'elapsed_ms', extract(
+            epoch FROM clock_timestamp() - started.started_at
+        ) * 1000.0
+    )
+    FROM started CROSS JOIN summary;
+    """
+    return BenchmarkCase(name, sql_text, expected_max_ms)
+
+
+def field_search(
+    index_name: str,
+    query_text: str,
+    fields: list[str],
+    weights: list[float],
+    filters: dict[str, Any] | None = None,
+    k: int = 50,
+) -> str:
+    field_sql = 'ARRAY[' + ','.join(sql_literal(item) for item in fields) + ']'
+    weight_sql = 'ARRAY[' + ','.join(str(item) for item in weights) + ']'
+    arguments = [
+        regclass_literal(index_name),
+        sql_literal(query_text),
+        f'{field_sql}::text[]',
+        f'{weight_sql}::real[]',
+    ]
+    if filters is not None:
+        arguments.append(json_literal(filters))
+    arguments.append(str(k))
+    return f'ii42_search({", ".join(arguments)})'
+
+
+def single_search(
+    index_name: str,
+    query_text: str,
+    filters: dict[str, Any] | None = None,
+    k: int = 50,
+) -> str:
+    arguments = [regclass_literal(index_name), sql_literal(query_text)]
+    if filters is not None:
+        arguments.append(json_literal(filters))
+    arguments.append(str(k))
+    return f'ii42_search({", ".join(arguments)})'
+
+
+def policy_union_case(
+    jurisdiction: str,
+    doc_index: str,
+    chunk_index: str,
+) -> BenchmarkCase:
+    doc_table = f'commons.data_policy_{jurisdiction}'
+    chunk_table = f'{doc_table}_chunks'
+    chunk_doc_column = f'policy_{jurisdiction}_doc_id'
+    regclass_literal(doc_table)
+    regclass_literal(chunk_table)
+    doc_search = field_search(
+        doc_index,
+        DEFAULT_QUERY,
+        ['title', 'description'],
+        [2.0, 1.0],
+    )
+    chunk_search = single_search(chunk_index, DEFAULT_QUERY)
+    name = f'{jurisdiction}_policy_union'
+    sql_text = f"""
+    WITH started AS MATERIALIZED (
+        SELECT clock_timestamp() AS started_at
+    ),
+    doc_hits AS MATERIALIZED (
+        SELECT source.id
+        FROM started
+        CROSS JOIN LATERAL {doc_search} AS hit
+        JOIN {doc_table} AS source ON source.ctid = hit.ctid
+    ),
+    chunk_hits AS MATERIALIZED (
+        SELECT source.{chunk_doc_column} AS id
+        FROM started
+        CROSS JOIN LATERAL {chunk_search} AS hit
+        JOIN {chunk_table} AS source ON source.ctid = hit.ctid
+    ),
+    candidates AS MATERIALIZED (
+        SELECT id FROM doc_hits UNION SELECT id FROM chunk_hits
+    )
+    SELECT json_build_object(
+        'name', {sql_literal(name)},
+        'hits', count(*),
+        'violations', 0,
+        'elapsed_ms', extract(
+            epoch FROM clock_timestamp() - started.started_at
+        ) * 1000.0
+    )
+    FROM started CROSS JOIN candidates
+    GROUP BY started.started_at;
+    """
+    return BenchmarkCase(name, sql_text, 300.0)
+
+
+def chunk_scope_case(
+    jurisdiction: str,
+    index_name: str,
+) -> BenchmarkCase:
+    table_name = f'commons.data_policy_{jurisdiction}_chunks'
+    column_name = f'policy_{jurisdiction}_doc_id'
+    regclass_literal(table_name)
+    name = f'{jurisdiction}_chunk_scope_ordinary'
+    sql_text = f"""
+    WITH started AS MATERIALIZED (
+        SELECT clock_timestamp() AS started_at
+    ),
+    sample AS MATERIALIZED (
+        SELECT {column_name} AS document_id
+        FROM {table_name}
+        ORDER BY {column_name}
+        LIMIT 1
+    ),
+    hits AS MATERIALIZED (
+        SELECT hit.*
+        FROM started CROSS JOIN sample
+        CROSS JOIN LATERAL ii42_search(
+            {regclass_literal(index_name)},
+            {sql_literal(DEFAULT_QUERY)},
+            jsonb_build_object(
+                {sql_literal(column_name)},
+                jsonb_build_object('eq', sample.document_id::text)
+            ),
+            50
+        ) AS hit
+    ),
+    summary AS MATERIALIZED (
+        SELECT
+            count(*)::bigint AS hits,
+            count(*) FILTER (
+                WHERE source.{column_name} <> sample.document_id
+            )::bigint AS violations
+        FROM sample CROSS JOIN hits
+        JOIN {table_name} AS source ON source.ctid = hits.ctid
+    )
+    SELECT json_build_object(
+        'name', {sql_literal(name)},
+        'hits', summary.hits,
+        'violations', summary.violations,
+        'elapsed_ms', extract(
+            epoch FROM clock_timestamp() - started.started_at
+        ) * 1000.0
+    )
+    FROM started CROSS JOIN summary;
+    """
+    return BenchmarkCase(name, sql_text, 500.0)
+
+
+def ca_stress_scope_case(index_name: str, document_id: str) -> BenchmarkCase:
+    name = 'ca_chunk_scope_stress'
+    filters = {'policy_ca_doc_id': {'eq': document_id}}
+    search_sql = single_search(index_name, DEFAULT_QUERY, filters)
+    return timed_search_case(
+        name=name,
+        search_sql=search_sql,
+        table_name='commons.data_policy_ca_chunks',
+        violation_sql=(
+            'source.policy_ca_doc_id <> '
+            f'{sql_literal(document_id)}::uuid'
+        ),
+        expected_max_ms=2_000.0,
+    )
+
+
+def build_cases(
+    pubmed_index: str,
+    ca_stress_document_id: str,
+) -> list[BenchmarkCase]:
+    arxiv_index = (
+        'commons.data_arxiv__title_abstract__field_aware_bm25_idx'
+    )
+    arxiv_fields = ['title', 'abstract']
+    arxiv_weights = [2.0, 1.0]
+    pubmed_fields = ['title', 'abstract']
+    pubmed_weights = [2.0, 1.0]
+    cases = [
+        timed_search_case(
+            name='arxiv_unfiltered',
+            search_sql=field_search(
+                arxiv_index,
+                ARXIV_QUERY,
+                arxiv_fields,
+                arxiv_weights,
+            ),
+            expected_max_ms=300.0,
+        ),
+        timed_search_case(
+            name='arxiv_date_category',
+            search_sql=field_search(
+                arxiv_index,
+                ARXIV_QUERY,
+                arxiv_fields,
+                arxiv_weights,
+                {
+                    'publish_date': {
+                        'range': {'gte': 20260501, 'lte': 20261231},
+                    },
+                    'categories': {'overlap': ['cs.LG']},
+                },
+            ),
+            table_name='commons.data_arxiv',
+            violation_sql=(
+                'source.publish_date < 20260501 OR '
+                'source.publish_date > 20261231 OR '
+                "NOT source.categories && ARRAY['cs.LG']::text[]"
+            ),
+            expected_max_ms=500.0,
+        ),
+        timed_search_case(
+            name='arxiv_broad_date',
+            search_sql=field_search(
+                arxiv_index,
+                ARXIV_QUERY,
+                arxiv_fields,
+                arxiv_weights,
+                {'publish_date': {'range': {'gte': 20240101}}},
+            ),
+            table_name='commons.data_arxiv',
+            violation_sql='source.publish_date < 20240101',
+            expected_max_ms=1_000.0,
+        ),
+        timed_search_case(
+            name='arxiv_organization_selective',
+            search_sql=field_search(
+                arxiv_index,
+                ARXIV_QUERY,
+                arxiv_fields,
+                arxiv_weights,
+                {
+                    'organizations': {
+                        'ilike_any': ['%stanford university%'],
+                    },
+                },
+            ),
+            table_name='commons.data_arxiv',
+            violation_sql=(
+                "source.organizations NOT ILIKE '%stanford university%'"
+            ),
+            expected_max_ms=500.0,
+        ),
+        timed_search_case(
+            name='arxiv_organization_broad',
+            search_sql=field_search(
+                arxiv_index,
+                ARXIV_QUERY,
+                arxiv_fields,
+                arxiv_weights,
+                {'organizations': {'ilike_any': ['%university%']}},
+            ),
+            table_name='commons.data_arxiv',
+            violation_sql="source.organizations NOT ILIKE '%university%'",
+            expected_max_ms=1_000.0,
+        ),
+        timed_search_case(
+            name='pubmed_unfiltered',
+            search_sql=field_search(
+                pubmed_index,
+                PUBMED_QUERY,
+                pubmed_fields,
+                pubmed_weights,
+            ),
+            expected_max_ms=300.0,
+        ),
+        timed_search_case(
+            name='pubmed_date_journal',
+            search_sql=field_search(
+                pubmed_index,
+                PUBMED_QUERY,
+                pubmed_fields,
+                pubmed_weights,
+                {
+                    'publish_date': {'range': {'gte': 20240101}},
+                    'journal_title': {'ilike_any': ['%nature%']},
+                },
+            ),
+            table_name='commons.data_pubmed',
+            violation_sql=(
+                'source.publish_date < 20240101 OR '
+                "source.journal_title::text NOT ILIKE '%nature%'"
+            ),
+            expected_max_ms=500.0,
+        ),
+        timed_search_case(
+            name='pubmed_broad_date',
+            search_sql=field_search(
+                pubmed_index,
+                PUBMED_QUERY,
+                pubmed_fields,
+                pubmed_weights,
+                {'publish_date': {'range': {'gte': 20240101}}},
+            ),
+            table_name='commons.data_pubmed',
+            violation_sql='source.publish_date < 20240101',
+            expected_max_ms=1_000.0,
+        ),
+        timed_search_case(
+            name='pubmed_partial_date',
+            search_sql=field_search(
+                pubmed_index,
+                PUBMED_QUERY,
+                pubmed_fields,
+                pubmed_weights,
+                {
+                    'publish_date_end_bound': {
+                        'range': {'gte': 20240101},
+                    },
+                    'publish_date_start_bound': {
+                        'range': {'lte': 20241231},
+                    },
+                },
+            ),
+            table_name='commons.data_pubmed',
+            violation_sql=(
+                'source.publish_date_end_bound < 20240101 OR '
+                'source.publish_date_start_bound > 20241231'
+            ),
+            expected_max_ms=1_000.0,
+        ),
+        timed_search_case(
+            name='pubmed_date_category',
+            search_sql=field_search(
+                pubmed_index,
+                PUBMED_QUERY,
+                pubmed_fields,
+                pubmed_weights,
+                {
+                    'publish_date': {
+                        'range': {'gte': 20240101, 'lte': 20241231},
+                    },
+                    'categories': {'ilike_any': ['%cancer%']},
+                },
+            ),
+            table_name='commons.data_pubmed',
+            violation_sql=(
+                'source.publish_date < 20240101 OR '
+                'source.publish_date > 20241231 OR NOT EXISTS ('
+                'SELECT 1 FROM unnest(source.categories) AS item(value) '
+                "WHERE item.value ILIKE '%cancer%')"
+            ),
+            expected_max_ms=500.0,
+        ),
+    ]
+    for jurisdiction in ('ca', 'tx', 'wa'):
+        doc_index = (
+            f'commons.data_policy_{jurisdiction}'
+            '__title_description__field_aware_bm25_idx'
+        )
+        chunk_index = (
+            f'commons.data_policy_{jurisdiction}_chunks'
+            '__content__bm25_idx'
+        )
+        cases.append(
+            policy_union_case(jurisdiction, doc_index, chunk_index)
+        )
+        cases.append(chunk_scope_case(jurisdiction, chunk_index))
+    cases.append(
+        ca_stress_scope_case(
+            'commons.data_policy_ca_chunks__content__bm25_idx',
+            ca_stress_document_id,
+        )
+    )
+    cases.append(
+        timed_search_case(
+            name='system_chunk_scope',
+            search_sql=single_search(
+                'commons.sys_chunks__content__bm25_idx',
+                DEFAULT_QUERY,
+                {'document_id': {'eq': 'arXiv:2604.10074'}},
+            ),
+            table_name='commons.sys_chunks',
+            violation_sql="source.document_id <> 'arXiv:2604.10074'",
+            expected_max_ms=500.0,
+        )
+    )
+    return cases
+
+
+def percentile(values: list[float], fraction: float) -> float:
+    ordered = sorted(values)
+    offset = max(0, min(len(ordered) - 1, int(len(ordered) * fraction)))
+    return ordered[offset]
+
+
+def summarize_attempts(
+    case: BenchmarkCase,
+    attempts: list[dict[str, Any]],
+) -> dict[str, Any]:
+    completed = [
+        item for item in attempts if item.get('status') == 'completed'
+    ]
+    elapsed = [float(item['elapsed_ms']) for item in completed]
+    warm = elapsed[1:] if len(elapsed) > 1 else elapsed
+    violations = sum(int(item.get('violations', 0)) for item in completed)
+    summary: dict[str, Any] = {
+        'name': case.name,
+        'expected_max_ms': case.expected_max_ms,
+        'attempts': attempts,
+        'completed': len(completed),
+        'violations': violations,
+        'passed': False,
+    }
+    if elapsed:
+        summary['first_ms'] = elapsed[0]
+        summary['warm'] = {
+            'count': len(warm),
+            'min_ms': min(warm),
+            'p50_ms': statistics.median(warm),
+            'p95_ms': percentile(warm, 0.95),
+            'max_ms': max(warm),
+            'mean_ms': statistics.fmean(warm),
+        }
+    summary['passed'] = bool(
+        len(completed) == len(attempts)
+        and violations == 0
+        and warm
+        and statistics.median(warm) <= case.expected_max_ms
+    )
+    return summary
+
+
+def run_case(
+    args: argparse.Namespace,
+    case: BenchmarkCase,
+) -> dict[str, Any]:
+    attempts: list[dict[str, Any]] = []
+    sql_text = (
+        f"SET statement_timeout = '{args.timeout_ms}ms';\n" + case.sql
+    )
+    for attempt in range(args.repeats):
+        started = time.monotonic()
+        try:
+            result = run_psql(
+                args,
+                sql_text,
+                timeout_seconds=max(5.0, args.timeout_ms / 1000.0 + 5.0),
+            )
+        except subprocess.TimeoutExpired:
+            attempts.append({
+                'attempt': attempt + 1,
+                'status': 'client_timeout',
+                'wall_ms': (time.monotonic() - started) * 1000.0,
+            })
+            continue
+        wall_ms = (time.monotonic() - started) * 1000.0
+        if result.returncode != 0:
+            error = (result.stderr or result.stdout).strip()
+            status = 'statement_timeout' if 'statement timeout' in error else 'error'
+            attempts.append({
+                'attempt': attempt + 1,
+                'status': status,
+                'wall_ms': wall_ms,
+                'error': error,
+            })
+            continue
+        lines = [line for line in result.stdout.splitlines() if line.strip()]
+        try:
+            payload = json.loads(lines[-1])
+        except (IndexError, json.JSONDecodeError) as exc:
+            attempts.append({
+                'attempt': attempt + 1,
+                'status': 'parse_error',
+                'wall_ms': wall_ms,
+                'error': str(exc),
+                'stdout': result.stdout,
+            })
+            continue
+        payload.update({
+            'attempt': attempt + 1,
+            'status': 'completed',
+            'wall_ms': wall_ms,
+        })
+        attempts.append(payload)
+    return summarize_attempts(case, attempts)
+
+
+def collect_environment(
+    args: argparse.Namespace,
+    pubmed_index: str,
+    pubmed_source: str,
+) -> dict[str, Any]:
+    indexes = [
+        'commons.data_arxiv__title_abstract__field_aware_bm25_idx',
+        pubmed_index,
+        'commons.data_policy_ca__title_description__field_aware_bm25_idx',
+        'commons.data_policy_ca_chunks__content__bm25_idx',
+        'commons.data_policy_tx__title_description__field_aware_bm25_idx',
+        'commons.data_policy_tx_chunks__content__bm25_idx',
+        'commons.data_policy_wa__title_description__field_aware_bm25_idx',
+        'commons.data_policy_wa_chunks__content__bm25_idx',
+        'commons.sys_chunks__content__bm25_idx',
+    ]
+    values = ','.join(
+        f'({sql_literal(index_name)})' for index_name in indexes
+    )
+    sql_text = f"""
+    WITH wanted(index_name) AS (VALUES {values}),
+    statuses AS (
+        SELECT
+            wanted.index_name,
+            ii42_index_generation_status_internal(
+                wanted.index_name::regclass
+            )::jsonb AS status
+        FROM wanted
+    ),
+    settings AS (
+        SELECT jsonb_object_agg(name, setting ORDER BY name) AS value
+        FROM pg_settings
+        WHERE name IN (
+            'ii42.shared_runtime_size',
+            'ii42.maintenance_worker_limit',
+            'ii42.test_disable_semantic_accelerator',
+            'shared_preload_libraries'
+        )
+    ),
+    table_stats AS (
+        SELECT jsonb_object_agg(
+            relname,
+            jsonb_build_object(
+                'n_live_tup', n_live_tup,
+                'last_analyze', last_analyze,
+                'last_autoanalyze', last_autoanalyze
+            )
+            ORDER BY relname
+        ) AS value
+        FROM pg_stat_user_tables
+        WHERE schemaname = 'commons'
+          AND relname IN (
+              'data_arxiv',
+              'data_pubmed',
+              'data_policy_ca_chunks',
+              'data_policy_tx_chunks',
+              'data_policy_wa_chunks'
+          )
+    )
+    SELECT json_build_object(
+        'database', current_database(),
+        'server_version', current_setting('server_version'),
+        'extension_version', (
+            SELECT extversion FROM pg_extension WHERE extname = 'ii42'
+        ),
+        'pubmed_index', {sql_literal(pubmed_index)},
+        'pubmed_index_source', {sql_literal(pubmed_source)},
+        'settings', (SELECT value FROM settings),
+        'table_stats', (SELECT value FROM table_stats),
+        'indexes', (
+            SELECT jsonb_object_agg(
+                index_name,
+                jsonb_build_object(
+                    'generation_id', status ->> 'generation_id',
+                    'health', status ->> 'health',
+                    'valid', status -> 'valid',
+                    'runtime_contract_matches',
+                        status -> 'runtime_contract_matches',
+                    'accelerator_state',
+                        status #>> '{{semantic_accelerator,state}}',
+                    'forward_complete',
+                        status #> '{{semantic_accelerator,forward_complete}}',
+                    'builder_policy_id',
+                        status #> '{{semantic_accelerator,builder_policy_id}}'
+                )
+                ORDER BY index_name
+            )
+            FROM statuses
+        )
+    );
+    """
+    return query_json(args, sql_text)
+
+
+def active_sessions(args: argparse.Namespace) -> list[dict[str, Any]]:
+    return query_json(
+        args,
+        """
+        SELECT COALESCE(json_agg(row_to_json(active)), '[]'::json)
+        FROM (
+            SELECT
+                pid,
+                application_name,
+                state,
+                wait_event_type,
+                wait_event,
+                left(query, 160) AS query
+            FROM pg_stat_activity
+            WHERE datname = current_database()
+              AND pid <> pg_backend_pid()
+              AND state <> 'idle'
+            ORDER BY query_start
+        ) AS active;
+        """,
+    )
+
+
+def main() -> int:
+    args = parse_args()
+    if args.repeats < 1:
+        raise ValueError('--repeats must be positive')
+    if args.timeout_ms < 1:
+        raise ValueError('--timeout-ms must be positive')
+
+    pubmed_index, pubmed_source = resolve_pubmed_index(args)
+    cases = build_cases(pubmed_index, args.ca_stress_document_id)
+    if args.only:
+        selected = set(args.only)
+        known = {case.name for case in cases}
+        unknown = sorted(selected - known)
+        if unknown:
+            raise ValueError(f'unknown --only cases: {unknown}')
+        cases = [case for case in cases if case.name in selected]
+
+    output: dict[str, Any] = {
+        'suite': 'commons_query_matrix',
+        'started_at_epoch': time.time(),
+        'environment': collect_environment(
+            args,
+            pubmed_index,
+            pubmed_source,
+        ),
+        'cases': [],
+    }
+    for case in cases:
+        summary = run_case(args, case)
+        output['cases'].append(summary)
+        warm = summary.get('warm', {})
+        print(
+            f"{case.name}: passed={summary['passed']} "
+            f"p50_ms={warm.get('p50_ms')} "
+            f"violations={summary['violations']}"
+        )
+    output['active_sessions_after'] = active_sessions(args)
+    output['finished_at_epoch'] = time.time()
+    output['passed'] = bool(
+        output['cases']
+        and all(case['passed'] for case in output['cases'])
+        and not output['active_sessions_after']
+    )
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    temporary = args.output.with_suffix(args.output.suffix + '.tmp')
+    temporary.write_text(
+        json.dumps(output, indent=2, sort_keys=True) + '\n',
+        encoding='utf-8',
+    )
+    temporary.replace(args.output)
+    print(f'wrote {args.output}')
+    return 0 if output['passed'] else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

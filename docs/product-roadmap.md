@@ -72,11 +72,11 @@ tables also had no current PostgreSQL `ANALYZE` statistics.
 
 #### CQ-0: Freeze the benchmark and route evidence
 
-- [ ] Add one repeatable, read-only Commons query matrix runner. It must record
+- [x] Add one repeatable, read-only Commons query matrix runner. It must record
   extension/catalog identity, index generation, accelerator/source-manifest
   identity, residency, query route telemetry, hit count, violations, latency,
   timeout, and active backend cleanup.
-- [ ] Cover arXiv, PubMed, CA/TX/WA policy documents, policy chunks, and system
+- [x] Cover arXiv, PubMed, CA/TX/WA policy documents, policy chunks, and system
   chunks using the exact Commons field names, field weights, filter JSON, and
   candidate limits.
 - [ ] Separate first admitted query, cold-after-restart, and warm steady-state
