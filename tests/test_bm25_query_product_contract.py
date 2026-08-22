@@ -571,6 +571,9 @@ def test_include_scope_filter_uses_same_root_and_exact_fallback() -> None:
     assert 'ii42_filter_scope_add_ilike(' in filter_source
     assert 'DirectFunctionCall2Coll(' in filter_source
     assert 'texticlike' in filter_source
+    assert 'candidate = candidate == NULL' in filter_source
+    assert 'repalloc(candidate, candidate_size)' in filter_source
+    assert 'SET_VARSIZE(candidate, candidate_size);' in filter_source
     assert 'II42_FILTER_SCOPE_ILIKE_MAX_COMPARISONS' in filter_source
     assert (
         'context->manifest.semantic_accelerator_directory.\n'

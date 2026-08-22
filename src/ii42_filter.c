@@ -2548,6 +2548,8 @@ ii42_filter_scope_add_ilike(
     uint8 *metadata = NULL;
     uint8 *dictionary = NULL;
     uint8 *matched_entries = NULL;
+    text *candidate = NULL;
+    Size candidate_capacity = 0;
     ii42_filter_scope_pattern_grams *pattern_grams = NULL;
     ii42_filter_scope_gram_reader gram_reader;
     uint64 candidate_values;
@@ -2880,15 +2882,28 @@ ii42_filter_scope_add_ilike(
         for (uint32 value = 0; value < window_count; value++)
         {
             MemoryContext previous_context;
-            text *candidate;
+            Size candidate_size;
 
-            MemoryContextReset(value_context);
-            previous_context = MemoryContextSwitchTo(value_context);
-            candidate = cstring_to_text_with_len(
-                (const char *) dictionary +
-                    entries[value].value_offset - dictionary_start,
+            if ((Size) entries[value].value_size > MaxAllocSize - VARHDRSZ)
+            {
+                ereport(ERROR, (errmsg("invalid ii42 scope ILIKE value")));
+            }
+            candidate_size = VARHDRSZ + (Size) entries[value].value_size;
+            if (candidate_size > candidate_capacity)
+            {
+                candidate = candidate == NULL
+                    ? palloc(candidate_size)
+                    : repalloc(candidate, candidate_size);
+                candidate_capacity = candidate_size;
+            }
+            SET_VARSIZE(candidate, candidate_size);
+            memcpy(
+                VARDATA(candidate),
+                dictionary + entries[value].value_offset - dictionary_start,
                 entries[value].value_size
             );
+            MemoryContextReset(value_context);
+            previous_context = MemoryContextSwitchTo(value_context);
             for (uint32 pattern = 0; pattern < pattern_count; pattern++)
             {
                 if (trace != NULL)
@@ -2963,6 +2978,10 @@ cleanup:
     if (matched_entries != NULL)
     {
         pfree(matched_entries);
+    }
+    if (candidate != NULL)
+    {
+        pfree(candidate);
     }
     if (dictionary != NULL)
     {
