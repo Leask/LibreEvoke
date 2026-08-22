@@ -708,6 +708,15 @@ local lifecycle qualification. Numerous older local benchmark databases retain
 deployments, and must not be bulk-mutated as part of CQ-8. The release cleanup
 targets the declared product databases and current package only.
 
+The contract-v4 Elm preflight is retained at
+`/tmp/cq8-elm-plans-preflight-v4.json` with SHA-256
+`bbe56822529fa79128969ebbed10917ca45a29c143e8f61afab279a2bd40b93c`.
+It fails closed for the expected deployment reasons: the generated PubMed
+partial-date columns are absent, the catalog and mixed index generations are
+not current, query metadata is incomplete, and the missing columns prevent a
+complete planner capture. This is preflight evidence only; it does not qualify
+Elm or justify an intermediate compatibility path.
+
 The transition-removal inventory is deliberately narrow:
 
 | State | Current authority | CQ-8 action |
