@@ -364,6 +364,24 @@ def main() -> int:
     )
     manifest: dict[str, Any] = {
         'started_at_epoch': time.time(),
+        'runner': {
+            'path': str(Path(__file__).resolve()),
+            'sha256': sha256_file(Path(__file__).resolve()),
+        },
+        'sql_inputs': {
+            'setup': {
+                'path': str(args.setup_sql),
+                'sha256': sha256_file(args.setup_sql),
+            },
+            'run': {
+                'path': str(args.run_sql),
+                'sha256': sha256_file(args.run_sql),
+            },
+            'compare': {
+                'path': str(args.compare_sql),
+                'sha256': sha256_file(args.compare_sql),
+            },
+        },
         'data_dir': str(args.data_dir),
         'socket_dir': str(args.socket_dir),
         'port': args.port,
