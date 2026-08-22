@@ -673,8 +673,6 @@ def percentile(values: list[float], fraction: float) -> float:
 def summarize_attempts(
     case: BenchmarkCase,
     attempts: list[dict[str, Any]],
-    oracle: dict[str, Any] | None = None,
-    rank_oracle: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     completed = [
         item for item in attempts if item.get('status') == 'completed'
@@ -690,46 +688,73 @@ def summarize_attempts(
         'violations': violations,
         'passed': False,
     }
-    if oracle is not None:
-        expected = int(oracle['allowed_documents'])
-        traces = [
-            item.get('ii42_trace')
-            for item in completed
-            if isinstance(item.get('ii42_trace'), dict)
-        ]
-        observed = [
-            int(trace['allowed_documents'])
-            for trace in traces
-            if trace.get('allowed_documents') is not None
-        ]
-        oracle = {
-            **oracle,
-            'native_allowed_documents': observed,
-            'passed': bool(
-                len(observed) == len(completed)
-                and all(value == expected for value in observed)
-            ),
+    filter_oracle_passed = True
+    if case.oracle_sql is not None:
+        oracle_attempts = []
+        for item in completed:
+            trace = item.get('ii42_trace')
+            oracle = item.get('filter_oracle')
+            expected = (
+                int(oracle['allowed_documents'])
+                if isinstance(oracle, dict)
+                and oracle.get('allowed_documents') is not None
+                else None
+            )
+            observed = (
+                int(trace['allowed_documents'])
+                if isinstance(trace, dict)
+                and trace.get('allowed_documents') is not None
+                else None
+            )
+            passed = expected is not None and observed == expected
+            filter_oracle_passed = filter_oracle_passed and passed
+            oracle_attempts.append({
+                'attempt': item['attempt'],
+                'sql_allowed_documents': expected,
+                'native_allowed_documents': observed,
+                'passed': passed,
+            })
+        filter_oracle_passed = bool(
+            len(oracle_attempts) == len(completed)
+            and filter_oracle_passed
+        )
+        summary['filter_oracle'] = {
+            'attempts': oracle_attempts,
+            'passed': filter_oracle_passed,
         }
-        summary['filter_oracle'] = oracle
-    if rank_oracle is not None:
-        expected_signature = rank_oracle['hit_signature']
-        observed_signatures = [
-            item.get('hit_signature')
-            for item in completed
-            if item.get('hit_signature') is not None
-        ]
-        rank_oracle = {
-            **rank_oracle,
-            'native_hit_signatures': observed_signatures,
-            'passed': bool(
-                len(observed_signatures) == len(completed)
-                and all(
-                    signature == expected_signature
-                    for signature in observed_signatures
-                )
-            ),
+    rank_oracle_required = any(
+        item.get('rank_oracle') is not None for item in completed
+    )
+    rank_oracle_passed = True
+    if rank_oracle_required:
+        rank_attempts = []
+        for item in completed:
+            oracle = item.get('rank_oracle')
+            expected = (
+                oracle.get('hit_signature')
+                if isinstance(oracle, dict)
+                else None
+            )
+            observed = item.get('hit_signature')
+            passed = expected is not None and observed == expected
+            rank_oracle_passed = rank_oracle_passed and passed
+            rank_attempts.append({
+                'attempt': item['attempt'],
+                'allowed_documents': (
+                    oracle.get('allowed_documents')
+                    if isinstance(oracle, dict)
+                    else None
+                ),
+                'passed': passed,
+            })
+        rank_oracle_passed = bool(
+            len(rank_attempts) == len(completed)
+            and rank_oracle_passed
+        )
+        summary['rank_oracle'] = {
+            'attempts': rank_attempts,
+            'passed': rank_oracle_passed,
         }
-        summary['rank_oracle'] = rank_oracle
     if elapsed:
         summary['first_ms'] = elapsed[0]
         summary['warm'] = {
@@ -745,8 +770,8 @@ def summarize_attempts(
         and violations == 0
         and warm
         and statistics.median(warm) <= case.expected_max_ms
-        and (oracle is None or oracle['passed'])
-        and (rank_oracle is None or rank_oracle['passed'])
+        and filter_oracle_passed
+        and rank_oracle_passed
     )
     return summary
 
@@ -756,21 +781,25 @@ def run_case(
     case: BenchmarkCase,
 ) -> dict[str, Any]:
     attempts: list[dict[str, Any]] = []
-    oracle = None
-    rank_oracle = None
-    if case.oracle_sql is not None:
-        oracle = query_json(args, case.oracle_sql)
-    if (
+    verify_rank_oracle = bool(
         getattr(args, 'verify_rank_oracle', False)
         and case.rank_oracle_sql is not None
-    ):
-        rank_oracle = query_json(args, case.rank_oracle_sql)
-    sql_text = (
-        f"SET statement_timeout = '{args.timeout_ms}ms';\n"
-        + case.sql
-        + "\nSELECT json_build_object("
-        + "'ii42_trace', ii42_query_trace_internal());\n"
     )
+    sql_parts = [
+        'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;',
+        f"SET LOCAL statement_timeout = '{args.timeout_ms}ms';",
+        case.sql,
+        (
+            "SELECT json_build_object("
+            "'ii42_trace', ii42_query_trace_internal());"
+        ),
+    ]
+    if case.oracle_sql is not None:
+        sql_parts.append(case.oracle_sql)
+    if verify_rank_oracle:
+        sql_parts.append(case.rank_oracle_sql)
+    sql_parts.append('COMMIT;')
+    sql_text = '\n'.join(sql_parts)
     for attempt in range(args.repeats):
         started = time.monotonic()
         try:
@@ -799,9 +828,22 @@ def run_case(
             continue
         lines = [line for line in result.stdout.splitlines() if line.strip()]
         try:
-            payload = json.loads(lines[-2])
-            trace_payload = json.loads(lines[-1])
-        except (IndexError, json.JSONDecodeError) as exc:
+            payload = json.loads(lines[0])
+            trace_payload = json.loads(lines[1])
+            next_line = 2
+            oracle_payload = None
+            rank_oracle_payload = None
+            if case.oracle_sql is not None:
+                oracle_payload = json.loads(lines[next_line])
+                next_line += 1
+            if verify_rank_oracle:
+                rank_oracle_payload = json.loads(lines[next_line])
+                next_line += 1
+            if next_line != len(lines):
+                raise ValueError(
+                    f'expected {next_line} JSON rows, got {len(lines)}'
+                )
+        except (IndexError, json.JSONDecodeError, ValueError) as exc:
             attempts.append({
                 'attempt': attempt + 1,
                 'status': 'parse_error',
@@ -811,13 +853,17 @@ def run_case(
             })
             continue
         payload['ii42_trace'] = trace_payload.get('ii42_trace')
+        if oracle_payload is not None:
+            payload['filter_oracle'] = oracle_payload
+        if rank_oracle_payload is not None:
+            payload['rank_oracle'] = rank_oracle_payload
         payload.update({
             'attempt': attempt + 1,
             'status': 'completed',
             'wall_ms': wall_ms,
         })
         attempts.append(payload)
-    return summarize_attempts(case, attempts, oracle, rank_oracle)
+    return summarize_attempts(case, attempts)
 
 
 def collect_environment(

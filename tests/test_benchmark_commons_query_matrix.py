@@ -90,19 +90,24 @@ def test_rank_oracle_rejects_result_mismatch() -> None:
     summary = module.summarize_attempts(
         case,
         [{
+            'attempt': 1,
             'status': 'completed',
             'elapsed_ms': 80.0,
             'violations': 0,
             'hit_signature': signature,
+            'rank_oracle': {
+                'allowed_documents': 1,
+                'hit_signature': [['(0,2)', 2, '3f800000']],
+            },
         }],
-        rank_oracle={
-            'allowed_documents': 1,
-            'hit_signature': [['(0,2)', 2, '3f800000']],
-        },
     )
 
     assert summary['rank_oracle']['passed'] is False
-    assert summary['rank_oracle']['native_hit_signatures'] == [signature]
+    assert summary['rank_oracle']['attempts'] == [{
+        'attempt': 1,
+        'allowed_documents': 1,
+        'passed': False,
+    }]
     assert summary['passed'] is False
 
 
@@ -117,17 +122,22 @@ def test_filter_oracle_rejects_native_membership_mismatch() -> None:
     summary = module.summarize_attempts(
         case,
         [{
+            'attempt': 1,
             'status': 'completed',
             'elapsed_ms': 80.0,
             'violations': 0,
             'ii42_trace': {'allowed_documents': '1'},
+            'filter_oracle': {'allowed_documents': 2},
         }],
-        {'allowed_documents': 2},
     )
 
     assert summary['filter_oracle'] == {
-        'allowed_documents': 2,
-        'native_allowed_documents': [1],
+        'attempts': [{
+            'attempt': 1,
+            'sql_allowed_documents': 2,
+            'native_allowed_documents': 1,
+            'passed': False,
+        }],
         'passed': False,
     }
     assert summary['passed'] is False
