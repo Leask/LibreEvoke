@@ -3279,7 +3279,23 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             limit=1,
         )
         score_for_id(insert_filtered_hits, 4)
+        insert_l0_bmp_probe = fetch_page_native_exactness_probe(
+            connection,
+            INSERT_TEXT,
+            disable_semantic_bmp=False,
+        )
+        insert_l0_fallback_probe = fetch_page_native_exactness_probe(
+            connection,
+            INSERT_TEXT,
+            disable_semantic_bmp=True,
+        )
+        assert_page_native_exactness_probe(
+            insert_l0_bmp_probe,
+            insert_l0_fallback_probe,
+            'linked-L0 exact BMP',
+        )
         gates['semantic_accelerator_mutation_invalidates_derived_path'] = True
+        gates['exact_bmp_merges_linked_l0_projection'] = True
         gates['insert_is_lexically_visible_before_inference'] = True
         gates['insert_is_immediately_visible_to_structured_filters'] = True
         configured_budget = configure_maintenance_budget(connection, '1MB')
@@ -4024,6 +4040,8 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             'accelerator_error_budget_probe': accelerator_budget_probe,
             'insert_pending_status': insert_pending_status,
             'insert_immediate_hits': insert_immediate_hits,
+            'insert_l0_bmp_probe': insert_l0_bmp_probe,
+            'insert_l0_fallback_probe': insert_l0_fallback_probe,
             'accelerator_budget_phases': accelerator_budget_phases,
             'accelerator_budget_status': accelerator_budget_status,
             'accelerator_budget_exact_probe': blocked_exact_probe,

@@ -37404,11 +37404,13 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
         : NULL;
     ii42_am_test_page_query_topk_cleanup *cleanup;
     ii42_page_query_stats stats;
+    ii42_page_query_l0_input l0_input;
     ii42_am_meta_page meta;
     ii42_segment_read_root root;
     size_t query_len = 0;
     size_t mismatch_rank = SIZE_MAX;
     bool matched = true;
+    bool numeric_source;
     StringInfoData json;
     Datum result = (Datum) 0;
 
@@ -37430,6 +37432,7 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
     ii42_segment_storage_snapshot_init(&cleanup->snapshot);
     ii42_segment_query_context_init(&cleanup->context);
     ii42_page_query_l0_projection_init(&cleanup->projection);
+    memset(&l0_input, 0, sizeof(l0_input));
     ii42_init_reloptions();
 
     PG_TRY();
@@ -37461,17 +37464,18 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
             &cleanup->context,
             &cleanup->document_lengths_lease
         );
-        if (cleanup->context.root.pending_l0.record_count != 0 ||
-            cleanup->context.root.active_l0.record_count != 0 ||
-            ii42_method_requires_nonoccurrence(
+        numeric_source = meta.source_type == INT4ARRAYOID ||
+            (cleanup->context.manifest.flags &
+             II42_SEGMENT_MANIFEST_FLAG_SAE) != 0;
+        if (ii42_method_requires_nonoccurrence(
                 cleanup->context.query_contract.params.method))
         {
             ereport(
                 ERROR,
                 (
                     errmsg(
-                        "page-native query probe requires sealed storage "
-                        "without nonoccurrence scoring"
+                        "page-native query probe does not support "
+                        "nonoccurrence scoring"
                     )
                 )
             );
@@ -37493,11 +37497,38 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
                 &query_len
             );
         }
+        if (cleanup->context.root.pending_l0.record_count > 0 ||
+            cleanup->context.root.active_l0.record_count > 0)
+        {
+            if (!numeric_source)
+            {
+                ereport(
+                    ERROR,
+                    (
+                        errmsg(
+                            "page-native weighted query probe requires "
+                            "numeric linked L0 storage"
+                        )
+                    )
+                );
+            }
+            l0_input.query_ids = cleanup->query_ids;
+            l0_input.query_len = query_len;
+            l0_input.numeric_source = true;
+            ii42_page_query_build_l0_projection(
+                cleanup->index_relation,
+                &cleanup->context,
+                &l0_input,
+                ii42_am_page_query_resolve_l0_visibility,
+                NULL,
+                &cleanup->projection
+            );
+        }
         if (filter_array != NULL)
         {
             ii42_am_read_document_filter(
                 filter_array,
-                cleanup->context.manifest.document_slot_count,
+                cleanup->context.root.next_document_slot,
                 &cleanup->allowed_document_bitmap,
                 &cleanup->filter
             );
@@ -37521,7 +37552,9 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
         status = ii42_page_query_topk_filtered(
             cleanup->index_relation,
             &cleanup->context,
-            NULL,
+            cleanup->projection.visited_record_count > 0
+                ? &cleanup->projection
+                : NULL,
             cleanup->filter_active ? &cleanup->filter : NULL,
             cleanup->query_ids,
             cleanup->query_weights,
@@ -37564,6 +37597,27 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
                 &root,
                 &cleanup->snapshot
             );
+            if (cleanup->projection.visited_record_count > 0)
+            {
+                (void) ii42_am_attach_l0_overlay(
+                    cleanup->index_relation,
+                    meta.source_type,
+                    &cleanup->snapshot
+                );
+                if (!ii42_am_rebuild_document_tie_break_order(
+                        &cleanup->snapshot))
+                {
+                    ereport(
+                        ERROR,
+                        (
+                            errmsg(
+                                "failed to build ii42 L0 oracle "
+                                "tie-break order"
+                            )
+                        )
+                    );
+                }
+            }
             status = ii42_scores_from_weighted_ids_mixed_retired(
                 &cleanup->snapshot.index_metadata,
                 &cleanup->snapshot.corpus_stats,

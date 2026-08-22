@@ -521,10 +521,18 @@ def test_filtered_bmp_batches_probe_selected_superblocks_only() -> None:
 
 def test_filtered_exact_path_prefers_bmp_before_block_cursor_fallback() -> None:
     source = (ROOT / 'src' / 'ii42_page_query.c').read_text()
-    filtered_branch = source.split(
-        'if (projection == NULL && filter != NULL)',
-        1,
-    )[1].split('else if (projection == NULL)', 1)[0]
+    scoring_start = source.index(
+        'if (result_status == II42_OK && cursor_count > 0)'
+    )
+    filtered_start = source.index(
+        'else if (filter != NULL)',
+        scoring_start,
+    )
+    filtered_end = source.index(
+        'else if (projection == NULL)',
+        filtered_start,
+    )
+    filtered_branch = source[filtered_start:filtered_end]
 
     bmp_position = filtered_branch.find(
         'ii42_page_query_try_score_semantic_bmp('
@@ -536,6 +544,39 @@ def test_filtered_exact_path_prefers_bmp_before_block_cursor_fallback() -> None:
     assert bmp_position >= 0
     assert cursor_position > bmp_position
     assert 'if (result_status == II42_OK && !scored)' in filtered_branch
+
+
+def test_exact_bmp_merges_a_bounded_linked_l0_projection() -> None:
+    source = (ROOT / 'src' / 'ii42_page_query.c').read_text()
+    bmp_start = source.index('\nii42_page_query_try_score_semantic_bmp(')
+    bmp_admission_end = source.index(
+        'needs_liveness =',
+        bmp_start,
+    )
+    bmp_admission = source[bmp_start:bmp_admission_end]
+    scoring_start = source.index(
+        'if (result_status == II42_OK && cursor_count > 0)'
+    )
+    projected_start = source.index(
+        'if (projection != NULL)',
+        scoring_start,
+    )
+    projected_end = source.index(
+        'else if (filter != NULL)',
+        projected_start,
+    )
+    projected_branch = source[projected_start:projected_end]
+
+    assert 'active_l0.record_count' not in bmp_admission
+    assert 'pending_l0.record_count' not in bmp_admission
+    assert 'cleanup->projection = projection;' in source
+    assert 'ii42_page_query_root_document_allowed(' in source
+    assert projected_branch.index(
+        'ii42_page_query_try_score_semantic_bmp('
+    ) < projected_branch.index(
+        'ii42_page_query_score_positive_documents('
+    )
+    assert 'ii42_page_query_offer_projection(' in source
 
 
 def test_filtered_query_only_attaches_worker_published_tid_directory() -> None:

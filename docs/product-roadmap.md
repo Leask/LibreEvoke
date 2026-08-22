@@ -203,7 +203,7 @@ must close the following items before CQ-3 through CQ-8 can complete:
   while linked L0 exists. Shadowed immutable TIDs must be rejected and only the
   bounded L0 projection may add replacement TIDs. A small mutation must not
   trigger materialization, hashing, and a full document-record scan.
-- [ ] `CQ-6B`: score a converged immutable root with its eligible accelerator
+- [x] `CQ-6B`: score a converged immutable root with its eligible accelerator
   while a bounded L0 projection is present, then merge L0 scores and suppress
   shadowed/tombstoned root documents. Read-your-writes and filtered subset
   semantics must remain exact; accelerator eligibility must not depend on L0
@@ -283,6 +283,30 @@ projection. The fresh staged real-model lifecycle passed 57/57 gates,
 including old-TID rejection, replacement-TID visibility, and unchanged-root
 TID lookup under linked L0; isolated SQL regression remained 1/1. Scope lookup
 remains disabled under L0 until it has equivalent shadow-safe semantics.
+
+`CQ-6B` passed on 2026-08-22. The mutable query path now keeps the lossy
+derived accelerator fail-closed because its retained scores are bound to the
+published corpus statistics, but it may use the root-native exact BMP scorer.
+Root offers reject immutable documents shadowed or retired by the
+snapshot-visible L0 projection, then the bounded projection contributes its
+replacement and inserted documents through the existing exact merge. The
+superuser exactness probe now builds the same projection and attaches the same
+L0 overlay to its independent oracle instead of requiring sealed storage. A
+fresh staged real-model lifecycle passed 59/59 gates. In the immediate INSERT
+state, exact BMP was attempted and used without fallback, examined five BMP
+postings, and returned the same four document IDs and score bits as the exact
+page fallback. This changes no root format or lifecycle and does not claim
+that a stale lossy accelerator is safe under L0.
+
+The post-`CQ-6B` source audit confirms that `CQ-3B` remains a real product
+boundary. The default accumulated residual path still allocates and later
+scans `float[document_count]`; above the fixed workspace limit it abandons the
+accelerator. A bounded weighted summary exists, but only behind an unqualified
+test switch, so it cannot be promoted without rank-quality and error-bound
+evidence. The same audit confirms `CQ-8A`: the late filtered resident-fold
+call is unreachable because the resident-fold implementation rejects every
+non-NULL filter. It should be removed as dead routing after its own focused
+contract and lifecycle slice rather than preserved by source-shape tests.
 
 Architectural decision: filtering must be a first-class input to the scorer,
 not a post-filter over a global ranked prefix. The current exact-BMP product
