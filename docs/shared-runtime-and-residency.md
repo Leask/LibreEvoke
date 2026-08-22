@@ -245,8 +245,9 @@ restart makes it eligible for one fresh admission attempt.
 On page-native v3 the function first tries an exact-root resident fold:
 
 1. validates the checked root;
-2. when linked L0 is empty and the complete pointer-free scoring image fits
-   `ii42.shared_runtime_size`, publishes it into the common shared arena;
+2. when linked L0 is empty, the source fits `ii42.prewarm_max_bytes`, and the
+   complete pointer-free scoring image fits `ii42.shared_runtime_size`,
+   publishes it into the common shared arena;
 3. otherwise validates the complete COW closure and warms the exact reachable
    pages when they fit `ii42.prewarm_max_bytes`;
 4. for a larger index, validates the sealed manifest and query contract, then warms

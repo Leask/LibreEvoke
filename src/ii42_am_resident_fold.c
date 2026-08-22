@@ -969,6 +969,7 @@ ii42_am_resident_fold_publish(
     ii42_am_preload_reservation reservation = {0};
     ii42_am_preload_reserve_result reserve_result;
     Size required_size;
+    bool filled = false;
     bool published = false;
 
     if (published_size_out != NULL)
@@ -1005,14 +1006,19 @@ ii42_am_resident_fold_publish(
     }
     PG_TRY();
     {
-        if (!ii42_am_resident_fold_fill(
-                ii42_am_preload_reservation_payload(&reservation),
-                required_size,
-                snapshot))
+        filled = ii42_am_resident_fold_fill(
+            ii42_am_preload_reservation_payload(&reservation),
+            required_size,
+            snapshot
+        );
+        if (filled)
         {
-            ereport(ERROR, (errmsg("failed to build ii42 resident fold")));
+            published = ii42_am_preload_reservation_commit(&reservation);
         }
-        published = ii42_am_preload_reservation_commit(&reservation);
+        else
+        {
+            ii42_am_preload_reservation_abort(&reservation);
+        }
     }
     PG_CATCH();
     {
@@ -1020,6 +1026,10 @@ ii42_am_resident_fold_publish(
         PG_RE_THROW();
     }
     PG_END_TRY();
+    if (!filled)
+    {
+        return II42_AM_RESIDENT_FOLD_PUBLISH_FAILED;
+    }
     if (!published)
     {
         return II42_AM_RESIDENT_FOLD_PUBLISH_FAILED;

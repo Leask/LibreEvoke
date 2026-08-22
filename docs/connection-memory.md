@@ -124,12 +124,12 @@ the readable root and reports a blocker rather than forcing swap.
 ## Prewarming
 
 A converged index selected by `auto_preload > 0`, or explicitly preloaded, uses
-an exact-root resident fold when the complete pointer-free image fits
-`ii42.shared_runtime_size`. BM25 and SAE use the same format and scorer. If it
-does not fit, prewarming records a checked-root marker and warms relation pages
-through PostgreSQL shared buffers. It warms the exact reachable set only when
-that set fits `ii42.prewarm_max_bytes`; larger indexes use a bounded
-roots-and-payload pass so startup cannot cycle the entire shared-buffer cache.
+an exact-root resident fold only when its source relation fits both
+`ii42.shared_runtime_size` and the per-index `ii42.prewarm_max_bytes` work
+budget. BM25 and SAE use the same format and scorer. Larger indexes record a
+checked-root marker and warm relation pages through PostgreSQL shared buffers.
+They use a bounded roots-and-payload pass so startup cannot materialize an
+index-sized backend snapshot or cycle the entire shared-buffer cache.
 It may also warm an exact term-local HOT_FOLD.
 
 ```sql

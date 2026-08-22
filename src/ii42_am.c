@@ -2141,6 +2141,7 @@ ii42_am_prewarm_unified_generation(
     }
     shared_buffer_bytes = (uint64) NBuffers * BLCKSZ;
     if (relation_bytes <= arena_bytes &&
+        relation_bytes <= (uint64) ii42_prewarm_max_bytes &&
         ii42_am_resident_fold_materialization_fits(
             relation_bytes,
             arena_bytes,
@@ -5125,10 +5126,12 @@ ii42_am_init_gucs(void)
         );
         DefineCustomIntVariable(
             "ii42.prewarm_max_bytes",
-            "Sets the per-index PostgreSQL buffer prewarm budget.",
+            "Sets the per-index prewarm work budget.",
             "Indexes no larger than this budget receive an exact reachable-"
-            "page warmup. Larger indexes warm only query-critical roots and "
-            "a bounded payload prefix so startup cannot cycle shared buffers.",
+            "page warmup and may build a shared resident fold. Larger indexes "
+            "warm only query-critical roots and a bounded payload prefix so "
+            "startup cannot cycle shared buffers or materialize index-sized "
+            "backend state.",
             &ii42_prewarm_max_bytes,
             II42_AM_DEFAULT_PREWARM_MAX_BYTES,
             II42_AM_MIN_PREWARM_MAX_BYTES,

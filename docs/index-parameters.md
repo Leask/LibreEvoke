@@ -105,7 +105,7 @@ page-native dispatcher.
 | `ii42.maintenance_worker_limit` | `1` | SIGHUP | Extension maintenance worker cap. Set `0` to stop admitting new maintenance workers before an upgrade or clean restart; already-running bounded work drains normally. Restore a positive value afterward. |
 | `ii42.maintenance_timer_interval_ms` | `60000` | SIGHUP | Structural/completion reconciliation interval; effective minimum is one second. |
 | `ii42.preload_timer_interval_ms` | `1000` | SIGHUP | Independent warmup interval; effective minimum is one second. |
-| `ii42.prewarm_max_bytes` | `64MB` | SIGHUP | Per-index PostgreSQL buffer warmup budget. Small indexes warm exactly; larger indexes warm query-critical roots and a bounded payload prefix. |
+| `ii42.prewarm_max_bytes` | `64MB` | SIGHUP | Per-index prewarm work budget. Small indexes may build a resident fold and warm exactly; larger indexes warm query-critical roots and a bounded payload prefix without index-sized backend state. |
 | `ii42.maintenance_rebuild_memory_budget` | `32768MB` | SIGHUP | Admission budget for rebuild-like worker activity. `0` disables the guard. |
 | `ii42.sae_transaction_mutation_max_bytes` | `64MB` | User | Transaction-wide pending SAE document-copy budget; minimum `16MB`. |
 
