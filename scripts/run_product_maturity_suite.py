@@ -562,15 +562,6 @@ def main() -> int:
             ],
         ),
         (
-            'isolated direct catalog upgrade smoke',
-            [
-                sys.executable,
-                'scripts/test_extension_catalog_upgrade_temp_pg.py',
-                '--pg-bin',
-                args.pg_bin,
-            ],
-        ),
-        (
             'independent page-native golden',
             [
                 sys.executable,

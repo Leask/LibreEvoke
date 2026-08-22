@@ -514,32 +514,18 @@ FROM resolved;
         raise RuntimeError(
             'ii42 extension catalog contract is incomplete; missing or '
             f'unowned functions: {missing}. Install one coherent package '
-            'and run ALTER EXTENSION ii42 UPDATE before rebuilding indexes.'
+            'and recreate the current extension catalog before rebuilding '
+            'indexes.'
         )
 
 
-def reconcile_extension_catalog(db, extension_schema_name, log_path):
+def reconcile_extension_catalog(db, extension_schema_name):
     state = extension_version_state(db)
     if state['installed'] != state['default']:
-        psql(
-            db,
-            'ALTER EXTENSION ii42 UPDATE TO '
-            f"{sql_literal(state['default'])};",
-        )
-        log_event(
-            log_path,
-            {
-                'event': 'extension_update',
-                'database': db,
-                'from_version': state['installed'],
-                'to_version': state['default'],
-            },
-        )
-        state = extension_version_state(db)
-    if state['installed'] != state['default']:
         raise RuntimeError(
-            'ii42 extension update did not reach the package default: '
-            f'{state}'
+            'installed ii42 catalog does not match the current-only package: '
+            f'{state}; recreate the extension explicitly or rerun with '
+            '--refresh-extension after preserving the source tables'
         )
     require_extension_catalog(db, extension_schema_name)
     return state
@@ -557,7 +543,7 @@ def ensure_extension(db, log_path, refresh):
         old_schema = None
 
     if old_schema is not None:
-        reconcile_extension_catalog(db, old_schema, log_path)
+        reconcile_extension_catalog(db, old_schema)
         return old_schema
 
     for schema in dict.fromkeys([preferred, 'ii42_ext']):
@@ -571,7 +557,7 @@ def ensure_extension(db, log_path, refresh):
                 ),
             )
             actual = extension_schema(db)
-            reconcile_extension_catalog(db, actual, log_path)
+            reconcile_extension_catalog(db, actual)
             log_event(
                 log_path,
                 {'event': 'ensure_extension', 'database': db, 'schema': actual},

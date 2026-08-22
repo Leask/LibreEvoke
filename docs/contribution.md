@@ -159,9 +159,9 @@ Current workflows:
 The current release practice is:
 
 1. Merge validated changes to `main`.
-2. Write and review the direct old-to-new catalog upgrade, then bump the
-   current install version with `scripts/bump_extension_version.py`. The
-   package keeps only that immediate upgrade, not historical research paths.
+2. Review the complete current install catalog, then bump its version with
+   `scripts/bump_extension_version.py`. The package contains only that current
+   install SQL; it does not carry transitions between II-42 beta versions.
 3. Fast-forward or merge `main` into `release` and require CI plus the
    release-branch dry run to pass.
 4. Provision and validate the public repository before enabling source sync

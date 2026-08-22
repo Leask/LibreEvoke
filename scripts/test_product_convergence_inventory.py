@@ -127,9 +127,6 @@ PAYLOAD_HEALTH_SMOKE_PATH = (
     REPO_ROOT / 'scripts/test_payload_health_corruption_smoke.py'
 )
 SCHEMA_SMOKE_PATH = REPO_ROOT / 'scripts/test_extension_schema_smoke.py'
-CATALOG_UPGRADE_SMOKE_PATH = (
-    REPO_ROOT / 'scripts/test_extension_catalog_upgrade_temp_pg.py'
-)
 REPLICATION_SMOKE_PATH = (
     REPO_ROOT / 'scripts/test_replication_lifecycle_smoke.py'
 )
@@ -770,7 +767,6 @@ def check_install_contract(errors: list[str]) -> None:
     required_makefile_contract = (
         'II42_EXTENSION_VERSION := $(shell sed -n',
         'sql/ii42--$(II42_EXTENSION_VERSION).sql',
-        '$(wildcard sql/ii42--*--$(II42_EXTENSION_VERSION).sql)',
         'II42_ENABLE_ONNXRUNTIME ?= 1',
         'II42_ENABLE_ONNXRUNTIME must be 0 or 1',
         'II42_CLEAN_ONLY_GOALS := clean clean-ii42-runtime-server',
@@ -778,8 +774,8 @@ def check_install_contract(errors: list[str]) -> None:
     )
     if not all(item in makefile for item in required_makefile_contract):
         errors.append(
-            f'{MAKEFILE_PATH.name}: install and direct-upgrade SQL contract '
-            'is incomplete'
+            f'{MAKEFILE_PATH.name}: current-only install SQL contract is '
+            'incomplete'
         )
     if 'II42_ENABLE_ONNXRUNTIME ?= auto' in makefile:
         errors.append(
@@ -800,29 +796,16 @@ def check_install_contract(errors: list[str]) -> None:
         errors.append(
             f'sql/: missing current install SQL {CURRENT_SQL_PATH.name}'
         )
-    direct_upgrade_sql = {
-        path.name
-        for path in (REPO_ROOT / 'sql').glob(
-            f'ii42--*--{CURRENT_VERSION}.sql'
-        )
-    }
-    if len(direct_upgrade_sql) != 1:
-        errors.append(
-            'sql/: expected one reviewed direct upgrade into the current '
-            f'version; found {sorted(direct_upgrade_sql)}'
-        )
-    expected_sql = {CURRENT_SQL_PATH.name, *direct_upgrade_sql}
+    expected_sql = {CURRENT_SQL_PATH.name}
     if versioned_sql != expected_sql:
         errors.append(
-            'sql/: expected only the current install SQL and its direct '
-            'upgrade; found '
+            'sql/: expected only the current install SQL; found '
             f'{sorted(versioned_sql)}'
         )
 
     bump_version = BUMP_VERSION_PATH.read_text(encoding='utf-8')
     for required_bump_contract in (
         '--rename-current-sql',
-        '--upgrade-sql',
         'current_sql.rename(next_sql)',
     ):
         if required_bump_contract not in bump_version:
@@ -831,6 +814,7 @@ def check_install_contract(errors: list[str]) -> None:
                 f'misses {required_bump_contract!r}'
             )
     for retired_bump_contract in (
+        '--upgrade-sql',
         '--sql-unchanged',
         '--copy-current-sql',
         'shutil.copy',
@@ -5712,7 +5696,6 @@ def check_maturity_suite(errors: list[str]) -> None:
     required = (
         'scripts/test_extension_regression_temp_pg.py',
         'scripts/test_extension_schema_smoke.py',
-        'scripts/test_extension_catalog_upgrade_temp_pg.py',
         'source-table BM25S migration smoke',
         'scripts/test_crash_recovery_smoke.py',
         'scripts/test_convergent_segment_read_smoke.py',
@@ -5745,17 +5728,6 @@ def check_maturity_suite(errors: list[str]) -> None:
             errors.append(
                 f'{MATURITY_SUITE_PATH.name}: legacy decoded-cache gate '
                 f'remains active: {legacy_gate}'
-            )
-    upgrade_smoke = CATALOG_UPGRADE_SMOKE_PATH.read_text(encoding='utf-8')
-    for contract in (
-        'ALTER EXTENSION ii42 UPDATE TO',
-        'catalog upgrade rebuilt the index',
-        'fresh and upgraded catalogs differ',
-    ):
-        if contract not in upgrade_smoke:
-            errors.append(
-                f'{CATALOG_UPGRADE_SMOKE_PATH.name}: missing direct upgrade '
-                f'contract {contract!r}'
             )
     for path in sorted((REPO_ROOT / 'scripts').glob('test_*.py')):
         relative = path.relative_to(REPO_ROOT).as_posix()

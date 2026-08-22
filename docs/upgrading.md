@@ -1,16 +1,11 @@
 # Migrating BM25 Indexes
 
-II-42 ships its current extension catalog and one reviewed, catalog-only
-upgrade from the immediately preceding product version. Install the package,
-then advance an existing database before rebuilding or serving queries:
+II-42 ships exactly one current extension catalog. It does not ship catalog or
+index transitions between beta versions. A database running an older II-42
+package must preserve its source tables, remove dependent II-42 indexes, drop
+the old extension, install the current package, and create current indexes.
+There is no `ALTER EXTENSION ii42 UPDATE` path between beta generations.
 
-```sql
-ALTER EXTENSION ii42 UPDATE;
-```
-
-The upgrade changes SQL catalog objects only. It does not rebuild an index or
-rewrite relation-owned postings. Older research/runtime transitions remain
-unsupported; migrate them through the source-table boundary described below.
 The runtime accepts only the current semantic accelerator directory and
 forward-row formats. It does not retain readers for retired pre-scope or
 pre-adaptive generations. Rebuild every older `sae=true` index with the new
@@ -30,8 +25,8 @@ any explicitly stored BM25 realtime/manual policy together with `sae=true`.
 
 ## Convert A Current II-42 BM25 Index
 
-Install the same current II-42 package, run `ALTER EXTENSION ii42 UPDATE`, and
-verify the installed version on every database before index work:
+Install the same current II-42 package and verify the installed version on
+every database before index work:
 
 ```sql
 SELECT extversion FROM pg_extension WHERE extname = 'ii42';
@@ -160,8 +155,7 @@ binary and catalog are validated, restore the deployment's positive worker
 limit and reload the configuration. The zero value is an operational quiesce
 control, not a steady-state maintenance policy.
 
-Do not combine a current catalog with an older binary, or install new SQL files
-without running the extension update in every existing database. If validation fails,
-keep traffic disabled and either rebuild the current index with corrected
-configuration or return to the independently retained old index before
+Do not combine catalogs and binaries from different packages. If validation
+fails, keep traffic disabled and either rebuild the current index with corrected
+configuration or return to an independently retained old deployment before
 cutover.

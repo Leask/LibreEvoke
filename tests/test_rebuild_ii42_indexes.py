@@ -98,25 +98,18 @@ def test_extension_refresh_recreates_original_schema(monkeypatch, tmp_path):
     assert not any('WITH SCHEMA "public"' in sql for sql in statements)
 
 
-def test_extension_catalog_reconciles_to_package_default(
+def test_extension_catalog_rejects_package_version_mismatch(
     monkeypatch,
-    tmp_path,
 ):
     runner = load_runner()
-    states = iter(
-        [
-            {'installed': '0.2.0', 'default': '0.2.1'},
-            {'installed': '0.2.1', 'default': '0.2.1'},
-        ]
-    )
+    state = {'installed': '0.2.0', 'default': '0.2.1'}
     statements = []
     contracts = []
-    events = []
 
     monkeypatch.setattr(
         runner,
         'extension_version_state',
-        lambda _db: next(states),
+        lambda _db: state,
     )
     monkeypatch.setattr(
         runner,
@@ -128,29 +121,19 @@ def test_extension_catalog_reconciles_to_package_default(
         'require_extension_catalog',
         lambda db, schema: contracts.append((db, schema)),
     )
-    monkeypatch.setattr(
-        runner,
-        'log_event',
-        lambda _path, event: events.append(event),
-    )
+    try:
+        runner.reconcile_extension_catalog(
+            'postgres',
+            'ii42_ext',
+        )
+    except RuntimeError as exc:
+        assert 'current-only package' in str(exc)
+        assert '--refresh-extension' in str(exc)
+    else:
+        raise AssertionError('mismatched extension catalog was accepted')
 
-    actual = runner.reconcile_extension_catalog(
-        'postgres',
-        'ii42_ext',
-        tmp_path / 'rebuild.jsonl',
-    )
-
-    assert actual == {'installed': '0.2.1', 'default': '0.2.1'}
-    assert statements == ["ALTER EXTENSION ii42 UPDATE TO '0.2.1';"]
-    assert contracts == [('postgres', 'ii42_ext')]
-    assert events == [
-        {
-            'event': 'extension_update',
-            'database': 'postgres',
-            'from_version': '0.2.0',
-            'to_version': '0.2.1',
-        }
-    ]
+    assert statements == []
+    assert contracts == []
 
 
 def test_extension_catalog_contract_requires_owned_precision_overloads(
@@ -190,7 +173,7 @@ def test_extension_catalog_contract_fails_closed(monkeypatch):
         runner.require_extension_catalog('postgres', 'ii42_ext')
     except RuntimeError as exc:
         assert 'catalog contract is incomplete' in str(exc)
-        assert 'ALTER EXTENSION ii42 UPDATE' in str(exc)
+        assert 'recreate the current extension catalog' in str(exc)
     else:
         raise AssertionError('incomplete extension catalog passed preflight')
 

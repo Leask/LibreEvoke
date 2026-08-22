@@ -128,7 +128,7 @@ ii42_status ii42_semantic_forward_score_serialized_row_sorted(
 );
 
 /*
- * Score a v5/v6 block-local term directory. V6 stores high-DF terms as dense
+ * Score a current v6 block-local term directory. High-DF terms use dense
  * int8 lanes only when that is no larger than sparse (document, code) pairs.
  * The bitmap uses chunk-local document IDs; NULL admits every document. The
  * result array contains one score per chunk-local document and is zeroed by

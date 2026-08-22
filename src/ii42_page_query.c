@@ -8093,35 +8093,27 @@ ii42_page_query_score_filtered_forward_transposed(
         const ii42_semantic_accelerator_forward_entry *entry;
         uint64 postings_examined = 0;
         uint64 bytes_read = 0;
-        bool available;
-
         if (score_context->allowed_forward_chunk_counts[chunk_index] == 0)
         {
             continue;
         }
         entry = &directory->forward_chunks[chunk_index];
-        available =
-            ii42_segment_pages_score_semantic_accelerator_forward_transposed(
-                index_relation,
-                context,
-                directory,
-                &score_context->transpose_reader,
-                chunk_index,
-                filter->allowed_document_bitmap,
-                allowed_bitmap_size,
-                score_context->query_ids,
-                score_context->query_weights,
-                score_context->query_count,
-                scores,
-                scores_capacity,
-                &postings_examined,
-                &bytes_read
-            );
-        if (!available)
-        {
-            status = saw_transposed_chunk ? II42_ERR_FORMAT : II42_OK;
-            goto done;
-        }
+        ii42_segment_pages_score_semantic_accelerator_forward_transposed(
+            index_relation,
+            context,
+            directory,
+            &score_context->transpose_reader,
+            chunk_index,
+            filter->allowed_document_bitmap,
+            allowed_bitmap_size,
+            score_context->query_ids,
+            score_context->query_weights,
+            score_context->query_count,
+            scores,
+            scores_capacity,
+            &postings_examined,
+            &bytes_read
+        );
         saw_transposed_chunk = true;
         if (UINT64_MAX - score_context->bytes_read < bytes_read)
         {

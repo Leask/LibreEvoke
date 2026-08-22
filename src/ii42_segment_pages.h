@@ -834,10 +834,9 @@ void ii42_segment_forward_transpose_reader_reset(
 );
 
 /*
- * Score one v5/v6 forward chunk from its block-local term directory. Returns
- * false for a legacy chunk so the caller can retain the row-major fallback.
+ * Score one current v6 forward chunk from its block-local term directory.
  */
-bool ii42_segment_pages_score_semantic_accelerator_forward_transposed(
+void ii42_segment_pages_score_semantic_accelerator_forward_transposed(
     Relation index_relation,
     const ii42_segment_query_context *context,
     const ii42_semantic_accelerator_directory *directory,

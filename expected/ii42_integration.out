@@ -1690,7 +1690,7 @@ SELECT bm25_it.search_query(
     NULL
 );
 ERROR:  field-aware generic raw queries support simple terms only
-HINT:  Use ii42_field_aware_query_tokens() with explicit tokens for field-aware weighted retrieval.
+HINT:  Use ii42_search() with explicit field names for field-aware weighted retrieval.
 CONTEXT:  SQL function "search_query" statement 1
 COPY (
     SELECT
@@ -3696,7 +3696,7 @@ FROM public.ii42_search(
 ERROR:  ii42 partitioned parent index bm25_it.docs_partitioned_bm25_idx is not queryable
 DETAIL:  Child indexes have independent corpus statistics, document ordinals, and physical TID spaces.
 HINT:  Use one unpartitioned search table for globally ranked results. Child indexes remain independently queryable.
-CONTEXT:  PL/pgSQL function ii42_search_internal(regclass,text,text[],real[],integer,real[],boolean,text[],boolean,boolean) line 73 at RAISE
+CONTEXT:  PL/pgSQL function ii42_search_internal(regclass,text,text[],real[],integer,real[],boolean,text[],boolean,boolean,integer[],tid[],jsonb) line 73 at RAISE
 SQL function "ii42_search" statement 1
 COPY (
     SELECT count(*)

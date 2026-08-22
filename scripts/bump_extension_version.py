@@ -11,7 +11,7 @@ import sys
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description='Version the current install SQL and reviewed upgrade SQL.',
+        description='Version the single current II-42 install catalog.',
     )
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument('--version')
@@ -22,14 +22,6 @@ def parse_args() -> argparse.Namespace:
         help=(
             'Confirm that the current install SQL remains the reviewed '
             'catalog for the new version.'
-        ),
-    )
-    parser.add_argument(
-        '--upgrade-sql',
-        type=pathlib.Path,
-        help=(
-            'Reviewed old-to-new upgrade SQL. Required so an installed '
-            'extension can advance without DROP EXTENSION or REINDEX.'
         ),
     )
     return parser.parse_args()
@@ -87,11 +79,6 @@ def main() -> int:
             'when the SQL surface changes'
         )
 
-    if args.upgrade_sql is None:
-        raise RuntimeError(
-            'refusing to bump a catalog version without --upgrade-sql'
-        )
-
     root = repo_root()
     control_path = root / 'ii42.control'
     sql_dir = root / 'sql'
@@ -112,22 +99,11 @@ def main() -> int:
         raise RuntimeError(f'missing install script: {current_sql.name}')
     if next_sql.exists():
         raise RuntimeError('target version file already exists')
-
-    expected_upgrade = sql_dir / (
-        f'ii42--{current_version}--{next_version}.sql'
-    )
-    supplied_upgrade = args.upgrade_sql
-    if not supplied_upgrade.is_absolute():
-        supplied_upgrade = root / supplied_upgrade
-    if supplied_upgrade.resolve() != expected_upgrade.resolve():
+    versioned_sql = sorted(sql_dir.glob('ii42--*.sql'))
+    if versioned_sql != [current_sql]:
         raise RuntimeError(
-            f'upgrade SQL must be {expected_upgrade.relative_to(root)}'
-        )
-    if not supplied_upgrade.is_file() or not supplied_upgrade.read_text(
-        encoding='utf-8'
-    ).strip():
-        raise RuntimeError(
-            f'missing reviewed upgrade SQL: {expected_upgrade.name}'
+            'expected exactly one current install SQL before versioning; '
+            f'found {[path.name for path in versioned_sql]}'
         )
 
     current_sql.rename(next_sql)

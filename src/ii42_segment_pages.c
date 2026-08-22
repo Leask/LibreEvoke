@@ -5329,7 +5329,7 @@ ii42_segment_pages_load_query_term_plan(
                     );
                 }
             }
-            else if (header.format_version > 2)
+            else
             {
                 ii42_segment_pages_report_codec_error(
                     "query-term plan missing neutral BMP",
@@ -5521,8 +5521,7 @@ ii42_segment_pages_load_query_term_plan(
                 );
             }
         }
-        else if (run.kind == II42_POSTING_EXTENT_SEMANTIC_IMPACT &&
-                 header.payload_version > 5)
+        else if (run.kind == II42_POSTING_EXTENT_SEMANTIC_IMPACT)
         {
             ii42_segment_pages_report_codec_error(
                 "query-term plan missing payload BMP",
@@ -11614,7 +11613,7 @@ ii42_segment_forward_transpose_reader_reset(
     memset(reader, 0, sizeof(*reader));
 }
 
-bool
+void
 ii42_segment_pages_score_semantic_accelerator_forward_transposed(
     Relation index_relation,
     const ii42_segment_query_context *context,
@@ -11723,7 +11722,10 @@ ii42_segment_pages_score_semantic_accelerator_forward_transposed(
     }
     if (header.format_version != II42_SEMANTIC_FORWARD_TRANSPOSE_VERSION)
     {
-        return false;
+        ii42_segment_pages_report_codec_error(
+            "semantic accelerator transpose version",
+            II42_ERR_FORMAT
+        );
     }
     if (header.vocab_size != directory->vocab_size ||
         header.transpose_entry_size !=
@@ -12130,7 +12132,7 @@ ii42_segment_pages_score_semantic_accelerator_forward_transposed(
     }
     *postings_examined_out = postings_examined;
     *bytes_read_out = bytes_read;
-    return true;
+    return;
 }
 
 ii42_segment_cow_write_outcome
