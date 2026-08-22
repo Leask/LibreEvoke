@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import pwd
+import shlex
 import subprocess
 import sys
 import time
@@ -47,6 +48,16 @@ def parse_args() -> argparse.Namespace:
         '--command-timeout-seconds',
         type=int,
         default=3600,
+    )
+    parser.add_argument(
+        '--server-option',
+        dest='server_options',
+        action='append',
+        default=[],
+        help=(
+            'One PostgreSQL server option token to preserve across both '
+            'variants; repeat for each token.'
+        ),
     )
     parser.add_argument('--dry-run', action='store_true')
     return parser.parse_args()
@@ -146,15 +157,24 @@ def namespace_start_command(
     script = """
 set -eu
 mount --bind "$1" "$2"
+options="$9"
 if [ "$8" = "freeze" ]; then
+    options="$options -c ii42.maintenance_worker_limit=0"
     exec runuser -u "$3" -- "$4" -D "$5" \
         -l "$5/ii42-same-root-ab-postgres.log" \
-        -o "-k $6 -p $7 -c ii42.maintenance_worker_limit=0" -w start
+        -o "$options" -w start
 fi
 exec runuser -u "$3" -- "$4" -D "$5" \
     -l "$5/ii42-same-root-ab-postgres.log" \
-    -o "-k $6 -p $7" -w start
+    -o "$options" -w start
 """.strip()
+    start_options = shlex.join([
+        '-k',
+        str(args.socket_dir),
+        '-p',
+        str(args.port),
+        *getattr(args, 'server_options', []),
+    ])
     return [
         'sudo',
         '-n',
@@ -175,6 +195,7 @@ exec runuser -u "$3" -- "$4" -D "$5" \
         str(args.socket_dir),
         str(args.port),
         'freeze' if freeze_maintenance else 'normal',
+        start_options,
     ]
 
 
@@ -367,6 +388,9 @@ def validate_args(args: argparse.Namespace) -> None:
         raise ValueError('--port must be between 1 and 65535')
     if args.command_timeout_seconds < 1:
         raise ValueError('--command-timeout-seconds must be positive')
+    for option in getattr(args, 'server_options', []):
+        if '\x00' in option or '\n' in option or '\r' in option:
+            raise ValueError('--server-option cannot contain control bytes')
     args.data_dir = args.data_dir.expanduser().resolve(strict=True)
     assert_data_directory_owner(args)
     args.socket_dir = args.socket_dir.expanduser().resolve(strict=True)
@@ -462,6 +486,7 @@ def main() -> int:
         'candidate_hash': candidate_hash,
         'guard_pid_before': guard_pid_before,
         'leave_running': args.leave_running,
+        'server_options': args.server_options,
         'dry_run': args.dry_run,
     }
     manifest_path = args.output_dir / 'manifest.json'

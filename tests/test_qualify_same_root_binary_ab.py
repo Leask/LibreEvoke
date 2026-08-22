@@ -26,6 +26,10 @@ def test_namespace_start_command_keeps_paths_as_arguments() -> None:
         data_dir=Path('/data/root with spaces'),
         socket_dir=Path('/tmp/socket;not-shell'),
         port=56544,
+        server_options=[
+            '-c',
+            'shared_preload_libraries=ii42',
+        ],
     )
     binary = Path('/data/candidate;not-shell.so')
     target = Path('/usr/lib/postgresql/18/lib/ii42.so')
@@ -50,7 +54,8 @@ def test_namespace_start_command_keeps_paths_as_arguments() -> None:
     assert str(binary) in command
     assert str(args.data_dir) in command
     assert str(args.socket_dir) in command
-    assert command[-1] == 'freeze'
+    assert command[-2] == 'freeze'
+    assert 'shared_preload_libraries=ii42' in command[-1]
     shell_program = command[9]
     assert str(binary) not in shell_program
     assert str(args.data_dir) not in shell_program
@@ -66,6 +71,7 @@ def test_namespace_restore_command_does_not_freeze_maintenance() -> None:
         data_dir=Path('/data/isolated'),
         socket_dir=Path('/tmp/isolated'),
         port=56544,
+        server_options=[],
     )
 
     command = MODULE.namespace_start_command(
@@ -75,7 +81,7 @@ def test_namespace_restore_command_does_not_freeze_maintenance() -> None:
         freeze_maintenance=False,
     )
 
-    assert command[-1] == 'normal'
+    assert command[-2] == 'normal'
     assert 'if [ "$8" = "freeze" ]' in command[9]
 
 

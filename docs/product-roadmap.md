@@ -496,6 +496,16 @@ log file to `pg_ctl -l`, preventing the detached postmaster from retaining the
 runner's pipes. This is qualification-tool isolation, not a PostgreSQL or index
 lifecycle change.
 
+The next setup attempt correctly restarted both variants but then rejected
+query encoding because the original isolated postmaster's required
+`shared_preload_libraries=ii42` startup contract was not represented by the
+runner. The runner now accepts repeated, tokenized `--server-option` arguments,
+records them in its manifest, and applies the identical option vector to both
+binary variants. The hidden maintenance freeze is appended only during timed
+measurements and removed for the requested final server. This keeps runtime
+availability, shared-memory sizing, and other postmaster settings explicit
+instead of relying on a different cluster's persistent configuration.
+
 Architectural decision: filtering must be a first-class input to the scorer,
 not a post-filter over a global ranked prefix. The current exact-BMP product
 slice implements that interface with root-stable document membership, allowed
