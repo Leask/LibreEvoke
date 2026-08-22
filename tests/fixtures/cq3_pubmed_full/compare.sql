@@ -47,6 +47,7 @@ SELECT
     ) AS p95_ms,
     min(backend_memory_bytes) AS minimum_backend_memory_bytes,
     max(backend_memory_bytes) AS maximum_backend_memory_bytes,
+    max((trace->>'memory_bytes')::int8) AS scorer_memory_bytes,
     max((trace->>'filtered_bmp_allowed_blocks')::int8)
         AS allowed_blocks,
     max((trace->>'filtered_bmp_allowed_superblocks')::int8)

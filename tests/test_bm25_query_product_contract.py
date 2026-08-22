@@ -716,6 +716,11 @@ def test_scope_ilike_work_limit_is_exposed_in_query_trace() -> None:
     assert '\\"filtered_bmp_allowed_superblocks\\"' in am
     assert '\\"semantic_bmp_direct_flat_filtered\\"' in am
     assert '\\"document_block_reads\\"' in am
+    assert '\\"memory_bytes\\"' in am
+    assert (
+        'ii42_am_last_semantic_query_trace.memory_bytes = memory_bytes;'
+        in am
+    )
 
 
 def test_bounded_scope_residual_uses_parallel_materialization() -> None:

@@ -418,6 +418,12 @@ state is therefore visible without being misreported as an accelerator failure.
 This closes the observability contract, not the remaining production restart,
 eviction, and concurrent-first-query qualification.
 
+The superuser-only query trace also reports the page-native scorer's bounded
+`memory_bytes` estimate. Commons qualification can therefore distinguish
+shared residency from statement-local query work and reject any route whose
+backend workspace grows with total index size. This is telemetry only; it does
+not alter allocation, scoring, or the public search result contract.
+
 #### CQ-5: Restore PostgreSQL metadata planning health
 
 - [ ] Run targeted `ANALYZE` on the Commons filter columns and confirm normal

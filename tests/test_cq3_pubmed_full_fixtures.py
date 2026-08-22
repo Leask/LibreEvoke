@@ -23,6 +23,7 @@ def test_run_fixture_records_complete_hits_and_memory() -> None:
 def test_compare_uses_only_exported_trace_fields() -> None:
     source = fixture('compare.sql')
     trace_fields = (
+        'memory_bytes',
         'filtered_bmp_allowed_blocks',
         'filtered_bmp_allowed_superblocks',
         'filtered_bmp_matching_ref_count',

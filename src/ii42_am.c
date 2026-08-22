@@ -46093,6 +46093,7 @@ typedef struct ii42_am_semantic_query_trace
     uint64 scope_ilike_blocks_skipped;
     uint32 scope_ilike_values;
     uint64 allowed_documents;
+    uint64 memory_bytes;
     ii42_page_query_stats query;
     bool sql_filter_residual;
     bool scope_ilike_comparison_limit_exceeded;
@@ -46117,6 +46118,7 @@ ii42_am_semantic_query_trace_finish(
     const ii42_filter_scope_trace *scope_trace,
     bool sql_filter_residual,
     uint64 allowed_documents,
+    uint64 memory_bytes,
     const ii42_page_query_stats *query
 )
 {
@@ -46145,6 +46147,7 @@ ii42_am_semantic_query_trace_finish(
     ii42_am_last_semantic_query_trace.sql_filter_residual =
         sql_filter_residual;
     ii42_am_last_semantic_query_trace.allowed_documents = allowed_documents;
+    ii42_am_last_semantic_query_trace.memory_bytes = memory_bytes;
     ii42_am_last_semantic_query_trace.query = *query;
     strlcpy(
         ii42_am_last_semantic_query_trace.query_route,
@@ -46674,6 +46677,7 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
             cleanup->tid_filter_active
                 ? (uint64) cleanup->allowed_tid_count
                 : cleanup->filter.allowed_document_count,
+            page_trace.memory_bytes,
             &page_trace.query
         );
         for (rank = 0; rank < cleanup->state.topk.len; rank++)
@@ -46754,6 +46758,7 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
         "\"scope_ilike_comparison_limit_exceeded\":%s,"
         "\"sql_filter_residual\":%s,"
         "\"allowed_documents\":\"" UINT64_FORMAT "\","
+        "\"memory_bytes\":\"" UINT64_FORMAT "\","
         "\"query_term_count\":%u,"
         "\"query_run_count\":%u,"
         "\"accelerator_attempted\":%s,"
@@ -46802,6 +46807,7 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
             ? "true"
             : "false",
         ii42_am_last_semantic_query_trace.allowed_documents,
+        ii42_am_last_semantic_query_trace.memory_bytes,
         ii42_am_last_semantic_query_trace.query.query_term_count,
         ii42_am_last_semantic_query_trace.query.query_run_count,
         ii42_am_last_semantic_query_trace.query

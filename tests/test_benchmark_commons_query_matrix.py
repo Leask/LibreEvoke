@@ -232,7 +232,8 @@ def test_runner_records_backend_local_query_trace(monkeypatch) -> None:
         returncode=0,
         stdout=(
             '{"elapsed_ms":12,"violations":0}\n'
-            '{"ii42_trace":{"query_route":"forward_rows"}}\n'
+            '{"ii42_trace":{"query_route":"forward_rows",'
+            '"memory_bytes":"1048576"}}\n'
         ),
         stderr='',
     )
@@ -242,6 +243,7 @@ def test_runner_records_backend_local_query_trace(monkeypatch) -> None:
 
     assert result['attempts'][0]['ii42_trace'] == {
         'query_route': 'forward_rows',
+        'memory_bytes': '1048576',
     }
 
 
