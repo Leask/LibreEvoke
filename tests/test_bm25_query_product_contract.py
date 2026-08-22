@@ -320,7 +320,8 @@ def test_filtered_search_never_attempts_term_major_shared_fold() -> None:
         'ii42_am_prepare_page_native_search_state_at_root',
     )
 
-    assert 'query_len == 0 || filter != NULL ||' in resident
+    assert 'const ii42_page_query_filter *filter' not in resident
+    assert 'ii42_am_resident_fold_topk_filtered(' not in resident
     first_resident = query_path.index(
         'ii42_am_try_shared_resident_fold_search('
     )

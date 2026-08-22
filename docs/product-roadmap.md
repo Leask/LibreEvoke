@@ -314,7 +314,8 @@ it after resolving membership. That unreachable second call and its
 source-shape test have been removed; the earlier resident-fold attempt is now
 explicitly restricted to unfiltered queries. Filtered search continues through
 the same page-native exact scorer and no compatibility or replacement route
-was introduced.
+was introduced. The helper itself is now unfiltered-only: its unreachable
+filter parameter and filtered scorer branch were removed as well.
 
 Architectural decision: filtering must be a first-class input to the scorer,
 not a post-filter over a global ranked prefix. The current exact-BMP product

@@ -981,7 +981,6 @@ static bool ii42_am_try_shared_resident_fold_search(
     const bool *query_prefixes,
     size_t query_len,
     bool numeric_source,
-    const ii42_page_query_filter *filter,
     size_t requested_k,
     Snapshot visibility_snapshot,
     ii42_search_state *state_out,
@@ -45012,7 +45011,6 @@ ii42_am_try_shared_resident_fold_search(
     const bool *query_prefixes,
     size_t query_len,
     bool numeric_source,
-    const ii42_page_query_filter *filter,
     size_t requested_k,
     Snapshot visibility_snapshot,
     ii42_search_state *state_out,
@@ -45039,7 +45037,7 @@ ii42_am_try_shared_resident_fold_search(
     memset(&visibility, 0, sizeof(visibility));
     if (indexRelation == NULL || heapRelation == NULL || meta == NULL ||
         root == NULL || state_out == NULL || trace_out == NULL ||
-        query_len == 0 || filter != NULL ||
+        query_len == 0 ||
         root->active_l0.record_count != 0 ||
         root->pending_l0.record_count != 0)
     {
@@ -45082,9 +45080,7 @@ ii42_am_try_shared_resident_fold_search(
         effective_query_ids = resolved_query_ids;
     }
     document_count = ii42_am_resident_fold_document_count(&view);
-    rank_max = filter == NULL
-        ? document_count
-        : Min((size_t) filter->allowed_document_count, document_count);
+    rank_max = document_count;
     wanted_k = Min(requested_k, rank_max);
     document_tids = ii42_am_resident_fold_document_tids(&view);
     if (rank_max > 0 && document_tids == NULL)
@@ -45111,32 +45107,15 @@ ii42_am_try_shared_resident_fold_search(
                 ii42_blockmax_stats attempt_stats = {0};
                 ii42_status status;
 
-                if (filter == NULL)
-                {
-                    status = ii42_am_resident_fold_topk(
-                        &view,
-                        effective_query_ids,
-                        query_weights,
-                        query_len,
-                        rank_limit,
-                        &ranked,
-                        &attempt_stats
-                    );
-                }
-                else
-                {
-                    status = ii42_am_resident_fold_topk_filtered(
-                        &view,
-                        effective_query_ids,
-                        query_weights,
-                        query_len,
-                        filter->allowed_document_bitmap,
-                        (size_t) filter->allowed_document_count,
-                        rank_limit,
-                        &ranked,
-                        &attempt_stats
-                    );
-                }
+                status = ii42_am_resident_fold_topk(
+                    &view,
+                    effective_query_ids,
+                    query_weights,
+                    query_len,
+                    rank_limit,
+                    &ranked,
+                    &attempt_stats
+                );
                 if (status != II42_OK)
                 {
                     scoring_failed = true;
@@ -45530,7 +45509,6 @@ ii42_am_prepare_page_native_filtered_search_state_at_root(
             query_prefixes,
             query_len,
             numeric_source,
-            filter,
             requested_k,
             visibility_snapshot,
             state_out,
