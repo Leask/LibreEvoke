@@ -552,6 +552,28 @@ The manifest records the guarded postmaster PID file as well as its before and
 after PID, so a later qualification step never has to infer the protected
 cluster from process state or an older shell guard.
 
+The replacement qualification surface is now being rebuilt from the permanent
+production PubMed heap into a permanent isolated heap and II42 index. Binary
+COPY, index publication, and the later A/B all use the same isolated PostgreSQL
+18 cluster and the exact writer binary recorded for that root. The acceptance
+sequence is deliberately strict: nonzero source count, nonzero generation
+documents/segments/postings, clean fast restart with the same root identity,
+then baseline/candidate measurement with maintenance frozen. No query-path
+conclusion is valid before those checks pass.
+
+The accompanying source audit narrows the remaining code work. `CQ-3B` no
+longer contains the old corpus-sized score array: the product default now uses
+the document-slot min-heap merge and bounded top-k accumulator. Its open state
+means scale qualification, float/tie equivalence, latency, and RSS remain to be
+proved; it is not permission to add another residual algorithm. `CQ-3C` is a
+different boundary: the current term loader reads the complete immutable term
+object and deserializes its complete document-reference array before pruning.
+`CQ-3A` still runs a bounded global prefix probe before selecting direct-row or
+transpose forward scoring, while exact BMP cannot compete in the normal
+filtered route. Until the permanent same-root matrix reports all probe and
+final-route work, changing that order or its thresholds would replace one
+unmeasured heuristic with another.
+
 Architectural decision: filtering must be a first-class input to the scorer,
 not a post-filter over a global ranked prefix. The current exact-BMP product
 slice implements that interface with root-stable document membership, allowed
