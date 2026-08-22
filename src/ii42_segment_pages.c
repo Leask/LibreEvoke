@@ -10400,7 +10400,7 @@ ii42_segment_pages_load_semantic_accelerator_tid_lookup(
     *bytes_out = NULL;
     *size_out = 0;
     memset(view_out, 0, sizeof(*view_out));
-    if (!ii42_segment_manifest_semantic_accelerator_eligible(
+    if (!ii42_segment_manifest_semantic_accelerator_published(
             &context->root,
             &context->manifest))
     {

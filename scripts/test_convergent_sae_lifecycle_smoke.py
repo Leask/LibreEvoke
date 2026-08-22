@@ -444,6 +444,35 @@ def fetch_filtered_hits(
                 )
 
 
+def fetch_tid_filtered_hits(
+    connection: psycopg.Connection[Any],
+    query: str,
+    allowed_tids: list[str],
+    *,
+    limit: int = 100,
+) -> list[tuple[int, float]]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT source.id, hit.score::float8
+            FROM ii42_search(
+                'convergent_sae.docs_idx'::regclass,
+                %s,
+                %s::tid[],
+                %s
+            ) AS hit
+            JOIN convergent_sae.docs AS source
+              ON source.ctid = hit.ctid
+            ORDER BY hit.score DESC, source.id
+            """,
+            (query, allowed_tids, limit),
+        )
+        return [
+            (int(row[0]), float(row[1]))
+            for row in cursor.fetchall()
+        ]
+
+
 def fetch_structured_filtered_hits(
     connection: psycopg.Connection[Any],
     query: str,
@@ -3637,6 +3666,10 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             )
             old_tid = str(cursor.fetchone()[0])
             cursor.execute(
+                'SELECT ctid::text FROM convergent_sae.docs WHERE id = 1'
+            )
+            immutable_tid = str(cursor.fetchone()[0])
+            cursor.execute(
                 'UPDATE convergent_sae.docs '
                 "SET body = %s, categories = ARRAY['database']::text[] "
                 'WHERE id = 4',
@@ -3670,8 +3703,34 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             raise AssertionError(
                 'structured filter retained the pre-update metadata tuple'
             )
+        shadowed_tid_hits = fetch_tid_filtered_hits(
+            connection,
+            UPDATE_TEXT,
+            [old_tid],
+            limit=2,
+        )
+        replacement_tid_hits = fetch_tid_filtered_hits(
+            connection,
+            UPDATE_TEXT,
+            [new_tid],
+            limit=2,
+        )
+        immutable_tid_hits = fetch_tid_filtered_hits(
+            connection,
+            INITIAL_ROWS[0][1],
+            [immutable_tid],
+            limit=2,
+        )
+        if shadowed_tid_hits:
+            raise AssertionError(
+                'linked L0 retained a shadowed immutable-root TID: '
+                f'{shadowed_tid_hits}'
+            )
+        score_for_id(replacement_tid_hits, 4)
+        score_for_id(immutable_tid_hits, 1)
         gates['update_replaces_tid_and_is_immediately_visible'] = True
         gates['structured_filters_follow_updated_mvcc_metadata'] = True
+        gates['linked_l0_reuses_immutable_tid_directory_safely'] = True
         release_maintenance_lock(maintenance_guard)
         maintenance_guard = None
 

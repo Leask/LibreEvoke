@@ -172,7 +172,7 @@ exactness, and latency qualification remain open.
 - [x] For medium and broad exact sets, intersect the allowed bitmap during the
   existing posting/block-major candidate traversal so excluded blocks and
   documents are not decoded or scored.
-- [x] Base route selection on explicit work estimates such as allowed density,
+- [ ] Base route selection on explicit work estimates such as allowed density,
   touched chunks, query posting bounds, and forward rows. Do not add a learned
   gate or an unexplained threshold grid.
 - [x] Preserve exact subset top-k. Candidate exhaustion must use a deterministic
@@ -187,6 +187,56 @@ exactness, and latency qualification remain open.
 Completion gate: selective filters do less ranking work than unfiltered search;
 broad filters remain bounded; repeated mixed queries show stable RSS and no
 backend-local index-sized state.
+
+##### Query-path audit, 2026-08-22
+
+A line-level audit found that the exact-BMP representation and forced
+qualification path are ahead of the normal product router. The implementation
+must close the following items before CQ-3 through CQ-8 can complete:
+
+- [ ] `CQ-3A`: replace the normal filtered route's retained-cap heuristic with
+  one measured planner. The planner must compare ranked-prefix, forward-row,
+  transpose, and exact-BMP work from root/query metadata, select one authority,
+  and include failed probe work in the final trace. The AM and page-level
+  ranked-prefix probes must not independently repeat the same global ranking.
+- [x] `CQ-6A`: keep generation-bound immutable-root TID lookup usable
+  while linked L0 exists. Shadowed immutable TIDs must be rejected and only the
+  bounded L0 projection may add replacement TIDs. A small mutation must not
+  trigger materialization, hashing, and a full document-record scan.
+- [ ] `CQ-6B`: score a converged immutable root with its eligible accelerator
+  while a bounded L0 projection is present, then merge L0 scores and suppress
+  shadowed/tombstoned root documents. Read-your-writes and filtered subset
+  semantics must remain exact; accelerator eligibility must not depend on L0
+  being empty.
+- [ ] `CQ-3B`: replace corpus-sized residual candidate state with a bounded
+  sparse accumulator. A residual term must not allocate and scan
+  `float[document_count]`, or disable the accelerator above 16,777,216 slots.
+- [ ] `CQ-3C`: load accelerator term metadata and document references lazily
+  enough to prune before materializing a complete high-DF term. Query telemetry
+  must count all owned accelerator indexes, bitmaps, and residual scratch.
+- [ ] `CQ-3D`: make filtered zero-score completion bounded by `k`, including
+  linked-L0 queries. It must not allocate, load, and sort every allowed
+  document merely to fill a short result.
+- [ ] `CQ-7A`: account for or reuse every visibility retry. Repeated rank-limit
+  attempts must be visible in trace work and must not silently repeat an entire
+  global scorer under stale/dead tuple pressure.
+- [ ] `CQ-8A`: remove the unreachable filtered resident-fold branch and any
+  source-contract tests that preserve dead routing rather than product
+  behavior.
+
+Implementation order is `CQ-6A`, `CQ-3A`, `CQ-6B`, `CQ-3B`, `CQ-3C`,
+`CQ-3D`, `CQ-7A`, then `CQ-8A`. Each slice requires focused source-contract
+tests plus staged PostgreSQL behavior evidence. Full-root CQ-3 A/B remains the
+promotion authority for the normal route; a forced test route cannot close the
+item by itself.
+
+`CQ-6A` passed on 2026-08-22. The immutable TID directory is now keyed and
+rekeyed by manifest authority rather than linked-L0 bytes. Root entries
+shadowed by L0 are rejected while replacement TIDs come from the bounded
+projection. The fresh staged real-model lifecycle passed 57/57 gates,
+including old-TID rejection, replacement-TID visibility, and unchanged-root
+TID lookup under linked L0; isolated SQL regression remained 1/1. Scope lookup
+remains disabled under L0 until it has equivalent shadow-safe semantics.
 
 Architectural decision: filtering must be a first-class input to the scorer,
 not a post-filter over a global ranked prefix. The current exact-BMP product

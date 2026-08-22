@@ -776,6 +776,10 @@ bool ii42_segment_manifest_semantic_accelerator_eligible(
     const ii42_segment_read_root *root,
     const ii42_segment_manifest *manifest
 );
+bool ii42_segment_manifest_semantic_accelerator_published(
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest
+);
 
 ii42_status ii42_segment_manifest_validate(
     const ii42_segment_manifest *manifest

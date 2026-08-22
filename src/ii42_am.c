@@ -43481,9 +43481,7 @@ ii42_am_attach_page_native_document_tid_lookup(
             (SIZE_MAX - sizeof(ii42_am_document_tid_lookup_header)) /
                 (sizeof(uint64) + sizeof(uint32)) ||
         visible_document_count >
-            MaxAllocSize / sizeof(ii42_am_document_tid_lookup_pair) ||
-        context->root.active_l0.record_count != 0 ||
-        context->root.pending_l0.record_count != 0)
+            MaxAllocSize / sizeof(ii42_am_document_tid_lookup_pair))
     {
         return;
     }
@@ -44042,6 +44040,47 @@ ii42_am_tid_filter_mark_document(
 }
 
 static void
+ii42_am_tid_filter_mark_immutable_slot(
+    ii42_am_page_native_search_cleanup *cleanup,
+    uint32 document_slot
+)
+{
+    const ii42_page_query_l0_document *projected_document;
+
+    projected_document = ii42_page_query_l0_find_document(
+        &cleanup->projection,
+        document_slot
+    );
+    if (projected_document != NULL &&
+        projected_document->shadows_immutable)
+    {
+        return;
+    }
+    ii42_am_tid_filter_mark_slot(cleanup, document_slot);
+}
+
+static void
+ii42_am_tid_filter_mark_immutable_document(
+    ii42_am_page_native_search_cleanup *cleanup,
+    uint32 document_slot,
+    const ItemPointerData *tid
+)
+{
+    const ii42_page_query_l0_document *projected_document;
+
+    projected_document = ii42_page_query_l0_find_document(
+        &cleanup->projection,
+        document_slot
+    );
+    if (projected_document != NULL &&
+        projected_document->shadows_immutable)
+    {
+        return;
+    }
+    ii42_am_tid_filter_mark_document(cleanup, document_slot, tid);
+}
+
+static void
 ii42_am_tid_filter_visit_document(
     void *context,
     const ii42_document_cow_record *record
@@ -44137,7 +44176,7 @@ ii42_am_resolve_page_native_tid_filter(
             if (low < cleanup->tid_filter.resident_lookup_count &&
                 cleanup->tid_filter.resident_lookup_keys[low] == key)
             {
-                ii42_am_tid_filter_mark_slot(
+                ii42_am_tid_filter_mark_immutable_slot(
                     cleanup,
                     cleanup->tid_filter.resident_lookup_document_slots[low]
                 );
@@ -44157,7 +44196,10 @@ ii42_am_resolve_page_native_tid_filter(
                     cleanup->tid_filter.keys[key_index],
                     &document_slot))
             {
-                ii42_am_tid_filter_mark_slot(cleanup, document_slot);
+                ii42_am_tid_filter_mark_immutable_slot(
+                    cleanup,
+                    document_slot
+                );
             }
         }
     }
@@ -44168,7 +44210,7 @@ ii42_am_resolve_page_native_tid_filter(
              document_slot < cleanup->tid_filter.resident_document_count;
              document_slot++)
         {
-            ii42_am_tid_filter_mark_document(
+            ii42_am_tid_filter_mark_immutable_document(
                 cleanup,
                 document_slot,
                 &cleanup->tid_filter.resident_document_tids[document_slot]
@@ -45676,8 +45718,11 @@ ii42_am_prepare_page_native_filtered_search_state_at_root(
                     filter->document_slot_count;
             }
 
-            if (root.pending_l0.record_count == 0 &&
-                root.active_l0.record_count == 0)
+            /*
+             * The lookup is bound to the immutable manifest. Linked L0
+             * replacements are suppressed while resolving root entries and
+             * are added from the projection below.
+             */
             {
                 ii42_am_meta_page resident_meta;
 

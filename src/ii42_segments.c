@@ -2277,7 +2277,7 @@ ii42_segment_manifest_authority_checksum(
 }
 
 bool
-ii42_segment_manifest_semantic_accelerator_eligible(
+ii42_segment_manifest_semantic_accelerator_published(
     const ii42_segment_read_root *root,
     const ii42_segment_manifest *manifest
 )
@@ -2285,7 +2285,18 @@ ii42_segment_manifest_semantic_accelerator_eligible(
     return root != NULL && manifest != NULL &&
         root->root_id == manifest->manifest_id &&
         (manifest->flags &
-         II42_SEGMENT_MANIFEST_FLAG_SEMANTIC_ACCELERATOR) != 0 &&
+         II42_SEGMENT_MANIFEST_FLAG_SEMANTIC_ACCELERATOR) != 0;
+}
+
+bool
+ii42_segment_manifest_semantic_accelerator_eligible(
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest
+)
+{
+    return ii42_segment_manifest_semantic_accelerator_published(
+            root,
+            manifest) &&
         root->active_l0.record_count == 0 &&
         root->pending_l0.record_count == 0;
 }

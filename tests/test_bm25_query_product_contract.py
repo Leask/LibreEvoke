@@ -533,6 +533,9 @@ def test_filtered_exact_path_prefers_bmp_before_block_cursor_fallback() -> None:
 
 def test_filtered_query_only_attaches_worker_published_tid_directory() -> None:
     source = (ROOT / 'src' / 'ii42_am.c').read_text()
+    preload = (ROOT / 'src' / 'ii42_am_preload.c').read_text()
+    segments = (ROOT / 'src' / 'ii42_segments.c').read_text()
+    pages = (ROOT / 'src' / 'ii42_segment_pages.c').read_text()
     filtered = source.split(
         'if (allowed_tid_keys != NULL)',
         1,
@@ -545,6 +548,27 @@ def test_filtered_query_only_attaches_worker_published_tid_directory() -> None:
 
     assert '&context,\n            true,\n            &lease' in source
     assert '&cleanup->context,\n                    false,' in filtered
+    assert 'root.pending_l0.record_count == 0' not in filtered
+    assert 'ii42_am_tid_filter_mark_immutable_slot(' in source
+    assert 'ii42_am_preload_tid_authority_matches(' in preload
+    assert 'kind == II42_AM_PRELOAD_DOCUMENT_TID_LOOKUP' in preload
+    assert 'ii42_segment_manifest_semantic_accelerator_published(' in segments
+    tid_loader = pages.split(
+        '\nbool\nii42_segment_pages_load_semantic_accelerator_tid_lookup(',
+        1,
+    )[1].split(
+        '\nvoid\n'
+        'ii42_segment_pages_load_semantic_accelerator_forward_directory(',
+        1,
+    )[0]
+    assert (
+        'ii42_segment_manifest_semantic_accelerator_published('
+        in tid_loader
+    )
+    assert (
+        'ii42_segment_manifest_semantic_accelerator_eligible('
+        not in tid_loader
+    )
     assert preload_path.index(
         'ii42_am_prewarm_page_native_document_tid_lookup('
     ) < preload_path.index('ii42_segment_pages_load_sealed_snapshot(')

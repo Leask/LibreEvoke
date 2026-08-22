@@ -115,7 +115,8 @@ ii42_am_preload_kind_rekey_safe(ii42_am_preload_kind kind)
      */
     return kind == II42_AM_PRELOAD_HOT_FOLD ||
         kind == II42_AM_PRELOAD_DOCUMENT_LENGTHS ||
-        kind == II42_AM_PRELOAD_VALIDATED_PAGES;
+        kind == II42_AM_PRELOAD_VALIDATED_PAGES ||
+        kind == II42_AM_PRELOAD_DOCUMENT_TID_LOOKUP;
 }
 
 static bool
@@ -331,6 +332,58 @@ ii42_am_preload_hash_mix(uint64 hash, uint64 value)
     );
 }
 
+static bool
+ii42_am_preload_tid_authority_matches(
+    const ii42_am_meta_page *left,
+    const ii42_am_meta_page *right
+)
+{
+    ii42_segment_read_root left_root;
+    ii42_segment_read_root right_root;
+
+    if (left == NULL || right == NULL ||
+        left->magic != right->magic ||
+        left->version != right->version ||
+        left->page_kind != right->page_kind ||
+        left->cache_epoch != right->cache_epoch ||
+        left->storage_version != right->storage_version ||
+        left->source_type != right->source_type ||
+        ii42_am_segment_read_root_from_meta(left, &left_root) != II42_OK ||
+        ii42_am_segment_read_root_from_meta(right, &right_root) != II42_OK)
+    {
+        return false;
+    }
+    return left_root.root_id == right_root.root_id &&
+        ii42_segment_object_ref_equal(
+            &left_root.manifest,
+            &right_root.manifest);
+}
+
+static uint64
+ii42_am_preload_tid_authority_hash(
+    uint64 hash,
+    const ii42_am_meta_page *meta
+)
+{
+    ii42_segment_read_root root;
+    const ii42_segment_object_ref *manifest;
+
+    if (ii42_am_segment_read_root_from_meta(meta, &root) != II42_OK)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 TID lookup root identity")));
+    }
+    manifest = &root.manifest;
+    hash = ii42_am_preload_hash_mix(hash, root.root_id);
+    hash = ii42_am_preload_hash_mix(hash, manifest->object_kind);
+    hash = ii42_am_preload_hash_mix(hash, manifest->start_block);
+    hash = ii42_am_preload_hash_mix(hash, manifest->page_count);
+    hash = ii42_am_preload_hash_mix(hash, manifest->object_id);
+    hash = ii42_am_preload_hash_mix(hash, manifest->owner_manifest_id);
+    hash = ii42_am_preload_hash_mix(hash, manifest->object_bytes);
+    hash = ii42_am_preload_hash_mix(hash, manifest->object_checksum);
+    return hash;
+}
+
 static uint64
 ii42_am_preload_entry_key_hash(
     Relation index_relation,
@@ -373,10 +426,17 @@ ii42_am_preload_entry_key_hash(
             (errmsg("ii42 shared residency requires a convergent root"))
         );
     }
-    signature = (const unsigned char *) meta->segment_read_root_bytes;
-    for (index = 0; index < sizeof(meta->segment_read_root_bytes); index++)
+    if (kind == II42_AM_PRELOAD_DOCUMENT_TID_LOOKUP)
     {
-        hash = ii42_am_preload_hash_mix(hash, signature[index]);
+        hash = ii42_am_preload_tid_authority_hash(hash, meta);
+    }
+    else
+    {
+        signature = (const unsigned char *) meta->segment_read_root_bytes;
+        for (index = 0; index < sizeof(meta->segment_read_root_bytes); index++)
+        {
+            hash = ii42_am_preload_hash_mix(hash, signature[index]);
+        }
     }
     return hash == 0 ? UINT64_C(1) : hash;
 }
@@ -510,7 +570,9 @@ ii42_am_preload_entry_same_generation(
     return entry->database_oid == MyDatabaseId &&
         entry->index_oid == RelationGetRelid(index_relation) &&
         RelFileLocatorEquals(entry->locator, index_relation->rd_locator) &&
-        ii42_am_generation_identity_matches(&entry->meta, meta);
+        (kind == II42_AM_PRELOAD_DOCUMENT_TID_LOOKUP
+            ? ii42_am_preload_tid_authority_matches(&entry->meta, meta)
+            : ii42_am_generation_identity_matches(&entry->meta, meta));
 }
 
 static bool
@@ -843,7 +905,11 @@ ii42_am_preload_rekey_generation(
         {
             continue;
         }
-        if (!ii42_am_preload_kind_rekey_safe(kind))
+        if (!ii42_am_preload_kind_rekey_safe(kind) ||
+            (kind == II42_AM_PRELOAD_DOCUMENT_TID_LOOKUP &&
+             !ii42_am_preload_tid_authority_matches(
+                 old_meta,
+                 current_meta)))
         {
             ii42_am_preload_retire_entry_locked(entry);
             continue;
