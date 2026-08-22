@@ -767,3 +767,24 @@ def test_text_filters_match_postgresql_trigram_expression_indexes() -> None:
 
     assert 'source.%s::text ILIKE (%s #>>' in source
     assert 'source.%s::text ILIKE ANY (ARRAY(SELECT' in source
+
+
+def test_filtered_zero_score_completion_is_k_bounded_with_l0() -> None:
+    page_query = (
+        ROOT / 'src' / 'ii42_page_query.c'
+    ).read_text(encoding='utf-8')
+    start = page_query.index(
+        '\nii42_page_query_complete_filtered_zero_scores('
+    )
+    end = page_query.index(
+        '\nstatic ii42_status\nii42_page_query_complete_zero_scores(',
+        start,
+    )
+    completion = page_query[start:end]
+
+    assert 'ii42_segment_pages_load_matching_live_born_prefix(' in completion
+    assert 'ii42_page_query_keep_bounded_zero_candidate(' in completion
+    assert 'sizeof(*candidates) * needed * 2U' in completion
+    assert 'filter->allowed_document_count >' not in completion
+    assert 'for (uint64 document_slot = 0;' not in completion
+    assert 'ii42_segment_pages_load_document_record(' not in completion

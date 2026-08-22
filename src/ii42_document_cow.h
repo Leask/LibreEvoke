@@ -122,6 +122,11 @@ typedef struct ii42_document_cow_born_prefix_stats
     uint64_t heap_peak;
 } ii42_document_cow_born_prefix_stats;
 
+typedef bool (*ii42_document_cow_record_predicate)(
+    void *context,
+    const ii42_document_cow_record *record
+);
+
 /* Compare the complete root-relative state of one slot incarnation. */
 bool ii42_document_cow_records_equal(
     const ii42_document_cow_record *left,
@@ -275,6 +280,25 @@ ii42_status ii42_document_cow_collect_live_born_prefix_external(
     size_t limit,
     ii42_document_cow_object_loader loader,
     void *loader_context,
+    ii42_document_cow_record *records_out,
+    size_t record_capacity,
+    size_t *record_count_out,
+    ii42_document_cow_born_prefix_stats *stats_out
+);
+
+/*
+ * Read the first matching live incarnations in exact born-sequence order.
+ * Rejected records are consumed by the same best-first cursor, so output and
+ * scratch allocation remain proportional to limit and the fixed radix shape.
+ */
+ii42_status ii42_document_cow_collect_live_born_prefix_matching_external(
+    const ii42_document_cow_ref *root,
+    uint64_t document_slot_count,
+    size_t limit,
+    ii42_document_cow_object_loader loader,
+    void *loader_context,
+    ii42_document_cow_record_predicate predicate,
+    void *predicate_context,
     ii42_document_cow_record *records_out,
     size_t record_capacity,
     size_t *record_count_out,

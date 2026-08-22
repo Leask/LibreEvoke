@@ -8506,11 +8506,13 @@ done:
 }
 
 void
-ii42_segment_pages_load_live_born_prefix(
+ii42_segment_pages_load_matching_live_born_prefix(
     Relation index_relation,
     const ii42_segment_read_root *root,
     const ii42_segment_manifest *manifest,
     size_t limit,
+    ii42_document_cow_record_predicate predicate,
+    void *predicate_context,
     ii42_document_cow_record *records_out,
     size_t record_capacity,
     size_t *record_count_out,
@@ -8543,12 +8545,14 @@ ii42_segment_pages_load_live_born_prefix(
     );
     if (status == II42_OK)
     {
-        status = ii42_document_cow_collect_live_born_prefix_external(
+        status = ii42_document_cow_collect_live_born_prefix_matching_external(
             &loader.root_object.ref,
             manifest->document_slot_count,
             limit,
             ii42_segment_pages_load_document_cow_object,
             &loader,
+            predicate,
+            predicate_context,
             records_out,
             record_capacity,
             record_count_out,
@@ -8562,6 +8566,32 @@ ii42_segment_pages_load_live_born_prefix(
             status
         );
     }
+}
+
+void
+ii42_segment_pages_load_live_born_prefix(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    size_t limit,
+    ii42_document_cow_record *records_out,
+    size_t record_capacity,
+    size_t *record_count_out,
+    ii42_document_cow_born_prefix_stats *stats_out
+)
+{
+    ii42_segment_pages_load_matching_live_born_prefix(
+        index_relation,
+        root,
+        manifest,
+        limit,
+        NULL,
+        NULL,
+        records_out,
+        record_capacity,
+        record_count_out,
+        stats_out
+    );
 }
 
 void

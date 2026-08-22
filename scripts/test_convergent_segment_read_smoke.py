@@ -5924,6 +5924,14 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 dirty_visible_documents,
             )
         )
+        page_native_zero_score_l0_bounded_topk = (
+            fetch_page_native_text_l0_query_topk(
+                connection,
+                'parity.docs_v3_idx',
+                ['ii42_zero_score_missing'],
+                3,
+            )
+        )
         v3_incremental_hits = fetch_search(
             connection,
             'parity.docs_v3_idx',
@@ -6129,6 +6137,26 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 page_native_zero_score_l0_topk['projected_documents']
             ) == 3
         )
+        gates['page_native_zero_score_l0_topk_is_k_bounded'] = (
+            page_native_zero_score_l0_bounded_topk['matched'] is True
+            and page_native_zero_score_l0_bounded_topk['topk_complete']
+            is True
+            and int(
+                page_native_zero_score_l0_bounded_topk[
+                    'zero_score_documents_added'
+                ]
+            ) == 3
+            and int(
+                page_native_zero_score_l0_bounded_topk[
+                    'zero_score_cow_records_examined'
+                ]
+            ) <= 128
+            and int(
+                page_native_zero_score_l0_bounded_topk[
+                    'zero_score_heap_peak'
+                ]
+            ) <= 256
+        )
         gates['reference_mutation_path_remains_available'] = (
             reference_count == 9
             and reference_id_count == 5
@@ -6143,6 +6171,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 gates[
                     'page_native_zero_score_l0_topk_matches_snapshot'
                 ],
+                gates['page_native_zero_score_l0_topk_is_k_bounded'],
                 gates[
                     'page_native_raw_queries_match_reference_with_active_l0'
                 ],
@@ -7584,6 +7613,9 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         evidence['page_native_text_l0_topk'] = page_native_text_l0_topk
         evidence['page_native_zero_score_l0_topk'] = (
             page_native_zero_score_l0_topk
+        )
+        evidence['page_native_zero_score_l0_bounded_topk'] = (
+            page_native_zero_score_l0_bounded_topk
         )
         evidence['docs_large_l0_status'] = docs_large_l0_status
         evidence['restarted_docs_l0_status'] = restarted_docs_l0_status

@@ -214,7 +214,7 @@ must close the following items before CQ-3 through CQ-8 can complete:
 - [ ] `CQ-3C`: load accelerator term metadata and document references lazily
   enough to prune before materializing a complete high-DF term. Query telemetry
   must count all owned accelerator indexes, bitmaps, and residual scratch.
-- [ ] `CQ-3D`: make filtered zero-score completion bounded by `k`, including
+- [x] `CQ-3D`: make filtered zero-score completion bounded by `k`, including
   linked-L0 queries. It must not allocate, load, and sort every allowed
   document merely to fill a short result.
 - [ ] `CQ-7A`: account for or reuse every visibility retry. Repeated rank-limit
@@ -229,6 +229,18 @@ Implementation order is `CQ-6A`, `CQ-3A`, `CQ-6B`, `CQ-3B`, `CQ-3C`,
 tests plus staged PostgreSQL behavior evidence. Full-root CQ-3 A/B remains the
 promotion authority for the normal route; a forced test route cannot close the
 item by itself.
+
+`CQ-3D` was closed independently on 2026-08-22 before the remaining route
+planner work because it removed an unconditional `O(|allowed|)` completion
+cost without changing positive scoring or route selection. Zero-score
+completion now asks the same-root COW directory for the earliest matching live
+records through a predicate-aware best-first cursor, keeps at most `k`
+immutable and `k` linked-L0 candidates, suppresses L0-shadowed immutable
+records, and sorts at most `2k` candidates. It no longer allocates, loads, or
+sorts the complete allowed set. The staged convergent lifecycle passed 85/85
+gates. Its active-L0 `k=3` exactness gate examined six COW records, reached a
+heap peak of six, and added exactly three deterministic zero-score documents;
+the real-model SAE lifecycle remained 57/57.
 
 `CQ-6A` passed on 2026-08-22. The immutable TID directory is now keyed and
 rekeyed by manifest authority rather than linked-L0 bytes. Root entries

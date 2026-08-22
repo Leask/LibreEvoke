@@ -9800,6 +9800,16 @@ initialize_document_cow_record(
     }
 }
 
+static bool
+document_cow_even_slot_predicate(
+    void *context,
+    const ii42_document_cow_record *record
+)
+{
+    (void) context;
+    return (record->version.document_slot & UINT64_C(1)) == 0;
+}
+
 static void
 initialize_complete_document_cow_record(
     ii42_document_cow_record *record,
@@ -10057,6 +10067,36 @@ test_document_cow_pending_frontier_and_patch(void)
             born_prefix[index].version.born_sequence == index + 1
         );
     }
+    ancestor_store.load_count = 0;
+    born_prefix_count = 0;
+    ASSERT_STATUS_OK(
+        ii42_document_cow_collect_live_born_prefix_matching_external(
+            &ancestor.root,
+            ancestor.document_slot_count,
+            5,
+            load_document_cow_fake_object,
+            &ancestor_store,
+            document_cow_even_slot_predicate,
+            NULL,
+            born_prefix,
+            5,
+            &born_prefix_count,
+            &born_stats
+        )
+    );
+    ASSERT_TRUE(born_prefix_count == 5);
+    for (uint32_t index = 0; index < 5; index++)
+    {
+        ASSERT_TRUE(
+            born_prefix[index].version.document_slot == index * 2U
+        );
+    }
+    ASSERT_TRUE(born_stats.records_examined <=
+        II42_DOCUMENT_COW_LEAF_RECORDS);
+    ASSERT_TRUE(born_stats.heap_peak <=
+        II42_DOCUMENT_COW_RADIX_FANOUT *
+            II42_DOCUMENT_COW_RADIX_LEVELS +
+        II42_DOCUMENT_COW_LEAF_RECORDS);
     ASSERT_STATUS_OK(ii42_document_cow_validate_external(
         &ancestor.root,
         ancestor.document_slot_count,

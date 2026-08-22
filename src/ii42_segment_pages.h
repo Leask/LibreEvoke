@@ -590,6 +590,19 @@ void ii42_segment_pages_load_live_born_prefix(
     ii42_document_cow_born_prefix_stats *stats_out
 );
 
+void ii42_segment_pages_load_matching_live_born_prefix(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    size_t limit,
+    ii42_document_cow_record_predicate predicate,
+    void *predicate_context,
+    ii42_document_cow_record *records_out,
+    size_t record_capacity,
+    size_t *record_count_out,
+    ii42_document_cow_born_prefix_stats *stats_out
+);
+
 /*
  * Read the exact root summaries without traversing document leaves. These
  * counters are part of the checksummed COW authority and therefore describe
