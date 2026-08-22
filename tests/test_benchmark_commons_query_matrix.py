@@ -688,3 +688,67 @@ def test_main_skips_queries_when_catalog_contract_is_incomplete(
     payload = json.loads(output_path.read_text())
     assert payload['cases'] == []
     assert payload['passed'] is False
+
+
+def test_plans_only_captures_evidence_without_qualifying(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    module = load_module()
+    output_path = tmp_path / 'plans.json'
+    args = SimpleNamespace(
+        ca_stress_document_id='example',
+        concurrency=1,
+        only=[],
+        output=output_path,
+        plans_only=True,
+    )
+
+    monkeypatch.setattr(module, 'parse_args', lambda: args)
+    monkeypatch.setattr(module, 'validate_args', lambda _args: None)
+    monkeypatch.setattr(
+        module,
+        'resolve_pubmed_index',
+        lambda _args: ('commons.pubmed_idx', 'explicit'),
+    )
+    monkeypatch.setattr(
+        module,
+        'build_cases',
+        lambda _index, _document_id: [
+            module.BenchmarkCase(
+                'filtered',
+                'SELECT 1',
+                1.0,
+                planner_sql='EXPLAIN SELECT 1',
+            ),
+        ],
+    )
+    monkeypatch.setattr(
+        module,
+        'collect_environment',
+        lambda *_args: {
+            'catalog_qualified': True,
+            'qualified': False,
+        },
+    )
+    monkeypatch.setattr(
+        module,
+        'collect_planner_plans',
+        lambda *_args: {
+            'captured': True,
+            'cases': {'filtered': {'nodes': []}},
+        },
+    )
+    monkeypatch.setattr(
+        module,
+        'run_case',
+        lambda *_args: pytest.fail('plans-only mode ran a query case'),
+    )
+    monkeypatch.setattr(module, 'active_sessions', lambda _args: [])
+
+    assert module.main() == 0
+    payload = json.loads(output_path.read_text())
+    assert payload['mode'] == 'plans_only'
+    assert payload['capture_passed'] is True
+    assert payload['passed'] is False
+    assert payload['cases'] == []

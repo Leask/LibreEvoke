@@ -358,6 +358,7 @@ def validate_qualification_evidence(
         cases = document.get('cases')
         if (
             document.get('suite') != 'commons_query_matrix'
+            or document.get('mode') != 'qualification'
             or document.get('passed') is not True
             or not isinstance(environment, dict)
             or environment.get('qualified') is not True
@@ -429,6 +430,7 @@ def validate_post_swap_evidence(
     cases = document.get('cases')
     if (
         document.get('suite') != 'commons_query_matrix'
+        or document.get('mode') != 'qualification'
         or document.get('passed') is not True
         or document.get('concurrency') != 1
         or not isinstance(environment, dict)

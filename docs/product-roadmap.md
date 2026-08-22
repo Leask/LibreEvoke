@@ -491,6 +491,13 @@ name: broad predicates may legitimately select a sequential scan. This turns
 CQ-5 into an environment gate without confusing planner support with scorer
 correctness.
 
+For the required before/after audit, `--plans-only` captures the same catalog,
+generation, statistics, residency, and `EXPLAIN` payloads without executing a
+ranked query. It reports capture success separately but always keeps matrix
+`passed=false`; promotion accepts only `mode=qualification`. This allows the
+stale-statistics baseline to be preserved without warming query pages or
+turning diagnostic evidence into release evidence.
+
 #### CQ-6: Prove lifecycle correctness for filter scope
 
 - [x] Extend CRUD tests so inserts, updates, deletes, aborted transactions,

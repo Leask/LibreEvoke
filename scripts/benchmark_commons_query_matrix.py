@@ -94,6 +94,14 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        '--plans-only',
+        action='store_true',
+        help=(
+            'capture environment and EXPLAIN evidence without running ranked '
+            'queries; output is never qualification evidence'
+        ),
+    )
+    parser.add_argument(
         '--ca-stress-document-id',
         default=CA_STRESS_DOCUMENT_ID,
     )
@@ -1537,6 +1545,7 @@ def active_sessions(args: argparse.Namespace) -> list[dict[str, Any]]:
 def main() -> int:
     args = parse_args()
     validate_args(args)
+    plans_only = bool(getattr(args, 'plans_only', False))
 
     pubmed_index, pubmed_source = resolve_pubmed_index(args)
     cases = build_cases(pubmed_index, args.ca_stress_document_id)
@@ -1562,12 +1571,16 @@ def main() -> int:
 
     output: dict[str, Any] = {
         'suite': 'commons_query_matrix',
+        'mode': 'plans_only' if plans_only else 'qualification',
         'started_at_epoch': time.time(),
         'concurrency': args.concurrency,
         'environment': environment,
         'cases': [],
     }
-    if output['environment'].get('catalog_qualified') is True:
+    if (
+        not plans_only
+        and output['environment'].get('catalog_qualified') is True
+    ):
         for case in cases:
             summary = run_case(args, case)
             output['cases'].append(summary)
@@ -1577,12 +1590,18 @@ def main() -> int:
                 f"p50_ms={warm.get('p50_ms')} "
                 f"violations={summary['violations']}"
             )
-    else:
+    elif not plans_only:
         print('catalog contract is incomplete; skipped query cases')
     output['active_sessions_after'] = active_sessions(args)
     output['finished_at_epoch'] = time.time()
+    output['capture_passed'] = bool(
+        output['environment'].get('catalog_qualified') is True
+        and output['environment'].get('planner_capture_qualified') is True
+        and not output['active_sessions_after']
+    )
     output['passed'] = bool(
-        output['cases']
+        not plans_only
+        and output['cases']
         and all(case['passed'] for case in output['cases'])
         and output['environment'].get('qualified') is True
         and not output['active_sessions_after']
@@ -1595,6 +1614,8 @@ def main() -> int:
     )
     temporary.replace(args.output)
     print(f'wrote {args.output}')
+    if plans_only:
+        return 0 if output['capture_passed'] else 1
     return 0 if output['passed'] else 1
 
 

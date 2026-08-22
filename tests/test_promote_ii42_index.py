@@ -34,6 +34,7 @@ def matrix(path: Path, concurrency: int, index_name: str) -> Path:
         cases.append(case)
     path.write_text(json.dumps({
         'suite': 'commons_query_matrix',
+        'mode': 'qualification',
         'passed': True,
         'concurrency': concurrency,
         'environment': {
