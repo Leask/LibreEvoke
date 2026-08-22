@@ -9032,6 +9032,77 @@ ii42_page_query_filter_prefix_probe_plan(
     return true;
 }
 
+static uint64
+ii42_page_query_counter_delta(uint64 after, uint64 before)
+{
+    return after >= before ? after - before : after;
+}
+
+static uint64
+ii42_page_query_prefix_document_work(const ii42_page_query_stats *stats)
+{
+    return Max(
+        stats->documents_examined,
+        Max(
+            stats->accelerator_documents_scored,
+            stats->accelerator_forward_row_reads
+        )
+    );
+}
+
+static uint64
+ii42_page_query_prefix_posting_work(const ii42_page_query_stats *stats)
+{
+    uint64 accelerator_postings = ii42_u64_saturating_add(
+        stats->accelerator_forward_postings_examined,
+        ii42_u64_saturating_add(
+            stats->accelerator_document_refs_examined,
+            stats->accelerator_residual_postings
+        )
+    );
+
+    return Max(
+        stats->postings_examined,
+        Max(stats->semantic_bmp_postings_examined, accelerator_postings)
+    );
+}
+
+static void
+ii42_page_query_record_prefix_probe(
+    ii42_page_query_stats *stats,
+    const ii42_page_query_stats *before,
+    const ii42_page_query_stats *after
+)
+{
+    stats->ranked_prefix_probe_attempts = ii42_u32_saturating_add(
+        stats->ranked_prefix_probe_attempts,
+        1
+    );
+    stats->ranked_prefix_probe_documents_examined =
+        ii42_u64_saturating_add(
+            stats->ranked_prefix_probe_documents_examined,
+            ii42_page_query_counter_delta(
+                ii42_page_query_prefix_document_work(after),
+                ii42_page_query_prefix_document_work(before)
+            )
+        );
+    stats->ranked_prefix_probe_postings_examined =
+        ii42_u64_saturating_add(
+            stats->ranked_prefix_probe_postings_examined,
+            ii42_page_query_counter_delta(
+                ii42_page_query_prefix_posting_work(after),
+                ii42_page_query_prefix_posting_work(before)
+            )
+        );
+    stats->ranked_prefix_probe_memory_bytes = Max(
+        stats->ranked_prefix_probe_memory_bytes,
+        Max(
+            after->semantic_accelerator_query_bytes,
+            after->semantic_bmp_query_bytes
+        )
+    );
+}
+
 static ii42_status
 ii42_page_query_count_allowed_forward_chunks(
     const ii42_page_query_filter *filter,
@@ -9827,6 +9898,7 @@ ii42_page_query_try_semantic_accelerator(
             for (;;)
             {
                 ii42_topk_result prefix_result = {0};
+                ii42_page_query_stats prefix_base_stats = *stats;
                 ii42_page_query_stats prefix_stats = *stats;
                 size_t retained = 0;
                 bool prefix_used = false;
@@ -9874,6 +9946,12 @@ ii42_page_query_try_semantic_accelerator(
                     prefix_result.len = retained;
                     *result_out = prefix_result;
                     *stats = prefix_stats;
+                    ii42_page_query_record_prefix_probe(
+                        stats,
+                        &prefix_base_stats,
+                        &prefix_stats
+                    );
+                    stats->ranked_prefix_query_path = true;
                     stats->positive_document_count = retained;
                     stats->positive_topk_complete = true;
                     stats->semantic_accelerator_query_path = true;
@@ -9881,6 +9959,11 @@ ii42_page_query_try_semantic_accelerator(
                     return II42_OK;
                 }
                 ii42_topk_result_free(&prefix_result);
+                ii42_page_query_record_prefix_probe(
+                    stats,
+                    &prefix_base_stats,
+                    &prefix_stats
+                );
                 if (prefix_k == final_probe_k)
                 {
                     break;

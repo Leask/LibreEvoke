@@ -374,6 +374,9 @@ def test_structured_filters_probe_ranked_candidates_before_scope() -> None:
     assert 'ranked_prefix_probe_attempts' in query
     assert 'ranked_prefix_probe_documents_examined' in query
     assert 'ranked_prefix_probe_postings_examined' in query
+    assert 'query->ranked_prefix_probe_attempts' in AM
+    assert 'query->ranked_prefix_probe_memory_bytes' in AM
+    assert 'stats->ranked_prefix_query_path' in AM
 
 
 def test_ranked_filter_probe_uses_candidate_tid_scans() -> None:
@@ -828,7 +831,7 @@ def test_page_native_visibility_retries_are_accounted() -> None:
         in accumulator
     )
     assert (
-        'failed_prefix_trace->query.visibility_rank_attempts'
+        'prefix_trace->query.visibility_rank_attempts'
         in AM
     )
 

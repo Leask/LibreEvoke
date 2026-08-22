@@ -2685,6 +2685,28 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 f'accelerated={accelerated_filtered_hits}'
             )
         gates['tid_filter_uses_the_default_bounded_accelerator'] = True
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT ii42_query_trace_internal()')
+            tid_filter_trace = cursor.fetchone()[0]
+        if (
+            tid_filter_trace is None
+            or tid_filter_trace.get('query_route') != 'ranked_prefix'
+            or int(tid_filter_trace.get('ranked_prefix_probe_attempts', 0)) < 1
+            or int(
+                tid_filter_trace.get(
+                    'ranked_prefix_probe_documents_examined',
+                    0,
+                )
+            ) <= 0
+            or int(tid_filter_trace.get('ranked_prefix_probe_memory_bytes', 0))
+                <= 0
+        ):
+            raise AssertionError(
+                'TID-filtered ranked-prefix work is not observable: '
+                f'{tid_filter_trace}'
+            )
+        evidence['tid_filter_trace'] = tid_filter_trace
+        gates['tid_filter_prefix_work_is_observable'] = True
 
         structured_cases = {
             'eq': ({'id': {'eq': 3}}, [3]),
@@ -4065,6 +4087,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             'semantic_bmp_probe': bmp_probe,
             'semantic_bmp_fallback_probe': fallback_probe,
             'filtered_bmp_membership_probe': filtered_bmp_probe,
+            'tid_filter_trace': tid_filter_trace,
             'semantic_error_budget_probe': error_budget_probe,
             'post_semantic_error_budget_exact_probe': (
                 post_budget_exact_probe

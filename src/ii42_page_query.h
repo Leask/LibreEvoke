@@ -64,9 +64,13 @@ typedef struct ii42_page_query_stats
     uint64 zero_score_cow_objects_loaded;
     uint64 zero_score_cow_records_examined;
     uint64 zero_score_heap_peak;
+    uint64 ranked_prefix_probe_documents_examined;
+    uint64 ranked_prefix_probe_postings_examined;
+    uint64 ranked_prefix_probe_memory_bytes;
     uint32 query_term_count;
     uint32 query_run_count;
     uint32 visibility_rank_attempts;
+    uint32 ranked_prefix_probe_attempts;
     uint32 query_df_pruned_term_count;
     uint32 query_error_budget_pruned_term_count;
     uint32 max_document_block_records;
@@ -90,6 +94,7 @@ typedef struct ii42_page_query_stats
     bool semantic_accelerator_block_major;
     bool semantic_accelerator_forward_direct_rows;
     bool semantic_accelerator_forward_transposed;
+    bool ranked_prefix_query_path;
     bool semantic_accelerator_residual_candidates_bounded;
     bool semantic_accelerator_residual_candidates_accumulated;
     bool semantic_accelerator_residual_candidates_summarized;

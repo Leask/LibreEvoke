@@ -287,6 +287,22 @@ probe work and the complete query-memory owner breakdown. Only those same-root
 measurements may define the planner boundary. Reordering the routes without
 that matrix would replace one publication-content heuristic with another.
 
+A third `CQ-3A` audit closed the remaining prefix-observability gap without
+changing route selection or scores. Structured JSON filters already assign the
+ranked-prefix authority to the AM layer and mark that work as attempted before
+the page scorer runs. Direct document-ID and TID filter sets instead run their
+prefix inside the page scorer; failed probes were previously discarded from
+the final trace, while successful probes appeared as a generic accelerator
+route. Page-native stats now retain each probe's document, posting-equivalent,
+and peak-memory work, and identify a successful probe as `ranked_prefix`.
+Visibility retries aggregate those counters rather than hiding repeated work.
+The staged real-model lifecycle passed 63/63 gates. Its direct TID case used one
+prefix probe over three documents, 14 posting-equivalent operations, and
+867,818 bytes of probe memory; the structured case recorded one failed probe
+before selecting exact semantic BMP. This makes the full-root planner matrix
+auditable, but it does not close `CQ-3A`: measured route selection and Shadow
+qualification are still required.
+
 `CQ-6A` passed on 2026-08-22. The immutable TID directory is now keyed and
 rekeyed by manifest authority rather than linked-L0 bytes. Root entries
 shadowed by L0 are rejected while replacement TIDs come from the bounded

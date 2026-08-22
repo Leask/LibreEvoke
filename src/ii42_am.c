@@ -37840,6 +37840,14 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
             "\"zero_score_cow_objects_loaded\":\"" UINT64_FORMAT "\","
             "\"zero_score_cow_records_examined\":\"" UINT64_FORMAT "\","
             "\"zero_score_heap_peak\":\"" UINT64_FORMAT "\","
+            "\"ranked_prefix_probe_attempts\":%u,"
+            "\"ranked_prefix_probe_documents_examined\":\""
+                UINT64_FORMAT "\","
+            "\"ranked_prefix_probe_postings_examined\":\""
+                UINT64_FORMAT "\","
+            "\"ranked_prefix_probe_memory_bytes\":\""
+                UINT64_FORMAT "\","
+            "\"ranked_prefix_query_path\":%s,"
             "\"max_document_block_records\":%u,"
             "\"positive_topk_complete\":%s,"
             "\"topk_complete\":true,\"matched\":%s,"
@@ -37927,6 +37935,11 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
             stats.zero_score_cow_objects_loaded,
             stats.zero_score_cow_records_examined,
             stats.zero_score_heap_peak,
+            stats.ranked_prefix_probe_attempts,
+            stats.ranked_prefix_probe_documents_examined,
+            stats.ranked_prefix_probe_postings_examined,
+            stats.ranked_prefix_probe_memory_bytes,
+            stats.ranked_prefix_query_path ? "true" : "false",
             stats.max_document_block_records,
             stats.positive_topk_complete ? "true" : "false",
             matched ? "true" : "false"
@@ -44332,6 +44345,35 @@ ii42_am_resolve_page_native_tid_filter(
     }
 }
 
+static uint64
+ii42_am_page_native_probe_document_work(const ii42_page_query_stats *stats)
+{
+    return Max(
+        stats->documents_examined,
+        Max(
+            stats->accelerator_documents_scored,
+            stats->accelerator_forward_row_reads
+        )
+    );
+}
+
+static uint64
+ii42_am_page_native_probe_posting_work(const ii42_page_query_stats *stats)
+{
+    uint64 accelerator_postings = ii42_u64_saturating_add(
+        stats->accelerator_forward_postings_examined,
+        ii42_u64_saturating_add(
+            stats->accelerator_document_refs_examined,
+            stats->accelerator_residual_postings
+        )
+    );
+
+    return Max(
+        stats->postings_examined,
+        Max(stats->semantic_bmp_postings_examined, accelerator_postings)
+    );
+}
+
 static void
 ii42_am_page_native_stats_accumulate(
     ii42_page_query_stats *total,
@@ -44537,11 +44579,29 @@ ii42_am_page_native_stats_accumulate(
         total->zero_score_heap_peak,
         attempt->zero_score_heap_peak
     );
+    total->ranked_prefix_probe_documents_examined =
+        ii42_u64_saturating_add(
+            total->ranked_prefix_probe_documents_examined,
+            attempt->ranked_prefix_probe_documents_examined
+        );
+    total->ranked_prefix_probe_postings_examined =
+        ii42_u64_saturating_add(
+            total->ranked_prefix_probe_postings_examined,
+            attempt->ranked_prefix_probe_postings_examined
+        );
+    total->ranked_prefix_probe_memory_bytes = Max(
+        total->ranked_prefix_probe_memory_bytes,
+        attempt->ranked_prefix_probe_memory_bytes
+    );
     total->query_term_count = attempt->query_term_count;
     total->query_run_count = attempt->query_run_count;
     total->visibility_rank_attempts = ii42_u32_saturating_add(
         total->visibility_rank_attempts,
         attempt->visibility_rank_attempts
+    );
+    total->ranked_prefix_probe_attempts = ii42_u32_saturating_add(
+        total->ranked_prefix_probe_attempts,
+        attempt->ranked_prefix_probe_attempts
     );
     total->query_df_pruned_term_count = Max(
         total->query_df_pruned_term_count,
@@ -44616,6 +44676,9 @@ ii42_am_page_native_stats_accumulate(
     total->semantic_accelerator_forward_transposed =
         total->semantic_accelerator_forward_transposed ||
         attempt->semantic_accelerator_forward_transposed;
+    total->ranked_prefix_query_path =
+        total->ranked_prefix_query_path ||
+        attempt->ranked_prefix_query_path;
     total->semantic_accelerator_residual_candidates_bounded =
         total->semantic_accelerator_residual_candidates_bounded ||
         attempt->semantic_accelerator_residual_candidates_bounded;
@@ -46256,7 +46319,7 @@ ii42_am_semantic_query_route_name(
     const ii42_page_query_stats *stats
 )
 {
-    if (structured_prefix_complete)
+    if (structured_prefix_complete || stats->ranked_prefix_query_path)
     {
         return "ranked_prefix";
     }
@@ -46340,8 +46403,8 @@ ii42_am_semantic_query_trace_finish(
     bool sql_filter_residual,
     uint64 allowed_documents,
     uint64 memory_bytes,
-    const ii42_am_page_native_search_trace *failed_prefix_trace,
-    uint32 failed_prefix_attempts,
+    const ii42_am_page_native_search_trace *prefix_trace,
+    uint32 prefix_attempts,
     const ii42_page_query_stats *query
 )
 {
@@ -46371,26 +46434,57 @@ ii42_am_semantic_query_trace_finish(
         sql_filter_residual;
     ii42_am_last_semantic_query_trace.allowed_documents = allowed_documents;
     ii42_am_last_semantic_query_trace.memory_bytes = memory_bytes;
-    if (failed_prefix_trace != NULL)
+    ii42_am_last_semantic_query_trace.ranked_prefix_probe_attempts =
+        query->ranked_prefix_probe_attempts;
+    ii42_am_last_semantic_query_trace
+        .ranked_prefix_probe_documents_examined =
+            query->ranked_prefix_probe_documents_examined;
+    ii42_am_last_semantic_query_trace
+        .ranked_prefix_probe_postings_examined =
+            query->ranked_prefix_probe_postings_examined;
+    ii42_am_last_semantic_query_trace.ranked_prefix_probe_memory_bytes =
+        query->ranked_prefix_probe_memory_bytes;
+    if (prefix_trace != NULL && prefix_attempts > 0)
     {
         ii42_am_last_semantic_query_trace.ranked_prefix_probe_attempts =
-            failed_prefix_attempts;
+            ii42_u32_saturating_add(
+                ii42_am_last_semantic_query_trace
+                    .ranked_prefix_probe_attempts,
+                prefix_attempts
+            );
         ii42_am_last_semantic_query_trace
             .ranked_prefix_probe_documents_examined =
-                failed_prefix_trace->query.documents_examined;
+                ii42_u64_saturating_add(
+                    ii42_am_last_semantic_query_trace
+                        .ranked_prefix_probe_documents_examined,
+                    ii42_am_page_native_probe_document_work(
+                        &prefix_trace->query
+                    )
+                );
         ii42_am_last_semantic_query_trace
             .ranked_prefix_probe_postings_examined =
-                failed_prefix_trace->query.postings_examined;
+                ii42_u64_saturating_add(
+                    ii42_am_last_semantic_query_trace
+                        .ranked_prefix_probe_postings_examined,
+                    ii42_am_page_native_probe_posting_work(
+                        &prefix_trace->query
+                    )
+                );
         ii42_am_last_semantic_query_trace.ranked_prefix_probe_memory_bytes =
-            failed_prefix_trace->memory_bytes;
+            Max(
+                ii42_am_last_semantic_query_trace
+                    .ranked_prefix_probe_memory_bytes,
+                prefix_trace->memory_bytes
+            );
     }
     ii42_am_last_semantic_query_trace.query = *query;
-    if (failed_prefix_trace != NULL)
+    if (!structured_prefix_complete &&
+        prefix_trace != NULL && prefix_attempts > 0)
     {
         ii42_am_last_semantic_query_trace.query.visibility_rank_attempts =
             ii42_u32_saturating_add(
                 query->visibility_rank_attempts,
-                failed_prefix_trace->query.visibility_rank_attempts
+                prefix_trace->query.visibility_rank_attempts
             );
     }
     strlcpy(
@@ -46933,12 +47027,21 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
 
         candidate_docs = page_trace.visible_document_count;
         documents_examined = page_trace.query.documents_examined;
+        if (!page_trace.query.ranked_prefix_query_path)
+        {
+            documents_examined = ii42_u64_saturating_add(
+                documents_examined,
+                page_trace.query.ranked_prefix_probe_documents_examined
+            );
+        }
         if (!structured_prefix_complete &&
             structured_prefix_attempts > 0)
         {
             documents_examined = ii42_u64_saturating_add(
                 documents_examined,
-                prefix_trace.query.documents_examined
+                ii42_am_page_native_probe_document_work(
+                    &prefix_trace.query
+                )
             );
         }
         if (candidate_docs > (uint64) INT_MAX ||
@@ -46954,6 +47057,17 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
         entry_visits = page_trace.query.query_run_count;
         decoded_postings = page_trace.query.postings_examined;
         memory_bytes = page_trace.memory_bytes;
+        if (!page_trace.query.ranked_prefix_query_path)
+        {
+            decoded_postings = ii42_u64_saturating_add(
+                decoded_postings,
+                page_trace.query.ranked_prefix_probe_postings_examined
+            );
+        }
+        memory_bytes = Max(
+            memory_bytes,
+            page_trace.query.ranked_prefix_probe_memory_bytes
+        );
         if (!structured_prefix_complete &&
             structured_prefix_attempts > 0)
         {
@@ -46963,7 +47077,9 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
             );
             decoded_postings = ii42_u64_saturating_add(
                 decoded_postings,
-                prefix_trace.query.postings_examined
+                ii42_am_page_native_probe_posting_work(
+                    &prefix_trace.query
+                )
             );
             memory_bytes = Max(memory_bytes, prefix_trace.memory_bytes);
         }
@@ -46975,8 +47091,8 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
                 ? (uint64) cleanup->allowed_tid_count
                 : cleanup->filter.allowed_document_count,
             memory_bytes,
-            structured_prefix_complete ? NULL : &prefix_trace,
-            structured_prefix_complete ? 0 : structured_prefix_attempts,
+            structured_prefix_attempts > 0 ? &prefix_trace : NULL,
+            structured_prefix_attempts,
             &page_trace.query
         );
         for (rank = 0; rank < cleanup->state.topk.len; rank++)

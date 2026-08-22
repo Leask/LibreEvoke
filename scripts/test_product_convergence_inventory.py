@@ -2884,10 +2884,10 @@ def check_c_contract(errors: list[str]) -> None:
             f'{CORE_HEADER_PATH.name}: u32 saturation does not have one '
             'declaration'
         )
-    if source.count(f'{saturating_add}(') != 5:
+    if source.count(f'{saturating_add}(') != 7:
         errors.append(
             f'{AM_SOURCE_PATH.name}: u32 saturation caller count changed '
-            'from 5'
+            'from 7'
         )
     if meta_source.count(f'{saturating_add}(') != 4:
         errors.append(
@@ -2895,7 +2895,7 @@ def check_c_contract(errors: list[str]) -> None:
             'changed from 4'
         )
     saturating_u64_functions = (
-        ('ii42_u64_saturating_add', 72, 3, 1, 4),
+        ('ii42_u64_saturating_add', 80, 3, 1, 4),
         ('ii42_u64_saturating_mul', 14, 6, 0, 0),
     )
     for function, am_callers, build_callers, meta_callers, scheduler_callers in (
