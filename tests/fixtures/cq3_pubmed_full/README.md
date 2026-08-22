@@ -16,5 +16,9 @@ The comparison fails closed unless all four routes return 50 hits, every rank
 has the same document ordinal and `float8send(score)` bytes, the 0.6% filter
 performs less bound and posting work than the unfiltered control, and repeated-
 query PostgreSQL memory contexts and Linux backend RSS reach bounded plateaus.
+Every filtered control must remain on the exact BMP route without fallback,
+stay within the product's 64 MiB statement-work limit, and avoid considering
+blocks or documents outside the allowed subset. Product latency SLOs remain in
+the normal-route Commons matrix rather than this forced exact-path fixture.
 These are physical qualification fixtures, not application-level Commons
 predicates; the full Commons matrix remains a separate CQ-7 gate.

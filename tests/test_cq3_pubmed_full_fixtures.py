@@ -41,6 +41,8 @@ def test_compare_uses_only_exported_trace_fields() -> None:
         'postings_examined',
         'documents_examined',
         'semantic_bmp_query_bytes',
+        'semantic_bmp_query_path',
+        'semantic_bmp_fallback',
         'semantic_bmp_direct_flat_filtered',
     )
 
@@ -72,3 +74,16 @@ def test_compare_requires_selective_work_reduction_and_memory_plateau() -> None:
     assert 'attempt >= 6' in source
     assert 'memory_range <= 16 * 1024 * 1024' in source
     assert 'rss_range <= 64 * 1024 * 1024' in source
+
+
+def test_compare_requires_bounded_filtered_exact_work() -> None:
+    source = fixture('compare.sql')
+
+    assert "results.filter_name IN ('p006', 'p100', 'p500')" in source
+    assert 'query_bytes <= 64 * 1024 * 1024' in source
+    assert 'NOT fallback' in source
+    assert 'blocks_considered <= allowed_blocks' in source
+    assert 'blocks_scored <= allowed_blocks' in source
+    assert 'documents_examined <= allowed_documents' in source
+    assert 'fallback_postings = 0' in source
+    assert 'filtered_work_bounded' in source
