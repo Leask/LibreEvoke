@@ -451,6 +451,13 @@ generated `publish_date_start_bound`, `publish_date_end_bound`, and
 `publish_date_has_day` columns. This is deployment schema drift, not a slow
 planner shape, and must be resolved before Elm can qualify.
 
+The statistics refresh is also versioned and fail-closed. It requires normal
+`autovacuum` and `track_counts`, verifies every declared Commons filter column,
+and analyzes only those heap columns. It does not alter planner switches or
+scan II42 relations. An Elm smoke stopped on the first missing generated column
+before any `ANALYZE`, confirming that schema preparation must precede the
+statistics and matrix gates.
+
 #### CQ-6: Prove lifecycle correctness for filter scope
 
 - [x] Extend CRUD tests so inserts, updates, deletes, aborted transactions,
