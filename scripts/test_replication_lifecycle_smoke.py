@@ -693,6 +693,16 @@ def main() -> None:
                 ''',
             )
             conn.commit()
+        semantic_maintenance_lock = acquire_maintenance_lock(
+            primary_dsn,
+            'docs_semantic_idx',
+        )
+        with psycopg.connect(primary_dsn) as conn:
+            initial_semantic_generation = str(
+                index_status(conn, 'docs_semantic_idx')[
+                    'generation'
+                ]['generation_id']
+            )
         initial_replay_started = time.monotonic()
 
         initial_semantic_query = 'alpha semantic replication'
@@ -772,6 +782,12 @@ def main() -> None:
                 mismatches = {
                     'bm25_generation_ready': bm25 is not None,
                     'semantic_generation_ready': semantic is not None,
+                    'semantic_generation_match': (
+                        semantic is not None
+                        and str(
+                            semantic['generation']['generation_id']
+                        ) == initial_semantic_generation
+                    ),
                     'conversion_generation_ready': conversion is not None,
                     'bm25_top_hit': bm25_hit,
                     'semantic_hits_match': (
@@ -849,17 +865,6 @@ def main() -> None:
             'semantic_hits': initial['semantic_hits'],
             'semantic_filtered_hits': initial['semantic_filtered_hits'],
         }
-
-        semantic_maintenance_lock = acquire_maintenance_lock(
-            primary_dsn,
-            'docs_semantic_idx',
-        )
-        with psycopg.connect(primary_dsn) as conn:
-            initial_semantic_generation = str(
-                index_status(conn, 'docs_semantic_idx')[
-                    'generation'
-                ]['generation_id']
-            )
 
         def stable_generation_replay() -> bool | None:
             with psycopg.connect(standby_dsn) as conn:

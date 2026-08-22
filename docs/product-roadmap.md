@@ -683,6 +683,19 @@ package-binding preflight. These artifacts are release candidates, not
 deployment qualification; installation, catalog recreation, complete maturity
 evidence, and the Commons matrix remain CQ-7/CQ-8 gates.
 
+The Linux candidate binary has now completed the four staged lifecycle surfaces
+without changing Elm's installed extension: mutable SAE passed 56/56 gates,
+shared-preload closure passed, physical replication passed through prepared
+transactions, linked L0, maintained CRUD, REINDEX, type conversion, and DROP,
+and standby auto-preload passed generation replacement and exact preload. The
+first replication attempt compared a primary score captured before maintenance
+authority was acquired with a newer accelerator generation replayed on the
+standby. The controller now pins primary maintenance authority first and requires
+the standby to replay that exact generation before comparing results. The strict
+score comparison then passed without tolerance. This closes the candidate's
+staged lifecycle controller evidence, but it does not replace installed-package
+binding, full Shadow matrices, or post-install host qualification.
+
 #### CQ-8: Roll out and remove transitional state
 
 - [ ] Repeat the staged-package and query matrix gates on Elm and local macOS.
