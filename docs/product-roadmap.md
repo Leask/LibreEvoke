@@ -371,6 +371,18 @@ Completion gate: production tables have current statistics, expected metadata
 indexes are selected where appropriate, and performance does not depend on a
 one-off manual planner setting.
 
+A read-only Shadow audit found that this is an active product blocker rather
+than a precautionary gate. `data_arxiv`, `data_pubmed`, and the CA/WA policy
+tables report `reltuples = -1`, no analyze timestamps, and no `pg_stats` rows
+for the Commons filter columns; only the much smaller TX policy table retains
+statistics. The main instance also has `autovacuum = off` in
+`postgresql.auto.conf`. The expected B-tree, GIN, and trigram indexes exist,
+but plans therefore depend on default cardinality estimates. Do not restore
+autovacuum or start a large `ANALYZE` while the isolated full PubMed root build
+is consuming the same host I/O. After that build finishes, remove the temporary
+override, refresh only the declared Commons filter columns first, and record
+the selective and broad plans before changing any scorer threshold.
+
 #### CQ-6: Prove lifecycle correctness for filter scope
 
 - [x] Extend CRUD tests so inserts, updates, deletes, aborted transactions,
