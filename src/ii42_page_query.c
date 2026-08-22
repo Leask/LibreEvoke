@@ -9042,7 +9042,6 @@ ii42_page_query_try_semantic_accelerator(
     bool residual_lexical_neutral = false;
     bool transposed_available = false;
     bool prefer_direct_rows = false;
-    bool direct_rows_complete = false;
     ii42_status status = II42_OK;
 
     *used_out = false;
@@ -9312,16 +9311,6 @@ ii42_page_query_try_semantic_accelerator(
             {
                 goto cleanup;
             }
-            if (transposed_available && result_out->len < k)
-            {
-                /*
-                 * The transpose is a bounded candidate view.  Complete an
-                 * insufficient result from the exact document-major rows
-                 * before falling back to the more expensive posting path.
-                 */
-                ii42_topk_result_free(result_out);
-                prefer_direct_rows = true;
-            }
         }
         if (prefer_direct_rows || !transposed_available)
         {
@@ -9340,17 +9329,10 @@ ii42_page_query_try_semantic_accelerator(
             {
                 goto cleanup;
             }
-            direct_rows_complete = true;
         }
         stats->accelerator_forward_chunk_reads = score_context.chunk_reads;
         stats->accelerator_forward_row_reads = score_context.row_reads;
         stats->accelerator_forward_bytes = score_context.bytes_read;
-        if (result_out->len < k && !direct_rows_complete)
-        {
-            ii42_topk_result_free(result_out);
-            stats->semantic_accelerator_fallback = true;
-            goto cleanup;
-        }
         if (prefer_direct_rows || !transposed_available)
         {
             stats->semantic_accelerator_forward_direct_rows = true;

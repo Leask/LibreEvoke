@@ -105,6 +105,8 @@ def test_filtered_accelerator_prefers_transposed_forward_route() -> None:
     assert 'directory.retained_document_cap' in filtered
     assert 'if (!prefer_direct_rows)' in filtered
     assert 'if (prefer_direct_rows || !transposed_available)' in filtered
+    assert 'transposed_available && result_out->len < k' not in filtered
+    assert 'bounded candidate view' not in filtered
 
 
 def test_broad_filters_probe_the_ranked_prefix_before_forward_scoring() -> None:

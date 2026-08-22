@@ -254,6 +254,19 @@ three documents and five postings, then selected exact semantic BMP without a
 second accelerator attempt. `CQ-3A` remains open for measured selection among
 forward rows, transpose, and exact BMP.
 
+The second `CQ-3A` audit established that document-major forward rows and the
+per-chunk sparse/dense transpose are two physical layouts of the same retained,
+int8-quantized contributions. Serialization validates their equivalence; the
+transpose is not a sampled candidate view. Therefore a transpose result shorter
+than `k` cannot become more complete by rescoring the same chunk through
+forward rows. That duplicate full pass has been removed. The staged real-model
+lifecycle passed 58/58 gates, including exact structured-filter membership,
+CRUD, worker convergence, restart, and accelerator publication. The remaining
+router still uses `retained_document_cap`, which describes publication content
+rather than query I/O or posting work; it remains explicitly unqualified until
+a measured planner replaces it and compares actual forward, transpose, and BMP
+costs.
+
 `CQ-6A` passed on 2026-08-22. The immutable TID directory is now keyed and
 rekeyed by manifest authority rather than linked-L0 bytes. Root entries
 shadowed by L0 are rejected while replacement TIDs come from the bounded
