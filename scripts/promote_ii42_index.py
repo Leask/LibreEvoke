@@ -406,10 +406,14 @@ def validate_qualification_evidence(
             for case in cases
             if isinstance(case, dict) and case.get('name') is not None
         }
-        if case_names != REQUIRED_COMMONS_CASES:
+        if (
+            len(cases) != len(REQUIRED_COMMONS_CASES)
+            or case_names != REQUIRED_COMMONS_CASES
+        ):
             raise ValueError(
                 'Commons matrix does not cover the contract-v2 case set: '
-                f'{path}; missing={sorted(REQUIRED_COMMONS_CASES - case_names)}; '
+                f'{path}; count={len(cases)}; '
+                f'missing={sorted(REQUIRED_COMMONS_CASES - case_names)}; '
                 f'unexpected={sorted(case_names - REQUIRED_COMMONS_CASES)}'
             )
         concurrency = int(document.get('concurrency', 0))
@@ -494,9 +498,13 @@ def validate_post_swap_evidence(
         for case in cases
         if isinstance(case, dict) and case.get('name') is not None
     }
-    if case_names != REQUIRED_COMMONS_CASES:
+    if (
+        len(cases) != len(REQUIRED_COMMONS_CASES)
+        or case_names != REQUIRED_COMMONS_CASES
+    ):
         raise ValueError(
             'post-swap matrix does not cover the contract-v2 case set: '
+            f'count={len(cases)}; '
             f'missing={sorted(REQUIRED_COMMONS_CASES - case_names)}; '
             f'unexpected={sorted(case_names - REQUIRED_COMMONS_CASES)}'
         )

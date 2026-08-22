@@ -134,6 +134,21 @@ def test_qualification_rejects_incomplete_case_surface(tmp_path) -> None:
         module.validate_qualification_evidence(paths, index_name)
 
 
+def test_qualification_rejects_duplicate_case_surface(tmp_path) -> None:
+    module = load_module()
+    index_name = 'commons.pubmed_candidate'
+    paths = [
+        matrix(tmp_path / f'c{concurrency}.json', concurrency, index_name)
+        for concurrency in (1, 4, 8)
+    ]
+    document = json.loads(paths[1].read_text())
+    document['cases'].append(document['cases'][0])
+    paths[1].write_text(json.dumps(document))
+
+    with pytest.raises(ValueError, match='contract-v2 case set'):
+        module.validate_qualification_evidence(paths, index_name)
+
+
 def test_qualification_rejects_release_version_mismatch(tmp_path) -> None:
     module = load_module()
     index_name = 'commons.pubmed_candidate'
@@ -262,6 +277,21 @@ def test_post_swap_evidence_requires_stable_name(tmp_path) -> None:
         case for case in document['cases']
         if case['name'] != 'arxiv_broad_date'
     ]
+    path.write_text(json.dumps(document))
+    with pytest.raises(ValueError, match='contract-v2 case set'):
+        module.validate_post_swap_evidence(
+            path,
+            'commons.stable_idx',
+            '0.2.4',
+        )
+
+    document = json.loads(matrix(
+        path,
+        1,
+        'commons.stable_idx',
+    ).read_text())
+    document['environment']['pubmed_index_source'] = 'stable'
+    document['cases'].append(document['cases'][0])
     path.write_text(json.dumps(document))
     with pytest.raises(ValueError, match='contract-v2 case set'):
         module.validate_post_swap_evidence(
