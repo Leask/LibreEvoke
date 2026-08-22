@@ -477,6 +477,16 @@ RSS below the configured explicit-build ceiling, and no second source-table or
 semantic-inference pass. The final peak, index size, and build completion state
 remain open until the current Shadow process exits.
 
+The full-root qualification audit also found an operational identity mismatch
+before the guarded A/B could execute. The isolated data directory and running
+postmaster are owned by `admin`, while the older pending guard names `postgres`
+as the OS account for `pg_ctl`. The mismatch cannot alter the in-progress root,
+but that guard will fail closed before restarting the isolated server. The A/B
+runner now validates the data-directory owner against `--postgres-user` during
+argument validation, before any stop or namespace mount. The current root will
+be qualified with the frozen latest runner and the correct `admin` identity
+after the older guard exits; changing a live guard is explicitly avoided.
+
 Architectural decision: filtering must be a first-class input to the scorer,
 not a post-filter over a global ranked prefix. The current exact-BMP product
 slice implements that interface with root-stable document membership, allowed

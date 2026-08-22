@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import os
+import pwd
 from argparse import Namespace
 from pathlib import Path
+from types import SimpleNamespace
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -221,6 +224,44 @@ def test_sha256_file_reads_complete_payload(tmp_path: Path) -> None:
     assert MODULE.sha256_file(payload) == hashlib.sha256(
         payload.read_bytes()
     ).hexdigest()
+
+
+def test_data_directory_owner_accepts_matching_os_user(tmp_path: Path) -> None:
+    account = pwd.getpwuid(os.getuid())
+    args = Namespace(
+        data_dir=tmp_path,
+        postgres_user=account.pw_name,
+    )
+
+    MODULE.assert_data_directory_owner(args)
+
+
+def test_data_directory_owner_rejects_mismatched_os_user(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    args = Namespace(
+        data_dir=tmp_path,
+        postgres_user='wrong-owner',
+    )
+    monkeypatch.setattr(
+        MODULE.pwd,
+        'getpwnam',
+        lambda unused_name: SimpleNamespace(pw_uid=os.getuid() + 1),
+    )
+    monkeypatch.setattr(
+        MODULE.pwd,
+        'getpwuid',
+        lambda unused_uid: SimpleNamespace(pw_name='actual-owner'),
+    )
+
+    try:
+        MODULE.assert_data_directory_owner(args)
+    except ValueError as exc:
+        assert 'owner=actual-owner' in str(exc)
+        assert 'postgres_user=wrong-owner' in str(exc)
+    else:
+        raise AssertionError('mismatched PostgreSQL OS user was accepted')
 
 
 def test_endpoint_identity_accepts_only_requested_cluster(monkeypatch) -> None:

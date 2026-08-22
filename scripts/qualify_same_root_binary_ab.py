@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import json
 import os
+import pwd
 import subprocess
 import sys
 import time
@@ -341,12 +342,31 @@ def validate_file(path: Path, label: str) -> Path:
     return resolved
 
 
+def assert_data_directory_owner(args: argparse.Namespace) -> None:
+    try:
+        postgres_account = pwd.getpwnam(args.postgres_user)
+    except KeyError as exc:
+        raise ValueError(
+            f'PostgreSQL OS user does not exist: {args.postgres_user}'
+        ) from exc
+    actual_uid = args.data_dir.stat().st_uid
+    if actual_uid != postgres_account.pw_uid:
+        actual_owner = pwd.getpwuid(actual_uid).pw_name
+        raise ValueError(
+            'PostgreSQL data directory owner does not match '
+            '--postgres-user: '
+            f'data_dir={args.data_dir}, owner={actual_owner}, '
+            f'postgres_user={args.postgres_user}'
+        )
+
+
 def validate_args(args: argparse.Namespace) -> None:
     if args.port < 1 or args.port > 65535:
         raise ValueError('--port must be between 1 and 65535')
     if args.command_timeout_seconds < 1:
         raise ValueError('--command-timeout-seconds must be positive')
     args.data_dir = args.data_dir.expanduser().resolve(strict=True)
+    assert_data_directory_owner(args)
     args.socket_dir = args.socket_dir.expanduser().resolve(strict=True)
     args.baseline_binary = validate_file(
         args.baseline_binary,
