@@ -458,10 +458,12 @@ def test_filtered_bmp_streams_fine_bounds_when_super_ref_cache_is_bounded(
 ) -> None:
     source = (ROOT / 'src' / 'ii42_page_query.c').read_text()
 
+    assert 'direct_flat_filtered = restrict_to_allowed_blocks;' in source
     assert (
-        'direct_flat_filtered = restrict_to_allowed_blocks && '
-        '!cache_super_refs;' in source
-    )
+        'if (direct_flat_filtered)\n'
+        '    {\n'
+        '        cache_super_refs = false;'
+    ) in source
     semantic_bounds = source.index(
         'if (run->kind == II42_POSTING_EXTENT_SEMANTIC_IMPACT)',
         source.index('direct_flat_filtered ='),
@@ -493,6 +495,7 @@ def test_filtered_bmp_batches_probe_selected_superblocks_only() -> None:
     )[1].split('else', 1)[0]
 
     assert 'batch_index < batch_count' in cached
+    assert '!direct_flat_filtered && batch_start <' in batch
     assert 'ii42_page_query_bmp_run_cache_find_super_ref(' in cached
     assert 'super_ref_index < run_cache->super_ref_count' not in cached
 
@@ -694,6 +697,9 @@ def test_scope_ilike_work_limit_is_exposed_in_query_trace() -> None:
     assert '\\"semantic_bmp_ref_reads\\"' in am
     assert '\\"semantic_bmp_record_reads\\"' in am
     assert '\\"semantic_bmp_postings_examined\\"' in am
+    assert '\\"filtered_bmp_allowed_blocks\\"' in am
+    assert '\\"filtered_bmp_allowed_superblocks\\"' in am
+    assert '\\"semantic_bmp_direct_flat_filtered\\"' in am
     assert '\\"document_block_reads\\"' in am
 
 

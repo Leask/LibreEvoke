@@ -44182,6 +44182,14 @@ ii42_am_page_native_stats_accumulate(
         total->semantic_bmp_postings_examined,
         attempt->semantic_bmp_postings_examined
     );
+    total->filtered_bmp_allowed_blocks = Max(
+        total->filtered_bmp_allowed_blocks,
+        attempt->filtered_bmp_allowed_blocks
+    );
+    total->filtered_bmp_allowed_superblocks = Max(
+        total->filtered_bmp_allowed_superblocks,
+        attempt->filtered_bmp_allowed_superblocks
+    );
     total->accelerator_forward_chunk_reads = ii42_u64_saturating_add(
         total->accelerator_forward_chunk_reads,
         attempt->accelerator_forward_chunk_reads
@@ -44321,6 +44329,9 @@ ii42_am_page_native_stats_accumulate(
     total->semantic_bmp_query_path =
         total->semantic_bmp_query_path ||
         attempt->semantic_bmp_query_path;
+    total->semantic_bmp_direct_flat_filtered =
+        total->semantic_bmp_direct_flat_filtered ||
+        attempt->semantic_bmp_direct_flat_filtered;
     total->semantic_accelerator_attempted =
         total->semantic_accelerator_attempted ||
         attempt->semantic_accelerator_attempted;
@@ -46719,6 +46730,8 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
         "\"scope_ilike_comparison_limit_exceeded\":%s,"
         "\"sql_filter_residual\":%s,"
         "\"allowed_documents\":\"" UINT64_FORMAT "\","
+        "\"query_term_count\":%u,"
+        "\"query_run_count\":%u,"
         "\"accelerator_attempted\":%s,"
         "\"accelerator_fallback\":%s,"
         "\"accelerator_forward_chunk_reads\":\"" UINT64_FORMAT "\","
@@ -46731,6 +46744,10 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
         "\"semantic_bmp_ref_reads\":\"" UINT64_FORMAT "\","
         "\"semantic_bmp_record_reads\":\"" UINT64_FORMAT "\","
         "\"semantic_bmp_postings_examined\":\"" UINT64_FORMAT "\","
+        "\"filtered_bmp_allowed_blocks\":\"" UINT64_FORMAT "\","
+        "\"filtered_bmp_allowed_superblocks\":\""
+            UINT64_FORMAT "\","
+        "\"semantic_bmp_direct_flat_filtered\":%s,"
         "\"posting_block_metadata_reads\":\"" UINT64_FORMAT "\","
         "\"posting_block_reads\":\"" UINT64_FORMAT "\","
         "\"document_block_reads\":\"" UINT64_FORMAT "\","
@@ -46755,6 +46772,8 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
             ? "true"
             : "false",
         ii42_am_last_semantic_query_trace.allowed_documents,
+        ii42_am_last_semantic_query_trace.query.query_term_count,
+        ii42_am_last_semantic_query_trace.query.query_run_count,
         ii42_am_last_semantic_query_trace.query
             .semantic_accelerator_attempted
                 ? "true"
@@ -46777,6 +46796,14 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
         ii42_am_last_semantic_query_trace.query.semantic_bmp_record_reads,
         ii42_am_last_semantic_query_trace.query
             .semantic_bmp_postings_examined,
+        ii42_am_last_semantic_query_trace.query
+            .filtered_bmp_allowed_blocks,
+        ii42_am_last_semantic_query_trace.query
+            .filtered_bmp_allowed_superblocks,
+        ii42_am_last_semantic_query_trace.query
+            .semantic_bmp_direct_flat_filtered
+                ? "true"
+                : "false",
         ii42_am_last_semantic_query_trace.query
             .posting_block_metadata_reads,
         ii42_am_last_semantic_query_trace.query.posting_block_reads,

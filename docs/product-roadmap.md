@@ -213,6 +213,34 @@ medium mixed filters remain open. The first partial-date query after restart
 still took 59.9 seconds despite the resident marker; that is CQ-4 evidence, not
 a qualified cold result.
 
+A subsequent exact-BMP audit confirmed that the remaining medium-filter gap is
+structural rather than a cache-size problem. The PubMed date-plus-category
+filter admits 51,033 of roughly 8.2 million documents, but those documents span
+41,380 sixteen-document blocks and 16,747 256-document superblocks. The query
+contains 84 active runs. Exact block pruning opens only about 3,540 blocks and
+examines about 83,000 semantic postings, yet the current page-native authority
+must stream roughly 19.5 million fine-bound records to prove those blocks. This
+metadata work dominates the scorer even after the data is warm.
+
+Two bounded fixes are retained. Fixed-root filtered searches may now reuse the
+same-generation shared document-length projection; a root or manifest mismatch
+still fails closed to the pinned-root reader. Filtered BMP also bypasses its
+coarse hierarchy and streams fine bounds once, eliminating about 15.3 million
+redundant super-ref reads. On Shadow this reduced the warm exact-BMP p50 from
+about 6.61 seconds to 6.35 seconds, with bit-identical top-50 TIDs, document
+IDs, and scores. A staged package passed all 70 unified lifecycle gates. The
+small gain proves that route thresholds, prewarm, and larger statement caches
+cannot close CQ-3 by themselves.
+
+The next CQ-3 slice is therefore a same-root complete fine-bound query layout,
+not another scorer or lifecycle. Scope membership, sign-aware score bounds,
+and posting ranges must be published under the existing accelerator/root
+generation and retired by the existing worker and reclamation protocol. The
+filtered scorer must intersect its allowed-block bitmap before decoding bound
+or posting payloads, retain forward rows for genuinely small sets, and preserve
+an exact deterministic continuation. No backend-local index-sized state or
+independently maintained side artifact is permitted.
+
 #### CQ-4: Close cold-start and residency gaps
 
 - [ ] Define accelerator-ready separately from query-warm. Auto-preload must

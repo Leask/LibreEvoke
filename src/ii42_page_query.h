@@ -31,6 +31,8 @@ typedef struct ii42_page_query_stats
     uint64 semantic_bmp_ref_reads;
     uint64 semantic_bmp_record_reads;
     uint64 semantic_bmp_postings_examined;
+    uint64 filtered_bmp_allowed_blocks;
+    uint64 filtered_bmp_allowed_superblocks;
     uint64 query_df_pruned_postings;
     uint64 query_error_budget_pruned_postings;
     uint64 query_impact_floor_omitted_postings;
@@ -70,6 +72,7 @@ typedef struct ii42_page_query_stats
     bool semantic_bmp_admission_skipped;
     bool semantic_bmp_fallback;
     bool semantic_bmp_query_path;
+    bool semantic_bmp_direct_flat_filtered;
     bool semantic_accelerator_attempted;
     bool semantic_accelerator_fallback;
     bool semantic_accelerator_query_path;
