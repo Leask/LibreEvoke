@@ -427,8 +427,14 @@ requires a current resident fold; large disk-backed roots are reported as
 projection are ready. The evidence includes marker validity, warmed-page count,
 resident/loading state, and shared TID projection count. An incomplete warm
 state is therefore visible without being misreported as an accelerator failure.
-This closes the observability contract, not the remaining production restart,
-eviction, and concurrent-first-query qualification.
+Qualification now fails closed unless every requested preload has at least its
+same-root query metadata ready before the matrix starts. The first serial query
+or complete first concurrent wave must also finish within the declared two-
+second cold-query ceiling; warm p50/p95 retain their case-specific bounds. This
+prevents a nominally passing matrix from using its first application query as a
+hidden prewarm job. Full resident-fold warmth remains optional for large roots.
+This closes the observability and release-gate contract, not the remaining
+production restart, eviction, and concurrent-first-query qualification.
 
 The superuser-only query trace also reports the page-native scorer's bounded
 `memory_bytes` estimate. Commons qualification can therefore distinguish

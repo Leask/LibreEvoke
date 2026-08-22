@@ -276,6 +276,33 @@ def test_summary_rejects_unbounded_warm_p95() -> None:
     assert summary['passed'] is False
 
 
+def test_summary_rejects_unbounded_first_query() -> None:
+    module = load_module()
+    case = module.BenchmarkCase('example', 'SELECT 1', 100.0)
+    summary = module.summarize_attempts(
+        case,
+        [
+            {
+                'attempt': 1,
+                'status': 'completed',
+                'elapsed_ms': 2_100.0,
+                'violations': 0,
+            },
+            {
+                'attempt': 2,
+                'status': 'completed',
+                'elapsed_ms': 80.0,
+                'violations': 0,
+            },
+        ],
+    )
+
+    assert summary['first_ms'] == 2_100.0
+    assert summary['expected_first_max_ms'] == 2_000.0
+    assert summary['warm']['p50_ms'] == 80.0
+    assert summary['passed'] is False
+
+
 def test_runner_records_backend_local_query_trace(monkeypatch) -> None:
     module = load_module()
     case = module.BenchmarkCase('example', 'SELECT 1;', 100.0)
@@ -536,6 +563,71 @@ def test_query_warm_state_is_separate_from_generation() -> None:
         'warm_expected': True,
         'shared_preload_available': True,
     }) is False
+
+
+def test_environment_requires_query_metadata_readiness(monkeypatch) -> None:
+    module = load_module()
+
+    def fake_query_json(args, sql_text):
+        if 'WITH source AS (' in sql_text:
+            return {
+                'generation_id': '1/2/3',
+                'health': 'ok',
+                'valid': True,
+                'runtime_contract_matches': True,
+                'accelerator_state': 'ready',
+                'forward_complete': True,
+                'builder_policy_id': 7,
+                'scope_present': True,
+                'scope_version': 5,
+                'scope_current': True,
+                'warm_expected': True,
+                'shared_preload_available': True,
+                'shared_preload_loading': False,
+                'resident_fold_current': False,
+                'resident_fold_loading': False,
+                'query_metadata_warm': False,
+            }
+        return {
+            'settings': {
+                'autovacuum': 'on',
+                'track_counts': 'on',
+            },
+            'table_stats': {
+                table_name: {
+                    'reltuples': 100.0,
+                    'last_analyze': '2026-08-22T00:00:00Z',
+                    'last_autoanalyze': None,
+                }
+                for table_name in module.REQUIRED_FILTER_STATS
+            },
+            'filter_stats': {
+                table_name: sorted(columns)
+                for table_name, columns in
+                module.REQUIRED_FILTER_STATS.items()
+            },
+            'catalog_contract': {
+                'installed_version': '0.2.4',
+                'available_version': '0.2.4',
+                'versions_match': True,
+                'required_functions': {
+                    signature: True
+                    for signature in module.REQUIRED_CATALOG_SIGNATURES
+                },
+            },
+        }
+
+    monkeypatch.setattr(module, 'query_json', fake_query_json)
+    result = module.collect_environment(
+        SimpleNamespace(),
+        'commons.data_pubmed__title_abstract__current_next_idx',
+        'explicit',
+    )
+
+    assert result['generation_qualified'] is True
+    assert result['planner_qualified'] is True
+    assert result['query_metadata_qualified'] is False
+    assert result['qualified'] is False
 
 
 def test_planner_capture_records_physical_nodes(monkeypatch) -> None:

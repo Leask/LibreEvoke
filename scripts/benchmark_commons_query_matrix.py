@@ -18,6 +18,7 @@ from typing import Any
 
 DEFAULT_OUTPUT = Path('/tmp/ii42-commons-query-matrix.json')
 APPLICATION_NAME = 'ii42_commons_query_matrix'
+FIRST_QUERY_MAX_MS = 2_000.0
 REQUIRED_CATALOG_SIGNATURES = (
     'ii42_index_generation_status_internal(regclass)',
     'ii42_index_runtime_state_json(regclass)',
@@ -802,6 +803,7 @@ def summarize_attempts(
         'name': case.name,
         'expected_max_ms': case.expected_max_ms,
         'expected_p95_max_ms': case.expected_max_ms * 2.0,
+        'expected_first_max_ms': FIRST_QUERY_MAX_MS,
         'concurrency': max(
             (int(item.get('client', 1)) for item in attempts),
             default=1,
@@ -916,6 +918,8 @@ def summarize_attempts(
     summary['passed'] = bool(
         len(completed) == len(attempts)
         and violations == 0
+        and first
+        and max(first) <= FIRST_QUERY_MAX_MS
         and warm
         and statistics.median(warm) <= case.expected_max_ms
         and percentile(warm, 0.95) <= case.expected_max_ms * 2.0
@@ -1279,6 +1283,7 @@ def collect_environment(
     ]['qualified']
     environment['qualified'] = (
         environment['generation_qualified']
+        and environment['query_metadata_qualified']
         and environment['planner_qualified']
     )
     return environment
