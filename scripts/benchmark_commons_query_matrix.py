@@ -16,6 +16,7 @@ from typing import Any
 
 
 DEFAULT_OUTPUT = Path('/tmp/ii42-commons-query-matrix.json')
+APPLICATION_NAME = 'ii42_commons_query_matrix'
 DEFAULT_QUERY = 'consumer privacy data deletion rights'
 ARXIV_QUERY = 'graph neural network optimization'
 PUBMED_QUERY = 'cancer immunotherapy survival'
@@ -30,6 +31,7 @@ class BenchmarkCase:
     name: str
     sql: str
     expected_max_ms: float
+    oracle_sql: str | None = None
 
 
 def parse_args() -> argparse.Namespace:
@@ -95,6 +97,7 @@ def run_psql(
         capture_output=True,
         timeout=timeout_seconds,
         check=False,
+        env={**os.environ, 'PGAPPNAME': APPLICATION_NAME},
     )
 
 
@@ -106,6 +109,17 @@ def query_json(args: argparse.Namespace, sql_text: str) -> Any:
     if len(lines) != 1:
         raise RuntimeError(f'expected one JSON row, got {lines!r}')
     return json.loads(lines[0])
+
+
+def filter_oracle_sql(table_name: str, violation_sql: str) -> str:
+    regclass_literal(table_name)
+    return f"""
+    SELECT json_build_object(
+        'allowed_documents', count(*)::bigint
+    )
+    FROM ONLY {table_name} AS source
+    WHERE NOT ({violation_sql});
+    """
 
 
 def resolve_pubmed_index(args: argparse.Namespace) -> tuple[str, str]:
@@ -140,8 +154,10 @@ def timed_search_case(
     violation_sql: str = 'FALSE',
     expected_max_ms: float,
 ) -> BenchmarkCase:
+    oracle_sql = None
     if table_name is not None:
         regclass_literal(table_name)
+        oracle_sql = filter_oracle_sql(table_name, violation_sql)
         summary_sql = f"""
         SELECT
             count(*)::bigint AS hits,
@@ -176,7 +192,7 @@ def timed_search_case(
     )
     FROM started CROSS JOIN summary;
     """
-    return BenchmarkCase(name, sql_text, expected_max_ms)
+    return BenchmarkCase(name, sql_text, expected_max_ms, oracle_sql)
 
 
 def field_search(
@@ -556,6 +572,7 @@ def percentile(values: list[float], fraction: float) -> float:
 def summarize_attempts(
     case: BenchmarkCase,
     attempts: list[dict[str, Any]],
+    oracle: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     completed = [
         item for item in attempts if item.get('status') == 'completed'
@@ -571,6 +588,27 @@ def summarize_attempts(
         'violations': violations,
         'passed': False,
     }
+    if oracle is not None:
+        expected = int(oracle['allowed_documents'])
+        traces = [
+            item.get('ii42_trace')
+            for item in completed
+            if isinstance(item.get('ii42_trace'), dict)
+        ]
+        observed = [
+            int(trace['allowed_documents'])
+            for trace in traces
+            if trace.get('allowed_documents') is not None
+        ]
+        oracle = {
+            **oracle,
+            'native_allowed_documents': observed,
+            'passed': bool(
+                len(observed) == len(completed)
+                and all(value == expected for value in observed)
+            ),
+        }
+        summary['filter_oracle'] = oracle
     if elapsed:
         summary['first_ms'] = elapsed[0]
         summary['warm'] = {
@@ -586,6 +624,7 @@ def summarize_attempts(
         and violations == 0
         and warm
         and statistics.median(warm) <= case.expected_max_ms
+        and (oracle is None or oracle['passed'])
     )
     return summary
 
@@ -595,6 +634,9 @@ def run_case(
     case: BenchmarkCase,
 ) -> dict[str, Any]:
     attempts: list[dict[str, Any]] = []
+    oracle = None
+    if case.oracle_sql is not None:
+        oracle = query_json(args, case.oracle_sql)
     sql_text = (
         f"SET statement_timeout = '{args.timeout_ms}ms';\n"
         + case.sql
@@ -647,7 +689,7 @@ def run_case(
             'wall_ms': wall_ms,
         })
         attempts.append(payload)
-    return summarize_attempts(case, attempts)
+    return summarize_attempts(case, attempts, oracle)
 
 
 def collect_environment(
@@ -747,7 +789,7 @@ def collect_environment(
 def active_sessions(args: argparse.Namespace) -> list[dict[str, Any]]:
     return query_json(
         args,
-        """
+        f"""
         SELECT COALESCE(json_agg(row_to_json(active)), '[]'::json)
         FROM (
             SELECT
@@ -761,6 +803,7 @@ def active_sessions(args: argparse.Namespace) -> list[dict[str, Any]]:
             WHERE datname = current_database()
               AND pid <> pg_backend_pid()
               AND state <> 'idle'
+              AND application_name = {sql_literal(APPLICATION_NAME)}
             ORDER BY query_start
         ) AS active;
         """,

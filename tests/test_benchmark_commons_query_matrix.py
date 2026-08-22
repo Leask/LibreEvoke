@@ -73,6 +73,36 @@ def test_matrix_uses_exact_subset_filter_contract() -> None:
     assert 'source.publish_date_end_bound < 20240101' in partial_date.sql
     assert "unnest(source.categories)" in category.sql
     assert "'violations'" in category.sql
+    assert category.oracle_sql is not None
+    assert 'count(*)::bigint' in category.oracle_sql
+    assert 'NOT EXISTS' in category.oracle_sql
+
+
+def test_filter_oracle_rejects_native_membership_mismatch() -> None:
+    module = load_module()
+    case = module.BenchmarkCase(
+        'example',
+        'SELECT 1',
+        100.0,
+        'SELECT 2',
+    )
+    summary = module.summarize_attempts(
+        case,
+        [{
+            'status': 'completed',
+            'elapsed_ms': 80.0,
+            'violations': 0,
+            'ii42_trace': {'allowed_documents': '1'},
+        }],
+        {'allowed_documents': 2},
+    )
+
+    assert summary['filter_oracle'] == {
+        'allowed_documents': 2,
+        'native_allowed_documents': [1],
+        'passed': False,
+    }
+    assert summary['passed'] is False
 
 
 def test_relation_names_are_restricted() -> None:
@@ -137,3 +167,18 @@ def test_runner_records_backend_local_query_trace(monkeypatch) -> None:
     assert result['attempts'][0]['ii42_trace'] == {
         'query_route': 'forward_rows',
     }
+
+
+def test_psql_sessions_use_a_distinct_application_name(monkeypatch) -> None:
+    module = load_module()
+    args = SimpleNamespace(psql='psql', dsn='dbname=example')
+    observed = {}
+
+    def fake_run(*command, **kwargs):
+        observed.update(kwargs)
+        return SimpleNamespace(returncode=0, stdout='', stderr='')
+
+    monkeypatch.setattr(module.subprocess, 'run', fake_run)
+    module.run_psql(args, 'SELECT 1')
+
+    assert observed['env']['PGAPPNAME'] == module.APPLICATION_NAME
