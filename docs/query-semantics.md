@@ -331,6 +331,13 @@ ordered reference stream when a dense membership directory would cost more.
 This directory is exact query metadata, not accelerator score authority; the
 approximate accelerator cannot satisfy an exact continuation proof.
 
+The filtered direct-flat route retains a query-local cache only for selected
+superblock record addresses. This avoids repeating page-native super-reference
+searches when several competitive fine blocks belong to the same query term and
+superblock. It is not a score cache or an alternate authority: exact impacts
+still come from the canonical packed record, and the cache is generation-pinned,
+bounded by the existing statement work limit, and released with the query.
+
 The scorer accumulates only matching documents, so `k` is selected inside the
 filtered corpus rather than globally and then reduced by `WHERE`. Broad
 predicates normally terminate through the bounded ranked-prefix proof and do

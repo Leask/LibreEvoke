@@ -281,6 +281,26 @@ path. This closes the representation and local execution oracle, but not CQ-3:
 the new format still requires a Shadow-scale I/O and latency qualification
 before it can become the broad-filter product route.
 
+The first Shadow physical A/B also passes. A fresh 500,000-document PubMed
+field-aware root occupied 2.68 GiB and was tested with one fixed 45-atom query
+and dispersed filters admitting 2,893, 47,371, and 236,787 documents. The
+direct-flat exact route originally discarded its already bounded selected-
+superblock address cache, so exact record scoring repeated page-native
+super-reference searches for every competitive block. Retaining that cache
+does not change membership, bounds, impacts, or record scoring; its capacity
+remains bounded by semantic runs times allowed superblocks under the existing
+64 MiB statement work limit.
+
+Warm p50 latency fell from 1,076.9/2,777.6/1,807.8 ms to
+610.7/1,134.7/973.0 ms for the 0.6%/10%/50% filters, respectively. All 150
+top-50 ranks, document ordinals, and double-precision scores were identical,
+as were scored/skipped blocks and examined postings. Thirty consecutive 10%
+filter queries in one Shadow backend held RSS between approximately 323 and
+327 MiB rather than growing with query count. The staged lifecycle passed
+56/56 gates. This validates the physical direction at medium scale, but full
+production PubMed publication, route selection, and the Commons matrix remain
+open before CQ-3 can close.
+
 #### CQ-4: Close cold-start and residency gaps
 
 - [ ] Define accelerator-ready separately from query-warm. Auto-preload must
