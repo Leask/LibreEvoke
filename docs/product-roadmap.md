@@ -650,6 +650,19 @@ Commons library suite passed. This closes the deployment-tooling gap, not the
 Elm host gate: the production-size heap rewrite still requires a declared
 maintenance window after Shadow qualification.
 
+A clean detached macOS package smoke at commit `2a3bebaf` also validates the
+new release-identity gate against real artifacts. Homebrew currently exposes
+ONNX Runtime 1.29.0, so the first build correctly refused to violate the 1.26.0
+product pin. Installing the checksum-locked 1.26.0 archive under `/tmp` and
+selecting only its pkg-config file produced a valid 0.2.4 package without
+changing the system runtime. All fourteen staged and installed milestone-model
+files matched, including manifest SHA-256
+`419e3521eff91bdca149d7014dc71a5cd9538d6904854849056f4f327dd30364`.
+The complete binding deliberately remained red because the local installed
+`ii42.dylib` and install SQL predate that package. CQ-8 must replace those files
+from one qualified package and recreate the product catalogs; it must not relax
+the runtime pin or treat the matching model alone as a completed deployment.
+
 ### Stop and Escalation Conditions
 
 - Stop before swap on any filter mismatch, timeout, unbounded RSS, catalog and
