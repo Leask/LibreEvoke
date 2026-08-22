@@ -447,6 +447,11 @@ def validate_qualification_evidence(
             'qualification evidence must contain concurrency 1, 4, and 8; '
             f'got {sorted(observed_concurrency)}'
         )
+    if len(identities) != len(REQUIRED_CONCURRENCIES):
+        raise ValueError(
+            'qualification evidence must contain exactly one matrix for '
+            'each concurrency 1, 4, and 8'
+        )
     if (
         len(generation_ids) != 1
         or not REQUIRED_SERIAL_RANK_ORACLE_CASES.issubset(

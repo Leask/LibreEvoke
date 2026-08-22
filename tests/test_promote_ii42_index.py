@@ -101,6 +101,19 @@ def test_qualification_rejects_missing_concurrency(tmp_path) -> None:
         module.validate_qualification_evidence(paths, index_name)
 
 
+def test_qualification_rejects_duplicate_concurrency(tmp_path) -> None:
+    module = load_module()
+    index_name = 'commons.pubmed_candidate'
+    paths = [
+        matrix(tmp_path / f'c{concurrency}.json', concurrency, index_name)
+        for concurrency in (1, 4, 8)
+    ]
+    paths.append(matrix(tmp_path / 'c8-copy.json', 8, index_name))
+
+    with pytest.raises(ValueError, match='exactly one matrix'):
+        module.validate_qualification_evidence(paths, index_name)
+
+
 def test_qualification_rejects_older_matrix_contract(tmp_path) -> None:
     module = load_module()
     index_name = 'commons.pubmed_candidate'
