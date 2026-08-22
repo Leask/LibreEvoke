@@ -340,6 +340,23 @@ must compare accumulated and summarized residual routes with the same query
 set before this item can close; a small-corpus metric match does not justify a
 silent approximation on PubMed-scale residual competition.
 
+The source audit also identifies one exact bounded alternative that must be
+tested before accepting the approximate summary. Every residual posting run is
+ordered by document slot, and the current accumulated path visits terms and
+runs in a deterministic order. A document-at-a-time min-heap over those runs
+can therefore form each document's complete residual score in the same
+contribution order, offer that score directly to the existing bounded top-k,
+and discard it before advancing. This removes both
+`float[document_count]` and the final corpus scan while retaining exact
+candidate selection, with state proportional to residual run count plus
+candidate capacity. Reusing the existing linear `next_document` cursor scan is
+not acceptable at scale because it changes the removed memory cost into
+`O(distinct_documents * residual_runs)` comparisons. Promotion requires a
+bit-identical small-root oracle, full-root work/RSS telemetry, and latency no
+worse than the accumulated implementation where that implementation fits. If
+the exact merge is slower or cannot preserve float/tie behavior, the bounded
+summary remains experimental rather than becoming a silent product default.
+
 `CQ-7A` passed on 2026-08-22. Every page-native and shared-resident scorer call
 now increments a saturating `visibility_rank_attempts` counter. Physical work
 from each page-native attempt was already accumulated; the trace now also
