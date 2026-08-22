@@ -45327,6 +45327,41 @@ ii42_am_prepare_page_native_filtered_search_state_at_root(
                 &cleanup->document_lengths_lease
             );
         }
+        else
+        {
+            ii42_am_meta_page resident_meta;
+            ii42_segment_read_root resident_root;
+
+            /*
+             * Predicate resolution pins one immutable root before entering
+             * the scorer.  Reuse current-root shared projections when that
+             * root is still current; otherwise keep the pinned-root fallback
+             * rather than attaching state from a different generation.
+             */
+            ii42_am_read_meta(indexRelation, &resident_meta);
+            if (ii42_am_meta_uses_convergent_segment_storage(
+                    &resident_meta) &&
+                ii42_am_segment_read_root_from_meta(
+                    &resident_meta,
+                    &resident_root) == II42_OK &&
+                resident_root.root_id == fixed_root->root_id &&
+                ii42_segment_object_ref_equal(
+                    &resident_root.manifest,
+                    &fixed_root->manifest))
+            {
+                ii42_am_attach_page_native_validation_bitmap(
+                    indexRelation,
+                    &resident_meta,
+                    cleanup
+                );
+                ii42_am_attach_page_native_document_lengths(
+                    indexRelation,
+                    &resident_meta,
+                    &cleanup->context,
+                    &cleanup->document_lengths_lease
+                );
+            }
+        }
         effective_query_ids = query_ids;
         effective_query_tokens = query_tokens;
         effective_query_prefixes = query_prefixes;

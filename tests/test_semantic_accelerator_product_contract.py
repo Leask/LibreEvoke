@@ -359,6 +359,19 @@ def test_residual_lexical_candidates_use_the_product_bm25_score() -> None:
     assert '&cleanup->document_lengths_lease' in AM
 
 
+def test_fixed_root_filter_reuses_only_same_generation_shared_lengths() -> None:
+    for required in (
+        'resident_root.root_id == fixed_root->root_id',
+        'ii42_segment_object_ref_equal(',
+        '&resident_root.manifest,',
+        '&fixed_root->manifest',
+        'ii42_am_attach_page_native_document_lengths(',
+        '&resident_meta,',
+        '&cleanup->document_lengths_lease',
+    ):
+        assert required in AM
+
+
 def test_scope_format_upgrade_uses_existing_maintenance_lifecycle() -> None:
     assert '#define II42_SCOPE_CURRENT_VERSION 5U' in SCOPE_HEADER
     assert 'ii42_scope_header_is_current(&scope_header)' in AM
