@@ -358,6 +358,17 @@ query-metadata warmth. macOS build, C unit tests, 50 focused contracts, product
 inventory, and a staged shared-preload lifecycle closure pass. Shadow cold and
 concurrent first-query qualification remains required before closing CQ-4.
 
+A current-format 183 MiB FIQA root now also passes the isolated restart and
+concurrent-first-query check. With `auto_preload = 100`, a fast PostgreSQL
+restart restored a valid same-root warm marker, `query_metadata_warm = true`,
+and 22 warmed query-metadata pages before any application query. Eight
+simultaneous first queries all completed in 0.65--0.69 seconds. The shared
+runtime reported eight successes, zero failures, two model-session loads, six
+session-cache hits, a maximum queue depth of six, and no backend model loading;
+subsequent queries stabilized at 26--37 ms. This proves the local scheduler and
+shared-runtime contract, but not the production-size page-cache bound or the
+144/160/176 GiB Shadow arena choice.
+
 #### CQ-5: Restore PostgreSQL metadata planning health
 
 - [ ] Run targeted `ANALYZE` on the Commons filter columns and confirm normal
