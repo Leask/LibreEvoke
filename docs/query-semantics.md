@@ -272,12 +272,14 @@ A cold query reads the compact child directly when that projection is absent,
 so it does not scan the full document COW stream. Linked L0 and older roots keep
 the same exact membership through the checked document-stream fallback.
 
-Filtered scoring deliberately bypasses the term-major resident fold. Although a
-resident-fold bitmap intersection is exact, opening its query-term cluster
-metadata before applying a statement-local bitmap performed more work than the
-page-native forward route on selective production filters. The resident fold
-therefore remains the unfiltered peak path; predicate-defined top-k uses the
-same checked root and page-native forward scorer.
+The default bounded-approximate filtered scorer deliberately bypasses the
+term-major resident fold. Although a resident-fold bitmap intersection is
+exact, opening its query-term cluster metadata before applying a statement-
+local bitmap performed more work than the page-native forward route on
+selective production filters. The resident fold therefore remains the
+unfiltered peak path. Predicate-defined top-k uses the same checked root and
+chooses a forward-row/transpose accelerator view or the exact filtered BMP
+path described below; it does not globally rank and then post-filter.
 
 For `auto_preload > 0`, the existing preload worker prepares a shared projection
 of this directory for large page-native generations after restart. A resident

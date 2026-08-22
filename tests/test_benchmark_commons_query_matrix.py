@@ -307,7 +307,17 @@ def test_environment_records_planner_health(monkeypatch) -> None:
     captured = {}
 
     def fake_query_json(args, sql_text):
-        captured['sql'] = sql_text
+        captured.setdefault('sql', []).append(sql_text)
+        if 'ii42_index_generation_status_internal' in sql_text:
+            return {
+                'generation_id': '1/2/3',
+                'health': 'ok',
+                'valid': True,
+                'runtime_contract_matches': True,
+                'accelerator_state': 'ready',
+                'forward_complete': True,
+                'builder_policy_id': 7,
+            }
         return {'ok': True}
 
     monkeypatch.setattr(module, 'query_json', fake_query_json)
@@ -317,11 +327,48 @@ def test_environment_records_planner_health(monkeypatch) -> None:
         'explicit',
     )
 
-    assert result == {'ok': True}
-    assert "'autovacuum'" in captured['sql']
-    assert "'default_statistics_target'" in captured['sql']
-    assert "'track_counts'" in captured['sql']
-    assert "'reltuples'" in captured['sql']
-    assert "'filter_stats'" in captured['sql']
-    assert "'publish_date_end_bound'" in captured['sql']
-    assert "'policy_ca_doc_id'" in captured['sql']
+    assert result['ok'] is True
+    assert result['qualified'] is True
+    assert len(result['indexes']) == 9
+    environment_sql = captured['sql'][0]
+    assert "'autovacuum'" in environment_sql
+    assert "'default_statistics_target'" in environment_sql
+    assert "'track_counts'" in environment_sql
+    assert "'reltuples'" in environment_sql
+    assert "'filter_stats'" in environment_sql
+    assert "'publish_date_end_bound'" in environment_sql
+    assert "'policy_ca_doc_id'" in environment_sql
+
+
+def test_environment_records_stale_index_without_hiding_failure(
+    monkeypatch,
+) -> None:
+    module = load_module()
+    status_calls = 0
+
+    def fake_query_json(args, sql_text):
+        nonlocal status_calls
+        if 'ii42_index_generation_status_internal' not in sql_text:
+            return {}
+        status_calls += 1
+        if status_calls == 1:
+            raise RuntimeError('invalid serialized format')
+        return {
+            'generation_id': '1/2/3',
+            'health': 'ok',
+            'valid': True,
+            'runtime_contract_matches': True,
+            'accelerator_state': 'ready',
+            'forward_complete': True,
+            'builder_policy_id': 7,
+        }
+
+    monkeypatch.setattr(module, 'query_json', fake_query_json)
+    result = module.collect_environment(
+        SimpleNamespace(),
+        'commons.data_pubmed__title_abstract__current_next_idx',
+        'explicit',
+    )
+
+    assert result['qualified'] is False
+    assert sum('error' in status for status in result['indexes'].values()) == 1

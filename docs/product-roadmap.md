@@ -188,6 +188,17 @@ Completion gate: selective filters do less ranking work than unfiltered search;
 broad filters remain bounded; repeated mixed queries show stable RSS and no
 backend-local index-sized state.
 
+Architectural decision: filtering must be a first-class input to the scorer,
+not a post-filter over a global ranked prefix. The current exact-BMP product
+slice implements that interface with root-stable document membership, allowed
+b16/superblock sets, adaptive fine-block membership, exact signed bounds, and
+kth-score block pruning. It remains under the existing root, accelerator,
+worker, WAL, retirement, and reclamation authority. The remaining CQ-3 work is
+full-root physical qualification and route promotion, not another persistent
+filter artifact or lifecycle. The small-set forward scorer and the ordered-
+range ranked-prefix proof remain specialized routes; neither is the general
+medium/broad-filter solution.
+
 Interim Shadow evidence: the CA document scope stress case exposed an
 insufficient transpose followed by an unnecessary exact posting scan. Route
 selection now uses the accelerator publication's retained-document cap, and
@@ -532,11 +543,15 @@ title, and system-chunk indexes, but rejects the summaries for arXiv, PubMed,
 CA title/chunks, TX chunks, and WA chunks as an invalid serialized format.
 An arXiv product query still completed, while the PubMed unfiltered probe did
 not complete within a five-second diagnostic timeout. The matrix environment
-snapshot intentionally fails closed on this mixed-format state. Do not add a
-permanent parser fallback merely to make status green: after Shadow qualifies
-the current root, republish or rebuild these six Elm roots under the same
-product lifecycle, then repeat the complete matrix before removing transition
-support.
+snapshot intentionally fails closed on this mixed-format state. Elm also lacks
+the catalog entry for `ii42_query_trace_internal()` even though the installed
+same-version SQL file declares it. Replacing SQL and the binary under an
+unchanged extension version does not update PostgreSQL's extension catalog and
+is not a valid staged deployment. Do not add a permanent parser fallback or an
+ad hoc function merely to make status green: after Shadow qualifies the current
+root, use one explicit catalog/package transition, republish or rebuild these
+six Elm roots under the same product lifecycle, then repeat the complete
+matrix before removing transition support.
 
 ### Stop and Escalation Conditions
 

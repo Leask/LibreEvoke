@@ -1003,20 +1003,8 @@ def collect_environment(
         'commons.data_policy_wa_chunks__content__bm25_idx',
         'commons.sys_chunks__content__bm25_idx',
     ]
-    values = ','.join(
-        f'({sql_literal(index_name)})' for index_name in indexes
-    )
     sql_text = f"""
-    WITH wanted(index_name) AS (VALUES {values}),
-    statuses AS (
-        SELECT
-            wanted.index_name,
-            ii42_index_generation_status_internal(
-                wanted.index_name::regclass
-            )::jsonb AS status
-        FROM wanted
-    ),
-    settings AS (
+    WITH settings AS (
         SELECT jsonb_object_agg(name, setting ORDER BY name) AS value
         FROM pg_settings
         WHERE name IN (
@@ -1102,30 +1090,64 @@ def collect_environment(
         'pubmed_index_source', {sql_literal(pubmed_source)},
         'settings', (SELECT value FROM settings),
         'table_stats', (SELECT value FROM table_stats),
-        'filter_stats', (SELECT value FROM filter_stats),
-        'indexes', (
-            SELECT jsonb_object_agg(
-                index_name,
-                jsonb_build_object(
-                    'generation_id', status ->> 'generation_id',
-                    'health', status ->> 'health',
-                    'valid', status -> 'valid',
-                    'runtime_contract_matches',
-                        status -> 'runtime_contract_matches',
-                    'accelerator_state',
-                        status #>> '{{semantic_accelerator,state}}',
-                    'forward_complete',
-                        status #> '{{semantic_accelerator,forward_complete}}',
-                    'builder_policy_id',
-                        status #> '{{semantic_accelerator,builder_policy_id}}'
-                )
-                ORDER BY index_name
-            )
-            FROM statuses
-        )
+        'filter_stats', (SELECT value FROM filter_stats)
     );
     """
-    return query_json(args, sql_text)
+    environment = query_json(args, sql_text)
+    environment['indexes'] = {}
+    for index_name in indexes:
+        try:
+            environment['indexes'][index_name] = collect_index_status(
+                args,
+                index_name,
+            )
+        except RuntimeError as exc:
+            environment['indexes'][index_name] = {'error': str(exc)}
+    environment['qualified'] = all(
+        index_status_qualified(status)
+        for status in environment['indexes'].values()
+    )
+    return environment
+
+
+def collect_index_status(
+    args: argparse.Namespace,
+    index_name: str,
+) -> dict[str, Any]:
+    sql_text = f"""
+    WITH source AS (
+        SELECT ii42_index_generation_status_internal(
+            {regclass_literal(index_name)}
+        )::jsonb AS status
+    )
+    SELECT json_build_object(
+        'generation_id', status ->> 'generation_id',
+        'health', status ->> 'health',
+        'valid', status -> 'valid',
+        'runtime_contract_matches', status -> 'runtime_contract_matches',
+        'accelerator_state', status #>> '{{semantic_accelerator,state}}',
+        'forward_complete',
+            status #> '{{semantic_accelerator,forward_complete}}',
+        'builder_policy_id',
+            status #> '{{semantic_accelerator,builder_policy_id}}'
+    )
+    FROM source;
+    """
+    result = query_json(args, sql_text)
+    if not isinstance(result, dict):
+        raise RuntimeError(f'invalid status result for {index_name}')
+    return result
+
+
+def index_status_qualified(status: dict[str, Any]) -> bool:
+    return (
+        'error' not in status
+        and status.get('valid') is True
+        and status.get('health') == 'ok'
+        and status.get('runtime_contract_matches') is True
+        and status.get('accelerator_state') == 'ready'
+        and status.get('forward_complete') is True
+    )
 
 
 def active_sessions(args: argparse.Namespace) -> list[dict[str, Any]]:
@@ -1191,6 +1213,7 @@ def main() -> int:
     output['passed'] = bool(
         output['cases']
         and all(case['passed'] for case in output['cases'])
+        and output['environment'].get('qualified') is True
         and not output['active_sessions_after']
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
