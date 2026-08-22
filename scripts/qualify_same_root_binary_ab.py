@@ -1,0 +1,521 @@
+#!/usr/bin/env python3
+"""Run an II42 same-root binary A/B in a private mount namespace."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any, Sequence
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--data-dir', type=Path, required=True)
+    parser.add_argument('--socket-dir', type=Path, required=True)
+    parser.add_argument('--port', type=int, required=True)
+    parser.add_argument('--database', default='postgres')
+    parser.add_argument('--postgres-user', default='postgres')
+    parser.add_argument('--pg-config', default='pg_config')
+    parser.add_argument('--pg-ctl', default='pg_ctl')
+    parser.add_argument('--psql', default='psql')
+    parser.add_argument('--baseline-binary', type=Path, required=True)
+    parser.add_argument('--candidate-binary', type=Path, required=True)
+    parser.add_argument('--setup-sql', type=Path, required=True)
+    parser.add_argument('--run-sql', type=Path, required=True)
+    parser.add_argument('--compare-sql', type=Path, required=True)
+    parser.add_argument('--baseline-route', default='full_baseline')
+    parser.add_argument('--candidate-route', default='full_candidate')
+    parser.add_argument('--output-dir', type=Path, required=True)
+    parser.add_argument(
+        '--guard-pid-file',
+        type=Path,
+        help='Postmaster PID file that must remain unchanged during the A/B.',
+    )
+    parser.add_argument(
+        '--leave-running',
+        choices=('baseline', 'stopped'),
+        default='baseline',
+    )
+    parser.add_argument(
+        '--command-timeout-seconds',
+        type=int,
+        default=3600,
+    )
+    parser.add_argument('--dry-run', action='store_true')
+    return parser.parse_args()
+
+
+def run_command(
+    command: Sequence[str],
+    *,
+    timeout: int | None = None,
+    check: bool = True,
+    stdout: Any = subprocess.PIPE,
+    stderr: Any = subprocess.PIPE,
+) -> subprocess.CompletedProcess[str]:
+    result = subprocess.run(
+        list(command),
+        text=True,
+        stdout=stdout,
+        stderr=stderr,
+        timeout=timeout,
+        check=False,
+    )
+    if check and result.returncode != 0:
+        rendered = ' '.join(command)
+        message = result.stderr.strip() or result.stdout.strip()
+        raise RuntimeError(f'command failed ({rendered}): {message}')
+    return result
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open('rb') as source:
+        while chunk := source.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def read_guard_pid(path: Path) -> int:
+    result = run_command(
+        ['sudo', '-n', 'head', '-n', '1', str(path)]
+    )
+    pid = int(result.stdout.strip())
+    if pid <= 1:
+        raise RuntimeError(f'invalid guarded postmaster PID: {pid}')
+    return pid
+
+
+def postgres_admin_command(
+    args: argparse.Namespace,
+    *command: str,
+) -> list[str]:
+    return [
+        'sudo',
+        '-n',
+        '-u',
+        args.postgres_user,
+        '--',
+        *command,
+    ]
+
+
+def pg_ctl_command(
+    args: argparse.Namespace,
+    *command: str,
+) -> list[str]:
+    return postgres_admin_command(
+        args,
+        args.pg_ctl,
+        '-D',
+        str(args.data_dir),
+        *command,
+    )
+
+
+def psql_command(args: argparse.Namespace, *command: str) -> list[str]:
+    return [
+        args.psql,
+        '-X',
+        '-v',
+        'ON_ERROR_STOP=1',
+        '-h',
+        str(args.socket_dir),
+        '-p',
+        str(args.port),
+        '-d',
+        args.database,
+        *command,
+    ]
+
+
+def namespace_start_command(
+    args: argparse.Namespace,
+    binary: Path,
+    library_target: Path,
+) -> list[str]:
+    script = """
+set -eu
+mount --bind "$1" "$2"
+exec runuser -u "$3" -- "$4" -D "$5" \
+    -o "-k $6 -p $7" -w start
+""".strip()
+    return [
+        'sudo',
+        '-n',
+        'unshare',
+        '--mount',
+        '--propagation',
+        'private',
+        '--fork',
+        'sh',
+        '-ceu',
+        script,
+        'sh',
+        str(binary),
+        str(library_target),
+        args.postgres_user,
+        args.pg_ctl,
+        str(args.data_dir),
+        str(args.socket_dir),
+        str(args.port),
+    ]
+
+
+def server_running(args: argparse.Namespace) -> bool:
+    result = run_command(
+        pg_ctl_command(args, 'status'),
+        check=False,
+    )
+    return result.returncode == 0
+
+
+def stop_server(args: argparse.Namespace) -> None:
+    if not server_running(args):
+        return
+    run_command(
+        pg_ctl_command(args, '-m', 'fast', '-w', 'stop'),
+        timeout=args.command_timeout_seconds,
+    )
+
+
+def query_scalar(args: argparse.Namespace, sql: str) -> str:
+    result = run_command(
+        psql_command(args, '-qAt', '-c', sql),
+        timeout=args.command_timeout_seconds,
+    )
+    lines = [line for line in result.stdout.splitlines() if line.strip()]
+    if len(lines) != 1:
+        raise RuntimeError(f'expected one scalar row, got {lines!r}')
+    return lines[0]
+
+
+def assert_endpoint_identity(args: argparse.Namespace) -> None:
+    identity = query_scalar(
+        args,
+        "SELECT current_setting('data_directory') || '|' || "
+        "current_setting('port')",
+    )
+    data_dir, separator, port = identity.rpartition('|')
+    if separator != '|' or int(port) != args.port:
+        raise RuntimeError(f'unexpected isolated endpoint identity: {identity}')
+    if Path(data_dir).resolve() != args.data_dir:
+        raise RuntimeError(
+            'isolated endpoint uses the wrong data directory: '
+            f'expected={args.data_dir}, actual={data_dir}'
+        )
+
+
+def assert_no_active_build(args: argparse.Namespace) -> None:
+    active = int(
+        query_scalar(
+            args,
+            'SELECT count(*) FROM pg_stat_progress_create_index',
+        )
+    )
+    if active != 0:
+        raise RuntimeError(
+            f'refusing binary A/B while {active} index build(s) are active'
+        )
+
+
+def isolated_postmaster_pid(args: argparse.Namespace) -> int:
+    result = run_command(
+        postgres_admin_command(
+            args,
+            'head',
+            '-n',
+            '1',
+            str(args.data_dir / 'postmaster.pid'),
+        )
+    )
+    pid = int(result.stdout.strip())
+    if pid <= 1:
+        raise RuntimeError(f'invalid isolated postmaster PID: {pid}')
+    return pid
+
+
+def namespace_binary_hash(
+    args: argparse.Namespace,
+    pid: int,
+    library_target: Path,
+) -> str:
+    namespaced_path = Path(f'/proc/{pid}/root') / library_target.relative_to('/')
+    result = run_command(
+        ['sudo', '-n', 'sha256sum', str(namespaced_path)]
+    )
+    return result.stdout.split()[0]
+
+
+def start_server(
+    args: argparse.Namespace,
+    binary: Path,
+    expected_hash: str,
+    library_target: Path,
+) -> int:
+    run_command(
+        namespace_start_command(args, binary, library_target),
+        timeout=args.command_timeout_seconds,
+    )
+    pid = isolated_postmaster_pid(args)
+    actual_hash = namespace_binary_hash(args, pid, library_target)
+    if actual_hash != expected_hash:
+        stop_server(args)
+        raise RuntimeError(
+            'isolated PostgreSQL loaded the wrong II42 binary: '
+            f'expected={expected_hash}, actual={actual_hash}'
+        )
+    assert_endpoint_identity(args)
+    return pid
+
+
+def run_sql_file(
+    args: argparse.Namespace,
+    path: Path,
+    output_path: Path,
+    *,
+    route: str | None = None,
+) -> None:
+    command = psql_command(args)
+    if route is not None:
+        command.extend(['--set', f'route={route}'])
+    command.extend(['--file', str(path)])
+    with output_path.open('w', encoding='utf-8') as output:
+        result = run_command(
+            command,
+            timeout=args.command_timeout_seconds,
+            check=False,
+            stdout=output,
+        )
+    if result.stderr:
+        error_path = output_path.with_suffix(output_path.suffix + '.stderr')
+        error_path.write_text(result.stderr, encoding='utf-8')
+    if result.returncode != 0:
+        raise RuntimeError(
+            f'SQL file failed ({path}); see {output_path} and its stderr log'
+        )
+
+
+def validate_file(path: Path, label: str) -> Path:
+    resolved = path.expanduser().resolve(strict=True)
+    if not resolved.is_file():
+        raise ValueError(f'{label} is not a regular file: {resolved}')
+    return resolved
+
+
+def validate_args(args: argparse.Namespace) -> None:
+    if args.port < 1 or args.port > 65535:
+        raise ValueError('--port must be between 1 and 65535')
+    if args.command_timeout_seconds < 1:
+        raise ValueError('--command-timeout-seconds must be positive')
+    args.data_dir = args.data_dir.expanduser().resolve(strict=True)
+    args.socket_dir = args.socket_dir.expanduser().resolve(strict=True)
+    args.baseline_binary = validate_file(
+        args.baseline_binary,
+        'baseline binary',
+    )
+    args.candidate_binary = validate_file(
+        args.candidate_binary,
+        'candidate binary',
+    )
+    args.setup_sql = validate_file(args.setup_sql, 'setup SQL')
+    args.run_sql = validate_file(args.run_sql, 'run SQL')
+    args.compare_sql = validate_file(args.compare_sql, 'compare SQL')
+    if args.guard_pid_file is not None:
+        args.guard_pid_file = Path(
+            os.path.abspath(args.guard_pid_file.expanduser())
+        )
+        run_command(
+            ['sudo', '-n', 'test', '-f', str(args.guard_pid_file)]
+        )
+        if args.guard_pid_file == args.data_dir / 'postmaster.pid':
+            raise ValueError(
+                '--guard-pid-file must identify a different PostgreSQL cluster'
+            )
+
+
+def main() -> int:
+    args = parse_args()
+    validate_args(args)
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+
+    pkglibdir = run_command([args.pg_config, '--pkglibdir']).stdout.strip()
+    library_target = Path(pkglibdir) / 'ii42.so'
+    if not library_target.is_file():
+        raise RuntimeError(f'installed II42 library is absent: {library_target}')
+
+    host_hash_before = sha256_file(library_target)
+    baseline_hash = sha256_file(args.baseline_binary)
+    candidate_hash = sha256_file(args.candidate_binary)
+    if baseline_hash == candidate_hash:
+        raise RuntimeError('baseline and candidate binaries are identical')
+
+    guard_pid_before = (
+        read_guard_pid(args.guard_pid_file)
+        if args.guard_pid_file is not None
+        else None
+    )
+    manifest: dict[str, Any] = {
+        'started_at_epoch': time.time(),
+        'data_dir': str(args.data_dir),
+        'socket_dir': str(args.socket_dir),
+        'port': args.port,
+        'database': args.database,
+        'library_target': str(library_target),
+        'host_hash_before': host_hash_before,
+        'baseline_hash': baseline_hash,
+        'candidate_hash': candidate_hash,
+        'guard_pid_before': guard_pid_before,
+        'leave_running': args.leave_running,
+        'dry_run': args.dry_run,
+    }
+    manifest_path = args.output_dir / 'manifest.json'
+
+    if args.dry_run:
+        manifest['baseline_start_command'] = namespace_start_command(
+            args,
+            args.baseline_binary,
+            library_target,
+        )
+        manifest['candidate_start_command'] = namespace_start_command(
+            args,
+            args.candidate_binary,
+            library_target,
+        )
+        manifest_path.write_text(
+            json.dumps(manifest, indent=2, sort_keys=True) + '\n',
+            encoding='utf-8',
+        )
+        return 0
+
+    original_running = server_running(args)
+    completed = False
+    failure: BaseException | None = None
+    cleanup_errors: list[str] = []
+    try:
+        if original_running:
+            assert_no_active_build(args)
+        stop_server(args)
+
+        start_server(
+            args,
+            args.baseline_binary,
+            baseline_hash,
+            library_target,
+        )
+        run_sql_file(
+            args,
+            args.setup_sql,
+            args.output_dir / 'setup.log',
+        )
+        run_sql_file(
+            args,
+            args.run_sql,
+            args.output_dir / 'baseline.log',
+            route=args.baseline_route,
+        )
+        stop_server(args)
+
+        start_server(
+            args,
+            args.candidate_binary,
+            candidate_hash,
+            library_target,
+        )
+        run_sql_file(
+            args,
+            args.run_sql,
+            args.output_dir / 'candidate.log',
+            route=args.candidate_route,
+        )
+        run_sql_file(
+            args,
+            args.compare_sql,
+            args.output_dir / 'comparison.log',
+        )
+        completed = True
+    except BaseException as exc:
+        failure = exc
+    finally:
+        try:
+            stop_server(args)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+            cleanup_errors.append(f'could not stop isolated PostgreSQL: {exc}')
+        if args.leave_running == 'baseline':
+            try:
+                start_server(
+                    args,
+                    args.baseline_binary,
+                    baseline_hash,
+                    library_target,
+                )
+            except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+                cleanup_errors.append(
+                    f'could not restore isolated baseline PostgreSQL: {exc}'
+                )
+
+        host_hash_after = sha256_file(library_target)
+        try:
+            guard_pid_after = (
+                read_guard_pid(args.guard_pid_file)
+                if args.guard_pid_file is not None
+                else None
+            )
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+            guard_pid_after = None
+            cleanup_errors.append(f'could not verify guarded postmaster: {exc}')
+        output_hashes = {
+            path.name: sha256_file(path)
+            for path in args.output_dir.iterdir()
+            if path.is_file() and path != manifest_path
+        }
+        manifest.update(
+            {
+                'completed': completed,
+                'finished_at_epoch': time.time(),
+                'host_hash_after': host_hash_after,
+                'guard_pid_after': guard_pid_after,
+                'cleanup_errors': cleanup_errors,
+                'failure': str(failure) if failure is not None else None,
+                'output_hashes': output_hashes,
+                'host_binary_unchanged': (
+                    host_hash_after == host_hash_before
+                ),
+                'guard_pid_unchanged': (
+                    guard_pid_before is None or
+                    guard_pid_after == guard_pid_before
+                ),
+            }
+        )
+        manifest_path.write_text(
+            json.dumps(manifest, indent=2, sort_keys=True) + '\n',
+            encoding='utf-8',
+        )
+        if host_hash_after != host_hash_before:
+            raise RuntimeError('host II42 binary changed during isolated A/B')
+        if (
+            guard_pid_before is not None and
+            guard_pid_after != guard_pid_before
+        ):
+            raise RuntimeError('guarded PostgreSQL postmaster changed during A/B')
+
+    if cleanup_errors:
+        raise RuntimeError('; '.join(cleanup_errors))
+    if failure is not None:
+        raise failure
+
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        raise SystemExit(main())
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
+        print(f'error: {exc}', file=sys.stderr)
+        raise SystemExit(1) from exc

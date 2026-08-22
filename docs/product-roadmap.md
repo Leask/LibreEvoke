@@ -333,6 +333,17 @@ convergent SAE lifecycle passed 56/56 gates. This is an admission fix, not the
 full-scale CQ-3 latency result; the production-sized Shadow root remains the
 required physical qualification.
 
+The full-root same-generation A/B is now guarded by a reproducible isolated
+runner. Baseline and candidate postmasters see their requested library through
+a private mount namespace; the host `$libdir` is never replaced. The runner
+refuses to stop a cluster with an active `CREATE INDEX`, verifies the isolated
+data directory, port, and namespaced binary hash after every start, and records
+the main Shadow postmaster PID plus host-library hash before and after the run.
+It restores the isolated baseline on success or failure and writes a hashed
+evidence manifest. A live Shadow dry run resolved the two frozen binaries and
+all three SQL artifacts without touching either PostgreSQL instance. Execution
+remains gated on completion of the full PubMed root.
+
 #### CQ-4: Close cold-start and residency gaps
 
 - [ ] Define accelerator-ready separately from query-warm. Auto-preload must

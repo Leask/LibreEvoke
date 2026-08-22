@@ -1,0 +1,116 @@
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+from argparse import Namespace
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+MODULE_PATH = ROOT / 'scripts' / 'qualify_same_root_binary_ab.py'
+SPEC = importlib.util.spec_from_file_location('same_root_ab', MODULE_PATH)
+assert SPEC is not None
+assert SPEC.loader is not None
+MODULE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(MODULE)
+
+
+def test_namespace_start_command_keeps_paths_as_arguments() -> None:
+    args = Namespace(
+        postgres_user='postgres',
+        pg_ctl='/usr/lib/postgresql/18/bin/pg_ctl',
+        data_dir=Path('/data/root with spaces'),
+        socket_dir=Path('/tmp/socket;not-shell'),
+        port=56544,
+    )
+    binary = Path('/data/candidate;not-shell.so')
+    target = Path('/usr/lib/postgresql/18/lib/ii42.so')
+
+    command = MODULE.namespace_start_command(args, binary, target)
+
+    assert command[:8] == [
+        'sudo',
+        '-n',
+        'unshare',
+        '--mount',
+        '--propagation',
+        'private',
+        '--fork',
+        'sh',
+    ]
+    assert str(binary) in command
+    assert str(args.data_dir) in command
+    assert str(args.socket_dir) in command
+    shell_program = command[9]
+    assert str(binary) not in shell_program
+    assert str(args.data_dir) not in shell_program
+    assert str(args.socket_dir) not in shell_program
+
+
+def test_psql_command_is_bound_to_isolated_endpoint() -> None:
+    args = Namespace(
+        psql='/usr/lib/postgresql/18/bin/psql',
+        socket_dir=Path('/tmp/isolated'),
+        port=56544,
+        database='postgres',
+    )
+
+    command = MODULE.psql_command(args, '-qAt', '-c', 'SELECT 1')
+
+    assert command == [
+        '/usr/lib/postgresql/18/bin/psql',
+        '-X',
+        '-v',
+        'ON_ERROR_STOP=1',
+        '-h',
+        '/tmp/isolated',
+        '-p',
+        '56544',
+        '-d',
+        'postgres',
+        '-qAt',
+        '-c',
+        'SELECT 1',
+    ]
+
+
+def test_sha256_file_reads_complete_payload(tmp_path: Path) -> None:
+    payload = tmp_path / 'payload.bin'
+    payload.write_bytes(b'a' * (1024 * 1024 + 17))
+
+    assert MODULE.sha256_file(payload) == hashlib.sha256(
+        payload.read_bytes()
+    ).hexdigest()
+
+
+def test_endpoint_identity_accepts_only_requested_cluster(monkeypatch) -> None:
+    args = Namespace(
+        data_dir=Path('/data/isolated'),
+        port=56544,
+    )
+    monkeypatch.setattr(
+        MODULE,
+        'query_scalar',
+        lambda unused_args, unused_sql: '/data/isolated|56544',
+    )
+
+    MODULE.assert_endpoint_identity(args)
+
+
+def test_endpoint_identity_rejects_other_cluster(monkeypatch) -> None:
+    args = Namespace(
+        data_dir=Path('/data/isolated'),
+        port=56544,
+    )
+    monkeypatch.setattr(
+        MODULE,
+        'query_scalar',
+        lambda unused_args, unused_sql: '/data/main|5432',
+    )
+
+    try:
+        MODULE.assert_endpoint_identity(args)
+    except RuntimeError as exc:
+        assert 'unexpected isolated endpoint identity' in str(exc)
+    else:
+        raise AssertionError('wrong PostgreSQL endpoint was accepted')
