@@ -39778,6 +39778,7 @@ ii42_am_semantic_accelerator_current(
     ii42_segment_query_context context;
     ii42_segment_object_ref scope_ref;
     ii42_scope_header scope_header;
+    bool has_scope_columns;
     bool current = false;
 
     if (index_relation == NULL || root == NULL || manifest == NULL ||
@@ -39786,6 +39787,9 @@ ii42_am_semantic_accelerator_current(
     {
         return false;
     }
+    has_scope_columns =
+        index_relation->rd_index->indnatts >
+        index_relation->rd_index->indnkeyatts;
     ii42_semantic_accelerator_directory_init(&directory);
     ii42_segment_query_context_init(&context);
     PG_TRY();
@@ -39798,7 +39802,7 @@ ii42_am_semantic_accelerator_current(
         );
         current =
             ii42_semantic_accelerator_directory_is_current(&directory);
-        if (current)
+        if (current && has_scope_columns)
         {
             ii42_segment_pages_load_query_context(
                 index_relation,

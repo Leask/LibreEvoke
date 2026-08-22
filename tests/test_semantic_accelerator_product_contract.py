@@ -207,6 +207,28 @@ def test_stale_accelerator_is_republished_before_preload() -> None:
     assert due < maintenance_hint < prewarm
 
 
+def test_scope_freshness_applies_only_to_indexes_with_scope_columns() -> None:
+    start = AM.index('\nii42_am_semantic_accelerator_current(')
+    end = AM.index(
+        '\nstatic ii42_am_accelerator_maintenance_outcome',
+        start,
+    )
+    current = AM[start:end]
+
+    column_check = current.index(
+        'index_relation->rd_index->indnatts >'
+    )
+    scope_check = current.index(
+        'if (current && has_scope_columns)'
+    )
+    open_scope = current.index(
+        'ii42_segment_pages_open_semantic_accelerator_scope('
+    )
+
+    assert column_check < scope_check < open_scope
+    assert 'ii42_scope_header_is_current(&scope_header)' in current
+
+
 def test_unqualified_lossy_routes_remain_disabled_by_default() -> None:
     for required in (
         'bool ii42_test_semantic_accelerator_seed_bmp = false;',

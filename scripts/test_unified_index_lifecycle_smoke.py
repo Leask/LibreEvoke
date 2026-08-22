@@ -2582,6 +2582,16 @@ def run_page_native_partial_batch_audit(
         max_rounds=64,
     )
     with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT ii42_index_maintain(%s::regclass)',
+            (index_name,),
+        )
+        post_convergence_maintenance = str(cursor.fetchone()[0])
+    accelerator_stable = (
+        'reason=semantic_accelerator_published' not in
+        post_convergence_maintenance
+    )
+    with connection.cursor() as cursor:
         cursor.execute('DROP SCHEMA p2_page_native_batch CASCADE')
 
     rollback_physical_records = (
@@ -2636,6 +2646,8 @@ def run_page_native_partial_batch_audit(
         'pending_active_records': int(delta['active']['records']),
         'completed_status': completed_status,
         'maintenance_phases': phases,
+        'post_convergence_maintenance': post_convergence_maintenance,
+        'accelerator_stable': accelerator_stable,
         'meta_page_lsn': meta_page_lsn,
         'delta_page_lsn': delta_page_lsn,
         'rollback_exact': rollback_exact,
@@ -2648,6 +2660,7 @@ def run_page_native_partial_batch_audit(
             and pending_exact
             and wal_record_atomic
             and converged
+            and accelerator_stable
         ),
     }
 
@@ -3443,10 +3456,28 @@ def run_tid_reuse_after_vacuum_audit(
         )
         replacement_tid = str(cursor.fetchone()[0])
 
+    tid_reused = replacement_tid == old_tid
     overlay_status = fetch_json(
         connection,
         "SELECT ii42_index_status('p2_tid_reuse.docs_idx'::regclass)",
     )
+    vacuum_attempts = 1
+    while (
+        not tid_reused
+        and int(overlay_status['details']['delta_records']) < 2
+        and vacuum_attempts < 4
+    ):
+        time.sleep(0.05)
+        vacuum_with_session_maintenance_lock(
+            guard_connection,
+            'p2_tid_reuse.docs',
+            index_cleanup=True,
+        )
+        vacuum_attempts += 1
+        overlay_status = fetch_json(
+            connection,
+            "SELECT ii42_index_status('p2_tid_reuse.docs_idx'::regclass)",
+        )
     queries = [old_query, new_query]
     overlay_rows = {
         query_text: tid_reuse_query_rows(connection, query_text)
@@ -3494,7 +3525,6 @@ def run_tid_reuse_after_vacuum_audit(
     overlay_delta_records = int(
         overlay_status['details']['delta_records']
     )
-    tid_reused = replacement_tid == old_tid
     transition_state_valid = (
         not tid_reused
         or
@@ -3522,6 +3552,7 @@ def run_tid_reuse_after_vacuum_audit(
     return {
         'old_tid': old_tid,
         'replacement_tid': replacement_tid,
+        'vacuum_attempts': vacuum_attempts,
         'tid_reused': tid_reused,
         'tid_reuse_observed': tid_reused,
         'transition_state': (

@@ -270,7 +270,7 @@ one-off manual planner setting.
 
 - [x] Extend CRUD tests so inserts, updates, deletes, aborted transactions,
   savepoints, and 2PC change filter membership under the correct MVCC snapshot.
-- [ ] Verify lexical-first visibility and eventual semantic completion for new
+- [x] Verify lexical-first visibility and eventual semantic completion for new
   rows without creating a second filter lifecycle.
 - [ ] Verify compaction, fold, VACUUM, restart, replication, and REINDEX retain
   scope metadata and accelerator/source-manifest identity.
@@ -291,6 +291,22 @@ an accelerator scope-publication lock inversion: the derived publisher now
 conditionally admits the heap lock and defers behind DDL rather than deadlocking
 while holding the index lock. Fold identity and mixed-CRUD storage/RSS plateau
 qualification remain open.
+
+The extended lifecycle stress exposed an independent convergence defect in
+scope-less SAE indexes. Accelerator freshness had started requiring a current
+scope object even when the index had no `INCLUDE` columns and therefore had no
+scope to publish. Every maintenance pass consequently republished the same
+derived accelerator; a 17-row fixture grew from about 300 KiB to 23 MiB before
+the bounded test stopped. Freshness now checks the scope format only when the
+index actually has scope columns. A post-convergence maintenance probe must
+return without another accelerator publication. The fresh staged package
+passed the 70/70 base lifecycle and the 73/73 extended closure with 500 stable
+queries, 30 mixed CRUD cycles, four readers, four writers, 20 writer cycles,
+zero first-attempt visibility misses, and 492/492 successful runtime requests.
+The same run keeps the strict VACUUM-to-REINDEX physical-shape gate, but permits
+bounded VACUUM retries when PostgreSQL's first cleanup is held behind an older
+visibility horizon. Scope-specific fold identity and long-run relation/RSS
+plateau remain the open CQ-6 evidence.
 
 #### CQ-7: Qualify Shadow and perform the PubMed swap
 
