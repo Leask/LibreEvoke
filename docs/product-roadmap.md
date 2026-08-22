@@ -227,6 +227,18 @@ retain preload-first behavior. Build, focused scheduler contracts, and the
 staged 52/52 lifecycle pass. Shadow restart-order qualification remains open;
 the change will not interrupt the v4 publication already in progress.
 
+The first query-metadata warm slice is now implemented locally. Bounded preload
+prioritizes the current accelerator directory, scope header/column metadata,
+and the complete v4 gram filter before spending the remaining budget on the
+existing sequential or root walk. It uses checked object ranges from the same
+published root and does not add an artifact or worker. The former one-byte warm
+entry is now a versioned, root-bound marker reporting pages warmed and whether
+filter-pruning metadata was complete; root successors retire rather than rekey
+it. Runtime and manual-preload telemetry distinguish marker residency from
+query-metadata warmth. macOS build, C unit tests, 50 focused contracts, product
+inventory, and a staged shared-preload lifecycle closure pass. Shadow cold and
+concurrent first-query qualification remains required before closing CQ-4.
+
 #### CQ-5: Restore PostgreSQL metadata planning health
 
 - [ ] Run targeted `ANALYZE` on the Commons filter columns and confirm normal

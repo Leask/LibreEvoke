@@ -14,7 +14,7 @@
 #include "ii42_am_preload.h"
 
 #define II42_AM_PRELOAD_MAGIC UINT32_C(0x50323542)
-#define II42_AM_PRELOAD_VERSION 31
+#define II42_AM_PRELOAD_VERSION 32
 #define II42_AM_PRELOAD_MIN_ENTRIES 1024
 #define II42_AM_PRELOAD_MAX_ENTRIES 65536
 #define II42_AM_PRELOAD_ENTRY_TARGET_BYTES (4 * 1024 * 1024)
@@ -109,16 +109,11 @@ static bool
 ii42_am_preload_kind_rekey_safe(ii42_am_preload_kind kind)
 {
     /*
-     * A resident fold embeds the exact root identity in its payload.  Moving
-     * only the registry key would make diagnostics report a current image
-     * while the query-side root check correctly rejects it.
-     *
-     * The document TID lookup is also root-bound.  An UPDATE can preserve the
-     * live document count while replacing a heap TID, so count and payload
-     * size validation cannot make that directory safe to rekey.
+     * Resident folds and document TID lookups embed exact root identity. The
+     * unified warm marker now records root-specific accelerator and scope
+     * metadata readiness, so it must also be rebuilt for every successor.
      */
-    return kind == II42_AM_PRELOAD_UNIFIED_WARM ||
-        kind == II42_AM_PRELOAD_HOT_FOLD ||
+    return kind == II42_AM_PRELOAD_HOT_FOLD ||
         kind == II42_AM_PRELOAD_DOCUMENT_LENGTHS ||
         kind == II42_AM_PRELOAD_VALIDATED_PAGES;
 }
@@ -131,7 +126,7 @@ ii42_am_preload_payload_size_valid(
 {
     if (kind == II42_AM_PRELOAD_UNIFIED_WARM)
     {
-        return payload_size == 1;
+        return payload_size == sizeof(ii42_am_unified_warm_marker);
     }
     if (kind == II42_AM_PRELOAD_HOT_FOLD)
     {

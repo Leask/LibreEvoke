@@ -8,6 +8,18 @@
 
 #include "ii42_am_meta.h"
 
+#define II42_AM_UNIFIED_WARM_MARKER_MAGIC UINT32_C(0x4957514d)
+#define II42_AM_UNIFIED_WARM_MARKER_VERSION UINT16_C(1)
+#define II42_AM_UNIFIED_WARM_QUERY_METADATA_COMPLETE UINT16_C(0x0001)
+
+typedef struct ii42_am_unified_warm_marker
+{
+    uint32 magic;
+    uint16 version;
+    uint16 flags;
+    uint64 pages_warmed;
+} ii42_am_unified_warm_marker;
+
 typedef enum ii42_am_preload_kind
 {
     II42_AM_PRELOAD_UNIFIED_WARM = 4,

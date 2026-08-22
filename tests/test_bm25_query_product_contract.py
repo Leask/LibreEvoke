@@ -186,6 +186,42 @@ def test_resident_fold_materialization_has_admission_preflight() -> None:
     assert marker_check < preflight
 
 
+def test_unified_warm_marker_reports_query_metadata_readiness() -> None:
+    header = (ROOT / 'src' / 'ii42_am_preload.h').read_text(
+        encoding='utf-8',
+    )
+    prewarm = function_body(
+        'ii42_am_prewarm_unified_generation',
+        'ii42_am_read_unified_warm_marker',
+    )
+    runtime = function_body(
+        'ii42_index_runtime_state',
+        'ii42_index_shared_preload_resident',
+    )
+
+    assert 'ii42_am_unified_warm_marker' in header
+    assert 'II42_AM_UNIFIED_WARM_QUERY_METADATA_COMPLETE' in header
+    assert 'marker->pages_warmed = pages_warmed;' in prewarm
+    assert 'shared_query_warm_marker_valid=%s' in runtime
+    assert 'shared_query_metadata_warm=%s' in runtime
+    assert 'shared_query_warm_pages=%llu' in runtime
+    assert "'query_warm_marker_valid'" in INSTALL_SQL
+    assert "'query_metadata_warm'" in INSTALL_SQL
+    assert "'query_warm_pages'" in INSTALL_SQL
+
+
+def test_query_warm_marker_is_not_rekeyed_across_root_changes() -> None:
+    start = PRELOAD.index('\nii42_am_preload_kind_rekey_safe(')
+    end = PRELOAD.index(
+        '\nii42_am_preload_payload_size_valid(',
+        start,
+    )
+    rekey = PRELOAD[start:end]
+
+    assert 'root-specific accelerator and scope' in rekey
+    assert 'II42_AM_PRELOAD_UNIFIED_WARM' not in rekey.split('return ', 1)[1]
+
+
 def test_resident_fold_publication_does_not_rescan_full_payload() -> None:
     source = (ROOT / 'src' / 'ii42_am_resident_fold.c').read_text()
     fill_start = source.index('\nii42_am_resident_fold_fill(')

@@ -1547,6 +1547,66 @@ ii42_segment_pages_read_range(
     );
 }
 
+bool
+ii42_segment_pages_prewarm_range(
+    Relation index_relation,
+    const ii42_segment_object_ref *ref,
+    Size offset,
+    Size length,
+    BlockNumber published_block_high_watermark,
+    uint64 page_budget,
+    uint64 *pages_warmed
+)
+{
+    Size object_size;
+    Size payload_capacity = ii42_segment_page_payload_capacity();
+    uint32 first_ordinal;
+    uint32 last_ordinal;
+    uint64 available_pages;
+    uint64 required_pages;
+
+    if (index_relation == NULL || ref == NULL || pages_warmed == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 segment page prewarm")));
+    }
+    ii42_segment_page_ref_validate(ref, published_block_high_watermark);
+    if (ref->object_bytes > SIZE_MAX)
+    {
+        ereport(ERROR, (errmsg("ii42 segment object is too large")));
+    }
+    object_size = (Size) ref->object_bytes;
+    if (offset > object_size || length > object_size - offset)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 segment prewarm range")));
+    }
+    if (length == 0 || *pages_warmed >= page_budget)
+    {
+        return length == 0;
+    }
+    first_ordinal = (uint32) (offset / payload_capacity);
+    last_ordinal = (uint32) ((offset + length - 1) / payload_capacity);
+    available_pages = page_budget - *pages_warmed;
+    required_pages = (uint64) last_ordinal - first_ordinal + 1;
+    for (uint32 ordinal = first_ordinal;
+         ordinal <= last_ordinal && *pages_warmed < page_budget;
+         ordinal++)
+    {
+        Buffer buffer;
+
+        CHECK_FOR_INTERRUPTS();
+        buffer = ReadBufferExtended(
+            index_relation,
+            MAIN_FORKNUM,
+            ref->start_block + ordinal,
+            RBM_NORMAL,
+            NULL
+        );
+        ReleaseBuffer(buffer);
+        (*pages_warmed)++;
+    }
+    return available_pages >= required_pages;
+}
+
 static void
 ii42_segment_pages_read_query_range(
     Relation index_relation,

@@ -169,6 +169,32 @@ def test_filtered_cold_rows_use_bounded_same_root_prefetch() -> None:
         assert required in SEGMENT_PAGES
 
 
+def test_preload_prioritizes_current_filter_pruning_metadata() -> None:
+    start = AM.index('\nii42_am_prewarm_semantic_query_metadata(')
+    end = AM.index(
+        '\nii42_am_prewarm_convergent_generation_pages(',
+        start,
+    )
+    semantic_warm = AM[start:end]
+    generation_start = end
+    generation_end = AM.index(
+        '\nii42_am_rebuild_workload_from_convergent(',
+        generation_start,
+    )
+    generation_warm = AM[generation_start:generation_end]
+
+    assert 'ii42_segment_pages_prewarm_range(' in semantic_warm
+    assert '&manifest->semantic_accelerator_directory' in semantic_warm
+    assert '&directory.scope_object' in semantic_warm
+    assert 'scope_header.gram_filter_offset' in semantic_warm
+    assert 'scope_header.gram_filter_size' in semantic_warm
+    targeted = generation_warm.index(
+        'ii42_am_prewarm_semantic_query_metadata('
+    )
+    sequential = generation_warm.index('for (uint64 block_number = 0;')
+    assert targeted < sequential
+
+
 def test_stale_accelerator_is_republished_before_preload() -> None:
     start = AM.index('\nii42_am_try_auto_preload_index_oid(')
     end = AM.index('\nstatic int\nii42_am_auto_preload_due_indexes(', start)

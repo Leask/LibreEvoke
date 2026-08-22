@@ -432,6 +432,21 @@ void ii42_segment_pages_read_range(
 );
 
 /*
+ * Warm only the relation pages covering one immutable object byte range.
+ * The caller supplies the published high-water mark and a shared page budget;
+ * this function never materializes the object in backend memory.
+ */
+bool ii42_segment_pages_prewarm_range(
+    Relation index_relation,
+    const ii42_segment_object_ref *ref,
+    Size offset,
+    Size length,
+    BlockNumber published_block_high_watermark,
+    uint64 page_budget,
+    uint64 *pages_warmed
+);
+
+/*
  * Append the not-yet-bound suffix of one COW term tree in object-id order.
  * Leaves precede parents, so each parent records the actual relation page
  * chains returned for its children. No object is reachable until the caller

@@ -517,6 +517,27 @@ AS $$
                         'shared_preload_loading=(true|false)'
                     )
                 )[1]::boolean,
+            'query_warm_marker_valid',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_query_warm_marker_valid=(true|false)'
+                    )
+                )[1]::boolean,
+            'query_metadata_warm',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_query_metadata_warm=(true|false)'
+                    )
+                )[1]::boolean,
+            'query_warm_pages',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_query_warm_pages=([0-9]+)'
+                    )
+                )[1]::int8,
             'relation_entry_evictions',
                 (
                     regexp_match(
