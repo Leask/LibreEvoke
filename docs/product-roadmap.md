@@ -129,6 +129,24 @@ PubMed date plus category stopped timing out and completed at about 1.29-1.31
 seconds warm with 51,033 exact allowed documents. Its remaining 94 MB of
 forward-row reads belongs to CQ-3 route selection, not filter construction.
 
+A colder diagnostic run exposed a second candidate-construction boundary that
+the earlier warm panel had hidden. PubMed `categories ILIKE '%cancer%'` has
+4,958,998 distinct scope values, above the 4,194,304 exact-comparison limit, so
+the v2 scope delegated that predicate to SQL and the complete query took
+5.09 seconds. The raw query trace is preserved under
+`docs/performance/data/raw/commons-query-readiness-2026-08-21/`.
+
+Scope v3 now publishes a compact ASCII-trigram block filter inside the existing
+scope child object. It is a no-false-negative dictionary-block filter only;
+PostgreSQL `texticlike` remains the membership authority, unsupported
+collations and patterns retain the exact fallback, and no second artifact or
+lifecycle was introduced. The query trace records total values, values
+examined after pruning, considered/skipped blocks, and actual comparisons.
+Fresh v3 publication and the complete staged PostgreSQL lifecycle passed 52/52
+gates twice. Existing v2 scopes remain readable but are maintenance-stale, so
+the normal worker republishes v3 metadata without semantic inference. Shadow
+latency and skip-rate qualification remain open until that republish completes.
+
 #### CQ-3: Select an exact scoring route from measured work
 
 - [x] Keep direct forward-row scoring for genuinely small allowed sets.
