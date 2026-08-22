@@ -331,6 +331,14 @@ ordered reference stream when a dense membership directory would cost more.
 This directory is exact query metadata, not accelerator score authority; the
 approximate accelerator cannot satisfy an exact continuation proof.
 
+The filtered exact score workspace follows the same physical subset. It stores
+one 16-score block for each admitted b16 block and maps document slots through
+a statement-local compact-block directory. The compact form is admitted only
+when that directory plus its scores is smaller than a corpus-wide score array;
+broad filters therefore retain the ordinary dense workspace. This is query
+memory only: it is released with the statement and does not create backend-
+local index-sized state or another persistent artifact.
+
 The filtered direct-flat route retains a query-local cache only for selected
 superblock record addresses. This avoids repeating page-native super-reference
 searches when several competitive fine blocks belong to the same query term and

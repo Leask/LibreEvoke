@@ -301,6 +301,23 @@ filter queries in one Shadow backend held RSS between approximately 323 and
 production PubMed publication, route selection, and the Commons matrix remain
 open before CQ-3 can close.
 
+The full-corpus admission audit found one remaining statement-memory mismatch
+before that publication completed. An 8.2-million-document score array consumes
+about 31 MiB even when a selective filter admits only a small set of b16
+blocks. Combined with the bounded selected-superblock address cache, that would
+exceed the fixed 64 MiB query-work limit and silently discard the cache that
+made the 500,000-document A/B faster. Filtered exact BMP now stores scores only
+for the admitted b16 blocks, using the already required block-to-compact-block
+map. The compact form is selected only when its score array plus map is smaller
+than the corpus-wide score array, so broad filters do not pay an offset-table
+penalty. On the 57,638-document FIQA root, a dispersed 0.6% filter reduced
+statement work from 750,518 to 539,626 bytes; 10% and 50% filters retained their
+previous 918,622/918,630-byte workspaces. All 60 compared top-20 ranks and
+double-precision score bits matched the prior exact route, and the complete
+convergent SAE lifecycle passed 56/56 gates. This is an admission fix, not the
+full-scale CQ-3 latency result; the production-sized Shadow root remains the
+required physical qualification.
+
 #### CQ-4: Close cold-start and residency gaps
 
 - [ ] Define accelerator-ready separately from query-warm. Auto-preload must

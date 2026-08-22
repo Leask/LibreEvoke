@@ -459,6 +459,14 @@ def test_filtered_bmp_streams_fine_bounds_when_super_ref_cache_is_bounded(
     source = (ROOT / 'src' / 'ii42_page_query.c').read_text()
 
     assert 'direct_flat_filtered = restrict_to_allowed_blocks;' in source
+    assert (
+        'score_slot_count = use_compact_filtered_scores\n'
+        '        ? (uint64) allowed_block_count * UINT64_C(16)\n'
+        '        : document_slot_count;'
+    ) in source
+    assert 'use_compact_filtered_scores =' in source
+    assert 'scores = calloc((size_t) score_slot_count' in source
+    assert 'ii42_page_query_bmp_score_block_offset(' in source
     assert 'semantic_run_count * allowed_superblock_count' in source
     assert 'cache_ref_count = Min(cache_ref_count, selective_capacity);' in (
         source
