@@ -2383,6 +2383,24 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                     'categories': {'overlap': ['retrieval']}},
                 [2],
             ),
+            'two_range_intersection': (
+                {
+                    'id': {'range': {'gte': 2}},
+                    'published_on': {
+                        'range': {'lte': '2024-02-29'},
+                    },
+                },
+                [2],
+            ),
+            'range_and_sql_residual': (
+                {
+                    'published_on': {
+                        'range': {'gte': '2024-02-01'},
+                    },
+                    'revision': {'eq': 0},
+                },
+                [2, 3],
+            ),
             'date_range_and_ilike': (
                 {
                     'published_on': {
@@ -2422,6 +2440,8 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 'date_range',
                 'overlap',
                 'range_and_overlap',
+                'two_range_intersection',
+                'range_and_sql_residual',
                 'date_range_and_ilike',
             }
         }
@@ -2442,6 +2462,55 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                     f'scope {case_name} filter changed subset ranking: '
                     f'expected={expected}, observed={observed}'
                 )
+        ordered_filters = structured_cases['range_and_overlap'][0]
+        reversed_filters = dict(reversed(tuple(ordered_filters.items())))
+        ordered_hits = fetch_structured_filtered_hits(
+            connection,
+            INITIAL_ROWS[0][1],
+            ordered_filters,
+            limit=1,
+            exact=True,
+            require_scope=True,
+        )
+        reversed_hits = fetch_structured_filtered_hits(
+            connection,
+            INITIAL_ROWS[0][1],
+            reversed_filters,
+            limit=1,
+            exact=True,
+            require_scope=True,
+        )
+        if not same_hits(ordered_hits, reversed_hits):
+            raise AssertionError(
+                'structured filter result depends on JSON key order: '
+                f'ordered={ordered_hits}, reversed={reversed_hits}'
+            )
+        gates['structured_filter_order_is_irrelevant'] = True
+        fetch_structured_filtered_hits(
+            connection,
+            INITIAL_ROWS[0][1],
+            structured_cases['range_and_sql_residual'][0],
+            limit=3,
+            exact=True,
+            require_scope=True,
+        )
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT ii42_query_trace_internal()')
+            partial_scope_trace = cursor.fetchone()[0]
+        if (
+            partial_scope_trace is None
+            or partial_scope_trace.get('scope_predicates') != 2
+            or partial_scope_trace.get('scope_resolved_predicates') != 1
+            or partial_scope_trace.get('sql_filter_residual') is not True
+            or int(partial_scope_trace.get('allowed_documents', -1)) != 2
+        ):
+            raise AssertionError(
+                'SQL residual discarded or bypassed the native scope: '
+                f'{partial_scope_trace}'
+            )
+        evidence['partial_scope_trace'] = partial_scope_trace
+        gates['structured_filter_preserves_partial_native_scope'] = True
+        gates['structured_filter_intersects_independent_ranges'] = True
         observed = fetch_structured_filtered_hits(
             connection,
             INITIAL_ROWS[0][1],

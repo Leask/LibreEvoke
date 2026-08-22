@@ -93,12 +93,12 @@ row, and posting/block-intersection routes.
 - [x] Expose per-query telemetry for scope predicates resolved natively,
   predicates delegated to an SQL residual, allowed-document cardinality,
   selected scoring route, blocks considered/skipped, and forward rows read.
-- [ ] Preserve each supported scope bitmap when another predicate needs SQL
+- [x] Preserve each supported scope bitmap when another predicate needs SQL
   residual evaluation. One unsupported predicate must not discard useful date,
   equality, or overlap scope information.
-- [ ] Make the two PubMed partial-date ranges intersect as native ordered scope
+- [x] Make the two PubMed partial-date ranges intersect as native ordered scope
   constraints before any residual check.
-- [ ] Prove the filter plan is independent of JSON key order and returns the
+- [x] Prove the filter plan is independent of JSON key order and returns the
   same allowed set as the SQL oracle.
 
 Completion gate: partial-date planning produces a bounded intersection and the
