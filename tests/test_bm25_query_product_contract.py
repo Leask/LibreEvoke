@@ -689,6 +689,12 @@ def test_scope_ilike_work_limit_is_exposed_in_query_trace() -> None:
     assert '\\"scope_ilike_blocks_skipped\\"' in am
     assert '\\"scope_ilike_comparisons\\"' in am
     assert '\\"scope_ilike_comparison_limit_exceeded\\"' in am
+    assert '\\"semantic_bmp_query_bytes\\"' in am
+    assert '\\"semantic_bmp_super_ref_reads\\"' in am
+    assert '\\"semantic_bmp_ref_reads\\"' in am
+    assert '\\"semantic_bmp_record_reads\\"' in am
+    assert '\\"semantic_bmp_postings_examined\\"' in am
+    assert '\\"document_block_reads\\"' in am
 
 
 def test_bounded_scope_residual_uses_parallel_materialization() -> None:

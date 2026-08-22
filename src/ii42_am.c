@@ -46724,6 +46724,16 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
         "\"accelerator_forward_chunk_reads\":\"" UINT64_FORMAT "\","
         "\"accelerator_forward_row_reads\":\"" UINT64_FORMAT "\","
         "\"accelerator_forward_bytes\":\"" UINT64_FORMAT "\","
+        "\"semantic_bmp_query_bytes\":\"" UINT64_FORMAT "\","
+        "\"semantic_bmp_super_ref_reads\":\"" UINT64_FORMAT "\","
+        "\"semantic_bmp_filtered_sequential_scans\":\""
+            UINT64_FORMAT "\","
+        "\"semantic_bmp_ref_reads\":\"" UINT64_FORMAT "\","
+        "\"semantic_bmp_record_reads\":\"" UINT64_FORMAT "\","
+        "\"semantic_bmp_postings_examined\":\"" UINT64_FORMAT "\","
+        "\"posting_block_metadata_reads\":\"" UINT64_FORMAT "\","
+        "\"posting_block_reads\":\"" UINT64_FORMAT "\","
+        "\"document_block_reads\":\"" UINT64_FORMAT "\","
         "\"blocks_considered\":\"" UINT64_FORMAT "\","
         "\"blocks_scored\":\"" UINT64_FORMAT "\","
         "\"blocks_skipped\":\"" UINT64_FORMAT "\","
@@ -46758,6 +46768,19 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
         ii42_am_last_semantic_query_trace.query
             .accelerator_forward_row_reads,
         ii42_am_last_semantic_query_trace.query.accelerator_forward_bytes,
+        ii42_am_last_semantic_query_trace.query.semantic_bmp_query_bytes,
+        ii42_am_last_semantic_query_trace.query
+            .semantic_bmp_super_ref_reads,
+        ii42_am_last_semantic_query_trace.query
+            .semantic_bmp_filtered_sequential_scans,
+        ii42_am_last_semantic_query_trace.query.semantic_bmp_ref_reads,
+        ii42_am_last_semantic_query_trace.query.semantic_bmp_record_reads,
+        ii42_am_last_semantic_query_trace.query
+            .semantic_bmp_postings_examined,
+        ii42_am_last_semantic_query_trace.query
+            .posting_block_metadata_reads,
+        ii42_am_last_semantic_query_trace.query.posting_block_reads,
+        ii42_am_last_semantic_query_trace.query.document_block_reads,
         ii42_am_last_semantic_query_trace.query.blocks_considered,
         ii42_am_last_semantic_query_trace.query.blocks_scored,
         ii42_am_last_semantic_query_trace.query.blocks_skipped,
