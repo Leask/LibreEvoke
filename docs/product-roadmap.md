@@ -668,6 +668,25 @@ local lifecycle qualification. Numerous older local benchmark databases retain
 deployments, and must not be bulk-mutated as part of CQ-8. The release cleanup
 targets the declared product databases and current package only.
 
+The transition-removal inventory is deliberately narrow:
+
+| State | Current authority | CQ-8 action |
+| --- | --- | --- |
+| Scope codec v2-v4 readers | `ii42_scope_header_deserialize()` accepts v2-v5; only v5 is maintenance-current | Remove the v2-v4 constants, decoder branches, and synthetic compatibility fixtures only after Shadow, Elm, and the declared macOS product catalogs all report current v5 scope objects and pass the same-generation matrix. |
+| Candidate and rollback roots | The dedicated promotion tool owns atomic stable/rollback naming | Remove candidate names and temporary run artifacts only after the stable-name matrix passes; retain one rollback root until finalization evidence is recorded. |
+| Product SQL catalogs | One coherent current install SQL and binary define the product catalog | Recreate the declared product catalogs from the qualified package. Do not add beta-to-beta upgrade SQL or parser fallback for catalog drift. |
+| Direct migration boundary | Existing `psql_bm25s` data may be rebuilt as a current II42 index | Preserve this one supported migration boundary and its documentation; it does not imply support for intermediate II42 formats. |
+| BM25-only versus SAE generation contracts | Lexical and unified contracts are both current product modes | Retain both. They select `sae = false` or `sae = true`; they are not format-compatibility debt. |
+
+Removal is a post-convergence source change, not part of host repair. Before
+deleting any reader branch, release evidence must contain the installed package
+fingerprint, catalog function inventory, stable generation identity, scope
+version, accelerator freshness, and passing `c1/c4/c8` matrix for every declared
+product host. The current-only package must then pass a fresh build, codec tests,
+the complete mutable lifecycle, restart, physical replication, and package
+smoke. This prevents a clean source tree from hiding a deployment that still
+depends on an intermediate format.
+
 Elm also predates the current Commons PubMed filter schema. Shadow already has
 the three generated partial-date columns, their two B-tree indexes, and a
 current candidate root that includes all three values. Elm has only the raw
