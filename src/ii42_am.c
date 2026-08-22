@@ -45517,7 +45517,7 @@ ii42_am_prepare_page_native_filtered_search_state_at_root(
     {
         return;
     }
-    if (allowed_tid_keys == NULL &&
+    if (filter == NULL && allowed_tid_keys == NULL &&
         fixed_root == NULL &&
         ii42_am_try_shared_resident_fold_search(
             indexRelation,
@@ -45861,33 +45861,6 @@ ii42_am_prepare_page_native_filtered_search_state_at_root(
             effective_filter_copy = *effective_filter;
             effective_filter_copy.ranked_prefix_already_attempted = true;
             effective_filter = &effective_filter_copy;
-        }
-        if (effective_filter != NULL && fixed_root != NULL &&
-            root.pending_l0.record_count == 0 &&
-            root.active_l0.record_count == 0)
-        {
-            ii42_am_meta_page resident_meta;
-
-            ii42_am_read_meta(indexRelation, &resident_meta);
-            if (ii42_am_try_shared_resident_fold_search(
-                    indexRelation,
-                    heapRelation,
-                    &resident_meta,
-                    &root,
-                    effective_query_ids,
-                    query_weights,
-                    effective_query_tokens,
-                    effective_query_prefixes,
-                    effective_query_len,
-                    numeric_source,
-                    effective_filter,
-                    requested_k,
-                    visibility_snapshot,
-                    state_out,
-                    trace_out))
-            {
-                goto page_native_done;
-            }
         }
         visible_document_count =
             cleanup->projection.term_count > 0 ||

@@ -220,7 +220,7 @@ must close the following items before CQ-3 through CQ-8 can complete:
 - [ ] `CQ-7A`: account for or reuse every visibility retry. Repeated rank-limit
   attempts must be visible in trace work and must not silently repeat an entire
   global scorer under stale/dead tuple pressure.
-- [ ] `CQ-8A`: remove the unreachable filtered resident-fold branch and any
+- [x] `CQ-8A`: remove the unreachable filtered resident-fold branch and any
   source-contract tests that preserve dead routing rather than product
   behavior.
 
@@ -307,6 +307,14 @@ evidence. The same audit confirms `CQ-8A`: the late filtered resident-fold
 call is unreachable because the resident-fold implementation rejects every
 non-NULL filter. It should be removed as dead routing after its own focused
 contract and lifecycle slice rather than preserved by source-shape tests.
+
+`CQ-8A` passed on 2026-08-22. The shared resident fold is term-major and has
+always rejected a non-NULL filter, yet the fixed-root filtered path attempted
+it after resolving membership. That unreachable second call and its
+source-shape test have been removed; the earlier resident-fold attempt is now
+explicitly restricted to unfiltered queries. Filtered search continues through
+the same page-native exact scorer and no compatibility or replacement route
+was introduced.
 
 Architectural decision: filtering must be a first-class input to the scorer,
 not a post-filter over a global ranked prefix. The current exact-BMP product

@@ -310,7 +310,7 @@ def test_shared_exact_root_fold_precedes_page_native_context_loading() -> None:
     )
 
 
-def test_filtered_search_bypasses_term_major_shared_fold() -> None:
+def test_filtered_search_never_attempts_term_major_shared_fold() -> None:
     resident = function_body(
         'ii42_am_try_shared_resident_fold_search',
         'ii42_am_try_shared_hot_fold_search',
@@ -321,13 +321,17 @@ def test_filtered_search_bypasses_term_major_shared_fold() -> None:
     )
 
     assert 'query_len == 0 || filter != NULL ||' in resident
-    resolved = query_path.index('effective_filter = &cleanup->resolved_filter;')
-    filtered_resident = query_path.index(
-        'ii42_am_try_shared_resident_fold_search(',
-        resolved,
+    first_resident = query_path.index(
+        'ii42_am_try_shared_resident_fold_search('
     )
     page_topk = query_path.index('ii42_page_query_topk_filtered(')
-    assert resolved < filtered_resident < page_topk
+
+    assert 'if (filter == NULL && allowed_tid_keys == NULL &&' in query_path
+    assert query_path.find(
+        'ii42_am_try_shared_resident_fold_search(',
+        first_resident + 1,
+        page_topk,
+    ) == -1
 
 
 def test_structured_filters_probe_ranked_candidates_before_scope() -> None:
