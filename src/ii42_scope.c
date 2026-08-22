@@ -7,6 +7,7 @@
 #define II42_SCOPE_MAGIC UINT32_C(0x50435332)
 #define II42_SCOPE_VERSION_V2 UINT16_C(2)
 #define II42_SCOPE_VERSION_V3 UINT16_C(3)
+#define II42_SCOPE_VERSION_V4 UINT16_C(4)
 #define II42_SCOPE_VERSION UINT16_C(II42_SCOPE_CURRENT_VERSION)
 #define II42_SCOPE_CHECKSUM_OFFSET 72U
 
@@ -134,7 +135,8 @@ static void
 ii42_scope_add_value_grams(
     uint8_t *filter,
     const uint8_t *value,
-    uint32_t value_size
+    uint32_t value_size,
+    bool collation_folded
 )
 {
     bool ascii_only = true;
@@ -151,7 +153,7 @@ ii42_scope_add_value_grams(
             break;
         }
     }
-    if (!ascii_only)
+    if (!ascii_only && !collation_folded)
     {
         /*
          * PostgreSQL UTF-8 ILIKE lowercases complete strings.  Some Unicode
@@ -250,6 +252,7 @@ ii42_scope_serialize(
 
         if (input->column_index >= column_count ||
             (input->value_size > 0 && input->value == NULL) ||
+            (input->gram_value_size > 0 && input->gram_value == NULL) ||
             input->documents == NULL ||
             input->document_count == 0 ||
             (input->kind != II42_SCOPE_VALUE_SCALAR &&
@@ -406,6 +409,13 @@ ii42_scope_serialize(
         ii42_scope_write_u32(entry + 24, input->document_count);
         if (input->value_size > 0)
         {
+            const uint8_t *gram_value = input->gram_value == NULL
+                ? input->value
+                : input->gram_value;
+            uint32_t gram_value_size = input->gram_value == NULL
+                ? input->value_size
+                : input->gram_value_size;
+
             memcpy(
                 bytes + dictionary_offset + dictionary_cursor,
                 input->value,
@@ -415,8 +425,9 @@ ii42_scope_serialize(
                 bytes + gram_filter_offset +
                     ((size_t) value / II42_SCOPE_GRAM_BLOCK_VALUES) *
                         II42_SCOPE_GRAM_FILTER_BYTES,
-                input->value,
-                input->value_size
+                gram_value,
+                gram_value_size,
+                input->gram_value != NULL
             );
         }
         dictionary_cursor += input->value_size;
@@ -470,6 +481,7 @@ ii42_scope_header_deserialize(
     if (ii42_scope_read_u32(bytes + 0) != II42_SCOPE_MAGIC ||
         (version != II42_SCOPE_VERSION_V2 &&
          version != II42_SCOPE_VERSION_V3 &&
+         version != II42_SCOPE_VERSION_V4 &&
          version != II42_SCOPE_VERSION) ||
         ii42_scope_read_u16(bytes + 6) != II42_SCOPE_HEADER_SIZE ||
         ii42_scope_read_u16(bytes + 8) != II42_SCOPE_COLUMN_ENTRY_SIZE ||

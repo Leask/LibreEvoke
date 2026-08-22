@@ -152,6 +152,20 @@ semantic inference. Unit compatibility, a forced Unicode scope case, and the
 complete staged PostgreSQL lifecycle passed all 52 gates. Shadow latency and
 skip-rate qualification remain open until that republish completes.
 
+The first Shadow v4 publication showed that saturating every dictionary block
+containing any non-ASCII value was exact but ineffective on PubMed: only 596 of
+19,372 gram blocks could be skipped for the date-plus-category case. Scope v5
+therefore builds pruning grams from PostgreSQL `lower()` under the included
+column's actual collation while retaining the original dictionary bytes and
+`texticlike` as the sole membership authority. ASCII values keep the existing
+fast path; non-ASCII values receive only a metadata-local folded copy, so this
+does not add an artifact, scorer, or lifecycle. Scope v2 through v4 remain
+query-readable but maintenance-stale. A fresh staged package passed all 53
+convergent lifecycle gates, including the Kelvin-sign Unicode fold case, and
+the physical replication suite passed prepared rollback/commit, linked-L0,
+eventual completion, UPDATE/DELETE, REINDEX, and DROP. Shadow v5 skip-rate,
+exactness, and latency qualification remain open.
+
 #### CQ-3: Select an exact scoring route from measured work
 
 - [x] Keep direct forward-row scoring for genuinely small allowed sets.

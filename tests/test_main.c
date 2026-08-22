@@ -2411,6 +2411,47 @@ test_scope_roundtrip_and_validation(void)
     {
         ASSERT_TRUE(bytes[header.gram_filter_offset + byte] == UINT8_MAX);
     }
+    free(bytes);
+    bytes = NULL;
+    values[2].gram_value = (const uint8_t *) "kelvin";
+    values[2].gram_value_size = 6;
+    ASSERT_STATUS_OK(ii42_scope_serialize(
+        authority,
+        3,
+        columns,
+        2,
+        values,
+        3,
+        &bytes,
+        &size
+    ));
+    ASSERT_STATUS_OK(ii42_scope_header_deserialize(
+        bytes,
+        II42_SCOPE_HEADER_SIZE,
+        size,
+        authority,
+        &header
+    ));
+    {
+        uint32_t bit = ii42_scope_ascii_gram_bit('k', 'e', 'l');
+        bool unsaturated = false;
+
+        ASSERT_TRUE((bytes[header.gram_filter_offset + bit / 8U] &
+            (uint8_t) (1U << (bit % 8U))) != 0);
+        for (uint32_t byte = 0;
+             byte < II42_SCOPE_GRAM_FILTER_BYTES;
+             byte++)
+        {
+            if (bytes[header.gram_filter_offset + byte] != UINT8_MAX)
+            {
+                unsaturated = true;
+                break;
+            }
+        }
+        ASSERT_TRUE(unsaturated);
+    }
+    values[2].gram_value = NULL;
+    values[2].gram_value_size = 0;
     values[2].value = (const uint8_t *) "cs.LG";
     values[2].value_size = 5;
     stale = malloc(size);
@@ -2427,6 +2468,23 @@ test_scope_roundtrip_and_validation(void)
         &header
     ));
     ASSERT_TRUE(header.version == 3);
+    ASSERT_TRUE(!ii42_scope_header_is_current(&header));
+    free(stale);
+    stale = NULL;
+    stale = malloc(size);
+    ASSERT_TRUE(stale != NULL);
+    memcpy(stale, bytes, size);
+    test_write_u16_le(stale + 4, 4);
+    test_write_u64_le(stale + 72, test_scope_checksum(stale, size));
+    ASSERT_STATUS_OK(ii42_scope_validate(stale, size, authority));
+    ASSERT_STATUS_OK(ii42_scope_header_deserialize(
+        stale,
+        II42_SCOPE_HEADER_SIZE,
+        size,
+        authority,
+        &header
+    ));
+    ASSERT_TRUE(header.version == 4);
     ASSERT_TRUE(!ii42_scope_header_is_current(&header));
     free(stale);
     stale = NULL;

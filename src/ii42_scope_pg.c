@@ -39,6 +39,8 @@ typedef struct ii42_scope_pg_value
     uint8 kind;
     uint8 *value;
     uint32 value_size;
+    uint8 *gram_value;
+    uint32 gram_value_size;
     uint32 *documents;
     uint32 document_count;
     uint32 document_capacity;
@@ -57,6 +59,7 @@ ii42_scope_pg_values_free(
     for (uint32 value = 0; value < value_count; value++)
     {
         free(values[value].value);
+        free(values[value].gram_value);
         free(values[value].documents);
     }
     free(values);
@@ -214,6 +217,88 @@ ii42_scope_pg_start_value(
         memcpy(entry->value, value, value_size);
     }
     *value_out = entry;
+    return II42_OK;
+}
+
+static bool
+ii42_scope_pg_value_is_ascii(const ii42_scope_pg_value *value)
+{
+    for (uint32 offset = 0; offset < value->value_size; offset++)
+    {
+        if (value->value[offset] >= UINT8_C(0x80))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+static ii42_status
+ii42_scope_pg_prepare_gram_value(
+    const ii42_scope_pg_column *column,
+    ii42_scope_pg_value *value,
+    ii42_scope_value *serialized
+)
+{
+    text *input;
+    text *folded;
+    Size folded_size;
+
+    if (!OidIsValid(column->serialized.collation_oid))
+    {
+        return II42_OK;
+    }
+    if (value->value_size > INT_MAX)
+    {
+        return II42_ERR_RANGE;
+    }
+    if (ii42_scope_pg_value_is_ascii(value))
+    {
+        serialized->gram_value = value->value;
+        serialized->gram_value_size = value->value_size;
+        return II42_OK;
+    }
+    input = cstring_to_text_with_len(
+        (const char *) value->value,
+        value->value_size
+    );
+    folded = DatumGetTextPP(DirectFunctionCall1Coll(
+        lower,
+        column->serialized.collation_oid,
+        PointerGetDatum(input)
+    ));
+    folded_size = VARSIZE_ANY_EXHDR(folded);
+    if (folded_size > UINT32_MAX)
+    {
+        if ((Pointer) folded != (Pointer) input)
+        {
+            pfree(folded);
+        }
+        pfree(input);
+        return II42_ERR_RANGE;
+    }
+    value->gram_value = malloc(folded_size == 0 ? 1U : folded_size);
+    if (value->gram_value == NULL)
+    {
+        if ((Pointer) folded != (Pointer) input)
+        {
+            pfree(folded);
+        }
+        pfree(input);
+        return II42_ERR_NOMEM;
+    }
+    if (folded_size > 0)
+    {
+        memcpy(value->gram_value, VARDATA_ANY(folded), folded_size);
+    }
+    value->gram_value_size = (uint32) folded_size;
+    serialized->gram_value = value->gram_value;
+    serialized->gram_value_size = value->gram_value_size;
+    if ((Pointer) folded != (Pointer) input)
+    {
+        pfree(folded);
+    }
+    pfree(input);
     return II42_OK;
 }
 
@@ -607,6 +692,15 @@ ii42_scope_build_for_index(
         serialized_values[value].kind = values[value].kind;
         serialized_values[value].value = values[value].value;
         serialized_values[value].value_size = values[value].value_size;
+        status = ii42_scope_pg_prepare_gram_value(
+            &columns[values[value].column_index],
+            &values[value],
+            &serialized_values[value]
+        );
+        if (status != II42_OK)
+        {
+            goto cleanup;
+        }
         serialized_values[value].documents = values[value].documents;
         serialized_values[value].document_count =
             values[value].document_count;

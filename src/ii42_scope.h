@@ -11,7 +11,7 @@
 #define II42_SCOPE_VALUE_ENTRY_SIZE 32U
 #define II42_SCOPE_GRAM_BLOCK_VALUES 256U
 #define II42_SCOPE_GRAM_FILTER_BYTES 1024U
-#define II42_SCOPE_CURRENT_VERSION 4U
+#define II42_SCOPE_CURRENT_VERSION 5U
 
 typedef enum ii42_scope_value_kind
 {
@@ -39,6 +39,8 @@ typedef struct ii42_scope_value
     uint8_t kind;
     const uint8_t *value;
     uint32_t value_size;
+    const uint8_t *gram_value;
+    uint32_t gram_value_size;
     const uint32_t *documents;
     uint32_t document_count;
 } ii42_scope_value;
