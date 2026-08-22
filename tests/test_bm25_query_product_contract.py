@@ -743,6 +743,7 @@ def test_scope_ilike_work_limit_is_exposed_in_query_trace() -> None:
     assert '\\"filtered_bmp_matching_super_ref_count\\"' in am
     assert '\\"semantic_bmp_record_reads\\"' in am
     assert '\\"semantic_bmp_postings_examined\\"' in am
+    assert '\\"accelerator_forward_postings_examined\\"' in am
     assert '\\"filtered_bmp_allowed_blocks\\"' in am
     assert '\\"filtered_bmp_allowed_superblocks\\"' in am
     assert '\\"semantic_bmp_direct_flat_filtered\\"' in am

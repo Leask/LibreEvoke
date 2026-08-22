@@ -11441,6 +11441,7 @@ ii42_segment_pages_score_semantic_accelerator_forward_row_internal(
     size_t query_count,
     bool query_is_sorted,
     float *score_out,
+    uint64 *postings_examined_out,
     uint64 *bytes_read_out
 )
 {
@@ -11462,7 +11463,8 @@ ii42_segment_pages_score_semantic_accelerator_forward_row_internal(
     if (index_relation == NULL || context == NULL ||
         directory == NULL || reader == NULL ||
         query_ids == NULL || query_weights == NULL ||
-        score_out == NULL || bytes_read_out == NULL ||
+        score_out == NULL || postings_examined_out == NULL ||
+        bytes_read_out == NULL ||
         !ii42_segment_manifest_semantic_accelerator_eligible(
             &context->root,
             &context->manifest
@@ -11470,6 +11472,7 @@ ii42_segment_pages_score_semantic_accelerator_forward_row_internal(
     {
         ereport(ERROR, (errmsg("invalid ii42 semantic forward row score")));
     }
+    *postings_examined_out = 0;
     *bytes_read_out = 0;
     if (!reader->authority_ready)
     {
@@ -11748,6 +11751,7 @@ ii42_segment_pages_score_semantic_accelerator_forward_row_internal(
             status
         );
     }
+    *postings_examined_out = posting_count;
     *bytes_read_out = bytes_read;
 }
 
@@ -11763,6 +11767,7 @@ ii42_segment_pages_score_semantic_accelerator_forward_row(
     size_t query_count,
     bool query_is_sorted,
     float *score_out,
+    uint64 *postings_examined_out,
     uint64 *bytes_read_out
 )
 {
@@ -11777,6 +11782,7 @@ ii42_segment_pages_score_semantic_accelerator_forward_row(
         query_count,
         query_is_sorted,
         score_out,
+        postings_examined_out,
         bytes_read_out
     );
 }

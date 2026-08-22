@@ -41,6 +41,7 @@ typedef struct ii42_page_query_stats
     uint64 query_impact_floor_omitted_postings;
     uint64 accelerator_forward_chunk_reads;
     uint64 accelerator_forward_row_reads;
+    uint64 accelerator_forward_postings_examined;
     uint64 accelerator_forward_bytes;
     uint64 accelerator_clusters_opened;
     uint64 accelerator_clusters_skipped;

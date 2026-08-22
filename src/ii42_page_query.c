@@ -8226,6 +8226,7 @@ typedef struct ii42_page_query_forward_score_context
     float base_score;
     uint64 chunk_reads;
     uint64 row_reads;
+    uint64 postings_examined;
     uint64 bytes_read;
 } ii42_page_query_forward_score_context;
 
@@ -8422,6 +8423,7 @@ ii42_page_query_score_forward_document(
     }
     if (score_context->direct_rows)
     {
+        uint64 postings_examined = 0;
         uint64 bytes_read = 0;
 
         if (score_context->allowed_forward_chunk_counts != NULL)
@@ -8460,9 +8462,16 @@ ii42_page_query_score_forward_document(
             score_context->query_count,
             score_context->query_is_sorted,
             &score,
+            &postings_examined,
             &bytes_read
         );
         score_context->row_reads++;
+        if (UINT64_MAX - score_context->postings_examined <
+            postings_examined)
+        {
+            return II42_ERR_RANGE;
+        }
+        score_context->postings_examined += postings_examined;
         if (UINT64_MAX - score_context->bytes_read < bytes_read)
         {
             return II42_ERR_RANGE;
@@ -8628,7 +8637,14 @@ ii42_page_query_score_filtered_forward_transposed(
             status = II42_ERR_RANGE;
             goto done;
         }
+        if (UINT64_MAX - score_context->postings_examined <
+            postings_examined)
+        {
+            status = II42_ERR_RANGE;
+            goto done;
+        }
         score_context->bytes_read += bytes_read;
+        score_context->postings_examined += postings_examined;
         for (uint32 local_document = 0;
              local_document < entry->document_count;
              local_document++)
@@ -8669,7 +8685,6 @@ ii42_page_query_score_filtered_forward_transposed(
                 }
             }
         }
-        (void) postings_examined;
         CHECK_FOR_INTERRUPTS();
     }
     status = ii42_topk_accumulator_finish(&topk, true, result_out);
@@ -9332,6 +9347,8 @@ ii42_page_query_try_semantic_accelerator(
         }
         stats->accelerator_forward_chunk_reads = score_context.chunk_reads;
         stats->accelerator_forward_row_reads = score_context.row_reads;
+        stats->accelerator_forward_postings_examined =
+            score_context.postings_examined;
         stats->accelerator_forward_bytes = score_context.bytes_read;
         if (prefer_direct_rows || !transposed_available)
         {

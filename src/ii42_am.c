@@ -37732,6 +37732,8 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
                 UINT64_FORMAT "\","
             "\"accelerator_forward_row_reads\":\""
                 UINT64_FORMAT "\","
+            "\"accelerator_forward_postings_examined\":\""
+                UINT64_FORMAT "\","
             "\"accelerator_forward_bytes\":\"" UINT64_FORMAT "\","
             "\"accelerator_clusters_opened\":\"" UINT64_FORMAT "\","
             "\"accelerator_clusters_skipped\":\"" UINT64_FORMAT "\","
@@ -37818,6 +37820,7 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
                 : "false",
             stats.accelerator_forward_chunk_reads,
             stats.accelerator_forward_row_reads,
+            stats.accelerator_forward_postings_examined,
             stats.accelerator_forward_bytes,
             stats.accelerator_clusters_opened,
             stats.accelerator_clusters_skipped,
@@ -44366,6 +44369,10 @@ ii42_am_page_native_stats_accumulate(
         total->accelerator_forward_row_reads,
         attempt->accelerator_forward_row_reads
     );
+    total->accelerator_forward_postings_examined = ii42_u64_saturating_add(
+        total->accelerator_forward_postings_examined,
+        attempt->accelerator_forward_postings_examined
+    );
     total->accelerator_forward_bytes = ii42_u64_saturating_add(
         total->accelerator_forward_bytes,
         attempt->accelerator_forward_bytes
@@ -47002,6 +47009,8 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
         "\"accelerator_fallback\":%s,"
         "\"accelerator_forward_chunk_reads\":\"" UINT64_FORMAT "\","
         "\"accelerator_forward_row_reads\":\"" UINT64_FORMAT "\","
+        "\"accelerator_forward_postings_examined\":\""
+            UINT64_FORMAT "\","
         "\"accelerator_forward_bytes\":\"" UINT64_FORMAT "\","
         "\"semantic_bmp_query_bytes\":\"" UINT64_FORMAT "\","
         "\"semantic_bmp_super_ref_reads\":\"" UINT64_FORMAT "\","
@@ -47066,6 +47075,8 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
             .accelerator_forward_chunk_reads,
         ii42_am_last_semantic_query_trace.query
             .accelerator_forward_row_reads,
+        ii42_am_last_semantic_query_trace.query
+            .accelerator_forward_postings_examined,
         ii42_am_last_semantic_query_trace.query.accelerator_forward_bytes,
         ii42_am_last_semantic_query_trace.query.semantic_bmp_query_bytes,
         ii42_am_last_semantic_query_trace.query

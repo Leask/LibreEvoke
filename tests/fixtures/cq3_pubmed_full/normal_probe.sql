@@ -129,6 +129,8 @@ WITH route_summary AS (
             3
         ) AS p95_ms,
         max((trace->>'accelerator_forward_bytes')::int8) AS forward_bytes,
+        max((trace->>'accelerator_forward_postings_examined')::int8)
+            AS forward_postings,
         max((trace->>'semantic_bmp_ref_reads')::int8) AS bound_refs,
         max((trace->>'semantic_bmp_postings_examined')::int8)
             AS semantic_postings,

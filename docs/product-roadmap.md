@@ -267,6 +267,15 @@ rather than query I/O or posting work; it remains explicitly unqualified until
 a measured planner replaces it and compares actual forward, transpose, and BMP
 costs.
 
+The same audit found that both forward layouts calculated posting work but the
+page layer discarded it, leaving only logical bytes and document counts in the
+trace. `accelerator_forward_postings_examined` is now required telemetry for
+both layouts. Route promotion must compare this work with BMP posting/ref work;
+latency or bytes alone are insufficient evidence for a stable planner. The
+updated staged package passed 58/58 real-model lifecycle gates and emitted the
+new field through the live PostgreSQL JSON trace; full-root Shadow probes remain
+the authority for nonzero forward/transpose measurements.
+
 `CQ-6A` passed on 2026-08-22. The immutable TID directory is now keyed and
 rekeyed by manifest authority rather than linked-L0 bytes. Root entries
 shadowed by L0 are rejected while replacement TIDs come from the bounded

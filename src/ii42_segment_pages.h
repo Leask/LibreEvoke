@@ -831,6 +831,7 @@ void ii42_segment_pages_score_semantic_accelerator_forward_row(
     size_t query_count,
     bool query_is_sorted,
     float *score_out,
+    uint64 *postings_examined_out,
     uint64 *bytes_read_out
 );
 

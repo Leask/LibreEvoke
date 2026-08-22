@@ -12,6 +12,7 @@ def fixture(name: str) -> str:
 
 def test_run_fixture_records_complete_hits_and_memory() -> None:
     source = fixture('run.sql')
+    normal_probe = fixture('normal_probe.sql')
     setup = fixture('setup.sql')
 
     assert "SET application_name = :'route';" in source
@@ -21,6 +22,9 @@ def test_run_fixture_records_complete_hits_and_memory() -> None:
     assert "pg_read_file('/proc/self/status')" in source
     assert "'VmRSS:[[:space:]]+([0-9]+) kB'" in source
     assert 'ii42_query_trace_internal()' in source
+    assert (
+        "trace->>'accelerator_forward_postings_examined'" in normal_probe
+    )
     assert "VALUES ('unfiltered', NULL);" in setup
 
 
