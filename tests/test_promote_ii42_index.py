@@ -97,7 +97,6 @@ def test_qualification_requires_same_generation_at_1_4_8(tmp_path) -> None:
         matrix(tmp_path / f'c{concurrency}.json', concurrency, index_name)
         for concurrency in (1, 4, 8)
     ]
-
     evidence = module.validate_qualification_evidence(paths, index_name)
 
     assert {item['concurrency'] for item in evidence} == {1, 4, 8}
@@ -442,6 +441,13 @@ def test_promote_dry_run_retains_both_indexes(monkeypatch, tmp_path) -> None:
         )
         for concurrency in (1, 4, 8)
     ]
+    expected_generations = json.loads(paths[0].read_text())[
+        'environment'
+    ]['indexes']
+    expected_generations = {
+        name: str(status['generation_id'])
+        for name, status in expected_generations.items()
+    }
     args = SimpleNamespace(
         action='promote',
         dsn='',
@@ -485,6 +491,11 @@ def test_promote_dry_run_retains_both_indexes(monkeypatch, tmp_path) -> None:
         'validate_release_evidence',
         lambda _path: {'extension_version': '0.2.4'},
     )
+    monkeypatch.setattr(
+        module,
+        'live_commons_index_generations',
+        lambda *_args: expected_generations,
+    )
 
     assert module.main() == 0
     evidence = json.loads(args.output.read_text())
@@ -495,3 +506,4 @@ def test_promote_dry_run_retains_both_indexes(monkeypatch, tmp_path) -> None:
     }
     assert evidence['before']['stable']['oid'] == 10
     assert evidence['before']['candidate']['oid'] == 20
+    assert evidence['live_commons_generations'] == expected_generations

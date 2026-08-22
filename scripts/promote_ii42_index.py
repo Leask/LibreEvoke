@@ -590,6 +590,22 @@ def commons_index_generations(
     return generations
 
 
+def live_commons_index_generations(
+    args: argparse.Namespace,
+    pubmed_index: str,
+) -> dict[str, str]:
+    expected = REQUIRED_COMMONS_FIXED_INDEXES | {pubmed_index}
+    generations: dict[str, str] = {}
+    for index_name in sorted(expected):
+        status = generation_snapshot(args, parse_relation(index_name))
+        if not generation_qualified(status):
+            raise RuntimeError(
+                f'live Commons index is not qualified: {index_name}'
+            )
+        generations[index_name] = str(status['generation_id'])
+    return generations
+
+
 def validate_names(
     stable: tuple[str, str],
     candidate: tuple[str, str],
@@ -663,6 +679,7 @@ def main() -> int:
     release_evidence: dict[str, Any] | None = None
     before_generation: dict[str, Any] | None = None
     after_generation: dict[str, Any] | None = None
+    live_commons_generations: dict[str, str] | None = None
     stable_name = '.'.join(stable)
     candidate_name = '.'.join(candidate)
 
@@ -685,6 +702,16 @@ def main() -> int:
             candidate_name,
             release_evidence['extension_version'],
         )
+        live_commons_generations = live_commons_index_generations(
+            args,
+            candidate_name,
+        )
+        if live_commons_generations != qualification_evidence[0][
+            'index_generations'
+        ]:
+            raise RuntimeError(
+                'live Commons generations changed after qualification'
+            )
         statements = [
             identity_guard_sql({
                 'stable': (stable_name, stable_snapshot['oid']),
@@ -742,6 +769,16 @@ def main() -> int:
             stable_name,
             release_evidence['extension_version'],
         )
+        live_commons_generations = live_commons_index_generations(
+            args,
+            stable_name,
+        )
+        if live_commons_generations != post_swap_evidence[
+            'index_generations'
+        ]:
+            raise RuntimeError(
+                'live Commons generations changed after post-swap qualification'
+            )
         if (
             post_swap_evidence['generation_id']
             != str(before_generation.get('generation_id'))
@@ -814,6 +851,7 @@ def main() -> int:
         'qualification_evidence': qualification_evidence,
         'post_swap_evidence': post_swap_evidence,
         'release_evidence': release_evidence,
+        'live_commons_generations': live_commons_generations,
         'transaction_sha256': hashlib.sha256(sql.encode()).hexdigest(),
     }
     write_evidence(args.output, evidence)
