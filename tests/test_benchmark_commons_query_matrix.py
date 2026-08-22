@@ -284,3 +284,19 @@ def test_psql_sessions_use_a_distinct_application_name(monkeypatch) -> None:
     module.run_psql(args, 'SELECT 1')
 
     assert observed['env']['PGAPPNAME'] == module.APPLICATION_NAME
+
+
+def test_rank_oracle_is_separate_from_concurrent_qualification() -> None:
+    module = load_module()
+    args = SimpleNamespace(
+        repeats=2,
+        concurrency=4,
+        timeout_ms=1_000,
+        verify_rank_oracle=True,
+    )
+
+    with pytest.raises(ValueError, match='requires --concurrency 1'):
+        module.validate_args(args)
+
+    args.concurrency = 1
+    module.validate_args(args)

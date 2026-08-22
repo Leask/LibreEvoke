@@ -371,7 +371,7 @@ runtime reported eight successes, zero failures, two model-session loads, six
 session-cache hits, a maximum queue depth of six, and no backend model loading;
 subsequent queries stabilized at 26--37 ms. This proves the local scheduler and
 shared-runtime contract, but not the production-size page-cache bound or the
-production-size page-cache bound.
+production-size concurrent-first-query bound.
 
 The live Shadow projection audit also closes the arena-sizing question. All
 nine Commons business indexes report a resident same-root marker under the
@@ -408,6 +408,15 @@ autovacuum or start a large `ANALYZE` while the isolated full PubMed root build
 is consuming the same host I/O. After that build finishes, remove the temporary
 override, refresh only the declared Commons filter columns first, and record
 the selective and broad plans before changing any scorer threshold.
+
+Elm provides the healthy comparison point: autovacuum and `track_counts` are
+enabled, and `pg_stats` contains the declared arXiv and PubMed date, category,
+organization, and journal columns. Its selective plans use the expected
+B-tree, GIN, and trigram indexes; broad date predicates may correctly choose a
+sequential scan. Shadow's stale estimates still find several selective indexes,
+but PubMed date-plus-journal does not form the same bitmap intersection. macOS
+`ii_dev` has no Commons schema and is therefore not a planner-health surface
+for this gate.
 
 #### CQ-6: Prove lifecycle correctness for filter scope
 
@@ -496,6 +505,12 @@ benchmark sessions. Every backend selected `accelerator_block_major`; warm p50
 was 362.8 ms and warm p95 was 672.9 ms against the 500/1000 ms gates. The host
 was concurrently building the isolated PubMed root, so this validates harness
 semantics and bounded concurrency only, not the final performance panel.
+
+Rank-oracle verification is intentionally restricted to concurrency one. The
+exact tid[] oracle performs additional ranking work and may warm pages; running
+it inside a concurrent latency wave would both multiply database load and
+contaminate the measured cache state. CQ-7 therefore uses one serial exactness
+pass and a separate bounded-concurrency pass over the same cases.
 
 #### CQ-8: Roll out and remove transitional state
 

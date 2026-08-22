@@ -74,6 +74,20 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def validate_args(args: argparse.Namespace) -> None:
+    if args.repeats < 1:
+        raise ValueError('--repeats must be positive')
+    if args.concurrency < 1:
+        raise ValueError('--concurrency must be positive')
+    if args.timeout_ms < 1:
+        raise ValueError('--timeout-ms must be positive')
+    if args.verify_rank_oracle and args.concurrency != 1:
+        raise ValueError(
+            '--verify-rank-oracle requires --concurrency 1; run exactness '
+            'and concurrent latency as separate qualification passes'
+        )
+
+
 def sql_literal(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
@@ -1093,12 +1107,7 @@ def active_sessions(args: argparse.Namespace) -> list[dict[str, Any]]:
 
 def main() -> int:
     args = parse_args()
-    if args.repeats < 1:
-        raise ValueError('--repeats must be positive')
-    if args.concurrency < 1:
-        raise ValueError('--concurrency must be positive')
-    if args.timeout_ms < 1:
-        raise ValueError('--timeout-ms must be positive')
+    validate_args(args)
 
     pubmed_index, pubmed_source = resolve_pubmed_index(args)
     cases = build_cases(pubmed_index, args.ca_stress_document_id)
