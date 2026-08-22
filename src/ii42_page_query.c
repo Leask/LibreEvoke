@@ -8275,6 +8275,7 @@ typedef struct ii42_page_query_forward_score_context
     uint64 row_reads;
     uint64 postings_examined;
     uint64 bytes_read;
+    uint64 scratch_extra_peak_bytes;
 } ii42_page_query_forward_score_context;
 
 static uint64
@@ -8386,6 +8387,129 @@ ii42_page_query_summary_bytes(
             bytes,
             summary->capacity,
             sizeof(*summary->heap)
+        );
+    }
+    return bytes;
+}
+
+static uint64
+ii42_page_query_forward_scratch_bytes(
+    const ii42_page_query_forward_score_context *context
+)
+{
+    const ii42_semantic_forward_chunk *chunk;
+    const ii42_segment_forward_row_reader *row_reader;
+    const ii42_segment_forward_transpose_reader *transpose_reader;
+    uint64 bytes;
+
+    if (context == NULL)
+    {
+        return 0;
+    }
+    chunk = &context->chunk;
+    row_reader = &context->row_reader;
+    transpose_reader = &context->transpose_reader;
+    bytes = context->scratch_extra_peak_bytes;
+    if (chunk->row_offsets != NULL)
+    {
+        bytes = ii42_page_query_memory_add(
+            bytes,
+            (uint64) chunk->document_count + 1U,
+            sizeof(*chunk->row_offsets)
+        );
+    }
+    if (chunk->term_ids != NULL)
+    {
+        bytes = ii42_page_query_memory_add(
+            bytes,
+            chunk->posting_count,
+            sizeof(*chunk->term_ids)
+        );
+    }
+    if (chunk->operations != NULL)
+    {
+        bytes = ii42_page_query_memory_add(
+            bytes,
+            chunk->posting_count,
+            sizeof(*chunk->operations)
+        );
+    }
+    if (chunk->contributions != NULL)
+    {
+        bytes = ii42_page_query_memory_add(
+            bytes,
+            chunk->posting_count,
+            sizeof(*chunk->contributions)
+        );
+    }
+    if (row_reader->row_offsets != NULL)
+    {
+        bytes = ii42_u64_saturating_add(
+            bytes,
+            (uint64) row_reader->row_offset_capacity
+        );
+    }
+    if (row_reader->row_bytes != NULL)
+    {
+        bytes = ii42_u64_saturating_add(
+            bytes,
+            (uint64) row_reader->row_capacity
+        );
+    }
+    if (transpose_reader->scales != NULL)
+    {
+        bytes = ii42_u64_saturating_add(
+            bytes,
+            (uint64) transpose_reader->scales_capacity
+        );
+    }
+    if (transpose_reader->dense_term_ids != NULL)
+    {
+        bytes = ii42_u64_saturating_add(
+            bytes,
+            (uint64) transpose_reader->dense_term_ids_capacity
+        );
+    }
+    if (transpose_reader->dense_codes != NULL)
+    {
+        bytes = ii42_u64_saturating_add(
+            bytes,
+            (uint64) transpose_reader->dense_codes_capacity
+        );
+    }
+    if (transpose_reader->term_offsets != NULL)
+    {
+        bytes = ii42_u64_saturating_add(
+            bytes,
+            (uint64) transpose_reader->term_offsets_capacity
+        );
+    }
+    if (transpose_reader->query_ranges != NULL)
+    {
+        bytes = ii42_u64_saturating_add(
+            bytes,
+            (uint64) transpose_reader->query_ranges_capacity
+        );
+    }
+    if (transpose_reader->query_dense_indexes != NULL)
+    {
+        bytes = ii42_u64_saturating_add(
+            bytes,
+            (uint64) transpose_reader->query_dense_indexes_capacity
+        );
+    }
+    if (transpose_reader->postings != NULL)
+    {
+        bytes = ii42_u64_saturating_add(
+            bytes,
+            (uint64) transpose_reader->postings_capacity
+        );
+    }
+    if (transpose_reader->scores != NULL)
+    {
+        bytes = ii42_u64_saturating_add(
+            bytes,
+            (uint64) transpose_reader->score_capacity
         );
     }
     return bytes;
@@ -8756,6 +8880,10 @@ ii42_page_query_score_filtered_forward_transposed(
         return II42_ERR_RANGE;
     }
     scores = palloc(scores_capacity * sizeof(*scores));
+    score_context->scratch_extra_peak_bytes = Max(
+        score_context->scratch_extra_peak_bytes,
+        (uint64) scores_capacity * sizeof(*scores)
+    );
     allowed_bitmap_size =
         ((Size) directory->document_count + 7U) / 8U;
     status = ii42_topk_accumulator_init(&topk, k);
@@ -10357,6 +10485,7 @@ cleanup:
     {
         uint64 owned_index_bytes = 0;
         uint64 membership_bytes = 0;
+        uint64 forward_scratch_bytes;
         uint64 residual_scratch_bytes = 0;
 
         if (owned_indexes != NULL)
@@ -10478,8 +10607,11 @@ cleanup:
             );
         }
 
+        forward_scratch_bytes =
+            ii42_page_query_forward_scratch_bytes(&score_context);
         stats->accelerator_owned_index_bytes = owned_index_bytes;
         stats->accelerator_membership_bytes = membership_bytes;
+        stats->accelerator_forward_scratch_bytes = forward_scratch_bytes;
         stats->accelerator_residual_scratch_bytes =
             residual_scratch_bytes;
         stats->semantic_accelerator_query_bytes =
@@ -10488,7 +10620,10 @@ cleanup:
                     owned_index_bytes,
                     membership_bytes
                 ),
-                residual_scratch_bytes
+                ii42_u64_saturating_add(
+                    forward_scratch_bytes,
+                    residual_scratch_bytes
+                )
             );
     }
     if (!*used_out)

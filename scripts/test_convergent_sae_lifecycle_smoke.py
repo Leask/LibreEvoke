@@ -3182,6 +3182,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         accelerator_memory_parts = (
             'accelerator_owned_index_bytes',
             'accelerator_membership_bytes',
+            'accelerator_forward_scratch_bytes',
             'accelerator_residual_scratch_bytes',
         )
         if any(
