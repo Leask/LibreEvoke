@@ -235,6 +235,10 @@ def test_unified_warm_marker_reports_query_metadata_readiness() -> None:
         'ii42_am_prewarm_unified_generation',
         'ii42_am_read_unified_warm_marker',
     )
+    semantic_prewarm = function_body(
+        'ii42_am_prewarm_semantic_query_metadata',
+        'ii42_am_prewarm_convergent_generation_pages',
+    )
     runtime = function_body(
         'ii42_index_runtime_state',
         'ii42_index_shared_preload_resident',
@@ -242,6 +246,7 @@ def test_unified_warm_marker_reports_query_metadata_readiness() -> None:
 
     assert 'ii42_am_unified_warm_marker' in header
     assert 'II42_AM_UNIFIED_WARM_QUERY_METADATA_COMPLETE' in header
+    assert 'ii42_am_prewarm_semantic_forward_heads(' in semantic_prewarm
     assert 'marker->pages_warmed = pages_warmed;' in prewarm
     assert 'shared_query_warm_marker_valid=%s' in runtime
     assert 'shared_query_metadata_warm=%s' in runtime

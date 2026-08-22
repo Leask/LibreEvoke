@@ -11752,6 +11752,49 @@ ii42_am_prewarm_object_pages(
     }
 }
 
+static bool
+ii42_am_prewarm_semantic_forward_heads(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_semantic_accelerator_directory *directory,
+    uint64 page_budget,
+    uint64 *pages_warmed
+)
+{
+    if (index_relation == NULL || root == NULL || directory == NULL ||
+        pages_warmed == NULL ||
+        !ii42_semantic_accelerator_directory_has_complete_forward(
+            directory))
+    {
+        return false;
+    }
+    for (uint32 chunk_index = 0;
+         chunk_index < directory->forward_chunk_count;
+         chunk_index++)
+    {
+        uint64 before = *pages_warmed;
+        uint64 one_more_page;
+
+        if (*pages_warmed >= page_budget)
+        {
+            return false;
+        }
+        one_more_page = *pages_warmed + 1;
+        ii42_am_prewarm_object_pages(
+            index_relation,
+            &directory->forward_chunks[chunk_index].forward_object,
+            root->published_block_high_watermark,
+            Min(page_budget, one_more_page),
+            pages_warmed
+        );
+        if (*pages_warmed == before)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 static uint64
 ii42_am_prewarm_semantic_query_metadata(
     Relation index_relation,
@@ -11886,6 +11929,16 @@ ii42_am_prewarm_semantic_query_metadata(
                     pages_warmed
                 );
             }
+        }
+        if (complete)
+        {
+            complete = ii42_am_prewarm_semantic_forward_heads(
+                index_relation,
+                root,
+                &directory,
+                page_budget,
+                pages_warmed
+            );
         }
     }
     PG_FINALLY();

@@ -250,9 +250,10 @@ On page-native v3 the function first tries an exact-root resident fold:
    publishes it into the common shared arena;
 3. otherwise validates the complete COW closure and warms the exact reachable
    pages when they fit `ii42.prewarm_max_bytes`;
-4. for a larger index, validates the sealed manifest and query contract, then warms
-   query-critical roots and a bounded payload prefix without materializing or
-   traversing the complete COW closure;
+4. for a larger index, validates the sealed manifest and query contract, then
+   warms query-critical roots, scope-pruning metadata, one page from every
+   semantic forward chunk when the budget permits, and a bounded payload
+   prefix without materializing or traversing the complete COW closure;
 5. for a large page-native index, projects the compact, same-root durable
    TID-to-slot child into shared memory for filtered top-k;
 6. uses durable same-root scope postings for eligible exact scalar
