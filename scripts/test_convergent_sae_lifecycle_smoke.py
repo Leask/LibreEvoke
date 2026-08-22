@@ -3207,6 +3207,15 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 'accelerator ownership telemetry does not reconcile'
             )
         gates['accelerator_query_memory_is_observable'] = True
+        residual_scratch_bytes = int(
+            accelerator_bounded_probe['accelerator_residual_scratch_bytes']
+        )
+        if residual_scratch_bytes > 64 * 1024 * 1024:
+            raise AssertionError(
+                'residual candidate workspace exceeded its query-local '
+                f'budget: {residual_scratch_bytes}'
+            )
+        gates['residual_candidate_workspace_is_query_bounded'] = True
 
         accelerator_budget_probe = fetch_semantic_accelerator_probe(
             connection,

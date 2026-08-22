@@ -357,6 +357,17 @@ worse than the accumulated implementation where that implementation fits. If
 the exact merge is slower or cannot preserve float/tie behavior, the bounded
 summary remains experimental rather than becoming a silent product default.
 
+The first exact-merge implementation passed the staged real-model lifecycle
+twice without changing CRUD, REINDEX, restart, filtered membership, or default
+accelerator hit IDs. It preserves term/run contribution order through a
+document-slot min-heap, retains the existing 64 MiB query-shape budget, and
+reports its cursor heap, decoded blocks, term plans, and bounded top-k as
+residual scratch. The fixture used about 0.86 MiB instead of the old 0.13 MiB,
+which is an expected small-root regression from fixed cursor blocks; unlike the
+old array, it does not scale with corpus document count. `CQ-3B` remains open
+until same-root Shadow A/B proves bit-identical candidate behavior and an
+acceptable latency/work tradeoff on production-sized residual runs.
+
 `CQ-7A` passed on 2026-08-22. Every page-native and shared-resident scorer call
 now increments a saturating `visibility_rank_attempts` counter. Physical work
 from each page-native attempt was already accumulated; the trace now also

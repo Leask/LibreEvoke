@@ -338,13 +338,23 @@ def test_large_single_accelerator_retirement_is_reclaimable() -> None:
         assert required in SEGMENT_PAGES or required in SEGMENTS
 
 
-def test_large_root_residual_workspace_fails_closed() -> None:
+def test_large_root_residual_workspace_uses_exact_bounded_merge() -> None:
     for required in (
-        'II42_PAGE_QUERY_TERM_AT_A_TIME_LIMIT / sizeof(float)',
-        'stats->semantic_accelerator_fallback = true;',
+        'ii42_page_query_accumulate_residual_candidates_exact(',
+        'ii42_page_query_residual_merge_heap_push(',
+        'ii42_page_query_residual_merge_heap_pop(',
+        'merge.cursor_count,',
+        'residual_merge_peak_bytes',
+        '> II42_PAGE_QUERY_TERM_AT_A_TIME_LIMIT',
+        'if (!residual_merge_available)',
         'ii42_test_semantic_accelerator_summarize_residual_candidates',
     ):
         assert required in PAGE_QUERY
+
+    assert 'float *residual_candidate_scores' not in PAGE_QUERY
+    assert 'II42_PAGE_QUERY_TERM_AT_A_TIME_LIMIT / sizeof(float)' not in (
+        PAGE_QUERY
+    )
 
 
 def test_residual_lexical_candidates_use_the_product_bm25_score() -> None:
