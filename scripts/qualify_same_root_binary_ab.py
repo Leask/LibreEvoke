@@ -290,6 +290,10 @@ def assert_catalog_library_targets(
         target.resolve(strict=True)
         for target in library_targets
     }
+    declared_names = {str(target) for target in declared_targets}
+    for target in declared_targets:
+        if target.suffix:
+            declared_names.add(str(target.with_suffix('')))
     for catalog_target in catalog_targets:
         if catalog_target in ('$libdir/ii42', '$libdir/ii42.so'):
             continue
@@ -297,11 +301,10 @@ def assert_catalog_library_targets(
             raise RuntimeError(
                 f'unsupported II42 catalog library target: {catalog_target}'
             )
-        resolved = Path(catalog_target).resolve(strict=True)
-        if resolved not in declared_targets:
+        if catalog_target not in declared_names:
             raise RuntimeError(
                 'II42 catalog library target is not isolated by the A/B: '
-                f'{resolved}'
+                f'{catalog_target}'
             )
 
 

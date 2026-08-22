@@ -347,14 +347,15 @@ def test_catalog_library_targets_require_every_absolute_probin(
     monkeypatch,
 ) -> None:
     installed = tmp_path / 'installed-ii42.so'
-    staged = tmp_path / 'staged-ii42'
+    staged = tmp_path / 'staged-ii42.so'
+    catalog_staged = staged.with_suffix('')
     installed.write_bytes(b'binary')
     staged.write_bytes(b'binary')
     monkeypatch.setattr(
         MODULE,
         'query_scalar',
         lambda unused_args, unused_sql: (
-            f'["$libdir/ii42", "{staged}"]'
+            f'["$libdir/ii42", "{catalog_staged}"]'
         ),
     )
 
@@ -364,7 +365,7 @@ def test_catalog_library_targets_require_every_absolute_probin(
             [installed],
         )
     except RuntimeError as exc:
-        assert str(staged) in str(exc)
+        assert str(catalog_staged) in str(exc)
     else:
         raise AssertionError('unisolated absolute catalog target was accepted')
 
