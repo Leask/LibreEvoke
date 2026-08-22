@@ -1376,7 +1376,7 @@ def setup(
                 ),
                 (
                     *INITIAL_ROWS[2],
-                    ['archive'],
+                    ['archive', 'Kelvin'],
                     ['historical', 'archive'],
                     'Archive Proceedings',
                     '2024-03-15',
@@ -2393,6 +2393,10 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 {'categories': {'ilike_any': ['%base%', '%archive%']}},
                 [1, 3],
             ),
+            'array_ilike_unicode_ascii_fold': (
+                {'categories': {'ilike': '%kelvin%'}},
+                [3],
+            ),
             'array_ilike_residual': (
                 {'tags': {'ilike_any': ['%base%', '%archive%']}},
                 [1, 3],
@@ -2467,6 +2471,10 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 'range',
                 'date_range',
                 'overlap',
+                'ilike',
+                'ilike_any',
+                'array_ilike_any',
+                'array_ilike_unicode_ascii_fold',
                 'range_and_overlap',
                 'two_range_intersection',
                 'range_and_sql_residual',

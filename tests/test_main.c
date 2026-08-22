@@ -2345,6 +2345,7 @@ test_scope_roundtrip_and_validation(void)
     uint8_t *bytes = NULL;
     uint8_t *corrupted = NULL;
     uint8_t *legacy = NULL;
+    uint8_t *stale = NULL;
     size_t size = 0;
 
     ASSERT_STATUS_OK(ii42_scope_serialize(
@@ -2382,9 +2383,53 @@ test_scope_roundtrip_and_validation(void)
     {
         uint32_t bit = ii42_scope_ascii_gram_bit('s', '.', 'a');
 
-        ASSERT_TRUE((bytes[header.gram_filter_offset + bit / 8U] &
+    ASSERT_TRUE((bytes[header.gram_filter_offset + bit / 8U] &
             (uint8_t) (1U << (bit % 8U))) != 0);
     }
+    free(bytes);
+    bytes = NULL;
+    values[2].value = (const uint8_t *) "\xe2\x84\xaa";
+    values[2].value_size = 3;
+    ASSERT_STATUS_OK(ii42_scope_serialize(
+        authority,
+        3,
+        columns,
+        2,
+        values,
+        3,
+        &bytes,
+        &size
+    ));
+    ASSERT_STATUS_OK(ii42_scope_header_deserialize(
+        bytes,
+        II42_SCOPE_HEADER_SIZE,
+        size,
+        authority,
+        &header
+    ));
+    for (uint32_t byte = 0; byte < II42_SCOPE_GRAM_FILTER_BYTES; byte++)
+    {
+        ASSERT_TRUE(bytes[header.gram_filter_offset + byte] == UINT8_MAX);
+    }
+    values[2].value = (const uint8_t *) "cs.LG";
+    values[2].value_size = 5;
+    stale = malloc(size);
+    ASSERT_TRUE(stale != NULL);
+    memcpy(stale, bytes, size);
+    test_write_u16_le(stale + 4, 3);
+    test_write_u64_le(stale + 72, test_scope_checksum(stale, size));
+    ASSERT_STATUS_OK(ii42_scope_validate(stale, size, authority));
+    ASSERT_STATUS_OK(ii42_scope_header_deserialize(
+        stale,
+        II42_SCOPE_HEADER_SIZE,
+        size,
+        authority,
+        &header
+    ));
+    ASSERT_TRUE(header.version == 3);
+    ASSERT_TRUE(!ii42_scope_header_is_current(&header));
+    free(stale);
+    stale = NULL;
     ASSERT_STATUS_OK(ii42_scope_column_entry_deserialize(
         bytes + II42_SCOPE_HEADER_SIZE,
         2 * II42_SCOPE_COLUMN_ENTRY_SIZE,

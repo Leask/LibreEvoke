@@ -277,6 +277,6 @@ def test_residual_lexical_candidates_use_the_product_bm25_score() -> None:
 
 
 def test_scope_format_upgrade_uses_existing_maintenance_lifecycle() -> None:
-    assert '#define II42_SCOPE_CURRENT_VERSION 3U' in SCOPE_HEADER
+    assert '#define II42_SCOPE_CURRENT_VERSION 4U' in SCOPE_HEADER
     assert 'ii42_scope_header_is_current(&scope_header)' in AM
     assert 'ii42_segment_pages_open_semantic_accelerator_scope(' in AM

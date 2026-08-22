@@ -6,6 +6,7 @@
 
 #define II42_SCOPE_MAGIC UINT32_C(0x50435332)
 #define II42_SCOPE_VERSION_V2 UINT16_C(2)
+#define II42_SCOPE_VERSION_V3 UINT16_C(3)
 #define II42_SCOPE_VERSION UINT16_C(II42_SCOPE_CURRENT_VERSION)
 #define II42_SCOPE_CHECKSUM_OFFSET 72U
 
@@ -136,20 +137,34 @@ ii42_scope_add_value_grams(
     uint32_t value_size
 )
 {
+    bool ascii_only = true;
+
     if (filter == NULL || value == NULL || value_size < 3)
     {
+        return;
+    }
+    for (uint32_t offset = 0; offset < value_size; offset++)
+    {
+        if (value[offset] >= UINT8_C(0x80))
+        {
+            ascii_only = false;
+            break;
+        }
+    }
+    if (!ascii_only)
+    {
+        /*
+         * PostgreSQL UTF-8 ILIKE lowercases complete strings.  Some Unicode
+         * characters, such as the Kelvin sign, can therefore match ASCII.
+         * Saturating this block preserves the no-false-negative contract
+         * without baking a PostgreSQL collation into the durable codec.
+         */
+        memset(filter, UINT8_MAX, II42_SCOPE_GRAM_FILTER_BYTES);
         return;
     }
     for (uint32_t offset = 0; offset + 2U < value_size; offset++)
     {
         uint32_t bit;
-
-        if (value[offset] >= UINT8_C(0x80) ||
-            value[offset + 1U] >= UINT8_C(0x80) ||
-            value[offset + 2U] >= UINT8_C(0x80))
-        {
-            continue;
-        }
         bit = ii42_scope_ascii_gram_bit(
             value[offset],
             value[offset + 1U],
@@ -454,6 +469,7 @@ ii42_scope_header_deserialize(
     version = ii42_scope_read_u16(bytes + 4);
     if (ii42_scope_read_u32(bytes + 0) != II42_SCOPE_MAGIC ||
         (version != II42_SCOPE_VERSION_V2 &&
+         version != II42_SCOPE_VERSION_V3 &&
          version != II42_SCOPE_VERSION) ||
         ii42_scope_read_u16(bytes + 6) != II42_SCOPE_HEADER_SIZE ||
         ii42_scope_read_u16(bytes + 8) != II42_SCOPE_COLUMN_ENTRY_SIZE ||
@@ -488,7 +504,7 @@ ii42_scope_header_deserialize(
         gram_block_count * II42_SCOPE_GRAM_FILTER_BYTES;
     header.gram_filter_offset =
         header.dictionary_offset + header.dictionary_size;
-    header.gram_filter_size = version == II42_SCOPE_VERSION
+    header.gram_filter_size = version >= II42_SCOPE_VERSION_V3
         ? expected_gram_filter_size
         : 0;
     if (header.source_authority_checksum == 0 ||
@@ -510,7 +526,7 @@ ii42_scope_header_deserialize(
         (version == II42_SCOPE_VERSION_V2 &&
          (header.gram_block_values != 0 ||
           header.gram_filter_bytes != 0)) ||
-        (version == II42_SCOPE_VERSION &&
+        (version >= II42_SCOPE_VERSION_V3 &&
          (header.gram_block_values != II42_SCOPE_GRAM_BLOCK_VALUES ||
           header.gram_filter_bytes != II42_SCOPE_GRAM_FILTER_BYTES)))
     {

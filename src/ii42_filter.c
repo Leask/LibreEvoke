@@ -2341,6 +2341,39 @@ typedef struct ii42_filter_scope_gram_reader
 } ii42_filter_scope_gram_reader;
 
 static bool
+ii42_filter_scope_ascii_casefold_safe(Oid collation)
+{
+    static const char uppercase[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    static const char lowercase[] = "abcdefghijklmnopqrstuvwxyz";
+    text *input;
+    text *folded;
+    bool safe;
+
+    if (!OidIsValid(collation))
+    {
+        return false;
+    }
+    input = cstring_to_text_with_len(uppercase, sizeof(uppercase) - 1U);
+    folded = DatumGetTextPP(DirectFunctionCall1Coll(
+        lower,
+        collation,
+        PointerGetDatum(input)
+    ));
+    safe = VARSIZE_ANY_EXHDR(folded) == sizeof(lowercase) - 1U &&
+        memcmp(
+            VARDATA_ANY(folded),
+            lowercase,
+            sizeof(lowercase) - 1U
+        ) == 0;
+    if ((Pointer) folded != (Pointer) input)
+    {
+        pfree(folded);
+    }
+    pfree(input);
+    return safe;
+}
+
+static bool
 ii42_filter_scope_pattern_grams_build(
     const text *pattern,
     ii42_filter_scope_pattern_grams *grams_out
@@ -2628,14 +2661,17 @@ ii42_filter_scope_add_ilike(
     pattern_grams = palloc0(
         (Size) pattern_count * sizeof(*pattern_grams)
     );
-    if (reader->header.gram_filter_size > 0 &&
+    if (ii42_scope_header_is_current(&reader->header) &&
         OidIsValid(attribute->attcollation))
     {
         pg_locale_t locale = pg_newlocale_from_collation(
             attribute->attcollation
         );
 
-        gram_pruning = locale != NULL && locale->ctype_is_c;
+        gram_pruning = locale != NULL && locale->deterministic &&
+            ii42_filter_scope_ascii_casefold_safe(
+                attribute->attcollation
+            );
     }
     for (uint32 pattern = 0; gram_pruning && pattern < pattern_count; pattern++)
     {
