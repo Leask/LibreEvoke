@@ -785,6 +785,15 @@ The transition-removal inventory is deliberately narrow:
 | Direct migration boundary | Existing `psql_bm25s` data may be rebuilt as a current II42 index | Preserve this one supported migration boundary and its documentation; it does not imply support for intermediate II42 formats. |
 | BM25-only versus SAE generation contracts | Lexical and unified contracts are both current product modes | Retain both. They select `sae = false` or `sae = true`; they are not format-compatibility debt. |
 
+A source-level serialized-format inventory found no additional intermediate
+decoder families beyond this table. Runtime-service, storage-v3, COW-object,
+manifest, BMP, and forward-stream version constants identify their sole current
+formats rather than backward-readable branches. The 32-extent item is narrower
+than a runtime decoder: its legacy constant is consumed only by synthetic
+fixtures. The current term-COW v8 reader deliberately accepts each compact
+leaf's actual maximum from 1 through 64, so a current leaf whose maximum is 32
+must remain valid after the legacy fixture and constant are removed.
+
 Generation readiness and the Commons matrix now expose `scope_present`,
 `scope_version`, and `scope_current` from the fixed-size scope header under the
 pinned accelerator root. Scope-less indexes are current by definition; indexes
