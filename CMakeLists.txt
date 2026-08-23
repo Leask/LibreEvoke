@@ -91,6 +91,7 @@ add_library(
     src/ii42_core.c
     src/ii42_document_tid_lookup.c
     src/ii42_document_cow.c
+    src/ii42_initial_fold_stream.c
     src/ii42_lexicon_cow.c
     src/ii42_prefix_cow.c
     src/ii42_posting_heat.c

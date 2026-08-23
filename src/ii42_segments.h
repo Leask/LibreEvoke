@@ -215,6 +215,8 @@ typedef ii42_status (*ii42_segment_semantic_posting_rewind)(
     void *context
 );
 
+typedef struct ii42_initial_fold_stream ii42_initial_fold_stream;
+
 typedef struct ii42_l0_record
 {
     ii42_l0_record_kind kind;
@@ -1228,6 +1230,32 @@ ii42_status ii42_segment_payload_attach_semantic_sorted_reader(
     const ii42_semantic_state_record *states,
     size_t state_count
 );
+
+/*
+ * Merge one canonical lexical index and a term/document-sorted semantic
+ * reader into bounded, complete term-fold bundles. The stream retains at most
+ * one pending term plus one target-sized output bundle; it never materializes
+ * the corpus posting set. The caller owns each returned bundle.
+ */
+ii42_status ii42_initial_fold_stream_create(
+    const ii42_index *lexical_index,
+    size_t semantic_posting_count,
+    ii42_segment_semantic_posting_reader semantic_reader,
+    ii42_segment_semantic_posting_rewind semantic_rewind,
+    void *semantic_reader_context,
+    uint64_t owner_manifest_id,
+    uint64_t coverage_sequence,
+    size_t target_bytes,
+    ii42_initial_fold_stream **stream_out
+);
+
+ii42_status ii42_initial_fold_stream_next(
+    ii42_initial_fold_stream *stream,
+    ii42_term_fold_bundle *bundle_out,
+    bool *done_out
+);
+
+void ii42_initial_fold_stream_free(ii42_initial_fold_stream *stream);
 
 /*
  * Validate only the posting/run projection of a payload. Incremental

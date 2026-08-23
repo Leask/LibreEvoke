@@ -661,6 +661,38 @@ the existing mutation budget and is not corpus-sized. A compliant solution
 must not rescan the heap, rerun inference, create a side artifact, or retain all
 partition payloads merely to feed the final document/term directories.
 
+A subsequent line-level ownership audit makes that boundary more precise. The
+initial-fold page writer already serializes bounded 64 MiB term groups, but its
+API still receives one complete combined `ii42_segment_payload`. Before the
+first page write, `ii42_segment_payload_build_lexical()` duplicates every
+lexical posting and `ii42_segment_payload_attach_semantic_sorted_reader()`
+allocates replacement run, index, value, and document-map arrays for every
+lexical and semantic posting. Applying the existing contiguous partition helper
+after this point would only partition an already materialized corpus payload and
+would not reduce peak RSS. The full-rebuild source must instead merge the
+existing term-major lexical index and sorted semantic `BufFile` directly into
+one bounded fold group at a time. The same pass must accumulate lexical and
+semantic residency for the document directory before releasing each group.
+
+The document COW authority is a separate `O(document_count)` bound. It must
+retain one version/state/residency record per document, but it must not derive
+those residency counts by rescanning a complete in-memory posting payload. Its
+memory ceiling and the fold-group serialization ceiling must be reported
+separately. The first implementation slice will therefore add a streaming fold
+source plus a byte-equivalence oracle while preserving the existing payload API
+for bounded incremental publication. Only after that oracle passes may the
+full-rebuild caller stop constructing the complete combined payload.
+
+That stream primitive now passes its standalone oracle. It merges the existing
+lexical term-major index and sorted semantic reader while retaining at most one
+pending term and one target-sized group. The test compares canonical run order,
+document slots, values, serialized bytes, size, and checksum with the current
+combined-payload representation; all are identical. A forced small target
+proves that groups split only between complete terms, and duplicate semantic
+postings fail closed. This establishes the bounded source shape but does not yet
+change PostgreSQL publication: the next slice must let the existing page writer
+consume these bundles and build the same document and term COW authorities.
+
 The active decision ledger is now explicit:
 
 - `CQ-3A`: no route-order or threshold change before the permanent same-root

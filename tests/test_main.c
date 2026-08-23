@@ -5253,6 +5253,258 @@ test_attach_sorted_semantic_stream_matches_array(void)
 }
 
 static void
+test_initial_fold_stream_matches_combined_payload(void)
+{
+    uint32_t terms0[] = {0, 3};
+    uint32_t terms1[] = {1, 3};
+    uint32_t terms2[] = {0, 2};
+    ii42_doc_ids documents[] = {
+        make_doc(terms0, 2),
+        make_doc(terms1, 2),
+        make_doc(terms2, 2)
+    };
+    ii42_params params = {
+        .k1 = 1.5f,
+        .b = 0.75f,
+        .delta = 0.5f,
+        .method = II42_METHOD_BM25PLUS,
+        .idf_method = II42_METHOD_LUCENE
+    };
+    ii42_document_version_record versions[3] = {0};
+    ii42_segment_semantic_posting semantic_postings[] = {
+        {.term_id = 0, .document_slot = 1, .impact = 0.2f},
+        {.term_id = 1, .document_slot = 0, .impact = 0.7f},
+        {.term_id = 1, .document_slot = 2, .impact = 0.4f},
+        {.term_id = 3, .document_slot = 2, .impact = 0.9f}
+    };
+    ii42_segment_semantic_posting duplicate_postings[] = {
+        {.term_id = 1, .document_slot = 0, .impact = 0.7f},
+        {.term_id = 1, .document_slot = 0, .impact = 0.4f}
+    };
+    test_semantic_stream_reader payload_reader = {
+        .postings = semantic_postings,
+        .posting_count = 4
+    };
+    test_semantic_stream_reader stream_reader = {
+        .postings = semantic_postings,
+        .posting_count = 4
+    };
+    test_semantic_stream_reader split_reader = {
+        .postings = semantic_postings,
+        .posting_count = 4
+    };
+    test_semantic_stream_reader duplicate_reader = {
+        .postings = duplicate_postings,
+        .posting_count = 2
+    };
+    ii42_index index;
+    ii42_segment_payload payload;
+    ii42_initial_fold_stream *stream = NULL;
+    ii42_initial_fold_stream *split_stream = NULL;
+    ii42_initial_fold_stream *duplicate_stream = NULL;
+    ii42_term_fold_bundle expected;
+    ii42_term_fold_bundle actual;
+    uint8_t *expected_bytes = NULL;
+    uint8_t *actual_bytes = NULL;
+    size_t expected_size = 0;
+    size_t actual_size = 0;
+    uint64_t expected_checksum = 0;
+    uint64_t actual_checksum = 0;
+    bool done = false;
+    uint32_t split_group_count = 0;
+    uint32_t split_run_count = 0;
+
+    ii42_index_init(&index);
+    ii42_segment_payload_init(&payload);
+    ii42_term_fold_bundle_init(&expected);
+    ii42_term_fold_bundle_init(&actual);
+    for (uint32_t document_slot = 0;
+         document_slot < 3;
+         document_slot++)
+    {
+        versions[document_slot].document_slot = document_slot;
+        versions[document_slot].born_sequence = document_slot + 1;
+        versions[document_slot].heap_block = document_slot + 10;
+        versions[document_slot].heap_offset = 1;
+        versions[document_slot].document_length = 2;
+        versions[document_slot].flags =
+            II42_DOCUMENT_VERSION_FLAG_FROZEN_XID |
+            II42_DOCUMENT_VERSION_FLAG_SEMANTIC_COMPLETE;
+    }
+    ASSERT_STATUS_OK(ii42_build_index_from_ids(
+        documents,
+        3,
+        &params,
+        false,
+        &index
+    ));
+    ASSERT_STATUS_OK(ii42_segment_payload_build_lexical(
+        &index,
+        8,
+        0,
+        versions,
+        3,
+        &payload
+    ));
+    ASSERT_STATUS_OK(ii42_segment_payload_attach_semantic_sorted_reader(
+        &payload,
+        4,
+        test_semantic_stream_read,
+        test_semantic_stream_rewind,
+        &payload_reader,
+        NULL,
+        0
+    ));
+    ASSERT_STATUS_OK(ii42_initial_fold_stream_create(
+        &index,
+        4,
+        test_semantic_stream_read,
+        test_semantic_stream_rewind,
+        &stream_reader,
+        99,
+        3,
+        SIZE_MAX,
+        &stream
+    ));
+    ASSERT_STATUS_OK(ii42_initial_fold_stream_next(
+        stream,
+        &actual,
+        &done
+    ));
+    ASSERT_TRUE(!done);
+    ASSERT_TRUE(actual.run_count == payload.run_count);
+    ASSERT_TRUE(actual.posting_count == payload.posting_count);
+
+    expected.object_kind = II42_SEGMENT_OBJECT_NEUTRAL_FOLD;
+    expected.owner_manifest_id = 99;
+    expected.run_count = payload.run_count;
+    expected.posting_count = payload.posting_count;
+    expected.runs = calloc(expected.run_count, sizeof(*expected.runs));
+    expected.document_slots = payload.indices;
+    expected.values = payload.values;
+    ASSERT_TRUE(expected.runs != NULL);
+    for (uint32_t run_index = 0;
+         run_index < expected.run_count;
+         run_index++)
+    {
+        expected.runs[run_index].term_id = payload.runs[run_index].term_id;
+        expected.runs[run_index].kind = payload.runs[run_index].kind;
+        expected.runs[run_index].coverage_sequence = 3;
+        expected.runs[run_index].posting_offset =
+            payload.runs[run_index].posting_offset;
+        expected.runs[run_index].posting_count =
+            payload.runs[run_index].posting_count;
+    }
+    ASSERT_TRUE(memcmp(
+        expected.runs,
+        actual.runs,
+        expected.run_count * sizeof(*expected.runs)
+    ) == 0);
+    ASSERT_TRUE(memcmp(
+        expected.document_slots,
+        actual.document_slots,
+        (size_t) expected.posting_count *
+            sizeof(*expected.document_slots)
+    ) == 0);
+    ASSERT_TRUE(memcmp(
+        expected.values,
+        actual.values,
+        (size_t) expected.posting_count * sizeof(*expected.values)
+    ) == 0);
+    ASSERT_STATUS_OK(ii42_term_fold_bundle_serialize(
+        &expected,
+        &expected_bytes,
+        &expected_size,
+        &expected_checksum
+    ));
+    ASSERT_STATUS_OK(ii42_term_fold_bundle_serialize(
+        &actual,
+        &actual_bytes,
+        &actual_size,
+        &actual_checksum
+    ));
+    ASSERT_TRUE(expected_size == actual_size);
+    ASSERT_TRUE(expected_checksum == actual_checksum);
+    ASSERT_TRUE(memcmp(expected_bytes, actual_bytes, actual_size) == 0);
+    ii42_term_fold_bundle_free(&actual);
+    ASSERT_STATUS_OK(ii42_initial_fold_stream_next(
+        stream,
+        &actual,
+        &done
+    ));
+    ASSERT_TRUE(done);
+
+    ASSERT_STATUS_OK(ii42_initial_fold_stream_create(
+        &index,
+        4,
+        test_semantic_stream_read,
+        test_semantic_stream_rewind,
+        &split_reader,
+        99,
+        3,
+        II42_TERM_FOLD_HEADER_SIZE + 1,
+        &split_stream
+    ));
+    do
+    {
+        ii42_term_fold_bundle group;
+
+        ii42_term_fold_bundle_init(&group);
+        ASSERT_STATUS_OK(ii42_initial_fold_stream_next(
+            split_stream,
+            &group,
+            &done
+        ));
+        if (!done)
+        {
+            split_group_count++;
+            split_run_count += group.run_count;
+            for (uint32_t run_index = 1;
+                 run_index < group.run_count;
+                 run_index++)
+            {
+                ASSERT_TRUE(
+                    group.runs[run_index - 1].term_id ==
+                        group.runs[run_index].term_id
+                );
+            }
+        }
+        ii42_term_fold_bundle_free(&group);
+    } while (!done);
+    ASSERT_TRUE(split_group_count == index.vocab_size);
+    ASSERT_TRUE(split_run_count == payload.run_count);
+
+    ASSERT_STATUS_OK(ii42_initial_fold_stream_create(
+        &index,
+        2,
+        test_semantic_stream_read,
+        test_semantic_stream_rewind,
+        &duplicate_reader,
+        99,
+        3,
+        SIZE_MAX,
+        &duplicate_stream
+    ));
+    ASSERT_TRUE(ii42_initial_fold_stream_next(
+        duplicate_stream,
+        &actual,
+        &done
+    ) == II42_ERR_FORMAT);
+
+    ii42_initial_fold_stream_free(duplicate_stream);
+    ii42_initial_fold_stream_free(split_stream);
+    ii42_initial_fold_stream_free(stream);
+    free(actual_bytes);
+    free(expected_bytes);
+    free(expected.runs);
+    expected.runs = NULL;
+    expected.document_slots = NULL;
+    expected.values = NULL;
+    ii42_segment_payload_free(&payload);
+    ii42_index_free(&index);
+}
+
+static void
 test_attach_semantic_postings_to_lexical_payload(void)
 {
     uint32_t terms[] = {0, 2};
@@ -18188,6 +18440,7 @@ main(void)
     test_sparse_contiguous_rebuild_payload_partition();
     test_semantic_state_segment_and_merge();
     test_attach_sorted_semantic_stream_matches_array();
+    test_initial_fold_stream_matches_combined_payload();
     test_attach_semantic_postings_to_lexical_payload();
     test_sparse_lexical_entries_build_canonical_segment();
     test_lexical_index_builds_canonical_segment();
