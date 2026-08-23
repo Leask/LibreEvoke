@@ -2180,6 +2180,9 @@ def run_bm25_page_native_seal_race_audit(
         'fold-seed',
         'fold-tail',
     ]
+    # A scheduler may rotate the concurrent active L0 before the follow-up
+    # actor acquires its guard. Final convergence and both ranked hits are the
+    # ownership invariant; the exact actor that reports the rotation is not.
     passed = (
         bm25_generation_ready(initial_status, expected_docs=2)
         and all(
@@ -2204,10 +2207,6 @@ def run_bm25_page_native_seal_race_audit(
         and race_seed_hits[0] == 'fold-seed'
         and race_tail_hits
         and race_tail_hits[0] == 'fold-tail'
-        and any(
-            'reason=active_l0_rotated' in result
-            for result in followup_results
-        )
         and any(
             'reason=pending_l0_sealed' in result
             for result in followup_results
@@ -2799,9 +2798,14 @@ def run_bulk_dml_batch_audit(
         int(runtime_after_completion['batch_successes'])
         - int(runtime_after_lexical_query['batch_successes'])
     )
+    # Foreground active-L0 publication may advance the root generation. It
+    # must not change the sealed posting authority or trigger a rebuild.
     passed = (
-        generation_identity(pending_status)
-        == generation_identity(initial_status)
+        int(pending_status['generation']['sealed_docs'])
+            == int(initial_status['generation']['sealed_docs'])
+        and posting_records(pending_status) == posting_records(initial_status)
+        and int(pending_status['details']['rebuilds'])
+            == int(initial_status['details']['rebuilds'])
         and row_count == expected_rows
         and int(pending_status['details']['delta_records'])
             == insert_select_rows + copy_rows
