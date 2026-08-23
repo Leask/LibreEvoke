@@ -1526,6 +1526,43 @@ control file are byte-identical to their source build artifacts. These local
 checks close the implementation defects; the production restart, eviction,
 first-query, latency, and RSS observations remain CQ-4's release evidence.
 
+A production-scale isolated restart on the permanent 7.79-million-document
+PubMed root found and closed a separate first-query authority defect. The
+ranked-prefix accelerator needs a same-generation document-length projection
+to score lexical residuals exactly. Previously the first query backend built
+that approximately 31 MiB shared projection lazily. Seven other simultaneous
+backends observed the reservation as loading and fell back to document-major
+transpose scoring. The first cold wave therefore performed about 357 million
+posting visits: one 6,011,014-posting prefix probe plus seven 50,182,000-
+posting forward fallbacks.
+
+The preload worker now publishes the document-length projection before it
+publishes the unified query-warm marker. Product query backends are attach-only;
+the superuser test probe remains able to build the projection explicitly. Two
+fresh isolated restarts reached a valid full-root warm marker, complete query
+metadata, and two document-length entries before any ranked query. The second
+restart reported readiness within 0.9 seconds of the first status poll. Eight
+simultaneous first queries then all selected `ranked_prefix`, recorded 90 query
+terms, 584 directory terms, 42 matched terms, and zero fallback. Their aggregate
+work was 48,088,112 posting visits, an 86.5% reduction and approximately 7.4x
+less work than the defective wave. The repeated panel measured 255.0 ms p50 and
+286.4 ms p95; all 50 document ordinals and score bits matched the retained
+same-root candidate exactly.
+
+A 10 ms cancellation left no active backend or loading reservation, and the
+next exact query remained on `ranked_prefix` at 249.7 ms. Twenty sequential
+queries in one backend measured 217.3 ms p50 and 226.6 ms p95. Backend RSS rose
+while shared pages were first touched, then plateaued at approximately
+316.8 MiB; the final twelve samples changed by only 16 KiB. Shared arena use
+remained 133.5 MiB with no reusable debt. The production Shadow postmaster was
+not restarted or otherwise modified during this isolated qualification.
+
+This closes the query-backend projection race and the corresponding hidden
+index work. It does not yet close all of CQ-4: explicit eviction/re-admission,
+the CA chunk stress root, and a controlled cold OS page-cache panel remain
+release gates. A future cold-page improvement must remain worker-owned; it
+must not reintroduce synchronous query-side projection construction.
+
 #### CQ-5: Restore PostgreSQL metadata planning health
 
 - [x] Run targeted `ANALYZE` on the Commons filter columns and confirm normal

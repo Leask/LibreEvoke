@@ -1270,7 +1270,13 @@ static void ii42_am_attach_page_native_document_lengths(
     Relation index_relation,
     const ii42_am_meta_page *meta,
     ii42_segment_query_context *context,
+    bool build_if_missing,
     ii42_am_preload_lease *lease
+);
+static bool ii42_am_prewarm_page_native_document_lengths(
+    Relation index_relation,
+    const ii42_am_meta_page *meta,
+    const ii42_segment_read_root *root
 );
 static void ii42_am_attach_page_native_document_tid_lookup(
     Relation index_relation,
@@ -2111,21 +2117,6 @@ ii42_am_prewarm_unified_generation(
     {
         return II42_AM_AUTO_PRELOAD_BUSY;
     }
-    ii42_am_preload_exact_state(
-        indexRelation,
-        meta,
-        II42_AM_PRELOAD_UNIFIED_WARM,
-        &resident,
-        &loading
-    );
-    if (resident)
-    {
-        return II42_AM_AUTO_PRELOAD_NONE;
-    }
-    if (loading)
-    {
-        return II42_AM_AUTO_PRELOAD_BUSY;
-    }
     /*
      * Filtered queries need the compact reverse directory before they need a
      * whole-index resident fold. Publish it first so a large fold cannot keep
@@ -2242,6 +2233,17 @@ ii42_am_prewarm_unified_generation(
         }
     }
     (void) resident_size;
+    /*
+     * Large roots cannot retain a complete fold, but their accelerator still
+     * needs document lengths for exact lexical residual scoring. Build that
+     * shared projection in the preload worker, never in a query backend.
+     */
+    query_metadata_complete =
+        ii42_am_prewarm_page_native_document_lengths(
+            indexRelation,
+            meta,
+            &root
+        );
     ii42_am_preload_exact_state(
         indexRelation,
         meta,
@@ -2276,11 +2278,17 @@ ii42_am_prewarm_unified_generation(
 
     PG_TRY();
     {
-        pages_warmed = ii42_am_prewarm_convergent_generation_pages(
-            indexRelation,
-            meta,
-            &query_metadata_complete
-        );
+        {
+            bool page_metadata_complete = false;
+
+            pages_warmed = ii42_am_prewarm_convergent_generation_pages(
+                indexRelation,
+                meta,
+                &page_metadata_complete
+            );
+            query_metadata_complete = query_metadata_complete &&
+                page_metadata_complete;
+        }
         {
             ii42_am_unified_warm_marker *marker =
                 ii42_am_preload_reservation_payload(&reservation);
@@ -37620,6 +37628,7 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
             cleanup->index_relation,
             &meta,
             &cleanup->context,
+            true,
             &cleanup->document_lengths_lease
         );
         numeric_source = meta.source_type == INT4ARRAYOID ||
@@ -44785,6 +44794,14 @@ ii42_am_page_native_stats_accumulate(
         attempt->ranked_prefix_probe_memory_bytes
     );
     total->query_term_count = attempt->query_term_count;
+    total->accelerator_directory_term_count = Max(
+        total->accelerator_directory_term_count,
+        attempt->accelerator_directory_term_count
+    );
+    total->accelerator_matched_term_count = Max(
+        total->accelerator_matched_term_count,
+        attempt->accelerator_matched_term_count
+    );
     total->query_run_count = attempt->query_run_count;
     total->visibility_rank_attempts = ii42_u32_saturating_add(
         total->visibility_rank_attempts,
@@ -44793,6 +44810,18 @@ ii42_am_page_native_stats_accumulate(
     total->ranked_prefix_probe_attempts = ii42_u32_saturating_add(
         total->ranked_prefix_probe_attempts,
         attempt->ranked_prefix_probe_attempts
+    );
+    total->ranked_prefix_probe_query_term_count = Max(
+        total->ranked_prefix_probe_query_term_count,
+        attempt->ranked_prefix_probe_query_term_count
+    );
+    total->ranked_prefix_probe_directory_term_count = Max(
+        total->ranked_prefix_probe_directory_term_count,
+        attempt->ranked_prefix_probe_directory_term_count
+    );
+    total->ranked_prefix_probe_matched_term_count = Max(
+        total->ranked_prefix_probe_matched_term_count,
+        attempt->ranked_prefix_probe_matched_term_count
     );
     total->query_df_pruned_term_count = Max(
         total->query_df_pruned_term_count,
@@ -44870,6 +44899,9 @@ ii42_am_page_native_stats_accumulate(
     total->ranked_prefix_query_path =
         total->ranked_prefix_query_path ||
         attempt->ranked_prefix_query_path;
+    total->ranked_prefix_probe_fallback =
+        total->ranked_prefix_probe_fallback ||
+        attempt->ranked_prefix_probe_fallback;
     total->semantic_accelerator_residual_candidates_bounded =
         total->semantic_accelerator_residual_candidates_bounded ||
         attempt->semantic_accelerator_residual_candidates_bounded;
@@ -45113,6 +45145,7 @@ ii42_am_attach_page_native_document_lengths(
     Relation index_relation,
     const ii42_am_meta_page *meta,
     ii42_segment_query_context *context,
+    bool build_if_missing,
     ii42_am_preload_lease *lease
 )
 {
@@ -45156,6 +45189,10 @@ ii42_am_attach_page_native_document_lengths(
             meta,
             II42_AM_PRELOAD_DOCUMENT_LENGTHS
         );
+    }
+    if (!build_if_missing)
+    {
+        return;
     }
 
     reserve_result = ii42_am_preload_reserve(
@@ -45223,6 +45260,49 @@ ii42_am_attach_page_native_document_lengths(
             ii42_am_preload_lease_payload(lease);
         context->resident_document_length_count = document_slot_count;
     }
+}
+
+static bool
+ii42_am_prewarm_page_native_document_lengths(
+    Relation index_relation,
+    const ii42_am_meta_page *meta,
+    const ii42_segment_read_root *root
+)
+{
+    ii42_segment_query_context context;
+    ii42_am_preload_lease lease = {0};
+    bool ready = false;
+
+    if (index_relation == NULL || meta == NULL || root == NULL)
+    {
+        return false;
+    }
+    ii42_segment_query_context_init(&context);
+    PG_TRY();
+    {
+        ii42_segment_pages_load_query_context(
+            index_relation,
+            root,
+            &context
+        );
+        ii42_am_attach_page_native_document_lengths(
+            index_relation,
+            meta,
+            &context,
+            true,
+            &lease
+        );
+        ready = context.resident_document_lengths != NULL &&
+            context.resident_document_length_count ==
+                context.manifest.document_slot_count;
+    }
+    PG_FINALLY();
+    {
+        ii42_am_preload_lease_release(&lease);
+        ii42_segment_query_context_free(&context);
+    }
+    PG_END_TRY();
+    return ready;
 }
 
 static void
@@ -45849,6 +45929,7 @@ ii42_am_prepare_page_native_filtered_search_state_at_root(
                 indexRelation,
                 &meta,
                 &cleanup->context,
+                false,
                 &cleanup->document_lengths_lease
             );
         }
@@ -45883,6 +45964,7 @@ ii42_am_prepare_page_native_filtered_search_state_at_root(
                     indexRelation,
                     &resident_meta,
                     &cleanup->context,
+                    false,
                     &cleanup->document_lengths_lease
                 );
             }
@@ -47424,6 +47506,10 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
             UINT64_FORMAT "\","
         "\"ranked_prefix_probe_memory_bytes\":\""
             UINT64_FORMAT "\","
+        "\"ranked_prefix_probe_query_term_count\":%u,"
+        "\"ranked_prefix_probe_directory_term_count\":%u,"
+        "\"ranked_prefix_probe_matched_term_count\":%u,"
+        "\"ranked_prefix_probe_fallback\":%s,"
         "\"scope_predicates\":%u,"
         "\"scope_resolved_predicates\":%u,"
         "\"scope_ilike_values\":%u,"
@@ -47498,6 +47584,16 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
             .ranked_prefix_probe_postings_examined,
         ii42_am_last_semantic_query_trace
             .ranked_prefix_probe_memory_bytes,
+        ii42_am_last_semantic_query_trace.query
+            .ranked_prefix_probe_query_term_count,
+        ii42_am_last_semantic_query_trace.query
+            .ranked_prefix_probe_directory_term_count,
+        ii42_am_last_semantic_query_trace.query
+            .ranked_prefix_probe_matched_term_count,
+        ii42_am_last_semantic_query_trace.query
+            .ranked_prefix_probe_fallback
+                ? "true"
+                : "false",
         ii42_am_last_semantic_query_trace.scope_predicates,
         ii42_am_last_semantic_query_trace.scope_resolved_predicates,
         ii42_am_last_semantic_query_trace.scope_ilike_values,

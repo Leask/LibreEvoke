@@ -9831,6 +9831,21 @@ ii42_page_query_record_prefix_probe(
             after->semantic_bmp_query_bytes
         )
     );
+    stats->ranked_prefix_probe_query_term_count = Max(
+        stats->ranked_prefix_probe_query_term_count,
+        after->query_term_count
+    );
+    stats->ranked_prefix_probe_directory_term_count = Max(
+        stats->ranked_prefix_probe_directory_term_count,
+        after->accelerator_directory_term_count
+    );
+    stats->ranked_prefix_probe_matched_term_count = Max(
+        stats->ranked_prefix_probe_matched_term_count,
+        after->accelerator_matched_term_count
+    );
+    stats->ranked_prefix_probe_fallback =
+        stats->ranked_prefix_probe_fallback ||
+        after->semantic_accelerator_fallback;
 }
 
 static ii42_status
@@ -10787,6 +10802,7 @@ ii42_page_query_try_semantic_accelerator(
         }
         term_count = unique_count;
     }
+    stats->query_term_count = (uint32) term_count;
 
     if (filter != NULL)
     {
@@ -10805,6 +10821,8 @@ ii42_page_query_try_semantic_accelerator(
             &resources->directory
         );
     }
+    stats->accelerator_directory_term_count =
+        resources->directory.term_count;
     if (resources->directory.forward_chunk_count == 0 ||
         resources->directory.document_count != context->manifest.document_slot_count)
     {
@@ -11068,6 +11086,10 @@ ii42_page_query_try_semantic_accelerator(
                 &resources->directory,
                 resources->terms[term_index].term_id
             ) != NULL;
+        if (resources->terms[term_index].accelerated)
+        {
+            stats->accelerator_matched_term_count++;
+        }
     }
     term_count = ii42_page_query_apply_accelerator_error_budget(
         resources->terms,

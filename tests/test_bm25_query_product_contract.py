@@ -191,8 +191,14 @@ def test_resident_fold_materialization_has_admission_preflight() -> None:
     )
     assert preflight < lock < recheck < materialize
     assert 'ii42_am_resident_build_unlock();' in prewarm
-    marker_check = prewarm.index('II42_AM_PRELOAD_UNIFIED_WARM')
-    assert marker_check < preflight
+    length_projection = prewarm.index(
+        'ii42_am_prewarm_page_native_document_lengths('
+    )
+    marker_check = prewarm.index(
+        'II42_AM_PRELOAD_UNIFIED_WARM',
+        length_projection,
+    )
+    assert materialize < length_projection < marker_check
 
 
 def test_resident_fold_materialization_budget_keeps_scratch_headroom() -> None:
@@ -247,6 +253,9 @@ def test_unified_warm_marker_reports_query_metadata_readiness() -> None:
     assert 'ii42_am_unified_warm_marker' in header
     assert 'II42_AM_UNIFIED_WARM_QUERY_METADATA_COMPLETE' in header
     assert 'ii42_am_prewarm_semantic_forward_heads(' in semantic_prewarm
+    assert 'ii42_am_prewarm_page_native_document_lengths(' in prewarm
+    assert 'page_metadata_complete' in prewarm
+    assert 'query_metadata_complete = query_metadata_complete &&' in prewarm
     assert 'marker->pages_warmed = pages_warmed;' in prewarm
     assert 'shared_query_warm_marker_valid=%s' in runtime
     assert 'shared_query_metadata_warm=%s' in runtime
@@ -1009,10 +1018,34 @@ def test_scope_ilike_work_limit_is_exposed_in_query_trace() -> None:
     assert '\\"ranked_prefix_probe_documents_examined\\"' in am
     assert '\\"ranked_prefix_probe_postings_examined\\"' in am
     assert '\\"ranked_prefix_probe_memory_bytes\\"' in am
+    assert '\\"ranked_prefix_probe_query_term_count\\"' in am
+    assert '\\"ranked_prefix_probe_directory_term_count\\"' in am
+    assert '\\"ranked_prefix_probe_matched_term_count\\"' in am
+    assert '\\"ranked_prefix_probe_fallback\\"' in am
     assert (
         'ii42_am_last_semantic_query_trace.memory_bytes = memory_bytes;'
         in am
     )
+
+
+def test_query_backends_do_not_build_shared_document_lengths() -> None:
+    product = function_body(
+        'ii42_am_prepare_page_native_filtered_search_state_at_root',
+        'ii42_am_prepare_page_native_search_state',
+    )
+    prewarm = function_body(
+        'ii42_am_prewarm_page_native_document_lengths',
+        'ii42_am_page_native_search_cleanup_free',
+    )
+
+    calls = product.split(
+        'ii42_am_attach_page_native_document_lengths('
+    )[1:]
+    assert len(calls) == 2
+    for call in calls:
+        arguments = call.split(');', 1)[0]
+        assert arguments.rsplit(',', 2)[1].strip() == 'false'
+    assert '&context,\n            true,' in prewarm
 
 
 def test_page_native_visibility_retries_are_accounted() -> None:
