@@ -2943,7 +2943,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             or int(partial_scope_trace.get('allowed_documents', -1)) != 2
             or int(
                 partial_scope_trace.get('ranked_prefix_probe_attempts', 0)
-            ) < 1
+            ) != 0
         ):
             raise AssertionError(
                 'SQL residual discarded or bypassed the native scope: '
@@ -2951,7 +2951,33 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             )
         evidence['partial_scope_trace'] = partial_scope_trace
         gates['structured_filter_preserves_partial_native_scope'] = True
-        gates['partial_scope_retains_ranked_prefix_fallback'] = True
+        gates['partial_scope_uses_final_allowed_set_for_route_selection'] = (
+            True
+        )
+        fetch_structured_filtered_hits(
+            connection,
+            INITIAL_ROWS[0][1],
+            structured_cases['array_ilike_residual'][0],
+            limit=2,
+            exact=True,
+        )
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT ii42_query_trace_internal()')
+            no_scope_trace = cursor.fetchone()[0]
+        if (
+            no_scope_trace is None
+            or no_scope_trace.get('scope_predicates') != 1
+            or no_scope_trace.get('scope_resolved_predicates') != 0
+            or int(
+                no_scope_trace.get('ranked_prefix_probe_attempts', 0)
+            ) != 0
+        ):
+            raise AssertionError(
+                'small-root no-scope filter performed an uneconomic prefix: '
+                f'{no_scope_trace}'
+            )
+        evidence['no_scope_prefix_trace'] = no_scope_trace
+        gates['small_root_skips_no_scope_ranked_prefix'] = True
         gates['structured_filter_intersects_independent_ranges'] = True
         cross_element_hits = fetch_structured_filtered_hits(
             connection,

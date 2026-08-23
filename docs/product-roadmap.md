@@ -1128,11 +1128,16 @@ about 1.80 MiB of forward data while the filtered transpose read about
 0.19 MiB. This was not useful filter work: the native scope already represented
 the exact allowed set.
 
-Structured filters now resolve the same-root scope first. A fully resolved
-scope skips the AM prefix and lets the physical-cost page planner choose direct
-rows, transpose, or its own bounded prefix. Missing or partial scope keeps the
-existing prefix shortcut before SQL residual materialization, so non-indexed
-predicates retain their fallback. On the identical root and binary pair, p50
+Structured filters now resolve the same-root scope first. Any resolved scope
+skips the AM prefix. A fully resolved scope enters the physical-cost page
+planner immediately; a partial scope first intersects the SQL residual and then
+lets that planner compare direct rows, transpose, or its own bounded prefix
+against the final allowed set. Only a missing scope keeps the early AM prefix,
+and only when the corpus is at least eight times larger than the first probe's
+candidate budget. That budget follows the configured accelerator candidate
+multiplier. Smaller roots complete the predicate directly because a global
+probe cannot eliminate enough corpus work to repay its ranking cost.
+On the identical root and binary pair, p50
 fell to 16.2, 15.7, and 15.9 ms, improvements of 3.35, 3.32, and 1.80 times.
 Structured and equivalent-TID rows plus score bits became identical. Against
 forced exact BMP over three queries, O@50 stayed 1.0 for the 0.6% filter,
@@ -1140,14 +1145,31 @@ improved from mean 0.9333/minimum 0.86 to 1.0/1.0 at 10%, and remained mean
 0.9933/minimum 0.98 at 50%. This removes both wasted work and the global-prefix
 candidate bias; it is not a quality-for-speed exchange.
 
+The partial-scope decision was then measured on a 20,000-document current-root
+index with a production accelerator, `pmid` scope metadata, and three query
+texts. The old AM prefix examined 3,749 documents and 9,711 postings and held
+about 1.94 MiB before the final two to 165 allowed documents were known. Its
+structured p50 was 62 to 83 ms, 3.1 to 4.2 times the equivalent-TID route. The
+residual-first route removed that work and reduced p50 to 20 to 42 ms while
+preserving every row and score bit. The remaining structured overhead tracks
+the PostgreSQL predicate itself: 0.49, 2.60, 10.77, and 21.01 ms as the scoped
+range grows from 120 to 20,000 rows. It is not hidden global ranking work.
+
+The same root also proved that a no-scope prefix is uneconomic on a small
+corpus. The `study` case fell from 82.0 to 38.8 ms and the `cancer` case from
+61.5 to 38.5 ms after the physical-leverage gate skipped the global probe.
+Large roots still retain the fallback when the corpus is at least eight times
+larger than the configured first-probe candidate budget. Prefix candidate
+matching now sorts TID references and uses binary lookup, replacing the prior
+quadratic scan without changing duplicate-TID semantics.
+
 The fresh staged package passes the PostgreSQL 18 build, C unit tests, all 324
-Python tests, product inventory, and 65/65 real-model lifecycle gates. The
-lifecycle proves zero AM-prefix attempts for fully resolved native scope and
-retains one observable prefix fallback for partial scope before SQL residual
-evaluation. CRUD, worker convergence, VACUUM, restart, crash recovery, and
-scope storage/RSS plateau remain green. The production-size Shadow root is
-still required for Linux latency, cold cache, fragmented-root RSS, and final
-route promotion.
+Python tests, product inventory, and 66/66 real-model lifecycle gates. The
+lifecycle proves zero AM-prefix attempts for fully or partially resolved native
+scope and for uneconomic small-root no-scope predicates. CRUD, worker
+convergence, VACUUM, restart, crash recovery, and scope storage/RSS plateau
+remain green. The production-size Shadow root is still required for Linux
+latency, cold cache, fragmented-root RSS, and final route promotion.
 
 #### CQ-4: Close cold-start and residency gaps
 

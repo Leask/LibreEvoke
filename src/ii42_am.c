@@ -46460,6 +46460,38 @@ ii42_am_prepare_page_native_search_state(
 #define II42_AM_FILTER_PREFIX_MIN_K ((size_t) 64)
 #define II42_AM_FILTER_PREFIX_FIRST_MAX_K ((size_t) 128)
 #define II42_AM_FILTER_PREFIX_MAX_K ((size_t) 8192)
+#define II42_AM_FILTER_PREFIX_MIN_CORPUS_FACTOR UINT64_C(8)
+
+static bool
+ii42_am_filter_prefix_has_physical_leverage(
+    const ii42_segment_read_root *root
+)
+{
+    uint64 candidate_multiplier = (uint64) Max(
+        ii42_semantic_accelerator_candidate_multiplier,
+        1
+    );
+    uint64 first_probe_candidate_budget;
+    uint64 minimum_documents;
+
+    if (candidate_multiplier >
+        UINT64_MAX / (uint64) II42_AM_FILTER_PREFIX_FIRST_MAX_K)
+    {
+        return false;
+    }
+    first_probe_candidate_budget =
+        (uint64) II42_AM_FILTER_PREFIX_FIRST_MAX_K *
+        candidate_multiplier;
+    if (first_probe_candidate_budget >
+        UINT64_MAX / II42_AM_FILTER_PREFIX_MIN_CORPUS_FACTOR)
+    {
+        return false;
+    }
+    minimum_documents = first_probe_candidate_budget *
+        II42_AM_FILTER_PREFIX_MIN_CORPUS_FACTOR;
+
+    return root != NULL && root->next_document_slot > minimum_documents;
+}
 
 static bool
 ii42_am_filter_prefix_next_probe(
@@ -47103,7 +47135,15 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
                 &scope_filter_fully_resolved,
                 &scope_trace
             );
-            if (!(scope_filter_resolved && scope_filter_fully_resolved))
+            /*
+             * Once any native scope is available, resolve the remaining SQL
+             * predicate first.  The page-native planner can then compare a
+             * ranked prefix with direct or transposed scoring using the real
+             * allowed set.  A global prefix before residual evaluation has no
+             * such physical-cost bound and can duplicate ranking work.
+             */
+            if (!scope_filter_resolved &&
+                ii42_am_filter_prefix_has_physical_leverage(&root))
             {
                 structured_prefix_complete =
                     ii42_am_try_structured_filter_prefix(

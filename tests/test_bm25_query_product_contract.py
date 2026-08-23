@@ -387,10 +387,9 @@ def test_structured_filters_resolve_native_scope_before_ranked_probe() -> None:
     scope_resolution = query.index('ii42_filter_try_scope_bitmap(')
     ranked_probe = query.index('ii42_am_try_structured_filter_prefix(')
     assert scope_resolution < ranked_probe
-    assert (
-        'if (!(scope_filter_resolved && scope_filter_fully_resolved))'
-        in query[scope_resolution:ranked_probe]
-    )
+    assert 'if (!scope_filter_resolved &&' in query
+    assert 'ii42_am_filter_prefix_has_physical_leverage(&root)' in query
+    assert 'II42_AM_FILTER_PREFIX_MIN_CORPUS_FACTOR' in AM
     assert 'structured_prefix_attempts > 0' in query
     assert 'ranked_prefix_probe_attempts' in query
     assert 'ranked_prefix_probe_documents_examined' in query

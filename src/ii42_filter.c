@@ -135,6 +135,27 @@ ii42_filter_compare_tid_keys(const void *left, const void *right)
     return 0;
 }
 
+typedef struct ii42_filter_tid_candidate_ref
+{
+    uint64 key;
+    size_t candidate_index;
+} ii42_filter_tid_candidate_ref;
+
+static int
+ii42_filter_compare_tid_candidate_refs(const void *left, const void *right)
+{
+    const ii42_filter_tid_candidate_ref *a = left;
+    const ii42_filter_tid_candidate_ref *b = right;
+
+    if (a->key != b->key)
+    {
+        return a->key < b->key ? -1 : 1;
+    }
+    return a->candidate_index < b->candidate_index
+        ? -1
+        : a->candidate_index > b->candidate_index;
+}
+
 static void
 ii42_filter_append_spi_tid_rows(
     MemoryContext caller_context,
@@ -1201,6 +1222,7 @@ ii42_filter_match_tid_candidates(
     Datum parameter_values[2];
     char parameter_nulls[2] = {' ', ' '};
     Datum *candidate_datums;
+    ii42_filter_tid_candidate_ref *candidate_refs;
     ArrayType *candidate_array;
     SPIPlanPtr plan = NULL;
     char *query = NULL;
@@ -1211,7 +1233,8 @@ ii42_filter_match_tid_candidates(
         candidate_tids == NULL || candidate_count == 0 ||
         matches_out == NULL || matched_count_out == NULL ||
         candidate_count > (size_t) INT_MAX ||
-        candidate_count > MaxAllocSize / sizeof(*candidate_datums))
+        candidate_count > MaxAllocSize / sizeof(*candidate_datums) ||
+        candidate_count > MaxAllocSize / sizeof(*candidate_refs))
     {
         ereport(ERROR, (errmsg("invalid ii42 filter candidate probe")));
     }
@@ -1219,6 +1242,9 @@ ii42_filter_match_tid_candidates(
     *matched_count_out = 0;
     candidate_datums = palloc(
         candidate_count * sizeof(*candidate_datums)
+    );
+    candidate_refs = palloc(
+        candidate_count * sizeof(*candidate_refs)
     );
     for (size_t candidate = 0; candidate < candidate_count; candidate++)
     {
@@ -1228,7 +1254,16 @@ ii42_filter_match_tid_candidates(
         }
         candidate_datums[candidate] =
             ItemPointerGetDatum(&candidate_tids[candidate]);
+        candidate_refs[candidate].key =
+            ii42_filter_tid_key(&candidate_tids[candidate]);
+        candidate_refs[candidate].candidate_index = candidate;
     }
+    qsort(
+        candidate_refs,
+        candidate_count,
+        sizeof(*candidate_refs),
+        ii42_filter_compare_tid_candidate_refs
+    );
     candidate_array = construct_array(
         candidate_datums,
         (int) candidate_count,
@@ -1290,6 +1325,8 @@ ii42_filter_match_tid_candidates(
             );
             ItemPointer tid;
             uint64 key;
+            size_t low = 0;
+            size_t high = candidate_count;
 
             if (is_null)
             {
@@ -1297,17 +1334,31 @@ ii42_filter_match_tid_candidates(
             }
             tid = DatumGetItemPointer(datum);
             key = ii42_filter_tid_key(tid);
-            for (size_t candidate = 0;
-                 candidate < candidate_count;
-                 candidate++)
+            while (low < high)
             {
-                if (!matches_out[candidate] &&
-                    ii42_filter_tid_key(&candidate_tids[candidate]) == key)
+                size_t middle = low + (high - low) / 2;
+
+                if (candidate_refs[middle].key < key)
+                {
+                    low = middle + 1;
+                }
+                else
+                {
+                    high = middle;
+                }
+            }
+            while (low < candidate_count &&
+                   candidate_refs[low].key == key)
+            {
+                size_t candidate = candidate_refs[low].candidate_index;
+
+                if (!matches_out[candidate])
                 {
                     matches_out[candidate] = true;
                     (*matched_count_out)++;
                     break;
                 }
+                low++;
             }
         }
         if (SPI_tuptable != NULL)
@@ -1335,6 +1386,7 @@ ii42_filter_match_tid_candidates(
         }
         pfree(candidate_array);
         pfree(candidate_datums);
+        pfree(candidate_refs);
         PG_RE_THROW();
     }
     PG_END_TRY();
@@ -1345,6 +1397,7 @@ ii42_filter_match_tid_candidates(
     }
     pfree(candidate_array);
     pfree(candidate_datums);
+    pfree(candidate_refs);
 }
 
 typedef struct ii42_filter_scope_reader
