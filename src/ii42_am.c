@@ -10915,6 +10915,7 @@ ii42_am_convergent_generation_readiness_datum(
     bool generation_valid;
     bool accelerator_present;
     bool accelerator_eligible;
+    bool accelerator_format_current;
     bool accelerator_policy_current;
     bool accelerator_forward_complete;
     const char *requested_mode;
@@ -11044,6 +11045,7 @@ ii42_am_convergent_generation_readiness_datum(
                 &manifest
             );
         accelerator_policy_current = false;
+        accelerator_format_current = false;
         accelerator_forward_complete = false;
         if (accelerator_present)
         {
@@ -11055,6 +11057,10 @@ ii42_am_convergent_generation_readiness_datum(
             );
             accelerator_policy_current =
                 ii42_semantic_accelerator_directory_summary_is_current(
+                    &accelerator_summary
+                );
+            accelerator_format_current =
+                ii42_semantic_accelerator_directory_summary_format_is_current(
                     &accelerator_summary
                 );
             accelerator_forward_complete =
@@ -11071,7 +11077,11 @@ ii42_am_convergent_generation_readiness_datum(
                 &accelerator_scope
             );
         }
-        if (accelerator_present && !accelerator_policy_current)
+        if (accelerator_present && !accelerator_format_current)
+        {
+            accelerator_state = "stale_format";
+        }
+        else if (accelerator_present && !accelerator_policy_current)
         {
             accelerator_state = "stale_policy";
         }
@@ -40249,6 +40259,7 @@ ii42_am_semantic_accelerator_current(
 )
 {
     ii42_semantic_accelerator_directory directory;
+    ii42_semantic_accelerator_directory_summary summary;
     ii42_segment_query_context context;
     ii42_segment_object_ref scope_ref;
     ii42_scope_header scope_header;
@@ -40265,17 +40276,31 @@ ii42_am_semantic_accelerator_current(
         index_relation->rd_index->indnatts >
         index_relation->rd_index->indnkeyatts;
     ii42_semantic_accelerator_directory_init(&directory);
+    memset(&summary, 0, sizeof(summary));
     ii42_segment_query_context_init(&context);
     PG_TRY();
     {
-        ii42_segment_pages_load_semantic_accelerator_directory(
+        ii42_segment_pages_load_semantic_accelerator_summary(
             index_relation,
             root,
             manifest,
-            &directory
+            &summary
         );
         current =
-            ii42_semantic_accelerator_directory_is_current(&directory);
+            ii42_semantic_accelerator_directory_summary_is_current(
+                &summary
+            );
+        if (current)
+        {
+            ii42_segment_pages_load_semantic_accelerator_directory(
+                index_relation,
+                root,
+                manifest,
+                &directory
+            );
+            current =
+                ii42_semantic_accelerator_directory_is_current(&directory);
+        }
         if (current && has_scope_columns)
         {
             ii42_segment_pages_load_query_context(
@@ -44698,6 +44723,14 @@ ii42_am_page_native_stats_accumulate(
         total->filtered_forward_transpose_work,
         attempt->filtered_forward_transpose_work
     );
+    total->filtered_forward_transpose_planning_bytes = Max(
+        total->filtered_forward_transpose_planning_bytes,
+        attempt->filtered_forward_transpose_planning_bytes
+    );
+    total->filtered_forward_transpose_stream_bytes = Max(
+        total->filtered_forward_transpose_stream_bytes,
+        attempt->filtered_forward_transpose_stream_bytes
+    );
     total->filtered_forward_transpose_lane_bytes = Max(
         total->filtered_forward_transpose_lane_bytes,
         attempt->filtered_forward_transpose_lane_bytes
@@ -47606,6 +47639,10 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
         "\"accelerator_forward_bytes\":\"" UINT64_FORMAT "\","
         "\"filtered_forward_direct_work\":\"" UINT64_FORMAT "\","
         "\"filtered_forward_transpose_work\":\"" UINT64_FORMAT "\","
+        "\"filtered_forward_transpose_planning_bytes\":\""
+            UINT64_FORMAT "\","
+        "\"filtered_forward_transpose_stream_bytes\":\""
+            UINT64_FORMAT "\","
         "\"filtered_forward_transpose_lane_bytes\":\""
             UINT64_FORMAT "\","
         "\"filtered_forward_transpose_budget_exceeded\":%s,"
@@ -47717,6 +47754,10 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
             .filtered_forward_direct_work,
         ii42_am_last_semantic_query_trace.query
             .filtered_forward_transpose_work,
+        ii42_am_last_semantic_query_trace.query
+            .filtered_forward_transpose_planning_bytes,
+        ii42_am_last_semantic_query_trace.query
+            .filtered_forward_transpose_stream_bytes,
         ii42_am_last_semantic_query_trace.query
             .filtered_forward_transpose_lane_bytes,
         ii42_am_last_semantic_query_trace.query

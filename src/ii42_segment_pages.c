@@ -2387,7 +2387,7 @@ ii42_segment_pages_prepare_retired_ranges(
         );
         PG_TRY();
         {
-            ii42_segment_pages_load_semantic_accelerator_directory(
+            ii42_segment_pages_load_retired_semantic_accelerator_directory(
                 index_relation,
                 build_root,
                 old_manifest,
@@ -7028,42 +7028,42 @@ ii42_segment_pages_load_query_bmp_block_membership(
     return bmp->block_membership_bytes;
 }
 
-void
-ii42_segment_pages_load_query_bmp_bound_by_rank(
+uint32
+ii42_segment_pages_load_query_bmp_packed_ref_page(
     Relation index_relation,
     const ii42_segment_query_context *context,
     const ii42_segment_query_term_plan *plan,
     uint32 run_index,
     uint32 relative_ref_index,
-    uint32 expected_block_id,
-    float *min_impact_out,
-    float *max_impact_out
+    uint8 *refs_out,
+    uint32 ref_capacity
 )
 {
     const ii42_segment_query_run *run;
     const ii42_segment_query_bmp_term *bmp;
-    ii42_semantic_bmp_packed_ref packed;
-    uint8 bytes[II42_SEMANTIC_BMP_PACKED_REF_SIZE];
     uint64 absolute_ref;
-    ii42_status status;
+    uint64 byte_offset;
+    Size payload_capacity;
+    Size page_remaining;
+    uint32 page_ref_count;
+    uint32 ref_count;
 
     if (index_relation == NULL || context == NULL || plan == NULL ||
-        min_impact_out == NULL || max_impact_out == NULL ||
+        refs_out == NULL || ref_capacity == 0 ||
         run_index >= plan->run_count)
     {
         ereport(ERROR, (errmsg(
-            "invalid ii42 semantic BMP ranked bound load"
+            "invalid ii42 semantic BMP packed ref page load"
         )));
     }
     run = &plan->runs[run_index];
     bmp = &run->semantic_bmp;
     if (run->kind != II42_POSTING_EXTENT_SEMANTIC_IMPACT ||
         !bmp->available || relative_ref_index >= bmp->ref_count ||
-        expected_block_id >= bmp->block_count ||
         bmp->first_ref > UINT32_MAX - relative_ref_index)
     {
         ereport(ERROR, (errmsg(
-            "invalid ii42 semantic BMP ranked bound range"
+            "invalid ii42 semantic BMP packed ref page range"
         )));
     }
     absolute_ref = (uint64) bmp->first_ref + relative_ref_index;
@@ -7073,37 +7073,36 @@ ii42_segment_pages_load_query_bmp_bound_by_rank(
             II42_SEMANTIC_BMP_PACKED_REF_SIZE)
     {
         ii42_segment_pages_report_codec_error(
-            "semantic BMP ranked bound range",
+            "semantic BMP packed ref page range",
             II42_ERR_RANGE
         );
     }
+    byte_offset = bmp->refs_offset + absolute_ref *
+        II42_SEMANTIC_BMP_PACKED_REF_SIZE;
+    payload_capacity = ii42_segment_page_payload_capacity();
+    page_remaining = payload_capacity -
+        (Size) (byte_offset % payload_capacity);
+    page_ref_count = (uint32) (
+        page_remaining / II42_SEMANTIC_BMP_PACKED_REF_SIZE
+    );
+    if (page_ref_count == 0)
+    {
+        /* One packed ref may straddle two immutable relation pages. */
+        page_ref_count = 1;
+    }
+    ref_count = Min(
+        ref_capacity,
+        Min(bmp->ref_count - relative_ref_index, page_ref_count)
+    );
     ii42_segment_pages_read_query_range(
         index_relation,
         context,
         &run->ref,
-        (Size) (bmp->refs_offset + absolute_ref *
-            II42_SEMANTIC_BMP_PACKED_REF_SIZE),
-        sizeof(bytes),
-        bytes
+        (Size) byte_offset,
+        (Size) ref_count * II42_SEMANTIC_BMP_PACKED_REF_SIZE,
+        refs_out
     );
-    status = ii42_semantic_bmp_packed_ref_decode(
-        bytes,
-        sizeof(bytes),
-        bmp->min_impact,
-        bmp->max_impact,
-        &packed
-    );
-    if (status != II42_OK ||
-        packed.local_block_id !=
-            (expected_block_id & UINT32_C(15)))
-    {
-        ii42_segment_pages_report_codec_error(
-            "semantic BMP ranked bound",
-            status == II42_OK ? II42_ERR_FORMAT : status
-        );
-    }
-    *min_impact_out = packed.min_impact;
-    *max_impact_out = packed.max_impact;
+    return ref_count;
 }
 
 uint32
@@ -10284,7 +10283,8 @@ ii42_segment_pages_open_semantic_accelerator_scope(
     {
         ereport(ERROR, (errmsg("invalid ii42 scope-posting open")));
     }
-    if (!ii42_segment_manifest_semantic_accelerator_eligible(
+    if (!context->semantic_accelerator_format_current ||
+        !ii42_segment_manifest_semantic_accelerator_eligible(
             &context->root,
             &context->manifest))
     {
@@ -10428,7 +10428,8 @@ ii42_segment_pages_load_semantic_accelerator_tid_lookup(
     *bytes_out = NULL;
     *size_out = 0;
     memset(view_out, 0, sizeof(*view_out));
-    if (!ii42_segment_manifest_semantic_accelerator_published(
+    if (!context->semantic_accelerator_format_current ||
+        !ii42_segment_manifest_semantic_accelerator_published(
             &context->root,
             &context->manifest))
     {
@@ -10578,12 +10579,13 @@ ii42_segment_pages_read_semantic_accelerator_scope_range(
     );
 }
 
-void
-ii42_segment_pages_load_semantic_accelerator_directory(
+static void
+ii42_segment_pages_load_semantic_accelerator_directory_internal(
     Relation index_relation,
     const ii42_segment_read_root *root,
     const ii42_segment_manifest *manifest,
-    ii42_semantic_accelerator_directory *directory_out
+    ii42_semantic_accelerator_directory *directory_out,
+    bool allow_retired_format
 )
 {
     ii42_semantic_accelerator_directory directory;
@@ -10606,11 +10608,17 @@ ii42_segment_pages_load_semantic_accelerator_directory(
         &manifest->semantic_accelerator_directory,
         &size
     );
-    status = ii42_semantic_accelerator_directory_deserialize(
-        bytes,
-        size,
-        &directory
-    );
+    status = allow_retired_format
+        ? ii42_semantic_accelerator_directory_deserialize_retired(
+              bytes,
+              size,
+              &directory
+          )
+        : ii42_semantic_accelerator_directory_deserialize(
+              bytes,
+              size,
+              &directory
+          );
     pfree(bytes);
     if (status == II42_OK)
     {
@@ -10701,6 +10709,40 @@ ii42_segment_pages_load_semantic_accelerator_directory(
     }
     ii42_semantic_accelerator_directory_free(directory_out);
     *directory_out = directory;
+}
+
+void
+ii42_segment_pages_load_semantic_accelerator_directory(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    ii42_semantic_accelerator_directory *directory_out
+)
+{
+    ii42_segment_pages_load_semantic_accelerator_directory_internal(
+        index_relation,
+        root,
+        manifest,
+        directory_out,
+        false
+    );
+}
+
+void
+ii42_segment_pages_load_retired_semantic_accelerator_directory(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    ii42_semantic_accelerator_directory *directory_out
+)
+{
+    ii42_segment_pages_load_semantic_accelerator_directory_internal(
+        index_relation,
+        root,
+        manifest,
+        directory_out,
+        true
+    );
 }
 
 void
@@ -12362,6 +12404,77 @@ ii42_segment_pages_score_semantic_accelerator_forward_transposed(
     return;
 }
 
+static ii42_status
+ii42_segment_pages_accumulate_forward_term_work(
+    const uint8 *bytes,
+    size_t size,
+    uint64 authority_checksum,
+    uint32 expected_vocab_size,
+    uint64 *term_work
+)
+{
+    ii42_semantic_forward_header header;
+    ii42_status status;
+
+    if (bytes == NULL || term_work == NULL || expected_vocab_size == 0)
+    {
+        return II42_ERR_INVALID;
+    }
+    status = ii42_semantic_forward_header_deserialize(
+        bytes,
+        size,
+        size,
+        authority_checksum,
+        &header
+    );
+    if (status != II42_OK || header.vocab_size != expected_vocab_size)
+    {
+        return status == II42_OK ? II42_ERR_FORMAT : status;
+    }
+    for (uint32 term_id = 0; term_id < header.vocab_size; term_id++)
+    {
+        uint32 start = ii42_segment_pages_forward_read_u32(
+            bytes + header.transpose_term_offsets_offset +
+                (size_t) term_id * sizeof(uint32)
+        );
+        uint32 end = ii42_segment_pages_forward_read_u32(
+            bytes + header.transpose_term_offsets_offset +
+                (size_t) (term_id + 1U) * sizeof(uint32)
+        );
+        uint64 sparse_work;
+
+        if (start > end || end > header.transpose_sparse_posting_count)
+        {
+            return II42_ERR_FORMAT;
+        }
+        sparse_work = (uint64) end - start;
+        if (UINT64_MAX - term_work[term_id] < sparse_work)
+        {
+            return II42_ERR_RANGE;
+        }
+        term_work[term_id] += sparse_work;
+    }
+    for (uint32 dense_index = 0;
+         dense_index < header.transpose_dense_term_count;
+         dense_index++)
+    {
+        uint32 term_id = ii42_segment_pages_forward_read_u32(
+            bytes + header.transpose_dense_term_ids_offset +
+                (size_t) dense_index * sizeof(uint32)
+        );
+
+        if (term_id >= header.vocab_size ||
+            UINT64_MAX - term_work[term_id] < header.document_count)
+        {
+            return term_id >= header.vocab_size
+                ? II42_ERR_FORMAT
+                : II42_ERR_RANGE;
+        }
+        term_work[term_id] += header.document_count;
+    }
+    return II42_OK;
+}
+
 ii42_segment_cow_write_outcome
 ii42_segment_pages_write_semantic_accelerator_complete_stream_fork(
     Relation index_relation,
@@ -12525,6 +12638,14 @@ ii42_segment_pages_write_semantic_accelerator_complete_stream_fork(
             {
                 ereport(ERROR, (errmsg("out of memory")));
             }
+            directory.forward_term_work = calloc(
+                directory.vocab_size,
+                sizeof(*directory.forward_term_work)
+            );
+            if (directory.forward_term_work == NULL)
+            {
+                ereport(ERROR, (errmsg("out of memory")));
+            }
         }
 
         for (uint32 artifact_index = 0;
@@ -12595,6 +12716,7 @@ ii42_segment_pages_write_semantic_accelerator_complete_stream_fork(
         {
             ii42_semantic_forward_artifact artifact;
             ii42_semantic_accelerator_forward_entry *entry;
+            uint32 posting_count;
             uint32 expected_first = forward_index == 0
                 ? 0
                 : directory.forward_chunks[
@@ -12635,6 +12757,17 @@ ii42_segment_pages_write_semantic_accelerator_complete_stream_fork(
             {
                 status = II42_ERR_FORMAT;
             }
+            if (status == II42_OK)
+            {
+                status = ii42_segment_pages_accumulate_forward_term_work(
+                    artifact.bytes,
+                    artifact.size,
+                    authority_checksum,
+                    directory.vocab_size,
+                    directory.forward_term_work
+                );
+            }
+            posting_count = forward.posting_count;
             ii42_semantic_forward_chunk_free(&forward);
             if (status != II42_OK)
             {
@@ -12646,6 +12779,7 @@ ii42_segment_pages_write_semantic_accelerator_complete_stream_fork(
             entry = &directory.forward_chunks[forward_index];
             entry->first_document = artifact.first_document;
             entry->document_count = artifact.document_count;
+            entry->posting_count = posting_count;
             ii42_segment_pages_write_internal(
                 index_relation,
                 fork_number,
@@ -13764,6 +13898,7 @@ ii42_segment_pages_load_query_context(
 )
 {
     ii42_segment_query_context context;
+    ii42_semantic_accelerator_directory_summary accelerator_summary;
     ii42_status status;
 
     if (index_relation == NULL || root == NULL || context_out == NULL)
@@ -13822,6 +13957,21 @@ ii42_segment_pages_load_query_context(
                     "ii42 foreground query materialized a vocabulary"
                 ))
             );
+        }
+        if ((context.manifest.flags &
+             II42_SEGMENT_MANIFEST_FLAG_SEMANTIC_ACCELERATOR) != 0)
+        {
+            memset(&accelerator_summary, 0, sizeof(accelerator_summary));
+            ii42_segment_pages_load_semantic_accelerator_summary(
+                index_relation,
+                root,
+                &context.manifest,
+                &accelerator_summary
+            );
+            context.semantic_accelerator_format_current =
+                ii42_semantic_accelerator_directory_summary_format_is_current(
+                    &accelerator_summary
+                );
         }
         context.page_validation_cache = palloc0(
             sizeof(*context.page_validation_cache)

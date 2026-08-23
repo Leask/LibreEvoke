@@ -45,6 +45,8 @@ typedef struct ii42_page_query_stats
     uint64 accelerator_forward_bytes;
     uint64 filtered_forward_direct_work;
     uint64 filtered_forward_transpose_work;
+    uint64 filtered_forward_transpose_planning_bytes;
+    uint64 filtered_forward_transpose_stream_bytes;
     uint64 filtered_forward_transpose_lane_bytes;
     uint64 semantic_accelerator_query_bytes;
     uint64 accelerator_owned_index_bytes;

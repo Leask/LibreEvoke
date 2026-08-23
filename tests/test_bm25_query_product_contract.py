@@ -553,6 +553,22 @@ def test_filtered_bmp_streams_fine_bounds_when_super_ref_cache_is_bounded(
     assert 'else if (filtered_document_lengths != NULL)' in source
 
 
+def test_filtered_bmp_flat_bounds_reuse_packed_relation_pages() -> None:
+    source = (ROOT / 'src' / 'ii42_page_query.c').read_text()
+    fallback_start = source.index('if (needs_flat_fallback)')
+    fallback = source[fallback_start:]
+
+    assert 'packed_window_first_ref = ref_rank' in fallback
+    assert (
+        'ii42_segment_pages_load_query_bmp_packed_ref_page('
+        in fallback
+    )
+    assert 'stats->posting_block_metadata_reads++' in fallback
+    assert 'ii42_semantic_bmp_packed_ref_decode(' in fallback
+    assert 'packed_ref.local_block_id' in fallback
+    assert 'ii42_segment_pages_load_query_bmp_bound_by_rank(' not in source
+
+
 def test_filtered_bmp_batches_probe_selected_superblocks_only() -> None:
     source = (ROOT / 'src' / 'ii42_page_query.c').read_text()
     batch_start = source.index(

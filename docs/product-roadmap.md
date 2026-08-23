@@ -172,9 +172,11 @@ exactness, and latency qualification remain open.
 - [x] For medium and broad exact sets, intersect the allowed bitmap during the
   existing posting/block-major candidate traversal so excluded blocks and
   documents are not decoded or scored.
-- [ ] Base route selection on explicit work estimates such as allowed density,
+- [ ] Base route selection on explicit physical work estimates such as allowed density,
   touched chunks, query posting bounds, and forward rows. Do not add a learned
-  gate or an unexplained threshold grid.
+  gate or an unexplained threshold grid. Directory v7 removes the linear
+  planning scan, but full-root evidence shows that its term-work count omits
+  the transpose executor's fixed byte and page-I/O floor.
 - [x] Preserve exact subset top-k. Candidate exhaustion must use a deterministic
   exact continuation or zero-score completion, never global top-k post-filter.
 - [x] Bound statement memory and release all statement-local bitmaps, row
@@ -1892,16 +1894,14 @@ predicate construction. This qualifies bounded concurrency on the medium
 root; it does not replace the named Commons production matrix or solve the
 larger allowed-block elimination problem.
 
-The full-root route audit then isolated a second cost-model defect inside the
-complete-probe branch. The old direct-versus-transpose planner compared only
-document/chunk counts. It ignored the physical transpose stream: one int8 lane
-per active forward document and query term. On the 7.79-million-document root,
-the 46,748-document filter therefore selected transpose even though its
-estimated 187--220 MiB lane stream exceeded the 64 MiB statement-work budget.
-The planner now retains the existing locality estimate but prefers direct rows
-when that lane budget is exceeded and direct logical work is no more than twice
-the transpose work. This is an exact physical-route choice, not a result or
-dataset threshold.
+An intermediate full-root audit treated transpose scratch as one int8 lane per
+active document and query term. That candidate improved the observed route, but
+a later line-level audit showed that this was not the executor's allocation
+shape: page-native transpose holds one chunk of scores, scales, and dense codes
+at a time, and reads only the current query terms' sparse ranges. The reported
+187--220 MiB value was therefore conceptual work, not live statement memory.
+It is retained here as historical A/B evidence but is superseded by the v6/v7
+measured cost models below.
 
 A same-binary full-root A/B over three query shapes returned all 150 top-50
 document ordinals and score bits identically. Automatic p50 changed from
@@ -1944,18 +1944,14 @@ underestimated direct-row CPU work. On the same 500,000-document root, three
 query shapes and ten filter densities were measured under one binary with
 forced direct and transpose controls. At 2.5% and 5% selectivity, automatic
 direct-row p50 was 49.20 and 87.95 milliseconds, while transpose was 33.19 and
-50.70 milliseconds. Direct-row scoring merges up to the retained posting cap
-for every selected row, so the planner now uses `allowed rows * retained cap`
-as its direct-work proxy instead of selected rows per chunk. A same-root
-candidate A/B moved 1%, 2.5%, and 5% filters to transpose and reduced p50 by
-9.1%, 33.4%, and 42.0%; 0.1% and 0.5% filters remained direct. All tested
-top-50 ordinals and score bits were identical across automatic and forced
-routes. The 7.79-million-document guard also remained direct because its
-estimated transpose lane stream was 210 MiB: candidate p50 was 137.86
-milliseconds versus 138.65 milliseconds when direct was forced, with exact
-ordinal and score-bit equality across all three query shapes. This supersedes
-the 128-row route-density proxy without changing the independent 256-row
-exact-data read threshold.
+50.70 milliseconds. The intermediate planner used
+`allowed rows * retained cap`, moved 1%, 2.5%, and 5% filters to transpose, and
+reduced p50 by 9.1%, 33.4%, and 42.0%; 0.1% and 0.5% filters remained direct.
+All tested top-50 ordinals and score bits were identical. That retained-cap
+proxy was useful but not physical: complete forward rows can contain more or
+fewer postings than the candidate-retention cap. It is superseded by the v6
+publication count below without changing the independent 256-row exact-data
+read threshold.
 
 The subsequent current-writer rebuild exposed an independent remote-runtime
 scheduler defect. URL port parsing released its temporary port string before
@@ -1998,6 +1994,77 @@ require a same-root format change; removing the cache is not a valid query-only
 optimization. These experiments qualify the new complete-probe route planner,
 but they do not replace the named Commons production matrix or the remaining
 scope-backed block-elimination work.
+
+The v6 scale ladder first measured both forward executors from their serialized
+layout. Publication records each forward chunk's complete posting count during
+the existing validation pass, so direct work is the chunk posting count scaled
+by selected rows. That estimate tracked observed row postings to about one
+percent on the 20,000- and 500,000-document roots. The first query-aware
+transpose planner, however, reopened every active forward chunk to inspect
+query-term ranges. It read 19--23 MiB of planning metadata per 500,000-document
+query and would have grown linearly with root chunk count. That planner was a
+useful oracle but is not the product route.
+
+Directory v7 instead accumulates one model-vocabulary-sized transpose work
+table while the existing forward artifacts are validated. Sparse terms add
+`end - start`; dense terms add one chunk document lane. Query planning scales
+only its query terms by active-chunk document coverage, then charges one
+additional lane operation per active document for transpose initialization and
+reduction. Direct rows retain the per-chunk posting estimate. Scratch remains
+bounded by the largest active chunk plus fixed workspace, and the table is
+stored under the same accelerator directory, root, WAL, retirement, and
+reclamation authority.
+
+On the 500,000-document root, the fixed table is 1,276,592 bytes versus
+19--23 MiB for the v6 query scan, a median 93.4% planning-byte reduction. A
+maintenance-only publication produced the v7 directory in 81.3 seconds with a
+260 MiB workspace estimate and no semantic inference or primary-root rebuild.
+The first v7 panel exposed one missing physical term: transpose must initialize
+one score lane per active document even when query postings are sparse. Adding
+that work changed the incorrect 1% graph-query choice back to direct rows and
+reduced the fixed-order panel's maximum route regret from 17.3% to 4.2%.
+
+The deterministic route-order-balanced panel used three query shapes and
+0.5%, 1%, 2.5%, 5%, and 10% filters. On the 20,000-document root, automatic
+routing stayed within 3.1% of the faster forced route. On the 500,000-document
+root it stayed within 1.8%. All 30 direct-versus-transpose comparisons returned
+bit-identical top-50 ordinals and score bytes, and both root identities remained
+stable. This is retained as scale-ladder evidence, not as route qualification.
+
+The 7,791,171-document root then rejected promotion of the global 5:4 factor.
+At 2.5% selectivity, the cancer and protein queries correctly selected direct
+rows at about 1.30 seconds, but the graph query selected transpose at about
+1.55 seconds while forced direct took about 1.31 seconds, an approximately 18%
+regret. Transpose read roughly 702--730 MiB for all three query shapes while
+direct read about 155 MiB. The fixed term-work table sees query-term lanes but
+does not represent the executor's query-independent per-chunk metadata, scale,
+and dense-term byte floor. Another global constant would only fit this root and
+is therefore rejected. A future forward planner may use publication-time
+physical byte/page statistics; it must not delay the exact block-pruning work
+below.
+
+The exact BMP route establishes the more important structural result. On the
+same full root it decoded only about 12,000--185,000 semantic postings where the
+forward routes examined tens of millions. Its latency remained 9--17 seconds
+because exact signed bounds were spread across immutable term runs. A
+query-local packed-reference page window reduced physical bound-read calls by
+more than 99% and improved current-format exact latency by about 4--9% on the
+20,000-, 500,000-, and 7,791,171-document roots, with identical exact results.
+The full root still copied roughly 21 million five-byte references from
+13,000--16,000 fragmented relation pages, so larger windows and threshold
+tuning are now stopped.
+
+The next admitted CQ-3 representation is one same-root, worker-published,
+term-local compact bound directory. It must merge exact fine bounds across
+immutable runs into global block order, preserve sign-aware min/max bounds, and
+let the allowed-block bitmap reject entries before canonical posting payloads
+are opened. Publication must use bounded streaming/external merge under the
+existing accelerator root, WAL, retirement, reclamation, and generation
+authority; it must not run semantic inference or create a second lifecycle.
+The current segment BMP remains the exact fallback when that derived directory
+is absent or stale. The representation is promoted only if it is bit-identical
+and materially beats the best forward route on the full root. Otherwise it is
+rejected and planner micro-tuning remains stopped.
 
 A live four-session, two-wave smoke against Shadow's small system-chunk scope
 completed all eight requests with zero predicate violations and no residual

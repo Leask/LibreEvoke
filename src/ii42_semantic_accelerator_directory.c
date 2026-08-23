@@ -5,10 +5,13 @@
 #include <string.h>
 
 #define II42_ACCELERATOR_DIRECTORY_MAGIC UINT32_C(0x44414932)
-#define II42_ACCELERATOR_DIRECTORY_VERSION UINT16_C(5)
+#define II42_ACCELERATOR_DIRECTORY_RETIREMENT_MIN_VERSION UINT16_C(5)
+#define II42_ACCELERATOR_DIRECTORY_RETIREMENT_MAX_VERSION UINT16_C(6)
+#define II42_ACCELERATOR_DIRECTORY_VERSION UINT16_C(7)
 #define II42_ACCELERATOR_DIRECTORY_SCOPE_HEADER_SIZE 128U
 #define II42_ACCELERATOR_DIRECTORY_ENTRY_SIZE 56U
-#define II42_ACCELERATOR_FORWARD_ENTRY_SIZE 56U
+#define II42_ACCELERATOR_RETIREMENT_V5_FORWARD_ENTRY_SIZE 56U
+#define II42_ACCELERATOR_FORWARD_ENTRY_SIZE 64U
 #define II42_ACCELERATOR_DIRECTORY_CHECKSUM_OFFSET 64U
 
 static void ii42_accelerator_directory_read_ref(
@@ -118,9 +121,12 @@ ii42_semantic_accelerator_directory_summary_deserialize(
     ii42_semantic_accelerator_directory_summary summary;
     size_t entry_bytes;
     size_t forward_bytes;
+    size_t forward_term_work_bytes;
     size_t expected_size;
     uint16_t version;
     uint16_t header_size;
+    uint16_t term_entry_size;
+    uint16_t forward_entry_size;
 
     if (bytes == NULL || summary_out == NULL)
     {
@@ -133,20 +139,26 @@ ii42_semantic_accelerator_directory_summary_deserialize(
     memset(&summary, 0, sizeof(summary));
     version = ii42_accelerator_directory_read_u16(bytes + 4);
     header_size = ii42_accelerator_directory_read_u16(bytes + 6);
+    term_entry_size = ii42_accelerator_directory_read_u16(bytes + 8);
+    forward_entry_size = ii42_accelerator_directory_read_u16(bytes + 10);
     if (ii42_accelerator_directory_read_u32(bytes + 0) !=
             II42_ACCELERATOR_DIRECTORY_MAGIC ||
-        version != II42_ACCELERATOR_DIRECTORY_VERSION ||
+        (version < II42_ACCELERATOR_DIRECTORY_RETIREMENT_MIN_VERSION ||
+         version > II42_ACCELERATOR_DIRECTORY_VERSION) ||
         header_size != II42_SEMANTIC_ACCELERATOR_DIRECTORY_HEADER_SIZE ||
         size < header_size ||
-        ii42_accelerator_directory_read_u16(bytes + 8) !=
-            II42_ACCELERATOR_DIRECTORY_ENTRY_SIZE ||
-        ii42_accelerator_directory_read_u16(bytes + 10) !=
-            II42_ACCELERATOR_FORWARD_ENTRY_SIZE)
+        term_entry_size != II42_ACCELERATOR_DIRECTORY_ENTRY_SIZE ||
+        forward_entry_size !=
+            (version == II42_ACCELERATOR_DIRECTORY_RETIREMENT_MIN_VERSION
+                ? II42_ACCELERATOR_RETIREMENT_V5_FORWARD_ENTRY_SIZE
+                : II42_ACCELERATOR_FORWARD_ENTRY_SIZE))
     {
         return II42_ERR_FORMAT;
     }
     summary.format_version = version;
     summary.header_size = header_size;
+    summary.term_entry_size = term_entry_size;
+    summary.forward_entry_size = forward_entry_size;
     summary.document_count = ii42_accelerator_directory_read_u32(bytes + 12);
     summary.vocab_size = ii42_accelerator_directory_read_u32(bytes + 16);
     summary.term_count = ii42_accelerator_directory_read_u32(bytes + 20);
@@ -165,6 +177,10 @@ ii42_semantic_accelerator_directory_summary_deserialize(
         ii42_accelerator_directory_read_u32(bytes + 72);
     summary.retained_document_cap =
         ii42_accelerator_directory_read_u32(bytes + 76);
+    summary.forward_term_work_count =
+        version == II42_ACCELERATOR_DIRECTORY_VERSION
+            ? summary.vocab_size
+            : 0;
     ii42_accelerator_directory_read_ref(bytes + 80, &summary.scope_object);
     ii42_accelerator_directory_read_ref(
         bytes + II42_ACCELERATOR_DIRECTORY_SCOPE_HEADER_SIZE,
@@ -172,23 +188,30 @@ ii42_semantic_accelerator_directory_summary_deserialize(
     );
 
     entry_bytes = (size_t) summary.term_count *
-        II42_ACCELERATOR_DIRECTORY_ENTRY_SIZE;
+        summary.term_entry_size;
     forward_bytes = (size_t) summary.forward_chunk_count *
-        II42_ACCELERATOR_FORWARD_ENTRY_SIZE;
+        summary.forward_entry_size;
+    forward_term_work_bytes =
+        (size_t) summary.forward_term_work_count * sizeof(uint64_t);
     if ((summary.term_count != 0 &&
-         entry_bytes / II42_ACCELERATOR_DIRECTORY_ENTRY_SIZE !=
+         entry_bytes / summary.term_entry_size !=
              summary.term_count) ||
         (summary.forward_chunk_count != 0 &&
-         forward_bytes / II42_ACCELERATOR_FORWARD_ENTRY_SIZE !=
+         forward_bytes / summary.forward_entry_size !=
              summary.forward_chunk_count) ||
+        (summary.forward_term_work_count != 0 &&
+         forward_term_work_bytes / sizeof(uint64_t) !=
+             summary.forward_term_work_count) ||
         entry_bytes > SIZE_MAX - header_size ||
         forward_bytes >
-            SIZE_MAX - header_size - entry_bytes)
+            SIZE_MAX - header_size - entry_bytes ||
+        forward_term_work_bytes >
+            SIZE_MAX - header_size - entry_bytes - forward_bytes)
     {
         return II42_ERR_RANGE;
     }
     expected_size = header_size +
-        entry_bytes + forward_bytes;
+        entry_bytes + forward_bytes + forward_term_work_bytes;
     if (summary.source_manifest_id == 0 ||
         summary.source_authority_checksum == 0 ||
         summary.owner_manifest_id <= summary.source_manifest_id ||
@@ -227,7 +250,7 @@ ii42_semantic_accelerator_directory_summary_deserialize(
 }
 
 bool
-ii42_semantic_accelerator_directory_summary_is_current(
+ii42_semantic_accelerator_directory_summary_format_is_current(
     const ii42_semantic_accelerator_directory_summary *summary
 )
 {
@@ -235,6 +258,22 @@ ii42_semantic_accelerator_directory_summary_is_current(
         summary->format_version == II42_ACCELERATOR_DIRECTORY_VERSION &&
         summary->header_size ==
             II42_SEMANTIC_ACCELERATOR_DIRECTORY_HEADER_SIZE &&
+        summary->term_entry_size ==
+            II42_ACCELERATOR_DIRECTORY_ENTRY_SIZE &&
+        summary->forward_entry_size ==
+            II42_ACCELERATOR_FORWARD_ENTRY_SIZE &&
+        summary->forward_term_work_count == summary->vocab_size;
+}
+
+bool
+ii42_semantic_accelerator_directory_summary_is_current(
+    const ii42_semantic_accelerator_directory_summary *summary
+)
+{
+    return
+        ii42_semantic_accelerator_directory_summary_format_is_current(
+            summary
+        ) &&
         summary->builder_policy_id ==
             II42_SEMANTIC_ACCELERATOR_CURRENT_POLICY &&
         summary->retained_document_cap ==
@@ -250,7 +289,7 @@ ii42_semantic_accelerator_directory_summary_has_complete_forward(
     uint64_t documents_per_chunk;
     uint64_t expected_chunks;
 
-    if (summary == NULL ||
+    if (!ii42_semantic_accelerator_directory_summary_is_current(summary) ||
         !ii42_accelerator_directory_policy_is_queryable(
             summary->builder_policy_id) ||
         summary->retained_document_cap !=
@@ -360,6 +399,7 @@ ii42_semantic_accelerator_forward_directory_deserialize(
 )
 {
     ii42_semantic_accelerator_directory directory;
+    size_t forward_bytes;
     size_t expected_size;
 
     if (summary == NULL || bytes == NULL || directory_out == NULL ||
@@ -368,8 +408,10 @@ ii42_semantic_accelerator_forward_directory_deserialize(
     {
         return II42_ERR_INVALID;
     }
-    expected_size = (size_t) summary->forward_chunk_count *
+    forward_bytes = (size_t) summary->forward_chunk_count *
         II42_ACCELERATOR_FORWARD_ENTRY_SIZE;
+    expected_size = forward_bytes +
+        (size_t) summary->forward_term_work_count * sizeof(uint64_t);
     if (size != expected_size)
     {
         return II42_ERR_FORMAT;
@@ -392,8 +434,14 @@ ii42_semantic_accelerator_forward_directory_deserialize(
         directory.forward_chunk_count,
         sizeof(*directory.forward_chunks)
     );
-    if (directory.forward_chunks == NULL)
+    directory.forward_term_work = calloc(
+        directory.vocab_size,
+        sizeof(*directory.forward_term_work)
+    );
+    if (directory.forward_chunks == NULL ||
+        directory.forward_term_work == NULL)
     {
+        ii42_semantic_accelerator_directory_free(&directory);
         return II42_ERR_NOMEM;
     }
     for (uint32_t index = 0;
@@ -413,8 +461,15 @@ ii42_semantic_accelerator_forward_directory_deserialize(
             ii42_accelerator_directory_read_u32(entry + 0);
         forward->document_count =
             ii42_accelerator_directory_read_u32(entry + 4);
+        forward->posting_count =
+            ii42_accelerator_directory_read_u32(entry + 8);
+        if (ii42_accelerator_directory_read_u32(entry + 12) != 0)
+        {
+            ii42_semantic_accelerator_directory_free(&directory);
+            return II42_ERR_FORMAT;
+        }
         ii42_accelerator_directory_read_ref(
-            entry + 8,
+            entry + 16,
             &forward->forward_object
         );
         if (forward->first_document != expected_first ||
@@ -443,6 +498,16 @@ ii42_semantic_accelerator_forward_directory_deserialize(
     {
         ii42_semantic_accelerator_directory_free(&directory);
         return II42_ERR_FORMAT;
+    }
+    for (uint32_t term_id = 0;
+         term_id < directory.vocab_size;
+         term_id++)
+    {
+        directory.forward_term_work[term_id] =
+            ii42_accelerator_directory_read_u64(
+                bytes + forward_bytes +
+                    (size_t) term_id * sizeof(uint64_t)
+            );
     }
     ii42_semantic_accelerator_directory_free(directory_out);
     *directory_out = directory;
@@ -494,6 +559,7 @@ ii42_semantic_accelerator_directory_free(
     }
     free(directory->terms);
     free(directory->forward_chunks);
+    free(directory->forward_term_work);
     memset(directory, 0, sizeof(*directory));
 }
 
@@ -784,8 +850,10 @@ ii42_semantic_accelerator_directory_summary_has_scope(
     const ii42_semantic_accelerator_directory_summary *summary
 )
 {
-    return summary != NULL &&
-        summary->format_version == II42_ACCELERATOR_DIRECTORY_VERSION &&
+    return
+        ii42_semantic_accelerator_directory_summary_format_is_current(
+            summary
+        ) &&
         summary->builder_policy_id ==
             II42_SEMANTIC_ACCELERATOR_POLICY_SCOPE_FORWARD_INT8 &&
         !ii42_accelerator_directory_ref_is_zero(&summary->scope_object);
@@ -807,8 +875,10 @@ ii42_semantic_accelerator_directory_summary_has_tid_lookup(
     const ii42_semantic_accelerator_directory_summary *summary
 )
 {
-    return summary != NULL &&
-        summary->format_version == II42_ACCELERATOR_DIRECTORY_VERSION &&
+    return
+        ii42_semantic_accelerator_directory_summary_format_is_current(
+            summary
+        ) &&
         !ii42_accelerator_directory_ref_is_zero(
             &summary->tid_lookup_object
         );
@@ -838,6 +908,7 @@ ii42_semantic_accelerator_directory_is_current(
             II42_SEMANTIC_ACCELERATOR_CURRENT_POLICY &&
         directory->retained_document_cap ==
             II42_SEMANTIC_ACCELERATOR_RETAINED_DOCUMENT_CAP &&
+        directory->forward_term_work != NULL &&
         ii42_semantic_accelerator_directory_has_tid_lookup(directory) &&
         ii42_semantic_accelerator_directory_validate(directory) == II42_OK;
 }
@@ -852,6 +923,7 @@ ii42_semantic_accelerator_directory_serialize(
     uint8_t *bytes;
     size_t entry_bytes;
     size_t forward_bytes;
+    size_t forward_term_work_bytes;
     size_t total_size;
     uint32_t index;
     ii42_status status;
@@ -872,22 +944,30 @@ ii42_semantic_accelerator_directory_serialize(
         II42_ACCELERATOR_DIRECTORY_ENTRY_SIZE;
     forward_bytes = (size_t) directory->forward_chunk_count *
         II42_ACCELERATOR_FORWARD_ENTRY_SIZE;
+    forward_term_work_bytes =
+        (size_t) directory->vocab_size * sizeof(uint64_t);
     if ((directory->term_count != 0 &&
          entry_bytes / II42_ACCELERATOR_DIRECTORY_ENTRY_SIZE !=
              directory->term_count) ||
         (directory->forward_chunk_count != 0 &&
          forward_bytes / II42_ACCELERATOR_FORWARD_ENTRY_SIZE !=
              directory->forward_chunk_count) ||
+        (directory->vocab_size != 0 &&
+         forward_term_work_bytes / sizeof(uint64_t) !=
+             directory->vocab_size) ||
         entry_bytes >
             SIZE_MAX - II42_SEMANTIC_ACCELERATOR_DIRECTORY_HEADER_SIZE ||
         forward_bytes >
             SIZE_MAX - II42_SEMANTIC_ACCELERATOR_DIRECTORY_HEADER_SIZE -
-            entry_bytes)
+            entry_bytes ||
+        forward_term_work_bytes >
+            SIZE_MAX - II42_SEMANTIC_ACCELERATOR_DIRECTORY_HEADER_SIZE -
+            entry_bytes - forward_bytes)
     {
         return II42_ERR_RANGE;
     }
     total_size = II42_SEMANTIC_ACCELERATOR_DIRECTORY_HEADER_SIZE +
-        entry_bytes + forward_bytes;
+        entry_bytes + forward_bytes + forward_term_work_bytes;
     bytes = calloc(total_size, 1);
     if (bytes == NULL)
     {
@@ -987,9 +1067,22 @@ ii42_semantic_accelerator_directory_serialize(
             entry + 4,
             directory->forward_chunks[index].document_count
         );
-        ii42_accelerator_directory_write_ref(
+        ii42_accelerator_directory_write_u32(
             entry + 8,
+            directory->forward_chunks[index].posting_count
+        );
+        ii42_accelerator_directory_write_ref(
+            entry + 16,
             &directory->forward_chunks[index].forward_object
+        );
+    }
+    for (index = 0; index < directory->vocab_size; index++)
+    {
+        ii42_accelerator_directory_write_u64(
+            bytes + II42_SEMANTIC_ACCELERATOR_DIRECTORY_HEADER_SIZE +
+                entry_bytes + forward_bytes +
+                (size_t) index * sizeof(uint64_t),
+            directory->forward_term_work[index]
         );
     }
     ii42_accelerator_directory_write_u64(
@@ -1001,17 +1094,22 @@ ii42_semantic_accelerator_directory_serialize(
     return II42_OK;
 }
 
-ii42_status
-ii42_semantic_accelerator_directory_deserialize(
+static ii42_status
+ii42_semantic_accelerator_directory_deserialize_internal(
     const uint8_t *bytes,
     size_t size,
-    ii42_semantic_accelerator_directory *directory_out
+    ii42_semantic_accelerator_directory *directory_out,
+    bool allow_retirement
 )
 {
     ii42_semantic_accelerator_directory directory;
     uint64_t total_size;
+    size_t entry_bytes;
+    size_t forward_bytes;
+    size_t forward_term_work_bytes;
     uint16_t version;
     uint16_t header_size;
+    uint16_t forward_entry_size;
     uint32_t index;
     ii42_status status;
 
@@ -1025,15 +1123,21 @@ ii42_semantic_accelerator_directory_deserialize(
     }
     version = ii42_accelerator_directory_read_u16(bytes + 4);
     header_size = ii42_accelerator_directory_read_u16(bytes + 6);
+    forward_entry_size = ii42_accelerator_directory_read_u16(bytes + 10);
     if (ii42_accelerator_directory_read_u32(bytes + 0) !=
             II42_ACCELERATOR_DIRECTORY_MAGIC ||
-        version != II42_ACCELERATOR_DIRECTORY_VERSION ||
+        (version != II42_ACCELERATOR_DIRECTORY_VERSION &&
+         (!allow_retirement ||
+          version < II42_ACCELERATOR_DIRECTORY_RETIREMENT_MIN_VERSION ||
+          version > II42_ACCELERATOR_DIRECTORY_RETIREMENT_MAX_VERSION)) ||
         header_size != II42_SEMANTIC_ACCELERATOR_DIRECTORY_HEADER_SIZE ||
         size < header_size ||
         ii42_accelerator_directory_read_u16(bytes + 8) !=
             II42_ACCELERATOR_DIRECTORY_ENTRY_SIZE ||
-        ii42_accelerator_directory_read_u16(bytes + 10) !=
-            II42_ACCELERATOR_FORWARD_ENTRY_SIZE ||
+        forward_entry_size !=
+            (version == II42_ACCELERATOR_DIRECTORY_RETIREMENT_MIN_VERSION
+                ? II42_ACCELERATOR_RETIREMENT_V5_FORWARD_ENTRY_SIZE
+                : II42_ACCELERATOR_FORWARD_ENTRY_SIZE) ||
         ii42_accelerator_directory_read_u64(
             bytes + II42_ACCELERATOR_DIRECTORY_CHECKSUM_OFFSET) !=
             ii42_accelerator_directory_checksum(bytes, size))
@@ -1065,18 +1169,27 @@ ii42_semantic_accelerator_directory_deserialize(
         bytes + II42_ACCELERATOR_DIRECTORY_SCOPE_HEADER_SIZE,
         &directory.tid_lookup_object
     );
+    entry_bytes = (size_t) directory.term_count *
+        II42_ACCELERATOR_DIRECTORY_ENTRY_SIZE;
+    forward_bytes = (size_t) directory.forward_chunk_count *
+        forward_entry_size;
+    forward_term_work_bytes =
+        version == II42_ACCELERATOR_DIRECTORY_VERSION
+            ? (size_t) directory.vocab_size * sizeof(uint64_t)
+            : 0;
     if (total_size != size ||
         directory.term_count >
             (size - header_size) /
                 II42_ACCELERATOR_DIRECTORY_ENTRY_SIZE ||
         directory.forward_chunk_count >
             (size - header_size) /
-                II42_ACCELERATOR_FORWARD_ENTRY_SIZE ||
-        header_size +
-            (size_t) directory.term_count *
-                II42_ACCELERATOR_DIRECTORY_ENTRY_SIZE +
-            (size_t) directory.forward_chunk_count *
-                II42_ACCELERATOR_FORWARD_ENTRY_SIZE != size)
+                forward_entry_size ||
+        entry_bytes > SIZE_MAX - header_size ||
+        forward_bytes > SIZE_MAX - header_size - entry_bytes ||
+        forward_term_work_bytes >
+            SIZE_MAX - header_size - entry_bytes - forward_bytes ||
+        header_size + entry_bytes + forward_bytes +
+            forward_term_work_bytes != size)
     {
         return II42_ERR_FORMAT;
     }
@@ -1121,16 +1234,54 @@ ii42_semantic_accelerator_directory_deserialize(
             bytes + header_size +
             (size_t) directory.term_count *
                 II42_ACCELERATOR_DIRECTORY_ENTRY_SIZE +
-            (size_t) index * II42_ACCELERATOR_FORWARD_ENTRY_SIZE;
+            (size_t) index * forward_entry_size;
 
         directory.forward_chunks[index].first_document =
             ii42_accelerator_directory_read_u32(entry + 0);
         directory.forward_chunks[index].document_count =
             ii42_accelerator_directory_read_u32(entry + 4);
-        ii42_accelerator_directory_read_ref(
-            entry + 8,
-            &directory.forward_chunks[index].forward_object
+        if (version != II42_ACCELERATOR_DIRECTORY_RETIREMENT_MIN_VERSION)
+        {
+            directory.forward_chunks[index].posting_count =
+                ii42_accelerator_directory_read_u32(entry + 8);
+            if (ii42_accelerator_directory_read_u32(entry + 12) != 0)
+            {
+                ii42_semantic_accelerator_directory_free(&directory);
+                return II42_ERR_FORMAT;
+            }
+            ii42_accelerator_directory_read_ref(
+                entry + 16,
+                &directory.forward_chunks[index].forward_object
+            );
+        }
+        else
+        {
+            directory.forward_chunks[index].posting_count = 0;
+            ii42_accelerator_directory_read_ref(
+                entry + 8,
+                &directory.forward_chunks[index].forward_object
+            );
+        }
+    }
+    if (version == II42_ACCELERATOR_DIRECTORY_VERSION)
+    {
+        directory.forward_term_work = calloc(
+            directory.vocab_size,
+            sizeof(*directory.forward_term_work)
         );
+        if (directory.forward_term_work == NULL)
+        {
+            ii42_semantic_accelerator_directory_free(&directory);
+            return II42_ERR_NOMEM;
+        }
+        for (index = 0; index < directory.vocab_size; index++)
+        {
+            directory.forward_term_work[index] =
+                ii42_accelerator_directory_read_u64(
+                    bytes + header_size + entry_bytes + forward_bytes +
+                        (size_t) index * sizeof(uint64_t)
+                );
+        }
     }
     status = ii42_semantic_accelerator_directory_validate(&directory);
     if (status != II42_OK)
@@ -1141,4 +1292,34 @@ ii42_semantic_accelerator_directory_deserialize(
     ii42_semantic_accelerator_directory_free(directory_out);
     *directory_out = directory;
     return II42_OK;
+}
+
+ii42_status
+ii42_semantic_accelerator_directory_deserialize(
+    const uint8_t *bytes,
+    size_t size,
+    ii42_semantic_accelerator_directory *directory_out
+)
+{
+    return ii42_semantic_accelerator_directory_deserialize_internal(
+        bytes,
+        size,
+        directory_out,
+        false
+    );
+}
+
+ii42_status
+ii42_semantic_accelerator_directory_deserialize_retired(
+    const uint8_t *bytes,
+    size_t size,
+    ii42_semantic_accelerator_directory *directory_out
+)
+{
+    return ii42_semantic_accelerator_directory_deserialize_internal(
+        bytes,
+        size,
+        directory_out,
+        true
+    );
 }

@@ -175,6 +175,7 @@ typedef struct ii42_segment_query_context
     ii42_segment_query_page_validation_cache *page_validation_cache;
     const uint32 *resident_document_lengths;
     uint64 resident_document_length_count;
+    bool semantic_accelerator_format_current;
 } ii42_segment_query_context;
 
 #define II42_SEGMENT_QUERY_DOCUMENT_NODE_CACHE_SIZE UINT32_C(8)
@@ -719,6 +720,14 @@ void ii42_segment_pages_load_semantic_accelerator_directory(
     ii42_semantic_accelerator_directory *directory_out
 );
 
+/* Load accelerator children only to retire a superseded derived format. */
+void ii42_segment_pages_load_retired_semantic_accelerator_directory(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    ii42_semantic_accelerator_directory *directory_out
+);
+
 /* Load only the forward-chunk slice needed by exact filtered scoring. */
 void ii42_segment_pages_load_semantic_accelerator_forward_directory(
     Relation index_relation,
@@ -1078,15 +1087,14 @@ uint32 ii42_segment_pages_load_query_bmp_block_membership(
 );
 
 /* Read one exact fine-block bound by its rank in the term-local directory. */
-void ii42_segment_pages_load_query_bmp_bound_by_rank(
+uint32 ii42_segment_pages_load_query_bmp_packed_ref_page(
     Relation index_relation,
     const ii42_segment_query_context *context,
     const ii42_segment_query_term_plan *plan,
     uint32 run_index,
     uint32 relative_ref_index,
-    uint32 expected_block_id,
-    float *min_impact_out,
-    float *max_impact_out
+    uint8 *refs_out,
+    uint32 ref_capacity
 );
 
 /* Read coarse semantic superblock references without child block bounds. */

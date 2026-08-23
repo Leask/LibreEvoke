@@ -7,9 +7,11 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+SCRIPT_PATH = ROOT / 'scripts' / 'benchmark_filtered_route_scale.py'
+SCRIPT_TEXT = SCRIPT_PATH.read_text(encoding='utf-8')
 SPEC = importlib.util.spec_from_file_location(
     'benchmark_filtered_route_scale',
-    ROOT / 'scripts' / 'benchmark_filtered_route_scale.py',
+    SCRIPT_PATH,
 )
 assert SPEC is not None and SPEC.loader is not None
 MODULE = importlib.util.module_from_spec(SPEC)
@@ -63,6 +65,41 @@ def test_compare_hits_supports_route_pairwise_equivalence() -> None:
     assert comparison['rank_and_score_bits_equal'] is True
     assert comparison['identity_equal'] is True
     assert comparison['overlap_at_k'] == 1.0
+
+
+def test_hit_digest_tracks_rank_and_score_bits() -> None:
+    hits = [(7, '3ff0000000000000'), (11, '4000000000000000')]
+
+    assert MODULE.hit_digest(hits) == MODULE.hit_digest(list(hits))
+    assert MODULE.hit_digest(hits) != MODULE.hit_digest(list(reversed(hits)))
+    assert MODULE.hit_digest(hits) != MODULE.hit_digest(
+        [(7, '3ff0000000000001'), (11, '4000000000000000')]
+    )
+
+
+def test_routes_for_run_can_reuse_direct_after_exact_qualification() -> None:
+    assert [route.name for route in MODULE.routes_for_run(False)] == [
+        'exact_bmp',
+        'auto',
+        'direct',
+        'transpose',
+    ]
+    assert [route.name for route in MODULE.routes_for_run(True)] == [
+        'auto',
+        'direct',
+        'transpose',
+    ]
+
+
+def test_trace_counters_include_bmp_metadata_windows() -> None:
+    assert 'posting_block_metadata_reads' in MODULE.TRACE_COUNTERS
+
+
+def test_large_filter_sets_remain_server_side() -> None:
+    assert 'CREATE TEMP TABLE ii42_filtered_route_sets' in SCRIPT_TEXT
+    assert 'FROM pg_temp.ii42_filtered_route_sets' in SCRIPT_TEXT
+    assert 'array_agg(ctid ORDER BY ctid)' in SCRIPT_TEXT
+    assert 'list[str] | None' not in SCRIPT_TEXT
 
 
 def test_root_identity_ignores_query_telemetry() -> None:

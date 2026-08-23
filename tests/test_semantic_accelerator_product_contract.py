@@ -91,6 +91,25 @@ def test_accelerator_runtime_accepts_only_current_durable_formats() -> None:
         'version != II42_ACCELERATOR_DIRECTORY_VERSION'
         in DIRECTORY_SOURCE
     )
+    assert (
+        'ii42_semantic_accelerator_directory_deserialize_retired('
+        in DIRECTORY_SOURCE
+    )
+    assert (
+        'II42_ACCELERATOR_DIRECTORY_RETIREMENT_MIN_VERSION'
+        in DIRECTORY_SOURCE
+    )
+    assert (
+        'II42_ACCELERATOR_DIRECTORY_RETIREMENT_MAX_VERSION'
+        in DIRECTORY_SOURCE
+    )
+    assert 'allow_retirement' in DIRECTORY_SOURCE
+    assert (
+        'ii42_segment_pages_load_retired_semantic_accelerator_directory('
+        in SEGMENT_PAGES
+    )
+    assert 'stale_format' in AM
+    assert '!context->semantic_accelerator_format_current' in PAGE_QUERY
     assert 'version != II42_SEMANTIC_FORWARD_VERSION' in FORWARD
 
 
@@ -101,7 +120,9 @@ def test_filtered_accelerator_prefers_transposed_forward_route() -> None:
     filtered = PAGE_QUERY[
         filtered_start:
         PAGE_QUERY.index(
-            'for (size_t term_index = 0;',
+            'for (size_t term_index = 0; term_index < term_count; '
+            'term_index++)\n    {\n        '
+            'ii42_segment_pages_load_query_term_plan',
             filtered_start,
         )
     ]
@@ -114,8 +135,9 @@ def test_filtered_accelerator_prefers_transposed_forward_route() -> None:
     assert 'ii42_page_query_prefer_direct_forward_rows(' in filtered
     assert 'direct_forward_work' in filtered
     assert 'transpose_forward_work' in filtered
-    assert 'direct_work < active_forward_document_count' in PAGE_QUERY
-    assert 'direct_work <= active_forward_document_count' not in PAGE_QUERY
+    assert 'weighted_direct_work < weighted_transpose_work' in PAGE_QUERY
+    assert 'direct_work <= estimated_transpose_posting_work' in PAGE_QUERY
+    assert 'FILTER_TRANSPOSE_NEAR_WORK_RATIO' not in PAGE_QUERY
     assert 'if (!prefer_direct_rows)' in filtered
     assert 'if (prefer_direct_rows || !transposed_available)' in filtered
     assert 'transposed_available && result_out->len < k' not in filtered
@@ -131,7 +153,7 @@ def test_broad_filter_prefix_uses_same_root_physical_cost_admission() -> None:
         'ii42_page_query_count_allowed_forward_chunks('
     )
     active_documents = filtered.index(
-        'active_forward_document_count = ii42_u64_saturating_add('
+        'maximum_forward_document_count = Max('
     )
     prefix = filtered.index(
         'ii42_page_query_filter_prefix_work_is_lower('
@@ -144,10 +166,9 @@ def test_broad_filter_prefix_uses_same_root_physical_cost_admission() -> None:
     assert 'II42_PAGE_QUERY_FILTER_PREFIX_MAX_K' in PAGE_QUERY
     assert 'II42_PAGE_QUERY_FILTER_PREFIX_SAMPLE_K' in PAGE_QUERY
     assert 'II42_PAGE_QUERY_FILTER_PREFIX_EXPECTED_MATCH_FACTOR' in PAGE_QUERY
-    assert 'II42_PAGE_QUERY_FILTER_PREFIX_RESCUE_WORK_RATIO' in PAGE_QUERY
-    assert 'if (filter->allowed_document_count < rescue_minimum)' in (
-        PAGE_QUERY
-    )
+    assert 'II42_PAGE_QUERY_FILTER_PREFIX_RESCUE_WORK_RATIO' not in PAGE_QUERY
+    assert 'if (expected > II42_PAGE_QUERY_FILTER_PREFIX_MAX_K)' in PAGE_QUERY
+    assert 'duplicating physical work on large roots' in PAGE_QUERY
     assert 'ii42_semantic_accelerator_candidate_multiplier' in PAGE_QUERY
     assert 'prefix_work < forward_work' in PAGE_QUERY
     assert 'ii42_page_query_document_allowed(' in filtered[prefix:forward]
@@ -227,8 +248,12 @@ def test_filtered_forward_planner_accounts_for_transpose_lane_work() -> None:
         '\\\n    II42_PAGE_QUERY_TERM_AT_A_TIME_LIMIT'
     ) in PAGE_QUERY
     assert (
-        '#define II42_PAGE_QUERY_FILTER_TRANSPOSE_NEAR_WORK_RATIO '
-        'UINT64_C(2)'
+        '#define II42_PAGE_QUERY_FILTER_DIRECT_COST_NUMERATOR '
+        'UINT64_C(5)'
+    ) in PAGE_QUERY
+    assert (
+        '#define II42_PAGE_QUERY_FILTER_DIRECT_COST_DENOMINATOR '
+        'UINT64_C(4)'
     ) in PAGE_QUERY
     planner_start = PAGE_QUERY.index(
         'ii42_page_query_prefer_direct_forward_rows('
@@ -239,21 +264,55 @@ def test_filtered_forward_planner_accounts_for_transpose_lane_work() -> None:
     )
     planner = PAGE_QUERY[planner_start:planner_end]
 
-    assert 'size_t query_term_count' in planner
-    assert 'active_forward_document_count,\n        (uint64) ' in planner
-    assert 'query_term_count * sizeof(int8)' in planner
-    assert 'transpose_lane_bytes >' in planner
-    assert 'direct_work <= near_direct_limit' in planner
-    assert 'direct_row_work_factor = directory->retained_document_cap;' in (
-        planner
+    assert 'maximum_forward_document_count' in planner
+    assert (
+        'sizeof(float) + sizeof(double) + sizeof(float) + sizeof(int8)'
+        in planner
     )
-    assert 'directory->retained_document_cap == 0' in planner
+    assert 'transpose_lane_bytes >' in planner
+    assert 'direct_work <= estimated_transpose_posting_work' in planner
+    assert 'estimated_direct_posting_work' in planner
+    assert 'estimated_transpose_posting_work' in planner
+    assert 'estimated_transpose_stream_bytes' in planner
+    assert 'weighted_direct_work < weighted_transpose_work' in planner
+    assert 'active_forward_posting_count' not in PAGE_QUERY
+    assert 'directory->retained_document_cap' not in planner
+    assert 'entry->posting_count' in PAGE_QUERY
+    assert 'allowed_document_count' in PAGE_QUERY
+    assert 'resources->directory.forward_term_work[' in PAGE_QUERY
+    assert 'active_forward_document_count' in PAGE_QUERY
+    assert 'transpose_stream_bytes' in PAGE_QUERY
+    assert 'forward_object.object_bytes' in PAGE_QUERY
+    assert 'II42_PAGE_QUERY_FILTER_TRANSPOSE_STREAM_BUDGET' in PAGE_QUERY
+    planning_charge = PAGE_QUERY.index(
+        'resources->score_context.bytes_read = ii42_u64_saturating_add(',
+        planner_end,
+    )
+    route_override = PAGE_QUERY.index(
+        'if (!prefer_direct_rows)',
+        planning_charge,
+    )
+    assert planning_charge < route_override
+    assert (
+        'transpose_forward_work = ii42_u64_saturating_add(\n'
+        '                    transpose_forward_work,\n'
+        '                    active_forward_document_count'
+    ) in PAGE_QUERY
+    assert 'ii42_segment_pages_estimate_forward_transpose_work(' not in (
+        PAGE_QUERY
+    )
     assert 'II42_PAGE_QUERY_EXACT_DATA_ROWS_PER_FORWARD_CHUNK' not in planner
+
+    assert 'ii42_segment_pages_accumulate_forward_term_work(' in SEGMENT_PAGES
+    assert 'header.transpose_term_offsets_offset' in SEGMENT_PAGES
+    assert 'header.transpose_dense_term_count' in SEGMENT_PAGES
 
     am = (ROOT / 'src' / 'ii42_am.c').read_text(encoding='utf-8')
     for field in (
         'filtered_forward_direct_work',
         'filtered_forward_transpose_work',
+        'filtered_forward_transpose_planning_bytes',
+        'filtered_forward_transpose_stream_bytes',
         'filtered_forward_transpose_lane_bytes',
         'filtered_forward_transpose_budget_exceeded',
     ):

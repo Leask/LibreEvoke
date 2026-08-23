@@ -306,21 +306,29 @@ allowed 16-document blocks and 256-document superblocks from the root-stable
 document-slot bitmap before reading posting records. It materializes lexical
 document lengths only for allowed documents instead of walking the whole corpus.
 
-After exact scope membership has been resolved, the filtered path reads only
-the fixed accelerator header and the forward-chunk references at the tail of
-the same checksummed root directory; the term directory remains lazy. Eligible
-filters choose between two exact-subset accelerator views. Sparse subsets use
-document-major forward rows; chunks containing multiple allowed documents load
-one row-offset directory and reuse one-block row windows instead of issuing
-two tiny random reads per document. Broader subsets use the forward-transposed
-route so query terms are scored without walking every allowed row. The
-decision compares allowed-document locality per immutable forward chunk. It
-also accounts for the transpose stream of one int8 lane per active document and
-query term: when that stream exceeds the bounded statement-work budget, direct
-rows win only if their estimated logical work remains within the same order of
-magnitude. This prevents a large root from choosing a physically wide
-transpose solely because its document-count estimate is slightly lower, while
-small and genuinely broad subsets retain contiguous transpose access.
+After exact scope membership has been resolved, the filtered path reads the
+forward-chunk references and one fixed model-vocabulary work table from the
+tail of the same checksummed root directory; the term directory remains lazy.
+The table is accumulated while the existing forward artifacts are validated
+and records each term's complete sparse ranges or dense document lanes. It is
+therefore independent of forward-chunk count and does not create another
+artifact or publication lifecycle.
+
+Eligible filters choose between two exact-subset accelerator views. Sparse
+subsets use document-major forward rows; chunks containing multiple allowed
+documents load one row-offset directory and reuse one-block row windows instead
+of issuing two tiny random reads per document. Broader subsets use the
+forward-transposed route so query terms are scored without walking every
+allowed row. Direct work is estimated from each active chunk's complete posting
+count scaled by selected rows. Transpose work scales the query terms' root work
+by active-chunk document coverage and charges one additional lane operation per
+active document for score initialization and reduction. Scratch remains bounded
+by the largest active chunk plus fixed workspace. This count model removes the
+old linear planning scan and is exact with respect to results, but it is not yet
+a full physical cost model: production-scale evidence shows that fixed
+per-chunk transpose metadata and page I/O can dominate query-term work. Route
+selection therefore remains a qualification item rather than a stable
+cross-root performance guarantee.
 For a large cold subset, the document-major route submits bounded PostgreSQL
 AIO prefetch batches for the exact forward-row metadata and payload pages it is
 about to score. If those pages are already resident, no payload prefetch is
@@ -338,6 +346,17 @@ bit rank to address the canonical compact bound record. Sparse runs keep the
 ordered reference stream when a dense membership directory would cost more.
 This directory is exact query metadata, not accelerator score authority; the
 approximate accelerator cannot satisfy an exact continuation proof.
+
+For the current exact fallback, selected dense-membership ranks sharing one
+immutable relation payload page reuse a checked packed-reference page window.
+This removes millions of one-reference page reads without changing bounds or
+scores. It does not remove the cross-run fragmentation of the current format.
+The planned complete representation is a derived term-local bound directory
+under the same accelerator generation: exact signed bounds are merged into
+global block order, intersected with allowed blocks before posting payloads are
+opened, and discarded with the accelerator root. The canonical segment posting
+records remain the sole score authority and the existing exact path remains the
+fallback when the derived directory is absent or stale.
 
 The filtered exact score workspace follows the same physical subset. It stores
 one 16-score block for each admitted b16 block and maps document slots through

@@ -6497,6 +6497,9 @@ validate_cached_super_refs:
                     run->semantic_bmp.block_membership_bytes != 0)
                 {
                     uint32 relative_ref = 0;
+                    uint32 packed_window_first_ref = 0;
+                    uint32 packed_window_ref_count = 0;
+                    uint8 *packed_ref_bytes = (uint8 *) refs;
                     uint32 membership_bytes =
                         ii42_segment_pages_load_query_bmp_block_membership(
                             index_relation,
@@ -6534,29 +6537,62 @@ validate_cached_super_refs:
                             uint32 block_id = byte_index * UINT32_C(8) +
                                 bit_index;
                             uint32 superblock_id = block_id >> UINT32_C(4);
-                            float min_impact;
-                            float max_impact;
+                            ii42_semantic_bmp_packed_ref packed_ref;
                             float contribution;
                             double next;
 
                             matching &= (uint8) (
                                 matching - UINT8_C(1)
                             );
-                            ii42_segment_pages_load_query_bmp_bound_by_rank(
-                                index_relation,
-                                context,
-                                &term->plan,
-                                run_index,
-                                ref_rank,
-                                block_id,
-                                &min_impact,
-                                &max_impact
+                            if (packed_window_ref_count == 0 ||
+                                ref_rank < packed_window_first_ref ||
+                                ref_rank - packed_window_first_ref >=
+                                    packed_window_ref_count)
+                            {
+                                packed_window_first_ref = ref_rank;
+                                packed_window_ref_count =
+                                    ii42_segment_pages_load_query_bmp_packed_ref_page(
+                                        index_relation,
+                                        context,
+                                        &term->plan,
+                                        run_index,
+                                        ref_rank,
+                                        packed_ref_bytes,
+                                        II42_PAGE_QUERY_BMP_REF_WINDOW
+                                    );
+                                if (packed_window_ref_count == 0)
+                                {
+                                    status = II42_ERR_FORMAT;
+                                    goto done;
+                                }
+                                stats->posting_block_metadata_reads++;
+                                stats->semantic_bmp_ref_reads +=
+                                    packed_window_ref_count;
+                            }
+                            status = ii42_semantic_bmp_packed_ref_decode(
+                                packed_ref_bytes +
+                                    (Size) (
+                                        ref_rank - packed_window_first_ref
+                                    ) * II42_SEMANTIC_BMP_PACKED_REF_SIZE,
+                                II42_SEMANTIC_BMP_PACKED_REF_SIZE,
+                                run->semantic_bmp.min_impact,
+                                run->semantic_bmp.max_impact,
+                                &packed_ref
                             );
+                            if (status != II42_OK ||
+                                packed_ref.local_block_id !=
+                                    (block_id & UINT32_C(15)))
+                            {
+                                status = status == II42_OK
+                                    ? II42_ERR_FORMAT
+                                    : status;
+                                goto done;
+                            }
                             contribution =
                                 ii42_semantic_bmp_contribution_bound(
                                     term->query_weight,
-                                    min_impact,
-                                    max_impact
+                                    packed_ref.min_impact,
+                                    packed_ref.max_impact
                                 );
                             next = nextafter(
                                 (double) flat_upper_bounds[block_id] +
@@ -6566,7 +6602,6 @@ validate_cached_super_refs:
                             flat_upper_bounds[block_id] = next > FLT_MAX
                                 ? INFINITY
                                 : nextafterf((float) next, INFINITY);
-                            stats->semantic_bmp_ref_reads++;
                             stats->filtered_bmp_matching_ref_count++;
                             if (superblock_id !=
                                 previous_matching_superblock)
@@ -9519,13 +9554,17 @@ ii42_page_query_accumulate_residual_candidates_exact(
 #define II42_PAGE_QUERY_EXACT_DATA_ROWS_PER_FORWARD_CHUNK UINT32_C(256)
 #define II42_PAGE_QUERY_FILTER_TRANSPOSE_LANE_BUDGET \
     II42_PAGE_QUERY_TERM_AT_A_TIME_LIMIT
-#define II42_PAGE_QUERY_FILTER_TRANSPOSE_NEAR_WORK_RATIO UINT64_C(2)
+#define II42_PAGE_QUERY_FILTER_TRANSPOSE_FIXED_SCRATCH \
+    (UINT64_C(512) * UINT64_C(1024))
+#define II42_PAGE_QUERY_FILTER_TRANSPOSE_STREAM_BUDGET \
+    II42_PAGE_QUERY_TERM_AT_A_TIME_LIMIT
+#define II42_PAGE_QUERY_FILTER_DIRECT_COST_NUMERATOR UINT64_C(5)
+#define II42_PAGE_QUERY_FILTER_DIRECT_COST_DENOMINATOR UINT64_C(4)
 #define II42_PAGE_QUERY_FILTER_PREFETCH_MIN_DOCUMENTS UINT64_C(1024)
 #define II42_PAGE_QUERY_FILTER_PREFETCH_BATCH_DOCUMENTS UINT32_C(1024)
 #define II42_PAGE_QUERY_FILTER_PREFIX_MAX_K ((size_t) 1024)
 #define II42_PAGE_QUERY_FILTER_PREFIX_SAMPLE_K ((size_t) 64)
 #define II42_PAGE_QUERY_FILTER_PREFIX_EXPECTED_MATCH_FACTOR UINT64_C(2)
-#define II42_PAGE_QUERY_FILTER_PREFIX_RESCUE_WORK_RATIO UINT64_C(32)
 
 static bool
 ii42_page_query_filter_prefix_probe_plan(
@@ -9574,20 +9613,13 @@ ii42_page_query_filter_prefix_probe_plan(
     }
     if (expected > II42_PAGE_QUERY_FILTER_PREFIX_MAX_K)
     {
-        uint64 rescue_minimum =
-            II42_PAGE_QUERY_FILTER_PREFIX_MAX_K *
-            II42_PAGE_QUERY_FILTER_PREFIX_RESCUE_WORK_RATIO;
-
         /*
-         * Query/filter correlation can make the global density estimate too
-         * pessimistic.  Pay for one bounded rescue only when the exact
-         * forward route would examine at least 32 times as many documents.
+         * A bounded prefix cannot prove the requested subset top-k at this
+         * density. Speculating on unknown query/filter correlation would open
+         * the global term-major surface before running the exact subset route,
+         * duplicating physical work on large roots.
          */
-        if (filter->allowed_document_count < rescue_minimum)
-        {
-            return false;
-        }
-        expected = II42_PAGE_QUERY_FILTER_PREFIX_MAX_K;
+        return false;
     }
     while (final_probe_k < (size_t) expected)
     {
@@ -9721,68 +9753,114 @@ ii42_page_query_filter_prefix_work_is_lower(
 
 static bool
 ii42_page_query_prefer_direct_forward_rows(
-    const ii42_page_query_filter *filter,
-    const ii42_semantic_accelerator_directory *directory,
-    uint64 active_forward_document_count,
-    size_t query_term_count,
+    uint64 maximum_forward_document_count,
+    uint64 estimated_direct_posting_work,
+    uint64 estimated_transpose_posting_work,
+    uint64 estimated_transpose_stream_bytes,
     uint64 *direct_work_out,
     uint64 *transpose_work_out,
     uint64 *transpose_lane_bytes_out,
     bool *transpose_budget_exceeded_out
 )
 {
-    uint64 direct_row_work_factor;
     uint64 direct_work;
+    uint64 weighted_direct_work;
+    uint64 weighted_transpose_work;
     uint64 transpose_lane_bytes;
-    uint64 near_direct_limit;
 
-    if (filter == NULL || directory == NULL || direct_work_out == NULL ||
-        transpose_work_out == NULL || transpose_lane_bytes_out == NULL ||
-        transpose_budget_exceeded_out == NULL || query_term_count == 0 ||
-        directory->forward_document_shift == 0 ||
-        directory->forward_document_shift >= 32 ||
-        active_forward_document_count == 0 ||
-        directory->retained_document_cap == 0)
+    if (direct_work_out == NULL || transpose_work_out == NULL ||
+        transpose_lane_bytes_out == NULL ||
+        transpose_budget_exceeded_out == NULL ||
+        maximum_forward_document_count == 0 ||
+        estimated_direct_posting_work == 0 ||
+        estimated_transpose_posting_work == 0 ||
+        estimated_transpose_stream_bytes == 0)
     {
         return false;
     }
     /*
-     * A direct row merge examines up to the retained posting cap. Counting
-     * only selected rows underestimates that CPU and random-read work by more
-     * than an order of magnitude. Transpose work is a contiguous document lane,
-     * so compare both executors in posting-sized logical units. The separate
-     * exact-data threshold below remains only an I/O granularity decision.
+     * Publication records each forward chunk's complete posting count. The
+     * caller scales that physical count by selected rows in the chunk, so the
+     * direct estimate follows the serialized rows rather than the unrelated
+     * candidate-retention cap. The separate exact-data threshold below remains
+     * only an I/O granularity decision.
      */
-    direct_row_work_factor = directory->retained_document_cap;
-    direct_work = ii42_u64_saturating_mul(
-        filter->allowed_document_count,
-        Max(direct_row_work_factor, UINT64_C(1))
-    );
+    direct_work = estimated_direct_posting_work;
     *direct_work_out = direct_work;
-    *transpose_work_out = active_forward_document_count;
-    transpose_lane_bytes = ii42_u64_saturating_mul(
-        active_forward_document_count,
-        (uint64) query_term_count * sizeof(int8)
+    *transpose_work_out = estimated_transpose_posting_work;
+    transpose_lane_bytes = ii42_u64_saturating_add(
+        ii42_u64_saturating_mul(
+            maximum_forward_document_count,
+            sizeof(float) + sizeof(double) + sizeof(float) + sizeof(int8)
+        ),
+        II42_PAGE_QUERY_FILTER_TRANSPOSE_FIXED_SCRATCH
     );
     *transpose_lane_bytes_out = transpose_lane_bytes;
     *transpose_budget_exceeded_out =
         transpose_lane_bytes >
-            II42_PAGE_QUERY_FILTER_TRANSPOSE_LANE_BUDGET;
+            II42_PAGE_QUERY_FILTER_TRANSPOSE_LANE_BUDGET ||
+        estimated_transpose_stream_bytes >
+            II42_PAGE_QUERY_FILTER_TRANSPOSE_STREAM_BUDGET;
 
     /*
-     * The transposed executor reads one int8 lane per active document for a
-     * dense query term. At large-root scale that physical stream can exceed
-     * the bounded query-work budget even when its document estimate is lower.
-     * Prefer direct rows only while their logical work remains within the
-     * same order of magnitude; broad filters still select transpose.
+     * Direct rows perform scattered offset lookup and merge work. Transpose
+     * ranges are contiguous, so one direct posting is measurably more costly
+     * than one transposed posting. The global 5:4 factor is intentionally
+     * conservative and only moves the physical crossover; it does not alter
+     * scores or filter membership.
      */
-    near_direct_limit = ii42_u64_saturating_mul(
-        active_forward_document_count,
-        II42_PAGE_QUERY_FILTER_TRANSPOSE_NEAR_WORK_RATIO
+    weighted_direct_work = ii42_u64_saturating_mul(
+        direct_work,
+        II42_PAGE_QUERY_FILTER_DIRECT_COST_NUMERATOR
     );
-    return direct_work < active_forward_document_count ||
+    weighted_transpose_work = ii42_u64_saturating_mul(
+        estimated_transpose_posting_work,
+        II42_PAGE_QUERY_FILTER_DIRECT_COST_DENOMINATOR
+    );
+
+    /*
+     * The transpose estimate is query-aware: sparse terms contribute their
+     * block-local posting range and dense terms contribute one document lane.
+     * Scratch is chunk-bounded, but the executor still reads every active
+     * forward object. Treat an over-budget stream like over-budget scratch and
+     * retain transpose only when it provides a clear logical-work advantage.
+     */
+    return weighted_direct_work < weighted_transpose_work ||
         (*transpose_budget_exceeded_out &&
-         direct_work <= near_direct_limit);
+         direct_work <= estimated_transpose_posting_work);
+}
+
+static uint64
+ii42_page_query_estimate_direct_forward_work(
+    const ii42_semantic_accelerator_forward_entry *entry,
+    uint32 allowed_document_count
+)
+{
+    uint64 scaled_postings;
+    uint64 estimate;
+
+    if (entry == NULL || entry->document_count == 0 ||
+        allowed_document_count == 0 ||
+        allowed_document_count > entry->document_count)
+    {
+        return UINT64_MAX;
+    }
+    scaled_postings = ii42_u64_saturating_mul(
+        entry->posting_count,
+        allowed_document_count
+    );
+    if (scaled_postings == UINT64_MAX)
+    {
+        return UINT64_MAX;
+    }
+    estimate = scaled_postings / entry->document_count;
+    if (scaled_postings % entry->document_count != 0)
+    {
+        estimate++;
+    }
+
+    /* Every selected row has fixed lookup/merge work even when it is empty. */
+    return Max(estimate, (uint64) allowed_document_count);
 }
 
 static uint64
@@ -10713,9 +10791,12 @@ ii42_page_query_try_semantic_accelerator(
     bool residual_lexical_neutral = false;
     bool transposed_available = false;
     bool prefer_direct_rows = false;
+    uint64 maximum_forward_document_count = 0;
     uint64 active_forward_document_count = 0;
     uint64 direct_forward_work = 0;
     uint64 transpose_forward_work = 0;
+    uint64 transpose_planning_bytes = 0;
+    uint64 transpose_stream_bytes = 0;
     uint64 transpose_forward_lane_bytes = 0;
     bool transpose_forward_budget_exceeded = false;
     ii42_status status = II42_OK;
@@ -10736,6 +10817,7 @@ ii42_page_query_try_semantic_accelerator(
     if (projection != NULL || query_len == 0 || k == 0 ||
         ii42_method_requires_nonoccurrence(
             context->query_contract.params.method) ||
+        !context->semantic_accelerator_format_current ||
         !ii42_segment_manifest_semantic_accelerator_eligible(
             &context->root,
             &context->manifest))
@@ -10893,26 +10975,88 @@ ii42_page_query_try_semantic_accelerator(
                  chunk_index < resources->directory.forward_chunk_count;
                  chunk_index++)
             {
-                if (resources->allowed_forward_chunk_counts[chunk_index] == 0)
+                uint32 allowed_chunk_documents =
+                    resources->allowed_forward_chunk_counts[chunk_index];
+
+                if (allowed_chunk_documents == 0)
                 {
                     continue;
                 }
                 active_chunk_count++;
+                maximum_forward_document_count = Max(
+                    maximum_forward_document_count,
+                    resources->directory.forward_chunks[
+                        chunk_index
+                    ].document_count
+                );
                 active_forward_document_count = ii42_u64_saturating_add(
                     active_forward_document_count,
                     resources->directory.forward_chunks[
                         chunk_index
                     ].document_count
                 );
+                transpose_stream_bytes = ii42_u64_saturating_add(
+                    transpose_stream_bytes,
+                    resources->directory.forward_chunks[
+                        chunk_index
+                    ].forward_object.object_bytes
+                );
+                direct_forward_work = ii42_u64_saturating_add(
+                    direct_forward_work,
+                    ii42_page_query_estimate_direct_forward_work(
+                        &resources->directory.forward_chunks[chunk_index],
+                        allowed_chunk_documents
+                    )
+                );
             }
             if (active_chunk_count > 0)
             {
+                for (size_t term_index = 0;
+                     term_index < term_count;
+                     term_index++)
+                {
+                    uint64 scaled_work = ii42_u64_saturating_mul(
+                        resources->directory.forward_term_work[
+                            resources->ordered_ids[term_index]
+                        ],
+                        active_forward_document_count
+                    );
+
+                    if (scaled_work == UINT64_MAX)
+                    {
+                        transpose_forward_work = UINT64_MAX;
+                        break;
+                    }
+                    scaled_work =
+                        scaled_work /
+                            resources->directory.document_count +
+                        (scaled_work %
+                            resources->directory.document_count != 0);
+                    transpose_forward_work = ii42_u64_saturating_add(
+                        transpose_forward_work,
+                        scaled_work
+                    );
+                }
+                /*
+                 * Transpose initializes and reduces one score lane for every
+                 * document in each active chunk before query-term ranges are
+                 * accumulated. Charge that executor work once, independently
+                 * of query-term posting density.
+                 */
+                transpose_forward_work = ii42_u64_saturating_add(
+                    transpose_forward_work,
+                    active_forward_document_count
+                );
+                transpose_planning_bytes = ii42_u64_saturating_mul(
+                    resources->directory.vocab_size,
+                    sizeof(*resources->directory.forward_term_work)
+                );
                 prefer_direct_rows =
                     ii42_page_query_prefer_direct_forward_rows(
-                        filter,
-                        &resources->directory,
-                        active_forward_document_count,
-                        term_count,
+                        maximum_forward_document_count,
+                        direct_forward_work,
+                        transpose_forward_work,
+                        transpose_stream_bytes,
                         &direct_forward_work,
                         &transpose_forward_work,
                         &transpose_forward_lane_bytes,
@@ -10922,6 +11066,10 @@ ii42_page_query_try_semantic_accelerator(
         }
         stats->filtered_forward_direct_work = direct_forward_work;
         stats->filtered_forward_transpose_work = transpose_forward_work;
+        stats->filtered_forward_transpose_planning_bytes =
+            transpose_planning_bytes;
+        stats->filtered_forward_transpose_stream_bytes =
+            transpose_stream_bytes;
         stats->filtered_forward_transpose_lane_bytes =
             transpose_forward_lane_bytes;
         stats->filtered_forward_transpose_budget_exceeded =
@@ -11048,6 +11196,10 @@ ii42_page_query_try_semantic_accelerator(
                 }
             }
         }
+        resources->score_context.bytes_read = ii42_u64_saturating_add(
+            resources->score_context.bytes_read,
+            transpose_planning_bytes
+        );
         if (!prefer_direct_rows)
         {
             status = ii42_page_query_score_filtered_forward_transposed(

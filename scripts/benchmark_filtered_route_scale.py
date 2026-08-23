@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import statistics
@@ -27,6 +28,12 @@ TRACE_COUNTERS = (
     'accelerator_forward_bytes',
     'accelerator_forward_postings_examined',
     'accelerator_forward_row_reads',
+    'filtered_forward_direct_work',
+    'filtered_forward_transpose_work',
+    'filtered_forward_transpose_planning_bytes',
+    'filtered_forward_transpose_stream_bytes',
+    'filtered_forward_transpose_lane_bytes',
+    'filtered_forward_transpose_budget_exceeded',
     'accelerator_membership_bytes',
     'accelerator_owned_index_bytes',
     'accelerator_candidate_scratch_bytes',
@@ -38,15 +45,26 @@ TRACE_COUNTERS = (
     'blocks_considered',
     'blocks_scored',
     'blocks_skipped',
+    'posting_block_metadata_reads',
     'document_block_reads',
     'memory_bytes',
     'ranked_prefix_probe_attempts',
     'ranked_prefix_probe_documents_examined',
     'ranked_prefix_probe_memory_bytes',
     'ranked_prefix_probe_postings_examined',
+    'ranked_prefix_probe_query_term_count',
+    'ranked_prefix_probe_directory_term_count',
+    'ranked_prefix_probe_matched_term_count',
+    'ranked_prefix_probe_fallback',
     'semantic_accelerator_query_bytes',
     'semantic_bmp_query_bytes',
     'semantic_bmp_ref_reads',
+    'semantic_bmp_query_super_ref_count',
+    'semantic_bmp_filtered_sequential_scans',
+    'filtered_bmp_matching_ref_count',
+    'filtered_bmp_matching_super_ref_count',
+    'filtered_bmp_allowed_blocks',
+    'filtered_bmp_allowed_superblocks',
     'semantic_bmp_record_reads',
     'semantic_bmp_super_ref_reads',
     'semantic_bmp_postings_examined',
@@ -123,6 +141,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--k', type=int, default=50)
     parser.add_argument('--warmups', type=int, default=1)
     parser.add_argument('--repetitions', type=int, default=5)
+    parser.add_argument(
+        '--skip-exact',
+        action='store_true',
+        help=(
+            'Reuse direct as the comparison reference and omit the expensive '
+            'exact BMP oracle. Use only after exactness has been qualified on '
+            'the same root and binary.'
+        ),
+    )
     parser.add_argument('--output', type=Path)
     return parser.parse_args()
 
@@ -171,24 +198,40 @@ def build_filters(
     table_name: str,
     id_column: str,
     specs: Sequence[FilterSpec],
-) -> dict[str, list[str] | None]:
+) -> dict[str, int]:
     schema_name, relation_name = split_qualified_name(table_name)
     relation = sql.Identifier(schema_name, relation_name)
     identifier = sql.Identifier(id_column)
-    result: dict[str, list[str] | None] = {}
+    result: dict[str, int] = {}
+
+    cursor.execute(
+        'CREATE TEMP TABLE ii42_filtered_route_sets ('
+        'name text PRIMARY KEY, tids tid[], allowed_count bigint NOT NULL'
+        ') ON COMMIT PRESERVE ROWS'
+    )
 
     for spec in specs:
         if spec.modulus is None:
-            result[spec.name] = None
+            cursor.execute(
+                sql.SQL(
+                    'INSERT INTO pg_temp.ii42_filtered_route_sets '
+                    'SELECT %s, NULL::tid[], count(*) FROM {} '
+                    'RETURNING allowed_count'
+                ).format(relation),
+                (spec.name,),
+            )
+            result[spec.name] = int(cursor.fetchone()[0])
             continue
         cursor.execute(
             sql.SQL(
-                'SELECT array_agg(ctid::text ORDER BY ctid) '
-                'FROM {} WHERE mod({}, %s) = %s'
+                'INSERT INTO pg_temp.ii42_filtered_route_sets '
+                'SELECT %s, array_agg(ctid ORDER BY ctid), count(*) '
+                'FROM {} WHERE mod({}, %s) = %s '
+                'RETURNING allowed_count'
             ).format(relation, identifier),
-            (spec.modulus, spec.remainder),
+            (spec.name, spec.modulus, spec.remainder),
         )
-        result[spec.name] = cursor.fetchone()[0] or []
+        result[spec.name] = int(cursor.fetchone()[0])
     return result
 
 
@@ -216,7 +259,7 @@ def execute_query(
     atoms: Sequence[int],
     weights: Sequence[float],
     signature: str,
-    allowed_tids: Sequence[str] | None,
+    filter_name: str,
     k: int,
 ) -> tuple[list[tuple[int, str]], float, dict[str, Any]]:
     started = time.perf_counter()
@@ -234,7 +277,11 @@ def execute_query(
             %s,
             %s,
             NULL,
-            %s::tid[],
+            (
+                SELECT tids
+                FROM pg_temp.ii42_filtered_route_sets
+                WHERE name = %s
+            ),
             NULL
         ) AS hit
         ORDER BY hit.rank
@@ -247,7 +294,7 @@ def execute_query(
             [1.0] * len(fields) if fields is not None else None,
             k,
             signature,
-            allowed_tids,
+            filter_name,
         ),
     )
     hits = [(int(row[0]), str(row[1])) for row in cursor.fetchall()]
@@ -285,6 +332,7 @@ def summarize_attempts(attempts: Sequence[dict[str, Any]]) -> dict[str, Any]:
         'p95_ms': percentile(latencies, 0.95),
         'minimum_ms': min(latencies),
         'maximum_ms': max(latencies),
+        'samples_ms': latencies,
         'query_routes': routes,
         'residual_strategies': residual_strategies,
         'counters': counters,
@@ -310,6 +358,14 @@ def compare_hits(
     }
 
 
+def hit_digest(hits: Sequence[tuple[int, str]]) -> str:
+    digest = hashlib.sha256()
+
+    for document, score_bits in hits:
+        digest.update(f'{document}:{score_bits}\n'.encode('ascii'))
+    return digest.hexdigest()
+
+
 def root_identity(status: dict[str, Any]) -> dict[str, Any]:
     posting = status.get('posting') or {}
     primary = status.get('primary') or {}
@@ -326,6 +382,10 @@ def root_identity(status: dict[str, Any]) -> dict[str, Any]:
             'builder_policy_id'
         ),
     }
+
+
+def routes_for_run(skip_exact: bool) -> tuple[Route, ...]:
+    return ROUTES[1:] if skip_exact else ROUTES
 
 
 def main() -> int:
@@ -369,7 +429,45 @@ def main() -> int:
                 for filter_spec in filters:
                     route_rows: dict[str, Any] = {}
                     final_hits: dict[str, list[tuple[int, str]]] = {}
-                    for route in ROUTES:
+                    executed_routes = routes_for_run(args.skip_exact)
+                    route_attempts: dict[str, list[dict[str, Any]]] = {
+                        route.name: [] for route in executed_routes
+                    }
+                    exact_route = ROUTES[0]
+                    fast_routes = ROUTES[1:]
+
+                    if not args.skip_exact:
+                        configure_route(cursor, exact_route)
+                        for _warmup in range(args.warmups):
+                            execute_query(
+                                cursor,
+                                args.index,
+                                args.fields,
+                                atoms,
+                                weights,
+                                signature,
+                                filter_spec.name,
+                                args.k,
+                            )
+                        for _attempt in range(args.repetitions):
+                            hits, elapsed_ms, trace = execute_query(
+                                cursor,
+                                args.index,
+                                args.fields,
+                                atoms,
+                                weights,
+                                signature,
+                                filter_spec.name,
+                                args.k,
+                            )
+                            final_hits[exact_route.name] = hits
+                            route_attempts[exact_route.name].append(
+                                {
+                                    'elapsed_ms': elapsed_ms,
+                                    'trace': trace,
+                                }
+                            )
+                    for route in fast_routes:
                         configure_route(cursor, route)
                         for _warmup in range(args.warmups):
                             execute_query(
@@ -379,10 +477,9 @@ def main() -> int:
                                 atoms,
                                 weights,
                                 signature,
-                                filter_sets[filter_spec.name],
+                                filter_spec.name,
                                 args.k,
                             )
-                        attempts = []
                         for _attempt in range(args.repetitions):
                             hits, elapsed_ms, trace = execute_query(
                                 cursor,
@@ -391,22 +488,31 @@ def main() -> int:
                                 atoms,
                                 weights,
                                 signature,
-                                filter_sets[filter_spec.name],
+                                filter_spec.name,
                                 args.k,
                             )
                             final_hits[route.name] = hits
-                            attempts.append(
+                            route_attempts[route.name].append(
                                 {
                                     'elapsed_ms': elapsed_ms,
                                     'trace': trace,
                                 }
                             )
-                        route_rows[route.name] = summarize_attempts(attempts)
-                    reference = final_hits['exact_bmp']
-                    for route in ROUTES:
+                    for route in executed_routes:
+                        route_rows[route.name] = summarize_attempts(
+                            route_attempts[route.name]
+                        )
+                    reference_route = (
+                        'direct' if args.skip_exact else exact_route.name
+                    )
+                    reference = final_hits[reference_route]
+                    for route in executed_routes:
                         route_rows[route.name]['exactness'] = compare_hits(
                             reference,
                             final_hits[route.name],
+                        )
+                        route_rows[route.name]['result_sha256'] = hit_digest(
+                            final_hits[route.name]
                         )
                     route_equivalence = {
                         'direct_vs_transpose': compare_hits(
@@ -420,11 +526,10 @@ def main() -> int:
                             'atom_count': len(atoms),
                             'filter': filter_spec.name,
                             'allowed_documents': (
-                                document_count
-                                if filter_sets[filter_spec.name] is None
-                                else len(filter_sets[filter_spec.name] or ())
+                                filter_sets[filter_spec.name]
                             ),
                             'routes': route_rows,
+                            'reference_route': reference_route,
                             'route_equivalence': route_equivalence,
                         }
                     )
@@ -446,6 +551,7 @@ def main() -> int:
         'k': args.k,
         'warmups': args.warmups,
         'repetitions': args.repetitions,
+        'exact_bmp_executed': not args.skip_exact,
         'root_before': root_before,
         'root_after': root_after,
         'root_identity_before': root_identity_before,

@@ -34,6 +34,7 @@ typedef struct ii42_semantic_accelerator_forward_entry
 {
     uint32_t first_document;
     uint32_t document_count;
+    uint32_t posting_count;
     ii42_segment_object_ref forward_object;
 } ii42_semantic_accelerator_forward_entry;
 
@@ -53,12 +54,15 @@ typedef struct ii42_semantic_accelerator_directory
     ii42_segment_object_ref tid_lookup_object;
     ii42_semantic_accelerator_directory_entry *terms;
     ii42_semantic_accelerator_forward_entry *forward_chunks;
+    uint64_t *forward_term_work;
 } ii42_semantic_accelerator_directory;
 
 typedef struct ii42_semantic_accelerator_directory_summary
 {
     uint16_t format_version;
     uint16_t header_size;
+    uint16_t term_entry_size;
+    uint16_t forward_entry_size;
     uint64_t source_manifest_id;
     uint64_t source_authority_checksum;
     uint64_t owner_manifest_id;
@@ -70,6 +74,7 @@ typedef struct ii42_semantic_accelerator_directory_summary
     uint32_t forward_document_shift;
     uint32_t builder_policy_id;
     uint32_t retained_document_cap;
+    uint32_t forward_term_work_count;
     ii42_segment_object_ref scope_object;
     ii42_segment_object_ref tid_lookup_object;
 } ii42_semantic_accelerator_directory_summary;
@@ -135,6 +140,13 @@ ii42_status ii42_semantic_accelerator_directory_deserialize(
     ii42_semantic_accelerator_directory *directory_out
 );
 
+/* Retirement-only reader for the immediately preceding derived format. */
+ii42_status ii42_semantic_accelerator_directory_deserialize_retired(
+    const uint8_t *bytes,
+    size_t size,
+    ii42_semantic_accelerator_directory *directory_out
+);
+
 ii42_status ii42_semantic_accelerator_directory_summary_deserialize(
     const uint8_t *bytes,
     size_t size,
@@ -142,6 +154,10 @@ ii42_status ii42_semantic_accelerator_directory_summary_deserialize(
 );
 
 bool ii42_semantic_accelerator_directory_summary_is_current(
+    const ii42_semantic_accelerator_directory_summary *summary
+);
+
+bool ii42_semantic_accelerator_directory_summary_format_is_current(
     const ii42_semantic_accelerator_directory_summary *summary
 );
 
