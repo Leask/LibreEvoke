@@ -858,6 +858,24 @@ def test_accelerator_memory_tracks_peak_visibility_attempt() -> None:
         assert f'total->{field} =\n            attempt->{field};' in accumulator
 
 
+def test_query_route_tracks_the_final_visibility_attempt() -> None:
+    prepare = function_body(
+        'ii42_am_prepare_page_native_filtered_search_state_at_root',
+        'ii42_am_prepare_page_native_search_state_at_root',
+    )
+    trace_finish = function_body(
+        'ii42_am_semantic_query_trace_finish',
+        'ii42_am_try_structured_filter_prefix',
+    )
+
+    assert 'ii42_page_query_stats final_attempt_query;' in AM
+    assert 'bool final_attempt_query_valid;' in AM
+    assert 'trace_out->final_attempt_query = attempt_stats;' in prepare
+    assert 'trace_out->final_attempt_query_valid = true;' in prepare
+    assert 'route_query' in trace_finish
+    assert 'structured_prefix_complete,\n        route_query' in trace_finish
+
+
 def test_bounded_scope_residual_uses_parallel_materialization() -> None:
     am = (ROOT / 'src' / 'ii42_am.c').read_text(encoding='utf-8')
     source = (ROOT / 'src' / 'ii42_filter.c').read_text(encoding='utf-8')

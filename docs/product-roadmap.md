@@ -343,6 +343,17 @@ before selecting exact semantic BMP. This makes the full-root planner matrix
 auditable, but it does not close `CQ-3A`: measured route selection and Shadow
 qualification are still required.
 
+A fourth `CQ-3A` line-level audit found that visibility retries accumulated
+physical work correctly but OR-combined their route flags. A query whose early
+attempt used one scorer and whose final visible top-k required another could
+therefore report the earlier route as `query_route`. The search trace now keeps
+the final successful attempt separately for route naming, while cumulative
+documents/postings remain additive and query-memory ownership remains the peak
+of sequential attempts. This is an observability correction only: it changes
+neither route selection nor scores. Full-root route qualification must use this
+final-attempt authority rather than infer the chosen scorer from historical
+attempt flags.
+
 `CQ-6A` passed on 2026-08-22. The immutable TID directory is now keyed and
 rekeyed by manifest authority rather than linked-L0 bytes. Root entries
 shadowed by L0 are rejected while replacement TIDs come from the bounded
@@ -599,6 +610,11 @@ reject or silently pad a valid root to match that estimate. The logged runner
 entered `ANALYZE` after COPY and will start the II42 build only after the
 permanent heap count and persistence checks finish. This is the only active
 full-root build and must not be restarted or duplicated.
+
+The build entered `building index` at 2026-08-22 23:57 UTC. At 3.67% heap
+progress the backend RSS was about 2.85 GiB and the backend remained active
+without a wait event. This remains early-build evidence, not a publication
+peak or a query-path qualification result.
 
 The accompanying source audit narrows the remaining code work. `CQ-3B` no
 longer contains the old corpus-sized score array: the product default now uses

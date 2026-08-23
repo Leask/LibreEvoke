@@ -726,12 +726,14 @@ typedef struct ii42_am_scan_opaque ii42_am_scan_opaque;
 typedef struct ii42_am_page_native_search_trace
 {
     ii42_page_query_stats query;
+    ii42_page_query_stats final_attempt_query;
     uint64 visible_document_count;
     uint32 l0_visited_records;
     uint32 l0_visible_records;
     size_t l0_document_count;
     size_t l0_contribution_count;
     uint64 memory_bytes;
+    bool final_attempt_query_valid;
 } ii42_am_page_native_search_trace;
 
 typedef struct ii42_am_scan_cleanup_owner
@@ -46174,6 +46176,8 @@ ii42_am_prepare_page_native_filtered_search_state_at_root(
                         )
                     );
                 }
+                trace_out->final_attempt_query = attempt_stats;
+                trace_out->final_attempt_query_valid = true;
                 ii42_am_page_native_stats_accumulate(
                     &total_stats,
                     &attempt_stats
@@ -46271,7 +46275,11 @@ ii42_am_prepare_page_native_filtered_search_state_at_root(
             );
         }
 page_native_done:
-        ;
+        if (!trace_out->final_attempt_query_valid)
+        {
+            trace_out->final_attempt_query = trace_out->query;
+            trace_out->final_attempt_query_valid = true;
+        }
     }
     PG_CATCH();
     {
@@ -46503,12 +46511,13 @@ ii42_am_semantic_query_trace_finish(
     uint64 memory_bytes,
     const ii42_am_page_native_search_trace *prefix_trace,
     uint32 prefix_attempts,
+    const ii42_page_query_stats *route_query,
     const ii42_page_query_stats *query
 )
 {
     const char *route = ii42_am_semantic_query_route_name(
         structured_prefix_complete,
-        query
+        route_query
     );
 
     ii42_am_last_semantic_query_trace.scope_predicates =
@@ -46682,6 +46691,11 @@ ii42_am_try_structured_filter_prefix(
             &trace_out->query,
             &probe_trace.query
         );
+        trace_out->final_attempt_query =
+            probe_trace.final_attempt_query_valid
+                ? probe_trace.final_attempt_query
+                : probe_trace.query;
+        trace_out->final_attempt_query_valid = true;
         trace_out->visible_document_count =
             probe_trace.visible_document_count;
         trace_out->l0_visited_records = probe_trace.l0_visited_records;
@@ -46823,6 +46837,7 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
         ii42_segment_read_root root;
         uint64 candidate_docs;
         uint64 documents_examined;
+        const ii42_page_query_stats *route_query;
         size_t rank;
         size_t requested_k;
         Jsonb *structured_filters = NULL;
@@ -47181,6 +47196,9 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
             );
             memory_bytes = Max(memory_bytes, prefix_trace.memory_bytes);
         }
+        route_query = page_trace.final_attempt_query_valid
+            ? &page_trace.final_attempt_query
+            : &page_trace.query;
         ii42_am_semantic_query_trace_finish(
             structured_prefix_complete,
             &scope_trace,
@@ -47191,6 +47209,7 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
             memory_bytes,
             structured_prefix_attempts > 0 ? &prefix_trace : NULL,
             structured_prefix_attempts,
+            route_query,
             &page_trace.query
         );
         for (rank = 0; rank < cleanup->state.topk.len; rank++)
