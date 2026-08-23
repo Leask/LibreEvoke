@@ -395,6 +395,28 @@ ii42_am_semantic_segment_source_release(
     memset(source, 0, sizeof(*source));
 }
 
+static int
+ii42_am_semantic_segment_posting_cmp(
+    const void *left,
+    const void *right
+)
+{
+    const ii42_segment_semantic_posting *left_posting = left;
+    const ii42_segment_semantic_posting *right_posting = right;
+
+    if (left_posting->term_id < right_posting->term_id)
+    {
+        return -1;
+    }
+    if (left_posting->term_id > right_posting->term_id)
+    {
+        return 1;
+    }
+    return left_posting->document_slot < right_posting->document_slot
+        ? -1
+        : (left_posting->document_slot > right_posting->document_slot);
+}
+
 typedef struct ii42_am_sae_lexical_mapper
 {
     MemoryContext context;
@@ -9462,6 +9484,15 @@ ii42_am_semantic_build_segment_source(
         ereport(
             ERROR,
             (errmsg("ii42 semantic posting count diverged"))
+        );
+    }
+    if (semantic_count > 1)
+    {
+        qsort(
+            source.postings,
+            semantic_count,
+            sizeof(*source.postings),
+            ii42_am_semantic_segment_posting_cmp
         );
     }
     source.posting_count = semantic_count;

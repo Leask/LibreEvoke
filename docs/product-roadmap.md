@@ -246,6 +246,27 @@ PostgreSQL behavior evidence. Full-root CQ-3 A/B remains the promotion
 authority for the normal route; a forced test route cannot close the item by
 itself.
 
+`CQ-3E` is now split at the actual ownership boundary instead of being treated
+as one allocator change. The first source-compatible slice introduces a
+term/document-sorted semantic reader for payload attachment. The full rebuild
+source sorts its existing semantic array in place and the publisher consumes
+that source through the reader, eliminating the second corpus-sized sortable
+posting copy. Incremental L0 publication retains the arbitrary-order array API.
+A byte-for-byte payload oracle plus malformed and short-stream tests protect
+the two interfaces. This slice alone does not close `CQ-3E`: the current
+initial publisher still retains one complete semantic source and complete
+payload arrays after attachment, so the final full-rebuild path must replace
+that source with a bounded sorted stream and eventually write page-addressable
+runs under the same manifest/WAL authority.
+
+The permanent Shadow qualification root contains 7,791,171 copied PubMed
+documents. Its isolated build selected the bounded builder because the
+92,761,227,264-byte spill estimate exceeds the 34,359,738,368-byte rebuild
+budget. At 1.47% heap progress the backend RSS was about 1.20 GiB and still
+advancing. This is healthy early-build evidence only; peak publication RSS and
+the complete normal-route owner matrix remain open and are the authority for
+`CQ-3A` through `CQ-3E` decisions.
+
 `CQ-3D` was closed independently on 2026-08-22 before the remaining route
 planner work because it removed an unconditional `O(|allowed|)` completion
 cost without changing positive scoring or route selection. Zero-score

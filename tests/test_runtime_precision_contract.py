@@ -221,6 +221,28 @@ def test_semantic_segment_postings_avoid_postgres_single_alloc_cap() -> None:
     assert 'pfree(output->segment_semantic_postings);' not in build_c
 
 
+def test_semantic_publication_does_not_copy_sorted_postings() -> None:
+    am_c = read_text('src/ii42_am.c')
+    build_c = read_text('src/ii42_am_build.c')
+
+    assert 'ii42_am_semantic_segment_posting_cmp' in am_c
+    assert (
+        'qsort(\n'
+        '            source.postings,\n'
+        '            semantic_count,\n'
+        '            sizeof(*source.postings),\n'
+        '            ii42_am_semantic_segment_posting_cmp'
+        in am_c
+    )
+    assert 'ii42_segment_payload_attach_semantic_sorted_reader(' in build_c
+    assert (
+        'ii42_segment_payload_attach_semantic(\n'
+        '                    &cleanup->payload,\n'
+        '                    replacement->segment_semantic_postings'
+        not in build_c
+    )
+
+
 def test_publish_releases_sources_before_initial_fold_page_write() -> None:
     build_c = read_text('src/ii42_am_build.c')
     publish_start = build_c.index('ii42_am_publish_replacement_segments(')

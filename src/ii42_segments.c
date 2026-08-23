@@ -9451,16 +9451,54 @@ ii42_compare_semantic_posting(
          right_posting->document_slot);
 }
 
-ii42_status
-ii42_segment_payload_attach_semantic(
+typedef struct ii42_segment_semantic_array_reader
+{
+    const ii42_segment_semantic_posting *postings;
+    size_t posting_count;
+    size_t cursor;
+} ii42_segment_semantic_array_reader;
+
+static ii42_status
+ii42_segment_semantic_array_read(
+    void *context,
+    ii42_segment_semantic_posting *posting_out
+)
+{
+    ii42_segment_semantic_array_reader *reader = context;
+
+    if (reader == NULL || posting_out == NULL ||
+        reader->cursor >= reader->posting_count)
+    {
+        return II42_ERR_FORMAT;
+    }
+    *posting_out = reader->postings[reader->cursor++];
+    return II42_OK;
+}
+
+static ii42_status
+ii42_segment_semantic_array_rewind(void *context)
+{
+    ii42_segment_semantic_array_reader *reader = context;
+
+    if (reader == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    reader->cursor = 0;
+    return II42_OK;
+}
+
+static ii42_status
+ii42_segment_payload_attach_semantic_sorted_source(
     ii42_segment_payload *payload,
-    const ii42_segment_semantic_posting *postings,
     size_t posting_count,
+    ii42_segment_semantic_posting_reader reader,
+    ii42_segment_semantic_posting_rewind rewind,
+    void *reader_context,
     const ii42_semantic_state_record *states,
     size_t state_count
 )
 {
-    ii42_segment_semantic_posting *sorted_postings = NULL;
     ii42_semantic_state_record *sorted_states = NULL;
     ii42_segment_term_run *next_runs = NULL;
     uint32_t *next_indices = NULL;
@@ -9475,10 +9513,13 @@ ii42_segment_payload_attach_semantic(
     uint32_t old_run_cursor = 0;
     uint32_t next_run_cursor = 0;
     uint32_t document_count = 0;
+    ii42_segment_semantic_posting semantic_posting = {0};
+    bool have_semantic_posting = false;
     ii42_status status = II42_OK;
 
     if (payload == NULL ||
-        (posting_count > 0 && postings == NULL) ||
+        (posting_count > 0 &&
+         (reader == NULL || rewind == NULL || reader_context == NULL)) ||
         (state_count > 0 && states == NULL) ||
         payload->semantic_state_count != 0 ||
         payload->semantic_states != NULL ||
@@ -9496,9 +9537,7 @@ ii42_segment_payload_attach_semantic(
     {
         return II42_OK;
     }
-    if (posting_count >
-            SIZE_MAX / sizeof(*sorted_postings) ||
-        state_count > SIZE_MAX / sizeof(*sorted_states))
+    if (state_count > SIZE_MAX / sizeof(*sorted_states))
     {
         return II42_ERR_RANGE;
     }
@@ -9537,50 +9576,44 @@ ii42_segment_payload_attach_semantic(
 
     if (posting_count > 0)
     {
-        sorted_postings = malloc(
-            posting_count * sizeof(*sorted_postings)
-        );
-        if (sorted_postings == NULL)
+        status = rewind(reader_context);
+        if (status != II42_OK)
         {
-            status = II42_ERR_NOMEM;
             goto cleanup;
         }
-        memcpy(
-            sorted_postings,
-            postings,
-            posting_count * sizeof(*sorted_postings)
-        );
-        qsort(
-            sorted_postings,
-            posting_count,
-            sizeof(*sorted_postings),
-            ii42_compare_semantic_posting
-        );
     }
-    for (size_t posting_index = 0;
-         posting_index < posting_count;
-         posting_index++)
     {
-        const ii42_segment_semantic_posting *posting =
-            &sorted_postings[posting_index];
+        ii42_segment_semantic_posting previous = {0};
+        bool have_previous = false;
 
-        if (posting->term_id >= payload->vocab_size ||
-            !isfinite(posting->impact) ||
-            posting->impact < 0.0f ||
-            (posting_index > 0 &&
-             sorted_postings[posting_index - 1].term_id ==
-                posting->term_id &&
-             sorted_postings[posting_index - 1].document_slot >=
-                posting->document_slot))
+        for (size_t posting_index = 0;
+             posting_index < posting_count;
+             posting_index++)
         {
-            status = II42_ERR_FORMAT;
-            goto cleanup;
-        }
-        if (posting_index == 0 ||
-            sorted_postings[posting_index - 1].term_id !=
-                posting->term_id)
-        {
-            semantic_run_count++;
+            ii42_segment_semantic_posting posting;
+
+            status = reader(reader_context, &posting);
+            if (status != II42_OK)
+            {
+                goto cleanup;
+            }
+
+            if (posting.term_id >= payload->vocab_size ||
+                !isfinite(posting.impact) ||
+                posting.impact < 0.0f ||
+                (have_previous && previous.term_id == posting.term_id &&
+                 previous.document_slot >= posting.document_slot) ||
+                (have_previous && previous.term_id > posting.term_id))
+            {
+                status = II42_ERR_FORMAT;
+                goto cleanup;
+            }
+            if (!have_previous || previous.term_id != posting.term_id)
+            {
+                semantic_run_count++;
+            }
+            previous = posting;
+            have_previous = true;
         }
     }
     if (semantic_run_count > UINT32_MAX - payload->run_count ||
@@ -9657,15 +9690,30 @@ ii42_segment_payload_attach_semantic(
         }
         document_count = unique_count;
     }
+    if (posting_count > 0)
+    {
+        status = rewind(reader_context);
+        if (status != II42_OK)
+        {
+            goto cleanup;
+        }
+    }
     for (size_t posting_index = 0;
          posting_index < posting_count;
          posting_index++)
     {
+        ii42_segment_semantic_posting posting;
         uint32_t state_low = 0;
         uint32_t state_high = (uint32_t) state_count;
         uint32_t version_low = 0;
         uint32_t version_high = payload->version_count;
         bool complete = false;
+
+        status = reader(reader_context, &posting);
+        if (status != II42_OK)
+        {
+            goto cleanup;
+        }
 
         while (state_low < state_high)
         {
@@ -9674,8 +9722,7 @@ ii42_segment_payload_attach_semantic(
             uint64_t candidate =
                 sorted_states[middle].document_slot;
 
-            if (candidate <
-                sorted_postings[posting_index].document_slot)
+            if (candidate < posting.document_slot)
             {
                 state_low = middle + 1;
             }
@@ -9686,7 +9733,7 @@ ii42_segment_payload_attach_semantic(
         }
         if (state_low < state_count &&
             sorted_states[state_low].document_slot ==
-                sorted_postings[posting_index].document_slot &&
+                posting.document_slot &&
             (sorted_states[state_low].flags &
              II42_SEMANTIC_STATE_FLAG_COMPLETE) != 0)
         {
@@ -9699,8 +9746,7 @@ ii42_segment_payload_attach_semantic(
             uint64_t candidate =
                 payload->versions[middle].document_slot;
 
-            if (candidate <
-                sorted_postings[posting_index].document_slot)
+            if (candidate < posting.document_slot)
             {
                 version_low = middle + 1;
             }
@@ -9712,7 +9758,7 @@ ii42_segment_payload_attach_semantic(
         if (!complete &&
             version_low < payload->version_count &&
             payload->versions[version_low].document_slot ==
-                sorted_postings[posting_index].document_slot &&
+                posting.document_slot &&
             (payload->versions[version_low].flags &
              II42_DOCUMENT_VERSION_FLAG_SEMANTIC_COMPLETE) != 0)
         {
@@ -9746,14 +9792,27 @@ ii42_segment_payload_attach_semantic(
         goto cleanup;
     }
 
+    if (posting_count > 0)
+    {
+        status = rewind(reader_context);
+        if (status == II42_OK)
+        {
+            status = reader(reader_context, &semantic_posting);
+        }
+        if (status != II42_OK)
+        {
+            goto cleanup;
+        }
+        have_semantic_posting = true;
+    }
     while (old_run_cursor < payload->run_count ||
-           semantic_cursor < posting_count)
+           have_semantic_posting)
     {
         uint32_t old_term_id = old_run_cursor < payload->run_count
             ? payload->runs[old_run_cursor].term_id
             : UINT32_MAX;
-        uint32_t semantic_term_id = semantic_cursor < posting_count
-            ? sorted_postings[semantic_cursor].term_id
+        uint32_t semantic_term_id = have_semantic_posting
+            ? semantic_posting.term_id
             : UINT32_MAX;
 
         if (old_term_id <= semantic_term_id)
@@ -9824,17 +9883,15 @@ ii42_segment_payload_attach_semantic(
                 &next_runs[next_run_cursor++];
             size_t run_start = semantic_cursor;
 
-            while (semantic_cursor < posting_count &&
-                   sorted_postings[semantic_cursor].term_id ==
-                       semantic_term_id)
+            while (have_semantic_posting &&
+                   semantic_posting.term_id == semantic_term_id)
             {
                 uint32_t local_document_id;
 
                 if (!ii42_segment_merge_find_document(
                         document_ids,
                         document_count,
-                        sorted_postings[semantic_cursor].
-                            document_slot,
+                        semantic_posting.document_slot,
                         &local_document_id))
                 {
                     status = II42_ERR_FORMAT;
@@ -9842,9 +9899,21 @@ ii42_segment_payload_attach_semantic(
                 }
                 next_indices[posting_cursor] = local_document_id;
                 next_values[posting_cursor].impact =
-                    sorted_postings[semantic_cursor].impact;
+                    semantic_posting.impact;
                 posting_cursor++;
                 semantic_cursor++;
+                if (semantic_cursor < posting_count)
+                {
+                    status = reader(reader_context, &semantic_posting);
+                    if (status != II42_OK)
+                    {
+                        goto cleanup;
+                    }
+                }
+                else
+                {
+                    have_semantic_posting = false;
+                }
             }
             next_run->term_id = semantic_term_id;
             next_run->kind =
@@ -9894,6 +9963,84 @@ cleanup:
     free(next_indices);
     free(document_ids);
     free(sorted_states);
+    return status;
+}
+
+ii42_status
+ii42_segment_payload_attach_semantic_sorted_reader(
+    ii42_segment_payload *payload,
+    size_t posting_count,
+    ii42_segment_semantic_posting_reader reader,
+    ii42_segment_semantic_posting_rewind rewind,
+    void *reader_context,
+    const ii42_semantic_state_record *states,
+    size_t state_count
+)
+{
+    return ii42_segment_payload_attach_semantic_sorted_source(
+        payload,
+        posting_count,
+        reader,
+        rewind,
+        reader_context,
+        states,
+        state_count
+    );
+}
+
+ii42_status
+ii42_segment_payload_attach_semantic(
+    ii42_segment_payload *payload,
+    const ii42_segment_semantic_posting *postings,
+    size_t posting_count,
+    const ii42_semantic_state_record *states,
+    size_t state_count
+)
+{
+    ii42_segment_semantic_array_reader reader = {0};
+    ii42_segment_semantic_posting *sorted_postings = NULL;
+    ii42_status status;
+
+    if (posting_count > 0 && postings == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (posting_count > SIZE_MAX / sizeof(*sorted_postings))
+    {
+        return II42_ERR_RANGE;
+    }
+    if (posting_count > 0)
+    {
+        sorted_postings = malloc(
+            posting_count * sizeof(*sorted_postings)
+        );
+        if (sorted_postings == NULL)
+        {
+            return II42_ERR_NOMEM;
+        }
+        memcpy(
+            sorted_postings,
+            postings,
+            posting_count * sizeof(*sorted_postings)
+        );
+        qsort(
+            sorted_postings,
+            posting_count,
+            sizeof(*sorted_postings),
+            ii42_compare_semantic_posting
+        );
+    }
+    reader.postings = sorted_postings;
+    reader.posting_count = posting_count;
+    status = ii42_segment_payload_attach_semantic_sorted_source(
+        payload,
+        posting_count,
+        ii42_segment_semantic_array_read,
+        ii42_segment_semantic_array_rewind,
+        &reader,
+        states,
+        state_count
+    );
     free(sorted_postings);
     return status;
 }

@@ -5031,6 +5031,227 @@ test_sparse_contiguous_rebuild_payload_partition(void)
     free(parts);
 }
 
+typedef struct test_semantic_stream_reader
+{
+    const ii42_segment_semantic_posting *postings;
+    size_t posting_count;
+    size_t cursor;
+} test_semantic_stream_reader;
+
+static ii42_status
+test_semantic_stream_read(
+    void *context,
+    ii42_segment_semantic_posting *posting_out
+)
+{
+    test_semantic_stream_reader *reader = context;
+
+    if (reader == NULL || posting_out == NULL ||
+        reader->cursor >= reader->posting_count)
+    {
+        return II42_ERR_FORMAT;
+    }
+    *posting_out = reader->postings[reader->cursor++];
+    return II42_OK;
+}
+
+static ii42_status
+test_semantic_stream_rewind(void *context)
+{
+    test_semantic_stream_reader *reader = context;
+
+    if (reader == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    reader->cursor = 0;
+    return II42_OK;
+}
+
+static void
+assert_semantic_payloads_equal(
+    const ii42_segment_payload *left,
+    const ii42_segment_payload *right
+)
+{
+    ASSERT_TRUE(left->flags == right->flags);
+    ASSERT_TRUE(left->run_count == right->run_count);
+    ASSERT_TRUE(left->posting_count == right->posting_count);
+    ASSERT_TRUE(left->local_document_count == right->local_document_count);
+    ASSERT_TRUE(left->version_count == right->version_count);
+    ASSERT_TRUE(
+        left->semantic_state_count == right->semantic_state_count
+    );
+    ASSERT_TRUE(memcmp(
+        left->runs,
+        right->runs,
+        left->run_count * sizeof(*left->runs)
+    ) == 0);
+    ASSERT_TRUE(memcmp(
+        left->indices,
+        right->indices,
+        (size_t) left->posting_count * sizeof(*left->indices)
+    ) == 0);
+    ASSERT_TRUE(memcmp(
+        left->values,
+        right->values,
+        (size_t) left->posting_count * sizeof(*left->values)
+    ) == 0);
+    ASSERT_TRUE(memcmp(
+        left->document_id_map,
+        right->document_id_map,
+        left->local_document_count * sizeof(*left->document_id_map)
+    ) == 0);
+    ASSERT_TRUE(memcmp(
+        left->versions,
+        right->versions,
+        left->version_count * sizeof(*left->versions)
+    ) == 0);
+    ASSERT_TRUE(memcmp(
+        left->semantic_states,
+        right->semantic_states,
+        left->semantic_state_count * sizeof(*left->semantic_states)
+    ) == 0);
+}
+
+static void
+test_attach_sorted_semantic_stream_matches_array(void)
+{
+    uint32_t terms[] = {0, 2};
+    ii42_doc_ids document = make_doc(terms, 2);
+    ii42_params params = {
+        .k1 = 1.5f,
+        .b = 0.75f,
+        .delta = 0.5f,
+        .method = II42_METHOD_BM25PLUS,
+        .idf_method = II42_METHOD_LUCENE
+    };
+    ii42_document_version_record version = {
+        .document_slot = 4,
+        .born_sequence = 4,
+        .heap_block = 44,
+        .document_length = 2,
+        .heap_offset = 1,
+        .flags =
+            II42_DOCUMENT_VERSION_FLAG_FROZEN_XID |
+            II42_DOCUMENT_VERSION_FLAG_SEMANTIC_PENDING
+    };
+    ii42_segment_semantic_posting unsorted_postings[] = {
+        {.term_id = 2, .document_slot = 1, .impact = 0.4f},
+        {.term_id = 1, .document_slot = 1, .impact = 0.8f}
+    };
+    ii42_segment_semantic_posting sorted_postings[] = {
+        {.term_id = 1, .document_slot = 1, .impact = 0.8f},
+        {.term_id = 2, .document_slot = 1, .impact = 0.4f}
+    };
+    ii42_segment_semantic_posting invalid_postings[] = {
+        {.term_id = 2, .document_slot = 1, .impact = 0.4f},
+        {.term_id = 1, .document_slot = 1, .impact = 0.8f}
+    };
+    ii42_semantic_state_record states[] = {
+        {
+            .document_slot = 1,
+            .transition_sequence = 2,
+            .flags =
+                II42_SEMANTIC_STATE_FLAG_COMPLETE |
+                II42_SEMANTIC_STATE_FLAG_FROZEN_XID
+        }
+    };
+    test_semantic_stream_reader sorted_reader = {
+        .postings = sorted_postings,
+        .posting_count = 2
+    };
+    test_semantic_stream_reader invalid_reader = {
+        .postings = invalid_postings,
+        .posting_count = 2
+    };
+    test_semantic_stream_reader short_reader = {
+        .postings = sorted_postings,
+        .posting_count = 1
+    };
+    ii42_index index;
+    ii42_segment_payload array_payload;
+    ii42_segment_payload stream_payload;
+    ii42_segment_payload invalid_payload;
+    ii42_segment_payload short_payload;
+
+    ii42_index_init(&index);
+    ii42_segment_payload_init(&array_payload);
+    ii42_segment_payload_init(&stream_payload);
+    ii42_segment_payload_init(&invalid_payload);
+    ii42_segment_payload_init(&short_payload);
+    ASSERT_STATUS_OK(ii42_build_index_from_ids(
+        &document,
+        1,
+        &params,
+        false,
+        &index
+    ));
+    ASSERT_STATUS_OK(ii42_segment_payload_build_lexical(
+        &index,
+        10,
+        4,
+        &version,
+        1,
+        &array_payload
+    ));
+    ASSERT_STATUS_OK(ii42_segment_payload_build_lexical(
+        &index,
+        10,
+        4,
+        &version,
+        1,
+        &stream_payload
+    ));
+    invalid_payload.segment_id = 11;
+    invalid_payload.vocab_size = index.vocab_size;
+    short_payload.segment_id = 12;
+    short_payload.vocab_size = index.vocab_size;
+
+    ASSERT_STATUS_OK(ii42_segment_payload_attach_semantic(
+        &array_payload,
+        unsorted_postings,
+        2,
+        states,
+        1
+    ));
+    ASSERT_STATUS_OK(ii42_segment_payload_attach_semantic_sorted_reader(
+        &stream_payload,
+        2,
+        test_semantic_stream_read,
+        test_semantic_stream_rewind,
+        &sorted_reader,
+        states,
+        1
+    ));
+    assert_semantic_payloads_equal(&array_payload, &stream_payload);
+
+    ASSERT_TRUE(ii42_segment_payload_attach_semantic_sorted_reader(
+        &invalid_payload,
+        2,
+        test_semantic_stream_read,
+        test_semantic_stream_rewind,
+        &invalid_reader,
+        states,
+        1
+    ) == II42_ERR_FORMAT);
+    ASSERT_TRUE(ii42_segment_payload_attach_semantic_sorted_reader(
+        &short_payload,
+        2,
+        test_semantic_stream_read,
+        test_semantic_stream_rewind,
+        &short_reader,
+        states,
+        1
+    ) == II42_ERR_FORMAT);
+
+    ii42_segment_payload_free(&short_payload);
+    ii42_segment_payload_free(&invalid_payload);
+    ii42_segment_payload_free(&stream_payload);
+    ii42_segment_payload_free(&array_payload);
+    ii42_index_free(&index);
+}
+
 static void
 test_attach_semantic_postings_to_lexical_payload(void)
 {
@@ -17966,6 +18187,7 @@ main(void)
     test_contiguous_rebuild_payload_partition();
     test_sparse_contiguous_rebuild_payload_partition();
     test_semantic_state_segment_and_merge();
+    test_attach_sorted_semantic_stream_matches_array();
     test_attach_semantic_postings_to_lexical_payload();
     test_sparse_lexical_entries_build_canonical_segment();
     test_lexical_index_builds_canonical_segment();

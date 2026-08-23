@@ -206,6 +206,15 @@ typedef struct ii42_segment_semantic_posting
     float impact;
 } ii42_segment_semantic_posting;
 
+typedef ii42_status (*ii42_segment_semantic_posting_reader)(
+    void *context,
+    ii42_segment_semantic_posting *posting_out
+);
+
+typedef ii42_status (*ii42_segment_semantic_posting_rewind)(
+    void *context
+);
+
 typedef struct ii42_l0_record
 {
     ii42_l0_record_kind kind;
@@ -1201,6 +1210,21 @@ ii42_status ii42_segment_payload_attach_semantic(
     ii42_segment_payload *payload,
     const ii42_segment_semantic_posting *postings,
     size_t posting_count,
+    const ii42_semantic_state_record *states,
+    size_t state_count
+);
+
+/*
+ * Attach a term/document-sorted semantic stream without materializing a
+ * second sortable posting array. The reader must return exactly posting_count
+ * records after every successful rewind.
+ */
+ii42_status ii42_segment_payload_attach_semantic_sorted_reader(
+    ii42_segment_payload *payload,
+    size_t posting_count,
+    ii42_segment_semantic_posting_reader reader,
+    ii42_segment_semantic_posting_rewind rewind,
+    void *reader_context,
     const ii42_semantic_state_record *states,
     size_t state_count
 );

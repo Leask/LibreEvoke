@@ -24,6 +24,44 @@
 #define II42_AM_SEMANTIC_BUILD_FIXED_WORKSPACE_BYTES \
     (UINT64_C(32) * 1024 * 1024)
 #define II42_AM_REBUILD_ID_SHIFT 11U
+
+typedef struct ii42_am_semantic_posting_array_reader
+{
+    const ii42_segment_semantic_posting *postings;
+    size_t posting_count;
+    size_t cursor;
+} ii42_am_semantic_posting_array_reader;
+
+static ii42_status
+ii42_am_semantic_posting_array_read(
+    void *context,
+    ii42_segment_semantic_posting *posting_out
+)
+{
+    ii42_am_semantic_posting_array_reader *reader = context;
+
+    if (reader == NULL || posting_out == NULL ||
+        reader->cursor >= reader->posting_count)
+    {
+        return II42_ERR_FORMAT;
+    }
+    *posting_out = reader->postings[reader->cursor++];
+    return II42_OK;
+}
+
+static ii42_status
+ii42_am_semantic_posting_array_rewind(void *context)
+{
+    ii42_am_semantic_posting_array_reader *reader = context;
+
+    if (reader == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    reader->cursor = 0;
+    return II42_OK;
+}
+
 static void
 ii42_am_rebuild_output_release_materialized_sources(
     ii42_am_rebuild_output *output
@@ -118,6 +156,7 @@ ii42_am_publish_replacement_segments(
         ii42_document_version_record *versions;
     } *cleanup;
     ii42_segment_read_root root;
+    ii42_am_semantic_posting_array_reader semantic_reader = {0};
     uint64 manifest_id;
     uint64 first_segment_id;
     uint64 active_l0_segment_id;
@@ -325,10 +364,16 @@ ii42_am_publish_replacement_segments(
             }
             if (replacement->segment_semantic_posting_count > 0)
             {
-                status = ii42_segment_payload_attach_semantic(
+                semantic_reader.postings =
+                    replacement->segment_semantic_postings;
+                semantic_reader.posting_count =
+                    replacement->segment_semantic_posting_count;
+                status = ii42_segment_payload_attach_semantic_sorted_reader(
                     &cleanup->payload,
-                    replacement->segment_semantic_postings,
                     replacement->segment_semantic_posting_count,
+                    ii42_am_semantic_posting_array_read,
+                    ii42_am_semantic_posting_array_rewind,
+                    &semantic_reader,
                     NULL,
                     0
                 );
