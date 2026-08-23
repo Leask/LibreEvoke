@@ -849,6 +849,38 @@ uses the earlier query candidate and can close only the `CQ-3A`/`CQ-3C` owner
 matrix. It cannot qualify the newer streamed publisher's `CQ-3E` RSS gate, so
 the two evidence tracks must not be conflated or used to restart one another.
 
+A later live heap-scan audit found that this RSS was not solely publication
+working set. `ii42_runtime_accelerator_targets()` reparsed the unchanged JSON
+accelerator configuration for every scheduler/capacity call in the caller's
+long-lived build context. The retained JSON and URL allocations cost roughly
+10 KiB per document and produced linear RSS growth before publication. The
+parser now has one bounded process cache under `TopMemoryContext`, invalidated
+by the exact GUC text, while each caller still receives and releases its own URL
+copies. Empty configuration and parse errors reset the cache, so reload and
+failure semantics do not leave stale targets.
+
+The scale ladder separates that leak from the remaining publication peak. An
+old-binary 57,638-document FIQA rebuild reached 131.6 MiB of used PostgreSQL
+memory during heap scan and 834.0 MiB peak RSS after publication. With the
+cache fix, a deliberately cancelled 13,000-15,000-document FIQA build stayed
+at or below 54.5 MiB RSS and a sampled PostgreSQL context owned 14.7 MiB; this
+proves that the parser-related linear accumulation is gone, but is not a
+full-run peak comparison. A complete 2,000-document current-format field-aware
+rebuild was byte/score exact before and after the change, passed the same
+query-ready/contract/status checks, and peaked at 478.2 MiB during final
+publication. That separate finalization peak remains attributable to root/COW
+construction rather than accelerator-target parsing.
+
+The cache slice passes warning-clean PostgreSQL 18 and CMake builds, the full
+325-test Python suite, and a fresh staged real-model lifecycle with 70/70 gates
+covering CREATE, CRUD, VACUUM, `REINDEX`, semantic completion, shared preload,
+rollback, failed rebuild, restart, and crash restart. It is therefore retained
+as a correctness and rebuild-efficiency fix. The in-progress Shadow root still
+uses the older leaky binary and remains useful only as query qualification; it
+cannot close the patched build-RSS gate. `CQ-3E` still requires one full-root
+run with the patched binary and phase-labelled heap-scan, stream publication,
+COW publication, cancellation, and final RSS evidence.
+
 A fresh line-level query audit also fixes the interpretation of that matrix.
 The normal filtered path first gives the semantic accelerator one bounded
 ranked-prefix opportunity, then chooses direct or transposed forward scoring

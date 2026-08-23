@@ -5341,9 +5341,10 @@ ii42_runtime_jsonb_positive_uint(
 }
 
 static uint32
-ii42_runtime_accelerator_targets(
+ii42_runtime_accelerator_targets_parse(
     Ii42RuntimeAcceleratorTarget *targets,
-    uint32 capacity
+    uint32 capacity,
+    MemoryContext output_context
 )
 {
     const char *config = ii42_runtime_accelerators;
@@ -5363,7 +5364,10 @@ ii42_runtime_accelerator_targets(
         do { \
             if (count < capacity) \
             { \
-                targets[count].url = pstrdup(value); \
+                targets[count].url = MemoryContextStrdup( \
+                    output_context, \
+                    (value) \
+                ); \
                 targets[count].weight = (raw_weight); \
                 targets[count].max_batch_size = (raw_batch); \
                 count++; \
@@ -5482,6 +5486,86 @@ ii42_runtime_accelerator_targets(
         pfree(pending_url);
     }
     #undef II42_ACCELERATOR_REMEMBER_URL
+    return count;
+}
+
+static uint32
+ii42_runtime_accelerator_targets(
+    Ii42RuntimeAcceleratorTarget *targets,
+    uint32 capacity
+)
+{
+    static MemoryContext cache_context = NULL;
+    static char *cached_config = NULL;
+    static Ii42RuntimeAcceleratorTarget
+        cached_targets[II42_RUNTIME_ACCELERATOR_MAX_SERVICES] = {0};
+    static uint32 cached_count = 0;
+    MemoryContext caller_context = CurrentMemoryContext;
+    MemoryContext old_context;
+    uint32 count;
+
+    if (targets == NULL || capacity == 0)
+    {
+        return 0;
+    }
+    if (ii42_runtime_accelerators == NULL ||
+        ii42_runtime_accelerators[0] == '\0')
+    {
+        if (cache_context != NULL && cached_config != NULL)
+        {
+            MemoryContextReset(cache_context);
+            cached_config = NULL;
+            cached_count = 0;
+            memset(cached_targets, 0, sizeof(cached_targets));
+        }
+        return 0;
+    }
+    if (cache_context == NULL)
+    {
+        cache_context = AllocSetContextCreate(
+            TopMemoryContext,
+            "ii42 accelerator target cache",
+            ALLOCSET_SMALL_SIZES
+        );
+    }
+    if (cached_config == NULL ||
+        strcmp(cached_config, ii42_runtime_accelerators) != 0)
+    {
+        MemoryContextReset(cache_context);
+        cached_config = NULL;
+        cached_count = 0;
+        memset(cached_targets, 0, sizeof(cached_targets));
+        old_context = MemoryContextSwitchTo(cache_context);
+        PG_TRY();
+        {
+            cached_count = ii42_runtime_accelerator_targets_parse(
+                cached_targets,
+                II42_RUNTIME_ACCELERATOR_MAX_SERVICES,
+                cache_context
+            );
+            cached_config = pstrdup(ii42_runtime_accelerators);
+        }
+        PG_CATCH();
+        {
+            MemoryContextSwitchTo(old_context);
+            MemoryContextReset(cache_context);
+            cached_config = NULL;
+            cached_count = 0;
+            memset(cached_targets, 0, sizeof(cached_targets));
+            PG_RE_THROW();
+        }
+        PG_END_TRY();
+        MemoryContextSwitchTo(old_context);
+    }
+    count = Min(cached_count, capacity);
+    for (uint32 i = 0; i < count; i++)
+    {
+        targets[i] = cached_targets[i];
+        targets[i].url = MemoryContextStrdup(
+            caller_context,
+            cached_targets[i].url
+        );
+    }
     return count;
 }
 

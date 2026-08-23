@@ -639,6 +639,26 @@ def test_accelerator_weight_is_slot_capacity() -> None:
     assert 'total_weight' not in semantic_c
 
 
+def test_accelerator_target_json_has_bounded_process_cache() -> None:
+    semantic_c = read_text('src/ii42_semantic.c')
+    start = semantic_c.index(
+        'ii42_runtime_accelerator_targets(\n'
+    )
+    end = semantic_c.index(
+        '\nstatic bool\n'
+        'ii42_runtime_accelerator_parse_url',
+        start,
+    )
+    body = semantic_c[start:end]
+
+    assert 'TopMemoryContext' in body
+    assert '"ii42 accelerator target cache"' in body
+    assert 'strcmp(cached_config, ii42_runtime_accelerators) != 0' in body
+    assert 'MemoryContextReset(cache_context);' in body
+    assert body.count('ii42_runtime_accelerator_targets_parse(') == 1
+    assert 'MemoryContextStrdup(\n            caller_context,' in body
+
+
 def test_prefix_batch_scheduling_is_target_aware() -> None:
     semantic_c = read_text('src/ii42_semantic.c')
     am_c = read_text('src/ii42_am.c')
