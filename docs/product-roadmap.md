@@ -1335,6 +1335,36 @@ page-native/lexical postings, while unfiltered examined 1,837 semantic and
 now compares the additive semantic plus page-native posting work and retains
 the independent bound-reference reduction gate.
 
+The first full-root normal-route matrix then isolated a real planner cost. The
+0.6% filter correctly selected direct rows at about 0.53 seconds, 50% completed
+through one ranked prefix at about 0.99 seconds, and unfiltered used the normal
+accelerator at about 0.18 seconds. The 10% filter, however, attempted two
+prefixes before transposed scoring and took 2.61 seconds versus 1.77 seconds for
+forced transpose. The prefix planner had sized its final sample for exactly
+`k` expected matches, which has a high probability of falling short and
+duplicating subset work. It now targets `2k` expected matches and issues one
+probe at that power-of-two size. The existing same-root physical-cost gate
+still rejects a probe whose worst candidate work is not below direct or
+transpose, and any unsuccessful probe still falls back to the exact subset
+path. This is a statistically motivated scheduling change, not a selectivity
+threshold or result approximation.
+
+The permanent 7,791,171-document Shadow root validates that scheduling change.
+The 10% automatic route changed from two prefix probes followed by transpose
+at 2,605 ms p50 to one successful prefix probe at 1,171 ms p50, a 2.23x
+improvement. Prefix posting work fell from about 12.02 million to 6.01 million,
+and the 50-result probe completed from 68,053 prefix documents without subset
+fallback. The controls remained materially stable: 0.6% direct rows measured
+542 ms versus 531 ms, 50% ranked prefix measured 1,022 ms versus 995 ms, and
+unfiltered accelerator search measured 182 ms versus 184 ms. The small 20,000
+document and 57,638-document FIQA roots retained their prior direct, transpose,
+and unfiltered routes because the existing cost gate rejected prefix work.
+The same-root exact matrix retained identical index bytes, root identity,
+top-50 document ordinals, and score bits for every filter. Twelve repeated
+cancellations left the backend reusable and its RSS plateaued at roughly
+35--37 MiB after warm-up. This closes the duplicate-probe planner defect; it
+does not replace the remaining application-level Commons and cold-start gates.
+
 #### CQ-4: Close cold-start and residency gaps
 
 - [x] Define accelerator-ready separately from query-warm. Auto-preload must

@@ -9518,8 +9518,8 @@ ii42_page_query_accumulate_residual_candidates_exact(
 #define II42_PAGE_QUERY_EXACT_DATA_ROWS_PER_FORWARD_CHUNK UINT32_C(32)
 #define II42_PAGE_QUERY_FILTER_PREFETCH_MIN_DOCUMENTS UINT64_C(1024)
 #define II42_PAGE_QUERY_FILTER_PREFETCH_BATCH_DOCUMENTS UINT32_C(1024)
-#define II42_PAGE_QUERY_FILTER_PREFIX_FIRST_MAX_K ((size_t) 128)
 #define II42_PAGE_QUERY_FILTER_PREFIX_MAX_K ((size_t) 1024)
+#define II42_PAGE_QUERY_FILTER_PREFIX_EXPECTED_MATCH_FACTOR UINT64_C(2)
 #define II42_PAGE_QUERY_FILTER_PREFIX_RESCUE_WORK_RATIO UINT64_C(32)
 
 static bool
@@ -9535,7 +9535,6 @@ ii42_page_query_filter_prefix_probe_plan(
     uint64 expected;
     size_t final_probe_k = 1;
     size_t first_probe_k;
-    bool capped_rescue = false;
 
     if (filter == NULL || first_probe_k_out == NULL ||
         final_probe_k_out == NULL || k == 0 ||
@@ -9545,11 +9544,24 @@ ii42_page_query_filter_prefix_probe_plan(
         filter->ranked_prefix_already_attempted ||
         filter->allowed_document_count < k || document_count < k ||
         filter->allowed_document_count > document_count ||
-        (uint64) k > UINT64_MAX / document_count)
+        (uint64) k >
+            UINT64_MAX /
+            II42_PAGE_QUERY_FILTER_PREFIX_EXPECTED_MATCH_FACTOR ||
+        (uint64) k *
+            II42_PAGE_QUERY_FILTER_PREFIX_EXPECTED_MATCH_FACTOR >
+            UINT64_MAX / document_count)
     {
         return false;
     }
-    numerator = (uint64) k * document_count;
+    /*
+     * Planning for exactly k expected matches has roughly even odds of
+     * falling short and then paying for both prefix and subset scoring. Aim
+     * for 2k expected matches and issue one probe at that size. Correlated
+     * filters can still miss; the exact subset scorer remains the fallback.
+     */
+    numerator = (uint64) k *
+        II42_PAGE_QUERY_FILTER_PREFIX_EXPECTED_MATCH_FACTOR *
+        document_count;
     expected = numerator / filter->allowed_document_count;
     if (numerator % filter->allowed_document_count != 0)
     {
@@ -9571,7 +9583,6 @@ ii42_page_query_filter_prefix_probe_plan(
             return false;
         }
         expected = II42_PAGE_QUERY_FILTER_PREFIX_MAX_K;
-        capped_rescue = true;
     }
     while (final_probe_k < (size_t) expected)
     {
@@ -9582,12 +9593,7 @@ ii42_page_query_filter_prefix_probe_plan(
     {
         return false;
     }
-    first_probe_k = capped_rescue
-        ? final_probe_k
-        : final_probe_k > II42_PAGE_QUERY_FILTER_PREFIX_FIRST_MAX_K
-            ? final_probe_k >> 1U
-            : final_probe_k;
-    first_probe_k = Max(first_probe_k, k);
+    first_probe_k = final_probe_k;
     *first_probe_k_out = first_probe_k;
     *final_probe_k_out = final_probe_k;
     return true;

@@ -138,18 +138,18 @@ def test_broad_filter_prefix_uses_same_root_physical_cost_admission() -> None:
     )
 
     assert directory < active_documents < prefix < forward
-    assert 'II42_PAGE_QUERY_FILTER_PREFIX_FIRST_MAX_K' in PAGE_QUERY
     assert 'II42_PAGE_QUERY_FILTER_PREFIX_MAX_K' in PAGE_QUERY
+    assert 'II42_PAGE_QUERY_FILTER_PREFIX_EXPECTED_MATCH_FACTOR' in PAGE_QUERY
     assert 'II42_PAGE_QUERY_FILTER_PREFIX_RESCUE_WORK_RATIO' in PAGE_QUERY
     assert 'if (filter->allowed_document_count < rescue_minimum)' in (
         PAGE_QUERY
     )
-    assert 'first_probe_k = capped_rescue' in PAGE_QUERY
     assert 'ii42_semantic_accelerator_candidate_multiplier' in PAGE_QUERY
     assert 'prefix_work < forward_work' in PAGE_QUERY
     assert 'ii42_page_query_document_allowed(' in filtered[prefix:forward]
     assert 'if (retained == k)' in filtered[prefix:forward]
     assert 'prefix_k = final_probe_k' in filtered[prefix:forward]
+    assert 'first_probe_k = final_probe_k;' in PAGE_QUERY
     assert 'filter->ranked_prefix_already_attempted' in PAGE_QUERY
     assert 'ii42_page_query_record_prefix_probe(' in filtered[prefix:forward]
     assert 'stats->ranked_prefix_query_path = true;' in filtered[
