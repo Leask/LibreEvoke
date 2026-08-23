@@ -1509,9 +1509,17 @@ def evaluate_runtime_health(environment: dict[str, Any]) -> dict[str, Any]:
     if not workers_enabled:
         reasons.append('II42 maintenance workers are disabled')
 
-    if settings.get('ii42.test_disable_semantic_accelerator') != 'off':
+    accelerator_override = settings.get(
+        'ii42.test_disable_semantic_accelerator'
+    )
+    if accelerator_override is None:
+        reasons.append('semantic accelerator test control is unavailable')
+    elif accelerator_override != 'off':
         reasons.append('semantic accelerator test override is active')
-    if settings.get('ii42.test_filtered_forward_route') != 'auto':
+    forward_route = settings.get('ii42.test_filtered_forward_route')
+    if forward_route is None:
+        reasons.append('filtered forward-route control is unavailable')
+    elif forward_route != 'auto':
         reasons.append('filtered forward-route test override is active')
 
     return {

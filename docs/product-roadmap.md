@@ -1365,6 +1365,33 @@ cancellations left the backend reusable and its RSS plateaued at roughly
 35--37 MiB after warm-up. This closes the duplicate-probe planner defect; it
 does not replace the remaining application-level Commons and cold-start gates.
 
+A second full-root boundary audit found two remaining routing defects. A
+physically dispersed 3.125% filter contained 243,493 documents and sat almost
+exactly on the former direct-row threshold. Direct rows took 1,925 ms and read
+about 1.73 GiB, while transpose took 1,632 ms and read about 729 MiB. The old
+threshold depended on the unrelated retained-candidate cap and selected direct.
+The router now compares direct work, scaled by the published 2,048-document
+forward chunk and its 32-row exact-read limit, against the documents in active
+transpose chunks. Equal estimated work favors transpose because its access is
+contiguous.
+
+The same audit separated random and query-correlated filters before paying for
+the full 1,024-result rescue. Capped rescues first request 128 global results.
+They return immediately when those contain the filtered top-k, expand only
+when the observed matches project at least `2k` matches in the final prefix,
+and otherwise continue with the cheaper exact forward route. On the immutable
+7,791,171-document root, the random 3.125% case changed from 2,740 ms to
+1,946 ms p50, a 29.0% reduction, and selected transpose after one sample. A
+query-correlated 472,064-document cancer-title filter changed from 1,122 ms to
+484 ms p50, a 56.9% reduction, and completed from the sample. Both returned 50
+results with 0.98 overlap against the forced exact route. The standard controls
+remained stable at 498 ms for 0.6%, 1,168 ms for 10%, 1,028 ms for 50%, and
+181 ms unfiltered. Twelve 10 ms cancellations left the backend reusable and
+passed the 64 MiB tail-plateau allowance. Candidate SHA-256 is
+`e9e91753db61dbba5196eaaf12ba1cdb21028f054ad34e554c6dd8873d0a4169`;
+the final normal-route log is
+`/data/ii42-builds/cq3-sampled-prefix2-final-normal-auto.log`.
+
 #### CQ-4: Close cold-start and residency gaps
 
 - [x] Define accelerator-ready separately from query-warm. Auto-preload must
@@ -1501,9 +1528,9 @@ first-query, latency, and RSS observations remain CQ-4's release evidence.
 
 #### CQ-5: Restore PostgreSQL metadata planning health
 
-- [ ] Run targeted `ANALYZE` on the Commons filter columns and confirm normal
+- [x] Run targeted `ANALYZE` on the Commons filter columns and confirm normal
   autovacuum/analyze policy will refresh them after ingestion.
-- [ ] Record plans for selective and broad date, category, organization,
+- [x] Record plans for selective and broad date, category, organization,
   journal, and document-id predicates before and after statistics refresh.
 - [ ] Treat statistics as planner support, not as a substitute for a bounded
   II42 filter route. Qualification must remain correct after statistics age.
@@ -1580,6 +1607,19 @@ It captured all ten declared planner cases, passed the canonical generated-
 column schema contract, and failed planner qualification for the expected
 pre-refresh reasons: `autovacuum = off`, unknown table cardinalities, missing
 analyze evidence, and missing `pg_stats` rows. No ranked query was executed.
+
+After the isolated build released host I/O, Shadow restored `autovacuum=on`,
+kept `track_counts=on`, and ran targeted `ANALYZE` only for the declared
+Commons filter columns. The contract-v5 plans-only capture passed planner
+health for all ten declared cases. In particular, PubMed date plus journal now
+uses a bitmap intersection of the date B-tree and journal trigram index;
+selective organization and document-id predicates also select their expected
+indexes. Broad predicates remain free to choose wide bitmap or sequential
+plans. The after snapshot is
+`/data/ii42-builds/cq5-shadow-plans-after-v5.json` with SHA-256
+`dad6fb5bd38e2a91e1a80b6dc7be4246eb4cd1d322d5c5699251541d3d6d740b`.
+This closes statistics refresh and plan capture, but not the remaining aged-
+statistics and ranked-query qualification gate.
 
 #### CQ-6: Prove lifecycle correctness for filter scope
 

@@ -605,6 +605,18 @@ def test_runtime_health_rejects_diagnostic_or_stalled_routes() -> None:
         },
     }) == {'qualified': True, 'reasons': []}
 
+    assert module.evaluate_runtime_health({
+        'settings': {
+            'ii42.maintenance_worker_limit': '4',
+        },
+    }) == {
+        'qualified': False,
+        'reasons': [
+            'semantic accelerator test control is unavailable',
+            'filtered forward-route control is unavailable',
+        ],
+    }
+
 
 def test_schema_health_rejects_wrong_generated_column_contract() -> None:
     module = load_module()

@@ -9519,6 +9519,7 @@ ii42_page_query_accumulate_residual_candidates_exact(
 #define II42_PAGE_QUERY_FILTER_PREFETCH_MIN_DOCUMENTS UINT64_C(1024)
 #define II42_PAGE_QUERY_FILTER_PREFETCH_BATCH_DOCUMENTS UINT32_C(1024)
 #define II42_PAGE_QUERY_FILTER_PREFIX_MAX_K ((size_t) 1024)
+#define II42_PAGE_QUERY_FILTER_PREFIX_RESCUE_SAMPLE_K ((size_t) 128)
 #define II42_PAGE_QUERY_FILTER_PREFIX_EXPECTED_MATCH_FACTOR UINT64_C(2)
 #define II42_PAGE_QUERY_FILTER_PREFIX_RESCUE_WORK_RATIO UINT64_C(32)
 
@@ -9535,6 +9536,7 @@ ii42_page_query_filter_prefix_probe_plan(
     uint64 expected;
     size_t final_probe_k = 1;
     size_t first_probe_k;
+    bool rescue_probe = false;
 
     if (filter == NULL || first_probe_k_out == NULL ||
         final_probe_k_out == NULL || k == 0 ||
@@ -9583,6 +9585,7 @@ ii42_page_query_filter_prefix_probe_plan(
             return false;
         }
         expected = II42_PAGE_QUERY_FILTER_PREFIX_MAX_K;
+        rescue_probe = true;
     }
     while (final_probe_k < (size_t) expected)
     {
@@ -9594,9 +9597,49 @@ ii42_page_query_filter_prefix_probe_plan(
         return false;
     }
     first_probe_k = final_probe_k;
+    if (rescue_probe && first_probe_k > k)
+    {
+        size_t sample_target = Max(
+            k,
+            II42_PAGE_QUERY_FILTER_PREFIX_RESCUE_SAMPLE_K
+        );
+
+        first_probe_k = 1;
+        while (first_probe_k < sample_target)
+        {
+            first_probe_k <<= 1U;
+        }
+        first_probe_k = Min(first_probe_k, final_probe_k);
+    }
     *first_probe_k_out = first_probe_k;
     *final_probe_k_out = final_probe_k;
     return true;
+}
+
+static bool
+ii42_page_query_filter_prefix_sample_supports_expansion(
+    size_t retained,
+    size_t sample_k,
+    size_t final_probe_k,
+    size_t k
+)
+{
+    uint64 numerator;
+    uint64 required;
+
+    if (sample_k == 0 || sample_k >= final_probe_k || k == 0)
+    {
+        return false;
+    }
+    numerator = (uint64) k *
+        II42_PAGE_QUERY_FILTER_PREFIX_EXPECTED_MATCH_FACTOR *
+        (uint64) sample_k;
+    required = numerator / (uint64) final_probe_k;
+    if (numerator % (uint64) final_probe_k != 0)
+    {
+        required++;
+    }
+    return (uint64) retained >= required;
 }
 
 static uint64
@@ -9618,10 +9661,9 @@ ii42_page_query_filter_prefix_candidate_count(
 
 static bool
 ii42_page_query_filter_prefix_work_is_lower(
-    const ii42_page_query_filter *filter,
     const ii42_semantic_accelerator_directory *directory,
-    uint64 active_forward_document_count,
-    bool prefer_direct_rows,
+    uint64 direct_forward_work,
+    uint64 transpose_forward_work,
     size_t first_probe_k,
     size_t final_probe_k
 )
@@ -9631,8 +9673,8 @@ ii42_page_query_filter_prefix_work_is_lower(
     uint64 prefix_work;
     uint64 forward_work;
 
-    if (filter == NULL || directory == NULL ||
-        active_forward_document_count == 0)
+    if (directory == NULL || direct_forward_work == 0 ||
+        transpose_forward_work == 0)
     {
         return false;
     }
@@ -9657,25 +9699,62 @@ ii42_page_query_filter_prefix_work_is_lower(
     }
 
     /*
-     * Prefix scoring must open at least one retained forward row for every
-     * oversampled candidate. Direct scoring opens one such row per allowed
-     * document. Transposed scoring must consume scales for every document in
-     * an active chunk before query-term postings can be intersected. These are
-     * conservative same-root lower bounds: a prefix is admitted only when its
-     * worst planned probe sequence is already cheaper than the selected
-     * forward route before term metadata and filter checks are counted.
+     * Prefix scoring retains at most one capped candidate surface per
+     * oversampled document. Compare that lower bound with the cheaper forward
+     * executor, not with whichever executor an unrelated heuristic selected.
      */
     prefix_work = ii42_u64_saturating_mul(
         prefix_candidate_count,
         retained_document_cap
     );
-    forward_work = prefer_direct_rows
-        ? ii42_u64_saturating_mul(
-            filter->allowed_document_count,
-            retained_document_cap
-        )
-        : active_forward_document_count;
+    forward_work = Min(direct_forward_work, transpose_forward_work);
     return prefix_work < forward_work;
+}
+
+static bool
+ii42_page_query_prefer_direct_forward_rows(
+    const ii42_page_query_filter *filter,
+    const ii42_semantic_accelerator_directory *directory,
+    uint64 active_forward_document_count,
+    uint64 *direct_work_out,
+    uint64 *transpose_work_out
+)
+{
+    uint64 documents_per_chunk;
+    uint64 direct_row_work_factor;
+    uint64 direct_work;
+
+    if (filter == NULL || directory == NULL || direct_work_out == NULL ||
+        transpose_work_out == NULL ||
+        directory->forward_document_shift == 0 ||
+        directory->forward_document_shift >= 32 ||
+        active_forward_document_count == 0)
+    {
+        return false;
+    }
+    documents_per_chunk = UINT64_C(1) <<
+        directory->forward_document_shift;
+    /*
+     * Direct rows are optimized for at most 32 selected rows per chunk. Scale
+     * that structural density to the actual chunk width and compare it with
+     * the documents a transposed scan must open. The retained term-candidate
+     * cap is intentionally unrelated to this decision.
+     */
+    direct_row_work_factor = documents_per_chunk /
+        II42_PAGE_QUERY_EXACT_DATA_ROWS_PER_FORWARD_CHUNK;
+    if (documents_per_chunk %
+        II42_PAGE_QUERY_EXACT_DATA_ROWS_PER_FORWARD_CHUNK != 0)
+    {
+        direct_row_work_factor++;
+    }
+    direct_work = ii42_u64_saturating_mul(
+        filter->allowed_document_count,
+        Max(direct_row_work_factor, UINT64_C(1))
+    );
+    *direct_work_out = direct_work;
+    *transpose_work_out = active_forward_document_count;
+    /* At equal estimated work, transpose wins on contiguous access. */
+    return direct_work < active_forward_document_count;
 }
 
 static uint64
@@ -10583,6 +10662,8 @@ ii42_page_query_try_semantic_accelerator(
     bool transposed_available = false;
     bool prefer_direct_rows = false;
     uint64 active_forward_document_count = 0;
+    uint64 direct_forward_work = 0;
+    uint64 transpose_forward_work = 0;
     ii42_status status = II42_OK;
     ii42_page_query_accelerator_cleanup *resources;
 
@@ -10767,13 +10848,17 @@ ii42_page_query_try_semantic_accelerator(
                     ].document_count
                 );
             }
-            prefer_direct_rows = active_chunk_count > 0 &&
-                filter->allowed_document_count <=
-                    active_chunk_count *
-                    Max(
-                        resources->directory.retained_document_cap,
-                        UINT32_C(1)
+            if (active_chunk_count > 0)
+            {
+                prefer_direct_rows =
+                    ii42_page_query_prefer_direct_forward_rows(
+                        filter,
+                        &resources->directory,
+                        active_forward_document_count,
+                        &direct_forward_work,
+                        &transpose_forward_work
                     );
+            }
         }
         if (ii42_test_filtered_forward_route ==
             II42_FILTERED_FORWARD_ROUTE_DIRECT)
@@ -10798,10 +10883,9 @@ ii42_page_query_try_semantic_accelerator(
                     &first_probe_k,
                     &final_probe_k) &&
                 ii42_page_query_filter_prefix_work_is_lower(
-                    filter,
                     &resources->directory,
-                    active_forward_document_count,
-                    prefer_direct_rows,
+                    direct_forward_work,
+                    transpose_forward_work,
                     first_probe_k,
                     final_probe_k
                 ))
@@ -10882,6 +10966,14 @@ ii42_page_query_try_semantic_accelerator(
                         &prefix_stats
                     );
                     if (prefix_k == final_probe_k)
+                    {
+                        break;
+                    }
+                    if (!ii42_page_query_filter_prefix_sample_supports_expansion(
+                            retained,
+                            prefix_k,
+                            final_probe_k,
+                            k))
                     {
                         break;
                     }

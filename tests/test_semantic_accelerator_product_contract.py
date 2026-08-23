@@ -111,8 +111,11 @@ def test_filtered_accelerator_prefers_transposed_forward_route() -> None:
     assert 'ii42_page_query_score_filtered_forward_transposed(' in (
         filtered.split('ii42_page_query_score_filtered_forward(')[0]
     )
-    assert 'prefer_direct_rows = active_chunk_count > 0' in filtered
-    assert 'directory.retained_document_cap' in filtered
+    assert 'ii42_page_query_prefer_direct_forward_rows(' in filtered
+    assert 'direct_forward_work' in filtered
+    assert 'transpose_forward_work' in filtered
+    assert 'direct_work < active_forward_document_count' in PAGE_QUERY
+    assert 'direct_work <= active_forward_document_count' not in PAGE_QUERY
     assert 'if (!prefer_direct_rows)' in filtered
     assert 'if (prefer_direct_rows || !transposed_available)' in filtered
     assert 'transposed_available && result_out->len < k' not in filtered
@@ -139,6 +142,7 @@ def test_broad_filter_prefix_uses_same_root_physical_cost_admission() -> None:
 
     assert directory < active_documents < prefix < forward
     assert 'II42_PAGE_QUERY_FILTER_PREFIX_MAX_K' in PAGE_QUERY
+    assert 'II42_PAGE_QUERY_FILTER_PREFIX_RESCUE_SAMPLE_K' in PAGE_QUERY
     assert 'II42_PAGE_QUERY_FILTER_PREFIX_EXPECTED_MATCH_FACTOR' in PAGE_QUERY
     assert 'II42_PAGE_QUERY_FILTER_PREFIX_RESCUE_WORK_RATIO' in PAGE_QUERY
     assert 'if (filter->allowed_document_count < rescue_minimum)' in (
@@ -148,8 +152,12 @@ def test_broad_filter_prefix_uses_same_root_physical_cost_admission() -> None:
     assert 'prefix_work < forward_work' in PAGE_QUERY
     assert 'ii42_page_query_document_allowed(' in filtered[prefix:forward]
     assert 'if (retained == k)' in filtered[prefix:forward]
+    assert (
+        'ii42_page_query_filter_prefix_sample_supports_expansion('
+        in filtered[prefix:forward]
+    )
     assert 'prefix_k = final_probe_k' in filtered[prefix:forward]
-    assert 'first_probe_k = final_probe_k;' in PAGE_QUERY
+    assert 'first_probe_k = Min(first_probe_k, final_probe_k);' in PAGE_QUERY
     assert 'filter->ranked_prefix_already_attempted' in PAGE_QUERY
     assert 'ii42_page_query_record_prefix_probe(' in filtered[prefix:forward]
     assert 'stats->ranked_prefix_query_path = true;' in filtered[
