@@ -810,6 +810,52 @@ def test_cancel_rss_gate_reuses_one_backend_and_checks_plateau() -> None:
     assert "cursor.execute('SELECT 1')" in gate
     assert "'/proc/' || %s || '/status'" in gate
     assert "'rss_plateau': True" in gate
+    assert "parser.add_argument(\n        '--setup-sql'," in gate
+    assert 'for setup_sql in args.setup_sql:' in gate
+
+
+def test_page_native_fallback_scratch_survives_pg_cancellation() -> None:
+    query = (ROOT / 'src' / 'ii42_page_query.c').read_text(
+        encoding='utf-8',
+    )
+    ordered_start = query.index(
+        'ii42_page_query_try_score_ordered_blocks(',
+    )
+    ordered_end = query.index(
+        '\nstatic bool\nii42_page_query_bounded_add(',
+        ordered_start,
+    )
+    ordered = query[ordered_start:ordered_end]
+    bmp_start = query.index('ii42_page_query_try_score_semantic_bmp(')
+    bmp_end = query.index(
+        '\nstatic bool\nii42_page_query_term_at_a_time_budget(',
+        bmp_start,
+    )
+    bmp = query[bmp_start:bmp_end]
+    residual_start = query.index(
+        'ii42_page_query_accumulate_residual_candidates_exact(',
+    )
+    residual_end = query.index(
+        '\n#define II42_PAGE_QUERY_EXACT_ROWS_PER_FORWARD_CHUNK',
+        residual_start,
+    )
+    residual = query[residual_start:residual_end]
+
+    assert 'MemoryContextRegisterResetCallback(' in ordered
+    assert ordered.index('MemoryContextRegisterResetCallback(') < (
+        ordered.index('resources->contributions = calloc(')
+    )
+    assert 'ii42_page_query_ordered_cleanup_release(resources);' in ordered
+    assert 'MemoryContextRegisterResetCallback(' in bmp
+    assert bmp.index('MemoryContextRegisterResetCallback(') < bmp.index(
+        'scores = calloc('
+    )
+    assert 'resources->run_caches = run_caches;' in bmp
+    assert 'resources->pruning_accumulator = pruning_accumulator;' in bmp
+    assert 'ii42_page_query_bmp_cleanup_release(resources);' in bmp
+    assert 'ii42_page_query_accelerator_cleanup *resources' in residual
+    assert 'merge = &resources->exact_residual_merge;' in residual
+    assert 'topk = &resources->exact_residual_topk;' in residual
 
 
 def test_filtered_forward_trace_counts_physical_work_once() -> None:

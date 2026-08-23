@@ -244,6 +244,16 @@ must close the following items before CQ-3 through CQ-8 can complete:
   count the same chunk again; transpose counts each chunk when it is actually
   scored. Filtered top-k and transpose score scratch are included in the
   statement-memory peak so CQ-3A cannot select a route from understated cost.
+- [ ] `CQ-3H`: make every page-native scoring fallback cancellation-safe, not
+  only the derived accelerator. The audit found that exact-BMP, ordered-block,
+  and exact residual-merge helpers owned libc scratch in function-local
+  variables while calling page readers and `CHECK_FOR_INTERRUPTS()`. The local
+  implementation now places that scratch under statement-context owners and
+  leaves scoring algorithms and route thresholds unchanged. The PG18 build,
+  316 focused tests, inventory gate, and staged lifecycle `64/64` pass. Keep
+  this item open until repeated-cancel RSS qualification forces accelerator,
+  exact-BMP, ordered-block, and streaming fallback routes independently on the
+  current full root.
 - [x] `CQ-7A`: account for or reuse every visibility retry. Repeated rank-limit
   attempts must be visible in trace work and must not silently repeat an entire
   global scorer under stale/dead tuple pressure.
@@ -255,8 +265,10 @@ The completed implementation slices are `CQ-6A`, `CQ-6B`, `CQ-3B`, `CQ-3D`,
 `CQ-3F`, `CQ-3G`, `CQ-7A`, and `CQ-8A`. `CQ-3F` remains an open qualification
 item because repeated-cancel RSS requires the in-progress full root. The
 bounded `CQ-3E` implementation is also complete, but
-its full-root RSS qualification remains open. The remaining critical order is
-now: finish the permanent
+its full-root RSS qualification remains open. `CQ-3H` is the current local
+correctness slice because cancellation safety cannot depend on which exact
+fallback the router selects. The remaining critical order is now: close
+`CQ-3H`; finish the permanent
 full-root build; qualify `CQ-3A` and the existing bounded `CQ-3B` on that one
 root; use the owner matrix to decide whether `CQ-3C` needs a format change;
 then run `CQ-4`, `CQ-5`, and `CQ-7`. `CQ-3E` is an independent

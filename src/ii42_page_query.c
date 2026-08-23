@@ -203,6 +203,50 @@ typedef struct ii42_page_query_cleanup
     const ii42_page_query_l0_projection *projection;
 } ii42_page_query_cleanup;
 
+typedef struct ii42_page_query_ordered_cleanup
+{
+    MemoryContextCallback callback;
+    bool active;
+    ii42_page_query_block_reference *contributions;
+    ii42_page_query_ordered_block *blocks;
+    uint8 *block_scored;
+} ii42_page_query_ordered_cleanup;
+
+typedef struct ii42_page_query_bmp_cleanup
+{
+    MemoryContextCallback callback;
+    bool active;
+    bool pruning_initialized;
+    float *scores;
+    float *lexical_max;
+    float *super_lexical_max;
+    float *super_upper_bounds;
+    float *batch_upper_bounds;
+    float *flat_upper_bounds;
+    int32 *selected_superblocks;
+    uint8 *allowed_blocks;
+    uint8 *allowed_block_bits;
+    uint8 *allowed_superblocks;
+    uint8 *block_membership_scratch;
+    bool *exact_blocks;
+    uint32 *document_slots;
+    ii42_posting_value *values;
+    uint32 *owned_document_lengths;
+    uint32 *filtered_document_block_offsets;
+    uint32 *filtered_document_lengths;
+    uint8 *liveness;
+    ii42_semantic_bmp_ref *refs;
+    ii42_semantic_bmp_super_ref *super_refs;
+    ii42_segment_query_bmp_cached_super_ref *cached_super_refs;
+    ii42_page_query_bmp_run_cache *run_caches;
+    size_t run_cache_count;
+    ii42_page_query_bmp_superblock_range *allowed_superblock_ranges;
+    ii42_page_query_bmp_block *ranked_superblocks;
+    ii42_page_query_bmp_block *ranked_batch_blocks;
+    ii42_page_query_bmp_block *ranked_flat_blocks;
+    ii42_topk_accumulator pruning_accumulator;
+} ii42_page_query_bmp_cleanup;
+
 typedef struct ii42_page_query_zero_candidate
 {
     uint64 born_sequence;
@@ -3512,6 +3556,32 @@ ii42_page_query_compare_ordered_blocks(const void *left, const void *right)
         : a->block_id > b->block_id ? 1 : 0;
 }
 
+static void
+ii42_page_query_ordered_cleanup_release(
+    ii42_page_query_ordered_cleanup *resources
+)
+{
+    if (resources == NULL || !resources->active)
+    {
+        return;
+    }
+    resources->active = false;
+    free(resources->block_scored);
+    free(resources->blocks);
+    free(resources->contributions);
+    resources->block_scored = NULL;
+    resources->blocks = NULL;
+    resources->contributions = NULL;
+}
+
+static void
+ii42_page_query_ordered_context_reset(void *arg)
+{
+    ii42_page_query_ordered_cleanup *resources = arg;
+
+    ii42_page_query_ordered_cleanup_release(resources);
+}
+
 static bool
 ii42_page_query_ordered_block_budget(
     const ii42_segment_query_context *context,
@@ -3641,9 +3711,10 @@ ii42_page_query_try_score_ordered_blocks(
     bool *used_out
 )
 {
-    ii42_page_query_block_reference *contributions = NULL;
-    ii42_page_query_ordered_block *blocks = NULL;
-    uint8 *block_scored = NULL;
+    ii42_page_query_ordered_cleanup *resources;
+    ii42_page_query_block_reference *contributions;
+    ii42_page_query_ordered_block *blocks;
+    uint8 *block_scored;
     size_t contribution_capacity;
     size_t block_capacity;
     size_t contribution_count = 0;
@@ -3672,12 +3743,26 @@ ii42_page_query_try_score_ordered_blocks(
     {
         return II42_OK;
     }
-    contributions = calloc(
+    resources = palloc0(sizeof(*resources));
+    resources->active = true;
+    resources->callback.func = ii42_page_query_ordered_context_reset;
+    resources->callback.arg = resources;
+    MemoryContextRegisterResetCallback(
+        CurrentMemoryContext,
+        &resources->callback
+    );
+    resources->contributions = calloc(
         contribution_capacity,
         sizeof(*contributions)
     );
-    blocks = calloc(block_capacity, sizeof(*blocks));
-    block_scored = calloc(block_capacity, sizeof(*block_scored));
+    resources->blocks = calloc(block_capacity, sizeof(*blocks));
+    resources->block_scored = calloc(
+        block_capacity,
+        sizeof(*block_scored)
+    );
+    contributions = resources->contributions;
+    blocks = resources->blocks;
+    block_scored = resources->block_scored;
     if (blocks == NULL || contributions == NULL || block_scored == NULL)
     {
         /* The exact streaming path remains available under memory pressure. */
@@ -3990,9 +4075,7 @@ ii42_page_query_try_score_ordered_blocks(
 
 done:
     cleanup->block_cursor_group_count = 0;
-    free(block_scored);
-    free(blocks);
-    free(contributions);
+    ii42_page_query_ordered_cleanup_release(resources);
     return status;
 }
 
@@ -4055,6 +4138,65 @@ ii42_page_query_bmp_run_caches_free(
         free(caches[cache_index].super_refs);
     }
     free(caches);
+}
+
+static void
+ii42_page_query_bmp_cleanup_release(ii42_page_query_bmp_cleanup *resources)
+{
+    if (resources == NULL || !resources->active)
+    {
+        return;
+    }
+    resources->active = false;
+    if (resources->pruning_initialized)
+    {
+        ii42_topk_accumulator_free(&resources->pruning_accumulator);
+    }
+    ii42_page_query_bmp_run_caches_free(
+        resources->run_caches,
+        resources->run_cache_count
+    );
+    free(resources->super_refs);
+    free(resources->cached_super_refs);
+    free(resources->refs);
+    free(resources->values);
+    free(resources->document_slots);
+    free(resources->owned_document_lengths);
+    free(resources->filtered_document_lengths);
+    free(resources->filtered_document_block_offsets);
+    free(resources->liveness);
+    free(resources->ranked_flat_blocks);
+    free(resources->ranked_batch_blocks);
+    free(resources->ranked_superblocks);
+    free(resources->batch_upper_bounds);
+    free(resources->flat_upper_bounds);
+    free(resources->allowed_superblock_ranges);
+    free(resources->block_membership_scratch);
+    free(resources->allowed_superblocks);
+    free(resources->allowed_block_bits);
+    free(resources->allowed_blocks);
+    free(resources->selected_superblocks);
+    free(resources->super_upper_bounds);
+    free(resources->super_lexical_max);
+    free(resources->exact_blocks);
+    free(resources->lexical_max);
+    free(resources->scores);
+    memset(
+        &resources->pruning_accumulator,
+        0,
+        sizeof(resources->pruning_accumulator)
+    );
+    resources->pruning_initialized = false;
+    resources->run_caches = NULL;
+    resources->run_cache_count = 0;
+}
+
+static void
+ii42_page_query_bmp_context_reset(void *arg)
+{
+    ii42_page_query_bmp_cleanup *resources = arg;
+
+    ii42_page_query_bmp_cleanup_release(resources);
 }
 
 static const ii42_segment_query_bmp_cached_super_ref *
@@ -4622,6 +4764,7 @@ ii42_page_query_try_score_semantic_bmp(
     ii42_page_query_bmp_block *ranked_batch_blocks = NULL;
     ii42_page_query_bmp_block *ranked_flat_blocks = NULL;
     ii42_topk_accumulator pruning_accumulator;
+    ii42_page_query_bmp_cleanup *resources = NULL;
     size_t ranked_superblock_count = 0;
     size_t exact_block_count = 0;
     size_t allowed_block_count = 0;
@@ -4636,7 +4779,6 @@ ii42_page_query_try_score_semantic_bmp(
     bool has_semantic = false;
     bool needs_document_lengths = false;
     bool needs_liveness = false;
-    bool pruning_initialized = false;
     bool needs_flat_fallback = false;
     bool cache_super_refs = false;
     bool direct_flat_filtered = false;
@@ -5007,6 +5149,15 @@ ii42_page_query_try_score_semantic_bmp(
     stats->semantic_bmp_direct_flat_filtered = direct_flat_filtered;
     stats->semantic_bmp_query_bytes = memory_bytes;
 
+    resources = palloc0(sizeof(*resources));
+    resources->active = true;
+    resources->run_cache_count = run_cache_count;
+    resources->callback.func = ii42_page_query_bmp_context_reset;
+    resources->callback.arg = resources;
+    MemoryContextRegisterResetCallback(
+        CurrentMemoryContext,
+        &resources->callback
+    );
     scores = calloc((size_t) score_slot_count, sizeof(*scores));
     lexical_max = calloc((size_t) block_count64, sizeof(*lexical_max));
     exact_blocks = calloc((size_t) block_count64, sizeof(*exact_blocks));
@@ -5088,6 +5239,30 @@ ii42_page_query_try_score_semantic_bmp(
     {
         liveness = calloc((size_t) document_slot_count, sizeof(*liveness));
     }
+    resources->scores = scores;
+    resources->lexical_max = lexical_max;
+    resources->exact_blocks = exact_blocks;
+    resources->super_lexical_max = super_lexical_max;
+    resources->super_upper_bounds = super_upper_bounds;
+    resources->selected_superblocks = selected_superblocks;
+    resources->batch_upper_bounds = batch_upper_bounds;
+    resources->ranked_superblocks = ranked_superblocks;
+    resources->ranked_batch_blocks = ranked_batch_blocks;
+    resources->document_slots = document_slots;
+    resources->values = values;
+    resources->refs = refs;
+    resources->super_refs = super_refs;
+    resources->cached_super_refs = cached_super_refs;
+    resources->run_caches = run_caches;
+    resources->allowed_blocks = allowed_blocks;
+    resources->allowed_block_bits = allowed_block_bits;
+    resources->block_membership_scratch = block_membership_scratch;
+    resources->allowed_superblocks = allowed_superblocks;
+    resources->allowed_superblock_ranges = allowed_superblock_ranges;
+    resources->filtered_document_block_offsets =
+        filtered_document_block_offsets;
+    resources->filtered_document_lengths = filtered_document_lengths;
+    resources->liveness = liveness;
     if (scores == NULL || lexical_max == NULL || exact_blocks == NULL ||
         super_lexical_max == NULL || super_upper_bounds == NULL ||
         selected_superblocks == NULL || batch_upper_bounds == NULL ||
@@ -5433,6 +5608,7 @@ validate_cached_super_refs:
                     sizeof(*owned_document_lengths),
                 1
             );
+            resources->owned_document_lengths = owned_document_lengths;
             if (owned_document_lengths == NULL)
             {
                 status = II42_ERR_NOMEM;
@@ -5914,7 +6090,8 @@ validate_cached_super_refs:
     {
         goto done;
     }
-    pruning_initialized = true;
+    resources->pruning_accumulator = pruning_accumulator;
+    resources->pruning_initialized = true;
     if (seed != NULL)
     {
         for (size_t result_index = 0;
@@ -6289,6 +6466,7 @@ validate_cached_super_refs:
             (size_t) block_count64,
             sizeof(*flat_upper_bounds)
         );
+        resources->flat_upper_bounds = flat_upper_bounds;
         if (flat_upper_bounds == NULL)
         {
             status = II42_ERR_NOMEM;
@@ -6512,6 +6690,7 @@ validate_cached_super_refs:
             ranked_flat_blocks = malloc(
                 ranked_flat_count * sizeof(*ranked_flat_blocks)
             );
+            resources->ranked_flat_blocks = ranked_flat_blocks;
             if (ranked_flat_blocks == NULL)
             {
                 status = II42_ERR_NOMEM;
@@ -6865,36 +7044,7 @@ validate_cached_super_refs:
     *used_out = true;
 
 done:
-    if (pruning_initialized)
-    {
-        ii42_topk_accumulator_free(&pruning_accumulator);
-    }
-    ii42_page_query_bmp_run_caches_free(run_caches, run_cache_count);
-    free(super_refs);
-    free(cached_super_refs);
-    free(refs);
-    free(values);
-    free(document_slots);
-    free(owned_document_lengths);
-    free(filtered_document_lengths);
-    free(filtered_document_block_offsets);
-    free(liveness);
-    free(ranked_flat_blocks);
-    free(ranked_batch_blocks);
-    free(ranked_superblocks);
-    free(batch_upper_bounds);
-    free(flat_upper_bounds);
-    free(allowed_superblock_ranges);
-    free(block_membership_scratch);
-    free(allowed_superblocks);
-    free(allowed_block_bits);
-    free(allowed_blocks);
-    free(selected_superblocks);
-    free(super_upper_bounds);
-    free(super_lexical_max);
-    free(exact_blocks);
-    free(lexical_max);
-    free(scores);
+    ii42_page_query_bmp_cleanup_release(resources);
     return status;
 }
 
@@ -8308,6 +8458,8 @@ typedef struct ii42_page_query_accelerator_cleanup
     ii42_topk_accumulator term_candidate_topk;
     ii42_topk_accumulator residual_candidate_topk;
     ii42_topk_accumulator merged_topk;
+    ii42_page_query_residual_merge exact_residual_merge;
+    ii42_topk_accumulator exact_residual_topk;
     ii42_weighted_space_saving residual_summary;
     uint32 *canonical_ids;
     float *canonical_weights;
@@ -8735,14 +8887,15 @@ ii42_page_query_accumulate_residual_candidates_exact(
     size_t accelerator_term_count,
     double average_document_length,
     size_t candidate_capacity,
+    ii42_page_query_accelerator_cleanup *resources,
     ii42_topk_result *result_out,
     ii42_page_query_stats *stats,
     uint64 *scratch_peak_bytes_out,
     bool *available_out
 )
 {
-    ii42_page_query_residual_merge merge = {0};
-    ii42_topk_accumulator topk = {0};
+    ii42_page_query_residual_merge *merge;
+    ii42_topk_accumulator *topk;
     size_t residual_term_count = 0;
     size_t residual_cursor_count = 0;
     size_t term_index = 0;
@@ -8750,10 +8903,12 @@ ii42_page_query_accumulate_residual_candidates_exact(
     uint64 documents_processed = 0;
     ii42_status status = II42_OK;
 
-    if (available_out == NULL)
+    if (resources == NULL || available_out == NULL)
     {
         return II42_ERR_INVALID;
     }
+    merge = &resources->exact_residual_merge;
+    topk = &resources->exact_residual_topk;
     *scratch_peak_bytes_out = 0;
     *available_out = false;
     for (size_t index = 0; index < accelerator_term_count; index++)
@@ -8774,27 +8929,27 @@ ii42_page_query_accumulate_residual_candidates_exact(
     {
         return II42_ERR_RANGE;
     }
-    merge.term_count = residual_term_count;
-    merge.cursor_count = residual_cursor_count;
+    merge->term_count = residual_term_count;
+    merge->cursor_count = residual_cursor_count;
     *scratch_peak_bytes_out = ii42_page_query_memory_add(
         *scratch_peak_bytes_out,
-        merge.term_count,
-        sizeof(*merge.terms)
+        merge->term_count,
+        sizeof(*merge->terms)
     );
     *scratch_peak_bytes_out = ii42_page_query_memory_add(
         *scratch_peak_bytes_out,
-        merge.cursor_count,
-        sizeof(*merge.cursors)
+        merge->cursor_count,
+        sizeof(*merge->cursors)
     );
     *scratch_peak_bytes_out = ii42_page_query_memory_add(
         *scratch_peak_bytes_out,
-        merge.cursor_count,
-        sizeof(*merge.heap)
+        merge->cursor_count,
+        sizeof(*merge->heap)
     );
     *scratch_peak_bytes_out = ii42_page_query_memory_add(
         *scratch_peak_bytes_out,
         candidate_capacity,
-        sizeof(*topk.heap)
+        sizeof(*topk->heap)
     );
     if (*scratch_peak_bytes_out > II42_PAGE_QUERY_TERM_AT_A_TIME_LIMIT)
     {
@@ -8802,24 +8957,24 @@ ii42_page_query_accumulate_residual_candidates_exact(
     }
     if (residual_term_count > 0)
     {
-        merge.terms = calloc(residual_term_count, sizeof(*merge.terms));
+        merge->terms = calloc(residual_term_count, sizeof(*merge->terms));
     }
     if (residual_cursor_count > 0)
     {
-        merge.cursors = calloc(
+        merge->cursors = calloc(
             residual_cursor_count,
-            sizeof(*merge.cursors)
+            sizeof(*merge->cursors)
         );
-        merge.heap = calloc(residual_cursor_count, sizeof(*merge.heap));
+        merge->heap = calloc(residual_cursor_count, sizeof(*merge->heap));
     }
-    if ((residual_term_count > 0 && merge.terms == NULL) ||
+    if ((residual_term_count > 0 && merge->terms == NULL) ||
         (residual_cursor_count > 0 &&
-         (merge.cursors == NULL || merge.heap == NULL)))
+         (merge->cursors == NULL || merge->heap == NULL)))
     {
         status = II42_ERR_NOMEM;
         goto cleanup;
     }
-    status = ii42_topk_accumulator_init(&topk, candidate_capacity);
+    status = ii42_topk_accumulator_init(topk, candidate_capacity);
     if (status != II42_OK)
     {
         goto cleanup;
@@ -8833,7 +8988,7 @@ ii42_page_query_accumulate_residual_candidates_exact(
         {
             continue;
         }
-        term = &merge.terms[term_index];
+        term = &merge->terms[term_index];
         term->plan = accelerator_terms[index].plan;
         term->query_weight = accelerator_terms[index].weight;
         for (uint32 run_index = 0;
@@ -8841,7 +8996,7 @@ ii42_page_query_accumulate_residual_candidates_exact(
              run_index++)
         {
             ii42_page_query_cursor *cursor =
-                &merge.cursors[cursor_index];
+                &merge->cursors[cursor_index];
 
             lexical_neutral = lexical_neutral ||
                 term->plan.runs[run_index].kind ==
@@ -8862,7 +9017,7 @@ ii42_page_query_accumulate_residual_candidates_exact(
             if (!cursor->exhausted)
             {
                 ii42_page_query_residual_merge_heap_push(
-                    &merge,
+                    merge,
                     (uint32) cursor_index
                 );
             }
@@ -8883,22 +9038,22 @@ ii42_page_query_accumulate_residual_candidates_exact(
         }
         term_index++;
     }
-    while (merge.heap_count > 0)
+    while (merge->heap_count > 0)
     {
         uint32 document = ii42_page_query_residual_merge_document(
-            &merge,
-            merge.heap[0]
+            merge,
+            merge->heap[0]
         );
         float accumulated_score = 0.0f;
 
         do
         {
             uint32 current_cursor_index =
-                ii42_page_query_residual_merge_heap_pop(&merge);
+                ii42_page_query_residual_merge_heap_pop(merge);
             ii42_page_query_cursor *cursor =
-                &merge.cursors[current_cursor_index];
+                &merge->cursors[current_cursor_index];
             const ii42_page_query_term *term =
-                &merge.terms[cursor->term_index];
+                &merge->terms[cursor->term_index];
             double contribution;
 
             status = ii42_page_query_residual_candidate_contribution(
@@ -8943,19 +9098,19 @@ ii42_page_query_accumulate_residual_candidates_exact(
             if (!cursor->exhausted)
             {
                 ii42_page_query_residual_merge_heap_push(
-                    &merge,
+                    merge,
                     current_cursor_index
                 );
             }
-        } while (merge.heap_count > 0 &&
+        } while (merge->heap_count > 0 &&
                  ii42_page_query_residual_merge_document(
-                     &merge,
-                     merge.heap[0]
+                     merge,
+                     merge->heap[0]
                  ) == document);
         if (accumulated_score > 0.0f)
         {
             status = ii42_topk_accumulator_offer(
-                &topk,
+                topk,
                 accumulated_score,
                 document,
                 document
@@ -8971,7 +9126,7 @@ ii42_page_query_accumulate_residual_candidates_exact(
             CHECK_FOR_INTERRUPTS();
         }
     }
-    status = ii42_topk_accumulator_finish(&topk, false, result_out);
+    status = ii42_topk_accumulator_finish(topk, false, result_out);
     if (status == II42_OK)
     {
         *available_out = true;
@@ -8982,8 +9137,8 @@ cleanup:
     {
         ii42_topk_result_free(result_out);
     }
-    ii42_topk_accumulator_free(&topk);
-    ii42_page_query_residual_merge_free(&merge);
+    ii42_topk_accumulator_free(topk);
+    ii42_page_query_residual_merge_free(merge);
     return status;
 }
 
@@ -9874,6 +10029,10 @@ ii42_page_query_accelerator_cleanup_release(
     ii42_topk_accumulator_free(&resources->residual_candidate_topk);
     ii42_topk_accumulator_free(&resources->term_candidate_topk);
     ii42_topk_accumulator_free(&resources->residual_topk);
+    ii42_topk_accumulator_free(&resources->exact_residual_topk);
+    ii42_page_query_residual_merge_free(
+        &resources->exact_residual_merge
+    );
     ii42_topk_result_free(&resources->term_candidate_result);
     ii42_topk_result_free(&resources->residual_candidate_result);
     ii42_topk_result_free(&resources->residual_result);
@@ -10613,6 +10772,7 @@ ii42_page_query_try_semantic_accelerator(
                 term_count,
                 average_document_length,
                 residual_candidate_capacity,
+                resources,
                 &resources->residual_candidate_result,
                 stats,
                 &residual_merge_peak_bytes,

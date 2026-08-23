@@ -25,6 +25,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--iterations', type=int, default=16)
     parser.add_argument('--cancel-delay-ms', type=float, default=10.0)
     parser.add_argument('--rss-slack-mib', type=int, default=64)
+    parser.add_argument(
+        '--setup-sql',
+        action='append',
+        default=[],
+        help=(
+            'session SQL executed on the victim backend before measuring; '
+            'repeat to force a specific scorer route'
+        ),
+    )
     return parser.parse_args()
 
 
@@ -88,6 +97,9 @@ def main() -> None:
         concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor,
     ):
         pid = victim.info.backend_pid
+        with victim.cursor() as cursor:
+            for setup_sql in args.setup_sql:
+                cursor.execute(setup_sql)
         baseline = backend_rss_bytes(control, pid)
         samples: list[int] = []
 
@@ -134,6 +146,7 @@ def main() -> None:
             'baseline_rss_bytes': baseline,
             'samples_rss_bytes': samples,
             'tail_ceiling_bytes': ceiling,
+            'setup_sql': args.setup_sql,
             'backend_reusable': True,
             'rss_plateau': True,
         }
