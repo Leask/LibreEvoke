@@ -453,6 +453,9 @@ def test_environment_records_planner_health(monkeypatch) -> None:
             'postmaster_age_seconds': 50.0,
             'settings': {
                 'autovacuum': 'on',
+                'ii42.maintenance_worker_limit': '4',
+                'ii42.test_disable_semantic_accelerator': 'off',
+                'ii42.test_filtered_forward_route': 'auto',
                 'track_counts': 'on',
             },
             'table_stats': {
@@ -494,9 +497,14 @@ def test_environment_records_planner_health(monkeypatch) -> None:
     assert result['query_metadata_qualified'] is True
     assert result['query_warm_qualified'] is False
     assert result['planner_qualified'] is True
+    assert result['runtime_qualified'] is True
     assert result['restart_requirement_seconds'] == 300
     assert result['restart_qualified'] is True
     assert result['planner_health'] == {
+        'qualified': True,
+        'reasons': [],
+    }
+    assert result['runtime_health'] == {
         'qualified': True,
         'reasons': [],
     }
@@ -510,6 +518,7 @@ def test_environment_records_planner_health(monkeypatch) -> None:
     assert "'autovacuum'" in environment_sql
     assert 'pg_postmaster_start_time()' in environment_sql
     assert "'default_statistics_target'" in environment_sql
+    assert "'ii42.test_filtered_forward_route'" in environment_sql
     assert "'track_counts'" in environment_sql
     assert "'reltuples'" in environment_sql
     assert "'filter_stats'" in environment_sql
@@ -568,6 +577,33 @@ def test_planner_health_rejects_disabled_maintenance_and_missing_stats() -> None
         'data_pubmed cardinality is unknown',
         'data_pubmed has no analyze evidence',
     ]
+
+
+def test_runtime_health_rejects_diagnostic_or_stalled_routes() -> None:
+    module = load_module()
+
+    assert module.evaluate_runtime_health({
+        'settings': {
+            'ii42.maintenance_worker_limit': '0',
+            'ii42.test_disable_semantic_accelerator': 'on',
+            'ii42.test_filtered_forward_route': 'transpose',
+        },
+    }) == {
+        'qualified': False,
+        'reasons': [
+            'II42 maintenance workers are disabled',
+            'semantic accelerator test override is active',
+            'filtered forward-route test override is active',
+        ],
+    }
+
+    assert module.evaluate_runtime_health({
+        'settings': {
+            'ii42.maintenance_worker_limit': '4',
+            'ii42.test_disable_semantic_accelerator': 'off',
+            'ii42.test_filtered_forward_route': 'auto',
+        },
+    }) == {'qualified': True, 'reasons': []}
 
 
 def test_schema_health_rejects_wrong_generated_column_contract() -> None:
@@ -662,6 +698,9 @@ def test_environment_requires_query_metadata_readiness(monkeypatch) -> None:
         return {
             'settings': {
                 'autovacuum': 'on',
+                'ii42.maintenance_worker_limit': '4',
+                'ii42.test_disable_semantic_accelerator': 'off',
+                'ii42.test_filtered_forward_route': 'auto',
                 'track_counts': 'on',
             },
             'table_stats': {
@@ -699,6 +738,7 @@ def test_environment_requires_query_metadata_readiness(monkeypatch) -> None:
     assert result['generation_qualified'] is True
     assert result['schema_qualified'] is True
     assert result['planner_qualified'] is True
+    assert result['runtime_qualified'] is True
     assert result['query_metadata_qualified'] is False
     assert result['qualified'] is False
 

@@ -18,7 +18,7 @@ from typing import Any
 
 DEFAULT_OUTPUT = Path('/tmp/ii42-commons-query-matrix.json')
 APPLICATION_NAME = 'ii42_commons_query_matrix'
-MATRIX_CONTRACT_VERSION = 4
+MATRIX_CONTRACT_VERSION = 5
 FIRST_QUERY_MAX_MS = 2_000.0
 MAX_RESTART_EVIDENCE_AGE_SECONDS = 600
 REQUIRED_CATALOG_SIGNATURES = (
@@ -1206,6 +1206,7 @@ def collect_environment(
             'ii42.shared_runtime_size',
             'ii42.maintenance_worker_limit',
             'ii42.test_disable_semantic_accelerator',
+            'ii42.test_filtered_forward_route',
             'shared_preload_libraries',
             'track_counts'
         )
@@ -1372,6 +1373,10 @@ def collect_environment(
     environment['planner_qualified'] = environment[
         'planner_health'
     ]['qualified']
+    environment['runtime_health'] = evaluate_runtime_health(environment)
+    environment['runtime_qualified'] = environment[
+        'runtime_health'
+    ]['qualified']
     restart_limit = getattr(args, 'require_restart_within_seconds', None)
     postmaster_age = environment.get('postmaster_age_seconds')
     environment['restart_requirement_seconds'] = restart_limit
@@ -1385,6 +1390,7 @@ def collect_environment(
         and environment['generation_qualified']
         and environment['query_metadata_qualified']
         and environment['planner_qualified']
+        and environment['runtime_qualified']
         and (
             restart_limit is None
             or environment['restart_qualified']
@@ -1480,6 +1486,33 @@ def evaluate_planner_health(environment: dict[str, Any]) -> dict[str, Any]:
                 f'{table_name} missing pg_stats columns: '
                 f'{", ".join(missing_columns)}'
             )
+
+    return {
+        'qualified': not reasons,
+        'reasons': reasons,
+    }
+
+
+def evaluate_runtime_health(environment: dict[str, Any]) -> dict[str, Any]:
+    reasons: list[str] = []
+    settings = environment.get('settings')
+
+    if not isinstance(settings, dict):
+        reasons.append('settings are missing')
+        return {'qualified': False, 'reasons': reasons}
+
+    worker_limit = settings.get('ii42.maintenance_worker_limit')
+    try:
+        workers_enabled = int(worker_limit) > 0
+    except (TypeError, ValueError):
+        workers_enabled = False
+    if not workers_enabled:
+        reasons.append('II42 maintenance workers are disabled')
+
+    if settings.get('ii42.test_disable_semantic_accelerator') != 'off':
+        reasons.append('semantic accelerator test override is active')
+    if settings.get('ii42.test_filtered_forward_route') != 'auto':
+        reasons.append('filtered forward-route test override is active')
 
     return {
         'qualified': not reasons,

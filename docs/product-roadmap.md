@@ -997,9 +997,12 @@ hidden prewarm job. A qualification environment that lacks a current catalog,
 generation, query-metadata projection, planner health, or plan capture does not
 execute ranked cases at all; `--plans-only` remains the non-warming diagnostic
 surface. Full resident-fold warmth remains optional for large roots.
-The matrix records contract version 4, and promotion/finalization reject older
+The matrix records contract version 5, and promotion/finalization reject older
 evidence that predates the cold-readiness, restart-binding, and generated-
-column schema gates even if it contains a stale `passed=true` value. Release
+column schema gates even if it contains a stale `passed=true` value. Contract
+version 5 additionally rejects qualification while maintenance workers are
+disabled, the semantic accelerator is forced off, or a diagnostic filtered
+forward route is forced instead of the product `auto` route. Release
 qualification records the
 postmaster start time and requires each c1/c4/c8 panel to begin inside an
 explicit `--require-restart-within-seconds` window capped at ten minutes. A
@@ -1090,7 +1093,7 @@ ranked query. It reports capture success separately but always keeps matrix
 stale-statistics baseline to be preserved without warming query pages or
 turning diagnostic evidence into release evidence.
 
-The contract-v4 Shadow before snapshot is stored at
+The historical contract-v4 Shadow before snapshot is stored at
 `/data/ii42-builds/cq5-shadow-plans-before-v4.json` with SHA-256
 `47321ad2df97821f7f53af0c0810ff0cf3121c5c078cc63e126d679cd51c6ff1`.
 It captured all ten declared planner cases, passed the canonical generated-
@@ -1210,8 +1213,9 @@ The three pre-swap matrices must also identify the same complete nine-index
 Commons generation map; sharing only the PubMed candidate generation is not
 sufficient evidence when another business index changes between concurrency
 panels. Promotion and finalization re-read the bounded internal generation
-status for all nine live indexes immediately before the catalog action and
-reject evidence whose generation map has since drifted.
+status for all nine live indexes immediately before the catalog action. The
+live guard requires current scope metadata as well as a ready, forward-complete
+accelerator, and rejects evidence whose generation map has since drifted.
 
 Stable-name publication now has a dedicated fail-closed promotion tool rather
 than reusing the general rebuild runner. Promotion requires passing matrix

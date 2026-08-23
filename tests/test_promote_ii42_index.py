@@ -69,7 +69,7 @@ def matrix(path: Path, concurrency: int, index_name: str) -> Path:
     indexes[index_name] = {'generation_id': '1/2/3'}
     path.write_text(json.dumps({
         'suite': 'commons_query_matrix',
-        'contract_version': 4,
+        'contract_version': 5,
         'mode': 'qualification',
         'passed': True,
         'concurrency': concurrency,
@@ -79,6 +79,7 @@ def matrix(path: Path, concurrency: int, index_name: str) -> Path:
             'schema_qualified': True,
             'generation_qualified': True,
             'planner_qualified': True,
+            'runtime_qualified': True,
             'planner_capture_qualified': True,
             'query_metadata_qualified': True,
             'restart_qualified': True,
@@ -199,6 +200,21 @@ def test_qualification_rejects_failed_schema_contract(tmp_path) -> None:
     ]
     document = json.loads(paths[0].read_text())
     document['environment']['schema_qualified'] = False
+    paths[0].write_text(json.dumps(document))
+
+    with pytest.raises(ValueError, match='unqualified Commons matrix'):
+        module.validate_qualification_evidence(paths, index_name)
+
+
+def test_qualification_rejects_failed_runtime_contract(tmp_path) -> None:
+    module = load_module()
+    index_name = 'commons.pubmed_candidate'
+    paths = [
+        matrix(tmp_path / f'c{concurrency}.json', concurrency, index_name)
+        for concurrency in (1, 4, 8)
+    ]
+    document = json.loads(paths[0].read_text())
+    document['environment']['runtime_qualified'] = False
     paths[0].write_text(json.dumps(document))
 
     with pytest.raises(ValueError, match='unqualified Commons matrix'):
@@ -464,11 +480,16 @@ def test_generation_gate_requires_complete_accelerator() -> None:
         'semantic_accelerator': {
             'state': 'ready',
             'forward_complete': True,
+            'scope_current': True,
         },
     }
 
     assert module.generation_qualified(qualified) is True
     qualified['semantic_accelerator']['forward_complete'] = False
+    assert module.generation_qualified(qualified) is False
+
+    qualified['semantic_accelerator']['forward_complete'] = True
+    qualified['semantic_accelerator']['scope_current'] = False
     assert module.generation_qualified(qualified) is False
 
 
@@ -533,6 +554,7 @@ def test_promote_dry_run_retains_both_indexes(monkeypatch, tmp_path) -> None:
             'semantic_accelerator': {
                 'state': 'ready',
                 'forward_complete': True,
+                'scope_current': True,
             },
         },
     )
