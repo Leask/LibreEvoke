@@ -228,18 +228,22 @@ def test_semantic_publication_does_not_copy_sorted_postings() -> None:
     build_c = read_text('src/ii42_am_build.c')
 
     assert 'ii42_am_semantic_segment_posting_cmp' not in am_c
-    assert 'ii42_segment_payload_attach_semantic_sorted_reader(' in build_c
+    assert 'ii42_initial_fold_stream_create(' in build_c
     assert 'ii42_am_semantic_posting_file_read' in build_c
-    assert (
-        'ii42_segment_payload_attach_semantic(\n'
-        '                    &cleanup->payload,\n'
-        '                    replacement->segment_semantic_postings'
-        not in build_c
-    )
+    assert 'ii42_segment_payload_build_lexical(' not in build_c
+    assert 'ii42_segment_payload_attach_semantic_sorted_reader(' not in build_c
+    assert 'ii42_segment_payload_attach_semantic(' not in build_c
 
 
-def test_publish_releases_sources_before_initial_fold_page_write() -> None:
+def test_publish_releases_sources_before_document_directory_write() -> None:
     build_c = read_text('src/ii42_am_build.c')
+    segment_pages_c = read_text('src/ii42_segment_pages.c')
+    producer_start = build_c.index('ii42_am_initial_fold_publish_next(')
+    producer_end = build_c.index(
+        '\nvoid\nii42_am_rebuild_output_release(',
+        producer_start
+    )
+    producer_body = build_c[producer_start:producer_end]
     publish_start = build_c.index('ii42_am_publish_replacement_segments(')
     publish_end = build_c.index(
         '\nstatic uint64\nii42_am_budget_headroom_limit',
@@ -247,24 +251,25 @@ def test_publish_releases_sources_before_initial_fold_page_write() -> None:
     )
     publish_body = build_c[publish_start:publish_end]
 
-    total_length_pos = publish_body.index(
-        'manifest->total_document_length = total_document_length;'
-    )
-    contract_pos = publish_body.index('ii42_segment_query_contract_build(')
-    release_pos = publish_body.index(
-        'ii42_am_rebuild_output_release_materialized_sources(replacement);'
-    )
-    payload_pos = publish_body.index(
-        'ii42_segment_payload_build_lexical('
-    )
+    stream_pos = publish_body.index('ii42_initial_fold_stream_create(')
     write_pos = publish_body.index(
-        'ii42_segment_pages_write_initial_folded_bundle_fork('
+        'ii42_segment_pages_write_streamed_initial_folded_bundle_fork('
+    )
+    next_pos = producer_body.index('ii42_initial_fold_stream_next(')
+    release_pos = producer_body.index(
+        'ii42_am_rebuild_output_release_materialized_sources('
+    )
+    streamed_folds_pos = segment_pages_c.index(
+        'ii42_segment_pages_write_streamed_initial_folds('
+    )
+    records_pos = segment_pages_c.index(
+        'ii42_segment_pages_write_document_directory_records(',
+        streamed_folds_pos
     )
 
-    assert (
-        payload_pos < total_length_pos < contract_pos < release_pos <
-        write_pos
-    )
+    assert stream_pos < write_pos
+    assert next_pos < release_pos
+    assert streamed_folds_pos < records_pos
     assert 'ii42_segment_payload_partition_contiguous(' not in publish_body
     assert 'output->doc_tids = NULL;' in build_c
     assert 'output->index_bytes = NULL;' in build_c
@@ -803,6 +808,7 @@ def test_semantic_tokenizers_clip_overlong_inputs() -> None:
 def test_large_rebuilds_publish_bounded_initial_fold_groups() -> None:
     segments_h = read_text('src/ii42_segments.h')
     am_build_c = read_text('src/ii42_am_build.c')
+    segment_pages_h = read_text('src/ii42_segment_pages.h')
     segment_pages_c = read_text('src/ii42_segment_pages.c')
 
     assert (
@@ -814,9 +820,15 @@ def test_large_rebuilds_publish_bounded_initial_fold_groups() -> None:
         in segments_h
     )
     assert 'ii42_segment_payload_partition_contiguous(' not in am_build_c
-    assert 'ii42_segment_pages_write_initial_folded_bundle_fork(' in am_build_c
-    assert '#define II42_INITIAL_FOLD_TARGET_BYTES' in segment_pages_c
-    assert 'ii42_segment_pages_initial_fold_group_end(' in segment_pages_c
+    assert 'ii42_initial_fold_stream_create(' in am_build_c
+    assert (
+        'ii42_segment_pages_write_streamed_initial_folded_bundle_fork('
+        in am_build_c
+    )
+    assert '#define II42_INITIAL_FOLD_TARGET_BYTES' in segment_pages_h
+    assert 'ii42_segment_pages_write_streamed_initial_folds(' in (
+        segment_pages_c
+    )
 
 
 def test_query_term_plan_capacity_tracks_extent_cap() -> None:

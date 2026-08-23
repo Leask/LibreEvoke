@@ -19,6 +19,8 @@
 #include "ii42_segments.h"
 #include "ii42_term_cow.h"
 
+#define II42_INITIAL_FOLD_TARGET_BYTES ((Size) 64 * 1024 * 1024)
+
 typedef struct ii42_l0_chain_write_result
 {
     uint32 head_block;
@@ -65,6 +67,13 @@ typedef ii42_status (*ii42_semantic_forward_artifact_producer)(
     void *context,
     uint32 artifact_index,
     ii42_semantic_forward_artifact *artifact_out
+);
+
+/* The producer transfers one initialized bundle to the caller per call. */
+typedef ii42_status (*ii42_initial_fold_bundle_producer)(
+    void *context,
+    ii42_term_fold_bundle *bundle_out,
+    bool *done_out
 );
 
 typedef enum ii42_segment_cow_write_outcome
@@ -1336,6 +1345,20 @@ void ii42_segment_pages_write_initial_folded_bundle_fork(
     ii42_segment_manifest *manifest,
     const ii42_segment_query_contract *query_contract,
     const ii42_segment_payload *payload,
+    uint64 active_l0_segment_id,
+    uint64 next_sequence,
+    ii42_segment_read_root *root_out
+);
+
+void ii42_segment_pages_write_streamed_initial_folded_bundle_fork(
+    Relation index_relation,
+    ForkNumber fork_number,
+    ii42_segment_manifest *manifest,
+    const ii42_segment_query_contract *query_contract,
+    ii42_initial_fold_bundle_producer producer,
+    void *producer_context,
+    const ii42_document_cow_record *document_records,
+    size_t document_record_count,
     uint64 active_l0_segment_id,
     uint64 next_sequence,
     ii42_segment_read_root *root_out

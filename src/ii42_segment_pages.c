@@ -51,8 +51,6 @@ StaticAssertDecl(
     "query plans must hold every raw term extent and fold run"
 );
 
-#define II42_INITIAL_FOLD_TARGET_BYTES ((Size) 64 * 1024 * 1024)
-
 StaticAssertDecl(
     II42_INITIAL_FOLD_TARGET_BYTES < MaxAllocSize,
     "initial fold bundles must fit in one PostgreSQL allocation"
@@ -15568,6 +15566,81 @@ ii42_segment_pages_initial_fold_group_end(
 }
 
 static void
+ii42_segment_pages_write_initial_fold_bundle(
+    Relation index_relation,
+    ForkNumber fork_number,
+    const ii42_segment_manifest *manifest,
+    const ii42_term_fold_bundle *bundle,
+    uint64 object_id,
+    ii42_segment_bundle_write_cleanup *cleanup
+)
+{
+    ii42_segment_object_ref ref;
+    uint64 checksum = 0;
+    size_t size = 0;
+    ii42_status status;
+
+    if (bundle == NULL ||
+        bundle->object_kind != II42_SEGMENT_OBJECT_NEUTRAL_FOLD ||
+        bundle->owner_manifest_id != manifest->manifest_id ||
+        bundle->statistics_epoch != 0)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 initial fold bundle")));
+    }
+    memset(&ref, 0, sizeof(ref));
+    status = ii42_term_fold_bundle_serialize(
+        bundle,
+        &cleanup->serialized_bytes,
+        &size,
+        &checksum
+    );
+    if (status != II42_OK || size > MaxAllocSize)
+    {
+        ii42_segment_pages_report_codec_error(
+            "initial neutral-fold bundle",
+            status == II42_OK ? II42_ERR_RANGE : status
+        );
+    }
+    ii42_segment_pages_write_internal(
+        index_relation,
+        fork_number,
+        II42_SEGMENT_OBJECT_NEUTRAL_FOLD,
+        object_id,
+        manifest->manifest_id,
+        cleanup->serialized_bytes,
+        size,
+        NULL,
+        &ref
+    );
+    if (ref.object_bytes != size ||
+        ref.object_checksum != checksum)
+    {
+        ereport(ERROR, (errmsg("ii42 initial fold identity mismatch")));
+    }
+    for (uint32 run_index = 0;
+         run_index < bundle->run_count;
+         run_index++)
+    {
+        uint32 term_id = bundle->runs[run_index].term_id;
+        ii42_segment_object_ref *term_ref;
+
+        if (term_id >= manifest->vocab_size)
+        {
+            ereport(ERROR, (errmsg("invalid ii42 initial fold term")));
+        }
+        term_ref = &cleanup->initial_fold_refs[term_id];
+        if (!ii42_segment_object_ref_is_zero(term_ref) &&
+            !ii42_segment_object_refs_equal(term_ref, &ref))
+        {
+            ereport(ERROR, (errmsg("ii42 initial term fold split")));
+        }
+        *term_ref = ref;
+    }
+    free(cleanup->serialized_bytes);
+    cleanup->serialized_bytes = NULL;
+}
+
+static void
 ii42_segment_pages_write_initial_fold_group(
     Relation index_relation,
     ForkNumber fork_number,
@@ -15580,12 +15653,8 @@ ii42_segment_pages_write_initial_fold_group(
 )
 {
     ii42_term_fold_bundle bundle;
-    ii42_segment_object_ref ref;
     uint64 first_posting;
     uint64 posting_end;
-    uint64 checksum = 0;
-    size_t size = 0;
-    ii42_status status;
 
     if (first_run >= end_run || end_run > payload->run_count)
     {
@@ -15602,7 +15671,6 @@ ii42_segment_pages_write_initial_fold_group(
     }
 
     ii42_term_fold_bundle_init(&bundle);
-    memset(&ref, 0, sizeof(ref));
     bundle.object_kind = II42_SEGMENT_OBJECT_NEUTRAL_FOLD;
     bundle.owner_manifest_id = manifest->manifest_id;
     bundle.run_count = end_run - first_run;
@@ -15630,57 +15698,14 @@ ii42_segment_pages_write_initial_fold_group(
             source->posting_offset - first_posting;
         target->posting_count = source->posting_count;
     }
-
-    status = ii42_term_fold_bundle_serialize(
-        &bundle,
-        &cleanup->serialized_bytes,
-        &size,
-        &checksum
-    );
-    if (status != II42_OK || size > MaxAllocSize)
-    {
-        free(bundle.runs);
-        bundle.runs = NULL;
-        bundle.document_slots = NULL;
-        bundle.values = NULL;
-        ii42_segment_pages_report_codec_error(
-            "initial neutral-fold bundle",
-            status == II42_OK ? II42_ERR_RANGE : status
-        );
-    }
-    ii42_segment_pages_write_internal(
+    ii42_segment_pages_write_initial_fold_bundle(
         index_relation,
         fork_number,
-        II42_SEGMENT_OBJECT_NEUTRAL_FOLD,
+        manifest,
+        &bundle,
         object_id,
-        manifest->manifest_id,
-        cleanup->serialized_bytes,
-        size,
-        NULL,
-        &ref
+        cleanup
     );
-    if (ref.object_bytes != size ||
-        ref.object_checksum != checksum)
-    {
-        ereport(ERROR, (errmsg("ii42 initial fold identity mismatch")));
-    }
-    for (uint32 run_index = first_run;
-         run_index < end_run;
-         run_index++)
-    {
-        uint32 term_id = payload->runs[run_index].term_id;
-        ii42_segment_object_ref *term_ref =
-            &cleanup->initial_fold_refs[term_id];
-
-        if (!ii42_segment_object_ref_is_zero(term_ref) &&
-            !ii42_segment_object_refs_equal(term_ref, &ref))
-        {
-            ereport(ERROR, (errmsg("ii42 initial term fold split")));
-        }
-        *term_ref = ref;
-    }
-    free(cleanup->serialized_bytes);
-    cleanup->serialized_bytes = NULL;
     free(bundle.runs);
     bundle.runs = NULL;
     bundle.document_slots = NULL;
@@ -15763,6 +15788,72 @@ ii42_segment_pages_write_initial_folds(
         );
         object_id++;
         first_run = end_run;
+    }
+}
+
+static void
+ii42_segment_pages_write_streamed_initial_folds(
+    Relation index_relation,
+    ForkNumber fork_number,
+    const ii42_segment_manifest *manifest,
+    ii42_initial_fold_bundle_producer producer,
+    void *producer_context,
+    ii42_segment_bundle_write_cleanup *cleanup
+)
+{
+    uint64 object_id = 1;
+    bool done = false;
+
+    if (producer == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 initial fold producer")));
+    }
+    if (manifest->vocab_size > 0)
+    {
+        cleanup->initial_fold_refs = calloc(
+            manifest->vocab_size,
+            sizeof(*cleanup->initial_fold_refs)
+        );
+        if (cleanup->initial_fold_refs == NULL)
+        {
+            ereport(ERROR, (errmsg("out of memory")));
+        }
+    }
+    while (!done)
+    {
+        ii42_term_fold_bundle bundle;
+        ii42_status status;
+
+        CHECK_FOR_INTERRUPTS();
+        ii42_term_fold_bundle_init(&bundle);
+        status = producer(producer_context, &bundle, &done);
+        if (status != II42_OK)
+        {
+            ii42_term_fold_bundle_free(&bundle);
+            ii42_segment_pages_report_codec_error(
+                "initial fold producer",
+                status
+            );
+        }
+        if (done)
+        {
+            ii42_term_fold_bundle_free(&bundle);
+            break;
+        }
+        ii42_segment_pages_write_initial_fold_bundle(
+            index_relation,
+            fork_number,
+            manifest,
+            &bundle,
+            object_id,
+            cleanup
+        );
+        ii42_term_fold_bundle_free(&bundle);
+        if (object_id == UINT64_MAX)
+        {
+            ereport(ERROR, (errmsg("ii42 fold object identity exhausted")));
+        }
+        object_id++;
     }
 }
 
@@ -17217,6 +17308,53 @@ ii42_segment_pages_write_document_directory(
 }
 
 static void
+ii42_segment_pages_write_document_directory_records(
+    Relation index_relation,
+    ForkNumber fork_number,
+    ii42_segment_manifest *manifest,
+    const ii42_document_cow_record *records,
+    size_t record_count,
+    ii42_segment_bundle_write_cleanup *cleanup
+)
+{
+    ii42_status status;
+
+    if (record_count != manifest->document_slot_count ||
+        (record_count > 0 && records == NULL))
+    {
+        ereport(ERROR, (errmsg("invalid ii42 initial document records")));
+    }
+    if (record_count == 0)
+    {
+        return;
+    }
+    status = ii42_document_cow_tree_build(
+        records,
+        record_count,
+        manifest->manifest_id,
+        &cleanup->document_cow_tree
+    );
+    if (status != II42_OK)
+    {
+        ii42_segment_pages_report_codec_error(
+            "initial COW document-directory build",
+            status
+        );
+    }
+    ii42_segment_pages_write_document_cow_objects_internal(
+        index_relation,
+        fork_number,
+        &cleanup->document_cow_tree,
+        manifest->manifest_id,
+        NULL,
+        &manifest->document_directory
+    );
+    ii42_document_cow_tree_free(&cleanup->document_cow_tree);
+    manifest->flags |=
+        II42_SEGMENT_MANIFEST_FLAG_DOCUMENT_DIRECTORY;
+}
+
+static void
 ii42_segment_pages_write_initial_folded_term_directory(
     Relation index_relation,
     ForkNumber fork_number,
@@ -17503,6 +17641,10 @@ ii42_segment_pages_write_sealed_bundle_fork_internal(
     const ii42_segment_payload *payloads,
     size_t payload_count,
     const ii42_segment_payload *initial_fold_payload,
+    ii42_initial_fold_bundle_producer initial_fold_producer,
+    void *initial_fold_producer_context,
+    const ii42_document_cow_record *initial_document_records,
+    size_t initial_document_record_count,
     uint64 active_l0_segment_id,
     uint64 next_sequence,
     ii42_segment_read_root *root_out
@@ -17524,7 +17666,19 @@ ii42_segment_pages_write_sealed_bundle_fork_internal(
         active_l0_segment_id == manifest->manifest_id ||
         next_sequence <= manifest->max_sequence ||
         (initial_fold_payload != NULL &&
-         (manifest->segment_count != 0 || payload_count != 0)))
+         (manifest->segment_count != 0 || payload_count != 0 ||
+          initial_fold_producer != NULL)) ||
+        (initial_fold_producer != NULL &&
+         (manifest->segment_count != 0 || payload_count != 0 ||
+          initial_fold_payload != NULL ||
+          initial_document_record_count !=
+            manifest->document_slot_count ||
+          (initial_document_record_count > 0 &&
+           initial_document_records == NULL))) ||
+        (initial_fold_producer == NULL &&
+         (initial_fold_producer_context != NULL ||
+          initial_document_records != NULL ||
+          initial_document_record_count != 0)))
     {
         ereport(ERROR, (errmsg("invalid ii42 sealed bundle write")));
     }
@@ -17637,7 +17791,8 @@ ii42_segment_pages_write_sealed_bundle_fork_internal(
             cleanup,
             NULL
         );
-        if (initial_fold_payload == NULL)
+        if (initial_fold_payload == NULL &&
+            initial_fold_producer == NULL)
         {
             pgstat_report_activity(
                 STATE_RUNNING,
@@ -17653,7 +17808,7 @@ ii42_segment_pages_write_sealed_bundle_fork_internal(
                 NULL
             );
         }
-        else
+        else if (initial_fold_payload != NULL)
         {
             pgstat_report_activity(
                 STATE_RUNNING,
@@ -17668,29 +17823,60 @@ ii42_segment_pages_write_sealed_bundle_fork_internal(
                 cleanup
             );
         }
+        else
+        {
+            pgstat_report_activity(
+                STATE_RUNNING,
+                "ii42 build: stream initial term folds"
+            );
+            CHECK_FOR_INTERRUPTS();
+            ii42_segment_pages_write_streamed_initial_folds(
+                index_relation,
+                fork_number,
+                manifest,
+                initial_fold_producer,
+                initial_fold_producer_context,
+                cleanup
+            );
+        }
         pgstat_report_activity(
             STATE_RUNNING,
             "ii42 build: write document directory"
         );
         CHECK_FOR_INTERRUPTS();
-        ii42_segment_pages_write_document_directory(
-            index_relation,
-            fork_number,
-            manifest,
-            initial_fold_payload == NULL
-                ? payloads
-                : initial_fold_payload,
-            initial_fold_payload == NULL ? payload_count : 1,
-            initial_fold_payload == NULL,
-            cleanup,
-            NULL
-        );
+        if (initial_fold_producer != NULL)
+        {
+            ii42_segment_pages_write_document_directory_records(
+                index_relation,
+                fork_number,
+                manifest,
+                initial_document_records,
+                initial_document_record_count,
+                cleanup
+            );
+        }
+        else
+        {
+            ii42_segment_pages_write_document_directory(
+                index_relation,
+                fork_number,
+                manifest,
+                initial_fold_payload == NULL
+                    ? payloads
+                    : initial_fold_payload,
+                initial_fold_payload == NULL ? payload_count : 1,
+                initial_fold_payload == NULL,
+                cleanup,
+                NULL
+            );
+        }
         pgstat_report_activity(
             STATE_RUNNING,
             "ii42 build: write COW term directory"
         );
         CHECK_FOR_INTERRUPTS();
-        if (initial_fold_payload == NULL)
+        if (initial_fold_payload == NULL &&
+            initial_fold_producer == NULL)
         {
             ii42_segment_pages_write_cow_term_directory(
                 index_relation,
@@ -17792,6 +17978,10 @@ ii42_segment_pages_write_sealed_bundle_fork(
         payloads,
         payload_count,
         NULL,
+        NULL,
+        NULL,
+        NULL,
+        0,
         active_l0_segment_id,
         next_sequence,
         root_out
@@ -17822,6 +18012,47 @@ ii42_segment_pages_write_initial_folded_bundle_fork(
         NULL,
         0,
         payload,
+        NULL,
+        NULL,
+        NULL,
+        0,
+        active_l0_segment_id,
+        next_sequence,
+        root_out
+    );
+}
+
+void
+ii42_segment_pages_write_streamed_initial_folded_bundle_fork(
+    Relation index_relation,
+    ForkNumber fork_number,
+    ii42_segment_manifest *manifest,
+    const ii42_segment_query_contract *query_contract,
+    ii42_initial_fold_bundle_producer producer,
+    void *producer_context,
+    const ii42_document_cow_record *document_records,
+    size_t document_record_count,
+    uint64 active_l0_segment_id,
+    uint64 next_sequence,
+    ii42_segment_read_root *root_out
+)
+{
+    if (producer == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 streamed initial bundle")));
+    }
+    ii42_segment_pages_write_sealed_bundle_fork_internal(
+        index_relation,
+        fork_number,
+        manifest,
+        query_contract,
+        NULL,
+        0,
+        NULL,
+        producer,
+        producer_context,
+        document_records,
+        document_record_count,
         active_l0_segment_id,
         next_sequence,
         root_out

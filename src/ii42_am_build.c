@@ -32,6 +32,15 @@ typedef struct ii42_am_semantic_posting_file_reader
     size_t cursor;
 } ii42_am_semantic_posting_file_reader;
 
+typedef struct ii42_am_initial_fold_publish_context
+{
+    ii42_initial_fold_stream *stream;
+    ii42_document_cow_record *document_records;
+    size_t document_record_count;
+    ii42_am_rebuild_output *replacement;
+    bool source_released;
+} ii42_am_initial_fold_publish_context;
+
 static ii42_status
 ii42_am_semantic_posting_file_read(
     void *context,
@@ -109,6 +118,75 @@ ii42_am_rebuild_output_release_materialized_sources(
     }
 }
 
+static ii42_status
+ii42_am_initial_fold_publish_next(
+    void *context,
+    ii42_term_fold_bundle *bundle_out,
+    bool *done_out
+)
+{
+    ii42_am_initial_fold_publish_context *publish = context;
+    ii42_status status;
+
+    if (publish == NULL || publish->stream == NULL ||
+        publish->replacement == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    status = ii42_initial_fold_stream_next(
+        publish->stream,
+        bundle_out,
+        done_out
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    if (*done_out)
+    {
+        ii42_initial_fold_stream_free(publish->stream);
+        publish->stream = NULL;
+        ii42_am_rebuild_output_release_materialized_sources(
+            publish->replacement
+        );
+        publish->source_released = true;
+        return II42_OK;
+    }
+    for (uint32 run_index = 0;
+         run_index < bundle_out->run_count;
+         run_index++)
+    {
+        const ii42_term_fold_run *run = &bundle_out->runs[run_index];
+        uint64 posting_end = run->posting_offset + run->posting_count;
+
+        for (uint64 posting_index = run->posting_offset;
+             posting_index < posting_end;
+             posting_index++)
+        {
+            uint32 document_slot =
+                bundle_out->document_slots[posting_index];
+            uint64 *residency;
+
+            if (document_slot >= publish->document_record_count)
+            {
+                return II42_ERR_FORMAT;
+            }
+            residency = run->kind ==
+                II42_POSTING_EXTENT_SEMANTIC_IMPACT
+                ? &publish->document_records[document_slot]
+                    .semantic_residency
+                : &publish->document_records[document_slot]
+                    .lexical_residency;
+            if (*residency == UINT64_MAX)
+            {
+                return II42_ERR_RANGE;
+            }
+            (*residency)++;
+        }
+    }
+    return II42_OK;
+}
+
 void
 ii42_am_rebuild_output_release(ii42_am_rebuild_output *output)
 {
@@ -159,8 +237,8 @@ ii42_am_publish_replacement_segments(
     {
         ii42_segment_manifest manifest;
         ii42_segment_query_contract query_contract;
-        ii42_segment_payload payload;
-        ii42_document_version_record *versions;
+        ii42_document_cow_record *document_records;
+        ii42_am_initial_fold_publish_context fold_publish;
     } *cleanup;
     ii42_segment_read_root root;
     ii42_am_semantic_posting_file_reader semantic_reader = {0};
@@ -201,7 +279,7 @@ ii42_am_publish_replacement_segments(
     cleanup = palloc0(sizeof(*cleanup));
     ii42_segment_manifest_init(&cleanup->manifest);
     ii42_segment_query_contract_init(&cleanup->query_contract);
-    ii42_segment_payload_init(&cleanup->payload);
+    cleanup->fold_publish.replacement = replacement;
     memset(&root, 0, sizeof(root));
 
     PG_TRY();
@@ -286,9 +364,23 @@ ii42_am_publish_replacement_segments(
         }
         if (replacement->num_docs > 0)
         {
-            cleanup->versions = palloc0(
-                replacement->num_docs * sizeof(*cleanup->versions)
+            if (replacement->num_docs >
+                SIZE_MAX / sizeof(*cleanup->document_records))
+            {
+                ereport(ERROR, (errmsg("ii42 document directory is too large")));
+            }
+            cleanup->document_records = calloc(
+                replacement->num_docs,
+                sizeof(*cleanup->document_records)
             );
+            if (cleanup->document_records == NULL)
+            {
+                ereport(ERROR, (errmsg("out of memory")));
+            }
+            cleanup->fold_publish.document_records =
+                cleanup->document_records;
+            cleanup->fold_publish.document_record_count =
+                replacement->num_docs;
 
             for (document_index = 0;
                  document_index < replacement->num_docs;
@@ -297,7 +389,7 @@ ii42_am_publish_replacement_segments(
                 const ItemPointerData *tid =
                     &replacement->doc_tids[document_index];
                 ii42_document_version_record *version =
-                    &cleanup->versions[document_index];
+                    &cleanup->document_records[document_index].version;
 
                 if (!ItemPointerIsValid(tid))
                 {
@@ -359,57 +451,32 @@ ii42_am_publish_replacement_segments(
                 total_document_length += version->document_length;
             }
 
-            status = ii42_segment_payload_build_lexical(
+            semantic_reader.file = replacement->segment_semantic_postings;
+            semantic_reader.posting_count =
+                replacement->segment_semantic_posting_count;
+            status = ii42_initial_fold_stream_create(
                 index,
-                first_segment_id,
-                0,
-                cleanup->versions,
-                replacement->num_docs,
-                &cleanup->payload
+                replacement->segment_semantic_posting_count,
+                ii42_am_semantic_posting_file_read,
+                ii42_am_semantic_posting_file_rewind,
+                &semantic_reader,
+                manifest->manifest_id,
+                manifest->max_sequence,
+                II42_INITIAL_FOLD_TARGET_BYTES,
+                &cleanup->fold_publish.stream
             );
             if (status != II42_OK)
             {
                 ereport(
                     ERROR,
                     (
-                        errmsg("failed to build ii42 lexical segment"),
+                        errmsg("failed to stream ii42 initial folds"),
                         errdetail(
                             "Validation failed: %s.",
                             ii42_strerror(status)
                         )
                     )
                 );
-            }
-            if (replacement->segment_semantic_posting_count > 0)
-            {
-                semantic_reader.file =
-                    replacement->segment_semantic_postings;
-                semantic_reader.posting_count =
-                    replacement->segment_semantic_posting_count;
-                status = ii42_segment_payload_attach_semantic_sorted_reader(
-                    &cleanup->payload,
-                    replacement->segment_semantic_posting_count,
-                    ii42_am_semantic_posting_file_read,
-                    ii42_am_semantic_posting_file_rewind,
-                    &semantic_reader,
-                    NULL,
-                    0
-                );
-                if (status != II42_OK)
-                {
-                    ereport(
-                        ERROR,
-                        (
-                            errmsg(
-                                "failed to attach ii42 semantic postings"
-                            ),
-                            errdetail(
-                                "Validation failed: %s.",
-                                ii42_strerror(status)
-                            )
-                        )
-                    );
-                }
             }
             active_l0_segment_id = first_segment_id;
         }
@@ -432,15 +499,10 @@ ii42_am_publish_replacement_segments(
                 )
             );
         }
-        /*
-         * The immutable payload and query contract now own everything needed
-         * by the page writer. Release corpus-sized rebuild sources before any
-         * page publication. The derived accelerator is built later by the
-         * convergence worker from the sealed exact root.
-         */
-        ii42_am_rebuild_output_release_materialized_sources(replacement);
         if (replacement->num_docs == 0)
         {
+            ii42_am_rebuild_output_release_materialized_sources(replacement);
+            cleanup->fold_publish.source_released = true;
             ii42_segment_pages_write_sealed_bundle_fork(
                 indexRelation,
                 fork_number,
@@ -455,12 +517,15 @@ ii42_am_publish_replacement_segments(
         }
         else
         {
-            ii42_segment_pages_write_initial_folded_bundle_fork(
+            ii42_segment_pages_write_streamed_initial_folded_bundle_fork(
                 indexRelation,
                 fork_number,
                 manifest,
                 &cleanup->query_contract,
-                &cleanup->payload,
+                ii42_am_initial_fold_publish_next,
+                &cleanup->fold_publish,
+                cleanup->document_records,
+                replacement->num_docs,
                 active_l0_segment_id,
                 manifest->max_sequence + 1,
                 &root
@@ -479,11 +544,12 @@ ii42_am_publish_replacement_segments(
     }
     PG_FINALLY();
     {
-        if (cleanup->versions != NULL)
+        ii42_initial_fold_stream_free(cleanup->fold_publish.stream);
+        if (!cleanup->fold_publish.source_released)
         {
-            pfree(cleanup->versions);
+            ii42_am_rebuild_output_release_materialized_sources(replacement);
         }
-        ii42_segment_payload_free(&cleanup->payload);
+        free(cleanup->document_records);
         ii42_segment_query_contract_free(&cleanup->query_contract);
         ii42_segment_manifest_free(&cleanup->manifest);
         pfree(cleanup);

@@ -689,9 +689,38 @@ pending term and one target-sized group. The test compares canonical run order,
 document slots, values, serialized bytes, size, and checksum with the current
 combined-payload representation; all are identical. A forced small target
 proves that groups split only between complete terms, and duplicate semantic
-postings fail closed. This establishes the bounded source shape but does not yet
-change PostgreSQL publication: the next slice must let the existing page writer
-consume these bundles and build the same document and term COW authorities.
+postings fail closed.
+
+The second implementation slice now connects that source to the existing
+initial-fold page writer. Fresh rebuild publication no longer calls either
+`ii42_segment_payload_build_lexical()` or
+`ii42_segment_payload_attach_semantic_sorted_reader()`. Instead, one producer
+bundle is serialized and released at a time under the same neutral-fold object,
+term-directory, manifest, WAL, root-publication, retirement, and reclamation
+authority. When the producer reports end-of-stream, the corpus lexical index,
+TID map, semantic `BufFile`, and fingerprint source are released before the
+document COW directory is built. Incremental linked-L0 publication retains the
+bounded payload API and is intentionally unchanged.
+
+This removes the `O(total posting count)` replacement payload from publication,
+but it is not yet a complete peak-memory closure. A single high-DF term cannot
+be split across fold objects, so the posting-side bound is the larger of one
+complete term and the nominal 64 MiB fold target. The document authority also
+retains one `ii42_document_cow_record` per document while constructing its COW
+tree. Full-root qualification must therefore report the posting-group peak and
+the `O(document_count)` document-directory peak separately, verify that source
+release occurs before COW construction, and show bounded RSS across failure,
+restart, and repeated publication. Until that evidence exists, `CQ-3E` remains
+open.
+
+The wired slice passes a forced PostgreSQL 18 PGXS rebuild, the standalone C
+byte oracle, all 300 Python product contracts, and a fresh staged real-model SAE
+lifecycle with 63/63 gates. That lifecycle covers fresh build, immediate
+lexical visibility, eventual semantic completion, filtered exact membership,
+linked L0, UPDATE/DELETE/VACUUM, `REINDEX`, crash recovery, cold restart, and
+bounded repeated-query memory. This is sufficient to retain the implementation
+slice, but not to infer the peak of an eight-million-document publication; the
+full-root RSS phase evidence remains the closing authority.
 
 The active decision ledger is now explicit:
 

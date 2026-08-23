@@ -3788,7 +3788,7 @@ def check_c_contract(errors: list[str]) -> None:
             'ii42_index index;',
             'bool index_valid;',
             'bool segment_sae;',
-            'ii42_segment_semantic_posting *segment_semantic_postings;',
+            'BufFile *segment_semantic_postings;',
             'size_t segment_semantic_posting_count;',
             'uint8 *segment_semantic_input_fingerprints;',
             'size_t segment_semantic_input_fingerprint_count;',
@@ -3828,7 +3828,7 @@ def check_c_contract(errors: list[str]) -> None:
             'if (output == NULL)',
             'pfree(output->doc_tids);',
             'free(output->index_bytes);',
-            'free(output->segment_semantic_postings);',
+            'BufFileClose(output->segment_semantic_postings);',
             'pfree(output->segment_semantic_input_fingerprints);',
             'if (output->index_valid)',
             'ii42_index_free(&output->index);',
@@ -4004,15 +4004,14 @@ def check_c_contract(errors: list[str]) -> None:
             'first_segment_id = manifest_id + 1;',
             'active_l0_segment_id = first_segment_id;',
             'memcpy(\n            manifest->contract_hash,',
-            'ii42_segment_payload_build_lexical(',
-            'ii42_segment_payload_attach_semantic(',
+            'ii42_initial_fold_stream_create(',
             'ii42_segment_query_contract_build(',
             'ii42_segment_pages_write_sealed_bundle_fork(',
-            'ii42_segment_pages_write_initial_folded_bundle_fork(',
+            'ii42_segment_pages_write_streamed_initial_folded_bundle_fork(',
             'ii42_am_publish_rebuild_meta(',
             'PG_TRY();',
             'PG_FINALLY();',
-            'ii42_segment_payload_free(&cleanup->payload);',
+            'ii42_initial_fold_stream_free(cleanup->fold_publish.stream);',
             'ii42_segment_query_contract_free(&cleanup->query_contract);',
             'ii42_segment_manifest_free(&cleanup->manifest);',
         ):
@@ -4428,8 +4427,56 @@ def check_c_contract(errors: list[str]) -> None:
                 f'{constant}: build admission constant does not have one '
                 f'owner: {owner_names or "<none>"}'
             )
+    semantic_stream_adapter_start = build_source.find(
+        '\nstatic ii42_status\nii42_am_semantic_posting_file_read('
+    )
+    semantic_stream_adapter_end = build_source.find(
+        '\nstatic void\n'
+        'ii42_am_rebuild_output_release_materialized_sources(',
+        semantic_stream_adapter_start,
+    )
+    semantic_stream_adapter_block = ''
+    if semantic_stream_adapter_start < 0 or semantic_stream_adapter_end < 0:
+        errors.append(
+            f'{AM_BUILD_SOURCE_PATH.name}: semantic stream adapter closure '
+            'not found'
+        )
+    else:
+        semantic_stream_adapter_block = build_source[
+            semantic_stream_adapter_start:semantic_stream_adapter_end
+        ]
+    initial_fold_producer_start = build_source.find(
+        '\nstatic ii42_status\nii42_am_initial_fold_publish_next('
+    )
+    initial_fold_producer_end = build_source.find(
+        '\nvoid\nii42_am_rebuild_output_release(',
+        initial_fold_producer_start,
+    )
+    initial_fold_producer_block = ''
+    if initial_fold_producer_start < 0 or initial_fold_producer_end < 0:
+        errors.append(
+            f'{AM_BUILD_SOURCE_PATH.name}: streamed publication producer '
+            'closure not found'
+        )
+    else:
+        initial_fold_producer_block = build_source[
+            initial_fold_producer_start:initial_fold_producer_end
+        ]
+        for required in (
+            'ii42_initial_fold_stream_next(',
+            'ii42_initial_fold_stream_free(publish->stream);',
+            'ii42_am_rebuild_output_release_materialized_sources(',
+            'publish->source_released = true;',
+        ):
+            if required not in initial_fold_producer_block:
+                errors.append(
+                    f'{AM_BUILD_SOURCE_PATH.name}: streamed publication '
+                    f'producer is missing {required!r}'
+                )
     pure_build_source = build_source
     for authority_block in (
+        semantic_stream_adapter_block,
+        initial_fold_producer_block,
         replacement_prepare_block,
         rebuild_publisher_block,
     ):
