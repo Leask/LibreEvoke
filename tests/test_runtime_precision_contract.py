@@ -200,7 +200,7 @@ def test_semantic_stream_build_uses_row_scratch_context() -> None:
     assert 'build_context = build_state->memory_context;' in am_c
 
 
-def test_semantic_segment_postings_avoid_postgres_single_alloc_cap() -> None:
+def test_semantic_segment_postings_use_bounded_sorted_stream() -> None:
     am_c = read_text('src/ii42_am.c')
     build_c = read_text('src/ii42_am_build.c')
     source_start = am_c.index('ii42_am_semantic_build_segment_source(')
@@ -210,31 +210,26 @@ def test_semantic_segment_postings_avoid_postgres_single_alloc_cap() -> None:
     )
     source_body = am_c[source_start:source_end]
 
-    assert 'semantic_count * sizeof(*source.postings)' not in source_body
-    assert 'ii42_am_checked_mul_size(\n                semantic_count,' in (
+    assert 'source.postings = malloc(' not in source_body
+    assert 'source.postings = BufFileCreateTemp(false);' in source_body
+    assert 'tuplesort_begin_heap(' in source_body
+    assert 'tuplesort_puttupleslot(sort, input_slot);' in source_body
+    assert 'BufFileWrite(source.postings, &posting, sizeof(posting));' in (
         source_body
     )
-    assert 'source.postings = malloc(postings_bytes);' in source_body
-    assert 'free(segment_source.postings);' in am_c
-    assert 'free(output->segment_semantic_postings);' in build_c
-    assert 'pfree(segment_source.postings);' not in am_c
-    assert 'pfree(output->segment_semantic_postings);' not in build_c
+    assert 'BufFileClose(segment_source.postings);' in am_c
+    assert 'BufFileClose(output->segment_semantic_postings);' in build_c
+    assert 'free(segment_source.postings);' not in am_c
+    assert 'free(output->segment_semantic_postings);' not in build_c
 
 
 def test_semantic_publication_does_not_copy_sorted_postings() -> None:
     am_c = read_text('src/ii42_am.c')
     build_c = read_text('src/ii42_am_build.c')
 
-    assert 'ii42_am_semantic_segment_posting_cmp' in am_c
-    assert (
-        'qsort(\n'
-        '            source.postings,\n'
-        '            semantic_count,\n'
-        '            sizeof(*source.postings),\n'
-        '            ii42_am_semantic_segment_posting_cmp'
-        in am_c
-    )
+    assert 'ii42_am_semantic_segment_posting_cmp' not in am_c
     assert 'ii42_segment_payload_attach_semantic_sorted_reader(' in build_c
+    assert 'ii42_am_semantic_posting_file_read' in build_c
     assert (
         'ii42_segment_payload_attach_semantic(\n'
         '                    &cleanup->payload,\n'

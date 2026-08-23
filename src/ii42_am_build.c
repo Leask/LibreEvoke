@@ -25,36 +25,43 @@
     (UINT64_C(32) * 1024 * 1024)
 #define II42_AM_REBUILD_ID_SHIFT 11U
 
-typedef struct ii42_am_semantic_posting_array_reader
+typedef struct ii42_am_semantic_posting_file_reader
 {
-    const ii42_segment_semantic_posting *postings;
+    BufFile *file;
     size_t posting_count;
     size_t cursor;
-} ii42_am_semantic_posting_array_reader;
+} ii42_am_semantic_posting_file_reader;
 
 static ii42_status
-ii42_am_semantic_posting_array_read(
+ii42_am_semantic_posting_file_read(
     void *context,
     ii42_segment_semantic_posting *posting_out
 )
 {
-    ii42_am_semantic_posting_array_reader *reader = context;
+    ii42_am_semantic_posting_file_reader *reader = context;
+    size_t read_bytes;
 
     if (reader == NULL || posting_out == NULL ||
-        reader->cursor >= reader->posting_count)
+        reader->file == NULL || reader->cursor >= reader->posting_count)
     {
         return II42_ERR_FORMAT;
     }
-    *posting_out = reader->postings[reader->cursor++];
+    read_bytes = BufFileRead(reader->file, posting_out, sizeof(*posting_out));
+    if (read_bytes != sizeof(*posting_out))
+    {
+        return II42_ERR_FORMAT;
+    }
+    reader->cursor++;
     return II42_OK;
 }
 
 static ii42_status
-ii42_am_semantic_posting_array_rewind(void *context)
+ii42_am_semantic_posting_file_rewind(void *context)
 {
-    ii42_am_semantic_posting_array_reader *reader = context;
+    ii42_am_semantic_posting_file_reader *reader = context;
 
-    if (reader == NULL)
+    if (reader == NULL || reader->file == NULL ||
+        BufFileSeek(reader->file, 0, 0, SEEK_SET) != 0)
     {
         return II42_ERR_INVALID;
     }
@@ -85,7 +92,7 @@ ii42_am_rebuild_output_release_materialized_sources(
     }
     if (output->segment_semantic_postings != NULL)
     {
-        free(output->segment_semantic_postings);
+        BufFileClose(output->segment_semantic_postings);
         output->segment_semantic_postings = NULL;
         output->segment_semantic_posting_count = 0;
     }
@@ -156,7 +163,7 @@ ii42_am_publish_replacement_segments(
         ii42_document_version_record *versions;
     } *cleanup;
     ii42_segment_read_root root;
-    ii42_am_semantic_posting_array_reader semantic_reader = {0};
+    ii42_am_semantic_posting_file_reader semantic_reader = {0};
     uint64 manifest_id;
     uint64 first_segment_id;
     uint64 active_l0_segment_id;
@@ -241,19 +248,30 @@ ii42_am_publish_replacement_segments(
                         sizeof(*manifest->doc_frequencies)
                 );
             }
+            semantic_reader.file = replacement->segment_semantic_postings;
+            semantic_reader.posting_count =
+                replacement->segment_semantic_posting_count;
+            if (semantic_reader.posting_count > 0 &&
+                ii42_am_semantic_posting_file_rewind(&semantic_reader) !=
+                    II42_OK)
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("invalid ii42 semantic posting stream"))
+                );
+            }
             for (size_t posting_index = 0;
-                 posting_index <
-                     replacement->segment_semantic_posting_count;
+                 posting_index < semantic_reader.posting_count;
                  posting_index++)
             {
-                const ii42_segment_semantic_posting *posting =
-                    &replacement->segment_semantic_postings[
-                        posting_index
-                    ];
+                ii42_segment_semantic_posting posting;
 
-                if (posting->term_id >= manifest->vocab_size ||
-                    posting->document_slot >= replacement->num_docs ||
-                    manifest->doc_frequencies[posting->term_id] ==
+                if (ii42_am_semantic_posting_file_read(
+                        &semantic_reader,
+                        &posting) != II42_OK ||
+                    posting.term_id >= manifest->vocab_size ||
+                    posting.document_slot >= replacement->num_docs ||
+                    manifest->doc_frequencies[posting.term_id] ==
                         UINT32_MAX)
                 {
                     ereport(
@@ -263,7 +281,7 @@ ii42_am_publish_replacement_segments(
                         ))
                     );
                 }
-                manifest->doc_frequencies[posting->term_id]++;
+                manifest->doc_frequencies[posting.term_id]++;
             }
         }
         if (replacement->num_docs > 0)
@@ -364,15 +382,15 @@ ii42_am_publish_replacement_segments(
             }
             if (replacement->segment_semantic_posting_count > 0)
             {
-                semantic_reader.postings =
+                semantic_reader.file =
                     replacement->segment_semantic_postings;
                 semantic_reader.posting_count =
                     replacement->segment_semantic_posting_count;
                 status = ii42_segment_payload_attach_semantic_sorted_reader(
                     &cleanup->payload,
                     replacement->segment_semantic_posting_count,
-                    ii42_am_semantic_posting_array_read,
-                    ii42_am_semantic_posting_array_rewind,
+                    ii42_am_semantic_posting_file_read,
+                    ii42_am_semantic_posting_file_rewind,
                     &semantic_reader,
                     NULL,
                     0

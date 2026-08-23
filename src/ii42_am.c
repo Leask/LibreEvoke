@@ -365,7 +365,7 @@ typedef struct ii42_am_semantic_segment_source
 {
     ii42_index lexical_index;
     bool lexical_index_valid;
-    ii42_segment_semantic_posting *postings;
+    BufFile *postings;
     size_t posting_count;
     uint8 *input_fingerprints;
     size_t input_fingerprint_count;
@@ -386,35 +386,13 @@ ii42_am_semantic_segment_source_release(
     }
     if (source->postings != NULL)
     {
-        free(source->postings);
+        BufFileClose(source->postings);
     }
     if (source->input_fingerprints != NULL)
     {
         pfree(source->input_fingerprints);
     }
     memset(source, 0, sizeof(*source));
-}
-
-static int
-ii42_am_semantic_segment_posting_cmp(
-    const void *left,
-    const void *right
-)
-{
-    const ii42_segment_semantic_posting *left_posting = left;
-    const ii42_segment_semantic_posting *right_posting = right;
-
-    if (left_posting->term_id < right_posting->term_id)
-    {
-        return -1;
-    }
-    if (left_posting->term_id > right_posting->term_id)
-    {
-        return 1;
-    }
-    return left_posting->document_slot < right_posting->document_slot
-        ? -1
-        : (left_posting->document_slot > right_posting->document_slot);
 }
 
 typedef struct ii42_am_sae_lexical_mapper
@@ -9305,12 +9283,21 @@ ii42_am_semantic_build_segment_source(
     ii42_am_semantic_segment_source *source_out
 )
 {
+    AttrNumber sort_attnums[2] = {1, 2};
+    Oid sort_operators[2];
+    Oid sort_collations[2] = {InvalidOid, InvalidOid};
+    bool nulls_first[2] = {false, false};
     ii42_am_semantic_lexical_index_reader reader;
     ii42_am_semantic_segment_source source;
+    TupleDesc sort_desc = NULL;
+    TupleTableSlot *input_slot = NULL;
+    TupleTableSlot *output_slot = NULL;
+    Tuplesortstate *sort = NULL;
     ii42_status status;
     size_t fingerprint_bytes = 0;
     size_t semantic_count;
     size_t semantic_cursor = 0;
+    size_t sorted_count = 0;
     MemoryContext old_context;
 
     if (builder == NULL || source_lexical_index == NULL ||
@@ -9387,31 +9374,43 @@ ii42_am_semantic_build_segment_source(
             fingerprint_bytes
         );
     }
+    MemoryContextSwitchTo(old_context);
+
     if (semantic_count > 0)
     {
-        size_t postings_bytes;
-
-        if (!ii42_am_checked_mul_size(
-                semantic_count,
-                sizeof(*source.postings),
-                &postings_bytes))
-        {
-            MemoryContextSwitchTo(old_context);
-            ii42_am_semantic_segment_source_release(&source);
-            ereport(
-                ERROR,
-                (errmsg("ii42 semantic posting map is too large"))
-            );
-        }
-        source.postings = malloc(postings_bytes);
-        if (source.postings == NULL)
-        {
-            MemoryContextSwitchTo(old_context);
-            ii42_am_semantic_segment_source_release(&source);
-            ereport(ERROR, (errmsg("out of memory")));
-        }
+        sort_desc = CreateTemplateTupleDesc(3);
+        TupleDescInitEntry(sort_desc, 1, "term_id", INT8OID, -1, 0);
+        TupleDescInitEntry(sort_desc, 2, "document_slot", INT8OID, -1, 0);
+        TupleDescInitEntry(sort_desc, 3, "impact", FLOAT4OID, -1, 0);
+        BlessTupleDesc(sort_desc);
+        input_slot = MakeSingleTupleTableSlot(sort_desc, &TTSOpsVirtual);
+        output_slot = MakeSingleTupleTableSlot(
+            sort_desc,
+            &TTSOpsMinimalTuple
+        );
+        get_sort_group_operators(
+            INT8OID,
+            true,
+            false,
+            false,
+            &sort_operators[0],
+            NULL,
+            NULL,
+            NULL
+        );
+        sort_operators[1] = sort_operators[0];
+        sort = tuplesort_begin_heap(
+            sort_desc,
+            2,
+            sort_attnums,
+            sort_operators,
+            sort_collations,
+            nulls_first,
+            work_mem,
+            NULL,
+            TUPLESORT_NONE
+        );
     }
-    MemoryContextSwitchTo(old_context);
 
     ii42_am_semantic_file_rewind(
         builder->doc_pairs,
@@ -9468,9 +9467,15 @@ ii42_am_semantic_build_segment_source(
                     (errmsg("ii42 semantic atom row is invalid"))
                 );
             }
-            source.postings[semantic_cursor].term_id = pair.atom_id;
-            source.postings[semantic_cursor].document_slot = doc_ord;
-            source.postings[semantic_cursor].impact = pair.impact;
+            ExecClearTuple(input_slot);
+            input_slot->tts_values[0] = Int64GetDatum((int64) pair.atom_id);
+            input_slot->tts_values[1] = Int64GetDatum((int64) doc_ord);
+            input_slot->tts_values[2] = Float4GetDatum(pair.impact);
+            input_slot->tts_isnull[0] = false;
+            input_slot->tts_isnull[1] = false;
+            input_slot->tts_isnull[2] = false;
+            ExecStoreVirtualTuple(input_slot);
+            tuplesort_puttupleslot(sort, input_slot);
             semantic_cursor++;
         }
     }
@@ -9486,13 +9491,75 @@ ii42_am_semantic_build_segment_source(
             (errmsg("ii42 semantic posting count diverged"))
         );
     }
-    if (semantic_count > 1)
+    if (semantic_count > 0)
     {
-        qsort(
+        old_context = MemoryContextSwitchTo(output_context);
+        source.postings = BufFileCreateTemp(false);
+        MemoryContextSwitchTo(old_context);
+        tuplesort_performsort(sort);
+        while (tuplesort_gettupleslot(
+            sort,
+            true,
+            false,
+            output_slot,
+            NULL
+        ))
+        {
+            bool term_isnull;
+            bool document_isnull;
+            bool impact_isnull;
+            Datum datum;
+            int64 term_id;
+            int64 document_slot;
+            float4 impact;
+            ii42_segment_semantic_posting posting;
+
+            datum = slot_getattr(output_slot, 1, &term_isnull);
+            term_id = term_isnull ? -1 : DatumGetInt64(datum);
+            datum = slot_getattr(output_slot, 2, &document_isnull);
+            document_slot = document_isnull
+                ? -1
+                : DatumGetInt64(datum);
+            datum = slot_getattr(output_slot, 3, &impact_isnull);
+            impact = impact_isnull ? 0.0f : DatumGetFloat4(datum);
+            if (term_id < 0 || (uint64) term_id > UINT32_MAX ||
+                document_slot < 0 ||
+                (uint64) document_slot >= doc_count ||
+                !isfinite(impact) || impact <= 0.0f ||
+                sorted_count >= semantic_count)
+            {
+                ii42_am_semantic_segment_source_release(&source);
+                ereport(
+                    ERROR,
+                    (errmsg("sorted ii42 semantic posting is invalid"))
+                );
+            }
+            posting.term_id = (uint32) term_id;
+            posting.document_slot = (uint32) document_slot;
+            posting.impact = impact;
+            BufFileWrite(source.postings, &posting, sizeof(posting));
+            sorted_count++;
+            ExecClearTuple(output_slot);
+        }
+        tuplesort_end(sort);
+        sort = NULL;
+        ExecDropSingleTupleTableSlot(input_slot);
+        input_slot = NULL;
+        ExecDropSingleTupleTableSlot(output_slot);
+        output_slot = NULL;
+        FreeTupleDesc(sort_desc);
+        sort_desc = NULL;
+        if (sorted_count != semantic_count)
+        {
+            ii42_am_semantic_segment_source_release(&source);
+            ereport(
+                ERROR,
+                (errmsg("sorted ii42 semantic posting count diverged"))
+            );
+        }
+        ii42_am_semantic_file_rewind(
             source.postings,
-            semantic_count,
-            sizeof(*source.postings),
-            ii42_am_semantic_segment_posting_cmp
+            "sorted semantic postings"
         );
     }
     source.posting_count = semantic_count;
@@ -19542,7 +19609,7 @@ compact_built:
             }
             if (segment_source.postings != NULL)
             {
-                free(segment_source.postings);
+                BufFileClose(segment_source.postings);
             }
             if (segment_source.input_fingerprints != NULL)
             {
@@ -19589,7 +19656,7 @@ compact_built:
             }
             if (segment_source.postings != NULL)
             {
-                free(segment_source.postings);
+                BufFileClose(segment_source.postings);
             }
             if (segment_source.input_fingerprints != NULL)
             {
@@ -19683,7 +19750,7 @@ compact_built:
         }
         if (segment_source.postings != NULL)
         {
-            free(segment_source.postings);
+            BufFileClose(segment_source.postings);
         }
         if (segment_source.input_fingerprints != NULL)
         {

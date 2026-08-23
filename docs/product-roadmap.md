@@ -249,15 +249,18 @@ itself.
 `CQ-3E` is now split at the actual ownership boundary instead of being treated
 as one allocator change. The first source-compatible slice introduces a
 term/document-sorted semantic reader for payload attachment. The full rebuild
-source sorts its existing semantic array in place and the publisher consumes
-that source through the reader, eliminating the second corpus-sized sortable
-posting copy. Incremental L0 publication retains the arbitrary-order array API.
-A byte-for-byte payload oracle plus malformed and short-stream tests protect
-the two interfaces. This slice alone does not close `CQ-3E`: the current
-initial publisher still retains one complete semantic source and complete
-payload arrays after attachment, so the final full-rebuild path must replace
-that source with a bounded sorted stream and eventually write page-addressable
-runs under the same manifest/WAL authority.
+source now transposes document-major output through PostgreSQL external
+`tuplesort` into a `BufFile` bounded by `work_mem`; the publisher consumes that
+sorted stream directly, eliminating both the corpus semantic source array and
+the second sortable copy. Incremental L0 publication retains the
+arbitrary-order array API. A byte-for-byte payload oracle plus malformed and
+short-stream tests protect the two interfaces. The staged PostgreSQL lifecycle
+passed all 63 gates, including fresh semantic build, CRUD, linked L0, exact
+BMP, filtered scope, `REINDEX`, cold restart, and memory plateau. This slice
+alone does not close `CQ-3E`: the current initial publisher still materializes
+complete lexical and combined payload arrays after attachment, so the final
+full-rebuild path must eventually write page-addressable runs from the sorted
+streams under the same manifest/WAL authority.
 
 The permanent Shadow qualification root contains 7,791,171 copied PubMed
 documents. Its isolated build selected the bounded builder because the

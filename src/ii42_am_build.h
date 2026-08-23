@@ -4,6 +4,7 @@
 #include "postgres.h"
 
 #include "common/relpath.h"
+#include "storage/buffile.h"
 #include "storage/itemptr.h"
 #include "utils/rel.h"
 
@@ -37,7 +38,7 @@ typedef struct ii42_am_rebuild_output
     ii42_index index;
     bool index_valid;
     bool segment_sae;
-    ii42_segment_semantic_posting *segment_semantic_postings;
+    BufFile *segment_semantic_postings;
     size_t segment_semantic_posting_count;
     uint8 *segment_semantic_input_fingerprints;
     size_t segment_semantic_input_fingerprint_count;
