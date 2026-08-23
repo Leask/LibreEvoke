@@ -752,10 +752,19 @@ TIDs, sortable pairs, key/slot arrays, and the 12-byte-per-entry serialized
 directory. The conservative floor is now 72 bytes per document and its native
 overflow test remains fail-closed. Scope publication is not hidden in that
 constant: its peak depends on distinct values, array fanout, dictionary bytes,
-and postings. The current scope builder materializes value/posting ownership
-and the serialized scope object together. A separate admission bound must use
-observable scope size/work or stream that object; treating it as another fixed
-per-document allowance would remain incorrect.
+and postings.
+
+That data-dependent scope gap is now closed without another fixed multiplier.
+The PostgreSQL builder writes one random-access `tuplesort`, makes a first pass
+to count distinct values, deduplicated postings, and dictionary bytes, then
+rescans the same sort and streams directly into the one final v5 scope object.
+It no longer retains per-value document arrays or a second serialized-values
+authority. Before allocating that object, the codec computes its exact byte
+size and compares it with the rebuild budget remaining after the bounded
+accelerator workspace estimate. An oversized scope returns
+`accelerator_scope_memory_budget`, leaves the exact root queryable, and follows
+the same reconciliation retry policy as the general accelerator-memory block.
+The reported maintenance estimate includes the exact required scope bytes.
 
 Bounded generation readiness now reports `scope_bytes` from the accelerator
 directory summary. This reads fixed root metadata rather than the scope object
@@ -767,11 +776,22 @@ heavy audit surface.
 Two representation-preserving peak reductions accompany that correction. The
 TID builder now sorts its pair array first, allocates key/slot arrays only for
 the verified visible count, and releases pairs before allocating serialized
-output. Scope construction now starts each distinct value's document list at
-one slot rather than sixteen and retains geometric growth for repeated values.
-This removes large unused capacity on high-cardinality metadata without
-changing value order, postings, collation behavior, scope bytes, or root
-authority. It does not close the data-dependent scope admission gap above.
+output. Scope construction now retains only the current distinct value while
+both passes preserve the prior C-collation ordering, per-document array
+deduplication, Unicode gram folding, postings, scope bytes, and root authority.
+Both scope and accelerator tuplesort descriptors are released explicitly on
+normal and error cleanup rather than relying on a surrounding worker memory
+context.
+
+The streamed scope slice passes the native byte oracle, PostgreSQL 18 PGXS
+build, all 308 Python contracts, product-convergence inventory, and a fresh
+staged real-model lifecycle with 64/64 gates. The lifecycle produced current
+scope v5, a 2,050-byte final scope object, exact filtered membership through
+CRUD/savepoint/abort, eventual semantic completion, cold restart, and bounded
+storage/backend RSS. A one-byte-short codec budget is rejected before
+allocation while preserving the exact required size. These checks close the
+scope materialization and admission defect; they do not replace the required
+production-sized `CQ-3E` phase/RSS evidence.
 
 The permanent Shadow query-qualification root reached 233,405 of 1,414,848
 heap blocks (16.50%) while healthy, with no build-log error. Its builder RSS

@@ -40275,7 +40275,11 @@ ii42_am_try_publish_converged_accelerator(
     ii42_segment_cow_result cow_result;
     ii42_segment_page_reuse_arena reuse_arena;
     volatile bool reader_fence_locked = false;
+    bool scope_memory_blocked = false;
+    bool prepared = false;
     bool defer_fsm_handoff = false;
+    uint64 scope_output_budget = UINT64_MAX;
+    uint64 scope_required_bytes = 0;
     ii42_am_accelerator_maintenance_outcome outcome =
         II42_AM_ACCELERATOR_MAINTENANCE_NONE;
     ii42_status status;
@@ -40334,6 +40338,11 @@ ii42_am_try_publish_converged_accelerator(
             *reason_out = "accelerator_memory_budget";
             goto accelerator_done;
         }
+        if (*budget_bytes_out != 0)
+        {
+            scope_output_budget = *budget_bytes_out -
+                *estimated_bytes_out;
+        }
         ii42_segment_pages_load_query_context(
             index_relation,
             &build_root,
@@ -40352,16 +40361,33 @@ ii42_am_try_publish_converged_accelerator(
         {
             goto accelerator_done;
         }
-        if (!ii42_am_prepare_converged_accelerator(
+        prepared = ii42_am_prepare_converged_accelerator(
                 index_relation,
                 &build_root,
                 &context,
                 &reuse_arena,
+                scope_output_budget,
                 &reader_fence_locked,
+                &scope_memory_blocked,
+                &scope_required_bytes,
                 &next_manifest,
-                &cow_result))
+                &cow_result
+            );
+        *estimated_bytes_out = ii42_u64_saturating_add(
+            *estimated_bytes_out,
+            scope_required_bytes
+        );
+        if (!prepared)
         {
-            *reason_out = "accelerator_reader_fence_busy";
+            if (scope_memory_blocked)
+            {
+                outcome = II42_AM_ACCELERATOR_MAINTENANCE_BLOCKED;
+                *reason_out = "accelerator_scope_memory_budget";
+            }
+            else
+            {
+                *reason_out = "accelerator_reader_fence_busy";
+            }
             goto accelerator_done;
         }
         defer_fsm_handoff = reader_fence_locked &&
@@ -41098,7 +41124,9 @@ ii42_am_maintenance_result_defers_to_reconcile(text *result)
     result_str = text_to_cstring(result);
     deferred =
         strstr(result_str, "maintained=false") != NULL &&
-        strstr(result_str, "reason=accelerator_memory_budget") != NULL;
+        (strstr(result_str, "reason=accelerator_memory_budget") != NULL ||
+         strstr(result_str, "reason=accelerator_scope_memory_budget") !=
+            NULL);
     pfree(result_str);
     return deferred;
 }

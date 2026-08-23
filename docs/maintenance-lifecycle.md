@@ -155,8 +155,8 @@ vocabulary selection, largest-term, bounded tuplesort, and publication
 workspace before streaming the sealed root. It reads one term at a time and
 spills the document transpose to PostgreSQL temporary files, so total corpus
 posting bytes are not resident. If the estimate exceeds the same maintenance
-budget it reports
-`accelerator_memory_budget`, leaves the exact root queryable, and relies on
+budget it reports `accelerator_memory_budget` or
+`accelerator_scope_memory_budget`, leaves the exact root queryable, and relies on
 normal periodic reconciliation rather than an immediate retry loop. Any root
 mutation clears the accelerator reference atomically. Later convergence may
 derive a replacement for the new root.

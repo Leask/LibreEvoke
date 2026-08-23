@@ -2342,6 +2342,7 @@ test_scope_roundtrip_and_validation(void)
     ii42_scope_header header;
     ii42_scope_column_entry column;
     ii42_scope_value_entry value;
+    ii42_scope_writer bounded_writer;
     uint8_t *bytes = NULL;
     uint8_t *corrupted = NULL;
     uint8_t *legacy = NULL;
@@ -2359,6 +2360,21 @@ test_scope_roundtrip_and_validation(void)
         &size
     ));
     ASSERT_TRUE(size > II42_SCOPE_HEADER_SIZE);
+    ii42_scope_writer_init(&bounded_writer);
+    ASSERT_TRUE(ii42_scope_writer_begin(
+        &bounded_writer,
+        authority,
+        3,
+        columns,
+        2,
+        3,
+        18,
+        5,
+        size - 1U
+    ) == II42_ERR_NOMEM);
+    ASSERT_TRUE(bounded_writer.bytes == NULL);
+    ASSERT_TRUE(bounded_writer.total_size == size);
+    ii42_scope_writer_free(&bounded_writer);
     ASSERT_STATUS_OK(ii42_scope_validate(bytes, size, authority));
     ASSERT_STATUS_OK(ii42_scope_header_deserialize(
         bytes,

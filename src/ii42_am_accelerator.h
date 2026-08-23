@@ -24,7 +24,10 @@ bool ii42_am_prepare_converged_accelerator(
     const ii42_segment_read_root *root,
     const ii42_segment_query_context *context,
     ii42_segment_page_reuse_arena *reuse_arena,
+    uint64 scope_output_budget,
     volatile bool *reader_fence_locked_out,
+    bool *memory_blocked_out,
+    uint64 *scope_required_bytes_out,
     ii42_segment_manifest *next_manifest,
     ii42_segment_cow_result *result_out
 );

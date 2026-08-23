@@ -1,6 +1,7 @@
 #ifndef II42_SCOPE_H
 #define II42_SCOPE_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -87,6 +88,59 @@ typedef struct ii42_scope_value_entry
     uint64_t postings_offset;
     uint32_t document_count;
 } ii42_scope_value_entry;
+
+typedef struct ii42_scope_writer
+{
+    uint8_t *bytes;
+    size_t total_size;
+    size_t column_bytes;
+    size_t dictionary_offset;
+    size_t dictionary_size;
+    size_t dictionary_cursor;
+    size_t gram_filter_offset;
+    size_t postings_offset;
+    size_t postings_size;
+    size_t postings_cursor;
+    uint32_t document_count;
+    uint32_t column_count;
+    uint32_t value_count;
+    uint32_t next_value;
+    uint32_t current_document_count;
+    uint32_t previous_document;
+    bool value_open;
+} ii42_scope_writer;
+
+void ii42_scope_writer_init(ii42_scope_writer *writer);
+
+ii42_status ii42_scope_writer_begin(
+    ii42_scope_writer *writer,
+    uint64_t source_authority_checksum,
+    uint32_t document_count,
+    const ii42_scope_column *columns,
+    uint32_t column_count,
+    uint32_t value_count,
+    size_t value_dictionary_size,
+    uint64_t posting_count,
+    size_t maximum_size
+);
+
+ii42_status ii42_scope_writer_start_value(
+    ii42_scope_writer *writer,
+    const ii42_scope_value *value
+);
+
+ii42_status ii42_scope_writer_append_document(
+    ii42_scope_writer *writer,
+    uint32_t document
+);
+
+ii42_status ii42_scope_writer_finish(
+    ii42_scope_writer *writer,
+    uint8_t **bytes_out,
+    size_t *size_out
+);
+
+void ii42_scope_writer_free(ii42_scope_writer *writer);
 
 ii42_status ii42_scope_serialize(
     uint64_t source_authority_checksum,

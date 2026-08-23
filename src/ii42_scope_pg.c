@@ -41,28 +41,18 @@ typedef struct ii42_scope_pg_value
     uint32 value_size;
     uint8 *gram_value;
     uint32 gram_value_size;
-    uint32 *documents;
-    uint32 document_count;
-    uint32 document_capacity;
 } ii42_scope_pg_value;
 
 static void
-ii42_scope_pg_values_free(
-    ii42_scope_pg_value *values,
-    uint32 value_count
-)
+ii42_scope_pg_value_free(ii42_scope_pg_value *value)
 {
-    if (values == NULL)
+    if (value == NULL)
     {
         return;
     }
-    for (uint32 value = 0; value < value_count; value++)
-    {
-        free(values[value].value);
-        free(values[value].gram_value);
-        free(values[value].documents);
-    }
-    free(values);
+    free(value->value);
+    free(value->gram_value);
+    memset(value, 0, sizeof(*value));
 }
 
 static void
@@ -105,7 +95,7 @@ ii42_scope_pg_put_value(
     slot->tts_values[0] = Int32GetDatum((int32) column_index);
     slot->tts_values[1] = Int32GetDatum((int32) kind);
     slot->tts_values[2] = PointerGetDatum(text_value);
-    slot->tts_values[3] = Int32GetDatum((int32) document_id);
+    slot->tts_values[3] = Int64GetDatum((int64) document_id);
     for (uint32 attribute = 0; attribute < 4; attribute++)
     {
         slot->tts_isnull[attribute] = false;
@@ -118,105 +108,50 @@ ii42_scope_pg_put_value(
     return II42_OK;
 }
 
-static ii42_status
-ii42_scope_pg_append_document(
-    ii42_scope_pg_value *value,
-    uint32 document_id
+static bool
+ii42_scope_pg_value_matches(
+    const ii42_scope_pg_value *value,
+    uint32 column_index,
+    uint8 kind,
+    const uint8 *bytes,
+    uint32 size
 )
 {
-    uint32 capacity;
-    uint32 *documents;
-
-    if (value->document_count > 0 &&
-        value->documents[value->document_count - 1U] == document_id)
-    {
-        return II42_OK;
-    }
-    if (value->document_count == value->document_capacity)
-    {
-        capacity = value->document_capacity == 0
-            ? 1
-            : value->document_capacity <= UINT32_MAX / 2U
-                ? value->document_capacity * 2U
-                : UINT32_MAX;
-        if (capacity <= value->document_capacity ||
-            (uint64) capacity * sizeof(*documents) > SIZE_MAX)
-        {
-            return II42_ERR_RANGE;
-        }
-        documents = realloc(
-            value->documents,
-            (size_t) capacity * sizeof(*documents)
-        );
-        if (documents == NULL)
-        {
-            return II42_ERR_NOMEM;
-        }
-        value->documents = documents;
-        value->document_capacity = capacity;
-    }
-    value->documents[value->document_count++] = document_id;
-    return II42_OK;
+    return value != NULL && value->value != NULL &&
+        value->column_index == column_index && value->kind == kind &&
+        value->value_size == size &&
+        (size == 0 || memcmp(value->value, bytes, size) == 0);
 }
 
 static ii42_status
-ii42_scope_pg_start_value(
-    ii42_scope_pg_value **values,
-    uint32 *value_count,
-    uint32 *value_capacity,
+ii42_scope_pg_value_set(
+    ii42_scope_pg_value *value,
     uint32 column_index,
     uint8 kind,
-    const uint8 *value,
-    uint32 value_size,
-    ii42_scope_pg_value **value_out
+    const uint8 *bytes,
+    uint32 size
 )
 {
-    ii42_scope_pg_value *resized;
-    ii42_scope_pg_value *entry;
-    uint32 capacity;
+    uint8 *copy;
 
-    if (*value_count == *value_capacity)
+    if (value == NULL || (size > 0 && bytes == NULL))
     {
-        capacity = *value_capacity == 0
-            ? 64
-            : *value_capacity <= UINT32_MAX / 2U
-                ? *value_capacity * 2U
-                : UINT32_MAX;
-        if (capacity <= *value_capacity ||
-            (uint64) capacity * sizeof(*resized) > SIZE_MAX)
-        {
-            return II42_ERR_RANGE;
-        }
-        resized = realloc(
-            *values,
-            (size_t) capacity * sizeof(*resized)
-        );
-        if (resized == NULL)
-        {
-            return II42_ERR_NOMEM;
-        }
-        memset(
-            resized + *value_capacity,
-            0,
-            (size_t) (capacity - *value_capacity) * sizeof(*resized)
-        );
-        *values = resized;
-        *value_capacity = capacity;
+        return II42_ERR_INVALID;
     }
-    entry = &(*values)[(*value_count)++];
-    entry->column_index = column_index;
-    entry->kind = kind;
-    entry->value_size = value_size;
-    entry->value = malloc(value_size == 0 ? 1U : value_size);
-    if (entry->value == NULL)
+    copy = malloc(size == 0 ? 1U : size);
+    if (copy == NULL)
     {
         return II42_ERR_NOMEM;
     }
-    if (value_size > 0)
+    if (size > 0)
     {
-        memcpy(entry->value, value, value_size);
+        memcpy(copy, bytes, size);
     }
-    *value_out = entry;
+    ii42_scope_pg_value_free(value);
+    value->column_index = column_index;
+    value->kind = kind;
+    value->value = copy;
+    value->value_size = size;
     return II42_OK;
 }
 
@@ -308,6 +243,8 @@ ii42_scope_build_for_index(
     const ItemPointerData *document_tids,
     uint32 document_count,
     uint64 source_authority_checksum,
+    size_t maximum_size,
+    size_t *required_size_out,
     uint8 **bytes_out,
     size_t *size_out
 )
@@ -329,10 +266,13 @@ ii42_scope_build_for_index(
     Tuplesortstate *sort = NULL;
     ii42_scope_pg_column *columns = NULL;
     ii42_scope_column *serialized_columns = NULL;
-    ii42_scope_pg_value *values = NULL;
-    ii42_scope_value *serialized_values = NULL;
+    ii42_scope_pg_value current_value = {0};
+    ii42_scope_writer writer;
+    size_t value_dictionary_size = 0;
+    uint64 posting_count = 0;
     uint32 value_count = 0;
-    uint32 value_capacity = 0;
+    uint32 previous_document = 0;
+    bool have_current_value = false;
     uint32 key_count;
     uint32 total_count;
     uint32 column_count;
@@ -340,13 +280,15 @@ ii42_scope_build_for_index(
 
     if (index_relation == NULL || index_relation->rd_index == NULL ||
         document_tids == NULL || document_count == 0 ||
-        source_authority_checksum == 0 || bytes_out == NULL ||
-        size_out == NULL)
+        source_authority_checksum == 0 || required_size_out == NULL ||
+        bytes_out == NULL || size_out == NULL)
     {
         return II42_ERR_INVALID;
     }
     *bytes_out = NULL;
     *size_out = 0;
+    *required_size_out = 0;
+    ii42_scope_writer_init(&writer);
     key_count = index_relation->rd_index->indnkeyatts;
     total_count = index_relation->rd_index->indnatts;
     if (total_count < key_count)
@@ -436,7 +378,7 @@ ii42_scope_build_for_index(
     TupleDescInitEntry(sort_desc, 1, "scope_column", INT4OID, -1, 0);
     TupleDescInitEntry(sort_desc, 2, "scope_kind", INT4OID, -1, 0);
     TupleDescInitEntry(sort_desc, 3, "scope_value", TEXTOID, -1, 0);
-    TupleDescInitEntry(sort_desc, 4, "document_id", INT4OID, -1, 0);
+    TupleDescInitEntry(sort_desc, 4, "document_id", INT8OID, -1, 0);
     BlessTupleDesc(sort_desc);
     input_slot = MakeSingleTupleTableSlot(sort_desc, &TTSOpsVirtual);
     output_slot = MakeSingleTupleTableSlot(sort_desc, &TTSOpsMinimalTuple);
@@ -461,7 +403,16 @@ ii42_scope_build_for_index(
         NULL,
         NULL
     );
-    sort_operators[3] = sort_operators[0];
+    get_sort_group_operators(
+        INT8OID,
+        true,
+        false,
+        false,
+        &sort_operators[3],
+        NULL,
+        NULL,
+        NULL
+    );
     sort = tuplesort_begin_heap(
         sort_desc,
         4,
@@ -471,7 +422,7 @@ ii42_scope_build_for_index(
         nulls_first,
         Min(maintenance_work_mem, II42_SCOPE_SORT_MEMORY_MAX_KB),
         NULL,
-        TUPLESORT_NONE
+        TUPLESORT_RANDOMACCESS
     );
 
     heap_slot = table_slot_create(heap_relation, NULL);
@@ -594,10 +545,9 @@ ii42_scope_build_for_index(
         Datum value_datum;
         text *text_value;
         const uint8 *value_bytes;
+        Size raw_value_size;
         uint32 value_size;
-        ii42_scope_pg_value *current = value_count == 0
-            ? NULL
-            : &values[value_count - 1U];
+        bool new_value;
 
         column = (uint32) DatumGetInt32(
             slot_getattr(output_slot, 1, &is_null[0])
@@ -606,7 +556,7 @@ ii42_scope_build_for_index(
             slot_getattr(output_slot, 2, &is_null[1])
         );
         value_datum = slot_getattr(output_slot, 3, &is_null[2]);
-        document = (uint32) DatumGetInt32(
+        document = (uint32) DatumGetInt64(
             slot_getattr(output_slot, 4, &is_null[3])
         );
         if (is_null[0] || is_null[1] || is_null[2] || is_null[3] ||
@@ -617,33 +567,73 @@ ii42_scope_build_for_index(
         }
         text_value = DatumGetTextPP(value_datum);
         value_bytes = (const uint8 *) VARDATA_ANY(text_value);
-        value_size = VARSIZE_ANY_EXHDR(text_value);
-        if (current == NULL || current->column_index != column ||
-            current->kind != kind || current->value_size != value_size ||
-            (value_size > 0 &&
-             memcmp(current->value, value_bytes, value_size) != 0))
+        raw_value_size = VARSIZE_ANY_EXHDR(text_value);
+        if (raw_value_size > UINT32_MAX)
         {
-            status = ii42_scope_pg_start_value(
-                &values,
-                &value_count,
-                &value_capacity,
+            if ((Pointer) text_value != DatumGetPointer(value_datum))
+            {
+                pfree(text_value);
+            }
+            status = II42_ERR_RANGE;
+            goto cleanup;
+        }
+        value_size = (uint32) raw_value_size;
+        new_value = !have_current_value ||
+            !ii42_scope_pg_value_matches(
+                &current_value,
                 column,
                 kind,
                 value_bytes,
-                value_size,
-                &current
+                value_size
             );
-            if (status != II42_OK)
+        if (new_value)
+        {
+            if (value_count == UINT32_MAX ||
+                value_dictionary_size > SIZE_MAX - value_size ||
+                posting_count == UINT64_MAX)
             {
-                goto cleanup;
+                status = II42_ERR_RANGE;
             }
-            if (columns[column].serialized.value_count == 0)
+            else
             {
-                columns[column].serialized.first_value = value_count - 1U;
+                status = ii42_scope_pg_value_set(
+                    &current_value,
+                    column,
+                    kind,
+                    value_bytes,
+                    value_size
+                );
             }
-            columns[column].serialized.value_count++;
+            if (status == II42_OK)
+            {
+                if (columns[column].serialized.value_count == 0)
+                {
+                    columns[column].serialized.first_value = value_count;
+                }
+                columns[column].serialized.value_count++;
+                value_dictionary_size += value_size;
+                value_count++;
+                posting_count++;
+                previous_document = document;
+                have_current_value = true;
+            }
         }
-        status = ii42_scope_pg_append_document(current, document);
+        else if (document != previous_document)
+        {
+            if (document < previous_document || posting_count == UINT64_MAX)
+            {
+                status = II42_ERR_FORMAT;
+            }
+            else
+            {
+                posting_count++;
+                previous_document = document;
+            }
+        }
+        if ((Pointer) text_value != DatumGetPointer(value_datum))
+        {
+            pfree(text_value);
+        }
         if (status != II42_OK)
         {
             goto cleanup;
@@ -673,11 +663,7 @@ ii42_scope_build_for_index(
         }
     }
     serialized_columns = calloc(column_count, sizeof(*serialized_columns));
-    serialized_values = calloc(
-        value_count == 0 ? 1U : value_count,
-        sizeof(*serialized_values)
-    );
-    if (serialized_columns == NULL || serialized_values == NULL)
+    if (serialized_columns == NULL)
     {
         status = II42_ERR_NOMEM;
         goto cleanup;
@@ -686,36 +672,145 @@ ii42_scope_build_for_index(
     {
         serialized_columns[column] = columns[column].serialized;
     }
-    for (uint32 value = 0; value < value_count; value++)
-    {
-        serialized_values[value].column_index = values[value].column_index;
-        serialized_values[value].kind = values[value].kind;
-        serialized_values[value].value = values[value].value;
-        serialized_values[value].value_size = values[value].value_size;
-        status = ii42_scope_pg_prepare_gram_value(
-            &columns[values[value].column_index],
-            &values[value],
-            &serialized_values[value]
-        );
-        if (status != II42_OK)
-        {
-            goto cleanup;
-        }
-        serialized_values[value].documents = values[value].documents;
-        serialized_values[value].document_count =
-            values[value].document_count;
-    }
-    status = ii42_scope_serialize(
+    status = ii42_scope_writer_begin(
+        &writer,
         source_authority_checksum,
         document_count,
         serialized_columns,
         column_count,
-        serialized_values,
         value_count,
-        bytes_out,
-        size_out
+        value_dictionary_size,
+        posting_count,
+        maximum_size
     );
+    *required_size_out = writer.total_size;
+    if (status != II42_OK)
+    {
+        goto cleanup;
+    }
+    ii42_scope_pg_value_free(&current_value);
+    have_current_value = false;
+    previous_document = 0;
+    tuplesort_rescan(sort);
+    while (tuplesort_gettupleslot(
+        sort,
+        true,
+        false,
+        output_slot,
+        NULL
+    ))
+    {
+        bool is_null[4];
+        uint32 column;
+        uint8 kind;
+        uint32 document;
+        Datum value_datum;
+        text *text_value;
+        const uint8 *value_bytes;
+        Size raw_value_size;
+        uint32 value_size;
+        bool new_value;
 
+        column = (uint32) DatumGetInt32(
+            slot_getattr(output_slot, 1, &is_null[0])
+        );
+        kind = (uint8) DatumGetInt32(
+            slot_getattr(output_slot, 2, &is_null[1])
+        );
+        value_datum = slot_getattr(output_slot, 3, &is_null[2]);
+        document = (uint32) DatumGetInt64(
+            slot_getattr(output_slot, 4, &is_null[3])
+        );
+        if (is_null[0] || is_null[1] || is_null[2] || is_null[3] ||
+            column >= column_count || document >= document_count)
+        {
+            status = II42_ERR_FORMAT;
+            goto cleanup;
+        }
+        text_value = DatumGetTextPP(value_datum);
+        value_bytes = (const uint8 *) VARDATA_ANY(text_value);
+        raw_value_size = VARSIZE_ANY_EXHDR(text_value);
+        if (raw_value_size > UINT32_MAX)
+        {
+            if ((Pointer) text_value != DatumGetPointer(value_datum))
+            {
+                pfree(text_value);
+            }
+            status = II42_ERR_RANGE;
+            goto cleanup;
+        }
+        value_size = (uint32) raw_value_size;
+        new_value = !have_current_value ||
+            !ii42_scope_pg_value_matches(
+                &current_value,
+                column,
+                kind,
+                value_bytes,
+                value_size
+            );
+        if (new_value)
+        {
+            ii42_scope_value serialized = {0};
+
+            status = ii42_scope_pg_value_set(
+                &current_value,
+                column,
+                kind,
+                value_bytes,
+                value_size
+            );
+            if (status == II42_OK)
+            {
+                serialized.column_index = column;
+                serialized.kind = kind;
+                serialized.value = current_value.value;
+                serialized.value_size = current_value.value_size;
+                status = ii42_scope_pg_prepare_gram_value(
+                    &columns[column],
+                    &current_value,
+                    &serialized
+                );
+            }
+            if (status == II42_OK)
+            {
+                status = ii42_scope_writer_start_value(
+                    &writer,
+                    &serialized
+                );
+            }
+            if (status == II42_OK)
+            {
+                previous_document = document;
+                have_current_value = true;
+            }
+        }
+        if (status == II42_OK &&
+            (new_value || document != previous_document))
+        {
+            if (!new_value && document < previous_document)
+            {
+                status = II42_ERR_FORMAT;
+            }
+            else
+            {
+                status = ii42_scope_writer_append_document(
+                    &writer,
+                    document
+                );
+                previous_document = document;
+            }
+        }
+        if ((Pointer) text_value != DatumGetPointer(value_datum))
+        {
+            pfree(text_value);
+        }
+        if (status != II42_OK)
+        {
+            goto cleanup;
+        }
+        ExecClearTuple(output_slot);
+    }
+    status = ii42_scope_writer_finish(&writer, bytes_out, size_out);
 cleanup:
     if (sort != NULL)
     {
@@ -733,13 +828,17 @@ cleanup:
     {
         ExecDropSingleTupleTableSlot(heap_slot);
     }
+    if (sort_desc != NULL)
+    {
+        FreeTupleDesc(sort_desc);
+    }
     if (heap_relation != NULL)
     {
         table_close(heap_relation, AccessShareLock);
     }
-    free(serialized_values);
+    ii42_scope_writer_free(&writer);
     free(serialized_columns);
-    ii42_scope_pg_values_free(values, value_count);
+    ii42_scope_pg_value_free(&current_value);
     ii42_scope_pg_columns_free(columns, column_count);
     if (status != II42_OK)
     {

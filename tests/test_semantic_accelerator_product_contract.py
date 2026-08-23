@@ -393,3 +393,26 @@ def test_scope_format_upgrade_uses_existing_maintenance_lifecycle() -> None:
     assert '#define II42_SCOPE_CURRENT_VERSION 5U' in SCOPE_HEADER
     assert 'ii42_scope_header_is_current(&scope_header)' in AM
     assert 'ii42_segment_pages_open_semantic_accelerator_scope(' in AM
+
+
+def test_scope_publication_has_exact_memory_admission() -> None:
+    accelerator = (
+        ROOT / 'src' / 'ii42_am_accelerator.c'
+    ).read_text(encoding='utf-8')
+
+    for required in (
+        'scope_output_budget,',
+        '&scope_required_size,',
+        '*scope_required_bytes_out = scope_required_size;',
+        'scope_required_size > scope_output_budget',
+        '*memory_blocked_out = true;',
+    ):
+        assert required in accelerator
+    for required in (
+        'scope_output_budget = *budget_bytes_out -',
+        '*estimated_bytes_out = ii42_u64_saturating_add(',
+        'scope_required_bytes',
+        'reason_out = "accelerator_scope_memory_budget";',
+        '"reason=accelerator_scope_memory_budget"',
+    ):
+        assert required in AM

@@ -1428,6 +1428,10 @@ cleanup:
     {
         ExecDropSingleTupleTableSlot(output_slot);
     }
+    if (sort_desc != NULL)
+    {
+        FreeTupleDesc(sort_desc);
+    }
     free(document_lengths);
     free(unavailable_documents);
     free(document_frequencies);
@@ -1774,7 +1778,10 @@ ii42_am_prepare_converged_accelerator(
     const ii42_segment_read_root *root,
     const ii42_segment_query_context *context,
     ii42_segment_page_reuse_arena *reuse_arena,
+    uint64 scope_output_budget,
     volatile bool *reader_fence_locked_out,
+    bool *memory_blocked_out,
+    uint64 *scope_required_bytes_out,
     ii42_segment_manifest *next_manifest,
     ii42_segment_cow_result *result_out
 )
@@ -1784,10 +1791,12 @@ ii42_am_prepare_converged_accelerator(
     ii42_status status;
     Oid scope_heap_oid = InvalidOid;
     volatile bool scope_heap_locked = false;
+    size_t scope_required_size = 0;
     bool prepared = false;
 
     if (index_relation == NULL || root == NULL || context == NULL ||
         reuse_arena == NULL || reader_fence_locked_out == NULL ||
+        memory_blocked_out == NULL || scope_required_bytes_out == NULL ||
         next_manifest == NULL || result_out == NULL ||
         root->root_id != context->root.root_id ||
         !ii42_segment_object_ref_equal(
@@ -1801,6 +1810,8 @@ ii42_am_prepare_converged_accelerator(
         return false;
     }
     *reader_fence_locked_out = false;
+    *memory_blocked_out = false;
+    *scope_required_bytes_out = 0;
     ii42_am_accelerator_source_init(&source);
     PG_TRY();
     {
@@ -1861,13 +1872,24 @@ ii42_am_prepare_converged_accelerator(
             source.document_tids,
             source.document_count,
             source.authority_checksum,
+            scope_output_budget > SIZE_MAX
+                ? SIZE_MAX
+                : (size_t) scope_output_budget,
+            &scope_required_size,
             &source.scope_bytes,
             &source.scope_size
         );
+        *scope_required_bytes_out = scope_required_size;
         if (scope_heap_locked)
         {
             UnlockRelationOid(scope_heap_oid, AccessShareLock);
             scope_heap_locked = false;
+        }
+        if (status == II42_ERR_NOMEM &&
+            scope_required_size > scope_output_budget)
+        {
+            *memory_blocked_out = true;
+            goto accelerator_done;
         }
         if (status != II42_OK)
         {

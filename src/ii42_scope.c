@@ -176,43 +176,80 @@ ii42_scope_add_value_grams(
     }
 }
 
+void
+ii42_scope_writer_init(ii42_scope_writer *writer)
+{
+    if (writer != NULL)
+    {
+        memset(writer, 0, sizeof(*writer));
+    }
+}
+
+void
+ii42_scope_writer_free(ii42_scope_writer *writer)
+{
+    if (writer == NULL)
+    {
+        return;
+    }
+    free(writer->bytes);
+    ii42_scope_writer_init(writer);
+}
+
+static ii42_status
+ii42_scope_writer_close_value(ii42_scope_writer *writer)
+{
+    uint8_t *entry;
+
+    if (!writer->value_open)
+    {
+        return II42_OK;
+    }
+    if (writer->current_document_count == 0)
+    {
+        return II42_ERR_FORMAT;
+    }
+    entry = writer->bytes + II42_SCOPE_HEADER_SIZE + writer->column_bytes +
+        (size_t) (writer->next_value - 1U) * II42_SCOPE_VALUE_ENTRY_SIZE;
+    ii42_scope_write_u32(entry + 24, writer->current_document_count);
+    writer->value_open = false;
+    writer->current_document_count = 0;
+    writer->previous_document = 0;
+    return II42_OK;
+}
+
 ii42_status
-ii42_scope_serialize(
+ii42_scope_writer_begin(
+    ii42_scope_writer *writer,
     uint64_t source_authority_checksum,
     uint32_t document_count,
     const ii42_scope_column *columns,
     uint32_t column_count,
-    const ii42_scope_value *values,
     uint32_t value_count,
-    uint8_t **bytes_out,
-    size_t *size_out
+    size_t value_dictionary_size,
+    uint64_t posting_count,
+    size_t maximum_size
 )
 {
-    size_t column_bytes;
     size_t value_bytes;
-    size_t dictionary_size = 0;
     size_t gram_filter_size;
-    size_t postings_size = 0;
-    size_t dictionary_offset;
-    size_t gram_filter_offset;
-    size_t postings_offset;
     size_t total_size;
-    uint8_t *bytes;
+    size_t dictionary_size = value_dictionary_size;
     size_t dictionary_cursor = 0;
-    size_t postings_cursor = 0;
+    size_t postings_size;
 
-    if (source_authority_checksum == 0 || document_count == 0 ||
+    if (writer == NULL || writer->bytes != NULL ||
+        source_authority_checksum == 0 || document_count == 0 ||
         columns == NULL || column_count == 0 ||
-        (value_count > 0 && values == NULL) ||
-        bytes_out == NULL || size_out == NULL)
+        (value_count == 0 && posting_count != 0) ||
+        posting_count > SIZE_MAX / sizeof(uint32_t))
     {
         return II42_ERR_INVALID;
     }
-    *bytes_out = NULL;
-    *size_out = 0;
-    column_bytes = (size_t) column_count * II42_SCOPE_COLUMN_ENTRY_SIZE;
+    writer->column_bytes =
+        (size_t) column_count * II42_SCOPE_COLUMN_ENTRY_SIZE;
     value_bytes = (size_t) value_count * II42_SCOPE_VALUE_ENTRY_SIZE;
-    if (column_bytes / II42_SCOPE_COLUMN_ENTRY_SIZE != column_count ||
+    if (writer->column_bytes / II42_SCOPE_COLUMN_ENTRY_SIZE != column_count ||
         (value_count > 0 &&
          value_bytes / II42_SCOPE_VALUE_ENTRY_SIZE != value_count))
     {
@@ -233,149 +270,88 @@ ii42_scope_serialize(
 
         if (input->index_attribute == 0 || input->heap_attribute <= 0 ||
             input->type_oid == 0 || input->name == NULL ||
-            input->name_size == 0 ||
-            input->first_value > value_count ||
+            input->name_size == 0 || input->first_value > value_count ||
             input->value_count > value_count - input->first_value ||
             (column > 0 &&
              columns[column - 1U].index_attribute >=
                 input->index_attribute) ||
+            (column == 0 && input->first_value != 0) ||
+            (column > 0 && input->first_value !=
+                columns[column - 1U].first_value +
+                    columns[column - 1U].value_count) ||
+            (column + 1U == column_count &&
+             input->first_value + input->value_count != value_count) ||
             !ii42_scope_add_size(&dictionary_size, input->name_size))
         {
             return II42_ERR_FORMAT;
         }
     }
-    for (uint32_t value = 0; value < value_count; value++)
+    if (dictionary_size > UINT32_MAX)
     {
-        const ii42_scope_value *input = &values[value];
-        uint64_t posting_bytes =
-            (uint64_t) input->document_count * sizeof(uint32_t);
-
-        if (input->column_index >= column_count ||
-            (input->value_size > 0 && input->value == NULL) ||
-            (input->gram_value_size > 0 && input->gram_value == NULL) ||
-            input->documents == NULL ||
-            input->document_count == 0 ||
-            (input->kind != II42_SCOPE_VALUE_SCALAR &&
-             input->kind != II42_SCOPE_VALUE_ARRAY_ELEMENT) ||
-            !ii42_scope_add_size(&dictionary_size, input->value_size) ||
-            posting_bytes > SIZE_MAX ||
-            !ii42_scope_add_size(
-                &postings_size,
-                (size_t) posting_bytes
-            ))
-        {
-            return II42_ERR_FORMAT;
-        }
-        for (uint32_t document = 0;
-             document < input->document_count;
-             document++)
-        {
-            if (input->documents[document] >= document_count ||
-                (document > 0 &&
-                 input->documents[document - 1U] >=
-                    input->documents[document]))
-            {
-                return II42_ERR_FORMAT;
-            }
-        }
-        if (value > 0)
-        {
-            const ii42_scope_value *previous = &values[value - 1U];
-            int comparison = 0;
-
-            if (previous->column_index == input->column_index &&
-                previous->kind == input->kind)
-            {
-                size_t common = previous->value_size < input->value_size
-                    ? previous->value_size
-                    : input->value_size;
-
-                comparison = memcmp(previous->value, input->value, common);
-                if (comparison == 0)
-                {
-                    comparison = previous->value_size < input->value_size
-                        ? -1
-                        : previous->value_size > input->value_size;
-                }
-            }
-            if (previous->column_index > input->column_index ||
-                (previous->column_index == input->column_index &&
-                 previous->kind > input->kind) ||
-                (previous->column_index == input->column_index &&
-                 previous->kind == input->kind && comparison >= 0))
-            {
-                return II42_ERR_FORMAT;
-            }
-        }
+        return II42_ERR_RANGE;
     }
-    for (uint32_t column = 0; column < column_count; column++)
-    {
-        const ii42_scope_column *input = &columns[column];
-
-        for (uint32_t value = input->first_value;
-             value < input->first_value + input->value_count;
-             value++)
-        {
-            if (values[value].column_index != column)
-            {
-                return II42_ERR_FORMAT;
-            }
-        }
-        if ((column == 0 && input->first_value != 0) ||
-            (column > 0 && input->first_value !=
-                columns[column - 1U].first_value +
-                columns[column - 1U].value_count) ||
-            (column + 1U == column_count &&
-             input->first_value + input->value_count != value_count))
-        {
-            return II42_ERR_FORMAT;
-        }
-    }
+    postings_size = (size_t) posting_count * sizeof(uint32_t);
     total_size = II42_SCOPE_HEADER_SIZE;
-    if (!ii42_scope_add_size(&total_size, column_bytes) ||
+    if (!ii42_scope_add_size(&total_size, writer->column_bytes) ||
         !ii42_scope_add_size(&total_size, value_bytes))
     {
         return II42_ERR_RANGE;
     }
-    dictionary_offset = total_size;
+    writer->dictionary_offset = total_size;
     if (!ii42_scope_add_size(&total_size, dictionary_size))
     {
         return II42_ERR_RANGE;
     }
-    gram_filter_offset = total_size;
+    writer->gram_filter_offset = total_size;
     if (!ii42_scope_add_size(&total_size, gram_filter_size))
     {
         return II42_ERR_RANGE;
     }
-    postings_offset = total_size;
+    writer->postings_offset = total_size;
     if (!ii42_scope_add_size(&total_size, postings_size))
     {
         return II42_ERR_RANGE;
     }
-    bytes = calloc(total_size, 1);
-    if (bytes == NULL)
+    writer->total_size = total_size;
+    if (total_size > maximum_size)
     {
         return II42_ERR_NOMEM;
     }
-    ii42_scope_write_u32(bytes + 0, II42_SCOPE_MAGIC);
-    ii42_scope_write_u16(bytes + 4, II42_SCOPE_VERSION);
-    ii42_scope_write_u16(bytes + 6, II42_SCOPE_HEADER_SIZE);
-    ii42_scope_write_u16(bytes + 8, II42_SCOPE_COLUMN_ENTRY_SIZE);
-    ii42_scope_write_u16(bytes + 10, II42_SCOPE_VALUE_ENTRY_SIZE);
-    ii42_scope_write_u16(bytes + 12, II42_SCOPE_GRAM_BLOCK_VALUES);
-    ii42_scope_write_u16(bytes + 14, II42_SCOPE_GRAM_FILTER_BYTES);
-    ii42_scope_write_u64(bytes + 16, source_authority_checksum);
-    ii42_scope_write_u32(bytes + 24, document_count);
-    ii42_scope_write_u32(bytes + 28, column_count);
-    ii42_scope_write_u32(bytes + 32, value_count);
-    ii42_scope_write_u64(bytes + 40, dictionary_offset);
-    ii42_scope_write_u64(bytes + 48, dictionary_size);
-    ii42_scope_write_u64(bytes + 56, postings_offset);
-    ii42_scope_write_u64(bytes + 64, postings_size);
+    writer->bytes = calloc(total_size, 1);
+    if (writer->bytes == NULL)
+    {
+        return II42_ERR_NOMEM;
+    }
+    writer->dictionary_size = dictionary_size;
+    writer->postings_size = postings_size;
+    writer->document_count = document_count;
+    writer->column_count = column_count;
+    writer->value_count = value_count;
+    ii42_scope_write_u32(writer->bytes + 0, II42_SCOPE_MAGIC);
+    ii42_scope_write_u16(writer->bytes + 4, II42_SCOPE_VERSION);
+    ii42_scope_write_u16(writer->bytes + 6, II42_SCOPE_HEADER_SIZE);
+    ii42_scope_write_u16(
+        writer->bytes + 8,
+        II42_SCOPE_COLUMN_ENTRY_SIZE
+    );
+    ii42_scope_write_u16(writer->bytes + 10, II42_SCOPE_VALUE_ENTRY_SIZE);
+    ii42_scope_write_u16(writer->bytes + 12, II42_SCOPE_GRAM_BLOCK_VALUES);
+    ii42_scope_write_u16(writer->bytes + 14, II42_SCOPE_GRAM_FILTER_BYTES);
+    ii42_scope_write_u64(writer->bytes + 16, source_authority_checksum);
+    ii42_scope_write_u32(writer->bytes + 24, document_count);
+    ii42_scope_write_u32(writer->bytes + 28, column_count);
+    ii42_scope_write_u32(writer->bytes + 32, value_count);
+    ii42_scope_write_u64(
+        writer->bytes + 40,
+        writer->dictionary_offset
+    );
+    ii42_scope_write_u64(writer->bytes + 48, writer->dictionary_size);
+    ii42_scope_write_u64(writer->bytes + 56, writer->postings_offset);
+    ii42_scope_write_u64(writer->bytes + 64, writer->postings_size);
     for (uint32_t column = 0; column < column_count; column++)
     {
         const ii42_scope_column *input = &columns[column];
-        uint8_t *entry = bytes + II42_SCOPE_HEADER_SIZE +
+        uint8_t *entry = writer->bytes + II42_SCOPE_HEADER_SIZE +
             (size_t) column * II42_SCOPE_COLUMN_ENTRY_SIZE;
 
         ii42_scope_write_u16(entry + 0, input->index_attribute);
@@ -389,69 +365,273 @@ ii42_scope_serialize(
         ii42_scope_write_u32(entry + 28, input->first_value);
         ii42_scope_write_u32(entry + 32, input->value_count);
         memcpy(
-            bytes + dictionary_offset + dictionary_cursor,
+            writer->bytes + writer->dictionary_offset + dictionary_cursor,
             input->name,
             input->name_size
         );
         dictionary_cursor += input->name_size;
     }
+    writer->dictionary_cursor = dictionary_cursor;
+    return II42_OK;
+}
+
+ii42_status
+ii42_scope_writer_start_value(
+    ii42_scope_writer *writer,
+    const ii42_scope_value *value
+)
+{
+    ii42_status status;
+    uint8_t *entry;
+    const uint8_t *gram_value;
+    uint32_t gram_value_size;
+    uint8_t *column_entry;
+    uint32_t first_value;
+    uint32_t column_value_count;
+
+    if (writer == NULL || writer->bytes == NULL || value == NULL ||
+        writer->next_value >= writer->value_count ||
+        value->column_index >= writer->column_count ||
+        (value->value_size > 0 && value->value == NULL) ||
+        (value->gram_value_size > 0 && value->gram_value == NULL) ||
+        (value->kind != II42_SCOPE_VALUE_SCALAR &&
+         value->kind != II42_SCOPE_VALUE_ARRAY_ELEMENT) ||
+        writer->dictionary_cursor > writer->dictionary_size ||
+        value->value_size >
+            writer->dictionary_size - writer->dictionary_cursor)
+    {
+        return II42_ERR_INVALID;
+    }
+    status = ii42_scope_writer_close_value(writer);
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    column_entry = writer->bytes + II42_SCOPE_HEADER_SIZE +
+        (size_t) value->column_index * II42_SCOPE_COLUMN_ENTRY_SIZE;
+    first_value = ii42_scope_read_u32(column_entry + 28);
+    column_value_count = ii42_scope_read_u32(column_entry + 32);
+    if (writer->next_value < first_value ||
+        writer->next_value - first_value >= column_value_count)
+    {
+        return II42_ERR_FORMAT;
+    }
+    if (writer->next_value > 0)
+    {
+        uint8_t *previous_entry = writer->bytes + II42_SCOPE_HEADER_SIZE +
+            writer->column_bytes +
+            (size_t) (writer->next_value - 1U) *
+                II42_SCOPE_VALUE_ENTRY_SIZE;
+        uint32_t previous_column = ii42_scope_read_u32(previous_entry + 0);
+        uint8_t previous_kind = previous_entry[4];
+        uint32_t previous_offset = ii42_scope_read_u32(previous_entry + 8);
+        uint32_t previous_size = ii42_scope_read_u32(previous_entry + 12);
+        const uint8_t *previous_value = writer->bytes +
+            writer->dictionary_offset + previous_offset;
+        size_t common = previous_size < value->value_size
+            ? previous_size
+            : value->value_size;
+        int comparison = 0;
+
+        if (previous_column == value->column_index &&
+            previous_kind == value->kind)
+        {
+            comparison = common == 0
+                ? 0
+                : memcmp(previous_value, value->value, common);
+            if (comparison == 0)
+            {
+                comparison = previous_size < value->value_size
+                    ? -1
+                    : previous_size > value->value_size;
+            }
+        }
+        if (previous_column > value->column_index ||
+            (previous_column == value->column_index &&
+             previous_kind > value->kind) ||
+            (previous_column == value->column_index &&
+             previous_kind == value->kind && comparison >= 0))
+        {
+            return II42_ERR_FORMAT;
+        }
+    }
+    entry = writer->bytes + II42_SCOPE_HEADER_SIZE + writer->column_bytes +
+        (size_t) writer->next_value * II42_SCOPE_VALUE_ENTRY_SIZE;
+    ii42_scope_write_u32(entry + 0, value->column_index);
+    entry[4] = value->kind;
+    ii42_scope_write_u32(
+        entry + 8,
+        (uint32_t) writer->dictionary_cursor
+    );
+    ii42_scope_write_u32(entry + 12, value->value_size);
+    ii42_scope_write_u64(entry + 16, writer->postings_cursor);
+    if (value->value_size > 0)
+    {
+        memcpy(
+            writer->bytes + writer->dictionary_offset +
+                writer->dictionary_cursor,
+            value->value,
+            value->value_size
+        );
+        gram_value = value->gram_value == NULL
+            ? value->value
+            : value->gram_value;
+        gram_value_size = value->gram_value == NULL
+            ? value->value_size
+            : value->gram_value_size;
+        ii42_scope_add_value_grams(
+            writer->bytes + writer->gram_filter_offset +
+                ((size_t) writer->next_value /
+                    II42_SCOPE_GRAM_BLOCK_VALUES) *
+                    II42_SCOPE_GRAM_FILTER_BYTES,
+            gram_value,
+            gram_value_size,
+            value->gram_value != NULL
+        );
+    }
+    writer->dictionary_cursor += value->value_size;
+    writer->next_value++;
+    writer->value_open = true;
+    return II42_OK;
+}
+
+ii42_status
+ii42_scope_writer_append_document(
+    ii42_scope_writer *writer,
+    uint32_t document
+)
+{
+    if (writer == NULL || writer->bytes == NULL || !writer->value_open ||
+        document >= writer->document_count ||
+        (writer->current_document_count > 0 &&
+         writer->previous_document >= document) ||
+        writer->postings_cursor > writer->postings_size ||
+        writer->postings_size - writer->postings_cursor < sizeof(uint32_t))
+    {
+        return II42_ERR_FORMAT;
+    }
+    ii42_scope_write_u32(
+        writer->bytes + writer->postings_offset + writer->postings_cursor,
+        document
+    );
+    writer->postings_cursor += sizeof(uint32_t);
+    writer->previous_document = document;
+    writer->current_document_count++;
+    return II42_OK;
+}
+
+ii42_status
+ii42_scope_writer_finish(
+    ii42_scope_writer *writer,
+    uint8_t **bytes_out,
+    size_t *size_out
+)
+{
+    ii42_status status;
+
+    if (writer == NULL || writer->bytes == NULL || bytes_out == NULL ||
+        size_out == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    *bytes_out = NULL;
+    *size_out = 0;
+    status = ii42_scope_writer_close_value(writer);
+    if (status != II42_OK || writer->next_value != writer->value_count ||
+        writer->dictionary_cursor != writer->dictionary_size ||
+        writer->postings_cursor != writer->postings_size)
+    {
+        return status == II42_OK ? II42_ERR_FORMAT : status;
+    }
+    ii42_scope_write_u64(
+        writer->bytes + II42_SCOPE_CHECKSUM_OFFSET,
+        ii42_scope_checksum(writer->bytes, writer->total_size)
+    );
+    *bytes_out = writer->bytes;
+    *size_out = writer->total_size;
+    writer->bytes = NULL;
+    ii42_scope_writer_init(writer);
+    return II42_OK;
+}
+
+ii42_status
+ii42_scope_serialize(
+    uint64_t source_authority_checksum,
+    uint32_t document_count,
+    const ii42_scope_column *columns,
+    uint32_t column_count,
+    const ii42_scope_value *values,
+    uint32_t value_count,
+    uint8_t **bytes_out,
+    size_t *size_out
+)
+{
+    ii42_scope_writer writer;
+    size_t value_dictionary_size = 0;
+    uint64_t posting_count = 0;
+    ii42_status status;
+
+    if (source_authority_checksum == 0 || document_count == 0 ||
+        columns == NULL || column_count == 0 ||
+        (value_count > 0 && values == NULL) ||
+        bytes_out == NULL || size_out == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    *bytes_out = NULL;
+    *size_out = 0;
     for (uint32_t value = 0; value < value_count; value++)
     {
         const ii42_scope_value *input = &values[value];
-        uint8_t *entry = bytes + II42_SCOPE_HEADER_SIZE + column_bytes +
-            (size_t) value * II42_SCOPE_VALUE_ENTRY_SIZE;
 
-        ii42_scope_write_u32(entry + 0, input->column_index);
-        entry[4] = input->kind;
-        ii42_scope_write_u32(entry + 8, (uint32_t) dictionary_cursor);
-        ii42_scope_write_u32(entry + 12, input->value_size);
-        ii42_scope_write_u64(entry + 16, postings_cursor);
-        ii42_scope_write_u32(entry + 24, input->document_count);
-        if (input->value_size > 0)
-        {
-            const uint8_t *gram_value = input->gram_value == NULL
-                ? input->value
-                : input->gram_value;
-            uint32_t gram_value_size = input->gram_value == NULL
-                ? input->value_size
-                : input->gram_value_size;
-
-            memcpy(
-                bytes + dictionary_offset + dictionary_cursor,
-                input->value,
+        if ((input->value_size > 0 && input->value == NULL) ||
+            input->documents == NULL || input->document_count == 0 ||
+            !ii42_scope_add_size(
+                &value_dictionary_size,
                 input->value_size
-            );
-            ii42_scope_add_value_grams(
-                bytes + gram_filter_offset +
-                    ((size_t) value / II42_SCOPE_GRAM_BLOCK_VALUES) *
-                        II42_SCOPE_GRAM_FILTER_BYTES,
-                gram_value,
-                gram_value_size,
-                input->gram_value != NULL
-            );
+            ) ||
+            posting_count >
+                UINT64_MAX - (uint64_t) input->document_count)
+        {
+            return II42_ERR_FORMAT;
         }
-        dictionary_cursor += input->value_size;
+        posting_count += input->document_count;
+    }
+    ii42_scope_writer_init(&writer);
+    status = ii42_scope_writer_begin(
+        &writer,
+        source_authority_checksum,
+        document_count,
+        columns,
+        column_count,
+        value_count,
+        value_dictionary_size,
+        posting_count,
+        SIZE_MAX
+    );
+    for (uint32_t value = 0;
+         status == II42_OK && value < value_count;
+         value++)
+    {
+        const ii42_scope_value *input = &values[value];
+
+        status = ii42_scope_writer_start_value(&writer, input);
         for (uint32_t document = 0;
-             document < input->document_count;
+             status == II42_OK && document < input->document_count;
              document++)
         {
-            ii42_scope_write_u32(
-                bytes + postings_offset + postings_cursor,
+            status = ii42_scope_writer_append_document(
+                &writer,
                 input->documents[document]
             );
-            postings_cursor += sizeof(uint32_t);
         }
     }
-    if (dictionary_cursor != dictionary_size ||
-        postings_cursor != postings_size)
+    if (status == II42_OK)
     {
-        free(bytes);
-        return II42_ERR_FORMAT;
+        status = ii42_scope_writer_finish(&writer, bytes_out, size_out);
     }
-    ii42_scope_write_u64(bytes + 72, ii42_scope_checksum(bytes, total_size));
-    *bytes_out = bytes;
-    *size_out = total_size;
-    return II42_OK;
+    ii42_scope_writer_free(&writer);
+    return status;
 }
 
 ii42_status
