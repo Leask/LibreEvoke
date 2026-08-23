@@ -341,6 +341,69 @@ def test_sha256_file_reads_complete_payload(tmp_path: Path) -> None:
     ).hexdigest()
 
 
+def test_sql_input_manifest_binds_optional_normal_probe(
+    tmp_path: Path,
+) -> None:
+    paths = {
+        name: tmp_path / f'{name}.sql'
+        for name in ('setup', 'run', 'compare', 'normal_probe')
+    }
+    for name, path in paths.items():
+        path.write_text(f'SELECT {name!r};\n', encoding='utf-8')
+    args = Namespace(
+        setup_sql=paths['setup'],
+        run_sql=paths['run'],
+        compare_sql=paths['compare'],
+        normal_probe_sql=paths['normal_probe'],
+    )
+
+    inputs = MODULE.sql_input_manifest(args)
+
+    assert set(inputs) == {'setup', 'run', 'compare', 'normal_probe'}
+    for name, path in paths.items():
+        assert inputs[name] == {
+            'path': str(path),
+            'sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
+        }
+
+
+def test_validate_args_rejects_missing_normal_probe(
+    tmp_path: Path,
+) -> None:
+    binary = tmp_path / 'ii42.so'
+    setup_sql = tmp_path / 'setup.sql'
+    run_sql = tmp_path / 'run.sql'
+    compare_sql = tmp_path / 'compare.sql'
+    for path in (binary, setup_sql, run_sql, compare_sql):
+        path.write_bytes(b'input')
+    socket_dir = tmp_path / 'socket'
+    socket_dir.mkdir()
+    args = Namespace(
+        port=56544,
+        command_timeout_seconds=60,
+        qualified_index='bench.docs_idx',
+        server_options=[],
+        data_dir=tmp_path,
+        postgres_user=pwd.getpwuid(os.getuid()).pw_name,
+        socket_dir=socket_dir,
+        baseline_binary=binary,
+        candidate_binary=binary,
+        library_targets=[],
+        setup_sql=setup_sql,
+        run_sql=run_sql,
+        compare_sql=compare_sql,
+        normal_probe_sql=tmp_path / 'missing.sql',
+        guard_pid_file=None,
+    )
+
+    try:
+        MODULE.validate_args(args)
+    except FileNotFoundError as exc:
+        assert exc.filename == str(tmp_path / 'missing.sql')
+    else:
+        raise AssertionError('missing normal probe SQL was accepted')
+
+
 def test_data_directory_owner_accepts_matching_os_user(tmp_path: Path) -> None:
     account = pwd.getpwuid(os.getuid())
     args = Namespace(

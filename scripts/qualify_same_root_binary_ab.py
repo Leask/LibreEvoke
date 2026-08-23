@@ -512,6 +512,23 @@ def validate_file(path: Path, label: str) -> Path:
     return resolved
 
 
+def sql_input_manifest(args: argparse.Namespace) -> dict[str, dict[str, str]]:
+    inputs = {
+        'setup': args.setup_sql,
+        'run': args.run_sql,
+        'compare': args.compare_sql,
+    }
+    if args.normal_probe_sql is not None:
+        inputs['normal_probe'] = args.normal_probe_sql
+    return {
+        name: {
+            'path': str(path),
+            'sha256': sha256_file(path),
+        }
+        for name, path in inputs.items()
+    }
+
+
 def assert_data_directory_owner(args: argparse.Namespace) -> None:
     try:
         postgres_account = pwd.getpwnam(args.postgres_user)
@@ -558,6 +575,11 @@ def validate_args(args: argparse.Namespace) -> None:
     args.setup_sql = validate_file(args.setup_sql, 'setup SQL')
     args.run_sql = validate_file(args.run_sql, 'run SQL')
     args.compare_sql = validate_file(args.compare_sql, 'compare SQL')
+    if args.normal_probe_sql is not None:
+        args.normal_probe_sql = validate_file(
+            args.normal_probe_sql,
+            'normal probe SQL',
+        )
     if args.guard_pid_file is not None:
         args.guard_pid_file = Path(
             os.path.abspath(args.guard_pid_file.expanduser())
@@ -623,20 +645,7 @@ def main() -> int:
             'path': str(Path(__file__).resolve()),
             'sha256': sha256_file(Path(__file__).resolve()),
         },
-        'sql_inputs': {
-            'setup': {
-                'path': str(args.setup_sql),
-                'sha256': sha256_file(args.setup_sql),
-            },
-            'run': {
-                'path': str(args.run_sql),
-                'sha256': sha256_file(args.run_sql),
-            },
-            'compare': {
-                'path': str(args.compare_sql),
-                'sha256': sha256_file(args.compare_sql),
-            },
-        },
+        'sql_inputs': sql_input_manifest(args),
         'data_dir': str(args.data_dir),
         'socket_dir': str(args.socket_dir),
         'port': args.port,

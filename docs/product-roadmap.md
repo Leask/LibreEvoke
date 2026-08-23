@@ -749,6 +749,13 @@ transpose results and reset-safe route traces. These controls produce the
 missing owner matrix; forced results still cannot promote a product route by
 themselves.
 
+The qualification evidence contract also treats the normal-route probe as an
+immutable experiment input. The runner must resolve it as a regular file before
+stopping PostgreSQL and must record its path and SHA-256 beside setup, run, and
+comparison SQL in the manifest. A missing, replaced, or unbound probe cannot be
+used to close the `CQ-3A` owner matrix. This is a harness-integrity correction;
+it does not change route selection or scoring behavior.
+
 Architectural decision: filtering must be a first-class input to the scorer,
 not a post-filter over a global ranked prefix. The current exact-BMP product
 slice implements that interface with root-stable document membership, allowed
@@ -1236,6 +1243,16 @@ artifacts, requires the matrix extension version to match `BUILD-INFO`, and
 records the source commit, package fingerprint, model manifest, and model id.
 Rollback remains available without package evidence so a broken release can be
 reverted even when the candidate package is no longer readable.
+
+Matrix contract v5 now fails closed when the measured environment disables
+maintenance or forces either hidden diagnostic query route. It records and
+requires a positive maintenance-worker limit,
+`ii42.test_disable_semantic_accelerator = off`, and
+`ii42.test_filtered_forward_route = auto`. Promotion and finalization also
+re-read the live generation and require current scope metadata immediately
+before each catalog action. Diagnostic isolation remains valid for the
+same-root binary A/B harness, but its output cannot substitute for a normal
+runtime qualification matrix.
 
 Clean immutable macOS and Linux candidate packages now bind commit
 `db03e4d1b5cd48d66996dd80c0b0aaf30c31f0f4`, ONNX Runtime 1.26.0, and model
