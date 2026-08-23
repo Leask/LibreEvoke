@@ -969,6 +969,23 @@ def test_include_scope_filter_uses_same_root_and_exact_fallback() -> None:
     ) in segment_pages
 
 
+def test_minor_only_fold_entries_are_materialized() -> None:
+    pages = (
+        ROOT / 'src' / 'ii42_segment_pages.c'
+    ).read_text(encoding='utf-8')
+    start = pages.index('\nii42_segment_collect_fold_entries(')
+    end = pages.index(
+        '\nstatic uint32\nii42_segment_fold_group_count(',
+        start,
+    )
+    collect = pages[start:end]
+
+    assert 'if (coverage == 0)' not in collect
+    assert 'if (coverage != 0)' in collect
+    assert 'states[term_id].neutral_minor_coverage != 0' in collect
+    assert 'if (entry_count != entry_capacity)' in collect
+
+
 def test_scope_ilike_work_limit_is_exposed_in_query_trace() -> None:
     header = (ROOT / 'src' / 'ii42_filter.h').read_text(encoding='utf-8')
     filter_source = (

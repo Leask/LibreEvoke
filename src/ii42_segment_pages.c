@@ -14518,6 +14518,7 @@ ii42_segment_collect_fold_entries(
 {
     ii42_segment_fold_ref_entry *entries = NULL;
     uint32 entry_count = 0;
+    uint32 entry_capacity;
 
     if (states == NULL || entries_out == NULL ||
         entry_count_out == NULL)
@@ -14545,7 +14546,8 @@ ii42_segment_collect_fold_entries(
     {
         return II42_OK;
     }
-    entries = calloc(entry_count, sizeof(*entries));
+    entry_capacity = entry_count;
+    entries = calloc(entry_capacity, sizeof(*entries));
     if (entries == NULL)
     {
         return II42_ERR_NOMEM;
@@ -14557,16 +14559,15 @@ ii42_segment_collect_fold_entries(
             ? states[term_id].impact_coverage
             : states[term_id].neutral_coverage;
 
-        if (coverage == 0)
+        if (coverage != 0)
         {
-            continue;
+            entries[entry_count].ref = impact
+                ? states[term_id].impact_ref
+                : states[term_id].neutral_ref;
+            entries[entry_count].term_id = term_id;
+            entries[entry_count].minor = false;
+            entry_count++;
         }
-        entries[entry_count].ref = impact
-            ? states[term_id].impact_ref
-            : states[term_id].neutral_ref;
-        entries[entry_count].term_id = term_id;
-        entries[entry_count].minor = false;
-        entry_count++;
         if (!impact && states[term_id].neutral_minor_coverage != 0)
         {
             entries[entry_count].ref =
@@ -14575,6 +14576,11 @@ ii42_segment_collect_fold_entries(
             entries[entry_count].minor = true;
             entry_count++;
         }
+    }
+    if (entry_count != entry_capacity)
+    {
+        free(entries);
+        return II42_ERR_FORMAT;
     }
     qsort(
         entries,
@@ -14697,6 +14703,11 @@ ii42_segment_pages_load_term_folds(
     uint32 impact_bundle_count;
     uint32 bundle_count = 0;
     uint32 bundle_index = 0;
+    uint32 failure_term_id = UINT32_MAX;
+    uint32 failure_run_index = UINT32_MAX;
+    const char *failure_stage = "none";
+    ii42_segment_object_ref failure_ref = {0};
+    bool failure_ref_present = false;
     ii42_status status = II42_OK;
 
     if (snapshot->term_fold_states == NULL)
@@ -14793,6 +14804,10 @@ ii42_segment_pages_load_term_folds(
         );
         if (status != II42_OK)
         {
+            failure_stage = "neutral_bundle_read";
+            failure_term_id = neutral_entries[entry_index].term_id;
+            failure_ref = neutral_entries[entry_index].ref;
+            failure_ref_present = true;
             break;
         }
         for (uint32 group_index = entry_index;
@@ -14831,6 +14846,9 @@ ii42_segment_pages_load_term_folds(
             }
             if (status != II42_OK || run_index == first_run)
             {
+                failure_stage = "neutral_run_mapping";
+                failure_term_id = term_id;
+                failure_run_index = run_index;
                 status = II42_ERR_FORMAT;
                 break;
             }
@@ -14901,6 +14919,10 @@ ii42_segment_pages_load_term_folds(
         );
         if (status != II42_OK)
         {
+            failure_stage = "impact_bundle_read";
+            failure_term_id = impact_entries[entry_index].term_id;
+            failure_ref = impact_entries[entry_index].ref;
+            failure_ref_present = true;
             ii42_term_fold_bundle_free(&bundle);
             break;
         }
@@ -14926,6 +14948,9 @@ ii42_segment_pages_load_term_folds(
                 bundle.statistics_epoch !=
                     state->impact_statistics_epoch)
             {
+                failure_stage = "impact_run_mapping";
+                failure_term_id = term_id;
+                failure_run_index = run_index;
                 status = II42_ERR_FORMAT;
                 break;
             }
@@ -14956,13 +14981,49 @@ ii42_segment_pages_load_term_folds(
     free(impact_entries);
     if (status == II42_OK && bundle_index != bundle_count)
     {
+        failure_stage = "bundle_count";
         status = II42_ERR_FORMAT;
     }
     if (status != II42_OK)
     {
-        ii42_segment_pages_report_codec_error(
-            "term fold closure",
-            status
+        ereport(
+            ERROR,
+            (errmsg(
+                "invalid ii42 term fold closure object: %s",
+                ii42_strerror(status)
+            ),
+             errdetail(
+                "stage=%s term_id=%u run_index=%u "
+                "bundles=%u/%u neutral_entries=%u impact_entries=%u "
+                "ref_kind=%u ref_start=%u ref_pages=%u ref_id=%llu "
+                "ref_owner=%llu ref_bytes=%llu ref_checksum=%llu",
+                failure_stage,
+                failure_term_id,
+                failure_run_index,
+                bundle_index,
+                bundle_count,
+                neutral_entry_count,
+                impact_entry_count,
+                failure_ref_present ? failure_ref.object_kind : 0,
+                failure_ref_present ? failure_ref.start_block : 0,
+                failure_ref_present ? failure_ref.page_count : 0,
+                (unsigned long long) (
+                    failure_ref_present ? failure_ref.object_id : 0
+                ),
+                (unsigned long long) (
+                    failure_ref_present
+                        ? failure_ref.owner_manifest_id
+                        : 0
+                ),
+                (unsigned long long) (
+                    failure_ref_present ? failure_ref.object_bytes : 0
+                ),
+                (unsigned long long) (
+                    failure_ref_present
+                        ? failure_ref.object_checksum
+                        : 0
+                )
+            ))
         );
     }
 }

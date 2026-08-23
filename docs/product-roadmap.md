@@ -1563,6 +1563,20 @@ the CA chunk stress root, and a controlled cold OS page-cache panel remain
 release gates. A future cold-page improvement must remain worker-owned; it
 must not reintroduce synchronous query-side projection construction.
 
+The production restart also exposed two small roots whose initial fold still
+contained semantic BMP subformat v1 while the only product reader accepts v2.
+Their shallow readiness state remained healthy, but deep fold attachment failed
+and prevented the preload scheduler from reaching lower-priority roots. Raw
+page inspection confirmed intact page envelopes and checksums; this was stale
+publication format, not page reuse corruption. Rebuilding the 18,981-document
+TX title root and 1,381-document system-chunk root with the current binary took
+23.5 and 7.3 seconds. Both then passed complete closure audit and entered shared
+resident state. No v1 reader was added. The fold catalog collector also now
+materializes a minor-only neutral fold instead of leaving its counted slot
+uninitialized, and attachment errors retain the failing term, run, object
+reference, and stage. This keeps obsolete or malformed folds fail-closed and
+actionable without adding a compatibility lifecycle.
+
 #### CQ-5: Restore PostgreSQL metadata planning health
 
 - [x] Run targeted `ANALYZE` on the Commons filter columns and confirm normal
