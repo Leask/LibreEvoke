@@ -2066,6 +2066,70 @@ is absent or stale. The representation is promoted only if it is bit-identical
 and materially beats the best forward route on the full root. Otherwise it is
 rejected and planner micro-tuning remains stopped.
 
+The full-root result also narrows that representation requirement. Compacting
+the current exact-bound references alone is insufficient: the exact route still
+performed roughly 0.57--0.88 million canonical record reads after pruning most
+blocks. The next oracle must therefore target the score authority used by the
+product forward executors, not only the exact fallback. It derives query-
+independent, sign-aware per-term block bounds from the existing quantized
+forward rows, intersects the filter before row decode, and scores competitive
+blocks through the unchanged forward-row scorer. Direct and transpose output
+remain the oracle; exact BMP remains a fallback and diagnostic authority.
+
+This work follows a strict representation gate rather than another route-
+threshold loop:
+
+1. Run a read-only `b8`/`b16` forward-bound oracle on the 20,000-document
+   synthetic root and the 57,638-document FIQA root before any publication
+   change. Report bound entries and bytes, allowed and
+   competitive blocks, rows, row bytes, and postings. The projected exact
+   format uses a delta-varint block identifier plus a conservative float32
+   positive maximum per term/block; query weights remain nonnegative, while
+   signed document contributions are bounded by that positive maximum.
+2. Require the pruned result to contain the complete direct/transpose top-k and
+   require at least a 50% reduction in row/posting work for the 2.5% filter.
+   Bound metadata plus selected row bytes must be lower than the measured
+   direct-row bytes.
+3. Only after that gate passes, publish the chosen projection under the current
+   accelerator root and worker lifecycle. The product format may use adaptive
+   fine blocks or a hierarchy when `b16` is too loose; it must not add another
+   root, worker, WAL stream, or score authority.
+4. Qualify the resulting format on the full root for exact output, broad and
+   selective latency, concurrency, cancellation, RSS, restart, and repeated
+   accelerator publication.
+
+If the forward-bound oracle fails the reduction or storage gate, CQ-3 stops at
+v7 and does not resume global factor, threshold, cache-window, or exact-bound
+micro-tuning. The next research boundary would then be a different posting
+layout, not another planner constant.
+
+The read-only oracle produced a deliberately mixed result. On the synthetic
+20,000-document root, both `b8` and `b16` retained 100% of allowed row and
+posting work for all three query shapes at 2.5% selectivity. This is a useful
+hard-case rejection: block bounds cannot replace direct rows globally, and a
+product route must decline the new executor when projected metadata plus
+selected rows do not beat direct-row bytes.
+
+On the 57,638-document FIQA root, `b8` retained the complete quantized
+forward-score top-50 for all three query shapes while reducing 2.5%-filter
+posting work to 30.0%, 34.4%, and 31.7%, and row bytes to 29.6%, 34.0%, and
+31.4%. Projected query-term bound bytes plus selected row bytes remained below
+the measured direct-row bytes in every case. `b16` retained 53.5--61.9% of
+posting work and failed the 50% reduction gate for all three queries, so it is
+rejected. These results admit only an exact `b8` executor with a measured
+direct-row fallback; they do not yet qualify its total publication size or
+full-root latency. Raw evidence is retained in
+`docs/performance/data/raw/commons-query-readiness-2026-08-21/`
+`cq3-forward-bound-20k-v1.json` and `cq3-forward-bound-fiqa-v1.json`.
+
+The admitted executor is not allowed to use the oracle's final kth score.
+It must accumulate query-local block upper bounds, process allowed blocks in
+descending bound order, score documents with the unchanged forward scorer,
+and stop only when the next conservative bound is below the live kth score.
+This makes the pruning exact rather than result-informed. The publication
+gate additionally requires total bound bytes and build RSS to remain bounded;
+query-local savings alone are insufficient.
+
 A live four-session, two-wave smoke against Shadow's small system-chunk scope
 completed all eight requests with zero predicate violations and no residual
 benchmark sessions. Every backend selected `accelerator_block_major`; warm p50

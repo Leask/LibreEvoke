@@ -873,6 +873,7 @@ Datum ii42_test_query_term_page_native(PG_FUNCTION_ARGS);
 Datum ii42_test_query_term_page_native_topk(PG_FUNCTION_ARGS);
 Datum ii42_test_query_page_native_topk(PG_FUNCTION_ARGS);
 Datum ii42_test_query_block_cost(PG_FUNCTION_ARGS);
+Datum ii42_test_query_forward_bound_cost(PG_FUNCTION_ARGS);
 Datum ii42_test_query_page_native_l0_topk(PG_FUNCTION_ARGS);
 Datum ii42_test_query_context_page_native(PG_FUNCTION_ARGS);
 Datum ii42_test_query_lexicon_page_native(PG_FUNCTION_ARGS);
@@ -37488,6 +37489,255 @@ ii42_test_query_block_cost(PG_FUNCTION_ARGS)
     PG_FINALLY();
     {
         ii42_am_test_query_block_cost_cleanup_free(cleanup);
+        pfree(cleanup);
+    }
+    PG_END_TRY();
+    PG_RETURN_DATUM(result);
+}
+
+typedef struct ii42_am_test_forward_bound_cost_cleanup
+{
+    Relation index_relation;
+    ii42_segment_query_context context;
+    uint32 *query_ids;
+    float *query_weights;
+    uint8 *allowed_document_bitmap;
+    ii42_page_query_filter filter;
+} ii42_am_test_forward_bound_cost_cleanup;
+
+static void
+ii42_am_test_forward_bound_cost_cleanup_free(
+    ii42_am_test_forward_bound_cost_cleanup *cleanup
+)
+{
+    if (cleanup == NULL)
+    {
+        return;
+    }
+    if (cleanup->query_ids != NULL)
+    {
+        pfree(cleanup->query_ids);
+        cleanup->query_ids = NULL;
+    }
+    if (cleanup->query_weights != NULL)
+    {
+        pfree(cleanup->query_weights);
+        cleanup->query_weights = NULL;
+    }
+    if (cleanup->allowed_document_bitmap != NULL)
+    {
+        pfree(cleanup->allowed_document_bitmap);
+        cleanup->allowed_document_bitmap = NULL;
+    }
+    ii42_segment_query_context_free(&cleanup->context);
+    if (cleanup->index_relation != NULL)
+    {
+        index_close(cleanup->index_relation, AccessShareLock);
+        cleanup->index_relation = NULL;
+    }
+}
+
+PG_FUNCTION_INFO_V1(ii42_test_query_forward_bound_cost);
+Datum
+ii42_test_query_forward_bound_cost(PG_FUNCTION_ARGS)
+{
+    Oid index_oid;
+    ArrayType *query_array;
+    ArrayType *weight_array;
+    ArrayType *filter_array;
+    int32 requested_k;
+    ii42_am_test_forward_bound_cost_cleanup *cleanup;
+    ii42_page_query_forward_bound_audit audit;
+    ii42_am_meta_page meta;
+    ii42_segment_read_root root;
+    size_t query_len = 0;
+    StringInfoData json;
+    Datum result = (Datum) 0;
+
+    if (PG_ARGISNULL(0) || PG_ARGISNULL(1) || PG_ARGISNULL(2) ||
+        PG_ARGISNULL(4))
+    {
+        ereport(ERROR, (errmsg("invalid ii42 forward-bound request")));
+    }
+    index_oid = PG_GETARG_OID(0);
+    query_array = PG_GETARG_ARRAYTYPE_P(1);
+    weight_array = PG_GETARG_ARRAYTYPE_P(2);
+    filter_array = PG_ARGISNULL(3)
+        ? NULL
+        : PG_GETARG_ARRAYTYPE_P(3);
+    requested_k = PG_GETARG_INT32(4);
+
+    if (!superuser())
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                errmsg("ii42 forward-bound probe is superuser-only")
+            )
+        );
+    }
+    if (requested_k <= 0)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 forward-bound request")));
+    }
+    cleanup = palloc0(sizeof(*cleanup));
+    memset(&audit, 0, sizeof(audit));
+    ii42_segment_query_context_init(&cleanup->context);
+    ii42_init_reloptions();
+
+    PG_TRY();
+    {
+        ii42_status status;
+
+        cleanup->index_relation = index_open(index_oid, AccessShareLock);
+        ii42_am_require_index_relation(cleanup->index_relation);
+        ii42_am_read_meta(cleanup->index_relation, &meta);
+        if (!ii42_am_meta_uses_convergent_segment_storage(&meta) ||
+            ii42_am_segment_read_root_from_meta(&meta, &root) != II42_OK)
+        {
+            ereport(
+                ERROR,
+                (errmsg("forward-bound probe requires v3 storage"))
+            );
+        }
+        ii42_segment_pages_load_query_context(
+            cleanup->index_relation,
+            &root,
+            &cleanup->context
+        );
+        ii42_am_read_weighted_query_arrays(
+            query_array,
+            weight_array,
+            &cleanup->query_ids,
+            &cleanup->query_weights,
+            &query_len
+        );
+        if (filter_array != NULL)
+        {
+            ii42_am_read_document_filter(
+                filter_array,
+                cleanup->context.root.next_document_slot,
+                &cleanup->allowed_document_bitmap,
+                &cleanup->filter
+            );
+            cleanup->filter.live_membership_verified = true;
+        }
+        status = ii42_page_query_forward_bound_audit_run(
+            cleanup->index_relation,
+            &cleanup->context,
+            filter_array == NULL ? NULL : &cleanup->filter,
+            cleanup->query_ids,
+            cleanup->query_weights,
+            query_len,
+            (size_t) requested_k,
+            &audit
+        );
+        if (status != II42_OK)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg("failed to audit ii42 forward bounds"),
+                    errdetail(
+                        "Audit failed at stage %u: %s.",
+                        audit.failure_stage,
+                        ii42_strerror(status)
+                    )
+                )
+            );
+        }
+
+        initStringInfo(&json);
+        appendStringInfo(
+            &json,
+            "{\"document_count\":\"" UINT64_FORMAT "\","
+            "\"allowed_document_count\":\"" UINT64_FORMAT "\","
+            "\"forward_chunk_count\":\"" UINT64_FORMAT "\","
+            "\"forward_object_bytes\":\"" UINT64_FORMAT "\","
+            "\"query_term_count\":%u,\"topk_count\":%u,"
+            "\"k\":%d,\"kth_score\":%.9g,\"levels\":[",
+            audit.document_count,
+            audit.allowed_document_count,
+            audit.forward_chunk_count,
+            audit.forward_object_bytes,
+            audit.query_term_count,
+            audit.topk_count,
+            requested_k,
+            (double) audit.kth_score
+        );
+        for (size_t level_index = 0;
+             level_index < II42_PAGE_QUERY_FORWARD_BOUND_LEVEL_COUNT;
+             level_index++)
+        {
+            const ii42_page_query_forward_bound_level *level =
+                &audit.levels[level_index];
+            double document_fraction = level->allowed_documents == 0
+                ? 0.0
+                : (double) level->competitive_documents /
+                    (double) level->allowed_documents;
+            double posting_fraction = level->allowed_postings == 0
+                ? 0.0
+                : (double) level->competitive_postings /
+                    (double) level->allowed_postings;
+            double row_byte_fraction = level->allowed_row_bytes == 0
+                ? 0.0
+                : (double) level->competitive_row_bytes /
+                    (double) level->allowed_row_bytes;
+
+            if (level_index > 0)
+            {
+                appendStringInfoChar(&json, ',');
+            }
+            appendStringInfo(
+                &json,
+                "{\"block_shift\":%u,\"block_size\":%llu,"
+                "\"block_count\":\"" UINT64_FORMAT "\","
+                "\"bound_entries\":\"" UINT64_FORMAT "\","
+                "\"projected_bound_bytes\":\"" UINT64_FORMAT "\","
+                "\"allowed_blocks\":\"" UINT64_FORMAT "\","
+                "\"allowed_documents\":\"" UINT64_FORMAT "\","
+                "\"allowed_postings\":\"" UINT64_FORMAT "\","
+                "\"allowed_row_bytes\":\"" UINT64_FORMAT "\","
+                "\"competitive_blocks\":\"" UINT64_FORMAT "\","
+                "\"competitive_documents\":\"" UINT64_FORMAT "\","
+                "\"competitive_postings\":\"" UINT64_FORMAT "\","
+                "\"competitive_row_bytes\":\"" UINT64_FORMAT "\","
+                "\"document_fraction\":%.9g,"
+                "\"posting_fraction\":%.9g,"
+                "\"row_byte_fraction\":%.9g,"
+                "\"topk_contained\":%s}",
+                level->block_shift,
+                (unsigned long long) (
+                    UINT64_C(1) << level->block_shift
+                ),
+                level->block_count,
+                level->bound_entries,
+                level->projected_bound_bytes,
+                level->allowed_blocks,
+                level->allowed_documents,
+                level->allowed_postings,
+                level->allowed_row_bytes,
+                level->competitive_blocks,
+                level->competitive_documents,
+                level->competitive_postings,
+                level->competitive_row_bytes,
+                document_fraction,
+                posting_fraction,
+                row_byte_fraction,
+                level->topk_contained ? "true" : "false"
+            );
+        }
+        appendStringInfoString(&json, "]}");
+        result = DirectFunctionCall1(
+            jsonb_in,
+            CStringGetDatum(json.data)
+        );
+        pfree(json.data);
+    }
+    PG_FINALLY();
+    {
+        ii42_am_test_forward_bound_cost_cleanup_free(cleanup);
         pfree(cleanup);
     }
     PG_END_TRY();

@@ -432,6 +432,12 @@ def setup(connection: psycopg.Connection[Any]) -> None:
             'LANGUAGE C STRICT'
         )
         cursor.execute(
+            'CREATE FUNCTION parity.test_query_forward_bound_cost('
+            'regclass, int4[], real[], int4[], int4) RETURNS jsonb '
+            "AS '$libdir/ii42', 'ii42_test_query_forward_bound_cost' "
+            'LANGUAGE C CALLED ON NULL INPUT'
+        )
+        cursor.execute(
             'CREATE FUNCTION parity.test_query_page_native_l0_topk('
             'regclass, int4[], int4) RETURNS jsonb '
             "AS '$libdir/ii42', 'ii42_test_query_page_native_l0_topk' "

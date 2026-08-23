@@ -181,6 +181,41 @@ typedef struct ii42_page_query_cost_audit
     float kth_score;
 } ii42_page_query_cost_audit;
 
+#define II42_PAGE_QUERY_FORWARD_BOUND_LEVEL_COUNT 2
+#define II42_PAGE_QUERY_FORWARD_BOUND_AUDIT_MAX_BYTES \
+    (UINT64_C(256) * UINT64_C(1024) * UINT64_C(1024))
+
+typedef struct ii42_page_query_forward_bound_level
+{
+    uint64 block_count;
+    uint64 bound_entries;
+    uint64 projected_bound_bytes;
+    uint64 allowed_blocks;
+    uint64 allowed_documents;
+    uint64 allowed_postings;
+    uint64 allowed_row_bytes;
+    uint64 competitive_blocks;
+    uint64 competitive_documents;
+    uint64 competitive_postings;
+    uint64 competitive_row_bytes;
+    uint8 block_shift;
+    bool topk_contained;
+} ii42_page_query_forward_bound_level;
+
+typedef struct ii42_page_query_forward_bound_audit
+{
+    ii42_page_query_forward_bound_level
+        levels[II42_PAGE_QUERY_FORWARD_BOUND_LEVEL_COUNT];
+    uint64 document_count;
+    uint64 allowed_document_count;
+    uint64 forward_chunk_count;
+    uint64 forward_object_bytes;
+    uint32 query_term_count;
+    uint32 topk_count;
+    uint32 failure_stage;
+    float kth_score;
+} ii42_page_query_forward_bound_audit;
+
 #define II42_PAGE_QUERY_L0_VISIBILITY_INCLUDE UINT8_C(0x01)
 #define II42_PAGE_QUERY_L0_VISIBILITY_SNAPSHOT_SENSITIVE UINT8_C(0x02)
 
@@ -376,6 +411,22 @@ ii42_status ii42_page_query_cost_audit_run(
     size_t query_len,
     size_t k,
     ii42_page_query_cost_audit *audit_out
+);
+
+/*
+ * Model a same-root per-term bound projection over the current quantized
+ * forward score authority. The probe publishes nothing and is intentionally
+ * limited to b8 and b16 until the representation gate is decided.
+ */
+ii42_status ii42_page_query_forward_bound_audit_run(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_page_query_filter *filter,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_len,
+    size_t k,
+    ii42_page_query_forward_bound_audit *audit_out
 );
 
 #endif
