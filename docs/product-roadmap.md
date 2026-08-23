@@ -1275,6 +1275,31 @@ hidden behind scorer latency again. A fresh staged real-model lifecycle passes
 70/70 gates. This closes the local sparse-filter completion defect; Shadow
 still owns the production-scale query and cancellation/RSS gates.
 
+Two follow-up scale-ladder candidates were rejected rather than retained as
+new heuristics. Raising the exact row-payload threshold from 32 to 64 reduced
+the dispersed 1% direct-row byte count from about 1.71 MiB to 0.153 MiB, but
+did not improve p50 and made some queries slightly slower: hundreds of tiny
+payload reads replaced a few contiguous 8 KiB windows. Moving the
+direct-versus-transpose boundary from the publication cap to that threshold
+also changed the 1% route without a stable latency gain across three queries.
+These results establish that byte count and allowed density alone cannot choose
+the route. The existing contiguous reader and planner remain authoritative;
+the next planner change requires term-local operation and posting estimates on
+the medium and permanent roots, not another density threshold.
+
+The next exact zero-completion slice removes already-ranked and L0-shadowed
+documents before admitting a COW score block. This uses only the statement's
+existing allowed set, positive result, and bounded L0 projection; liveness and
+birth order remain owned by the same immutable COW records. On the unchanged
+57,638-document FIQA root, a dispersed 0.1% filter touched 57 allowed rows.
+The three queries reduced zero-completion block reads from 57 to 49, 14, and
+30, and COW records from 7,296 to 6,272, 1,792, and 3,840. Automatic p50 was
+unchanged for the first query and improved by 1.67x and 1.23x for the other
+two. A 0.6% control required no completion and retained its physical work.
+Old/new binaries produced bit-identical top-50 document ordinals and score
+bytes for automatic and exact-BMP routes across all three queries. This is an
+exact admission reduction, not a new artifact or routing threshold.
+
 #### CQ-4: Close cold-start and residency gaps
 
 - [x] Define accelerator-ready separately from query-warm. Auto-preload must

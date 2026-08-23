@@ -1117,6 +1117,25 @@ def test_filtered_zero_score_completion_is_k_bounded_with_l0() -> None:
         'ii42_page_query_collect_filtered_zero_scores_by_block(' in
         completion
     )
+    assert (
+        'ii42_page_query_block_has_filtered_zero_candidate(' in page_query
+    )
+    assert (
+        page_query.count(
+            'ii42_page_query_block_has_filtered_zero_candidate('
+        ) == 3
+    )
+    zero_filter_start = page_query.index(
+        'ii42_page_query_block_has_filtered_zero_candidate('
+    )
+    zero_filter_end = page_query.index(
+        '\nstatic bool\nii42_page_query_filtered_zero_block_scan_is_lower(',
+        zero_filter_start,
+    )
+    zero_filter = page_query[zero_filter_start:zero_filter_end]
+    assert 'ii42_page_query_result_contains(' in zero_filter
+    assert 'ii42_page_query_l0_find_document(' in zero_filter
+    assert '!projected_document->shadows_immutable' in zero_filter
     assert 'ii42_page_query_keep_bounded_zero_candidate(' in completion
     assert 'sizeof(*candidates) * needed * 2U' in completion
     assert 'filter->allowed_document_count >' not in completion

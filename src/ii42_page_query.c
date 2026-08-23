@@ -12693,9 +12693,61 @@ ii42_page_query_root_zero_candidate_matches(
 }
 
 static bool
+ii42_page_query_block_has_filtered_zero_candidate(
+    const ii42_page_query_filter *filter,
+    const ii42_page_query_l0_projection *projection,
+    const ii42_topk_result *result,
+    uint32 block_id,
+    uint32 block_shift,
+    uint64 document_count
+)
+{
+    uint64 first_document = (uint64) block_id << block_shift;
+    uint64 last_document = Min(
+        document_count,
+        first_document + (UINT64_C(1) << block_shift)
+    );
+
+    if (!ii42_page_query_block_has_allowed_document(
+            filter,
+            block_id,
+            block_shift))
+    {
+        return false;
+    }
+    for (uint64 document_slot = first_document;
+         document_slot < last_document;
+         document_slot++)
+    {
+        const ii42_page_query_l0_document *projected_document;
+
+        if (!ii42_page_query_document_allowed(
+                filter,
+                (uint32) document_slot) ||
+            ii42_page_query_result_contains(
+                result,
+                (uint32) document_slot))
+        {
+            continue;
+        }
+        projected_document = ii42_page_query_l0_find_document(
+            projection,
+            (uint32) document_slot
+        );
+        if (projected_document == NULL ||
+            !projected_document->shadows_immutable)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool
 ii42_page_query_filtered_zero_block_scan_is_lower(
     const ii42_segment_query_context *context,
     const ii42_page_query_filter *filter,
+    const ii42_page_query_l0_projection *projection,
     const ii42_topk_result *result,
     size_t needed
 )
@@ -12731,10 +12783,13 @@ ii42_page_query_filtered_zero_block_scan_is_lower(
         uint64 first_document_slot;
         uint64 block_record_count;
 
-        if (!ii42_page_query_block_has_allowed_document(
+        if (!ii42_page_query_block_has_filtered_zero_candidate(
                 filter,
+                projection,
+                result,
                 (uint32) block_index,
-                context->query_contract.block_shift))
+                context->query_contract.block_shift,
+                document_count))
         {
             continue;
         }
@@ -12794,10 +12849,13 @@ ii42_page_query_collect_filtered_zero_scores_by_block(
          block_index < document_block_count;
          block_index++)
     {
-        if (!ii42_page_query_block_has_allowed_document(
+        if (!ii42_page_query_block_has_filtered_zero_candidate(
                 filter,
+                projection,
+                result,
                 (uint32) block_index,
-                context->query_contract.block_shift))
+                context->query_contract.block_shift,
+                document_count))
         {
             continue;
         }
@@ -12904,6 +12962,7 @@ ii42_page_query_complete_filtered_zero_scores(
     use_block_scan = ii42_page_query_filtered_zero_block_scan_is_lower(
         context,
         filter,
+        projection,
         result,
         needed
     );
