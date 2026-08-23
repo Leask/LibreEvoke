@@ -37695,6 +37695,8 @@ ii42_test_query_forward_bound_cost(PG_FUNCTION_ARGS)
                 "\"block_count\":\"" UINT64_FORMAT "\","
                 "\"bound_entries\":\"" UINT64_FORMAT "\","
                 "\"projected_bound_bytes\":\"" UINT64_FORMAT "\","
+                "\"published_bound_entries\":\"" UINT64_FORMAT "\","
+                "\"published_bound_bytes\":\"" UINT64_FORMAT "\","
                 "\"allowed_blocks\":\"" UINT64_FORMAT "\","
                 "\"allowed_documents\":\"" UINT64_FORMAT "\","
                 "\"allowed_postings\":\"" UINT64_FORMAT "\","
@@ -37714,6 +37716,8 @@ ii42_test_query_forward_bound_cost(PG_FUNCTION_ARGS)
                 level->block_count,
                 level->bound_entries,
                 level->projected_bound_bytes,
+                level->published_bound_entries,
+                level->published_bound_bytes,
                 level->allowed_blocks,
                 level->allowed_documents,
                 level->allowed_postings,

@@ -183,6 +183,13 @@ def main() -> int:
                     levels = []
                     for raw_level in audit['levels']:
                         level = dict(raw_level)
+                        forward_bytes = int(audit['forward_object_bytes'])
+                        level['published_bound_fraction_of_forward'] = (
+                            int(level['published_bound_bytes'])
+                            / forward_bytes
+                            if forward_bytes > 0
+                            else 0.0
+                        )
                         level['gate'] = gate_level(level, filter_name)
                         levels.append(level)
                     rows.append(

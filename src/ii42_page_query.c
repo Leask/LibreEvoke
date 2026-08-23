@@ -14512,6 +14512,12 @@ typedef struct ii42_page_query_forward_bound_work
     uint32 *allowed_documents;
     uint64 *allowed_postings;
     uint64 *allowed_row_bytes;
+    float *published_term_maxima;
+    uint32 *published_touched_terms;
+    uint32 *published_previous_blocks;
+    uint32 published_touched_count;
+    uint32 published_current_block;
+    uint32 vocab_size;
 } ii42_page_query_forward_bound_work;
 
 static ii42_status
@@ -14520,13 +14526,14 @@ ii42_page_query_forward_bound_estimate_bytes(
     size_t query_len,
     const uint8 *block_shifts,
     size_t level_count,
+    uint32 vocab_size,
     uint64 *bytes_out
 )
 {
     uint64 total = 0;
 
     if (document_count == 0 || query_len == 0 || block_shifts == NULL ||
-        bytes_out == NULL)
+        vocab_size == 0 || bytes_out == NULL)
     {
         return II42_ERR_INVALID;
     }
@@ -14558,6 +14565,17 @@ ii42_page_query_forward_bound_estimate_bytes(
             return II42_ERR_RANGE;
         }
         total += block_count * per_block_bytes;
+        if ((uint64) vocab_size >
+                UINT64_MAX /
+                    (sizeof(float) + 2U * sizeof(uint32)) ||
+            total > UINT64_MAX -
+                (uint64) vocab_size *
+                    (sizeof(float) + 2U * sizeof(uint32)))
+        {
+            return II42_ERR_RANGE;
+        }
+        total += (uint64) vocab_size *
+            (sizeof(float) + 2U * sizeof(uint32));
     }
     *bytes_out = total;
     return II42_OK;
@@ -14589,6 +14607,9 @@ ii42_page_query_forward_bound_work_free(
     free(work->allowed_documents);
     free(work->allowed_postings);
     free(work->allowed_row_bytes);
+    free(work->published_term_maxima);
+    free(work->published_touched_terms);
+    free(work->published_previous_blocks);
     memset(work, 0, sizeof(*work));
 }
 
@@ -14612,6 +14633,7 @@ static ii42_status
 ii42_page_query_forward_bound_work_init(
     uint64 document_count,
     size_t query_len,
+    uint32 vocab_size,
     uint8 block_shift,
     ii42_page_query_forward_bound_level *level,
     ii42_page_query_forward_bound_work *work
@@ -14624,6 +14646,7 @@ ii42_page_query_forward_bound_work_init(
     memset(level, 0, sizeof(*level));
     memset(work, 0, sizeof(*work));
     if (block_count == 0 || block_count > SIZE_MAX || query_len == 0 ||
+        vocab_size == 0 ||
         query_len > SIZE_MAX / (size_t) block_count)
     {
         return II42_ERR_RANGE;
@@ -14655,10 +14678,24 @@ ii42_page_query_forward_bound_work_init(
         (size_t) block_count,
         sizeof(*work->allowed_row_bytes)
     );
+    work->published_term_maxima = calloc(
+        vocab_size,
+        sizeof(*work->published_term_maxima)
+    );
+    work->published_touched_terms = malloc(
+        (size_t) vocab_size * sizeof(*work->published_touched_terms)
+    );
+    work->published_previous_blocks = calloc(
+        vocab_size,
+        sizeof(*work->published_previous_blocks)
+    );
     if (work->term_maxima == NULL ||
         work->allowed_documents == NULL ||
         work->allowed_postings == NULL ||
-        work->allowed_row_bytes == NULL)
+        work->allowed_row_bytes == NULL ||
+        work->published_term_maxima == NULL ||
+        work->published_touched_terms == NULL ||
+        work->published_previous_blocks == NULL)
     {
         ii42_page_query_forward_bound_work_free(work);
         return II42_ERR_NOMEM;
@@ -14666,6 +14703,119 @@ ii42_page_query_forward_bound_work_init(
     level->block_shift = block_shift;
     level->block_count = block_count;
     level->topk_contained = true;
+    work->published_current_block = UINT32_MAX;
+    work->vocab_size = vocab_size;
+    return II42_OK;
+}
+
+static ii42_status
+ii42_page_query_forward_bound_flush_published_block(
+    ii42_page_query_forward_bound_level *level,
+    ii42_page_query_forward_bound_work *work
+)
+{
+    if (work->published_current_block == UINT32_MAX)
+    {
+        return II42_OK;
+    }
+    for (uint32 index = 0;
+         index < work->published_touched_count;
+         index++)
+    {
+        uint32 term_id = work->published_touched_terms[index];
+        float maximum = work->published_term_maxima[term_id];
+        uint32 delta = work->published_current_block -
+            work->published_previous_blocks[term_id];
+        uint64 entry_bytes =
+            ii42_page_query_forward_varint_size(delta) + sizeof(float);
+
+        if (!(maximum > 0.0f) || !isfinite(maximum) ||
+            level->published_bound_entries == UINT64_MAX ||
+            level->published_bound_bytes > UINT64_MAX - entry_bytes)
+        {
+            return II42_ERR_RANGE;
+        }
+        level->published_bound_entries++;
+        level->published_bound_bytes += entry_bytes;
+        work->published_previous_blocks[term_id] =
+            work->published_current_block;
+        work->published_term_maxima[term_id] = 0.0f;
+    }
+    work->published_touched_count = 0;
+    return II42_OK;
+}
+
+static ii42_status
+ii42_page_query_forward_bound_start_published_block(
+    uint32 document,
+    ii42_page_query_forward_bound_level *level,
+    ii42_page_query_forward_bound_work *work
+)
+{
+    uint32 block = document >> level->block_shift;
+    ii42_status status;
+
+    if (work->published_current_block == block)
+    {
+        return II42_OK;
+    }
+    if (work->published_current_block != UINT32_MAX &&
+        block <= work->published_current_block)
+    {
+        return II42_ERR_FORMAT;
+    }
+    status = ii42_page_query_forward_bound_flush_published_block(
+        level,
+        work
+    );
+    if (status != II42_OK)
+    {
+        return status;
+    }
+    work->published_current_block = block;
+    return II42_OK;
+}
+
+static ii42_status
+ii42_page_query_forward_bound_record_published_term(
+    uint32 term_id,
+    double contribution,
+    ii42_page_query_forward_bound_work *work
+)
+{
+    float stored_bound;
+
+    if (term_id >= work->vocab_size || !isfinite(contribution))
+    {
+        return II42_ERR_FORMAT;
+    }
+    if (contribution <= 0.0)
+    {
+        return II42_OK;
+    }
+    if (contribution > FLT_MAX)
+    {
+        return II42_ERR_RANGE;
+    }
+    stored_bound = nextafterf((float) contribution, INFINITY);
+    if (!isfinite(stored_bound))
+    {
+        return II42_ERR_RANGE;
+    }
+    if (work->published_term_maxima[term_id] == 0.0f)
+    {
+        if (work->published_touched_count >= work->vocab_size)
+        {
+            return II42_ERR_RANGE;
+        }
+        work->published_touched_terms[
+            work->published_touched_count++
+        ] = term_id;
+    }
+    if (stored_bound > work->published_term_maxima[term_id])
+    {
+        work->published_term_maxima[term_id] = stored_bound;
+    }
     return II42_OK;
 }
 
@@ -14690,6 +14840,22 @@ ii42_page_query_forward_bound_record_row(
     size_t row_bytes = row_start == row_end ? 0 : sizeof(float);
     uint32 previous_term = 0;
     double score = 0.0;
+    ii42_status status;
+
+    for (size_t level_index = 0;
+         level_index < II42_PAGE_QUERY_FORWARD_BOUND_LEVEL_COUNT;
+         level_index++)
+    {
+        status = ii42_page_query_forward_bound_start_published_block(
+            document,
+            &levels[level_index],
+            &work[level_index]
+        );
+        if (status != II42_OK)
+        {
+            return status;
+        }
+    }
 
     for (uint32 row_posting = row_start;
          row_posting < row_end;
@@ -14705,6 +14871,34 @@ ii42_page_query_forward_bound_record_row(
         }
         row_bytes += ii42_page_query_forward_varint_size(delta) + 1U;
         previous_term = term_id;
+    }
+    for (uint32 row_posting = row_start;
+         row_posting < row_end;)
+    {
+        uint32 term_id = chunk->term_ids[row_posting];
+        double contribution = 0.0;
+
+        do
+        {
+            contribution += chunk->contributions[row_posting];
+            row_posting++;
+        }
+        while (row_posting < row_end &&
+               chunk->term_ids[row_posting] == term_id);
+        for (size_t level_index = 0;
+             level_index < II42_PAGE_QUERY_FORWARD_BOUND_LEVEL_COUNT;
+             level_index++)
+        {
+            status = ii42_page_query_forward_bound_record_published_term(
+                term_id,
+                contribution,
+                &work[level_index]
+            );
+            if (status != II42_OK)
+            {
+                return status;
+            }
+        }
     }
     while (posting < row_end && query < query_len)
     {
@@ -15017,6 +15211,7 @@ ii42_page_query_forward_bound_audit_run(
         query_len,
         block_shifts,
         II42_PAGE_QUERY_FORWARD_BOUND_LEVEL_COUNT,
+        directory.vocab_size,
         &estimated_work_bytes
     );
     if (status != II42_OK)
@@ -15036,6 +15231,7 @@ ii42_page_query_forward_bound_audit_run(
         status = ii42_page_query_forward_bound_work_init(
             directory.document_count,
             query_len,
+            directory.vocab_size,
             block_shifts[level_index],
             &audit_out->levels[level_index],
             &work[level_index]
@@ -15124,6 +15320,14 @@ ii42_page_query_forward_bound_audit_run(
          level_index < II42_PAGE_QUERY_FORWARD_BOUND_LEVEL_COUNT;
          level_index++)
     {
+        status = ii42_page_query_forward_bound_flush_published_block(
+            &audit_out->levels[level_index],
+            &work[level_index]
+        );
+        if (status != II42_OK)
+        {
+            goto done;
+        }
         status = ii42_page_query_forward_bound_finalize_level(
             &topk,
             query_weights,

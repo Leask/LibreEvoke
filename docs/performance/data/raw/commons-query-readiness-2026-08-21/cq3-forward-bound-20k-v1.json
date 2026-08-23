@@ -350,6 +350,9 @@
             },
             "posting_fraction": 1,
             "projected_bound_bytes": "3571",
+            "published_bound_bytes": "8877312",
+            "published_bound_entries": "1727608",
+            "published_bound_fraction_of_forward": 0.4972147821234576,
             "row_byte_fraction": 1,
             "topk_contained": true
           },
@@ -376,6 +379,9 @@
             },
             "posting_fraction": 1,
             "projected_bound_bytes": "3233",
+            "published_bound_bytes": "7747145",
+            "published_bound_entries": "1522768",
+            "published_bound_fraction_of_forward": 0.4339145693261467,
             "row_byte_fraction": 1,
             "topk_contained": true
           }
@@ -383,7 +389,7 @@
         "query_term_count": 45,
         "topk_count": 2
       },
-      "elapsed_ms": 103.4568750183098,
+      "elapsed_ms": 135.5864999932237,
       "filter": "p005",
       "modulus": 200,
       "query": "cancer immunotherapy biomarkers"
@@ -420,6 +426,9 @@
             },
             "posting_fraction": 1,
             "projected_bound_bytes": "3571",
+            "published_bound_bytes": "8877312",
+            "published_bound_entries": "1727608",
+            "published_bound_fraction_of_forward": 0.4972147821234576,
             "row_byte_fraction": 1,
             "topk_contained": true
           },
@@ -446,6 +455,9 @@
             },
             "posting_fraction": 1,
             "projected_bound_bytes": "3233",
+            "published_bound_bytes": "7747145",
+            "published_bound_entries": "1522768",
+            "published_bound_fraction_of_forward": 0.4339145693261467,
             "row_byte_fraction": 1,
             "topk_contained": true
           }
@@ -453,7 +465,7 @@
         "query_term_count": 45,
         "topk_count": 12
       },
-      "elapsed_ms": 89.14237504359335,
+      "elapsed_ms": 128.25333297951147,
       "filter": "p025",
       "modulus": 40,
       "query": "cancer immunotherapy biomarkers"
@@ -490,6 +502,9 @@
             },
             "posting_fraction": 0.16515597,
             "projected_bound_bytes": "3571",
+            "published_bound_bytes": "8877312",
+            "published_bound_entries": "1727608",
+            "published_bound_fraction_of_forward": 0.4972147821234576,
             "row_byte_fraction": 0.16557673,
             "topk_contained": true
           },
@@ -516,6 +531,9 @@
             },
             "posting_fraction": 0.278958421,
             "projected_bound_bytes": "3233",
+            "published_bound_bytes": "7747145",
+            "published_bound_entries": "1522768",
+            "published_bound_fraction_of_forward": 0.4339145693261467,
             "row_byte_fraction": 0.279225741,
             "topk_contained": true
           }
@@ -523,7 +541,7 @@
         "query_term_count": 45,
         "topk_count": 50
       },
-      "elapsed_ms": 89.695832983125,
+      "elapsed_ms": 127.94133299030364,
       "filter": "p100",
       "modulus": 10,
       "query": "cancer immunotherapy biomarkers"
@@ -560,6 +578,9 @@
             },
             "posting_fraction": 0.021093273,
             "projected_bound_bytes": "3571",
+            "published_bound_bytes": "8877312",
+            "published_bound_entries": "1727608",
+            "published_bound_fraction_of_forward": 0.4972147821234576,
             "row_byte_fraction": 0.0211451765,
             "topk_contained": true
           },
@@ -586,6 +607,9 @@
             },
             "posting_fraction": 0.0443582721,
             "projected_bound_bytes": "3233",
+            "published_bound_bytes": "7747145",
+            "published_bound_entries": "1522768",
+            "published_bound_fraction_of_forward": 0.4339145693261467,
             "row_byte_fraction": 0.044437265,
             "topk_contained": true
           }
@@ -593,7 +617,7 @@
         "query_term_count": 45,
         "topk_count": 50
       },
-      "elapsed_ms": 88.11841701390222,
+      "elapsed_ms": 124.46408299729228,
       "filter": "unfiltered",
       "modulus": null,
       "query": "cancer immunotherapy biomarkers"
@@ -630,6 +654,9 @@
             },
             "posting_fraction": 1,
             "projected_bound_bytes": "4795",
+            "published_bound_bytes": "8877312",
+            "published_bound_entries": "1727608",
+            "published_bound_fraction_of_forward": 0.4972147821234576,
             "row_byte_fraction": 1,
             "topk_contained": true
           },
@@ -656,6 +683,9 @@
             },
             "posting_fraction": 1,
             "projected_bound_bytes": "4331",
+            "published_bound_bytes": "7747145",
+            "published_bound_entries": "1522768",
+            "published_bound_fraction_of_forward": 0.4339145693261467,
             "row_byte_fraction": 1,
             "topk_contained": true
           }
@@ -663,7 +693,7 @@
         "query_term_count": 50,
         "topk_count": 5
       },
-      "elapsed_ms": 89.31904198834673,
+      "elapsed_ms": 128.15620901528746,
       "filter": "p005",
       "modulus": 200,
       "query": "graph neural network optimization"
@@ -700,6 +730,9 @@
             },
             "posting_fraction": 1,
             "projected_bound_bytes": "4795",
+            "published_bound_bytes": "8877312",
+            "published_bound_entries": "1727608",
+            "published_bound_fraction_of_forward": 0.4972147821234576,
             "row_byte_fraction": 1,
             "topk_contained": true
           },
@@ -726,6 +759,9 @@
             },
             "posting_fraction": 1,
             "projected_bound_bytes": "4331",
+            "published_bound_bytes": "7747145",
+            "published_bound_entries": "1522768",
+            "published_bound_fraction_of_forward": 0.4339145693261467,
             "row_byte_fraction": 1,
             "topk_contained": true
           }
@@ -733,7 +769,7 @@
         "query_term_count": 50,
         "topk_count": 25
       },
-      "elapsed_ms": 88.42945902142674,
+      "elapsed_ms": 127.30733305215836,
       "filter": "p025",
       "modulus": 40,
       "query": "graph neural network optimization"
@@ -770,6 +806,9 @@
             },
             "posting_fraction": 0.114462983,
             "projected_bound_bytes": "4795",
+            "published_bound_bytes": "8877312",
+            "published_bound_entries": "1727608",
+            "published_bound_fraction_of_forward": 0.4972147821234576,
             "row_byte_fraction": 0.114616403,
             "topk_contained": true
           },
@@ -796,6 +835,9 @@
             },
             "posting_fraction": 0.203558474,
             "projected_bound_bytes": "4331",
+            "published_bound_bytes": "7747145",
+            "published_bound_entries": "1522768",
+            "published_bound_fraction_of_forward": 0.4339145693261467,
             "row_byte_fraction": 0.203835541,
             "topk_contained": true
           }
@@ -803,7 +845,7 @@
         "query_term_count": 50,
         "topk_count": 50
       },
-      "elapsed_ms": 90.70854197489098,
+      "elapsed_ms": 130.7257079752162,
       "filter": "p100",
       "modulus": 10,
       "query": "graph neural network optimization"
@@ -840,6 +882,9 @@
             },
             "posting_fraction": 0.0176945979,
             "projected_bound_bytes": "4795",
+            "published_bound_bytes": "8877312",
+            "published_bound_entries": "1727608",
+            "published_bound_fraction_of_forward": 0.4972147821234576,
             "row_byte_fraction": 0.0176691483,
             "topk_contained": true
           },
@@ -866,6 +911,9 @@
             },
             "posting_fraction": 0.0347996181,
             "projected_bound_bytes": "4331",
+            "published_bound_bytes": "7747145",
+            "published_bound_entries": "1522768",
+            "published_bound_fraction_of_forward": 0.4339145693261467,
             "row_byte_fraction": 0.0347947838,
             "topk_contained": true
           }
@@ -873,7 +921,7 @@
         "query_term_count": 50,
         "topk_count": 50
       },
-      "elapsed_ms": 90.13816702645272,
+      "elapsed_ms": 135.87929104687646,
       "filter": "unfiltered",
       "modulus": null,
       "query": "graph neural network optimization"
@@ -910,6 +958,9 @@
             },
             "posting_fraction": 1,
             "projected_bound_bytes": "6116",
+            "published_bound_bytes": "8877312",
+            "published_bound_entries": "1727608",
+            "published_bound_fraction_of_forward": 0.4972147821234576,
             "row_byte_fraction": 1,
             "topk_contained": true
           },
@@ -936,6 +987,9 @@
             },
             "posting_fraction": 1,
             "projected_bound_bytes": "5378",
+            "published_bound_bytes": "7747145",
+            "published_bound_entries": "1522768",
+            "published_bound_fraction_of_forward": 0.4339145693261467,
             "row_byte_fraction": 1,
             "topk_contained": true
           }
@@ -943,7 +997,7 @@
         "query_term_count": 53,
         "topk_count": 10
       },
-      "elapsed_ms": 88.63725000992417,
+      "elapsed_ms": 134.7179589793086,
       "filter": "p005",
       "modulus": 200,
       "query": "protein structure prediction"
@@ -980,6 +1034,9 @@
             },
             "posting_fraction": 1,
             "projected_bound_bytes": "6116",
+            "published_bound_bytes": "8877312",
+            "published_bound_entries": "1727608",
+            "published_bound_fraction_of_forward": 0.4972147821234576,
             "row_byte_fraction": 1,
             "topk_contained": true
           },
@@ -1006,6 +1063,9 @@
             },
             "posting_fraction": 1,
             "projected_bound_bytes": "5378",
+            "published_bound_bytes": "7747145",
+            "published_bound_entries": "1522768",
+            "published_bound_fraction_of_forward": 0.4339145693261467,
             "row_byte_fraction": 1,
             "topk_contained": true
           }
@@ -1013,7 +1073,7 @@
         "query_term_count": 53,
         "topk_count": 47
       },
-      "elapsed_ms": 88.73575000325218,
+      "elapsed_ms": 131.11170899355784,
       "filter": "p025",
       "modulus": 40,
       "query": "protein structure prediction"
@@ -1050,6 +1110,9 @@
             },
             "posting_fraction": 0.159802986,
             "projected_bound_bytes": "6116",
+            "published_bound_bytes": "8877312",
+            "published_bound_entries": "1727608",
+            "published_bound_fraction_of_forward": 0.4972147821234576,
             "row_byte_fraction": 0.159541707,
             "topk_contained": true
           },
@@ -1076,6 +1139,9 @@
             },
             "posting_fraction": 0.288832042,
             "projected_bound_bytes": "5378",
+            "published_bound_bytes": "7747145",
+            "published_bound_entries": "1522768",
+            "published_bound_fraction_of_forward": 0.4339145693261467,
             "row_byte_fraction": 0.288230698,
             "topk_contained": true
           }
@@ -1083,7 +1149,7 @@
         "query_term_count": 53,
         "topk_count": 50
       },
-      "elapsed_ms": 88.95579195814207,
+      "elapsed_ms": 131.94741599727422,
       "filter": "p100",
       "modulus": 10,
       "query": "protein structure prediction"
@@ -1120,6 +1186,9 @@
             },
             "posting_fraction": 0.0222074297,
             "projected_bound_bytes": "6116",
+            "published_bound_bytes": "8877312",
+            "published_bound_entries": "1727608",
+            "published_bound_fraction_of_forward": 0.4972147821234576,
             "row_byte_fraction": 0.0223303666,
             "topk_contained": true
           },
@@ -1146,6 +1215,9 @@
             },
             "posting_fraction": 0.0495421214,
             "projected_bound_bytes": "5378",
+            "published_bound_bytes": "7747145",
+            "published_bound_entries": "1522768",
+            "published_bound_fraction_of_forward": 0.4339145693261467,
             "row_byte_fraction": 0.0496557102,
             "topk_contained": true
           }
@@ -1153,7 +1225,7 @@
         "query_term_count": 53,
         "topk_count": 50
       },
-      "elapsed_ms": 88.35104102035984,
+      "elapsed_ms": 128.0625420040451,
       "filter": "unfiltered",
       "modulus": null,
       "query": "protein structure prediction"

@@ -2122,6 +2122,15 @@ full-root latency. Raw evidence is retained in
 `docs/performance/data/raw/commons-query-readiness-2026-08-21/`
 `cq3-forward-bound-20k-v1.json` and `cq3-forward-bound-fiqa-v1.json`.
 
+The same scan also measured total projected publication size rather than only
+query-local metadata. `b8` needs 1,727,608 entries and 8,877,312 bytes on the
+20,000-document root, and 4,042,413 entries and 20,391,215 bytes on FIQA. This
+is 49.7% and 60.8% of the corresponding forward artifacts, but only about 4.1%
+and 8.9% of the complete 208 MiB and 218 MiB index relations. `b16` is smaller
+but already failed the work-reduction gate. The `b8` size is therefore admitted
+for a product prototype, not yet as a default; publication RSS and full-root
+index growth remain explicit rejection gates.
+
 The admitted executor is not allowed to use the oracle's final kth score.
 It must accumulate query-local block upper bounds, process allowed blocks in
 descending bound order, score documents with the unchanged forward scorer,

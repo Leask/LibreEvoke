@@ -190,6 +190,8 @@ typedef struct ii42_page_query_forward_bound_level
     uint64 block_count;
     uint64 bound_entries;
     uint64 projected_bound_bytes;
+    uint64 published_bound_entries;
+    uint64 published_bound_bytes;
     uint64 allowed_blocks;
     uint64 allowed_documents;
     uint64 allowed_postings;
