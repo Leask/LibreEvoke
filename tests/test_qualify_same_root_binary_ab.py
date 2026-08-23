@@ -471,3 +471,12 @@ def test_full_root_fixture_guards_generation_identity() -> None:
         'semantic_bmp_query_bytes',
     ):
         assert telemetry in normal_sql
+
+
+def test_runner_executes_all_same_root_forward_diagnostics() -> None:
+    source = MODULE_PATH.read_text(encoding='utf-8')
+
+    assert "parser.add_argument('--normal-probe-sql', type=Path)" in source
+    assert "for forward_route in ('auto', 'direct', 'transpose'):" in source
+    assert "'candidate_route': args.candidate_route" in source
+    assert "'forward_route': forward_route" in source

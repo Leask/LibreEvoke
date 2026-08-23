@@ -186,6 +186,14 @@
 #define II42_AM_BACKGROUND_LAUNCH_STAMP_LIMIT 1024
 #define II42_AM_MALLOC_TRIM_THRESHOLD (64 * 1024 * 1024)
 
+static const struct config_enum_entry
+ii42_test_filtered_forward_route_options[] = {
+    {"auto", II42_FILTERED_FORWARD_ROUTE_AUTO, false},
+    {"direct", II42_FILTERED_FORWARD_ROUTE_DIRECT, false},
+    {"transpose", II42_FILTERED_FORWARD_ROUTE_TRANSPOSE, false},
+    {NULL, 0, false}
+};
+
 static void
 ii42_am_release_unused_malloc(void)
 {
@@ -4845,6 +4853,21 @@ ii42_am_init_gucs(void)
             "scoring when the derived artifact is unavailable or stale.",
             &ii42_semantic_accelerator_disabled,
             false,
+            PGC_USERSET,
+            GUC_NOT_IN_SAMPLE,
+            NULL,
+            NULL,
+            NULL
+        );
+        DefineCustomEnumVariable(
+            "ii42.test_filtered_forward_route",
+            "Selects a filtered forward route for same-root physical tests.",
+            "The default auto mode preserves product routing. Direct and "
+            "transpose bypass ranked-prefix probing and force one forward "
+            "layout when that layout is available.",
+            &ii42_test_filtered_forward_route,
+            II42_FILTERED_FORWARD_ROUTE_AUTO,
+            ii42_test_filtered_forward_route_options,
             PGC_USERSET,
             GUC_NOT_IN_SAMPLE,
             NULL,

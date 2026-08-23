@@ -104,6 +104,8 @@ def test_normal_probe_is_bounded_and_diagnostic_only() -> None:
 
     assert 'SET ii42.test_disable_semantic_accelerator = off;' in source
     assert 'SET ii42.test_force_semantic_bmp = off;' in source
+    assert "'ii42.test_filtered_forward_route'" in source
+    assert ":'forward_route'" in source
     assert 'FROM bench.cq3_full_filter_sets' in source
     assert 'WHERE name IN' not in source
     assert 'FOR attempt_index IN 1..5 LOOP' in source
@@ -111,6 +113,7 @@ def test_normal_probe_is_bounded_and_diagnostic_only() -> None:
     assert "exact.route = :'candidate_route'" in source
     assert 'shared_hits' in source
     assert "'suite', 'cq3_normal_route_probe'" in source
+    assert "'forward_route'" in source
     assert "'summaries'" in source
     assert "'overlap'" in source
     assert 'qualification failed' not in source

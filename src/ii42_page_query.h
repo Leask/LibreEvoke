@@ -102,9 +102,17 @@ typedef struct ii42_page_query_stats
     bool topk_complete;
 } ii42_page_query_stats;
 
+typedef enum ii42_filtered_forward_route
+{
+    II42_FILTERED_FORWARD_ROUTE_AUTO = 0,
+    II42_FILTERED_FORWARD_ROUTE_DIRECT,
+    II42_FILTERED_FORWARD_ROUTE_TRANSPOSE
+} ii42_filtered_forward_route;
+
 extern bool ii42_test_disable_semantic_bmp;
 extern bool ii42_test_force_semantic_bmp;
 extern bool ii42_test_disable_fused_semantic_taat;
+extern int ii42_test_filtered_forward_route;
 extern double ii42_test_query_max_df_ratio;
 extern int ii42_test_query_semantic_work_target_postings;
 extern double ii42_test_query_semantic_error_budget_ratio;

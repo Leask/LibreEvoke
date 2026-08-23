@@ -404,12 +404,19 @@ def fetch_filtered_hits(
     *,
     limit: int = 100,
     exact: bool = False,
+    forward_route: str = 'auto',
 ) -> list[tuple[int, float]]:
     with connection.cursor() as cursor:
         if exact:
             cursor.execute(
                 "SELECT pg_catalog.set_config("
                 "'ii42.test_disable_semantic_accelerator', 'on', false)"
+            )
+        if forward_route != 'auto':
+            cursor.execute(
+                "SELECT pg_catalog.set_config("
+                "'ii42.test_filtered_forward_route', %s, false)",
+                (forward_route,),
             )
         try:
             cursor.execute(
@@ -442,6 +449,8 @@ def fetch_filtered_hits(
                 cursor.execute(
                     'RESET ii42.test_disable_semantic_accelerator'
                 )
+            if forward_route != 'auto':
+                cursor.execute('RESET ii42.test_filtered_forward_route')
 
 
 def fetch_tid_filtered_hits(
@@ -2707,6 +2716,43 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             )
         evidence['tid_filter_trace'] = tid_filter_trace
         gates['tid_filter_prefix_work_is_observable'] = True
+
+        forward_route_evidence: dict[str, Any] = {}
+        forward_route_hits: dict[str, list[tuple[int, float]]] = {}
+        for forward_route in ('direct', 'transpose'):
+            route_hits = fetch_filtered_hits(
+                connection,
+                INITIAL_ROWS[0][1],
+                filtered_allowed_ids,
+                limit=len(filtered_allowed_ids),
+                forward_route=forward_route,
+            )
+            with connection.cursor() as cursor:
+                cursor.execute('SELECT ii42_query_trace_internal()')
+                route_trace = cursor.fetchone()[0]
+            forward_route_hits[forward_route] = route_hits
+            forward_route_evidence[forward_route] = route_trace
+        if (
+            not same_hits(
+                forward_route_hits['direct'],
+                forward_route_hits['transpose'],
+            )
+            or not same_hit_ids(
+                expected_filtered_hits,
+                forward_route_hits['direct'],
+            )
+            or forward_route_evidence['direct'].get('query_route') !=
+                'forward_rows'
+            or forward_route_evidence['transpose'].get('query_route') !=
+                'forward_transpose'
+        ):
+            raise AssertionError(
+                'filtered forward route diagnostics disagree: '
+                f'hits={forward_route_hits}, '
+                f'traces={forward_route_evidence}'
+            )
+        evidence['filtered_forward_route_probes'] = forward_route_evidence
+        gates['filtered_forward_route_controls_are_equivalent'] = True
 
         structured_cases = {
             'eq': ({'id': {'eq': 3}}, [3]),

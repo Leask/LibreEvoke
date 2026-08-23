@@ -28,6 +28,7 @@
 bool ii42_test_disable_semantic_bmp = false;
 bool ii42_test_force_semantic_bmp = false;
 bool ii42_test_disable_fused_semantic_taat = false;
+int ii42_test_filtered_forward_route = II42_FILTERED_FORWARD_ROUTE_AUTO;
 double ii42_test_query_max_df_ratio = 1.0;
 int ii42_test_query_semantic_work_target_postings = 0;
 double ii42_test_query_semantic_error_budget_ratio = 0.0;
@@ -9881,7 +9882,9 @@ ii42_page_query_try_semantic_accelerator(
         stats->semantic_accelerator_fallback = true;
         return II42_OK;
     }
-    if (filter != NULL)
+    if (filter != NULL &&
+        ii42_test_filtered_forward_route ==
+            II42_FILTERED_FORWARD_ROUTE_AUTO)
     {
         size_t first_probe_k;
         size_t final_probe_k;
@@ -10120,6 +10123,16 @@ ii42_page_query_try_semantic_accelerator(
                         directory.retained_document_cap,
                         UINT32_C(1)
                     );
+        }
+        if (ii42_test_filtered_forward_route ==
+            II42_FILTERED_FORWARD_ROUTE_DIRECT)
+        {
+            prefer_direct_rows = true;
+        }
+        else if (ii42_test_filtered_forward_route ==
+                 II42_FILTERED_FORWARD_ROUTE_TRANSPOSE)
+        {
+            prefer_direct_rows = false;
         }
         if (!prefer_direct_rows)
         {

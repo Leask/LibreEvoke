@@ -702,6 +702,33 @@ def test_forward_row_reader_reuses_page_sized_payload_windows() -> None:
     assert 'row_view = reader->row_bytes +' in source
 
 
+def test_filtered_forward_layouts_have_same_root_diagnostic_controls() -> None:
+    header = (ROOT / 'src' / 'ii42_page_query.h').read_text()
+    query = (ROOT / 'src' / 'ii42_page_query.c').read_text()
+    am = (ROOT / 'src' / 'ii42_am.c').read_text()
+
+    assert 'II42_FILTERED_FORWARD_ROUTE_AUTO' in header
+    assert 'II42_FILTERED_FORWARD_ROUTE_DIRECT' in header
+    assert 'II42_FILTERED_FORWARD_ROUTE_TRANSPOSE' in header
+    assert 'ii42.test_filtered_forward_route' in am
+    assert 'DefineCustomEnumVariable(' in am
+    assert (
+        'ii42_test_filtered_forward_route ==\n'
+        '            II42_FILTERED_FORWARD_ROUTE_AUTO'
+        in query
+    )
+    assert (
+        'ii42_test_filtered_forward_route ==\n'
+        '            II42_FILTERED_FORWARD_ROUTE_DIRECT'
+        in query
+    )
+    assert (
+        'ii42_test_filtered_forward_route ==\n'
+        '                 II42_FILTERED_FORWARD_ROUTE_TRANSPOSE'
+        in query
+    )
+
+
 def test_sparse_filtered_rows_use_exact_payload_reads() -> None:
     header = (ROOT / 'src' / 'ii42_segment_pages.h').read_text()
     pages = (ROOT / 'src' / 'ii42_segment_pages.c').read_text()

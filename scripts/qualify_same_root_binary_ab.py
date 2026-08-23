@@ -50,6 +50,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--setup-sql', type=Path, required=True)
     parser.add_argument('--run-sql', type=Path, required=True)
     parser.add_argument('--compare-sql', type=Path, required=True)
+    parser.add_argument('--normal-probe-sql', type=Path)
     parser.add_argument('--baseline-route', default='full_baseline')
     parser.add_argument('--candidate-route', default='full_candidate')
     parser.add_argument('--output-dir', type=Path, required=True)
@@ -745,6 +746,21 @@ def main() -> int:
                 'candidate_route': args.candidate_route,
             },
         )
+        if getattr(args, 'normal_probe_sql', None) is not None:
+            for forward_route in ('auto', 'direct', 'transpose'):
+                route = (
+                    f'{args.candidate_route}_normal_{forward_route}'
+                )
+                run_sql_file(
+                    args,
+                    args.normal_probe_sql,
+                    args.output_dir / f'normal-{forward_route}.log',
+                    variables={
+                        'route': route,
+                        'candidate_route': args.candidate_route,
+                        'forward_route': forward_route,
+                    },
+                )
         completed = True
     except BaseException as exc:
         failure = exc

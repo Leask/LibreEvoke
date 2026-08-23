@@ -217,14 +217,13 @@ must close the following items before CQ-3 through CQ-8 can complete:
 - [ ] `CQ-3C`: load accelerator term metadata and document references lazily
   enough to prune before materializing a complete high-DF term. Query telemetry
   must count all owned accelerator indexes, bitmaps, and residual scratch.
-- [ ] `CQ-3E`: remove the corpus-sized semantic handoff at segment publication.
-  The semantic-stream builder must publish page-addressable semantic terms
-  directly from its bounded temporary stream under the existing root, WAL,
-  retirement, and reclamation authority. It must not first materialize all
-  postings and then allocate a second sortable payload copy. Explicit
-  `CREATE INDEX` may exceed the automatic-maintenance admission budget, but it
-  must still have a documented and enforced peak-memory bound independent of
-  corpus posting count.
+- [ ] `CQ-3E`: qualify the bounded full-rebuild publisher at full-root scale.
+  The implementation now publishes page-addressable lexical and semantic terms
+  directly from bounded streams under the existing root, WAL, retirement, and
+  reclamation authority. It no longer materializes all postings or allocates a
+  second sortable payload copy. The item remains open because explicit
+  `CREATE INDEX` must still prove its posting-group and document-COW peak-memory
+  bounds on the permanent full root.
 - [x] `CQ-3D`: make filtered zero-score completion bounded by `k`, including
   linked-L0 queries. It must not allocate, load, and sort every allowed
   document merely to fill a short result.
@@ -236,7 +235,9 @@ must close the following items before CQ-3 through CQ-8 can complete:
   behavior.
 
 The completed implementation slices are `CQ-6A`, `CQ-6B`, `CQ-3B`, `CQ-3D`,
-`CQ-7A`, and `CQ-8A`. The remaining critical order is now: finish the permanent
+`CQ-7A`, and `CQ-8A`. The bounded `CQ-3E` implementation is also complete, but
+its full-root RSS qualification remains open. The remaining critical order is
+now: finish the permanent
 full-root build; qualify `CQ-3A` and the existing bounded `CQ-3B` on that one
 root; use the owner matrix to decide whether `CQ-3C` needs a format change;
 then run `CQ-4`, `CQ-5`, and `CQ-7`. `CQ-3E` is an independent
@@ -246,29 +247,28 @@ PostgreSQL behavior evidence. Full-root CQ-3 A/B remains the promotion
 authority for the normal route; a forced test route cannot close the item by
 itself.
 
-`CQ-3E` is now split at the actual ownership boundary instead of being treated
-as one allocator change. The first source-compatible slice introduces a
-term/document-sorted semantic reader for payload attachment. The full rebuild
-source now transposes document-major output through PostgreSQL external
-`tuplesort` into a `BufFile` bounded by `work_mem`; the publisher consumes that
-sorted stream directly, eliminating both the corpus semantic source array and
-the second sortable copy. Incremental L0 publication retains the
-arbitrary-order array API. A byte-for-byte payload oracle plus malformed and
-short-stream tests protect the two interfaces. The staged PostgreSQL lifecycle
-passed all 63 gates, including fresh semantic build, CRUD, linked L0, exact
-BMP, filtered scope, `REINDEX`, cold restart, and memory plateau. This slice
-alone does not close `CQ-3E`: the current initial publisher still materializes
-complete lexical and combined payload arrays after attachment, so the final
-full-rebuild path must eventually write page-addressable runs from the sorted
-streams under the same manifest/WAL authority.
+`CQ-3E` is split at the actual ownership boundary instead of being treated as
+one allocator change. The first source-compatible slice introduced a
+term/document-sorted semantic reader. The full rebuild source transposes
+document-major output through PostgreSQL external `tuplesort` into a `BufFile`
+bounded by `work_mem`. The second slice merges that stream with the lexical
+term index and writes page-addressable fold groups directly, eliminating the
+corpus semantic source array, the second sortable copy, and the complete
+combined payload. Incremental L0 publication retains the bounded
+arbitrary-order array API. A byte-for-byte fold oracle plus malformed and
+short-stream tests protect both interfaces. Full-root RSS qualification,
+rather than another publication rewrite, is now the remaining `CQ-3E` gate.
 
 The permanent Shadow qualification root contains 7,791,171 copied PubMed
 documents. Its isolated build selected the bounded builder because the
 92,761,227,264-byte spill estimate exceeds the 34,359,738,368-byte rebuild
-budget. At 1.47% heap progress the backend RSS was about 1.20 GiB and still
-advancing. This is healthy early-build evidence only; peak publication RSS and
-the complete normal-route owner matrix remain open and are the authority for
-`CQ-3A` through `CQ-3E` decisions.
+budget. At the 2026-08-22 21:03 EDT checkpoint, heap progress was 11.03% and
+backend RSS was about 8.55 GiB. This is healthy builder-phase evidence only.
+The root uses the earlier qualification candidate, so it is authoritative for
+the `CQ-3A`, `CQ-3B`, and `CQ-3C` query matrix, not for the new bounded
+publisher. `CQ-3E` requires a separate full-root rebuild with the streamed
+publisher after this query root completes; it must not interrupt or replace the
+in-progress same-root query qualification.
 
 `CQ-3D` was closed independently on 2026-08-22 before the remaining route
 planner work because it removed an unconditional `O(|allowed|)` completion
@@ -636,7 +636,7 @@ filtered route. Until the permanent same-root matrix reports all probe and
 final-route work, changing that order or its thresholds would replace one
 unmeasured heuristic with another.
 
-The publication audit also fixes the implementation boundary for `CQ-3E`.
+The pre-fix publication audit fixed the implementation boundary for `CQ-3E`.
 Semantic inference, field-budget selection, lexical transpose, and unified-row
 merge already end in bounded `BufFile` streams. The corpus-sized ownership is
 introduced only afterward: `ii42_am_semantic_build_segment_source()` expands
@@ -661,9 +661,10 @@ the existing mutation budget and is not corpus-sized. A compliant solution
 must not rescan the heap, rerun inference, create a side artifact, or retain all
 partition payloads merely to feed the final document/term directories.
 
-A subsequent line-level ownership audit makes that boundary more precise. The
-initial-fold page writer already serializes bounded 64 MiB term groups, but its
-API still receives one complete combined `ii42_segment_payload`. Before the
+A subsequent pre-fix line-level ownership audit made that boundary more
+precise. The initial-fold page writer already serialized bounded 64 MiB term
+groups, but its API still received one complete combined
+`ii42_segment_payload`. Before the
 first page write, `ii42_segment_payload_build_lexical()` duplicates every
 lexical posting and `ii42_segment_payload_attach_semantic_sorted_reader()`
 allocates replacement run, index, value, and document-map arrays for every
@@ -714,8 +715,9 @@ restart, and repeated publication. Until that evidence exists, `CQ-3E` remains
 open.
 
 The wired slice passes a forced PostgreSQL 18 PGXS rebuild, the standalone C
-byte oracle, all 300 Python product contracts, and a fresh staged real-model SAE
-lifecycle with 63/63 gates. That lifecycle covers fresh build, immediate
+byte oracle, all 300 Python product contracts, a fresh staged real-model SAE
+lifecycle with 63/63 gates, and the native page lifecycle with 85/85 gates.
+Those lifecycles cover fresh build, immediate
 lexical visibility, eventual semantic completion, filtered exact membership,
 linked L0, UPDATE/DELETE/VACUUM, `REINDEX`, crash recovery, cold restart, and
 bounded repeated-query memory. This is sufficient to retain the implementation
@@ -734,6 +736,18 @@ The active decision ledger is now explicit:
   range-read only opened reference spans from the same object authority.
 - `CQ-3E`: proceed independently with the bounded full-rebuild publisher, but
   do not alter or restart the in-progress permanent qualification root.
+
+The same-root runner now closes a diagnostic execution gap without changing
+the product planner. The candidate binary exposes one hidden
+`auto`/`direct`/`transpose` forward-route control. Forced modes bypass the
+ranked-prefix probe and select one forward layout when available; `auto`
+preserves the normal route. After the exact baseline/candidate comparison, the
+runner executes all three candidate modes against the same filter sets and
+records separate traces and overlap with the forced exact candidate. A staged
+real-model lifecycle passed 64/64 gates, including bit-identical direct versus
+transpose results and reset-safe route traces. These controls produce the
+missing owner matrix; forced results still cannot promote a product route by
+themselves.
 
 Architectural decision: filtering must be a first-class input to the scorer,
 not a post-filter over a global ranked prefix. The current exact-BMP product

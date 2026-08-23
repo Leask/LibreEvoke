@@ -32,8 +32,10 @@ the normal-route Commons matrix rather than this forced exact-path fixture.
 These are physical qualification fixtures, not application-level Commons
 predicates; the full Commons matrix remains a separate CQ-7 gate.
 
-After exact A/B, `normal_probe.sql` measures all four filter sets through the
-unforced product router. It records ranked-prefix probe work, forward layout
-work, exact-BMP work, all accelerator memory owners, backend RSS, and overlap
-with the forced exact candidate. This matrix is the CQ-3A route-selection
-authority; the forced A/B alone cannot promote a route.
+Pass `--normal-probe-sql=normal_probe.sql` to run the candidate binary through
+the automatic product router and forced direct-row and transpose diagnostics.
+Each mode measures all four filter sets and records ranked-prefix probe work,
+forward layout work, exact-BMP work, all accelerator memory owners, backend
+RSS, and overlap with the forced exact candidate. The forced modes are physical
+A/B controls only. The automatic same-root matrix remains the CQ-3A
+route-selection authority; a forced route alone cannot promote a product path.
