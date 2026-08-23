@@ -1526,6 +1526,21 @@ control file are byte-identical to their source build artifacts. These local
 checks close the implementation defects; the production restart, eviction,
 first-query, latency, and RSS observations remain CQ-4's release evidence.
 
+The current combined route and lifecycle candidate also passes a fresh staged
+real-model run with 70/70 gates. The lifecycle index explicitly opts into
+`auto_preload = 100`; indexes with the default value of zero are not required
+to recover a shared accelerator proactively. The test encodes one fixed query
+before restart and separately verifies three contracts: the cold index is
+immediately queryable with identical ranked document IDs, the accelerator-
+disabled page-native route preserves rows and scores exactly, and the opted-in
+shared route returns to the same route and product scores within five seconds.
+It also retains CRUD, crash recovery, VACUUM, TID-filter exactness, scope
+storage/backend-RSS plateau coverage, and a dynamic no-scope structured-filter
+probe that must return its complete allowed set without ranked-prefix work.
+This closes the local restart-contract ambiguity without weakening the
+remaining production eviction, re-admission, CA-chunk, and cold-page-cache
+gates.
+
 A production-scale isolated restart on the permanent 7.79-million-document
 PubMed root found and closed a separate first-query authority defect. The
 ranked-prefix accelerator needs a same-generation document-length projection
@@ -1826,6 +1841,42 @@ posting traversal. The next structural CQ-3 slice must make allowed membership
 available before block/posting decode and must size the allowed residual heap
 from the same cost model. Threshold-only and contribution-level filters are
 stopped by the evidence above.
+
+A subsequent scale-ladder audit isolated one avoidable case before that format
+work: an indexed SQL predicate whose complete allowed set is smaller than the
+fixed first ranked-prefix traversal. The AM now probes at most 65,537 TIDs under
+the caller's MVCC snapshot. A complete result of at most 65,536 documents enters
+the existing direct/transpose cost planner; an incomplete probe is discarded
+and the bounded ranked-prefix route remains authoritative. This is not a score
+or selectivity threshold: both branches remain exact, the probe has a fixed
+memory/work ceiling, and broad predicates retain the existing route.
+
+On the current-format 500,000-document PubMed root, warm 0.6% filters scored
+2,847 documents in 16 to 19 ms and 10% filters scored 47,446 documents in 74 to
+84 ms. Both avoided ranked-prefix work. The 50% filter stopped after 65,537
+probe rows and retained one ranked-prefix attempt at 195 to 231 ms. On the
+7.79-million-document root, the dispersed 0.6% case scored 46,748 documents in
+about 437 to 487 ms with zero prefix attempts, versus about 7.6 seconds and
+18,033,042 prefix postings on the superseded call order. That is about a 16 to
+17 times latency reduction. The 10% and 50% controls exceeded the bounded
+probe and retained ranked-prefix, so the change does not turn broad filters
+into an unbounded forward scan.
+
+Query trace now reports `filter_probe_attempted`, `filter_probe_complete`, and
+`filter_probe_rows`. Together with ranked-prefix and forward counters, these
+make the routing cost observable instead of inferring it from latency. This
+closes the known missing-scope selective-filter call-order defect. It does not
+close all of `CQ-3A`: the 65,536 ceiling still requires the production Commons
+matrix, and scope-backed block elimination remains the structural route for
+larger selective subsets.
+
+The 47,446-document medium subset and 46,748-document full subset were also
+compared with an explicit `tid[]` under the same binary and MVCC snapshot. Both
+returned 50 rows with zero rank, TID, document-ordinal, or score differences.
+Twenty followed by fifty forced 2 ms cancellations left each backend usable;
+the final 25 cancellation samples had a zero-KiB RSS range after the initial
+allocator plateau. This qualifies the new probe's exactness and cancellation
+cleanup in isolation, but not yet concurrent production latency.
 
 A live four-session, two-wave smoke against Shadow's small system-chunk scope
 completed all eight requests with zero predicate violations and no residual

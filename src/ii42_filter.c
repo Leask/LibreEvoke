@@ -1019,11 +1019,12 @@ ii42_filter_build_query(
     return query.data;
 }
 
-void
+bool
 ii42_filter_collect_tid_keys(
     Relation heap_relation,
     Jsonb *filters,
     uint64 result_upper_bound,
+    uint64 row_limit,
     uint64 **keys_out,
     size_t *key_count_out
 )
@@ -1042,8 +1043,9 @@ ii42_filter_collect_tid_keys(
         (uint64) Max(work_mem, 1) * UINT64_C(1024) /
             II42_FILTER_MATERIALIZE_ROW_BUDGET_BYTES
     );
-    bool materialize_result = result_upper_bound > 0 &&
+    bool materialize_result = row_limit == 0 && result_upper_bound > 0 &&
         result_upper_bound <= materialize_row_limit;
+    bool complete = true;
     bool spi_connected = false;
     MemoryContext caller_context = CurrentMemoryContext;
 
@@ -1071,6 +1073,22 @@ ii42_filter_collect_tid_keys(
             );
 
             query = ii42_filter_build_query(heap_relation, filters, false);
+            if (row_limit > 0)
+            {
+                char *bounded_query;
+
+                if (row_limit == UINT64_MAX)
+                {
+                    ereport(ERROR, (errmsg("invalid ii42 filter row limit")));
+                }
+                bounded_query = psprintf(
+                    "%s LIMIT " UINT64_FORMAT,
+                    query,
+                    row_limit + UINT64_C(1)
+                );
+                pfree(query);
+                query = bounded_query;
+            }
             MemoryContextSwitchTo(previous_context);
         }
         plan = SPI_prepare(query, 1, parameter_types);
@@ -1126,7 +1144,17 @@ ii42_filter_collect_tid_keys(
             }
             for (;;)
             {
-                SPI_cursor_fetch(portal, true, II42_FILTER_FETCH_ROWS);
+                uint64 fetch_rows = II42_FILTER_FETCH_ROWS;
+
+                if (row_limit > 0)
+                {
+                    uint64 remaining = count < row_limit
+                        ? row_limit - count
+                        : 0;
+
+                    fetch_rows = Min(fetch_rows, remaining + UINT64_C(1));
+                }
+                SPI_cursor_fetch(portal, true, (long) fetch_rows);
                 if (SPI_processed == 0)
                 {
                     if (SPI_tuptable != NULL)
@@ -1142,6 +1170,11 @@ ii42_filter_collect_tid_keys(
                     &count
                 );
                 SPI_freetuptable(SPI_tuptable);
+                if (row_limit > 0 && count > row_limit)
+                {
+                    complete = false;
+                    break;
+                }
                 CHECK_FOR_INTERRUPTS();
             }
             SPI_cursor_close(portal);
@@ -1206,6 +1239,7 @@ ii42_filter_collect_tid_keys(
     }
     *keys_out = keys;
     *key_count_out = count;
+    return complete;
 }
 
 void

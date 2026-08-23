@@ -397,6 +397,96 @@ def fetch_hits(
                 )
 
 
+def encode_query_once(
+    connection: psycopg.Connection[Any],
+    query: str,
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT ii42_encode_text_internal("
+            "'convergent_sae.docs_idx'::regclass, %s)",
+            (query,),
+        )
+        row = cursor.fetchone()
+    if row is None or not isinstance(row[0], dict):
+        raise AssertionError('query encoder returned an invalid payload')
+    encoded = row[0]
+    if (
+        not isinstance(encoded.get('atoms'), list)
+        or not isinstance(encoded.get('weights'), list)
+        or not isinstance(encoded.get('runtime_signature'), str)
+    ):
+        raise AssertionError(f'invalid encoded query contract: {encoded}')
+    encoded['atoms'] = [int(value) for value in encoded['atoms']]
+    encoded['weights'] = [float(value) for value in encoded['weights']]
+    return encoded
+
+
+def fetch_encoded_hits(
+    connection: psycopg.Connection[Any],
+    encoded: dict[str, Any],
+    *,
+    limit: int = 100,
+    filters: dict[str, Any] | None = None,
+    exact: bool = False,
+    require_scope: bool = False,
+) -> list[tuple[int, float]]:
+    with connection.cursor() as cursor:
+        if exact:
+            cursor.execute(
+                "SELECT pg_catalog.set_config("
+                "'ii42.test_disable_semantic_accelerator', 'on', false)"
+            )
+        if require_scope:
+            cursor.execute(
+                "SELECT pg_catalog.set_config("
+                "'ii42.test_require_scope_filter', 'on', false)"
+            )
+        try:
+            cursor.execute(
+                """
+                SELECT source.id, hit.score::float8
+                FROM ii42_index_semantic_query_native_internal(
+                    'convergent_sae.docs_idx'::regclass,
+                    %s::int4[], %s::real[], NULL, NULL, %s,
+                    %s, NULL, NULL, %s::jsonb
+                ) AS hit
+                JOIN convergent_sae.docs AS source
+                  ON source.ctid = hit.ctid
+                ORDER BY hit.rank
+                """,
+                (
+                    encoded['atoms'],
+                    encoded['weights'],
+                    limit,
+                    encoded['runtime_signature'],
+                    None if filters is None else json.dumps(filters),
+                ),
+            )
+            return [
+                (int(row[0]), float(row[1]))
+                for row in cursor.fetchall()
+            ]
+        finally:
+            if exact:
+                cursor.execute(
+                    'RESET ii42.test_disable_semantic_accelerator'
+                )
+            if require_scope:
+                cursor.execute('RESET ii42.test_require_scope_filter')
+
+
+def fetch_query_trace(
+    connection: psycopg.Connection[Any],
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute('SELECT ii42_query_trace_internal()')
+        row = cursor.fetchone()
+    if row is None or not isinstance(row[0], dict):
+        raise AssertionError('query trace is unavailable')
+    return row[0]
+
+
 def fetch_filtered_hits(
     connection: psycopg.Connection[Any],
     query: str,
@@ -1639,6 +1729,7 @@ def setup(
             'USING ii42 (body) '
             'INCLUDE (id, categories, source_name, published_on) WITH ('
             'sae = true, '
+            'auto_preload = 100, '
             f'model_path = {sql_literal(str(model_path))}'
             ')'
         )
@@ -2699,11 +2790,20 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             tid_filter_trace = cursor.fetchone()[0]
         if (
             tid_filter_trace is None
-            or tid_filter_trace.get('query_route') != 'forward_rows'
+            or tid_filter_trace.get('query_route')
+                not in {'forward_rows', 'forward_transpose'}
             or int(tid_filter_trace.get('ranked_prefix_probe_attempts', -1))
                 != 0
-            or int(tid_filter_trace.get('accelerator_forward_row_reads', 0))
+            or int(tid_filter_trace.get('allowed_documents', 0))
                 != len(filtered_allowed_ids)
+            or int(tid_filter_trace.get('documents_examined', 0))
+                > len(filtered_allowed_ids)
+            or int(
+                tid_filter_trace.get(
+                    'accelerator_forward_postings_examined',
+                    0,
+                )
+            ) <= 0
             or int(tid_filter_trace.get('accelerator_forward_bytes', 0)) <= 0
         ):
             raise AssertionError(
@@ -2968,6 +3068,9 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             no_scope_trace is None
             or no_scope_trace.get('scope_predicates') != 1
             or no_scope_trace.get('scope_resolved_predicates') != 0
+            or no_scope_trace.get('filter_probe_attempted') is not True
+            or no_scope_trace.get('filter_probe_complete') is not True
+            or int(no_scope_trace.get('filter_probe_rows', -1)) != 2
             or int(
                 no_scope_trace.get('ranked_prefix_probe_attempts', 0)
             ) != 0
@@ -2978,6 +3081,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             )
         evidence['no_scope_prefix_trace'] = no_scope_trace
         gates['small_root_skips_no_scope_ranked_prefix'] = True
+        gates['small_root_no_scope_filter_uses_bounded_probe'] = True
         gates['structured_filter_intersects_independent_ranges'] = True
         cross_element_hits = fetch_structured_filtered_hits(
             connection,
@@ -4053,12 +4157,22 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         }
         gates['ordinary_maintenance_reuses_completed_semantic_postings'] = True
 
-        before_restart_hits = fetch_hits(connection, UPDATE_TEXT)
-        before_restart_filtered_hits = fetch_structured_filtered_hits(
+        restart_query = encode_query_once(connection, UPDATE_TEXT)
+        before_restart_hot_hits = fetch_encoded_hits(
             connection,
-            UPDATE_TEXT,
-            {'categories': {'overlap': ['database']}},
+            restart_query,
+        )
+        before_restart_trace = fetch_query_trace(connection)
+        before_restart_hits = fetch_encoded_hits(
+            connection,
+            restart_query,
+            exact=True,
+        )
+        before_restart_filtered_hits = fetch_encoded_hits(
+            connection,
+            restart_query,
             limit=2,
+            filters={'categories': {'overlap': ['database']}},
             exact=True,
             require_scope=True,
         )
@@ -4081,12 +4195,18 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         connection = connect(socket_dir, port)
 
         restarted_status = fetch_status(connection)
-        restarted_hits = fetch_hits(connection, UPDATE_TEXT)
-        restarted_filtered_hits = fetch_structured_filtered_hits(
+        restarted_cold_hits = fetch_encoded_hits(connection, restart_query)
+        restarted_cold_trace = fetch_query_trace(connection)
+        restarted_hits = fetch_encoded_hits(
             connection,
-            UPDATE_TEXT,
-            {'categories': {'overlap': ['database']}},
+            restart_query,
+            exact=True,
+        )
+        restarted_filtered_hits = fetch_encoded_hits(
+            connection,
+            restart_query,
             limit=2,
+            filters={'categories': {'overlap': ['database']}},
             exact=True,
             require_scope=True,
         )
@@ -4115,9 +4235,49 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             ):
                 raise AssertionError(
                     'restart changed rows or scores: '
-                    f'{before_restart_hits} != {restarted_hits}'
+                    f'{before_restart_hits} != {restarted_hits}; '
+                    f'before_trace={before_restart_trace}; '
+                    f'cold_trace={restarted_cold_trace}'
                 )
         gates['cold_restart_preserves_converged_rows_and_scores'] = True
+        if not same_hit_ids(
+            before_restart_hot_hits,
+            restarted_cold_hits,
+        ):
+            raise AssertionError(
+                'cold restart changed product ranking IDs: '
+                f'{before_restart_hot_hits} != {restarted_cold_hits}; '
+                f'before_trace={before_restart_trace}; '
+                f'cold_trace={restarted_cold_trace}'
+            )
+        gates['cold_restart_is_immediately_queryable'] = True
+
+        accelerator_deadline = time.monotonic() + 5.0
+        restarted_hot_hits = restarted_cold_hits
+        restarted_hot_trace = restarted_cold_trace
+        while (
+            restarted_hot_trace.get('query_route')
+                != before_restart_trace.get('query_route')
+            or not same_hits(
+                before_restart_hot_hits,
+                restarted_hot_hits,
+            )
+        ):
+            if time.monotonic() >= accelerator_deadline:
+                raise AssertionError(
+                    'restart did not restore the warm accelerator route: '
+                    f'before={before_restart_hot_hits}, '
+                    f'after={restarted_hot_hits}; '
+                    f'before_trace={before_restart_trace}; '
+                    f'after_trace={restarted_hot_trace}'
+                )
+            time.sleep(0.05)
+            restarted_hot_hits = fetch_encoded_hits(
+                connection,
+                restart_query,
+            )
+            restarted_hot_trace = fetch_query_trace(connection)
+        gates['restart_restores_the_warm_accelerator_route'] = True
         if before_restart_filtered_hits != restarted_filtered_hits:
             raise AssertionError(
                 'restart changed filtered rows or scores: '
@@ -4239,6 +4399,9 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             'before_restart_semantic_bmp_probe': (
                 before_restart_bmp_probe
             ),
+            'before_restart_query_trace': before_restart_trace,
+            'restarted_cold_query_trace': restarted_cold_trace,
+            'restarted_hot_query_trace': restarted_hot_trace,
             'before_restart_semantic_bmp_fallback_probe': (
                 before_restart_fallback_probe
             ),

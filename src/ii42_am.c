@@ -46548,8 +46548,9 @@ ii42_am_prepare_page_native_search_state(
 
 #define II42_AM_FILTER_PREFIX_MIN_K ((size_t) 64)
 #define II42_AM_FILTER_PREFIX_FIRST_MAX_K ((size_t) 128)
-#define II42_AM_FILTER_PREFIX_MAX_K ((size_t) 8192)
+#define II42_AM_FILTER_PREFIX_MAX_K ((size_t) 1024)
 #define II42_AM_FILTER_PREFIX_MIN_CORPUS_FACTOR UINT64_C(8)
+#define II42_AM_FILTER_RESOLVE_MAX_ROWS UINT64_C(65536)
 
 static bool
 ii42_am_filter_prefix_has_physical_leverage(
@@ -46603,7 +46604,12 @@ ii42_am_filter_prefix_next_probe(
     {
         return false;
     }
-    /* The estimate schedules work; actual matches remain the exact gate. */
+    /*
+     * The estimate schedules work; actual matches remain the exact gate.
+     * Prefixes deeper than the page-native planner's bound are rejected here.
+     * At that point resolving the allowed set gives the scorer a measurable
+     * forward/BMP alternative instead of repeating near-global ranking work.
+     */
     required_probe = (requested_k * probe_k) / matched_count;
     if ((requested_k * probe_k) % matched_count != 0)
     {
@@ -46679,6 +46685,7 @@ ii42_am_semantic_query_route_name(
 typedef struct ii42_am_semantic_query_trace
 {
     char query_route[32];
+    uint64 filter_probe_rows;
     uint32 ranked_prefix_probe_attempts;
     uint64 ranked_prefix_probe_documents_examined;
     uint64 ranked_prefix_probe_postings_examined;
@@ -46694,6 +46701,8 @@ typedef struct ii42_am_semantic_query_trace
     uint64 memory_bytes;
     ii42_page_query_stats query;
     bool sql_filter_residual;
+    bool filter_probe_attempted;
+    bool filter_probe_complete;
     bool scope_ilike_comparison_limit_exceeded;
     bool valid;
 } ii42_am_semantic_query_trace;
@@ -46715,6 +46724,9 @@ ii42_am_semantic_query_trace_finish(
     bool structured_prefix_complete,
     const ii42_filter_scope_trace *scope_trace,
     bool sql_filter_residual,
+    bool filter_probe_attempted,
+    bool filter_probe_complete,
+    uint64 filter_probe_rows,
     uint64 allowed_documents,
     uint64 memory_bytes,
     const ii42_am_page_native_search_trace *prefix_trace,
@@ -46747,6 +46759,11 @@ ii42_am_semantic_query_trace_finish(
             scope_trace->ilike_comparison_limit_exceeded;
     ii42_am_last_semantic_query_trace.sql_filter_residual =
         sql_filter_residual;
+    ii42_am_last_semantic_query_trace.filter_probe_attempted =
+        filter_probe_attempted;
+    ii42_am_last_semantic_query_trace.filter_probe_complete =
+        filter_probe_complete;
+    ii42_am_last_semantic_query_trace.filter_probe_rows = filter_probe_rows;
     ii42_am_last_semantic_query_trace.allowed_documents = allowed_documents;
     ii42_am_last_semantic_query_trace.memory_bytes = memory_bytes;
     ii42_am_last_semantic_query_trace.ranked_prefix_probe_attempts =
@@ -47052,6 +47069,9 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
         uint32 structured_prefix_attempts = 0;
         bool structured_prefix_complete = false;
         bool sql_filter_residual = false;
+        bool filter_probe_attempted = false;
+        bool filter_probe_complete = false;
+        uint64 filter_probe_rows = 0;
         ii42_filter_scope_trace scope_trace = {0};
         ii42_status status;
 
@@ -47224,6 +47244,32 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
                 &scope_filter_fully_resolved,
                 &scope_trace
             );
+            if (!ii42_test_force_semantic_bmp &&
+                !scope_filter_resolved)
+            {
+                filter_probe_attempted = true;
+                filter_probe_complete = ii42_filter_collect_tid_keys(
+                    cleanup->heap_relation,
+                    structured_filters,
+                    0,
+                    II42_AM_FILTER_RESOLVE_MAX_ROWS,
+                    &cleanup->allowed_tid_keys,
+                    &cleanup->allowed_tid_count
+                );
+                filter_probe_rows = cleanup->allowed_tid_count;
+
+                if (filter_probe_complete)
+                {
+                    cleanup->tid_filter_active = true;
+                    sql_filter_residual = true;
+                }
+                else
+                {
+                    pfree(cleanup->allowed_tid_keys);
+                    cleanup->allowed_tid_keys = NULL;
+                    cleanup->allowed_tid_count = 0;
+                }
+            }
             /*
              * Once any native scope is available, resolve the remaining SQL
              * predicate first.  The page-native planner can then compare a
@@ -47231,7 +47277,9 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
              * allowed set.  A global prefix before residual evaluation has no
              * such physical-cost bound and can duplicate ranking work.
              */
-            if (!scope_filter_resolved &&
+            if (!ii42_test_force_semantic_bmp &&
+                !scope_filter_resolved &&
+                !cleanup->tid_filter_active &&
                 ii42_am_filter_prefix_has_physical_leverage(&root))
             {
                 structured_prefix_complete =
@@ -47277,17 +47325,21 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
                             ))
                         );
                     }
-                    ii42_filter_collect_tid_keys(
-                        cleanup->heap_relation,
-                        structured_filters,
-                        scope_filter_resolved
-                            ? cleanup->filter.allowed_document_count
-                            : 0,
-                        &cleanup->allowed_tid_keys,
-                        &cleanup->allowed_tid_count
-                    );
-                    sql_filter_residual = true;
-                    cleanup->tid_filter_active = true;
+                    if (!cleanup->tid_filter_active)
+                    {
+                        (void) ii42_filter_collect_tid_keys(
+                            cleanup->heap_relation,
+                            structured_filters,
+                            scope_filter_resolved
+                                ? cleanup->filter.allowed_document_count
+                                : 0,
+                            0,
+                            &cleanup->allowed_tid_keys,
+                            &cleanup->allowed_tid_count
+                        );
+                        sql_filter_residual = true;
+                        cleanup->tid_filter_active = true;
+                    }
                     if (scope_filter_resolved)
                     {
                         cleanup->filter.allowed_document_bitmap =
@@ -47422,6 +47474,9 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
             structured_prefix_complete,
             &scope_trace,
             sql_filter_residual,
+            filter_probe_attempted,
+            filter_probe_complete,
+            filter_probe_rows,
             cleanup->tid_filter_active
                 ? (uint64) cleanup->allowed_tid_count
                 : cleanup->filter.allowed_document_count,
@@ -47499,6 +47554,9 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
     appendStringInfo(
         &json,
         "{\"query_route\":\"%s\","
+        "\"filter_probe_attempted\":%s,"
+        "\"filter_probe_complete\":%s,"
+        "\"filter_probe_rows\":\"" UINT64_FORMAT "\","
         "\"ranked_prefix_probe_attempts\":%u,"
         "\"ranked_prefix_probe_documents_examined\":\""
             UINT64_FORMAT "\","
@@ -47577,6 +47635,13 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
         "\"zero_score_cow_records_examined\":\"" UINT64_FORMAT "\","
         "\"zero_score_heap_peak\":\"" UINT64_FORMAT "\"}",
         ii42_am_last_semantic_query_trace.query_route,
+        ii42_am_last_semantic_query_trace.filter_probe_attempted
+            ? "true"
+            : "false",
+        ii42_am_last_semantic_query_trace.filter_probe_complete
+            ? "true"
+            : "false",
+        ii42_am_last_semantic_query_trace.filter_probe_rows,
         ii42_am_last_semantic_query_trace.ranked_prefix_probe_attempts,
         ii42_am_last_semantic_query_trace
             .ranked_prefix_probe_documents_examined,

@@ -379,6 +379,10 @@ def test_structured_filters_resolve_native_scope_before_ranked_probe() -> None:
 
     assert 'II42_AM_FILTER_PREFIX_FIRST_MAX_K' in helper
     assert 'II42_AM_FILTER_PREFIX_MAX_K' in helper
+    assert (
+        '#define II42_AM_FILTER_PREFIX_MAX_K ((size_t) 1024)'
+        in AM
+    )
     assert 'ii42_am_filter_prefix_next_probe(' in helper
     assert 'adaptive_range_prefix = ii42_filter_is_range_only(filters)' in helper
     assert '!adaptive_range_prefix' in helper
@@ -394,9 +398,21 @@ def test_structured_filters_resolve_native_scope_before_ranked_probe() -> None:
     assert '(*attempt_count_out)++;' in helper
     assert '*trace_out = probe_trace;' not in helper
     scope_resolution = query.index('ii42_filter_try_scope_bitmap(')
+    bounded_resolution = query.index('II42_AM_FILTER_RESOLVE_MAX_ROWS')
     ranked_probe = query.index('ii42_am_try_structured_filter_prefix(')
-    assert scope_resolution < ranked_probe
-    assert 'if (!scope_filter_resolved &&' in query
+    assert scope_resolution < bounded_resolution < ranked_probe
+    assert (
+        'if (!ii42_test_force_semantic_bmp &&\n'
+        '                !scope_filter_resolved &&'
+        in query
+    )
+    assert '!cleanup->tid_filter_active &&' in query
+    assert '#define II42_AM_FILTER_RESOLVE_MAX_ROWS UINT64_C(65536)' in AM
+    assert 'filter_probe_attempted = true;' in query
+    assert 'filter_probe_rows = cleanup->allowed_tid_count;' in query
+    assert r'\"filter_probe_attempted\"' in AM
+    assert r'\"filter_probe_complete\"' in AM
+    assert r'\"filter_probe_rows\"' in AM
     assert 'ii42_am_filter_prefix_has_physical_leverage(&root)' in query
     assert 'II42_AM_FILTER_PREFIX_MIN_CORPUS_FACTOR' in AM
     assert 'structured_prefix_attempts > 0' in query
@@ -1137,8 +1153,12 @@ def test_bounded_scope_residual_uses_parallel_materialization() -> None:
     assert 'SPI_cursor_open(' in source
     assert (
         'scope_filter_resolved\n'
-        '                            ? cleanup->filter.allowed_document_count'
+        '                                ? cleanup->filter.allowed_document_count'
     ) in am
+    assert 'row_limit == 0 && result_upper_bound > 0' in source
+    assert 'remaining + UINT64_C(1)' in source
+    assert 'count > row_limit' in source
+    assert '"%s LIMIT " UINT64_FORMAT' in source
 
 
 def test_text_filters_match_postgresql_trigram_expression_indexes() -> None:

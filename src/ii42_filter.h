@@ -41,10 +41,11 @@ bool ii42_filter_try_scope_bitmap(
 );
 
 /* Resolve a structured predicate under the caller's active MVCC snapshot. */
-void ii42_filter_collect_tid_keys(
+bool ii42_filter_collect_tid_keys(
     Relation heap_relation,
     Jsonb *filters,
     uint64 result_upper_bound,
+    uint64 row_limit,
     uint64 **keys_out,
     size_t *key_count_out
 );
