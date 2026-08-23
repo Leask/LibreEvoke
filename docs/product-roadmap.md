@@ -1745,6 +1745,37 @@ slice must reduce the fixed prefix posting traversal or select a cheaper
 same-root physical route from measured term/block work; another allowed-count
 threshold is not sufficient.
 
+A follow-up candidate applied the allowed filter while accumulating residual
+scores. It was rejected: because the residual heap retained its global capacity,
+it became populated entirely by allowed documents and expanded final forward
+row reads instead of reducing them. On the 10% filter, p50 regressed from about
+554 ms to 1,064 ms and forward row reads rose from 6,679 to 65,734. This proves
+that per-posting membership checks are not sufficient; a future block-aware
+route must jointly bound decode work and the allowed residual heap.
+
+The retained follow-up instead samples the existing filter-aware prefix before
+allocating the full residual heap. For `k=50`, 64 is the minimum power-of-two
+sample. Sample support still controls expansion and the exact subset scorer is
+still the final fallback. A same-root automatic-product A/B on the permanent
+7.79-million-document PubMed root compared all 200 ranked TIDs and score bytes
+with zero mismatches. The 10% filter reduced p50 from 540.628 ms to 474.056 ms
+and p95 from 642.736 ms to 522.829 ms. Forward bytes fell from 81,989,146 to
+10,705,764 and prefix documents from 68,165 to 6,734. The 50% filter reduced
+p50 from 977.561 ms to 938.099 ms, p95 from 1,017.541 ms to 962.670 ms, forward
+bytes from 115,582,466 to 50,728,444, and prefix documents from 19,003 to 6,730.
+The selective direct-row and unfiltered controls retained identical physical
+work and changed only within run noise. The medium 500,000-document root also
+kept identical results, routes and physical counters. Evidence is in
+`/data/ii42-builds/cq3-full-product-sample64-final` and
+`/data/ii42-builds/cq3-medium-product-sample64`; candidate SHA-256 is
+`2171e0920d99ff00eb5a60ea1f996d5bfcda492becc8c2c4ac23d5f6fdd20286`.
+
+This closes the avoidable prefix oversampling but not the fixed 6,011,014
+posting traversal. The next structural CQ-3 slice must make allowed membership
+available before block/posting decode and must size the allowed residual heap
+from the same cost model. Threshold-only and contribution-level filters are
+stopped by the evidence above.
+
 A live four-session, two-wave smoke against Shadow's small system-chunk scope
 completed all eight requests with zero predicate violations and no residual
 benchmark sessions. Every backend selected `accelerator_block_major`; warm p50

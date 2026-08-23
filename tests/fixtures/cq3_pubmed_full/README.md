@@ -39,3 +39,11 @@ forward layout work, exact-BMP work, all accelerator memory owners, backend
 RSS, and overlap with the forced exact candidate. The forced modes are physical
 A/B controls only. The automatic same-root matrix remains the CQ-3A
 route-selection authority; a forced route alone cannot promote a product path.
+
+Use `run_product_auto.sql` with `compare_product_auto.sql` when a change affects
+the automatic product route itself. The runner executes both binaries on the
+same persistent root, requires all 200 ranked TIDs and score bytes to match,
+keeps five latency samples per filter and binary, and verifies that generation
+identity and relation bytes remain stable. This is the preferred fast gate for
+route-cost changes; the forced exact-BMP fixture remains the representation and
+memory qualification gate.

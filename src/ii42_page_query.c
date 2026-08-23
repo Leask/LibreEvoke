@@ -9520,7 +9520,7 @@ ii42_page_query_accumulate_residual_candidates_exact(
 #define II42_PAGE_QUERY_FILTER_PREFETCH_MIN_DOCUMENTS UINT64_C(1024)
 #define II42_PAGE_QUERY_FILTER_PREFETCH_BATCH_DOCUMENTS UINT32_C(1024)
 #define II42_PAGE_QUERY_FILTER_PREFIX_MAX_K ((size_t) 1024)
-#define II42_PAGE_QUERY_FILTER_PREFIX_RESCUE_SAMPLE_K ((size_t) 128)
+#define II42_PAGE_QUERY_FILTER_PREFIX_SAMPLE_K ((size_t) 64)
 #define II42_PAGE_QUERY_FILTER_PREFIX_EXPECTED_MATCH_FACTOR UINT64_C(2)
 #define II42_PAGE_QUERY_FILTER_PREFIX_RESCUE_WORK_RATIO UINT64_C(32)
 
@@ -9537,7 +9537,6 @@ ii42_page_query_filter_prefix_probe_plan(
     uint64 expected;
     size_t final_probe_k = 1;
     size_t first_probe_k;
-    bool rescue_probe = false;
 
     if (filter == NULL || first_probe_k_out == NULL ||
         final_probe_k_out == NULL || k == 0 ||
@@ -9586,7 +9585,6 @@ ii42_page_query_filter_prefix_probe_plan(
             return false;
         }
         expected = II42_PAGE_QUERY_FILTER_PREFIX_MAX_K;
-        rescue_probe = true;
     }
     while (final_probe_k < (size_t) expected)
     {
@@ -9598,11 +9596,17 @@ ii42_page_query_filter_prefix_probe_plan(
         return false;
     }
     first_probe_k = final_probe_k;
-    if (rescue_probe && first_probe_k > k)
+    if (first_probe_k > k)
     {
+        /*
+         * The candidate filter now applies before forward-row scoring.  Start
+         * with one bounded sample instead of immediately allocating the full
+         * residual heap.  The observed allowed support decides whether to
+         * expand, and the exact subset scorer remains the final fallback.
+         */
         size_t sample_target = Max(
             k,
-            II42_PAGE_QUERY_FILTER_PREFIX_RESCUE_SAMPLE_K
+            II42_PAGE_QUERY_FILTER_PREFIX_SAMPLE_K
         );
 
         first_probe_k = 1;
