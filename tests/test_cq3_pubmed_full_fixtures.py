@@ -86,7 +86,12 @@ def test_compare_requires_selective_work_reduction_and_memory_plateau() -> None:
 
     assert "selective.filter_name = 'p006'" in source
     assert 'selective.bound_refs < unfiltered.bound_refs' in source
-    assert 'selective.semantic_postings < unfiltered.semantic_postings' in source
+    assert 'selective.semantic_postings + selective.page_native_postings <' in (
+        source
+    )
+    assert 'unfiltered.semantic_postings + unfiltered.page_native_postings' in (
+        source
+    )
     assert 'attempt >= 6' in source
     assert 'memory_range <= 16 * 1024 * 1024' in source
     assert 'rss_range <= 64 * 1024 * 1024' in source

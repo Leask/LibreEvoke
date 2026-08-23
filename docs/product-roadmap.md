@@ -1325,6 +1325,16 @@ reported but is no longer required to be zero. This preserves the physical
 correctness contract without coupling qualification to an unrelated trace
 schema.
 
+The next gate exposed a related cross-route accounting error rather than a
+query regression. It compared only semantic-BMP posting operations even though
+the unfiltered control legitimately selected term-at-a-time execution. On the
+full root the 0.6% filtered route examined 104,767 semantic and 1,487,958
+page-native/lexical postings, while unfiltered examined 1,837 semantic and
+52,839,212 page-native postings. Total posting work therefore fell by about
+33 times, but the semantic-only comparison inverted that result. Qualification
+now compares the additive semantic plus page-native posting work and retains
+the independent bound-reference reduction gate.
+
 #### CQ-4: Close cold-start and residency gaps
 
 - [x] Define accelerator-ready separately from query-warm. Auto-preload must

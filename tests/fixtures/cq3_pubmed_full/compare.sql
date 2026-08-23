@@ -99,7 +99,7 @@ SELECT
     max((trace->>'semantic_bmp_postings_examined')::int8)
         AS semantic_postings_examined,
     max((trace->>'postings_examined')::int8)
-        AS fallback_postings_examined,
+        AS page_native_postings_examined,
     max((trace->>'documents_examined')::int8) AS documents_examined,
     max((trace->>'semantic_bmp_query_bytes')::int8) AS query_bytes,
     array_agg(DISTINCT trace->>'query_route') AS query_routes,
@@ -232,14 +232,17 @@ WITH work AS (
         filter_name,
         max((trace->>'semantic_bmp_ref_reads')::int8) AS bound_refs,
         max((trace->>'semantic_bmp_postings_examined')::int8)
-            AS semantic_postings
+            AS semantic_postings,
+        max((trace->>'postings_examined')::int8)
+            AS page_native_postings
     FROM bench.cq3_full_results
     WHERE route = :'candidate_route'
     GROUP BY filter_name
 )
 SELECT
     selective.bound_refs < unfiltered.bound_refs AND
-    selective.semantic_postings < unfiltered.semantic_postings
+    selective.semantic_postings + selective.page_native_postings <
+        unfiltered.semantic_postings + unfiltered.page_native_postings
         AS selective_work_reduced
 FROM work AS selective
 JOIN work AS unfiltered ON unfiltered.filter_name = 'unfiltered'
