@@ -1300,6 +1300,19 @@ Old/new binaries produced bit-identical top-50 document ordinals and score
 bytes for automatic and exact-BMP routes across all three queries. This is an
 exact admission reduction, not a new artifact or routing threshold.
 
+The permanent 7.79-million-document Shadow root then exposed a qualification
+harness defect before any query A/B ran. The current folded v3 authority is
+intentionally represented by a nonempty fragmented page-native manifest with
+`segment_count=0`; the runner and SQL fixture incorrectly required at least
+one immutable segment. Qualification now accepts either a nonempty segmented
+root or a folded sole-authority root with a checked manifest, physical block
+range, published high watermark, and posting records. It still requires a
+permanent heap and index, valid/ready/live catalog state, a valid generation,
+and nonzero sealed documents. Focused tests cover both legal root forms and
+reject a synthetic root with neither authority. This is a harness-integrity
+repair, not query-performance evidence; the same-root Shadow A/B remains the
+promotion gate.
+
 #### CQ-4: Close cold-start and residency gaps
 
 - [x] Define accelerator-ready separately from query-warm. Auto-preload must

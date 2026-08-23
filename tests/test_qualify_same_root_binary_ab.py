@@ -149,6 +149,81 @@ def test_qualified_index_requires_persistent_nonempty_root(monkeypatch) -> None:
     ) == identity
 
 
+def test_qualified_index_accepts_current_folded_root(monkeypatch) -> None:
+    identity = {
+        'index_name': 'bench.docs_idx',
+        'index_persistence': 'p',
+        'heap_persistence': 'p',
+        'access_method': 'ii42',
+        'valid': True,
+        'ready': True,
+        'live': True,
+        'status': {
+            'valid': True,
+            'docs': 7,
+            'primary': {
+                'segment_count': 0,
+                'fragmented': True,
+                'manifest_start_block': 42,
+                'manifest_pages': 1,
+                'physical_blocks': 128,
+                'published_block_high_watermark': 128,
+            },
+            'posting': {'record_count': 7},
+        },
+    }
+    monkeypatch.setattr(
+        MODULE,
+        'query_scalar',
+        lambda unused_args, unused_sql: json.dumps(identity),
+    )
+
+    assert MODULE.assert_qualified_index(
+        Namespace(qualified_index='bench.docs_idx')
+    ) == identity
+
+
+def test_qualified_index_rejects_root_without_persistent_authority(
+    monkeypatch,
+) -> None:
+    identity = {
+        'index_name': 'bench.docs_idx',
+        'index_persistence': 'p',
+        'heap_persistence': 'p',
+        'access_method': 'ii42',
+        'valid': True,
+        'ready': True,
+        'live': True,
+        'status': {
+            'valid': True,
+            'docs': 7,
+            'primary': {
+                'segment_count': 0,
+                'fragmented': True,
+                'manifest_start_block': 0,
+                'manifest_pages': 0,
+                'physical_blocks': 1,
+                'published_block_high_watermark': 1,
+            },
+            'posting': {'record_count': 7},
+        },
+    }
+    monkeypatch.setattr(
+        MODULE,
+        'query_scalar',
+        lambda unused_args, unused_sql: json.dumps(identity),
+    )
+
+    try:
+        MODULE.assert_qualified_index(
+            Namespace(qualified_index='bench.docs_idx')
+        )
+    except RuntimeError as exc:
+        assert 'generation has no persistent posting authority' in str(exc)
+    else:
+        raise AssertionError('root without persistent authority was accepted')
+
+
 def test_qualified_index_rejects_unlogged_or_empty_root(monkeypatch) -> None:
     identity = {
         'index_name': 'bench.docs_idx',
@@ -536,6 +611,8 @@ def test_full_root_fixture_guards_generation_identity() -> None:
     )
 
     assert 'cq3_full_root_identity' in setup_sql
+    assert "'{primary,manifest_start_block}'" in setup_sql
+    assert "'{primary,published_block_high_watermark}'" in setup_sql
     assert "'before'" in run_sql
     assert "'after'" in run_sql
     assert 'ii42_index_generation_status_internal' in run_sql

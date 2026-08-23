@@ -32,8 +32,8 @@ def parse_args() -> argparse.Namespace:
         '--qualified-index',
         required=True,
         help=(
-            'Permanent, non-empty II42 index whose immutable root is being '
-            'qualified.'
+            'Permanent, non-empty II42 index whose current persistent root '
+            'is being qualified.'
         ),
     )
     parser.add_argument(
@@ -370,6 +370,15 @@ def assert_qualified_index(args: argparse.Namespace) -> dict[str, Any]:
     posting = status.get('posting') or {}
     failures: list[str] = []
 
+    segmented_root = int(primary.get('segment_count') or 0) > 0
+    folded_root = (
+        primary.get('fragmented') is True
+        and int(primary.get('manifest_start_block') or 0) > 0
+        and int(primary.get('manifest_pages') or 0) > 0
+        and int(primary.get('physical_blocks') or 0) > 1
+        and int(primary.get('published_block_high_watermark') or 0) > 1
+    )
+
     if identity.get('index_persistence') != 'p':
         failures.append('index is not permanent')
     if identity.get('heap_persistence') != 'p':
@@ -383,8 +392,8 @@ def assert_qualified_index(args: argparse.Namespace) -> dict[str, Any]:
         failures.append('generation is not valid')
     if int(status.get('docs') or 0) <= 0:
         failures.append('generation has no documents')
-    if int(primary.get('segment_count') or 0) <= 0:
-        failures.append('generation has no immutable segments')
+    if not (segmented_root or folded_root):
+        failures.append('generation has no persistent posting authority')
     if int(posting.get('record_count') or 0) <= 0:
         failures.append('generation has no posting records')
 

@@ -42,10 +42,36 @@ BEGIN
     END IF;
     IF NOT coalesce((generation_status->>'valid')::bool, false) OR
        coalesce((generation_status->>'docs')::int8, 0) <= 0 OR
-       coalesce(
-           (generation_status#>>'{primary,segment_count}')::int8,
-           0
-       ) <= 0 OR
+       NOT (
+           coalesce(
+               (generation_status#>>'{primary,segment_count}')::int8,
+               0
+           ) > 0 OR (
+               coalesce(
+                   (generation_status#>>'{primary,fragmented}')::bool,
+                   false
+               ) AND
+               coalesce(
+                   (generation_status#>>'{primary,manifest_start_block}')::int8,
+                   0
+               ) > 0 AND
+               coalesce(
+                   (generation_status#>>'{primary,manifest_pages}')::int8,
+                   0
+               ) > 0 AND
+               coalesce(
+                   (generation_status#>>'{primary,physical_blocks}')::int8,
+                   0
+               ) > 1 AND
+               coalesce(
+                   (
+                       generation_status#>>
+                       '{primary,published_block_high_watermark}'
+                   )::int8,
+                   0
+               ) > 1
+           )
+       ) OR
        coalesce(
            (generation_status#>>'{posting,record_count}')::int8,
            0
