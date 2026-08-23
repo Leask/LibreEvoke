@@ -57,8 +57,8 @@ def test_compare_uses_only_exported_trace_fields() -> None:
         'postings_examined',
         'documents_examined',
         'semantic_bmp_query_bytes',
-        'semantic_bmp_query_path',
-        'semantic_bmp_fallback',
+        'query_route',
+        'accelerator_fallback',
         'semantic_bmp_direct_flat_filtered',
     )
 
@@ -97,11 +97,12 @@ def test_compare_requires_bounded_filtered_exact_work() -> None:
 
     assert "results.filter_name IN ('p006', 'p100', 'p500')" in source
     assert 'query_bytes <= 64 * 1024 * 1024' in source
-    assert 'NOT fallback' in source
+    assert "query_route' = 'semantic_bmp'" in source
+    assert 'NOT accelerator_fallback' in source
+    assert 'direct_flat_filtered' in source
     assert 'blocks_considered <= allowed_blocks' in source
     assert 'blocks_scored <= allowed_blocks' in source
     assert 'documents_examined <= allowed_documents' in source
-    assert 'fallback_postings = 0' in source
     assert 'filtered_work_bounded' in source
 
 

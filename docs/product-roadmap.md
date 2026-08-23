@@ -1313,6 +1313,18 @@ reject a synthetic root with neither authority. This is a harness-integrity
 repair, not query-performance evidence; the same-root Shadow A/B remains the
 promotion gate.
 
+The first corrected run preserved all four top-50 result vectors and score
+bytes, then found a second fixture-contract mismatch. The stable query trace
+exports the final `query_route` and accelerator fallback state; the fixture
+instead read two fields available only on a separate debug surface and treated
+ordinary page-native/lexical `postings_examined` as proof of a semantic BMP
+fallback. The exact gate now requires final route `semantic_bmp`, direct-flat
+filtered execution, no accelerator fallback, bounded query memory, and block
+and document work contained by the allowed subset. General posting work remains
+reported but is no longer required to be zero. This preserves the physical
+correctness contract without coupling qualification to an unrelated trace
+schema.
+
 #### CQ-4: Close cold-start and residency gaps
 
 - [x] Define accelerator-ready separately from query-warm. Auto-preload must

@@ -102,10 +102,9 @@ SELECT
         AS fallback_postings_examined,
     max((trace->>'documents_examined')::int8) AS documents_examined,
     max((trace->>'semantic_bmp_query_bytes')::int8) AS query_bytes,
-    bool_and((trace->>'semantic_bmp_query_path')::boolean)
-        AS semantic_bmp_query_path,
-    bool_or((trace->>'semantic_bmp_fallback')::boolean)
-        AS semantic_bmp_fallback,
+    array_agg(DISTINCT trace->>'query_route') AS query_routes,
+    bool_or((trace->>'accelerator_fallback')::boolean)
+        AS accelerator_fallback,
     bool_and((trace->>'semantic_bmp_direct_flat_filtered')::boolean)
         AS direct_flat_filtered
 FROM bench.cq3_full_results
@@ -181,10 +180,13 @@ WITH bounded AS (
     SELECT
         results.filter_name,
         max(cardinality(filter_set.tids))::int8 AS allowed_documents,
-        bool_and((results.trace->>'semantic_bmp_query_path')::boolean)
+        bool_and(results.trace->>'query_route' = 'semantic_bmp')
             AS query_path,
-        bool_or((results.trace->>'semantic_bmp_fallback')::boolean)
-            AS fallback,
+        bool_or((results.trace->>'accelerator_fallback')::boolean)
+            AS accelerator_fallback,
+        bool_and(
+            (results.trace->>'semantic_bmp_direct_flat_filtered')::boolean
+        ) AS direct_flat_filtered,
         max((results.trace->>'semantic_bmp_query_bytes')::int8)
             AS query_bytes,
         max((results.trace->>'filtered_bmp_allowed_blocks')::int8)
@@ -194,9 +196,7 @@ WITH bounded AS (
         max((results.trace->>'blocks_scored')::int8)
             AS blocks_scored,
         max((results.trace->>'documents_examined')::int8)
-            AS documents_examined,
-        max((results.trace->>'postings_examined')::int8)
-            AS fallback_postings
+            AS documents_examined
     FROM bench.cq3_full_results AS results
     JOIN bench.cq3_full_filter_sets AS filter_set
       ON filter_set.name = results.filter_name
@@ -207,13 +207,13 @@ WITH bounded AS (
 SELECT
     count(*) = 3 AND bool_and(
         query_path AND
-        NOT fallback AND
+        NOT accelerator_fallback AND
+        direct_flat_filtered AND
         query_bytes <= 64 * 1024 * 1024 AND
         allowed_blocks > 0 AND
         blocks_considered <= allowed_blocks AND
         blocks_scored <= allowed_blocks AND
-        documents_examined <= allowed_documents AND
-        fallback_postings = 0
+        documents_examined <= allowed_documents
     ) AS filtered_work_bounded
 FROM bounded
 \gset
