@@ -11,6 +11,7 @@
 #include "ii42_semantic_accelerator_directory.h"
 #include "ii42_semantic_bmp.h"
 #include "ii42_semantic_forward.h"
+#include "ii42_semantic_forward_bound.h"
 #include "ii42_scope.h"
 #include "ii42_segments.h"
 #include "ii42_storage.h"
@@ -53,6 +54,18 @@ test_read_u32_le(const uint8_t *bytes)
         ((uint32_t) bytes[1] << 8) |
         ((uint32_t) bytes[2] << 16) |
         ((uint32_t) bytes[3] << 24);
+}
+
+static uint64_t
+test_read_u64_le(const uint8_t *bytes)
+{
+    uint64_t value = 0;
+
+    for (uint32_t index = 0; index < 8; index++)
+    {
+        value |= (uint64_t) bytes[index] << (index * 8);
+    }
+    return value;
 }
 
 static void
@@ -3013,6 +3026,219 @@ test_semantic_forward_chunk_roundtrip(void)
     free(bytes);
     ii42_semantic_forward_chunk_free(&restored);
     ii42_semantic_forward_chunk_init(&chunk);
+}
+
+typedef struct test_semantic_forward_bound_entries
+{
+    uint32_t block_ids[4];
+    float maxima[4];
+    uint32_t count;
+} test_semantic_forward_bound_entries;
+
+static ii42_status
+test_semantic_forward_bound_collect(
+    void *context,
+    uint32_t block_id,
+    float maximum
+)
+{
+    test_semantic_forward_bound_entries *entries = context;
+
+    if (entries == NULL || entries->count >= 4)
+    {
+        return II42_ERR_RANGE;
+    }
+    entries->block_ids[entries->count] = block_id;
+    entries->maxima[entries->count] = maximum;
+    entries->count++;
+    return II42_OK;
+}
+
+static void
+test_semantic_forward_bound_roundtrip(void)
+{
+    const uint64_t authority = UINT64_C(0x1122334455667788);
+    uint64_t offsets[4] = {0};
+    uint8_t payload[32] = {0};
+    uint8_t *bytes = NULL;
+    uint8_t *mutated = NULL;
+    ii42_semantic_forward_bound_summary summary;
+    test_semantic_forward_bound_entries entries = {0};
+    size_t payload_size = 0;
+    size_t encoded_size = 0;
+    size_t object_size = 0;
+    size_t term_offset = 0;
+    size_t term_size = 0;
+    uint32_t entry_count = 0;
+
+    ASSERT_STATUS_OK(ii42_semantic_forward_bound_encode_entry(
+        payload + payload_size,
+        sizeof(payload) - payload_size,
+        0,
+        1.5f,
+        &encoded_size
+    ));
+    payload_size += encoded_size;
+    ASSERT_STATUS_OK(ii42_semantic_forward_bound_encode_entry(
+        payload + payload_size,
+        sizeof(payload) - payload_size,
+        3,
+        2.5f,
+        &encoded_size
+    ));
+    payload_size += encoded_size;
+    offsets[1] = payload_size;
+    offsets[2] = payload_size;
+    ASSERT_STATUS_OK(ii42_semantic_forward_bound_encode_entry(
+        payload + payload_size,
+        sizeof(payload) - payload_size,
+        5,
+        0.75f,
+        &encoded_size
+    ));
+    payload_size += encoded_size;
+    offsets[3] = payload_size;
+
+    ASSERT_STATUS_OK(ii42_semantic_forward_bound_shard_serialize(
+        authority,
+        64,
+        100,
+        64,
+        3,
+        offsets,
+        payload,
+        payload_size,
+        &bytes,
+        &object_size
+    ));
+    ASSERT_STATUS_OK(ii42_semantic_forward_bound_header_deserialize(
+        bytes,
+        II42_SEMANTIC_FORWARD_BOUND_HEADER_SIZE,
+        object_size,
+        authority,
+        &summary
+    ));
+    ASSERT_TRUE(summary.first_term == 64);
+    ASSERT_TRUE(summary.term_count == 3);
+    ASSERT_TRUE(summary.document_count == 64);
+    ASSERT_TRUE(summary.vocab_size == 100);
+    ASSERT_TRUE(summary.block_shift == 3);
+
+    ASSERT_STATUS_OK(ii42_semantic_forward_bound_term_slice(
+        &summary,
+        bytes + summary.offsets_offset,
+        2U * sizeof(uint64_t),
+        64,
+        &term_offset,
+        &term_size
+    ));
+    ASSERT_STATUS_OK(ii42_semantic_forward_bound_visit(
+        bytes + term_offset,
+        term_size,
+        8,
+        test_semantic_forward_bound_collect,
+        &entries,
+        &entry_count
+    ));
+    ASSERT_TRUE(entry_count == 2);
+    ASSERT_TRUE(entries.count == 2);
+    ASSERT_TRUE(entries.block_ids[0] == 0);
+    ASSERT_TRUE(entries.block_ids[1] == 3);
+    ASSERT_TRUE(entries.maxima[0] == 1.5f);
+    ASSERT_TRUE(entries.maxima[1] == 2.5f);
+
+    ASSERT_STATUS_OK(ii42_semantic_forward_bound_term_slice(
+        &summary,
+        bytes + summary.offsets_offset + sizeof(uint64_t),
+        2U * sizeof(uint64_t),
+        65,
+        &term_offset,
+        &term_size
+    ));
+    ASSERT_TRUE(term_size == 0);
+    ASSERT_STATUS_OK(ii42_semantic_forward_bound_visit(
+        bytes + term_offset,
+        term_size,
+        8,
+        test_semantic_forward_bound_collect,
+        &entries,
+        &entry_count
+    ));
+    ASSERT_TRUE(entry_count == 0);
+
+    ASSERT_STATUS_OK(ii42_semantic_forward_bound_term_slice(
+        &summary,
+        bytes + summary.offsets_offset + 2U * sizeof(uint64_t),
+        2U * sizeof(uint64_t),
+        66,
+        &term_offset,
+        &term_size
+    ));
+    memset(&entries, 0, sizeof(entries));
+    ASSERT_STATUS_OK(ii42_semantic_forward_bound_visit(
+        bytes + term_offset,
+        term_size,
+        8,
+        test_semantic_forward_bound_collect,
+        &entries,
+        &entry_count
+    ));
+    ASSERT_TRUE(entry_count == 1);
+    ASSERT_TRUE(entries.block_ids[0] == 5);
+    ASSERT_TRUE(entries.maxima[0] == 0.75f);
+
+    mutated = malloc(object_size);
+    ASSERT_TRUE(mutated != NULL);
+    memcpy(mutated, bytes, object_size);
+    mutated[0] ^= UINT8_C(0x01);
+    ASSERT_TRUE(ii42_semantic_forward_bound_header_deserialize(
+        mutated,
+        II42_SEMANTIC_FORWARD_BOUND_HEADER_SIZE,
+        object_size,
+        authority,
+        &summary
+    ) == II42_ERR_FORMAT);
+
+    memcpy(mutated, bytes, object_size);
+    test_write_u64_le(
+        mutated + II42_SEMANTIC_FORWARD_BOUND_HEADER_SIZE +
+            sizeof(uint64_t),
+        test_read_u64_le(
+            mutated + II42_SEMANTIC_FORWARD_BOUND_HEADER_SIZE +
+                2U * sizeof(uint64_t)
+        ) + 1U
+    );
+    ASSERT_TRUE(ii42_semantic_forward_bound_term_slice(
+        &summary,
+        mutated + II42_SEMANTIC_FORWARD_BOUND_HEADER_SIZE +
+            sizeof(uint64_t),
+        2U * sizeof(uint64_t),
+        65,
+        &term_offset,
+        &term_size
+    ) == II42_ERR_FORMAT);
+
+    memcpy(mutated, bytes, object_size);
+    ASSERT_STATUS_OK(ii42_semantic_forward_bound_term_slice(
+        &summary,
+        mutated + summary.offsets_offset,
+        2U * sizeof(uint64_t),
+        64,
+        &term_offset,
+        &term_size
+    ));
+    mutated[term_offset + ii42_semantic_forward_bound_entry_size(0)] = 0;
+    ASSERT_TRUE(ii42_semantic_forward_bound_visit(
+        mutated + term_offset,
+        term_size,
+        8,
+        test_semantic_forward_bound_collect,
+        &entries,
+        &entry_count
+    ) == II42_ERR_FORMAT);
+
+    free(mutated);
+    free(bytes);
 }
 
 static void
@@ -18624,6 +18850,7 @@ main(void)
     test_semantic_accelerator_directory_roundtrip();
     test_scope_roundtrip_and_validation();
     test_semantic_forward_chunk_roundtrip();
+    test_semantic_forward_bound_roundtrip();
     test_semantic_forward_adaptive_dense_lane();
     test_segment_manifest_published_closure();
     test_segment_query_contract_roundtrip();
