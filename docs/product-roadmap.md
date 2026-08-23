@@ -1972,6 +1972,24 @@ not alter model identity, runtime precision, posting bytes, query scoring, or
 publication authority. The full Shadow rebuild remains the production-scale
 throughput and final-root qualification gate.
 
+The retained-cap route candidate also completed the permanent-root product
+matrix rather than relying only on the medium-root crossover. On the same
+7,791,171-document root, automatic p50 was 173.99 milliseconds for the 0.6%
+direct-row filter, 224.00 and 445.20 milliseconds for the 10% and 50%
+ranked-prefix filters, and 187.14 milliseconds for the unfiltered accelerator.
+All 200 top-50 document ordinals and score bytes matched the preceding product
+candidate. This confirms that the 33.4% and 42.0% medium-root improvements do
+not move the production-sized broad-filter routes or alter ranking.
+
+Repeated five-millisecond cancellation on that root now covers automatic
+direct rows, forced transpose, forced exact BMP, filtered exact streaming, and
+unfiltered term-at-a-time scoring. Each route survived twelve cancellations in
+one backend, remained reusable, and reached a stable RSS plateau after the
+allocator high-water mark. This materially narrows `CQ-3F` and `CQ-3H`, but
+does not close the latter: a production-sized surface that independently
+selects ordered-block scoring is still required before every fallback owner is
+qualified.
+
 Deleting the exact filtered scorer's bounded super-reference cache was also
 tested and rejected. It saved about 17 MiB of statement memory but repeated
 page-native record searches made the same exact route 3.16 times slower while
