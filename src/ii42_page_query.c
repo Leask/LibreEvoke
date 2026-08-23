@@ -9517,7 +9517,6 @@ ii42_page_query_accumulate_residual_candidates_exact(
 
 #define II42_PAGE_QUERY_EXACT_ROWS_PER_FORWARD_CHUNK UINT32_C(1)
 #define II42_PAGE_QUERY_EXACT_DATA_ROWS_PER_FORWARD_CHUNK UINT32_C(256)
-#define II42_PAGE_QUERY_DIRECT_WORK_ROWS_PER_FORWARD_CHUNK UINT32_C(128)
 #define II42_PAGE_QUERY_FILTER_TRANSPOSE_LANE_BUDGET \
     II42_PAGE_QUERY_TERM_AT_A_TIME_LIMIT
 #define II42_PAGE_QUERY_FILTER_TRANSPOSE_NEAR_WORK_RATIO UINT64_C(2)
@@ -9732,7 +9731,6 @@ ii42_page_query_prefer_direct_forward_rows(
     bool *transpose_budget_exceeded_out
 )
 {
-    uint64 documents_per_chunk;
     uint64 direct_row_work_factor;
     uint64 direct_work;
     uint64 transpose_lane_bytes;
@@ -9743,25 +9741,19 @@ ii42_page_query_prefer_direct_forward_rows(
         transpose_budget_exceeded_out == NULL || query_term_count == 0 ||
         directory->forward_document_shift == 0 ||
         directory->forward_document_shift >= 32 ||
-        active_forward_document_count == 0)
+        active_forward_document_count == 0 ||
+        directory->retained_document_cap == 0)
     {
         return false;
     }
-    documents_per_chunk = UINT64_C(1) <<
-        directory->forward_document_shift;
     /*
-     * Route density and row-read granularity are separate crossovers. Direct
-     * reads can remain efficient at a higher per-chunk count than the point
-     * where a transposed scan wins overall. Coupling both thresholds made a
-     * medium 10-percent filter choose direct rows despite a cheaper transpose.
+     * A direct row merge examines up to the retained posting cap. Counting
+     * only selected rows underestimates that CPU and random-read work by more
+     * than an order of magnitude. Transpose work is a contiguous document lane,
+     * so compare both executors in posting-sized logical units. The separate
+     * exact-data threshold below remains only an I/O granularity decision.
      */
-    direct_row_work_factor = documents_per_chunk /
-        II42_PAGE_QUERY_DIRECT_WORK_ROWS_PER_FORWARD_CHUNK;
-    if (documents_per_chunk %
-        II42_PAGE_QUERY_DIRECT_WORK_ROWS_PER_FORWARD_CHUNK != 0)
-    {
-        direct_row_work_factor++;
-    }
+    direct_row_work_factor = directory->retained_document_cap;
     direct_work = ii42_u64_saturating_mul(
         filter->allowed_document_count,
         Max(direct_row_work_factor, UINT64_C(1))

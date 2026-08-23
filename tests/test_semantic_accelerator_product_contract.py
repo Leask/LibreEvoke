@@ -209,10 +209,6 @@ def test_filtered_direct_rows_buffer_multi_row_chunks() -> None:
         'UINT32_C(256)'
     ) in PAGE_QUERY
     assert (
-        '#define II42_PAGE_QUERY_DIRECT_WORK_ROWS_PER_FORWARD_CHUNK '
-        'UINT32_C(128)'
-    ) in PAGE_QUERY
-    assert (
         'allowed_count <=\n'
         '                    '
         'II42_PAGE_QUERY_EXACT_ROWS_PER_FORWARD_CHUNK'
@@ -248,7 +244,10 @@ def test_filtered_forward_planner_accounts_for_transpose_lane_work() -> None:
     assert 'query_term_count * sizeof(int8)' in planner
     assert 'transpose_lane_bytes >' in planner
     assert 'direct_work <= near_direct_limit' in planner
-    assert 'II42_PAGE_QUERY_DIRECT_WORK_ROWS_PER_FORWARD_CHUNK' in planner
+    assert 'direct_row_work_factor = directory->retained_document_cap;' in (
+        planner
+    )
+    assert 'directory->retained_document_cap == 0' in planner
     assert 'II42_PAGE_QUERY_EXACT_DATA_ROWS_PER_FORWARD_CHUNK' not in planner
 
     am = (ROOT / 'src' / 'ii42_am.c').read_text(encoding='utf-8')

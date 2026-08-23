@@ -1919,7 +1919,7 @@ streams were only 22--27 MiB. Ten- and fifty-percent full-root filters still
 exceeded the bounded TID probe and retained ranked-prefix execution.
 
 The direct-row audit then separated two previously coupled physical
-crossovers. The route planner uses a 128-row-per-forward-chunk density model,
+crossovers. That checkpoint used a 128-row-per-forward-chunk density model,
 while an already-selected direct route may read exact row payloads through 256
 selected rows per chunk. On the same full root this reduced forward bytes from
 242,894,024 to 63,920,544, or 73.7%, without changing the selected route. The
@@ -1938,6 +1938,24 @@ ms p50. This is a measured scale crossover rather than a result-dependent or
 dataset-specific policy. Evidence is in the isolated Shadow database under
 the `exact256_route128` label and in
 `/data/ii42-builds/cq3-exact256-route128-concurrency.json`.
+
+A denser scale sweep subsequently showed that the 128-row density proxy still
+underestimated direct-row CPU work. On the same 500,000-document root, three
+query shapes and ten filter densities were measured under one binary with
+forced direct and transpose controls. At 2.5% and 5% selectivity, automatic
+direct-row p50 was 49.20 and 87.95 milliseconds, while transpose was 33.19 and
+50.70 milliseconds. Direct-row scoring merges up to the retained posting cap
+for every selected row, so the planner now uses `allowed rows * retained cap`
+as its direct-work proxy instead of selected rows per chunk. A same-root
+candidate A/B moved 1%, 2.5%, and 5% filters to transpose and reduced p50 by
+9.1%, 33.4%, and 42.0%; 0.1% and 0.5% filters remained direct. All tested
+top-50 ordinals and score bits were identical across automatic and forced
+routes. The 7.79-million-document guard also remained direct because its
+estimated transpose lane stream was 210 MiB: candidate p50 was 137.86
+milliseconds versus 138.65 milliseconds when direct was forced, with exact
+ordinal and score-bit equality across all three query shapes. This supersedes
+the 128-row route-density proxy without changing the independent 256-row
+exact-data read threshold.
 
 The subsequent current-writer rebuild exposed an independent remote-runtime
 scheduler defect. URL port parsing released its temporary port string before
