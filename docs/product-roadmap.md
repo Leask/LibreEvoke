@@ -1707,6 +1707,21 @@ SLO and warm p95 remains within twice that bound. This makes the required 1/4/8
 matrix reproducible; it does not qualify Shadow until the full-root run is
 executed.
 
+A scorer-only 1/4/8 concurrency diagnostic on the immutable 7.79-million-
+document root confirms that the sampled-prefix router is stable under load,
+but does not close the Commons matrix. At concurrency eight, p50 was 805 ms for
+the 0.6% direct-row filter, 1,832 ms for the 10% ranked prefix, 1,182 ms for the
+50% ranked prefix, and 288 ms unfiltered. Every request returned 50 results and
+kept the same route. The artifact is
+`/data/ii42-builds/cq3-sampled-prefix2-concurrency.json` with SHA-256
+`db621be27930e7a836bac9c01ca09dfa370870354373966c5d833da822001599`.
+This is useful route-cost evidence, not a release matrix: it omits SQL predicate
+construction, cold-start panels, and the five named Commons oracles. It also
+shows that ordinary prefix tuning cannot close the remaining broad-filter SLO;
+both 10% and 50% routes still examine about 6.01 million query postings. The
+next broad-filter improvement must reduce that traversal or prove a cheaper
+same-root block-major route rather than adding another selectivity threshold.
+
 A live four-session, two-wave smoke against Shadow's small system-chunk scope
 completed all eight requests with zero predicate violations and no residual
 benchmark sessions. Every backend selected `accelerator_block_major`; warm p50
