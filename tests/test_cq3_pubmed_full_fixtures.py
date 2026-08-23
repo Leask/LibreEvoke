@@ -117,6 +117,16 @@ def test_normal_probe_is_bounded_and_diagnostic_only() -> None:
     assert 'generate_series(1, 5)' in source
     assert '\\gexec' in source
     assert "trace->>'query_route'" in source
+    for field in (
+        'document_block_reads',
+        'positive_document_count',
+        'zero_score_documents_added',
+        'zero_score_cow_objects_loaded',
+        'zero_score_cow_records_examined',
+        'zero_score_heap_peak',
+    ):
+        assert f"trace->>'{field}'" in source
+        assert f'\\"{field}\\"' in TRACE_SOURCE
     assert "exact.route = :'candidate_route'" in source
     assert 'shared_hits' in source
     assert "'suite', 'cq3_normal_route_probe'" in source

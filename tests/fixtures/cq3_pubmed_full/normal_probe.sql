@@ -66,6 +66,18 @@ WITH route_summary AS (
         max((trace->>'semantic_bmp_postings_examined')::int8)
             AS semantic_postings,
         max((trace->>'documents_examined')::int8) AS documents_examined,
+        max((trace->>'document_block_reads')::int8)
+            AS document_block_reads,
+        max((trace->>'positive_document_count')::int8)
+            AS positive_documents,
+        max((trace->>'zero_score_documents_added')::int8)
+            AS zero_score_documents_added,
+        max((trace->>'zero_score_cow_objects_loaded')::int8)
+            AS zero_score_cow_objects_loaded,
+        max((trace->>'zero_score_cow_records_examined')::int8)
+            AS zero_score_cow_records_examined,
+        max((trace->>'zero_score_heap_peak')::int8)
+            AS zero_score_heap_peak,
         max((trace->>'memory_bytes')::int8) AS memory_bytes,
         max((trace->>'semantic_accelerator_query_bytes')::int8)
             AS accelerator_query_bytes,
