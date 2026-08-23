@@ -496,14 +496,16 @@ ii42_am_accelerator_finalize_forward(
         status = status == II42_OK ? II42_ERR_FORMAT : status;
         goto cleanup;
     }
-    selected_map = malloc(
-        (size_t) source->vocab_size * sizeof(*selected_map)
+    selected_map = palloc_mul_extended(
+        (size_t) source->vocab_size,
+        sizeof(*selected_map),
+        MCXT_ALLOC_HUGE
     );
     source->selected_offsets = calloc(
         (size_t) source->selected_count + 1U,
         sizeof(*source->selected_offsets)
     );
-    if (selected_map == NULL || source->selected_offsets == NULL)
+    if (source->selected_offsets == NULL)
     {
         status = II42_ERR_NOMEM;
         goto cleanup;
@@ -519,19 +521,16 @@ ii42_am_accelerator_finalize_forward(
         status = II42_ERR_RANGE;
         goto cleanup;
     }
-    retained_documents = calloc(
+    retained_documents = palloc_mul_extended(
         (size_t) retained_capacity,
-        sizeof(*retained_documents)
+        sizeof(*retained_documents),
+        MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO
     );
-    retained_counts = calloc(
-        source->selected_count,
-        sizeof(*retained_counts)
+    retained_counts = palloc_mul_extended(
+        (size_t) source->selected_count,
+        sizeof(*retained_counts),
+        MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO
     );
-    if (retained_documents == NULL || retained_counts == NULL)
-    {
-        status = II42_ERR_NOMEM;
-        goto cleanup;
-    }
     for (uint32 selected = 0; selected < source->selected_count; selected++)
     {
         uint32 term_id = source->selected_terms[selected];
@@ -659,9 +658,18 @@ ii42_am_accelerator_finalize_forward(
         }
     }
 cleanup:
-    free(selected_map);
-    free(retained_documents);
-    free(retained_counts);
+    if (selected_map != NULL)
+    {
+        pfree(selected_map);
+    }
+    if (retained_documents != NULL)
+    {
+        pfree(retained_documents);
+    }
+    if (retained_counts != NULL)
+    {
+        pfree(retained_counts);
+    }
     return status;
 }
 
@@ -969,30 +977,33 @@ ii42_am_accelerator_source_build_query_context(
     {
         return status;
     }
-    document_lengths = calloc(
-        source->document_count,
-        sizeof(*document_lengths)
+    document_lengths = palloc_mul_extended(
+        (size_t) source->document_count,
+        sizeof(*document_lengths),
+        MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO
     );
-    unavailable_documents = calloc(
+    unavailable_documents = palloc_extended(
         ((size_t) source->document_count + 7U) / 8U,
-        1
+        MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO
     );
-    document_frequencies = calloc(
-        source->vocab_size,
-        sizeof(*document_frequencies)
+    document_frequencies = palloc_mul_extended(
+        (size_t) source->vocab_size,
+        sizeof(*document_frequencies),
+        MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO
     );
     if (context->manifest.visible_document_count !=
         context->manifest.document_slot_count)
     {
-        seen_document_terms = calloc(
-            source->document_count,
-            sizeof(*seen_document_terms)
+        seen_document_terms = palloc_mul_extended(
+            (size_t) source->document_count,
+            sizeof(*seen_document_terms),
+            MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO
         );
     }
-    posting_documents = malloc(
+    posting_documents = palloc(
         II42_SEGMENT_QUERY_POSTING_WINDOW * sizeof(*posting_documents)
     );
-    posting_values = malloc(
+    posting_values = palloc(
         II42_SEGMENT_QUERY_POSTING_WINDOW * sizeof(*posting_values)
     );
     source->document_offsets = calloc(
@@ -1011,13 +1022,7 @@ ii42_am_accelerator_source_build_query_context(
         source->document_count,
         sizeof(*source->document_tids)
     );
-    if (document_lengths == NULL || unavailable_documents == NULL ||
-        document_frequencies == NULL ||
-        (context->manifest.visible_document_count !=
-             context->manifest.document_slot_count &&
-         seen_document_terms == NULL) ||
-        posting_documents == NULL || posting_values == NULL ||
-        source->document_offsets == NULL ||
+    if (source->document_offsets == NULL ||
         source->document_file_numbers == NULL ||
         source->document_file_offsets == NULL ||
         source->document_tids == NULL)
@@ -1432,12 +1437,30 @@ cleanup:
     {
         FreeTupleDesc(sort_desc);
     }
-    free(document_lengths);
-    free(unavailable_documents);
-    free(document_frequencies);
-    free(seen_document_terms);
-    free(posting_documents);
-    free(posting_values);
+    if (document_lengths != NULL)
+    {
+        pfree(document_lengths);
+    }
+    if (unavailable_documents != NULL)
+    {
+        pfree(unavailable_documents);
+    }
+    if (document_frequencies != NULL)
+    {
+        pfree(document_frequencies);
+    }
+    if (seen_document_terms != NULL)
+    {
+        pfree(seen_document_terms);
+    }
+    if (posting_documents != NULL)
+    {
+        pfree(posting_documents);
+    }
+    if (posting_values != NULL)
+    {
+        pfree(posting_values);
+    }
     if (status != II42_OK)
     {
         ii42_am_accelerator_source_free(source);
@@ -1693,14 +1716,11 @@ ii42_am_accelerator_build_tid_lookup(ii42_am_accelerator_source *source)
     {
         return II42_ERR_INVALID;
     }
-    pairs = malloc(
-        (size_t) source->visible_document_count * sizeof(*pairs)
+    pairs = palloc_mul_extended(
+        (size_t) source->visible_document_count,
+        sizeof(*pairs),
+        MCXT_ALLOC_HUGE
     );
-    if (pairs == NULL)
-    {
-        status = II42_ERR_NOMEM;
-        goto cleanup;
-    }
     for (uint32 document = 0;
          document < source->document_count;
          document++)
@@ -1733,13 +1753,16 @@ ii42_am_accelerator_build_tid_lookup(ii42_am_accelerator_source *source)
         sizeof(*pairs),
         ii42_am_accelerator_compare_tid_pairs
     );
-    keys = malloc((size_t) pair_count * sizeof(*keys));
-    slots = malloc((size_t) pair_count * sizeof(*slots));
-    if (keys == NULL || slots == NULL)
-    {
-        status = II42_ERR_NOMEM;
-        goto cleanup;
-    }
+    keys = palloc_mul_extended(
+        (size_t) pair_count,
+        sizeof(*keys),
+        MCXT_ALLOC_HUGE
+    );
+    slots = palloc_mul_extended(
+        (size_t) pair_count,
+        sizeof(*slots),
+        MCXT_ALLOC_HUGE
+    );
     for (uint32 index = 0; index < pair_count; index++)
     {
         if (index > 0 && pairs[index - 1U].tid_key == pairs[index].tid_key)
@@ -1750,7 +1773,7 @@ ii42_am_accelerator_build_tid_lookup(ii42_am_accelerator_source *source)
         keys[index] = pairs[index].tid_key;
         slots[index] = pairs[index].document_slot;
     }
-    free(pairs);
+    pfree(pairs);
     pairs = NULL;
     free(source->tid_lookup_bytes);
     source->tid_lookup_bytes = NULL;
@@ -1766,9 +1789,18 @@ ii42_am_accelerator_build_tid_lookup(ii42_am_accelerator_source *source)
     );
 
 cleanup:
-    free(slots);
-    free(keys);
-    free(pairs);
+    if (slots != NULL)
+    {
+        pfree(slots);
+    }
+    if (keys != NULL)
+    {
+        pfree(keys);
+    }
+    if (pairs != NULL)
+    {
+        pfree(pairs);
+    }
     return status;
 }
 

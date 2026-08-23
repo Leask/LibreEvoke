@@ -50,8 +50,14 @@ ii42_scope_pg_value_free(ii42_scope_pg_value *value)
     {
         return;
     }
-    free(value->value);
-    free(value->gram_value);
+    if (value->value != NULL)
+    {
+        pfree(value->value);
+    }
+    if (value->gram_value != NULL)
+    {
+        pfree(value->gram_value);
+    }
     memset(value, 0, sizeof(*value));
 }
 
@@ -67,9 +73,12 @@ ii42_scope_pg_columns_free(
     }
     for (uint32 column = 0; column < column_count; column++)
     {
-        free((void *) columns[column].serialized.name);
+        if (columns[column].serialized.name != NULL)
+        {
+            pfree((void *) columns[column].serialized.name);
+        }
     }
-    free(columns);
+    pfree(columns);
 }
 
 static ii42_status
@@ -138,11 +147,7 @@ ii42_scope_pg_value_set(
     {
         return II42_ERR_INVALID;
     }
-    copy = malloc(size == 0 ? 1U : size);
-    if (copy == NULL)
-    {
-        return II42_ERR_NOMEM;
-    }
+    copy = palloc(size == 0 ? 1U : size);
     if (size > 0)
     {
         memcpy(copy, bytes, size);
@@ -212,16 +217,7 @@ ii42_scope_pg_prepare_gram_value(
         pfree(input);
         return II42_ERR_RANGE;
     }
-    value->gram_value = malloc(folded_size == 0 ? 1U : folded_size);
-    if (value->gram_value == NULL)
-    {
-        if ((Pointer) folded != (Pointer) input)
-        {
-            pfree(folded);
-        }
-        pfree(input);
-        return II42_ERR_NOMEM;
-    }
+    value->gram_value = palloc(folded_size == 0 ? 1U : folded_size);
     if (folded_size > 0)
     {
         memcpy(value->gram_value, VARDATA_ANY(folded), folded_size);
@@ -267,7 +263,7 @@ ii42_scope_build_for_index(
     ii42_scope_pg_column *columns = NULL;
     ii42_scope_column *serialized_columns = NULL;
     ii42_scope_pg_value current_value = {0};
-    ii42_scope_writer writer;
+    ii42_scope_writer *writer;
     size_t value_dictionary_size = 0;
     uint64 posting_count = 0;
     uint32 value_count = 0;
@@ -288,7 +284,6 @@ ii42_scope_build_for_index(
     *bytes_out = NULL;
     *size_out = 0;
     *required_size_out = 0;
-    ii42_scope_writer_init(&writer);
     key_count = index_relation->rd_index->indnkeyatts;
     total_count = index_relation->rd_index->indnatts;
     if (total_count < key_count)
@@ -300,11 +295,9 @@ ii42_scope_build_for_index(
     {
         return II42_OK;
     }
-    columns = calloc(column_count, sizeof(*columns));
-    if (columns == NULL)
-    {
-        return II42_ERR_NOMEM;
-    }
+    writer = palloc0(sizeof(*writer));
+    ii42_scope_writer_init(writer);
+    columns = palloc0((size_t) column_count * sizeof(*columns));
     heap_relation = table_open(
         index_relation->rd_index->indrelid,
         AccessShareLock
@@ -333,12 +326,7 @@ ii42_scope_build_for_index(
             status = II42_ERR_FORMAT;
             goto cleanup;
         }
-        name = strdup(NameStr(attribute->attname));
-        if (name == NULL)
-        {
-            status = II42_ERR_NOMEM;
-            goto cleanup;
-        }
+        name = pstrdup(NameStr(attribute->attname));
         columns[column].serialized.index_attribute =
             (uint16) (index_attribute + 1U);
         columns[column].serialized.heap_attribute = heap_attribute;
@@ -350,7 +338,7 @@ ii42_scope_build_for_index(
         columns[column].serialized.name = (const uint8 *) name;
         if (strlen(name) > UINT32_MAX)
         {
-            free(name);
+            pfree(name);
             status = II42_ERR_RANGE;
             goto cleanup;
         }
@@ -662,18 +650,15 @@ ii42_scope_build_for_index(
             goto cleanup;
         }
     }
-    serialized_columns = calloc(column_count, sizeof(*serialized_columns));
-    if (serialized_columns == NULL)
-    {
-        status = II42_ERR_NOMEM;
-        goto cleanup;
-    }
+    serialized_columns = palloc0(
+        (size_t) column_count * sizeof(*serialized_columns)
+    );
     for (uint32 column = 0; column < column_count; column++)
     {
         serialized_columns[column] = columns[column].serialized;
     }
     status = ii42_scope_writer_begin(
-        &writer,
+        writer,
         source_authority_checksum,
         document_count,
         serialized_columns,
@@ -683,134 +668,144 @@ ii42_scope_build_for_index(
         posting_count,
         maximum_size
     );
-    *required_size_out = writer.total_size;
+    *required_size_out = writer->total_size;
     if (status != II42_OK)
     {
         goto cleanup;
     }
-    ii42_scope_pg_value_free(&current_value);
-    have_current_value = false;
-    previous_document = 0;
-    tuplesort_rescan(sort);
-    while (tuplesort_gettupleslot(
-        sort,
-        true,
-        false,
-        output_slot,
-        NULL
-    ))
+    PG_TRY();
     {
-        bool is_null[4];
-        uint32 column;
-        uint8 kind;
-        uint32 document;
-        Datum value_datum;
-        text *text_value;
-        const uint8 *value_bytes;
-        Size raw_value_size;
-        uint32 value_size;
-        bool new_value;
+        ii42_scope_pg_value_free(&current_value);
+        have_current_value = false;
+        previous_document = 0;
+        tuplesort_rescan(sort);
+        while (tuplesort_gettupleslot(
+            sort,
+            true,
+            false,
+            output_slot,
+            NULL
+        ))
+        {
+            bool is_null[4];
+            uint32 column;
+            uint8 kind;
+            uint32 document;
+            Datum value_datum;
+            text *text_value;
+            const uint8 *value_bytes;
+            Size raw_value_size;
+            uint32 value_size;
+            bool new_value;
 
-        column = (uint32) DatumGetInt32(
-            slot_getattr(output_slot, 1, &is_null[0])
-        );
-        kind = (uint8) DatumGetInt32(
-            slot_getattr(output_slot, 2, &is_null[1])
-        );
-        value_datum = slot_getattr(output_slot, 3, &is_null[2]);
-        document = (uint32) DatumGetInt64(
-            slot_getattr(output_slot, 4, &is_null[3])
-        );
-        if (is_null[0] || is_null[1] || is_null[2] || is_null[3] ||
-            column >= column_count || document >= document_count)
-        {
-            status = II42_ERR_FORMAT;
-            goto cleanup;
-        }
-        text_value = DatumGetTextPP(value_datum);
-        value_bytes = (const uint8 *) VARDATA_ANY(text_value);
-        raw_value_size = VARSIZE_ANY_EXHDR(text_value);
-        if (raw_value_size > UINT32_MAX)
-        {
+            column = (uint32) DatumGetInt32(
+                slot_getattr(output_slot, 1, &is_null[0])
+            );
+            kind = (uint8) DatumGetInt32(
+                slot_getattr(output_slot, 2, &is_null[1])
+            );
+            value_datum = slot_getattr(output_slot, 3, &is_null[2]);
+            document = (uint32) DatumGetInt64(
+                slot_getattr(output_slot, 4, &is_null[3])
+            );
+            if (is_null[0] || is_null[1] || is_null[2] || is_null[3] ||
+                column >= column_count || document >= document_count)
+            {
+                status = II42_ERR_FORMAT;
+                goto writer_done;
+            }
+            text_value = DatumGetTextPP(value_datum);
+            value_bytes = (const uint8 *) VARDATA_ANY(text_value);
+            raw_value_size = VARSIZE_ANY_EXHDR(text_value);
+            if (raw_value_size > UINT32_MAX)
+            {
+                if ((Pointer) text_value != DatumGetPointer(value_datum))
+                {
+                    pfree(text_value);
+                }
+                status = II42_ERR_RANGE;
+                goto writer_done;
+            }
+            value_size = (uint32) raw_value_size;
+            new_value = !have_current_value ||
+                !ii42_scope_pg_value_matches(
+                    &current_value,
+                    column,
+                    kind,
+                    value_bytes,
+                    value_size
+                );
+            if (new_value)
+            {
+                ii42_scope_value serialized = {0};
+
+                status = ii42_scope_pg_value_set(
+                    &current_value,
+                    column,
+                    kind,
+                    value_bytes,
+                    value_size
+                );
+                if (status == II42_OK)
+                {
+                    serialized.column_index = column;
+                    serialized.kind = kind;
+                    serialized.value = current_value.value;
+                    serialized.value_size = current_value.value_size;
+                    status = ii42_scope_pg_prepare_gram_value(
+                        &columns[column],
+                        &current_value,
+                        &serialized
+                    );
+                }
+                if (status == II42_OK)
+                {
+                    status = ii42_scope_writer_start_value(
+                        writer,
+                        &serialized
+                    );
+                }
+                if (status == II42_OK)
+                {
+                    previous_document = document;
+                    have_current_value = true;
+                }
+            }
+            if (status == II42_OK &&
+                (new_value || document != previous_document))
+            {
+                if (!new_value && document < previous_document)
+                {
+                    status = II42_ERR_FORMAT;
+                }
+                else
+                {
+                    status = ii42_scope_writer_append_document(
+                        writer,
+                        document
+                    );
+                    previous_document = document;
+                }
+            }
             if ((Pointer) text_value != DatumGetPointer(value_datum))
             {
                 pfree(text_value);
             }
-            status = II42_ERR_RANGE;
-            goto cleanup;
-        }
-        value_size = (uint32) raw_value_size;
-        new_value = !have_current_value ||
-            !ii42_scope_pg_value_matches(
-                &current_value,
-                column,
-                kind,
-                value_bytes,
-                value_size
-            );
-        if (new_value)
-        {
-            ii42_scope_value serialized = {0};
-
-            status = ii42_scope_pg_value_set(
-                &current_value,
-                column,
-                kind,
-                value_bytes,
-                value_size
-            );
-            if (status == II42_OK)
+            if (status != II42_OK)
             {
-                serialized.column_index = column;
-                serialized.kind = kind;
-                serialized.value = current_value.value;
-                serialized.value_size = current_value.value_size;
-                status = ii42_scope_pg_prepare_gram_value(
-                    &columns[column],
-                    &current_value,
-                    &serialized
-                );
+                goto writer_done;
             }
-            if (status == II42_OK)
-            {
-                status = ii42_scope_writer_start_value(
-                    &writer,
-                    &serialized
-                );
-            }
-            if (status == II42_OK)
-            {
-                previous_document = document;
-                have_current_value = true;
-            }
+            ExecClearTuple(output_slot);
         }
-        if (status == II42_OK &&
-            (new_value || document != previous_document))
-        {
-            if (!new_value && document < previous_document)
-            {
-                status = II42_ERR_FORMAT;
-            }
-            else
-            {
-                status = ii42_scope_writer_append_document(
-                    &writer,
-                    document
-                );
-                previous_document = document;
-            }
-        }
-        if ((Pointer) text_value != DatumGetPointer(value_datum))
-        {
-            pfree(text_value);
-        }
-        if (status != II42_OK)
-        {
-            goto cleanup;
-        }
-        ExecClearTuple(output_slot);
+        status = ii42_scope_writer_finish(writer, bytes_out, size_out);
+writer_done:
+        ;
     }
-    status = ii42_scope_writer_finish(&writer, bytes_out, size_out);
+    PG_FINALLY();
+    {
+        ii42_scope_writer_free(writer);
+    }
+    PG_END_TRY();
 cleanup:
     if (sort != NULL)
     {
@@ -836,8 +831,12 @@ cleanup:
     {
         table_close(heap_relation, AccessShareLock);
     }
-    ii42_scope_writer_free(&writer);
-    free(serialized_columns);
+    ii42_scope_writer_free(writer);
+    pfree(writer);
+    if (serialized_columns != NULL)
+    {
+        pfree(serialized_columns);
+    }
     ii42_scope_pg_value_free(&current_value);
     ii42_scope_pg_columns_free(columns, column_count);
     if (status != II42_OK)

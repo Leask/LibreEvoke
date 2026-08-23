@@ -575,6 +575,19 @@ def run_oversized_exact_root_case(args: argparse.Namespace) -> None:
                 'convergent oversized prewarm did not consume its page budget: '
                 f'{preload_result}'
             )
+        retry_result = psql(
+            args,
+            pgdata,
+            port,
+            "SELECT public.ii42_index_preload("
+            "'docs_oversized_manual_idx'::regclass);",
+        )
+        retry_pages = re.search(r'pages_warmed=([0-9]+)', retry_result)
+        if retry_pages is None or int(retry_pages.group(1)) != 128:
+            raise AssertionError(
+                'explicit preload did not re-admit an incomplete marker: '
+                f'{retry_result}'
+            )
         query_index(
             args,
             pgdata,
@@ -603,6 +616,7 @@ def run_oversized_exact_root_case(args: argparse.Namespace) -> None:
             )
         print('exact_root_state=' + json.dumps(state, sort_keys=True))
         print('exact_root_preload=' + preload_result)
+        print('exact_root_preload_retry=' + retry_result)
     finally:
         stop_cluster(args, pgdata)
         if not args.keep:

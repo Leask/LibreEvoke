@@ -12322,16 +12322,20 @@ ii42_am_prewarm_convergent_generation_pages(
                 root.pending_l0.page_count == 0;
             if (compact_initial_fold)
             {
+                uint64 remaining_pages = page_budget > pages_warmed
+                    ? page_budget - pages_warmed
+                    : 0;
                 uint64 sequential_pages = Min(
-                    page_budget,
+                    remaining_pages,
                     (uint64) root.published_block_high_watermark
                 );
 
                 /*
                  * Initial direct-fold publication is compact and starts at
-                 * block zero. Warming it sequentially reaches posting folds;
-                 * warming only the manifest roots would leave a large fresh
-                 * index effectively cold while still reporting success.
+                 * block zero. Use only the budget left after query metadata;
+                 * otherwise one preload pass can consume almost twice the
+                 * configured page budget. Warming it sequentially reaches
+                 * posting folds without making the warm marker unbounded.
                  */
                 for (uint64 block_number = 0;
                      block_number < sequential_pages;
@@ -12353,15 +12357,18 @@ ii42_am_prewarm_convergent_generation_pages(
             }
             else
             {
-                meta_buffer = ReadBufferExtended(
-                    indexRelation,
-                    MAIN_FORKNUM,
-                    0,
-                    RBM_NORMAL,
-                    NULL
-                );
-                ReleaseBuffer(meta_buffer);
-                pages_warmed++;
+                if (pages_warmed < page_budget)
+                {
+                    meta_buffer = ReadBufferExtended(
+                        indexRelation,
+                        MAIN_FORKNUM,
+                        0,
+                        RBM_NORMAL,
+                        NULL
+                    );
+                    ReleaseBuffer(meta_buffer);
+                    pages_warmed++;
+                }
                 for (size_t root_index = 0;
                      root_index < lengthof(roots) &&
                      pages_warmed < page_budget;
@@ -35297,6 +35304,29 @@ ii42_index_preload(PG_FUNCTION_ARGS)
                     errdetail("Validation failed: %s.", health.reason)
                 )
             );
+        }
+        query_warm_marker_valid = ii42_am_read_unified_warm_marker(
+            indexRelation,
+            &meta,
+            &query_metadata_warm,
+            &query_warm_pages
+        );
+        if (query_warm_marker_valid && !query_metadata_warm)
+        {
+            /*
+             * Automatic preload leaves an incomplete marker in place to
+             * avoid retrying an insufficient budget forever. An explicit
+             * operator request is the re-admission boundary, so retire only
+             * that incomplete marker and retry with the current GUC budget.
+             */
+            ii42_am_preload_retire_exact(
+                indexRelation,
+                &meta,
+                II42_AM_PRELOAD_UNIFIED_WARM
+            );
+            query_warm_marker_valid = false;
+            query_metadata_warm = false;
+            query_warm_pages = 0;
         }
         PG_TRY();
         {

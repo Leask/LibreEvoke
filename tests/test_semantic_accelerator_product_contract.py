@@ -27,6 +27,10 @@ FORWARD_HEADER = (ROOT / 'src' / 'ii42_semantic_forward.h').read_text(
     encoding='utf-8',
 )
 SCOPE_HEADER = (ROOT / 'src' / 'ii42_scope.h').read_text(encoding='utf-8')
+SCOPE_PG = (ROOT / 'src' / 'ii42_scope_pg.c').read_text(encoding='utf-8')
+ACCELERATOR_PG = (
+    ROOT / 'src' / 'ii42_am_accelerator.c'
+).read_text(encoding='utf-8')
 
 
 def test_promoted_accelerator_policy_is_the_product_default() -> None:
@@ -222,7 +226,19 @@ def test_preload_prioritizes_current_filter_pruning_metadata() -> None:
         'ii42_am_prewarm_semantic_query_metadata('
     )
     sequential = generation_warm.index('for (uint64 block_number = 0;')
+    fragmented = generation_warm.index(
+        'if (pages_warmed < page_budget)',
+        sequential,
+    )
+    fragmented_meta = generation_warm.index(
+        'meta_buffer = ReadBufferExtended(',
+        fragmented,
+    )
     assert targeted < sequential
+    assert sequential < fragmented < fragmented_meta
+    assert 'page_budget > pages_warmed' in generation_warm
+    assert 'page_budget - pages_warmed' in generation_warm
+    assert 'Min(\n                    remaining_pages,' in generation_warm
 
 
 def test_stale_accelerator_is_republished_before_preload() -> None:
@@ -416,3 +432,58 @@ def test_scope_publication_has_exact_memory_admission() -> None:
         '"reason=accelerator_scope_memory_budget"',
     ):
         assert required in AM
+
+
+def test_scope_publication_releases_external_memory_on_pg_error() -> None:
+    start = SCOPE_PG.index('\nii42_scope_build_for_index(')
+    build = SCOPE_PG[start:]
+
+    assert 'writer = palloc0(sizeof(*writer));' in build
+    assert 'columns = palloc0(' in build
+    assert 'serialized_columns = palloc0(' in build
+    assert 'PG_FINALLY();' in build
+    assert 'ii42_scope_writer_free(writer);' in build
+    assert 'pfree(writer);' in build
+    assert 'copy = malloc(' not in SCOPE_PG
+    assert 'value->gram_value = malloc(' not in SCOPE_PG
+
+
+def test_accelerator_build_temporaries_use_pg_memory_contexts() -> None:
+    finalize_start = ACCELERATOR_PG.index(
+        '\nii42_am_accelerator_finalize_forward('
+    )
+    finalize_end = ACCELERATOR_PG.index(
+        '\nstatic ii42_status\nii42_am_accelerator_read_document(',
+        finalize_start,
+    )
+    finalize = ACCELERATOR_PG[finalize_start:finalize_end]
+    source_start = ACCELERATOR_PG.index(
+        '\nii42_am_accelerator_source_build_query_context('
+    )
+    source_end = ACCELERATOR_PG.index(
+        '\nstatic ii42_status\nii42_am_accelerator_produce_term(',
+        source_start,
+    )
+    source = ACCELERATOR_PG[source_start:source_end]
+    tid_start = ACCELERATOR_PG.index(
+        '\nii42_am_accelerator_build_tid_lookup('
+    )
+    tid_end = ACCELERATOR_PG.index(
+        '\nbool\nii42_am_prepare_converged_accelerator(',
+        tid_start,
+    )
+    tid = ACCELERATOR_PG[tid_start:tid_end]
+
+    for block in (finalize, source, tid):
+        assert 'palloc' in block
+        assert 'MCXT_ALLOC_HUGE' in block
+    for temporary in (
+        'selected_map = malloc(',
+        'retained_documents = calloc(',
+        'document_lengths = calloc(',
+        'document_frequencies = calloc(',
+        'pairs = malloc(',
+        'keys = malloc(',
+        'slots = malloc(',
+    ):
+        assert temporary not in ACCELERATOR_PG

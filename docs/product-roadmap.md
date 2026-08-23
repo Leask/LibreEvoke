@@ -793,13 +793,40 @@ allocation while preserving the exact required size. These checks close the
 scope materialization and admission defect; they do not replace the required
 production-sized `CQ-3E` phase/RSS evidence.
 
-The permanent Shadow query-qualification root reached 233,405 of 1,414,848
-heap blocks (16.50%) while healthy, with no build-log error. Its builder RSS
-was 13,381,208 KiB after 5,918 seconds and remained below the 32 GiB admission
+A cancellation/error-path review then found that ordinary `ii42_status`
+failures reached the scope and accelerator cleanup labels, but a PostgreSQL
+`ERROR` or statement cancellation could jump over libc-owned build
+temporaries. Scope values, column descriptors, and accelerator-only scratch
+now use PostgreSQL memory contexts, so transaction/error cleanup owns them.
+Corpus-sized arrays use the context-owned huge-allocation API, preserving the
+explicit maintenance-budget authority instead of introducing `palloc`'s
+unrelated one-gigabyte per-allocation ceiling.
+The scope writer's portable malloc-backed output remains unchanged, but its
+second pass is protected by `PG_FINALLY` and always releases an unfinished
+buffer. Durable source/output buffers remain under the existing accelerator
+source cleanup. This closes retry-time worker RSS retention without changing
+serialized bytes, sorting, scope membership, or publication authority.
+
+The permanent Shadow query-qualification root reached 340,792 of 1,414,848
+heap blocks (24.09%) while healthy, with no build-log error. Its builder RSS
+was 19,367,108 KiB after 8,739 seconds and remained below the 32 GiB admission
 budget. It intentionally
 uses the earlier query candidate and can close only the `CQ-3A`/`CQ-3C` owner
 matrix. It cannot qualify the newer streamed publisher's `CQ-3E` RSS gate, so
 the two evidence tracks must not be conflated or used to restart one another.
+
+A fresh line-level query audit also fixes the interpretation of that matrix.
+The normal filtered path first gives the semantic accelerator one bounded
+ranked-prefix opportunity, then chooses direct or transposed forward scoring
+from its current retained-cap heuristic. Exact filtered BMP is reached only
+when the accelerator route is not used. Both paths enforce the same allowed
+document membership, but they own different physical work: forward scoring
+owns active chunks, decoded forward bytes, rows, and postings, while BMP owns
+allowed blocks/superblocks, references, postings, and compact score scratch.
+Consequently an allowed-document count or a route latency alone cannot select
+the product route. The permanent same-root `auto`/`direct`/`transpose`/forced
+exact-BMP matrix must compare these owned counters, bit/tie equality, bounded
+statement memory, and repeated backend RSS before `CQ-3A` or `CQ-3C` changes.
 
 The active decision ledger is now explicit:
 
@@ -813,6 +840,15 @@ The active decision ledger is now explicit:
   range-read only opened reference spans from the same object authority.
 - `CQ-3E`: proceed independently with the bounded full-rebuild publisher, but
   do not alter or restart the in-progress permanent qualification root.
+- `CQ-4`: the local restart/preload design is complete enough for
+  qualification; do not add another cache or warm artifact. Close the item
+  only with production restart, eviction/re-admission, concurrent first-query,
+  latency, and RSS evidence after the current root is available.
+- `CQ-5`: the matrix and targeted statistics tooling are complete. Shadow's
+  temporary `autovacuum = off` and missing statistics remain an environment
+  blocker, but `ANALYZE` must wait until the isolated root build releases host
+  I/O. Statistics may change PostgreSQL predicate plans, never II42 scorer
+  correctness or route admission.
 
 The same-root runner now closes a diagnostic execution gap without changing
 the product planner. The candidate binary exposes one hidden
@@ -1116,6 +1152,38 @@ The superuser-only query trace also reports the page-native scorer's bounded
 shared residency from statement-local query work and reject any route whose
 backend workspace grows with total index size. This is telemetry only; it does
 not alter allocation, scoring, or the public search result contract.
+
+A subsequent bounded-preload audit found and closed one independent CQ-4
+implementation defect. On a large compact initial fold, the preloader first
+warmed semantic query metadata and then allowed the sequential fold pass to
+consume the complete configured page budget again. One invocation could
+therefore warm almost twice `ii42.prewarm_max_bytes`. The sequential pass now
+receives only the pages remaining after metadata warming. A fragmented root
+also no longer performs its unconditional meta-page read when semantic
+metadata has already exhausted the budget. This preserves the single marker
+and single preload lifecycle while making the configured budget a hard
+per-invocation bound. Production restart and concurrent first-query evidence
+remain required; this code correction alone does not close CQ-4.
+
+The same audit closed the corresponding re-admission defect. Automatic preload
+deliberately retains an incomplete same-root marker when the configured budget
+cannot warm all required query metadata; this prevents an unbounded retry loop
+and keeps the incomplete state observable. Previously that marker also made an
+explicit `ii42_index_preload()` a no-op after an operator increased the budget.
+The manual entrypoint now retires only an incomplete unified-warm marker and
+retries under the current budget. Complete markers and the automatic scheduler
+remain unchanged, so re-admission adds neither a second cache nor background
+churn. The staged shared-preload closure calls the manual entrypoint twice on
+the same oversized root and requires both attempts to consume the declared
+128-page budget; an incomplete marker can no longer suppress the second
+operator request.
+
+The complete correction passes the PostgreSQL 18 PGXS build, C unit tests,
+all 311 Python contracts, product-convergence inventory, and a fresh staged
+real-model lifecycle with 64/64 gates. The staged binary, installed SQL, and
+control file are byte-identical to their source build artifacts. These local
+checks close the implementation defects; the production restart, eviction,
+first-query, latency, and RSS observations remain CQ-4's release evidence.
 
 #### CQ-5: Restore PostgreSQL metadata planning health
 

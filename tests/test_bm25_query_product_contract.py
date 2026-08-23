@@ -256,6 +256,23 @@ def test_unified_warm_marker_reports_query_metadata_readiness() -> None:
     assert "'query_warm_pages'" in INSTALL_SQL
 
 
+def test_manual_preload_retries_an_incomplete_warm_marker() -> None:
+    manual = function_body(
+        'ii42_index_preload',
+        'ii42_am_test_parse_u64_text',
+    )
+
+    read_marker = manual.index('ii42_am_read_unified_warm_marker(')
+    incomplete = manual.index(
+        'if (query_warm_marker_valid && !query_metadata_warm)',
+        read_marker,
+    )
+    retire = manual.index('ii42_am_preload_retire_exact(', incomplete)
+    retry = manual.index('ii42_am_prewarm_unified_generation(', retire)
+    assert read_marker < incomplete < retire < retry
+    assert 'II42_AM_PRELOAD_UNIFIED_WARM' in manual[retire:retry]
+
+
 def test_query_warm_marker_is_not_rekeyed_across_root_changes() -> None:
     start = PRELOAD.index('\nii42_am_preload_kind_rekey_safe(')
     end = PRELOAD.index(
