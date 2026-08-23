@@ -31,6 +31,8 @@ TRACE_COUNTERS = (
     'accelerator_owned_index_bytes',
     'accelerator_candidate_scratch_bytes',
     'accelerator_forward_scratch_bytes',
+    'accelerator_residual_documents',
+    'accelerator_residual_postings',
     'accelerator_residual_scratch_bytes',
     'documents_examined',
     'blocks_considered',
@@ -99,7 +101,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--index', required=True)
     parser.add_argument('--table', required=True)
     parser.add_argument('--id-column', default='pmid')
-    parser.add_argument('--field', action='append', dest='fields', required=True)
+    parser.add_argument(
+        '--field',
+        action='append',
+        dest='fields',
+        help='Field-aware index column; omit for a scalar index.',
+    )
     parser.add_argument('--query', action='append', dest='queries')
     parser.add_argument(
         '--filter',
@@ -199,7 +206,7 @@ def encode_query(
 def execute_query(
     cursor: psycopg.Cursor[Any],
     index_name: str,
-    fields: Sequence[str],
+    fields: Sequence[str] | None,
     atoms: Sequence[int],
     weights: Sequence[float],
     signature: str,
@@ -230,8 +237,8 @@ def execute_query(
             index_name,
             list(atoms),
             list(weights),
-            list(fields),
-            [1.0] * len(fields),
+            list(fields) if fields is not None else None,
+            [1.0] * len(fields) if fields is not None else None,
             k,
             signature,
             allowed_tids,
@@ -250,6 +257,19 @@ def summarize_attempts(attempts: Sequence[dict[str, Any]]) -> dict[str, Any]:
     latencies = [float(attempt['elapsed_ms']) for attempt in attempts]
     traces = [attempt['trace'] for attempt in attempts]
     routes = sorted({str(trace.get('query_route')) for trace in traces})
+    residual_strategies = sorted(
+        {
+            (
+                'dense'
+                if trace.get(
+                    'semantic_accelerator_residual_dense_accumulation'
+                )
+                else 'merge'
+            )
+            for trace in traces
+            if int(trace.get('accelerator_residual_postings', 0) or 0) > 0
+        }
+    )
     counters = {
         key: max(int(trace.get(key, 0) or 0) for trace in traces)
         for key in TRACE_COUNTERS
@@ -260,6 +280,7 @@ def summarize_attempts(attempts: Sequence[dict[str, Any]]) -> dict[str, Any]:
         'minimum_ms': min(latencies),
         'maximum_ms': max(latencies),
         'query_routes': routes,
+        'residual_strategies': residual_strategies,
         'counters': counters,
     }
 

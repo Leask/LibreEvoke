@@ -398,21 +398,27 @@ def test_large_single_accelerator_retirement_is_reclaimable() -> None:
         assert required in SEGMENT_PAGES or required in SEGMENTS
 
 
-def test_large_root_residual_workspace_uses_exact_bounded_merge() -> None:
+def test_residual_workspace_adapts_without_exceeding_the_query_budget() -> None:
     for required in (
         'ii42_page_query_accumulate_residual_candidates_exact(',
+        'ii42_page_query_accumulate_residual_candidates_dense(',
+        'ii42_page_query_accumulate_residual_candidates_merge(',
+        'ii42_page_query_prefer_dense_residual_accumulation(',
         'ii42_page_query_residual_merge_heap_push(',
         'ii42_page_query_residual_merge_heap_pop(',
         'merge->cursor_count,',
         'merge = &resources->exact_residual_merge;',
         'residual_merge_peak_bytes',
         '> II42_PAGE_QUERY_TERM_AT_A_TIME_LIMIT',
+        'dense_work <= merge_work',
+        'document_count > UINT32_MAX',
         'if (!residual_merge_available)',
         'ii42_test_semantic_accelerator_summarize_residual_candidates',
     ):
         assert required in PAGE_QUERY
 
-    assert 'float *residual_candidate_scores' not in PAGE_QUERY
+    assert 'float *residual_candidate_scores' in PAGE_QUERY
+    assert 'free(resources->residual_candidate_scores);' in PAGE_QUERY
     assert 'II42_PAGE_QUERY_TERM_AT_A_TIME_LIMIT / sizeof(float)' not in (
         PAGE_QUERY
     )

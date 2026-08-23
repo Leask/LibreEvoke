@@ -37940,6 +37940,7 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
             "\"semantic_accelerator_residual_candidates_bounded\":%s,"
             "\"semantic_accelerator_residual_candidates_accumulated\":%s,"
             "\"semantic_accelerator_residual_candidates_summarized\":%s,"
+            "\"semantic_accelerator_residual_dense_accumulation\":%s,"
             "\"accelerator_forward_chunk_reads\":\""
                 UINT64_FORMAT "\","
             "\"accelerator_forward_row_reads\":\""
@@ -38048,6 +38049,9 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
                 ? "true"
                 : "false",
             stats.semantic_accelerator_residual_candidates_summarized
+                ? "true"
+                : "false",
+            stats.semantic_accelerator_residual_dense_accumulation
                 ? "true"
                 : "false",
             stats.accelerator_forward_chunk_reads,
@@ -44875,6 +44879,9 @@ ii42_am_page_native_stats_accumulate(
     total->semantic_accelerator_residual_candidates_summarized =
         total->semantic_accelerator_residual_candidates_summarized ||
         attempt->semantic_accelerator_residual_candidates_summarized;
+    total->semantic_accelerator_residual_dense_accumulation =
+        total->semantic_accelerator_residual_dense_accumulation ||
+        attempt->semantic_accelerator_residual_dense_accumulation;
     total->positive_topk_complete = attempt->positive_topk_complete;
     total->topk_complete = attempt->topk_complete;
 }
@@ -47450,6 +47457,9 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
             UINT64_FORMAT "\","
         "\"accelerator_residual_scratch_bytes\":\""
             UINT64_FORMAT "\","
+        "\"accelerator_residual_postings\":\"" UINT64_FORMAT "\","
+        "\"accelerator_residual_documents\":\"" UINT64_FORMAT "\","
+        "\"semantic_accelerator_residual_dense_accumulation\":%s,"
         "\"semantic_bmp_query_bytes\":\"" UINT64_FORMAT "\","
         "\"semantic_bmp_super_ref_reads\":\"" UINT64_FORMAT "\","
         "\"semantic_bmp_query_super_ref_count\":\""
@@ -47529,6 +47539,14 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
             .accelerator_forward_scratch_bytes,
         ii42_am_last_semantic_query_trace.query
             .accelerator_residual_scratch_bytes,
+        ii42_am_last_semantic_query_trace.query
+            .accelerator_residual_postings,
+        ii42_am_last_semantic_query_trace.query
+            .accelerator_residual_documents,
+        ii42_am_last_semantic_query_trace.query
+            .semantic_accelerator_residual_dense_accumulation
+                ? "true"
+                : "false",
         ii42_am_last_semantic_query_trace.query.semantic_bmp_query_bytes,
         ii42_am_last_semantic_query_trace.query
             .semantic_bmp_super_ref_reads,

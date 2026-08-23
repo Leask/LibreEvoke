@@ -836,7 +836,7 @@ def test_page_native_fallback_scratch_survives_pg_cancellation() -> None:
     )
     bmp = query[bmp_start:bmp_end]
     residual_start = query.index(
-        'ii42_page_query_accumulate_residual_candidates_exact(',
+        'ii42_page_query_accumulate_residual_candidates_dense(',
     )
     residual_end = query.index(
         '\n#define II42_PAGE_QUERY_EXACT_ROWS_PER_FORWARD_CHUNK',
@@ -859,6 +859,8 @@ def test_page_native_fallback_scratch_survives_pg_cancellation() -> None:
     assert 'ii42_page_query_accelerator_cleanup *resources' in residual
     assert 'merge = &resources->exact_residual_merge;' in residual
     assert 'topk = &resources->exact_residual_topk;' in residual
+    assert 'resources->residual_candidate_scores = calloc(' in residual
+    assert 'free(resources->residual_candidate_scores);' in residual
 
 
 def test_filtered_forward_trace_counts_physical_work_once() -> None:
@@ -997,6 +999,11 @@ def test_scope_ilike_work_limit_is_exposed_in_query_trace() -> None:
     assert '\\"accelerator_candidate_scratch_bytes\\"' in am
     assert '\\"accelerator_forward_scratch_bytes\\"' in am
     assert '\\"accelerator_residual_scratch_bytes\\"' in am
+    assert '\\"accelerator_residual_postings\\"' in am
+    assert '\\"accelerator_residual_documents\\"' in am
+    assert (
+        '\\"semantic_accelerator_residual_dense_accumulation\\"' in am
+    )
     assert '\\"visibility_rank_attempts\\"' in am
     assert '\\"ranked_prefix_probe_attempts\\"' in am
     assert '\\"ranked_prefix_probe_documents_examined\\"' in am

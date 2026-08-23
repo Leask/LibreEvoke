@@ -209,12 +209,14 @@ must close the following items before CQ-3 through CQ-8 can complete:
   semantics remain exact. The derived semantic accelerator intentionally stays
   in `exact_fallback_l0` until maintenance republishes it; linked-L0 safety must
   not be misreported as derived-accelerator eligibility.
-- [x] `CQ-3B`: replace corpus-sized residual candidate state with a bounded
-  exact document-slot merge. A residual term no longer allocates and scans
-  `float[document_count]`, or disables the accelerator above 16,777,216 slots.
-  The remaining CQ-3B gate is full-root bit/tie, latency, statement-memory,
-  and backend-RSS qualification of that implementation, not another residual
-  algorithm.
+- [x] `CQ-3B`: replace unconditional corpus-sized residual state with two exact
+  executors selected from query-local physical cost. Dense accumulation is
+  eligible only when its complete scratch fits the existing 64 MiB statement
+  budget and `postings + documents` is no greater than the merge estimate;
+  otherwise a bounded document-slot merge remains authoritative. Large roots
+  never disable the accelerator merely because a dense score array does not
+  fit. The remaining gate is full-root latency, memory, cancellation, and RSS
+  qualification of this adaptive executor, not a third residual algorithm.
 - [ ] `CQ-3C`: load accelerator term metadata and document references lazily
   enough to prune before materializing a complete high-DF term. Query telemetry
   must count all owned accelerator indexes, bitmaps, and residual scratch.
@@ -864,8 +866,9 @@ The active decision ledger is now explicit:
 
 - `CQ-3A`: no route-order or threshold change before the permanent same-root
   matrix reports prefix, forward, transpose, and exact-BMP work.
-- `CQ-3B`: no new residual algorithm; close only with full-root bit/tie,
-  latency, statement-memory, and RSS evidence for the current exact merge.
+- `CQ-3B`: retain only the measured dense-or-merge exact executor. Do not add a
+  third algorithm or promote the approximate summary. Close only with
+  full-root latency, statement-memory, cancellation, and RSS evidence.
 - `CQ-3C`: no format migration unless the same-root owner matrix shows complete
   term-reference materialization is material. If required, publish block
   identity and signed summary bounds in leading compact cluster metadata, then
@@ -1170,6 +1173,40 @@ scope and for uneconomic small-root no-scope predicates. CRUD, worker
 convergence, VACUUM, restart, crash recovery, and scope storage/RSS plateau
 remain green. The production-size Shadow root is still required for Linux
 latency, cold cache, fragmented-root RSS, and final route promotion.
+
+The scale ladder then isolated a separate residual-execution regression rather
+than hiding it behind an exact-BMP route change. Commit `fbbaa6b2` correctly
+bounded large-root memory by replacing the former dense residual accumulator
+with a k-way document-slot merge, but applying that merge to every root changed
+medium-root work from `O(postings + documents)` to approximately
+`O(postings * log(residual runs))`. On the same current binary and FIQA root,
+graph/protein queries therefore took about 144/117 ms instead of the historical
+15 ms accelerator range. This was not a representation, filter, or cache
+failure.
+
+The query executor now estimates both exact strategies from already-open term
+plans. It admits the dense accumulator only when its score array, posting
+windows, bounded top-k heap, and result arrays together fit the existing 64 MiB
+statement budget and its estimated work is no greater than the merge. The
+bounded merge remains the only large-root fallback. Cancellation owns both
+strategies through the same statement-context cleanup, and trace telemetry
+records the selected strategy plus residual postings, documents, and scratch.
+
+Same-binary current-format evidence supports the split. FIQA graph/protein p50
+fell from about 144/117 ms to 14.9/14.3 ms, an approximately 9.7x/8.2x recovery,
+using only about 465 KiB of residual scratch; the no-residual cancer query kept
+its original term-at-a-time route. On the 20,000-document field-aware root,
+unfiltered automatic p50 was 15-16 ms versus 18-20 ms for forced exact BMP,
+while automatic 0.6%, 10%, and 50% filters were about 6.6-9.2, 7.6-8.7, and
+13.5-14.7 ms. Across both roots, automatic overlap@50 against exact BMP stayed
+between 0.98 and 1.0, all tested roots retained identical generation and
+authority identities, and selective filters performed less ranking work than
+unfiltered search. These measurements qualify the local cost decision, not the
+permanent Shadow root's cold-cache, cancellation-RSS, or Linux promotion gates.
+A clean PostgreSQL 18 build, C unit suite, all 324 Python contracts, and the
+staged real-model lifecycle pass with 67/67 gates. The macOS cancellation-RSS
+controller is intentionally not treated as evidence because it reads Linux
+`/proc`; that gate remains attached to the Shadow run.
 
 #### CQ-4: Close cold-start and residency gaps
 

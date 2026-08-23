@@ -98,6 +98,7 @@ typedef struct ii42_page_query_stats
     bool semantic_accelerator_residual_candidates_bounded;
     bool semantic_accelerator_residual_candidates_accumulated;
     bool semantic_accelerator_residual_candidates_summarized;
+    bool semantic_accelerator_residual_dense_accumulation;
     bool positive_topk_complete;
     bool topk_complete;
 } ii42_page_query_stats;

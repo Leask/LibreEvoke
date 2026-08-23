@@ -3278,6 +3278,9 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             field not in accelerator_bounded_probe
             or int(accelerator_bounded_probe[field]) < 0
             for field in accelerator_memory_parts
+        ) or (
+            'semantic_accelerator_residual_dense_accumulation'
+            not in accelerator_bounded_probe
         ):
             raise AssertionError(
                 'accelerator ownership telemetry is incomplete'
@@ -3305,6 +3308,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 f'budget: {residual_scratch_bytes}'
             )
         gates['residual_candidate_workspace_is_query_bounded'] = True
+        gates['residual_candidate_strategy_is_observable'] = True
 
         accelerator_budget_probe = fetch_semantic_accelerator_probe(
             connection,
