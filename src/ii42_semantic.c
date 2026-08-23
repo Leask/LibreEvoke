@@ -5605,6 +5605,7 @@ ii42_runtime_accelerator_parse_url(
     {
         char *endptr;
         const char *port_start = ++cursor;
+        bool valid_port;
 
         while (*cursor != '\0' && *cursor != '/')
         {
@@ -5617,9 +5618,10 @@ ii42_runtime_accelerator_parse_url(
         port_text = pnstrdup(port_start, cursor - port_start);
         errno = 0;
         port = strtol(port_text, &endptr, 10);
+        valid_port = errno == 0 && endptr != NULL && *endptr == '\0' &&
+            port > 0 && port <= 65535;
         pfree(port_text);
-        if (errno != 0 || endptr == NULL || *endptr != '\0' ||
-            port <= 0 || port > 65535)
+        if (!valid_port)
         {
             return false;
         }

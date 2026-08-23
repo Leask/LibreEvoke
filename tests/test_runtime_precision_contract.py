@@ -659,6 +659,28 @@ def test_accelerator_target_json_has_bounded_process_cache() -> None:
     assert 'MemoryContextStrdup(\n            caller_context,' in body
 
 
+def test_accelerator_url_port_validation_precedes_free() -> None:
+    semantic_c = read_text('src/ii42_semantic.c')
+    start = semantic_c.index(
+        'ii42_runtime_accelerator_parse_url(\n'
+    )
+    end = semantic_c.index(
+        '\nstatic bool\n'
+        'ii42_runtime_accelerator_idle_connection_reusable',
+        start,
+    )
+    body = semantic_c[start:end]
+
+    validation = body.index(
+        "valid_port = errno == 0 && endptr != NULL && *endptr == '\\0'"
+    )
+    release = body.index('pfree(port_text);', validation)
+    rejection = body.index('if (!valid_port)', release)
+
+    assert validation < release < rejection
+    assert '*endptr' not in body[release:]
+
+
 def test_prefix_batch_scheduling_is_target_aware() -> None:
     semantic_c = read_text('src/ii42_semantic.c')
     am_c = read_text('src/ii42_am.c')

@@ -1939,6 +1939,21 @@ dataset-specific policy. Evidence is in the isolated Shadow database under
 the `exact256_route128` label and in
 `/data/ii42-builds/cq3-exact256-route128-concurrency.json`.
 
+The subsequent current-writer rebuild exposed an independent remote-runtime
+scheduler defect. URL port parsing released its temporary port string before
+checking the `strtol` end pointer. The resulting use-after-free rejected valid
+numeric endpoints without making a socket call, counted each rejection as a
+connect failure, and eventually placed every healthy remote service in
+backoff. A same-host isolated A/B built the same 20,000-document table against
+the same 21 services. The old binary took 245.71 seconds, completed only 32
+remote batches, recorded 231 false connect failures, and left all 21 services
+in backoff. The corrected binary took 26.94 seconds, a 9.12x improvement,
+completed all 5,000 batches remotely, and recorded zero connect or request
+failures. The change only makes port validation precede deallocation; it does
+not alter model identity, runtime precision, posting bytes, query scoring, or
+publication authority. The full Shadow rebuild remains the production-scale
+throughput and final-root qualification gate.
+
 Deleting the exact filtered scorer's bounded super-reference cache was also
 tested and rejected. It saved about 17 MiB of statement memory but repeated
 page-native record searches made the same exact route 3.16 times slower while
