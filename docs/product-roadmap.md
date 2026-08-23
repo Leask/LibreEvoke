@@ -1918,6 +1918,27 @@ controls remained on transpose at 19--21 ms because their estimated lane
 streams were only 22--27 MiB. Ten- and fifty-percent full-root filters still
 exceeded the bounded TID probe and retained ranked-prefix execution.
 
+The direct-row audit then separated two previously coupled physical
+crossovers. The route planner uses a 128-row-per-forward-chunk density model,
+while an already-selected direct route may read exact row payloads through 256
+selected rows per chunk. On the same full root this reduced forward bytes from
+242,894,024 to 63,920,544, or 73.7%, without changing the selected route. The
+three-query p50 panel changed from 358.0/360.7/362.2 ms to
+266.5/289.0/290.3 ms, a 19.9--25.6% reduction, with all 150 top-50 document
+ordinals and score bits identical. A new c1/c4/c8 panel measured warm server
+p50 at 339.8/474.0/463.4 ms and p95 at 349.3/495.8/499.4 ms. Relative to the
+preceding planner binary, c4 p50 improved 18.4% and c8 p50 improved 9.2%.
+
+Keeping these crossovers separate is required by the medium-root control. If
+the 256-row I/O crossover is reused as the route-density estimate, the
+500,000-document 10% filter incorrectly changes from transpose at about 44 ms
+to direct rows at about 155 ms. With the split thresholds, the 0.6%, 10%, and
+50% medium controls retain their established routes at 17.3, 44.2, and 74.4
+ms p50. This is a measured scale crossover rather than a result-dependent or
+dataset-specific policy. Evidence is in the isolated Shadow database under
+the `exact256_route128` label and in
+`/data/ii42-builds/cq3-exact256-route128-concurrency.json`.
+
 Deleting the exact filtered scorer's bounded super-reference cache was also
 tested and rejected. It saved about 17 MiB of statement memory but repeated
 page-native record searches made the same exact route 3.16 times slower while

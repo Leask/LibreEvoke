@@ -9516,7 +9516,8 @@ ii42_page_query_accumulate_residual_candidates_exact(
 }
 
 #define II42_PAGE_QUERY_EXACT_ROWS_PER_FORWARD_CHUNK UINT32_C(1)
-#define II42_PAGE_QUERY_EXACT_DATA_ROWS_PER_FORWARD_CHUNK UINT32_C(32)
+#define II42_PAGE_QUERY_EXACT_DATA_ROWS_PER_FORWARD_CHUNK UINT32_C(256)
+#define II42_PAGE_QUERY_DIRECT_WORK_ROWS_PER_FORWARD_CHUNK UINT32_C(128)
 #define II42_PAGE_QUERY_FILTER_TRANSPOSE_LANE_BUDGET \
     II42_PAGE_QUERY_TERM_AT_A_TIME_LIMIT
 #define II42_PAGE_QUERY_FILTER_TRANSPOSE_NEAR_WORK_RATIO UINT64_C(2)
@@ -9749,15 +9750,15 @@ ii42_page_query_prefer_direct_forward_rows(
     documents_per_chunk = UINT64_C(1) <<
         directory->forward_document_shift;
     /*
-     * Direct rows are optimized for at most 32 selected rows per chunk. Scale
-     * that structural density to the actual chunk width and compare it with
-     * the documents a transposed scan must open. The retained term-candidate
-     * cap is intentionally unrelated to this decision.
+     * Route density and row-read granularity are separate crossovers. Direct
+     * reads can remain efficient at a higher per-chunk count than the point
+     * where a transposed scan wins overall. Coupling both thresholds made a
+     * medium 10-percent filter choose direct rows despite a cheaper transpose.
      */
     direct_row_work_factor = documents_per_chunk /
-        II42_PAGE_QUERY_EXACT_DATA_ROWS_PER_FORWARD_CHUNK;
+        II42_PAGE_QUERY_DIRECT_WORK_ROWS_PER_FORWARD_CHUNK;
     if (documents_per_chunk %
-        II42_PAGE_QUERY_EXACT_DATA_ROWS_PER_FORWARD_CHUNK != 0)
+        II42_PAGE_QUERY_DIRECT_WORK_ROWS_PER_FORWARD_CHUNK != 0)
     {
         direct_row_work_factor++;
     }
