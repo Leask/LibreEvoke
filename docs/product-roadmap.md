@@ -1082,6 +1082,41 @@ remain a separate CQ-7 gate so forced exact-path diagnostics cannot substitute
 for application qualification.
 The application-level Commons matrix remains separate CQ-7 evidence.
 
+CQ-3 development now uses a scale ladder rather than waiting for every idea to
+reach the production root. A current-format 20,000-document root rejects
+incorrect routes and records per-query physical counters; a 100,000-document
+root is admitted only when the first step is exact and predicts less work; the
+existing 500,000-document PubMed evidence remains the medium-scale anchor.
+These roots compare exact-BMP, automatic, direct-row, and transpose routes on
+the same 0.6%, 10%, 50%, and unfiltered sets. They report rank and score-bit
+equality, postings, bounds, bytes, documents, chunks, and statement memory.
+Only ratios and work scaling are portable from macOS; absolute latency, Linux
+RSS, cold page-cache behavior, fragmentation, and final route promotion remain
+the authority of the permanent Shadow root.
+
+The first scale-ladder run found a concrete planner defect on that 20,000-row
+root. The automatic route attempted global ranked-prefix before loading the
+same-root forward directory. At 10% selectivity this made automatic p50 10.5 to
+14.5 times slower than forced transpose; at 50% it was 3.7 to 4.8 times slower.
+The prefix and transpose paths examined a similar number of query postings, but
+the failed prefix additionally read about 10 to 12 MiB of candidate forward
+rows while transpose read only 0.7 to 1.1 MiB. The planner now loads the forward
+directory and allowed-chunk counts first. It admits prefix only when the worst
+planned oversampled candidate sequence, multiplied by the root's retained-row
+cap, is below the selected direct-row or transpose lower-bound work.
+
+A same-root candidate rerun over three queries kept the root generation,
+contract, posting authority, accelerator source, ranks, and score bits stable.
+Direct and transpose were bit-identical in every filtered case. Automatic 10%
+filter p50 improved from a 116.5 ms median to 7.9 ms, or 13.56 times; the 50%
+median improved from 68.2 ms to 14.3 ms, or 4.78 times. The 0.6% direct-row and
+unfiltered controls showed no material route change. Automatic latency was
+within about 2% of the best forced forward route, with zero rejected prefix
+work. A 100,000-row rebuild adds no new decision evidence for this defect, so
+the existing 500,000-row anchor and permanent Shadow root remain the next scale
+gates. This closes the wrong call order, not all of `CQ-3A`: exact-BMP admission,
+full-root Linux latency/RSS, and application-route promotion remain open.
+
 #### CQ-4: Close cold-start and residency gaps
 
 - [x] Define accelerator-ready separately from query-warm. Auto-preload must

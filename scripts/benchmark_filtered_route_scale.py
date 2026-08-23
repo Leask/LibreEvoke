@@ -1,0 +1,439 @@
+#!/usr/bin/env python3
+"""Compare exact filtered query routes across small native II42 roots."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import statistics
+import time
+from collections.abc import Iterable, Sequence
+from pathlib import Path
+from typing import Any, NamedTuple
+
+import psycopg
+from psycopg import sql
+
+
+DEFAULT_QUERIES = (
+    'cancer immunotherapy biomarkers',
+    'graph neural network optimization',
+    'protein structure prediction',
+)
+
+TRACE_COUNTERS = (
+    'accelerator_forward_chunk_reads',
+    'accelerator_forward_bytes',
+    'accelerator_forward_postings_examined',
+    'accelerator_forward_row_reads',
+    'accelerator_membership_bytes',
+    'accelerator_owned_index_bytes',
+    'accelerator_candidate_scratch_bytes',
+    'accelerator_forward_scratch_bytes',
+    'accelerator_residual_scratch_bytes',
+    'documents_examined',
+    'blocks_considered',
+    'blocks_scored',
+    'blocks_skipped',
+    'memory_bytes',
+    'ranked_prefix_probe_attempts',
+    'ranked_prefix_probe_documents_examined',
+    'ranked_prefix_probe_memory_bytes',
+    'ranked_prefix_probe_postings_examined',
+    'semantic_accelerator_query_bytes',
+    'semantic_bmp_query_bytes',
+    'semantic_bmp_ref_reads',
+    'semantic_bmp_record_reads',
+    'semantic_bmp_super_ref_reads',
+    'semantic_bmp_postings_examined',
+)
+
+
+class FilterSpec(NamedTuple):
+    name: str
+    modulus: int | None
+    remainder: int = 0
+
+
+class Route(NamedTuple):
+    name: str
+    disable_accelerator: bool
+    force_bmp: bool
+    forward_route: str
+
+
+ROUTES = (
+    Route('exact_bmp', True, True, 'auto'),
+    Route('auto', False, False, 'auto'),
+    Route('direct', False, False, 'direct'),
+    Route('transpose', False, False, 'transpose'),
+)
+
+
+def parse_filter(value: str) -> FilterSpec:
+    if value == 'unfiltered':
+        return FilterSpec(value, None)
+
+    parts = value.split(':')
+    if len(parts) not in (2, 3):
+        raise argparse.ArgumentTypeError(
+            'filter must be unfiltered or NAME:MODULUS[:REMAINDER]'
+        )
+    name = parts[0].strip()
+    try:
+        modulus = int(parts[1])
+        remainder = int(parts[2]) if len(parts) == 3 else 0
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(
+            'filter modulus and remainder must be integers'
+        ) from error
+    if not name or modulus <= 0 or not 0 <= remainder < modulus:
+        raise argparse.ArgumentTypeError('invalid filter name or modulus')
+    return FilterSpec(name, modulus, remainder)
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--dsn', required=True)
+    parser.add_argument('--index', required=True)
+    parser.add_argument('--table', required=True)
+    parser.add_argument('--id-column', default='pmid')
+    parser.add_argument('--field', action='append', dest='fields', required=True)
+    parser.add_argument('--query', action='append', dest='queries')
+    parser.add_argument(
+        '--filter',
+        action='append',
+        dest='filters',
+        type=parse_filter,
+    )
+    parser.add_argument('--k', type=int, default=50)
+    parser.add_argument('--warmups', type=int, default=1)
+    parser.add_argument('--repetitions', type=int, default=5)
+    parser.add_argument('--output', type=Path)
+    return parser.parse_args()
+
+
+def percentile(values: Iterable[float], ratio: float) -> float:
+    ordered = sorted(values)
+    if not ordered:
+        return 0.0
+    position = math.ceil(ratio * len(ordered)) - 1
+    return ordered[max(0, min(position, len(ordered) - 1))]
+
+
+def split_qualified_name(value: str) -> tuple[str, str]:
+    parts = value.split('.')
+    if len(parts) != 2 or not all(parts):
+        raise ValueError('table must be a schema-qualified name')
+    return parts[0], parts[1]
+
+
+def configure_route(cursor: psycopg.Cursor[Any], route: Route) -> None:
+    settings = {
+        'ii42.test_disable_semantic_accelerator': (
+            'on' if route.disable_accelerator else 'off'
+        ),
+        'ii42.test_force_semantic_bmp': 'on' if route.force_bmp else 'off',
+        'ii42.test_disable_semantic_bmp': 'off',
+        'ii42.test_filtered_forward_route': route.forward_route,
+    }
+    for name, value in settings.items():
+        cursor.execute('SELECT set_config(%s, %s, false)', (name, value))
+
+
+def bind_trace_probe(cursor: psycopg.Cursor[Any]) -> None:
+    cursor.execute(
+        """
+        CREATE OR REPLACE FUNCTION pg_temp.ii42_filtered_route_trace()
+        RETURNS jsonb
+        AS '$libdir/ii42', 'ii42_query_trace_internal'
+        LANGUAGE C VOLATILE PARALLEL UNSAFE
+        """
+    )
+
+
+def build_filters(
+    cursor: psycopg.Cursor[Any],
+    table_name: str,
+    id_column: str,
+    specs: Sequence[FilterSpec],
+) -> dict[str, list[str] | None]:
+    schema_name, relation_name = split_qualified_name(table_name)
+    relation = sql.Identifier(schema_name, relation_name)
+    identifier = sql.Identifier(id_column)
+    result: dict[str, list[str] | None] = {}
+
+    for spec in specs:
+        if spec.modulus is None:
+            result[spec.name] = None
+            continue
+        cursor.execute(
+            sql.SQL(
+                'SELECT array_agg(ctid::text ORDER BY ctid) '
+                'FROM {} WHERE mod({}, %s) = %s'
+            ).format(relation, identifier),
+            (spec.modulus, spec.remainder),
+        )
+        result[spec.name] = cursor.fetchone()[0] or []
+    return result
+
+
+def encode_query(
+    cursor: psycopg.Cursor[Any],
+    index_name: str,
+    text: str,
+) -> tuple[list[int], list[float], str]:
+    cursor.execute(
+        'SELECT ii42_encode_text_internal(%s::regclass, %s)',
+        (index_name, text),
+    )
+    encoded = cursor.fetchone()[0]
+    return (
+        [int(value) for value in encoded['atoms']],
+        [float(value) for value in encoded['weights']],
+        str(encoded['runtime_signature']),
+    )
+
+
+def execute_query(
+    cursor: psycopg.Cursor[Any],
+    index_name: str,
+    fields: Sequence[str],
+    atoms: Sequence[int],
+    weights: Sequence[float],
+    signature: str,
+    allowed_tids: Sequence[str] | None,
+    k: int,
+) -> tuple[list[tuple[int, str]], float, dict[str, Any]]:
+    started = time.perf_counter()
+    cursor.execute(
+        """
+        SELECT
+            hit.doc_ord,
+            encode(float8send(hit.score::float8), 'hex')
+        FROM ii42_index_semantic_query_native_internal(
+            %s::regclass,
+            %s::int4[],
+            %s::real[],
+            %s::text[],
+            %s::real[],
+            %s,
+            %s,
+            NULL,
+            %s::tid[],
+            NULL
+        ) AS hit
+        ORDER BY hit.rank
+        """,
+        (
+            index_name,
+            list(atoms),
+            list(weights),
+            list(fields),
+            [1.0] * len(fields),
+            k,
+            signature,
+            allowed_tids,
+        ),
+    )
+    hits = [(int(row[0]), str(row[1])) for row in cursor.fetchall()]
+    elapsed_ms = 1000.0 * (time.perf_counter() - started)
+    cursor.execute('SELECT pg_temp.ii42_filtered_route_trace()')
+    trace = cursor.fetchone()[0]
+    if not isinstance(trace, dict):
+        raise RuntimeError('query trace is not a JSON object')
+    return hits, elapsed_ms, trace
+
+
+def summarize_attempts(attempts: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    latencies = [float(attempt['elapsed_ms']) for attempt in attempts]
+    traces = [attempt['trace'] for attempt in attempts]
+    routes = sorted({str(trace.get('query_route')) for trace in traces})
+    counters = {
+        key: max(int(trace.get(key, 0) or 0) for trace in traces)
+        for key in TRACE_COUNTERS
+    }
+    return {
+        'p50_ms': statistics.median(latencies),
+        'p95_ms': percentile(latencies, 0.95),
+        'minimum_ms': min(latencies),
+        'maximum_ms': max(latencies),
+        'query_routes': routes,
+        'counters': counters,
+    }
+
+
+def compare_hits(
+    reference: Sequence[tuple[int, str]],
+    candidate: Sequence[tuple[int, str]],
+) -> dict[str, Any]:
+    reference_ids = {doc_ord for doc_ord, _score in reference}
+    candidate_ids = {doc_ord for doc_ord, _score in candidate}
+    return {
+        'rank_and_score_bits_equal': list(candidate) == list(reference),
+        'identity_equal': [row[0] for row in candidate] == [
+            row[0] for row in reference
+        ],
+        'overlap_at_k': (
+            len(reference_ids & candidate_ids) / len(reference_ids)
+            if reference_ids
+            else 1.0
+        ),
+    }
+
+
+def root_identity(status: dict[str, Any]) -> dict[str, Any]:
+    posting = status.get('posting') or {}
+    primary = status.get('primary') or {}
+    accelerator = status.get('semantic_accelerator') or {}
+    return {
+        'generation_id': status.get('generation_id'),
+        'contract_signature': status.get('contract_signature'),
+        'posting_signature': posting.get('signature'),
+        'manifest_start_block': primary.get('manifest_start_block'),
+        'accelerator_source_manifest_id': accelerator.get(
+            'source_manifest_id'
+        ),
+        'accelerator_builder_policy_id': accelerator.get(
+            'builder_policy_id'
+        ),
+    }
+
+
+def main() -> int:
+    args = parse_args()
+    if args.k <= 0 or args.repetitions <= 0 or args.warmups < 0:
+        raise SystemExit('k and repetitions must be positive; warmups nonnegative')
+    filters = args.filters or [
+        FilterSpec('p006', 161),
+        FilterSpec('p100', 10),
+        FilterSpec('p500', 2),
+        FilterSpec('unfiltered', None),
+    ]
+    queries = args.queries or list(DEFAULT_QUERIES)
+    rows: list[dict[str, Any]] = []
+
+    with psycopg.connect(args.dsn, autocommit=True) as connection:
+        with connection.cursor() as cursor:
+            bind_trace_probe(cursor)
+            schema_name, relation_name = split_qualified_name(args.table)
+            cursor.execute(
+                sql.SQL(
+                    'SELECT count(*), pg_relation_size(%s::regclass), '
+                    'ii42_index_generation_status_internal(%s::regclass) '
+                    'FROM {}'
+                ).format(sql.Identifier(schema_name, relation_name)),
+                (args.table, args.index),
+            )
+            document_count, table_bytes, root_before = cursor.fetchone()
+            filter_sets = build_filters(
+                cursor,
+                args.table,
+                args.id_column,
+                filters,
+            )
+            for query_text in queries:
+                atoms, weights, signature = encode_query(
+                    cursor,
+                    args.index,
+                    query_text,
+                )
+                for filter_spec in filters:
+                    route_rows: dict[str, Any] = {}
+                    final_hits: dict[str, list[tuple[int, str]]] = {}
+                    for route in ROUTES:
+                        configure_route(cursor, route)
+                        for _warmup in range(args.warmups):
+                            execute_query(
+                                cursor,
+                                args.index,
+                                args.fields,
+                                atoms,
+                                weights,
+                                signature,
+                                filter_sets[filter_spec.name],
+                                args.k,
+                            )
+                        attempts = []
+                        for _attempt in range(args.repetitions):
+                            hits, elapsed_ms, trace = execute_query(
+                                cursor,
+                                args.index,
+                                args.fields,
+                                atoms,
+                                weights,
+                                signature,
+                                filter_sets[filter_spec.name],
+                                args.k,
+                            )
+                            final_hits[route.name] = hits
+                            attempts.append(
+                                {
+                                    'elapsed_ms': elapsed_ms,
+                                    'trace': trace,
+                                }
+                            )
+                        route_rows[route.name] = summarize_attempts(attempts)
+                    reference = final_hits['exact_bmp']
+                    for route in ROUTES:
+                        route_rows[route.name]['exactness'] = compare_hits(
+                            reference,
+                            final_hits[route.name],
+                        )
+                    route_equivalence = {
+                        'direct_vs_transpose': compare_hits(
+                            final_hits['direct'],
+                            final_hits['transpose'],
+                        ),
+                    }
+                    rows.append(
+                        {
+                            'query': query_text,
+                            'atom_count': len(atoms),
+                            'filter': filter_spec.name,
+                            'allowed_documents': (
+                                document_count
+                                if filter_sets[filter_spec.name] is None
+                                else len(filter_sets[filter_spec.name] or ())
+                            ),
+                            'routes': route_rows,
+                            'route_equivalence': route_equivalence,
+                        }
+                    )
+            cursor.execute(
+                'SELECT ii42_index_generation_status_internal(%s::regclass)',
+                (args.index,),
+            )
+            root_after = cursor.fetchone()[0]
+
+    root_identity_before = root_identity(root_before)
+    root_identity_after = root_identity(root_after)
+
+    result = {
+        'schema': 'ii42_filtered_route_scale_v1',
+        'index': args.index,
+        'table': args.table,
+        'document_count': int(document_count),
+        'table_bytes': int(table_bytes),
+        'k': args.k,
+        'warmups': args.warmups,
+        'repetitions': args.repetitions,
+        'root_before': root_before,
+        'root_after': root_after,
+        'root_identity_before': root_identity_before,
+        'root_identity_after': root_identity_after,
+        'root_stable': root_identity_before == root_identity_after,
+        'rows': rows,
+    }
+    output = json.dumps(result, indent=2, sort_keys=True) + '\n'
+    if args.output is None:
+        print(output, end='')
+    else:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(output, encoding='utf-8')
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

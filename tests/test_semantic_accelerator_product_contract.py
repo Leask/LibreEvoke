@@ -119,17 +119,25 @@ def test_filtered_accelerator_prefers_transposed_forward_route() -> None:
     assert 'bounded candidate view' not in filtered
 
 
-def test_broad_filters_probe_the_ranked_prefix_before_forward_scoring() -> None:
-    prefix = PAGE_QUERY.index(
-        'ii42_page_query_filter_prefix_probe_plan(',
-        PAGE_QUERY.index('ii42_page_query_try_semantic_accelerator('),
+def test_broad_filter_prefix_uses_same_root_physical_cost_admission() -> None:
+    query_start = PAGE_QUERY.index(
+        'ii42_page_query_try_semantic_accelerator('
     )
-    forward = PAGE_QUERY.index(
-        'score_context.allowed_forward_chunk_counts =',
-        prefix,
+    filtered = PAGE_QUERY[query_start:]
+    directory = filtered.index(
+        'ii42_page_query_count_allowed_forward_chunks('
+    )
+    active_documents = filtered.index(
+        'active_forward_document_count = ii42_u64_saturating_add('
+    )
+    prefix = filtered.index(
+        'ii42_page_query_filter_prefix_work_is_lower('
+    )
+    forward = filtered.index(
+        'ii42_page_query_score_filtered_forward_transposed('
     )
 
-    assert prefix < forward
+    assert directory < active_documents < prefix < forward
     assert 'II42_PAGE_QUERY_FILTER_PREFIX_FIRST_MAX_K' in PAGE_QUERY
     assert 'II42_PAGE_QUERY_FILTER_PREFIX_MAX_K' in PAGE_QUERY
     assert 'II42_PAGE_QUERY_FILTER_PREFIX_RESCUE_WORK_RATIO' in PAGE_QUERY
@@ -137,15 +145,17 @@ def test_broad_filters_probe_the_ranked_prefix_before_forward_scoring() -> None:
         PAGE_QUERY
     )
     assert 'first_probe_k = capped_rescue' in PAGE_QUERY
-    assert 'ii42_page_query_document_allowed(' in PAGE_QUERY[prefix:forward]
-    assert 'if (retained == k)' in PAGE_QUERY[prefix:forward]
-    assert 'prefix_k = final_probe_k' in PAGE_QUERY[prefix:forward]
+    assert 'ii42_semantic_accelerator_candidate_multiplier' in PAGE_QUERY
+    assert 'prefix_work < forward_work' in PAGE_QUERY
+    assert 'ii42_page_query_document_allowed(' in filtered[prefix:forward]
+    assert 'if (retained == k)' in filtered[prefix:forward]
+    assert 'prefix_k = final_probe_k' in filtered[prefix:forward]
     assert 'filter->ranked_prefix_already_attempted' in PAGE_QUERY
-    assert 'ii42_page_query_record_prefix_probe(' in PAGE_QUERY[prefix:forward]
-    assert 'stats->ranked_prefix_query_path = true;' in PAGE_QUERY[
+    assert 'ii42_page_query_record_prefix_probe(' in filtered[prefix:forward]
+    assert 'stats->ranked_prefix_query_path = true;' in filtered[
         prefix:forward
     ]
-    assert 'ii42_topk_result_free(&prefix_result)' in PAGE_QUERY[
+    assert 'ii42_topk_result_free(&prefix_result)' in filtered[
         prefix:forward
     ]
 

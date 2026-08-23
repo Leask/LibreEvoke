@@ -2699,23 +2699,19 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             tid_filter_trace = cursor.fetchone()[0]
         if (
             tid_filter_trace is None
-            or tid_filter_trace.get('query_route') != 'ranked_prefix'
-            or int(tid_filter_trace.get('ranked_prefix_probe_attempts', 0)) < 1
-            or int(
-                tid_filter_trace.get(
-                    'ranked_prefix_probe_documents_examined',
-                    0,
-                )
-            ) <= 0
-            or int(tid_filter_trace.get('ranked_prefix_probe_memory_bytes', 0))
-                <= 0
+            or tid_filter_trace.get('query_route') != 'forward_rows'
+            or int(tid_filter_trace.get('ranked_prefix_probe_attempts', -1))
+                != 0
+            or int(tid_filter_trace.get('accelerator_forward_row_reads', 0))
+                != len(filtered_allowed_ids)
+            or int(tid_filter_trace.get('accelerator_forward_bytes', 0)) <= 0
         ):
             raise AssertionError(
-                'TID-filtered ranked-prefix work is not observable: '
+                'TID filter did not reject the more expensive ranked prefix: '
                 f'{tid_filter_trace}'
             )
         evidence['tid_filter_trace'] = tid_filter_trace
-        gates['tid_filter_prefix_work_is_observable'] = True
+        gates['tid_filter_avoids_more_expensive_prefix'] = True
 
         forward_route_evidence: dict[str, Any] = {}
         forward_route_hits: dict[str, list[tuple[int, float]]] = {}

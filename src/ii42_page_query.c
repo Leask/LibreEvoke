@@ -9222,6 +9222,85 @@ ii42_page_query_filter_prefix_probe_plan(
 }
 
 static uint64
+ii42_page_query_filter_prefix_candidate_count(
+    uint64 document_count,
+    size_t probe_k
+)
+{
+    uint64 multiplier = (uint64) Max(
+        ii42_semantic_accelerator_candidate_multiplier,
+        1
+    );
+
+    return Min(
+        document_count,
+        ii42_u64_saturating_mul((uint64) probe_k, multiplier)
+    );
+}
+
+static bool
+ii42_page_query_filter_prefix_work_is_lower(
+    const ii42_page_query_filter *filter,
+    const ii42_semantic_accelerator_directory *directory,
+    uint64 active_forward_document_count,
+    bool prefer_direct_rows,
+    size_t first_probe_k,
+    size_t final_probe_k
+)
+{
+    uint64 retained_document_cap;
+    uint64 prefix_candidate_count;
+    uint64 prefix_work;
+    uint64 forward_work;
+
+    if (filter == NULL || directory == NULL ||
+        active_forward_document_count == 0)
+    {
+        return false;
+    }
+    retained_document_cap = Max(
+        directory->retained_document_cap,
+        UINT32_C(1)
+    );
+    prefix_candidate_count =
+        ii42_page_query_filter_prefix_candidate_count(
+            directory->document_count,
+            first_probe_k
+        );
+    if (final_probe_k != first_probe_k)
+    {
+        prefix_candidate_count = ii42_u64_saturating_add(
+            prefix_candidate_count,
+            ii42_page_query_filter_prefix_candidate_count(
+                directory->document_count,
+                final_probe_k
+            )
+        );
+    }
+
+    /*
+     * Prefix scoring must open at least one retained forward row for every
+     * oversampled candidate. Direct scoring opens one such row per allowed
+     * document. Transposed scoring must consume scales for every document in
+     * an active chunk before query-term postings can be intersected. These are
+     * conservative same-root lower bounds: a prefix is admitted only when its
+     * worst planned probe sequence is already cheaper than the selected
+     * forward route before term metadata and filter checks are counted.
+     */
+    prefix_work = ii42_u64_saturating_mul(
+        prefix_candidate_count,
+        retained_document_cap
+    );
+    forward_work = prefer_direct_rows
+        ? ii42_u64_saturating_mul(
+            filter->allowed_document_count,
+            retained_document_cap
+        )
+        : active_forward_document_count;
+    return prefix_work < forward_work;
+}
+
+static uint64
 ii42_page_query_counter_delta(uint64 after, uint64 before)
 {
     return after >= before ? after - before : after;
@@ -10124,6 +10203,7 @@ ii42_page_query_try_semantic_accelerator(
     bool residual_lexical_neutral = false;
     bool transposed_available = false;
     bool prefer_direct_rows = false;
+    uint64 active_forward_document_count = 0;
     ii42_status status = II42_OK;
     ii42_page_query_accelerator_cleanup *resources;
 
@@ -10148,99 +10228,6 @@ ii42_page_query_try_semantic_accelerator(
     {
         stats->semantic_accelerator_fallback = true;
         return II42_OK;
-    }
-    if (filter != NULL &&
-        ii42_test_filtered_forward_route ==
-            II42_FILTERED_FORWARD_ROUTE_AUTO)
-    {
-        size_t first_probe_k;
-        size_t final_probe_k;
-
-        if (ii42_page_query_filter_prefix_probe_plan(
-                filter,
-                context->manifest.visible_document_count,
-                k,
-                &first_probe_k,
-                &final_probe_k))
-        {
-            size_t prefix_k = first_probe_k;
-
-            for (;;)
-            {
-                ii42_topk_result prefix_result = {0};
-                ii42_page_query_stats prefix_base_stats = *stats;
-                ii42_page_query_stats prefix_stats = *stats;
-                size_t retained = 0;
-                bool prefix_used = false;
-
-                status = ii42_page_query_try_semantic_accelerator(
-                    index_relation,
-                    context,
-                    projection,
-                    NULL,
-                    query_ids,
-                    query_weights,
-                    query_len,
-                    prefix_k,
-                    &prefix_result,
-                    &prefix_stats,
-                    &prefix_used
-                );
-                if (status != II42_OK)
-                {
-                    ii42_topk_result_free(&prefix_result);
-                    return status;
-                }
-                if (prefix_used)
-                {
-                    for (size_t index = 0;
-                         index < prefix_result.len && retained < k;
-                         index++)
-                    {
-                        uint32 document = prefix_result.doc_ids[index];
-
-                        if (!ii42_page_query_document_allowed(
-                                filter,
-                                document))
-                        {
-                            continue;
-                        }
-                        prefix_result.doc_ids[retained] = document;
-                        prefix_result.scores[retained] =
-                            prefix_result.scores[index];
-                        retained++;
-                    }
-                }
-                if (retained == k)
-                {
-                    prefix_result.len = retained;
-                    *result_out = prefix_result;
-                    *stats = prefix_stats;
-                    ii42_page_query_record_prefix_probe(
-                        stats,
-                        &prefix_base_stats,
-                        &prefix_stats
-                    );
-                    stats->ranked_prefix_query_path = true;
-                    stats->positive_document_count = retained;
-                    stats->positive_topk_complete = true;
-                    stats->semantic_accelerator_query_path = true;
-                    *used_out = true;
-                    return II42_OK;
-                }
-                ii42_topk_result_free(&prefix_result);
-                ii42_page_query_record_prefix_probe(
-                    stats,
-                    &prefix_base_stats,
-                    &prefix_stats
-                );
-                if (prefix_k == final_probe_k)
-                {
-                    break;
-                }
-                prefix_k = final_probe_k;
-            }
-        }
     }
     resources = palloc0(sizeof(*resources));
     resources->active = true;
@@ -10389,8 +10376,17 @@ ii42_page_query_try_semantic_accelerator(
                  chunk_index < resources->directory.forward_chunk_count;
                  chunk_index++)
             {
-                active_chunk_count +=
-                    resources->allowed_forward_chunk_counts[chunk_index] > 0;
+                if (resources->allowed_forward_chunk_counts[chunk_index] == 0)
+                {
+                    continue;
+                }
+                active_chunk_count++;
+                active_forward_document_count = ii42_u64_saturating_add(
+                    active_forward_document_count,
+                    resources->directory.forward_chunks[
+                        chunk_index
+                    ].document_count
+                );
             }
             prefer_direct_rows = active_chunk_count > 0 &&
                 filter->allowed_document_count <=
@@ -10409,6 +10405,110 @@ ii42_page_query_try_semantic_accelerator(
                  II42_FILTERED_FORWARD_ROUTE_TRANSPOSE)
         {
             prefer_direct_rows = false;
+        }
+        if (ii42_test_filtered_forward_route ==
+            II42_FILTERED_FORWARD_ROUTE_AUTO)
+        {
+            size_t first_probe_k;
+            size_t final_probe_k;
+
+            if (ii42_page_query_filter_prefix_probe_plan(
+                    filter,
+                    context->manifest.visible_document_count,
+                    k,
+                    &first_probe_k,
+                    &final_probe_k) &&
+                ii42_page_query_filter_prefix_work_is_lower(
+                    filter,
+                    &resources->directory,
+                    active_forward_document_count,
+                    prefer_direct_rows,
+                    first_probe_k,
+                    final_probe_k
+                ))
+            {
+                size_t prefix_k = first_probe_k;
+
+                for (;;)
+                {
+                    ii42_topk_result prefix_result = {0};
+                    ii42_page_query_stats prefix_base_stats = *stats;
+                    ii42_page_query_stats prefix_stats = *stats;
+                    size_t retained = 0;
+                    bool prefix_used = false;
+
+                    status = ii42_page_query_try_semantic_accelerator(
+                        index_relation,
+                        context,
+                        projection,
+                        NULL,
+                        query_ids,
+                        query_weights,
+                        query_len,
+                        prefix_k,
+                        &prefix_result,
+                        &prefix_stats,
+                        &prefix_used
+                    );
+                    if (status != II42_OK)
+                    {
+                        ii42_topk_result_free(&prefix_result);
+                        goto cleanup;
+                    }
+                    if (prefix_used)
+                    {
+                        for (size_t index = 0;
+                             index < prefix_result.len && retained < k;
+                             index++)
+                        {
+                            uint32 document = prefix_result.doc_ids[index];
+
+                            if (!ii42_page_query_document_allowed(
+                                    filter,
+                                    document))
+                            {
+                                continue;
+                            }
+                            prefix_result.doc_ids[retained] = document;
+                            prefix_result.scores[retained] =
+                                prefix_result.scores[index];
+                            retained++;
+                        }
+                    }
+                    if (retained == k)
+                    {
+                        prefix_result.len = retained;
+                        *result_out = prefix_result;
+                        *stats = prefix_stats;
+                        ii42_page_query_record_prefix_probe(
+                            stats,
+                            &prefix_base_stats,
+                            &prefix_stats
+                        );
+                        stats->ranked_prefix_query_path = true;
+                        stats->positive_document_count = retained;
+                        stats->positive_topk_complete = true;
+                        stats->semantic_accelerator_query_path = true;
+                        *used_out = true;
+                        ii42_page_query_accelerator_cleanup_release(
+                            resources,
+                            false
+                        );
+                        return II42_OK;
+                    }
+                    ii42_topk_result_free(&prefix_result);
+                    ii42_page_query_record_prefix_probe(
+                        stats,
+                        &prefix_base_stats,
+                        &prefix_stats
+                    );
+                    if (prefix_k == final_probe_k)
+                    {
+                        break;
+                    }
+                    prefix_k = final_probe_k;
+                }
+            }
         }
         if (!prefer_direct_rows)
         {
