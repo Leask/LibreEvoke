@@ -1878,6 +1878,20 @@ the final 25 cancellation samples had a zero-KiB RSS range after the initial
 allocator plateau. This qualifies the new probe's exactness and cancellation
 cleanup in isolation, but not yet concurrent production latency.
 
+The 500,000-document root now also has a bounded c1/c4/c8 concurrency panel
+using indexed `pmid` ranges and independent sessions. The 0.6% case retained
+`forward_rows` with zero prefix attempts: p50 was 31.1, 34.5, and 33.5 ms at
+c1, c4, and c8, versus 71.0, 69.8, and 69.5 ms for unfiltered accelerator
+search. The 10% case retained `forward_transpose` at 154.7, 179.2, and 188.5
+ms. The 50% case stopped at row 65,537 and retained ranked-prefix at 219.1,
+251.9, and 270.9 ms. Every request kept one stable route and returned 50 hits.
+The corresponding indexed metadata probes alone measured 0.28 ms for 3,000
+rows, 4.36 ms for 50,000 rows, and 7.23 ms to prove the 65,537-row cap. Thus
+the remaining 10% cost is the measured 3,285,170-posting transpose scorer, not
+predicate construction. This qualifies bounded concurrency on the medium
+root; it does not replace the named Commons production matrix or solve the
+larger allowed-block elimination problem.
+
 A live four-session, two-wave smoke against Shadow's small system-chunk scope
 completed all eight requests with zero predicate violations and no residual
 benchmark sessions. Every backend selected `accelerator_block_major`; warm p50
