@@ -756,6 +756,12 @@ comparison SQL in the manifest. A missing, replaced, or unbound probe cannot be
 used to close the `CQ-3A` owner matrix. This is a harness-integrity correction;
 it does not change route selection or scoring behavior.
 
+Each same-root qualification run also owns one empty output directory. The
+runner rejects pre-existing files before reading the installed binary or
+stopping PostgreSQL, so a retry cannot mix prior logs, hashes, or failure state
+with the new manifest. Operators must use a new run directory rather than
+overwriting qualification evidence in place.
+
 Architectural decision: filtering must be a first-class input to the scorer,
 not a post-filter over a global ranked prefix. The current exact-BMP product
 slice implements that interface with root-stable document membership, allowed

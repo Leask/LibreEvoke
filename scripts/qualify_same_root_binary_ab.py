@@ -529,6 +529,16 @@ def sql_input_manifest(args: argparse.Namespace) -> dict[str, dict[str, str]]:
     }
 
 
+def prepare_output_directory(path: Path) -> Path:
+    resolved = path.expanduser().resolve(strict=False)
+    resolved.mkdir(parents=True, exist_ok=True)
+    if not resolved.is_dir():
+        raise ValueError(f'output path is not a directory: {resolved}')
+    if next(resolved.iterdir(), None) is not None:
+        raise ValueError(f'output directory is not empty: {resolved}')
+    return resolved
+
+
 def assert_data_directory_owner(args: argparse.Namespace) -> None:
     try:
         postgres_account = pwd.getpwnam(args.postgres_user)
@@ -608,7 +618,7 @@ def final_runtime_binary(
 def main() -> int:
     args = parse_args()
     validate_args(args)
-    args.output_dir.mkdir(parents=True, exist_ok=True)
+    args.output_dir = prepare_output_directory(args.output_dir)
 
     pkglibdir = run_command([args.pg_config, '--pkglibdir']).stdout.strip()
     library_target = Path(pkglibdir) / 'ii42.so'

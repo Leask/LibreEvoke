@@ -404,6 +404,23 @@ def test_validate_args_rejects_missing_normal_probe(
         raise AssertionError('missing normal probe SQL was accepted')
 
 
+def test_prepare_output_directory_requires_clean_run_directory(
+    tmp_path: Path,
+) -> None:
+    new_output = tmp_path / 'new' / 'run'
+
+    assert MODULE.prepare_output_directory(new_output) == new_output
+    assert new_output.is_dir()
+
+    (new_output / 'stale.log').write_text('old run\n', encoding='utf-8')
+    try:
+        MODULE.prepare_output_directory(new_output)
+    except ValueError as exc:
+        assert 'output directory is not empty' in str(exc)
+    else:
+        raise AssertionError('non-empty output directory was accepted')
+
+
 def test_data_directory_owner_accepts_matching_os_user(tmp_path: Path) -> None:
     account = pwd.getpwuid(os.getuid())
     args = Namespace(
