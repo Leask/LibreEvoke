@@ -47087,43 +47087,46 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
         requested_k = (size_t) top_k;
         if (structured_filters != NULL)
         {
+            bool scope_filter_fully_resolved = false;
+            bool scope_filter_resolved;
+
             scope_trace.predicate_count =
                 (uint32) JB_ROOT_COUNT(structured_filters);
-            structured_prefix_complete =
-                ii42_am_try_structured_filter_prefix(
-                    cleanup->index_relation,
-                    cleanup->heap_relation,
-                    meta.source_type,
-                    cleanup->query_ids,
-                    cleanup->query_weights,
-                    query_len,
-                    structured_filters,
-                    requested_k,
-                    &root,
-                    &cleanup->state,
-                    &prefix_trace,
-                    &structured_prefix_attempts
-                );
+            scope_filter_resolved = ii42_filter_try_scope_bitmap(
+                cleanup->index_relation,
+                cleanup->heap_relation,
+                &root,
+                structured_filters,
+                &cleanup->allowed_document_bitmap,
+                &cleanup->filter.document_slot_count,
+                &cleanup->filter.allowed_document_count,
+                &scope_filter_fully_resolved,
+                &scope_trace
+            );
+            if (!(scope_filter_resolved && scope_filter_fully_resolved))
+            {
+                structured_prefix_complete =
+                    ii42_am_try_structured_filter_prefix(
+                        cleanup->index_relation,
+                        cleanup->heap_relation,
+                        meta.source_type,
+                        cleanup->query_ids,
+                        cleanup->query_weights,
+                        query_len,
+                        structured_filters,
+                        requested_k,
+                        &root,
+                        &cleanup->state,
+                        &prefix_trace,
+                        &structured_prefix_attempts
+                    );
+            }
             if (structured_prefix_complete)
             {
                 page_trace = prefix_trace;
             }
             if (!structured_prefix_complete)
             {
-                bool scope_filter_fully_resolved = false;
-                bool scope_filter_resolved =
-                    ii42_filter_try_scope_bitmap(
-                        cleanup->index_relation,
-                        cleanup->heap_relation,
-                        &root,
-                        structured_filters,
-                        &cleanup->allowed_document_bitmap,
-                        &cleanup->filter.document_slot_count,
-                        &cleanup->filter.allowed_document_count,
-                        &scope_filter_fully_resolved,
-                        &scope_trace
-                    );
-
                 if (scope_filter_resolved &&
                     scope_filter_fully_resolved)
                 {

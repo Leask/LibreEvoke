@@ -352,7 +352,7 @@ def test_filtered_search_never_attempts_term_major_shared_fold() -> None:
     ) == -1
 
 
-def test_structured_filters_probe_ranked_candidates_before_scope() -> None:
+def test_structured_filters_resolve_native_scope_before_ranked_probe() -> None:
     estimator_start = AM.index('\nii42_am_filter_prefix_next_probe(')
     helper_start = AM.index('\nii42_am_try_structured_filter_prefix(')
     estimator = AM[estimator_start:helper_start]
@@ -384,9 +384,13 @@ def test_structured_filters_probe_ranked_candidates_before_scope() -> None:
     assert 'ii42_am_page_native_stats_accumulate(' in helper
     assert '(*attempt_count_out)++;' in helper
     assert '*trace_out = probe_trace;' not in helper
-    assert query.index(
-        'ii42_am_try_structured_filter_prefix('
-    ) < query.index('ii42_filter_try_scope_bitmap(')
+    scope_resolution = query.index('ii42_filter_try_scope_bitmap(')
+    ranked_probe = query.index('ii42_am_try_structured_filter_prefix(')
+    assert scope_resolution < ranked_probe
+    assert (
+        'if (!(scope_filter_resolved && scope_filter_fully_resolved))'
+        in query[scope_resolution:ranked_probe]
+    )
     assert 'structured_prefix_attempts > 0' in query
     assert 'ranked_prefix_probe_attempts' in query
     assert 'ranked_prefix_probe_documents_examined' in query
@@ -927,6 +931,11 @@ def test_include_scope_filter_uses_same_root_and_exact_fallback() -> None:
     assert 'ii42_filter_try_scope_bitmap(' in am
     assert 'ii42_filter_collect_tid_keys(' in am
     assert 'scope_filter_fully_resolved' in am
+    assert (
+        'index_relation->rd_index->indnatts ==\n'
+        '        index_relation->rd_index->indnkeyatts'
+        in filter_source
+    )
     assert 'cleanup->tid_filter.scope_bitmap' in am
     assert 'cleanup->tid_filter.scope_document_slot_count' in am
     assert 'resolved_predicate_count == predicate_count' in filter_source

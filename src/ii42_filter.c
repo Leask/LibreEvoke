@@ -1434,6 +1434,11 @@ ii42_filter_scope_reader_open(
     size_t columns_size;
     uint32 expected_column_count;
 
+    if (index_relation->rd_index->indnatts ==
+        index_relation->rd_index->indnkeyatts)
+    {
+        return false;
+    }
     reader->index_relation = index_relation;
     ii42_segment_pages_load_query_context(
         index_relation,

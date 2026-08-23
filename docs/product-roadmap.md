@@ -647,7 +647,8 @@ progress the backend RSS was about 2.85 GiB and the backend remained active
 without a wait event. This remains early-build evidence, not a publication
 peak or a query-path qualification result.
 
-The accompanying source audit narrows the remaining code work. `CQ-3B` no
+The accompanying source audit narrowed the remaining code work at that point.
+`CQ-3B` no
 longer contains the old corpus-sized score array: the product default now uses
 the document-slot min-heap merge and bounded top-k accumulator. Its open state
 means scale qualification, float/tie equivalence, latency, and RSS remain to be
@@ -661,11 +662,11 @@ sole-authority layout must carry the cluster's block identity in compact
 metadata, alongside its summary bound, and load the cluster's document range
 only after that block survives pruning. Existing checked range reads are
 sufficient for the opened range; no second root or side artifact is needed.
-`CQ-3A` still runs a bounded global prefix probe before selecting direct-row or
-transpose forward scoring, while exact BMP cannot compete in the normal
-filtered route. Until the permanent same-root matrix reports all probe and
-final-route work, changing that order or its thresholds would replace one
-unmeasured heuristic with another.
+`CQ-3A` then still ran a bounded global prefix probe before selecting direct-row
+or transpose forward scoring, while exact BMP could not compete in the normal
+filtered route. The later scale-ladder evidence below measured and replaced
+that ordering; this paragraph records the pre-measurement boundary rather than
+the current product route.
 
 The pre-fix publication audit fixed the implementation boundary for `CQ-3E`.
 Semantic inference, field-budget selection, lexical transpose, and unified-row
@@ -1116,6 +1117,37 @@ work. A 100,000-row rebuild adds no new decision evidence for this defect, so
 the existing 500,000-row anchor and permanent Shadow root remain the next scale
 gates. This closes the wrong call order, not all of `CQ-3A`: exact-BMP admission,
 full-root Linux latency/RSS, and application-route promotion remain open.
+
+The same scale ladder then found an independent structured-filter call-order
+defect above the page planner. The AM layer attempted a global ranked prefix
+before resolving a native scope bitmap from the same root. On a 2,000-document
+current-format root with `pmid` included as scope metadata, 0.6%, 10%, and 50%
+range filters therefore took 54.3, 52.3, and 28.5 ms p50. The equivalent
+precomputed-TID routes took 16.7, 17.6, and 18.3 ms. The 10% prefix path read
+about 1.80 MiB of forward data while the filtered transpose read about
+0.19 MiB. This was not useful filter work: the native scope already represented
+the exact allowed set.
+
+Structured filters now resolve the same-root scope first. A fully resolved
+scope skips the AM prefix and lets the physical-cost page planner choose direct
+rows, transpose, or its own bounded prefix. Missing or partial scope keeps the
+existing prefix shortcut before SQL residual materialization, so non-indexed
+predicates retain their fallback. On the identical root and binary pair, p50
+fell to 16.2, 15.7, and 15.9 ms, improvements of 3.35, 3.32, and 1.80 times.
+Structured and equivalent-TID rows plus score bits became identical. Against
+forced exact BMP over three queries, O@50 stayed 1.0 for the 0.6% filter,
+improved from mean 0.9333/minimum 0.86 to 1.0/1.0 at 10%, and remained mean
+0.9933/minimum 0.98 at 50%. This removes both wasted work and the global-prefix
+candidate bias; it is not a quality-for-speed exchange.
+
+The fresh staged package passes the PostgreSQL 18 build, C unit tests, all 324
+Python tests, product inventory, and 65/65 real-model lifecycle gates. The
+lifecycle proves zero AM-prefix attempts for fully resolved native scope and
+retains one observable prefix fallback for partial scope before SQL residual
+evaluation. CRUD, worker convergence, VACUUM, restart, crash recovery, and
+scope storage/RSS plateau remain green. The production-size Shadow root is
+still required for Linux latency, cold cache, fragmented-root RSS, and final
+route promotion.
 
 #### CQ-4: Close cold-start and residency gaps
 

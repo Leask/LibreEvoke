@@ -2941,6 +2941,9 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             or partial_scope_trace.get('scope_resolved_predicates') != 1
             or partial_scope_trace.get('sql_filter_residual') is not True
             or int(partial_scope_trace.get('allowed_documents', -1)) != 2
+            or int(
+                partial_scope_trace.get('ranked_prefix_probe_attempts', 0)
+            ) < 1
         ):
             raise AssertionError(
                 'SQL residual discarded or bypassed the native scope: '
@@ -2948,6 +2951,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             )
         evidence['partial_scope_trace'] = partial_scope_trace
         gates['structured_filter_preserves_partial_native_scope'] = True
+        gates['partial_scope_retains_ranked_prefix_fallback'] = True
         gates['structured_filter_intersects_independent_ranges'] = True
         cross_element_hits = fetch_structured_filtered_hits(
             connection,
@@ -2999,20 +3003,14 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         gates['structured_filter_route_is_observable'] = True
         gates['visibility_rank_attempts_are_observable'] = True
         if (
-            structured_query_trace.get('ranked_prefix_probe_attempts') != 1
-            or int(
-                structured_query_trace.get(
-                    'ranked_prefix_probe_documents_examined',
-                    0,
-                )
-            ) <= 0
-            or structured_query_trace.get('accelerator_attempted') is not False
+            structured_query_trace.get('ranked_prefix_probe_attempts') != 0
+            or structured_query_trace.get('ranked_prefix_query_path') is True
         ):
             raise AssertionError(
-                'structured filter repeated or hid ranked-prefix work: '
+                'fully resolved native scope performed ranked-prefix work: '
                 f'{structured_query_trace}'
             )
-        gates['structured_filter_prefix_has_one_accounted_authority'] = True
+        gates['structured_filter_uses_scope_before_prefix'] = True
         empty_structured_hits = fetch_structured_filtered_hits(
             connection,
             INITIAL_ROWS[0][1],
