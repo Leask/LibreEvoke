@@ -14,103 +14,23 @@ WHERE route = current_setting('application_name');
 DELETE FROM bench.cq3_full_hits
 WHERE route = current_setting('application_name');
 
-DO $do$
-DECLARE
-    filter_row record;
-    attempt_index int4;
-    started_at timestamptz;
-    elapsed_ms float8;
-    hit_count int4;
-    backend_memory_bytes int8;
-    backend_rss_bytes int8;
-    trace_value jsonb;
-BEGIN
-    FOR filter_row IN
-        SELECT name
-        FROM bench.cq3_full_filter_sets
-        ORDER BY name
-    LOOP
-        FOR attempt_index IN 1..5 LOOP
-            started_at := clock_timestamp();
-            SELECT count(*)::int4
-            INTO hit_count
-            FROM bench.cq3_full_query_vector AS query_vector
-            CROSS JOIN bench.cq3_full_filter_sets AS filter_set
-            CROSS JOIN LATERAL ii42_index_semantic_query_native_internal(
-                'bench.pubmed_full_v2_idx'::regclass,
-                query_vector.atoms,
-                query_vector.weights,
-                ARRAY['title', 'abstract']::text[],
-                ARRAY[1.0, 1.0]::real[],
-                50,
-                query_vector.signature,
-                NULL,
-                filter_set.tids,
-                NULL
-            ) AS hit
-            WHERE filter_set.name = filter_row.name;
-            elapsed_ms := 1000 * extract(
-                epoch FROM clock_timestamp() - started_at
-            );
-            trace_value := ii42_query_trace_internal();
-            SELECT sum(total_bytes)::int8
-            INTO backend_memory_bytes
-            FROM pg_backend_memory_contexts;
-            SELECT rss.value[1]::int8 * 1024
-            INTO backend_rss_bytes
-            FROM regexp_match(
-                pg_read_file('/proc/self/status'),
-                'VmRSS:[[:space:]]+([0-9]+) kB'
-            ) AS rss(value);
-            IF backend_rss_bytes IS NULL THEN
-                RAISE EXCEPTION 'could not read backend VmRSS';
-            END IF;
-            INSERT INTO bench.cq3_full_results(
-                route,
-                filter_name,
-                attempt,
-                elapsed_ms,
-                hit_count,
-                backend_memory_bytes,
-                backend_rss_bytes,
-                trace
-            )
-            VALUES (
-                current_setting('application_name'),
-                filter_row.name,
-                attempt_index,
-                elapsed_ms,
-                hit_count,
-                backend_memory_bytes,
-                backend_rss_bytes,
-                trace_value
-            );
-        END LOOP;
-    END LOOP;
-END
-$do$;
-
-INSERT INTO bench.cq3_full_hits(route, filter_name, rank, doc_ord, score)
-SELECT
-    current_setting('application_name'),
+SELECT format(
+    'SELECT bench.cq3_full_capture_probe(%L, %s);',
     filter_set.name,
-    hit.rank,
-    hit.doc_ord,
-    hit.score
-FROM bench.cq3_full_query_vector AS query_vector
-CROSS JOIN bench.cq3_full_filter_sets AS filter_set
-CROSS JOIN LATERAL ii42_index_semantic_query_native_internal(
-    'bench.pubmed_full_v2_idx'::regclass,
-    query_vector.atoms,
-    query_vector.weights,
-    ARRAY['title', 'abstract']::text[],
-    ARRAY[1.0, 1.0]::real[],
-    50,
-    query_vector.signature,
-    NULL,
-    filter_set.tids,
-    NULL
-) AS hit;
+    attempt.attempt_index
+)
+FROM bench.cq3_full_filter_sets AS filter_set
+CROSS JOIN generate_series(1, 5) AS attempt(attempt_index)
+ORDER BY filter_set.name, attempt.attempt_index
+\gexec
+
+SELECT format(
+    'SELECT bench.cq3_full_capture_hits(%L);',
+    filter_set.name
+)
+FROM bench.cq3_full_filter_sets AS filter_set
+ORDER BY filter_set.name
+\gexec
 
 WITH route_summary AS (
     SELECT

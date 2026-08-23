@@ -140,6 +140,108 @@ CREATE TABLE bench.cq3_full_hits(
     score float8 NOT NULL
 );
 
+CREATE OR REPLACE FUNCTION bench.cq3_full_capture_probe(
+    probe_filter_name text,
+    probe_attempt int4
+)
+RETURNS void
+LANGUAGE plpgsql
+AS $function$
+DECLARE
+    started_at timestamptz;
+    elapsed_ms float8;
+    hit_count int4;
+    backend_memory_bytes int8;
+    backend_rss_bytes int8;
+    trace_value jsonb;
+BEGIN
+    started_at := clock_timestamp();
+    SELECT count(*)::int4
+    INTO hit_count
+    FROM bench.cq3_full_query_vector AS query_vector
+    CROSS JOIN bench.cq3_full_filter_sets AS filter_set
+    CROSS JOIN LATERAL ii42_index_semantic_query_native_internal(
+        'bench.pubmed_full_v2_idx'::regclass,
+        query_vector.atoms,
+        query_vector.weights,
+        ARRAY['title', 'abstract']::text[],
+        ARRAY[1.0, 1.0]::real[],
+        50,
+        query_vector.signature,
+        NULL,
+        filter_set.tids,
+        NULL
+    ) AS hit
+    WHERE filter_set.name = probe_filter_name;
+    elapsed_ms := 1000 * extract(
+        epoch FROM clock_timestamp() - started_at
+    );
+    trace_value := ii42_query_trace_internal();
+    SELECT sum(total_bytes)::int8
+    INTO backend_memory_bytes
+    FROM pg_backend_memory_contexts;
+    SELECT rss.value[1]::int8 * 1024
+    INTO backend_rss_bytes
+    FROM regexp_match(
+        pg_read_file('/proc/self/status'),
+        'VmRSS:[[:space:]]+([0-9]+) kB'
+    ) AS rss(value);
+    IF backend_rss_bytes IS NULL THEN
+        RAISE EXCEPTION 'could not read backend VmRSS';
+    END IF;
+    INSERT INTO bench.cq3_full_results(
+        route,
+        filter_name,
+        attempt,
+        elapsed_ms,
+        hit_count,
+        backend_memory_bytes,
+        backend_rss_bytes,
+        trace
+    )
+    VALUES (
+        current_setting('application_name'),
+        probe_filter_name,
+        probe_attempt,
+        elapsed_ms,
+        hit_count,
+        backend_memory_bytes,
+        backend_rss_bytes,
+        trace_value
+    );
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION bench.cq3_full_capture_hits(
+    probe_filter_name text
+)
+RETURNS void
+LANGUAGE sql
+AS $function$
+    INSERT INTO bench.cq3_full_hits(route, filter_name, rank, doc_ord, score)
+    SELECT
+        current_setting('application_name'),
+        filter_set.name,
+        hit.rank,
+        hit.doc_ord,
+        hit.score
+    FROM bench.cq3_full_query_vector AS query_vector
+    CROSS JOIN bench.cq3_full_filter_sets AS filter_set
+    CROSS JOIN LATERAL ii42_index_semantic_query_native_internal(
+        'bench.pubmed_full_v2_idx'::regclass,
+        query_vector.atoms,
+        query_vector.weights,
+        ARRAY['title', 'abstract']::text[],
+        ARRAY[1.0, 1.0]::real[],
+        50,
+        query_vector.signature,
+        NULL,
+        filter_set.tids,
+        NULL
+    ) AS hit
+    WHERE filter_set.name = probe_filter_name
+$function$;
+
 SELECT name, cardinality(tids) AS allowed_documents
 FROM bench.cq3_full_filter_sets
 ORDER BY name;

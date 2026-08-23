@@ -16,12 +16,18 @@ def test_run_fixture_records_complete_hits_and_memory() -> None:
     setup = fixture('setup.sql')
 
     assert "SET application_name = :'route';" in source
-    assert 'FOR attempt_index IN 1..10 LOOP' in source
-    assert 'SELECT count(*)::int4' in source
-    assert 'FROM pg_backend_memory_contexts' in source
-    assert "pg_read_file('/proc/self/status')" in source
-    assert "'VmRSS:[[:space:]]+([0-9]+) kB'" in source
-    assert 'ii42_query_trace_internal()' in source
+    assert 'generate_series(1, 10)' in source
+    assert '\\gexec' in source
+    assert 'cq3_full_capture_probe' in source
+    assert 'cq3_full_capture_hits' in source
+    assert 'CREATE OR REPLACE FUNCTION bench.cq3_full_capture_probe' in setup
+    assert 'CREATE OR REPLACE FUNCTION bench.cq3_full_capture_hits' in setup
+    assert 'END;\n$function$;' in setup
+    assert 'SELECT count(*)::int4' in setup
+    assert 'FROM pg_backend_memory_contexts' in setup
+    assert "pg_read_file('/proc/self/status')" in setup
+    assert "'VmRSS:[[:space:]]+([0-9]+) kB'" in setup
+    assert 'ii42_query_trace_internal()' in setup
     assert (
         "trace->>'accelerator_forward_postings_examined'" in normal_probe
     )
@@ -108,7 +114,8 @@ def test_normal_probe_is_bounded_and_diagnostic_only() -> None:
     assert ":'forward_route'" in source
     assert 'FROM bench.cq3_full_filter_sets' in source
     assert 'WHERE name IN' not in source
-    assert 'FOR attempt_index IN 1..5 LOOP' in source
+    assert 'generate_series(1, 5)' in source
+    assert '\\gexec' in source
     assert "trace->>'query_route'" in source
     assert "exact.route = :'candidate_route'" in source
     assert 'shared_hits' in source
@@ -117,4 +124,5 @@ def test_normal_probe_is_bounded_and_diagnostic_only() -> None:
     assert "'summaries'" in source
     assert "'overlap'" in source
     assert 'qualification failed' not in source
-    assert "RAISE EXCEPTION 'could not read backend VmRSS'" in source
+    setup = fixture('setup.sql')
+    assert "RAISE EXCEPTION 'could not read backend VmRSS'" in setup

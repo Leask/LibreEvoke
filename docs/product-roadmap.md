@@ -762,6 +762,14 @@ stopping PostgreSQL, so a retry cannot mix prior logs, hashes, or failure state
 with the new manifest. Operators must use a new run directory rather than
 overwriting qualification evidence in place.
 
+The full-root fixture applies its 60-second timeout to each measured query, not
+to an entire multi-query procedural loop. Setup installs benchmark-only capture
+functions, and `psql` `\gexec` invokes one function call per filter and attempt.
+This preserves bounded failure for one pathological query while allowing the
+complete 40-run exact panel and 20-run diagnostic panel to exceed 60 seconds in
+aggregate. A fixture-level timeout can no longer reject otherwise qualified
+per-query latency solely because the matrix contains repeated measurements.
+
 Architectural decision: filtering must be a first-class input to the scorer,
 not a post-filter over a global ranked prefix. The current exact-BMP product
 slice implements that interface with root-stable document membership, allowed
