@@ -47484,7 +47484,12 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
         "\"blocks_scored\":\"" UINT64_FORMAT "\","
         "\"blocks_skipped\":\"" UINT64_FORMAT "\","
         "\"postings_examined\":\"" UINT64_FORMAT "\","
-        "\"documents_examined\":\"" UINT64_FORMAT "\"}",
+        "\"documents_examined\":\"" UINT64_FORMAT "\","
+        "\"positive_document_count\":\"" UINT64_FORMAT "\","
+        "\"zero_score_documents_added\":\"" UINT64_FORMAT "\","
+        "\"zero_score_cow_objects_loaded\":\"" UINT64_FORMAT "\","
+        "\"zero_score_cow_records_examined\":\"" UINT64_FORMAT "\","
+        "\"zero_score_heap_peak\":\"" UINT64_FORMAT "\"}",
         ii42_am_last_semantic_query_trace.query_route,
         ii42_am_last_semantic_query_trace.ranked_prefix_probe_attempts,
         ii42_am_last_semantic_query_trace
@@ -47578,7 +47583,14 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
         ii42_am_last_semantic_query_trace.query.blocks_scored,
         ii42_am_last_semantic_query_trace.query.blocks_skipped,
         ii42_am_last_semantic_query_trace.query.postings_examined,
-        ii42_am_last_semantic_query_trace.query.documents_examined
+        ii42_am_last_semantic_query_trace.query.documents_examined,
+        ii42_am_last_semantic_query_trace.query.positive_document_count,
+        ii42_am_last_semantic_query_trace.query.zero_score_documents_added,
+        ii42_am_last_semantic_query_trace.query
+            .zero_score_cow_objects_loaded,
+        ii42_am_last_semantic_query_trace.query
+            .zero_score_cow_records_examined,
+        ii42_am_last_semantic_query_trace.query.zero_score_heap_peak
     );
     PG_RETURN_DATUM(
         DirectFunctionCall1(jsonb_in, CStringGetDatum(json.data))

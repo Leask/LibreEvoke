@@ -38,6 +38,7 @@ TRACE_COUNTERS = (
     'blocks_considered',
     'blocks_scored',
     'blocks_skipped',
+    'document_block_reads',
     'memory_bytes',
     'ranked_prefix_probe_attempts',
     'ranked_prefix_probe_documents_examined',
@@ -49,6 +50,11 @@ TRACE_COUNTERS = (
     'semantic_bmp_record_reads',
     'semantic_bmp_super_ref_reads',
     'semantic_bmp_postings_examined',
+    'positive_document_count',
+    'zero_score_documents_added',
+    'zero_score_cow_objects_loaded',
+    'zero_score_cow_records_examined',
+    'zero_score_heap_peak',
 )
 
 

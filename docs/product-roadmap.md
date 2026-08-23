@@ -1240,6 +1240,41 @@ staged real-model lifecycle pass with 67/67 gates. The macOS cancellation-RSS
 controller is intentionally not treated as evidence because it reads Linux
 `/proc`; that gate remains attached to the Shadow run.
 
+The expanded 20,000-document selectivity ladder found one more shared cost
+defect below route selection. A dispersed filter containing only 20 documents
+returned fewer than `k` positive scores, so every forward and exact-BMP route
+entered filtered zero-score completion. The existing born-order COW cursor had
+no filter summary with which to prune subtrees and therefore examined nearly
+the complete document authority before finding all allowed zero-score rows.
+This made the 0.1% filter slower than filters containing 200 or 400 documents,
+even though the scorer itself read only 87 KiB of forward data.
+
+Filtered zero completion now compares two exact physical costs before reading
+documents. Born-prefix work is estimated as `needed * corpus / eligible`; the
+alternative owns every record in each COW score block touched by the allowed
+bitmap. When the latter is lower, one query-local document reader loads only
+those blocks and keeps the earliest `needed` candidates by the existing
+born-sequence/document-slot ordering. The general born-prefix cursor remains
+the fallback. Both paths use the same immutable COW root, L0 shadow check,
+liveness contract, interruption points, and bounded `2 * needed` candidate
+storage; no artifact or lifecycle was added.
+
+On the same root and old/new binaries, all six auto/exact-BMP result vectors
+across three queries retained identical document ordinals and floating-point
+score bits. The automatic p50 fell from about 17.2/22.0/20.0 ms to
+5.75/5.84/5.77 ms, a 3.0x--3.8x improvement; exact-BMP improved by about
+1.8x--1.9x. The new path read 20 document blocks and 2,464 COW records instead
+of following born order across the root. Filters from 1% through 33% required
+no zero completion and retained their existing route and latency range. The
+no-match control also selected the intended opposite routes: 20 allowed rows
+used block scan, while 200 allowed rows with `k=50` retained born-prefix and
+examined 5,008 records rather than opening roughly 12,800 block records. The
+query trace and scale runner now expose positive count, zero additions, COW
+objects/records, heap peak, and document-block reads so this cost cannot be
+hidden behind scorer latency again. A fresh staged real-model lifecycle passes
+70/70 gates. This closes the local sparse-filter completion defect; Shadow
+still owns the production-scale query and cancellation/RSS gates.
+
 #### CQ-4: Close cold-start and residency gaps
 
 - [x] Define accelerator-ready separately from query-warm. Auto-preload must

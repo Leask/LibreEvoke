@@ -1112,8 +1112,25 @@ def test_filtered_zero_score_completion_is_k_bounded_with_l0() -> None:
     completion = page_query[start:end]
 
     assert 'ii42_segment_pages_load_matching_live_born_prefix(' in completion
+    assert 'ii42_page_query_filtered_zero_block_scan_is_lower(' in completion
+    assert (
+        'ii42_page_query_collect_filtered_zero_scores_by_block(' in
+        completion
+    )
     assert 'ii42_page_query_keep_bounded_zero_candidate(' in completion
     assert 'sizeof(*candidates) * needed * 2U' in completion
     assert 'filter->allowed_document_count >' not in completion
     assert 'for (uint64 document_slot = 0;' not in completion
     assert 'ii42_segment_pages_load_document_record(' not in completion
+
+
+def test_query_trace_exposes_zero_completion_cost() -> None:
+    am = (ROOT / 'src' / 'ii42_am.c').read_text(encoding='utf-8')
+    start = am.index('PG_FUNCTION_INFO_V1(ii42_query_trace_internal);')
+    end = am.index('\nstatic void\nii42_am_direct_search_cleanup_free(', start)
+    trace = am[start:end]
+
+    assert '\\"zero_score_documents_added\\"' in trace
+    assert '\\"zero_score_cow_objects_loaded\\"' in trace
+    assert '\\"zero_score_cow_records_examined\\"' in trace
+    assert '\\"zero_score_heap_peak\\"' in trace
