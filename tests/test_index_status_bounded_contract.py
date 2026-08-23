@@ -76,6 +76,7 @@ def test_bounded_reader_reports_current_scope_from_fixed_header() -> None:
     assert '"scope_present\\\":%s' in readiness
     assert '"scope_version\\\":%u' in readiness
     assert '"scope_current\\\":%s' in readiness
+    assert '"scope_bytes\\\":' in readiness
     assert 'accelerator_state = "stale_scope";' in readiness
     assert '"scope_present\\\":%s' in audit
     assert '"scope_version\\\":%u' in audit

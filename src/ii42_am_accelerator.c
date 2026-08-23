@@ -1692,13 +1692,7 @@ ii42_am_accelerator_build_tid_lookup(ii42_am_accelerator_source *source)
     pairs = malloc(
         (size_t) source->visible_document_count * sizeof(*pairs)
     );
-    keys = malloc(
-        (size_t) source->visible_document_count * sizeof(*keys)
-    );
-    slots = malloc(
-        (size_t) source->visible_document_count * sizeof(*slots)
-    );
-    if (pairs == NULL || keys == NULL || slots == NULL)
+    if (pairs == NULL)
     {
         status = II42_ERR_NOMEM;
         goto cleanup;
@@ -1735,6 +1729,13 @@ ii42_am_accelerator_build_tid_lookup(ii42_am_accelerator_source *source)
         sizeof(*pairs),
         ii42_am_accelerator_compare_tid_pairs
     );
+    keys = malloc((size_t) pair_count * sizeof(*keys));
+    slots = malloc((size_t) pair_count * sizeof(*slots));
+    if (keys == NULL || slots == NULL)
+    {
+        status = II42_ERR_NOMEM;
+        goto cleanup;
+    }
     for (uint32 index = 0; index < pair_count; index++)
     {
         if (index > 0 && pairs[index - 1U].tid_key == pairs[index].tid_key)
@@ -1745,6 +1746,8 @@ ii42_am_accelerator_build_tid_lookup(ii42_am_accelerator_source *source)
         keys[index] = pairs[index].tid_key;
         slots[index] = pairs[index].document_slot;
     }
+    free(pairs);
+    pairs = NULL;
     free(source->tid_lookup_bytes);
     source->tid_lookup_bytes = NULL;
     source->tid_lookup_size = 0;

@@ -7,7 +7,7 @@
 
 #define II42_ACCELERATOR_WORKSPACE_FIXED_BYTES \
     (UINT64_C(64) * 1024 * 1024)
-#define II42_ACCELERATOR_DOCUMENT_BYTES UINT64_C(40)
+#define II42_ACCELERATOR_DOCUMENT_BYTES UINT64_C(72)
 #define II42_ACCELERATOR_VOCABULARY_BYTES UINT64_C(640)
 #define II42_ACCELERATOR_DECODED_POSTING_BYTES UINT64_C(32)
 
@@ -37,10 +37,13 @@ ii42_semantic_accelerator_workspace_estimate(
 
     /*
      * The page-native publisher retains document offsets, spill positions,
-     * lengths, and liveness for every slot. Selected-term heaps and directory
-     * state are bounded by vocabulary size. Only one term is decoded at once;
-     * the corpus transpose is owned by BufFile and tuplesort is explicitly
-     * bounded by sort_memory_bytes.
+     * TIDs, lengths, and liveness for every slot. The TID reverse-directory
+     * phase additionally owns sortable pairs, key/slot arrays, and its
+     * serialized output while those source arrays remain live. Seventy-two
+     * bytes per document conservatively covers that measured ownership.
+     * Selected-term heaps and directory state are bounded by vocabulary size.
+     * Only one term is decoded at once; the corpus transpose is owned by
+     * BufFile and tuplesort is explicitly bounded by sort_memory_bytes.
      */
     bytes = ii42_accelerator_workspace_add(
         bytes,

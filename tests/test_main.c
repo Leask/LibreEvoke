@@ -18340,7 +18340,7 @@ test_semantic_accelerator_workspace_estimate(void)
     );
 
     ASSERT_TRUE(
-        estimate == fixed + UINT64_C(100) * 40 +
+        estimate == fixed + UINT64_C(100) * 72 +
             UINT64_C(80) * 640 + UINT64_C(10) * 32 +
             UINT64_C(1000)
     );

@@ -11190,7 +11190,8 @@ ii42_am_convergent_generation_readiness_datum(
             "\"source_manifest_id\":\"" UINT64_FORMAT "\","
             "\"builder_policy_id\":%u,"
             "\"scope_present\":%s,\"scope_version\":%u,"
-            "\"scope_current\":%s,"
+            "\"scope_current\":%s,\"scope_bytes\":"
+            UINT64_FORMAT ","
             "\"retained_document_cap\":%u,"
             "\"term_count\":%u,\"forward_complete\":%s,"
             "\"forward_chunk_count\":%u,"
@@ -11283,6 +11284,11 @@ ii42_am_convergent_generation_readiness_datum(
             accelerator_scope.present ? "true" : "false",
             accelerator_scope.version,
             accelerator_scope.current ? "true" : "false",
+            accelerator_present &&
+                ii42_semantic_accelerator_directory_summary_has_scope(
+                    &accelerator_summary)
+                ? accelerator_summary.scope_object.object_bytes
+                : 0,
             accelerator_present
                 ? accelerator_summary.retained_document_cap
                 : 0,

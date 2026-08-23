@@ -135,7 +135,7 @@ ii42_scope_pg_append_document(
     if (value->document_count == value->document_capacity)
     {
         capacity = value->document_capacity == 0
-            ? 16
+            ? 1
             : value->document_capacity <= UINT32_MAX / 2U
                 ? value->document_capacity * 2U
                 : UINT32_MAX;

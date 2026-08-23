@@ -724,6 +724,63 @@ bounded repeated-query memory. This is sufficient to retain the implementation
 slice, but not to infer the peak of an eight-million-document publication; the
 full-root RSS phase evidence remains the closing authority.
 
+A 2026-08-23 line-level publication-memory audit found no unmatched owner or
+error-path leak in the bounded implementation. The semantic accelerator
+transpose is owned by `BufFile`; tuplesort, tuple slots, scope locks, produced
+term/forward bytes, per-chunk arrays, manifests, reuse arenas, and source
+buffers all have symmetric normal/error cleanup. Forward publication retains
+only one checked chunk, and the 8 MiB serialized target plus the fixed 64 MiB
+allowance bounds its temporary decoded/copy buffers. Selected-term retention is
+bounded by `vocab_size * 64`, which is covered by the estimator's vocabulary
+allowance.
+
+The audit did identify the exact remaining initial-publication peak. The
+caller-owned `ii42_document_cow_record[document_count]` stays live while
+`ii42_document_cow_tree_build()` copies those records into leaf objects and
+holds the complete radix tree until object publication finishes. This is two
+simultaneous `O(document_count)` authorities during COW construction, not an
+unbounded leak. The posting side is separately bounded by the larger of one
+complete high-DF term and the 64 MiB fold target. `CQ-3E` must report these two
+phases independently on the current streamed publisher. A COW-format rewrite
+is justified only if that measured peak violates the rebuild budget; otherwise
+the current single-root representation remains simpler and correct.
+
+The same audit found an independent maintenance-admission undercount. The
+semantic accelerator workspace estimator reserved 40 bytes per document, but
+the TID reverse-directory phase simultaneously owns source offsets/positions,
+TIDs, sortable pairs, key/slot arrays, and the 12-byte-per-entry serialized
+directory. The conservative floor is now 72 bytes per document and its native
+overflow test remains fail-closed. Scope publication is not hidden in that
+constant: its peak depends on distinct values, array fanout, dictionary bytes,
+and postings. The current scope builder materializes value/posting ownership
+and the serialized scope object together. A separate admission bound must use
+observable scope size/work or stream that object; treating it as another fixed
+per-document allowance would remain incorrect.
+
+Bounded generation readiness now reports `scope_bytes` from the accelerator
+directory summary. This reads fixed root metadata rather than the scope object
+or relation payload, so status remains proportional to generation metadata.
+It provides the previous-generation artifact size needed for a measured
+republish admission policy and for full-root evidence without invoking the
+heavy audit surface.
+
+Two representation-preserving peak reductions accompany that correction. The
+TID builder now sorts its pair array first, allocates key/slot arrays only for
+the verified visible count, and releases pairs before allocating serialized
+output. Scope construction now starts each distinct value's document list at
+one slot rather than sixteen and retains geometric growth for repeated values.
+This removes large unused capacity on high-cardinality metadata without
+changing value order, postings, collation behavior, scope bytes, or root
+authority. It does not close the data-dependent scope admission gap above.
+
+The permanent Shadow query-qualification root reached 233,405 of 1,414,848
+heap blocks (16.50%) while healthy, with no build-log error. Its builder RSS
+was 13,381,208 KiB after 5,918 seconds and remained below the 32 GiB admission
+budget. It intentionally
+uses the earlier query candidate and can close only the `CQ-3A`/`CQ-3C` owner
+matrix. It cannot qualify the newer streamed publisher's `CQ-3E` RSS gate, so
+the two evidence tracks must not be conflated or used to restart one another.
+
 The active decision ledger is now explicit:
 
 - `CQ-3A`: no route-order or threshold change before the permanent same-root
