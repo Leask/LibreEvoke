@@ -8287,7 +8287,40 @@ typedef struct ii42_page_query_forward_score_context
     uint64 postings_examined;
     uint64 bytes_read;
     uint64 scratch_extra_peak_bytes;
+    ii42_topk_accumulator filtered_topk;
 } ii42_page_query_forward_score_context;
+
+typedef struct ii42_page_query_accelerator_cleanup
+{
+    MemoryContextCallback callback;
+    bool active;
+    ii42_topk_result *result_out;
+    ii42_semantic_accelerator_directory directory;
+    ii42_page_query_accelerator_term *terms;
+    ii42_semantic_accelerator_index *owned_indexes;
+    const ii42_semantic_accelerator_index **indexes;
+    ii42_page_query_forward_score_context score_context;
+    ii42_topk_result accelerated_result;
+    ii42_topk_result residual_result;
+    ii42_topk_result term_candidate_result;
+    ii42_topk_result residual_candidate_result;
+    ii42_topk_accumulator residual_topk;
+    ii42_topk_accumulator term_candidate_topk;
+    ii42_topk_accumulator residual_candidate_topk;
+    ii42_topk_accumulator merged_topk;
+    ii42_weighted_space_saving residual_summary;
+    uint32 *canonical_ids;
+    float *canonical_weights;
+    uint32 *ordered_ids;
+    float *ordered_weights;
+    uint32 *allowed_forward_chunk_counts;
+    uint8 *accelerated_documents;
+    uint8 *residual_documents;
+    uint32 *document_window;
+    ii42_posting_value *value_window;
+    ii42_semantic_accelerator_query_scratch *accelerator_scratch;
+    size_t index_count;
+} ii42_page_query_accelerator_cleanup;
 
 static uint64
 ii42_page_query_memory_add(
@@ -9359,7 +9392,6 @@ ii42_page_query_score_filtered_forward_transposed(
     bool *available_out
 )
 {
-    ii42_topk_accumulator topk = {0};
     float *scores = NULL;
     Size scores_capacity;
     Size allowed_bitmap_size;
@@ -9396,12 +9428,24 @@ ii42_page_query_score_filtered_forward_transposed(
     );
     allowed_bitmap_size =
         ((Size) directory->document_count + 7U) / 8U;
-    status = ii42_topk_accumulator_init(&topk, k);
+    status = ii42_topk_accumulator_init(
+        &score_context->filtered_topk,
+        k
+    );
     if (status != II42_OK)
     {
         pfree(scores);
         return status;
     }
+    score_context->scratch_extra_peak_bytes = Max(
+        score_context->scratch_extra_peak_bytes,
+        ii42_u64_saturating_add(
+            (uint64) scores_capacity * sizeof(*scores),
+            ii42_page_query_topk_accumulator_bytes(
+                &score_context->filtered_topk
+            )
+        )
+    );
     for (uint32 chunk_index = 0;
          chunk_index < directory->forward_chunk_count;
          chunk_index++)
@@ -9431,6 +9475,7 @@ ii42_page_query_score_filtered_forward_transposed(
             &bytes_read
         );
         saw_transposed_chunk = true;
+        score_context->chunk_reads++;
         if (UINT64_MAX - score_context->bytes_read < bytes_read)
         {
             status = II42_ERR_RANGE;
@@ -9473,7 +9518,7 @@ ii42_page_query_score_filtered_forward_transposed(
             if (total_score > 0.0)
             {
                 status = ii42_topk_accumulator_offer(
-                    &topk,
+                    &score_context->filtered_topk,
                     (float) total_score,
                     document,
                     document
@@ -9486,7 +9531,11 @@ ii42_page_query_score_filtered_forward_transposed(
         }
         CHECK_FOR_INTERRUPTS();
     }
-    status = ii42_topk_accumulator_finish(&topk, true, result_out);
+    status = ii42_topk_accumulator_finish(
+        &score_context->filtered_topk,
+        true,
+        result_out
+    );
     if (status == II42_OK)
     {
         *documents_scored_out = documents_scored;
@@ -9499,7 +9548,7 @@ done:
         ii42_topk_result_free(result_out);
         score_context->bytes_read = 0;
     }
-    ii42_topk_accumulator_free(&topk);
+    ii42_topk_accumulator_free(&score_context->filtered_topk);
     pfree(scores);
     return status;
 }
@@ -9519,7 +9568,6 @@ ii42_page_query_score_filtered_forward(
 {
     ii42_segment_query_document_reader document_reader;
     ii42_segment_query_document_block document_block;
-    ii42_topk_accumulator topk = {0};
     uint64 document_block_count;
     uint64 documents_scored = 0;
     ii42_status status;
@@ -9531,11 +9579,20 @@ ii42_page_query_score_filtered_forward(
         ((uint64) directory->document_count +
             II42_SEGMENT_QUERY_BLOCK_MAX_POSTINGS - 1U) /
         II42_SEGMENT_QUERY_BLOCK_MAX_POSTINGS;
-    status = ii42_topk_accumulator_init(&topk, k);
+    status = ii42_topk_accumulator_init(
+        &score_context->filtered_topk,
+        k
+    );
     if (status != II42_OK)
     {
         return status;
     }
+    score_context->scratch_extra_peak_bytes = Max(
+        score_context->scratch_extra_peak_bytes,
+        ii42_page_query_topk_accumulator_bytes(
+            &score_context->filtered_topk
+        )
+    );
     if (filter->live_membership_verified)
     {
         uint64 bitmap_byte_count =
@@ -9608,7 +9665,7 @@ ii42_page_query_score_filtered_forward(
                         if (score > 0.0f)
                         {
                             status = ii42_topk_accumulator_offer(
-                                &topk,
+                                &score_context->filtered_topk,
                                 score,
                                 prefetch_documents[prefetch_index],
                                 prefetch_documents[prefetch_index]
@@ -9638,7 +9695,7 @@ ii42_page_query_score_filtered_forward(
                 if (score > 0.0f)
                 {
                     status = ii42_topk_accumulator_offer(
-                        &topk,
+                        &score_context->filtered_topk,
                         score,
                         document_slot,
                         document_slot
@@ -9685,7 +9742,7 @@ ii42_page_query_score_filtered_forward(
                 if (score > 0.0f)
                 {
                     status = ii42_topk_accumulator_offer(
-                        &topk,
+                        &score_context->filtered_topk,
                         score,
                         prefetch_documents[prefetch_index],
                         prefetch_documents[prefetch_index]
@@ -9697,7 +9754,11 @@ ii42_page_query_score_filtered_forward(
                 }
             }
         }
-        status = ii42_topk_accumulator_finish(&topk, true, result_out);
+        status = ii42_topk_accumulator_finish(
+            &score_context->filtered_topk,
+            true,
+            result_out
+        );
         if (status == II42_OK)
         {
             *documents_scored_out = documents_scored;
@@ -9765,7 +9826,7 @@ ii42_page_query_score_filtered_forward(
             if (score > 0.0f)
             {
                 status = ii42_topk_accumulator_offer(
-                    &topk,
+                    &score_context->filtered_topk,
                     score,
                     document_slot,
                     document_slot
@@ -9778,15 +9839,85 @@ ii42_page_query_score_filtered_forward(
         }
         CHECK_FOR_INTERRUPTS();
     }
-    status = ii42_topk_accumulator_finish(&topk, true, result_out);
+    status = ii42_topk_accumulator_finish(
+        &score_context->filtered_topk,
+        true,
+        result_out
+    );
     if (status == II42_OK)
     {
         *documents_scored_out = documents_scored;
     }
 
 done:
-    ii42_topk_accumulator_free(&topk);
+    ii42_topk_accumulator_free(&score_context->filtered_topk);
     return status;
+}
+
+static void
+ii42_page_query_accelerator_cleanup_release(
+    ii42_page_query_accelerator_cleanup *resources,
+    bool release_result
+)
+{
+    if (resources == NULL || !resources->active)
+    {
+        return;
+    }
+    resources->active = false;
+    if (release_result && resources->result_out != NULL)
+    {
+        ii42_topk_result_free(resources->result_out);
+    }
+    ii42_topk_accumulator_free(&resources->merged_topk);
+    ii42_weighted_space_saving_free(&resources->residual_summary);
+    ii42_topk_accumulator_free(&resources->residual_candidate_topk);
+    ii42_topk_accumulator_free(&resources->term_candidate_topk);
+    ii42_topk_accumulator_free(&resources->residual_topk);
+    ii42_topk_result_free(&resources->term_candidate_result);
+    ii42_topk_result_free(&resources->residual_candidate_result);
+    ii42_topk_result_free(&resources->residual_result);
+    ii42_topk_result_free(&resources->accelerated_result);
+    ii42_topk_accumulator_free(
+        &resources->score_context.filtered_topk
+    );
+    ii42_semantic_forward_chunk_free(&resources->score_context.chunk);
+    ii42_segment_forward_row_reader_reset(
+        &resources->score_context.row_reader
+    );
+    ii42_segment_forward_transpose_reader_reset(
+        &resources->score_context.transpose_reader
+    );
+    for (size_t index = 0; index < resources->index_count; index++)
+    {
+        ii42_semantic_accelerator_index_free(
+            &resources->owned_indexes[index]
+        );
+    }
+    ii42_semantic_accelerator_directory_free(&resources->directory);
+    ii42_semantic_accelerator_query_scratch_destroy(
+        resources->accelerator_scratch
+    );
+    free(resources->value_window);
+    free(resources->document_window);
+    free(resources->residual_documents);
+    free(resources->accelerated_documents);
+    free(resources->indexes);
+    free(resources->owned_indexes);
+    free(resources->canonical_weights);
+    free(resources->canonical_ids);
+    free(resources->allowed_forward_chunk_counts);
+    free(resources->ordered_weights);
+    free(resources->ordered_ids);
+    free(resources->terms);
+}
+
+static void
+ii42_page_query_accelerator_context_reset(void *arg)
+{
+    ii42_page_query_accelerator_cleanup *resources = arg;
+
+    ii42_page_query_accelerator_cleanup_release(resources, true);
 }
 
 static ii42_status
@@ -9804,34 +9935,10 @@ ii42_page_query_try_semantic_accelerator(
     bool *used_out
 )
 {
-    ii42_semantic_accelerator_directory directory;
-    ii42_page_query_accelerator_term *terms = NULL;
-    ii42_semantic_accelerator_index *owned_indexes = NULL;
-    const ii42_semantic_accelerator_index **indexes = NULL;
-    ii42_page_query_forward_score_context score_context;
     ii42_semantic_accelerator_options options;
     ii42_semantic_accelerator_stats accelerator_stats;
-    ii42_topk_result accelerated_result = {0};
-    ii42_topk_result residual_result = {0};
-    ii42_topk_result term_candidate_result = {0};
-    ii42_topk_result residual_candidate_result = {0};
-    ii42_topk_accumulator residual_topk = {0};
-    ii42_topk_accumulator term_candidate_topk = {0};
-    ii42_topk_accumulator residual_candidate_topk = {0};
-    ii42_topk_accumulator merged_topk = {0};
-    ii42_weighted_space_saving residual_summary;
-    uint32 *canonical_ids = NULL;
-    float *canonical_weights = NULL;
-    uint32 *ordered_ids = NULL;
-    float *ordered_weights = NULL;
-    uint32 *allowed_forward_chunk_counts = NULL;
-    uint8 *accelerated_documents = NULL;
-    uint8 *residual_documents = NULL;
-    uint32 *document_window = NULL;
-    ii42_posting_value *value_window = NULL;
     size_t term_count = 0;
     size_t ordered_count = 0;
-    size_t index_count = 0;
     size_t residual_term_count = 0;
     size_t residual_document_count = 0;
     size_t residual_documents_already_scored = 0;
@@ -9859,6 +9966,7 @@ ii42_page_query_try_semantic_accelerator(
     bool transposed_available = false;
     bool prefer_direct_rows = false;
     ii42_status status = II42_OK;
+    ii42_page_query_accelerator_cleanup *resources;
 
     *used_out = false;
     if (ii42_semantic_accelerator_disabled)
@@ -9975,23 +10083,33 @@ ii42_page_query_try_semantic_accelerator(
             }
         }
     }
-    ii42_semantic_accelerator_directory_init(&directory);
-    ii42_weighted_space_saving_init_empty(&residual_summary);
-    memset(&score_context, 0, sizeof(score_context));
-    ii42_semantic_forward_chunk_init(&score_context.chunk);
-    ii42_segment_forward_row_reader_init(&score_context.row_reader);
+    resources = palloc0(sizeof(*resources));
+    resources->active = true;
+    resources->result_out = result_out;
+    resources->callback.func =
+        ii42_page_query_accelerator_context_reset;
+    resources->callback.arg = resources;
+    MemoryContextRegisterResetCallback(
+        CurrentMemoryContext,
+        &resources->callback
+    );
+    ii42_semantic_accelerator_directory_init(&resources->directory);
+    ii42_weighted_space_saving_init_empty(&resources->residual_summary);
+    memset(&resources->score_context, 0, sizeof(resources->score_context));
+    ii42_semantic_forward_chunk_init(&resources->score_context.chunk);
+    ii42_segment_forward_row_reader_init(&resources->score_context.row_reader);
     ii42_segment_forward_transpose_reader_init(
-        &score_context.transpose_reader
+        &resources->score_context.transpose_reader
     );
     memset(&accelerator_stats, 0, sizeof(accelerator_stats));
 
-    terms = calloc(query_len, sizeof(*terms));
-    canonical_ids = malloc(query_len * sizeof(*canonical_ids));
-    canonical_weights = malloc(query_len * sizeof(*canonical_weights));
-    ordered_ids = malloc(query_len * sizeof(*ordered_ids));
-    ordered_weights = malloc(query_len * sizeof(*ordered_weights));
-    if (terms == NULL || canonical_ids == NULL || canonical_weights == NULL ||
-        ordered_ids == NULL || ordered_weights == NULL)
+    resources->terms = calloc(query_len, sizeof(*resources->terms));
+    resources->canonical_ids = malloc(query_len * sizeof(*resources->canonical_ids));
+    resources->canonical_weights = malloc(query_len * sizeof(*resources->canonical_weights));
+    resources->ordered_ids = malloc(query_len * sizeof(*resources->ordered_ids));
+    resources->ordered_weights = malloc(query_len * sizeof(*resources->ordered_weights));
+    if (resources->terms == NULL || resources->canonical_ids == NULL || resources->canonical_weights == NULL ||
+        resources->ordered_ids == NULL || resources->ordered_weights == NULL)
     {
         status = II42_ERR_NOMEM;
         goto cleanup;
@@ -10012,8 +10130,8 @@ ii42_page_query_try_semantic_accelerator(
         {
             continue;
         }
-        terms[term_count].term_id = query_ids[query_index];
-        terms[term_count].weight = weight;
+        resources->terms[term_count].term_id = query_ids[query_index];
+        resources->terms[term_count].weight = weight;
         term_count++;
     }
     if (term_count == 0)
@@ -10022,9 +10140,9 @@ ii42_page_query_try_semantic_accelerator(
         goto cleanup;
     }
     qsort(
-        terms,
+        resources->terms,
         term_count,
-        sizeof(*terms),
+        sizeof(*resources->terms),
         ii42_page_query_compare_accelerator_term
     );
     {
@@ -10033,10 +10151,10 @@ ii42_page_query_try_semantic_accelerator(
         for (size_t term_index = 0; term_index < term_count; term_index++)
         {
             if (unique_count > 0 &&
-                terms[unique_count - 1U].term_id == terms[term_index].term_id)
+                resources->terms[unique_count - 1U].term_id == resources->terms[term_index].term_id)
             {
-                terms[unique_count - 1U].weight += terms[term_index].weight;
-                if (!isfinite(terms[unique_count - 1U].weight))
+                resources->terms[unique_count - 1U].weight += resources->terms[term_index].weight;
+                if (!isfinite(resources->terms[unique_count - 1U].weight))
                 {
                     status = II42_ERR_RANGE;
                     goto cleanup;
@@ -10044,7 +10162,7 @@ ii42_page_query_try_semantic_accelerator(
             }
             else
             {
-                terms[unique_count++] = terms[term_index];
+                resources->terms[unique_count++] = resources->terms[term_index];
             }
         }
         term_count = unique_count;
@@ -10055,7 +10173,7 @@ ii42_page_query_try_semantic_accelerator(
         ii42_segment_pages_load_semantic_accelerator_forward_directory(
             index_relation,
             context,
-            &directory
+            &resources->directory
         );
     }
     else
@@ -10064,11 +10182,11 @@ ii42_page_query_try_semantic_accelerator(
             index_relation,
             &context->root,
             &context->manifest,
-            &directory
+            &resources->directory
         );
     }
-    if (directory.forward_chunk_count == 0 ||
-        directory.document_count != context->manifest.document_slot_count)
+    if (resources->directory.forward_chunk_count == 0 ||
+        resources->directory.document_count != context->manifest.document_slot_count)
     {
         stats->semantic_accelerator_fallback = true;
         goto cleanup;
@@ -10079,48 +10197,47 @@ ii42_page_query_try_semantic_accelerator(
              term_index < term_count;
              term_index++)
         {
-            ordered_ids[term_index] = terms[term_index].term_id;
-            ordered_weights[term_index] = terms[term_index].weight;
+            resources->ordered_ids[term_index] = resources->terms[term_index].term_id;
+            resources->ordered_weights[term_index] = resources->terms[term_index].weight;
         }
-        score_context.index_relation = index_relation;
-        score_context.query_context = context;
-        score_context.directory = &directory;
-        score_context.query_ids = ordered_ids;
-        score_context.query_weights = ordered_weights;
-        score_context.query_count = term_count;
-        score_context.query_is_sorted = true;
-        score_context.direct_rows = true;
+        resources->score_context.index_relation = index_relation;
+        resources->score_context.query_context = context;
+        resources->score_context.directory = &resources->directory;
+        resources->score_context.query_ids = resources->ordered_ids;
+        resources->score_context.query_weights = resources->ordered_weights;
+        resources->score_context.query_count = term_count;
+        resources->score_context.query_is_sorted = true;
+        resources->score_context.direct_rows = true;
         if (filter->allowed_document_bitmap != NULL)
         {
             status = ii42_page_query_count_allowed_forward_chunks(
                 filter,
-                &directory,
-                &allowed_forward_chunk_counts
+                &resources->directory,
+                &resources->allowed_forward_chunk_counts
             );
             if (status != II42_OK)
             {
                 goto cleanup;
             }
         }
-        score_context.allowed_forward_chunk_counts =
-            allowed_forward_chunk_counts;
-        if (allowed_forward_chunk_counts != NULL)
+        resources->score_context.allowed_forward_chunk_counts =
+            resources->allowed_forward_chunk_counts;
+        if (resources->allowed_forward_chunk_counts != NULL)
         {
             uint64 active_chunk_count = 0;
 
             for (uint32 chunk_index = 0;
-                 chunk_index < directory.forward_chunk_count;
+                 chunk_index < resources->directory.forward_chunk_count;
                  chunk_index++)
             {
                 active_chunk_count +=
-                    allowed_forward_chunk_counts[chunk_index] > 0;
+                    resources->allowed_forward_chunk_counts[chunk_index] > 0;
             }
-            score_context.chunk_reads = active_chunk_count;
             prefer_direct_rows = active_chunk_count > 0 &&
                 filter->allowed_document_count <=
                     active_chunk_count *
                     Max(
-                        directory.retained_document_cap,
+                        resources->directory.retained_document_cap,
                         UINT32_C(1)
                     );
         }
@@ -10139,10 +10256,10 @@ ii42_page_query_try_semantic_accelerator(
             status = ii42_page_query_score_filtered_forward_transposed(
                 index_relation,
                 context,
-                &directory,
+                &resources->directory,
                 filter,
                 k,
-                &score_context,
+                &resources->score_context,
                 result_out,
                 &filtered_documents_scored,
                 &transposed_available
@@ -10157,10 +10274,10 @@ ii42_page_query_try_semantic_accelerator(
             status = ii42_page_query_score_filtered_forward(
                 index_relation,
                 context,
-                &directory,
+                &resources->directory,
                 filter,
                 k,
-                &score_context,
+                &resources->score_context,
                 result_out,
                 stats,
                 &filtered_documents_scored
@@ -10170,11 +10287,11 @@ ii42_page_query_try_semantic_accelerator(
                 goto cleanup;
             }
         }
-        stats->accelerator_forward_chunk_reads = score_context.chunk_reads;
-        stats->accelerator_forward_row_reads = score_context.row_reads;
+        stats->accelerator_forward_chunk_reads = resources->score_context.chunk_reads;
+        stats->accelerator_forward_row_reads = resources->score_context.row_reads;
         stats->accelerator_forward_postings_examined =
-            score_context.postings_examined;
-        stats->accelerator_forward_bytes = score_context.bytes_read;
+            resources->score_context.postings_examined;
+        stats->accelerator_forward_bytes = resources->score_context.bytes_read;
         if (prefer_direct_rows || !transposed_available)
         {
             stats->semantic_accelerator_forward_direct_rows = true;
@@ -10198,17 +10315,17 @@ ii42_page_query_try_semantic_accelerator(
         ii42_segment_pages_load_query_term_plan(
             index_relation,
             context,
-            terms[term_index].term_id,
-            &terms[term_index].plan
+            resources->terms[term_index].term_id,
+            &resources->terms[term_index].plan
         );
-        terms[term_index].accelerated =
+        resources->terms[term_index].accelerated =
             ii42_semantic_accelerator_directory_find(
-                &directory,
-                terms[term_index].term_id
+                &resources->directory,
+                resources->terms[term_index].term_id
             ) != NULL;
     }
     term_count = ii42_page_query_apply_accelerator_error_budget(
-        terms,
+        resources->terms,
         term_count,
         stats
     );
@@ -10223,15 +10340,15 @@ ii42_page_query_try_semantic_accelerator(
              term_index < term_count && !residual_lexical_neutral;
              term_index++)
         {
-            if (terms[term_index].accelerated)
+            if (resources->terms[term_index].accelerated)
             {
                 continue;
             }
             for (uint32 run_index = 0;
-                 run_index < terms[term_index].plan.run_count;
+                 run_index < resources->terms[term_index].plan.run_count;
                  run_index++)
             {
-                if (terms[term_index].plan.runs[run_index].kind ==
+                if (resources->terms[term_index].plan.runs[run_index].kind ==
                         II42_POSTING_EXTENT_LEXICAL_NEUTRAL)
                 {
                     residual_lexical_neutral = true;
@@ -10249,9 +10366,9 @@ ii42_page_query_try_semantic_accelerator(
         }
     }
 
-    owned_indexes = calloc(term_count, sizeof(*owned_indexes));
-    indexes = calloc(term_count, sizeof(*indexes));
-    if (owned_indexes == NULL || indexes == NULL)
+    resources->owned_indexes = calloc(term_count, sizeof(*resources->owned_indexes));
+    resources->indexes = calloc(term_count, sizeof(*resources->indexes));
+    if (resources->owned_indexes == NULL || resources->indexes == NULL)
     {
         status = II42_ERR_NOMEM;
         goto cleanup;
@@ -10263,17 +10380,17 @@ ii42_page_query_try_semantic_accelerator(
     {
         bool lexical_seen = false;
 
-        canonical_ids[term_index] = terms[term_index].term_id;
-        canonical_weights[term_index] = terms[term_index].weight;
-        ordered_ids[ordered_count] = terms[term_index].term_id;
-        ordered_weights[ordered_count] = terms[term_index].weight;
+        resources->canonical_ids[term_index] = resources->terms[term_index].term_id;
+        resources->canonical_weights[term_index] = resources->terms[term_index].weight;
+        resources->ordered_ids[ordered_count] = resources->terms[term_index].term_id;
+        resources->ordered_weights[ordered_count] = resources->terms[term_index].weight;
         ordered_count++;
         for (uint32 run_index = 0;
-             run_index < terms[term_index].plan.run_count;
+             run_index < resources->terms[term_index].plan.run_count;
              run_index++)
         {
             ii42_posting_extent_kind kind =
-                terms[term_index].plan.runs[run_index].kind;
+                resources->terms[term_index].plan.runs[run_index].kind;
 
             if (kind == II42_POSTING_EXTENT_LEXICAL_NEUTRAL)
             {
@@ -10291,11 +10408,11 @@ ii42_page_query_try_semantic_accelerator(
         }
         if (lexical_seen && ii42_method_requires_nonoccurrence(
                 context->query_contract.params.method) &&
-            terms[term_index].plan.raw_document_frequency > 0)
+            resources->terms[term_index].plan.raw_document_frequency > 0)
         {
             double idf = ii42_score_idf(
                 context->query_contract.params.idf_method,
-                terms[term_index].plan.raw_document_frequency,
+                resources->terms[term_index].plan.raw_document_frequency,
                 context->manifest.visible_document_count
             );
             double nonoccurrence = idf * ii42_score_tfc(
@@ -10308,23 +10425,25 @@ ii42_page_query_try_semantic_accelerator(
                 context->query_contract.params.delta
             );
 
-            base_score += terms[term_index].weight * nonoccurrence;
+            base_score += resources->terms[term_index].weight * nonoccurrence;
         }
-        if (terms[term_index].accelerated)
+        if (resources->terms[term_index].accelerated)
         {
+            size_t owned_index = resources->index_count++;
+
             ii42_semantic_accelerator_index_init(
-                &owned_indexes[index_count]
+                &resources->owned_indexes[owned_index]
             );
             ii42_segment_pages_load_semantic_accelerator_term(
                 index_relation,
                 &context->root,
                 &context->manifest,
-                &directory,
-                terms[term_index].term_id,
-                &owned_indexes[index_count]
+                &resources->directory,
+                resources->terms[term_index].term_id,
+                &resources->owned_indexes[owned_index]
             );
-            indexes[index_count] = &owned_indexes[index_count];
-            index_count++;
+            resources->indexes[owned_index] =
+                &resources->owned_indexes[owned_index];
         }
     }
     if (!isfinite(base_score) ||
@@ -10333,60 +10452,68 @@ ii42_page_query_try_semantic_accelerator(
         stats->semantic_accelerator_fallback = true;
         goto cleanup;
     }
-    score_context.index_relation = index_relation;
-    score_context.query_context = context;
-    score_context.directory = &directory;
-    score_context.query_ids = ordered_ids;
-    score_context.query_weights = ordered_weights;
-    score_context.query_count = ordered_count;
-    score_context.query_is_sorted = true;
+    resources->score_context.index_relation = index_relation;
+    resources->score_context.query_context = context;
+    resources->score_context.directory = &resources->directory;
+    resources->score_context.query_ids = resources->ordered_ids;
+    resources->score_context.query_weights = resources->ordered_weights;
+    resources->score_context.query_count = ordered_count;
+    resources->score_context.query_is_sorted = true;
     for (size_t query_index = 1;
          query_index < ordered_count;
          query_index++)
     {
-        if (ordered_ids[query_index - 1U] >= ordered_ids[query_index])
+        if (resources->ordered_ids[query_index - 1U] >= resources->ordered_ids[query_index])
         {
-            score_context.query_is_sorted = false;
+            resources->score_context.query_is_sorted = false;
             break;
         }
     }
-    score_context.base_score = (float) base_score;
-    if (index_count == 0)
+    resources->score_context.base_score = (float) base_score;
+    if (resources->index_count == 0)
     {
         stats->semantic_accelerator_fallback = true;
         goto cleanup;
     }
-    accelerated_documents = calloc(
-        ((size_t) directory.document_count + 7U) / 8U,
+    resources->accelerated_documents = calloc(
+        ((size_t) resources->directory.document_count + 7U) / 8U,
         1
     );
-    if (accelerated_documents == NULL)
+    if (resources->accelerated_documents == NULL)
     {
         status = II42_ERR_NOMEM;
         goto cleanup;
     }
-    score_context.scored_documents = accelerated_documents;
+    resources->score_context.scored_documents = resources->accelerated_documents;
     options.query_cut = term_count;
     options.candidate_multiplier =
         (uint32) ii42_semantic_accelerator_candidate_multiplier;
-    options.document_shift = directory.forward_document_shift;
+    options.document_shift = resources->directory.forward_document_shift;
     options.heap_factor =
         (float) ii42_semantic_accelerator_heap_factor;
-    score_context.direct_rows =
+    resources->score_context.direct_rows =
         ii42_semantic_accelerator_bound_residual_candidates &&
         options.heap_factor > 0.0f;
-    status = ii42_semantic_accelerator_topk_many(
-        indexes,
-        index_count,
-        canonical_ids,
-        canonical_weights,
+    resources->accelerator_scratch =
+        ii42_semantic_accelerator_query_scratch_create();
+    if (resources->accelerator_scratch == NULL)
+    {
+        status = II42_ERR_NOMEM;
+        goto cleanup;
+    }
+    status = ii42_semantic_accelerator_topk_many_owned(
+        resources->indexes,
+        resources->index_count,
+        resources->canonical_ids,
+        resources->canonical_weights,
         term_count,
         k,
         &options,
         ii42_page_query_score_forward_document,
-        &score_context,
-        &accelerated_result,
-        &accelerator_stats
+        &resources->score_context,
+        &resources->accelerated_result,
+        &accelerator_stats,
+        resources->accelerator_scratch
     );
     if (status != II42_OK)
     {
@@ -10405,7 +10532,7 @@ ii42_page_query_try_semantic_accelerator(
         bound_residual_candidates;
     for (size_t term_index = 0; term_index < term_count; term_index++)
     {
-        residual_term_count += !terms[term_index].accelerated;
+        residual_term_count += !resources->terms[term_index].accelerated;
     }
     if (bound_residual_candidates && residual_term_count > 0)
     {
@@ -10416,9 +10543,9 @@ ii42_page_query_try_semantic_accelerator(
         }
         residual_candidate_capacity =
             k * (size_t) options.candidate_multiplier;
-        if (residual_candidate_capacity > directory.document_count)
+        if (residual_candidate_capacity > resources->directory.document_count)
         {
-            residual_candidate_capacity = directory.document_count;
+            residual_candidate_capacity = resources->directory.document_count;
         }
         residual_candidates_per_term =
             (residual_candidate_capacity + residual_term_count - 1U) /
@@ -10438,9 +10565,9 @@ ii42_page_query_try_semantic_accelerator(
             }
             residual_summary_capacity = residual_candidate_capacity *
                 (size_t) ii42_test_semantic_accelerator_summary_multiplier;
-            if (residual_summary_capacity > directory.document_count)
+            if (residual_summary_capacity > resources->directory.document_count)
             {
-                residual_summary_capacity = directory.document_count;
+                residual_summary_capacity = resources->directory.document_count;
             }
         }
         stats->semantic_accelerator_residual_candidates_accumulated =
@@ -10452,26 +10579,26 @@ ii42_page_query_try_semantic_accelerator(
     {
         if (!accumulate_residual_candidates)
         {
-            residual_documents = calloc(
-                ((size_t) directory.document_count + 7U) / 8U,
+            resources->residual_documents = calloc(
+                ((size_t) resources->directory.document_count + 7U) / 8U,
                 1
             );
         }
         if (!accumulate_residual_candidates ||
             summarize_residual_candidates)
         {
-            document_window = malloc(
-                II42_SEGMENT_QUERY_POSTING_WINDOW * sizeof(*document_window)
+            resources->document_window = malloc(
+                II42_SEGMENT_QUERY_POSTING_WINDOW * sizeof(*resources->document_window)
             );
-            value_window = malloc(
-                II42_SEGMENT_QUERY_POSTING_WINDOW * sizeof(*value_window)
+            resources->value_window = malloc(
+                II42_SEGMENT_QUERY_POSTING_WINDOW * sizeof(*resources->value_window)
             );
         }
         if ((!accumulate_residual_candidates &&
-                residual_documents == NULL) ||
+                resources->residual_documents == NULL) ||
             ((!accumulate_residual_candidates ||
               summarize_residual_candidates) &&
-             (document_window == NULL || value_window == NULL)))
+             (resources->document_window == NULL || resources->value_window == NULL)))
         {
             status = II42_ERR_NOMEM;
             goto cleanup;
@@ -10482,11 +10609,11 @@ ii42_page_query_try_semantic_accelerator(
             status = ii42_page_query_accumulate_residual_candidates_exact(
                 index_relation,
                 context,
-                terms,
+                resources->terms,
                 term_count,
                 average_document_length,
                 residual_candidate_capacity,
-                &residual_candidate_result,
+                &resources->residual_candidate_result,
                 stats,
                 &residual_merge_peak_bytes,
                 &residual_merge_available
@@ -10504,7 +10631,7 @@ ii42_page_query_try_semantic_accelerator(
         else if (summarize_residual_candidates)
         {
             status = ii42_weighted_space_saving_init(
-                &residual_summary,
+                &resources->residual_summary,
                 residual_summary_capacity
             );
             if (status != II42_OK)
@@ -10519,10 +10646,10 @@ ii42_page_query_try_semantic_accelerator(
              term_index++)
         {
             const ii42_segment_query_term_plan *plan =
-                &terms[term_index].plan;
+                &resources->terms[term_index].plan;
             double residual_idf = 0.0;
 
-            if (terms[term_index].accelerated)
+            if (resources->terms[term_index].accelerated)
             {
                 continue;
             }
@@ -10531,7 +10658,7 @@ ii42_page_query_try_semantic_accelerator(
                 if (!accumulate_residual_candidates)
                 {
                     status = ii42_topk_accumulator_init(
-                        &term_candidate_topk,
+                        &resources->term_candidate_topk,
                         residual_candidates_per_term
                     );
                     if (status != II42_OK)
@@ -10541,7 +10668,7 @@ ii42_page_query_try_semantic_accelerator(
                     residual_term_candidate_peak_bytes = Max(
                         residual_term_candidate_peak_bytes,
                         ii42_page_query_topk_accumulator_bytes(
-                            &term_candidate_topk
+                            &resources->term_candidate_topk
                         )
                     );
                 }
@@ -10573,8 +10700,8 @@ ii42_page_query_try_semantic_accelerator(
                             plan,
                             run_index,
                             &cursor,
-                            document_window,
-                            value_window,
+                            resources->document_window,
+                            resources->value_window,
                             II42_SEGMENT_QUERY_POSTING_WINDOW
                         );
 
@@ -10583,11 +10710,11 @@ ii42_page_query_try_semantic_accelerator(
                          posting_index < loaded;
                          posting_index++)
                     {
-                        uint32 document = document_window[posting_index];
+                        uint32 document = resources->document_window[posting_index];
                         uint8 bit;
                         uint8 *slot;
 
-                        if (document >= directory.document_count)
+                        if (document >= resources->directory.document_count)
                         {
                             status = II42_ERR_FORMAT;
                             goto cleanup;
@@ -10602,15 +10729,15 @@ ii42_page_query_try_semantic_accelerator(
                                     II42_POSTING_EXTENT_LEXICAL_IMPACT)
                             {
                                 candidate_score =
-                                    (double) terms[term_index].weight *
-                                    value_window[posting_index].impact;
+                                    (double) resources->terms[term_index].weight *
+                                    resources->value_window[posting_index].impact;
                             }
                             else if (run->kind ==
                                      II42_POSTING_EXTENT_LEXICAL_NEUTRAL)
                             {
                                 double tfc = ii42_score_tfc(
                                     context->query_contract.params.method,
-                                    value_window[
+                                    resources->value_window[
                                         posting_index
                                     ].term_frequency,
                                     context->resident_document_lengths[
@@ -10623,7 +10750,7 @@ ii42_page_query_try_semantic_accelerator(
                                 );
 
                                 candidate_score =
-                                    (double) terms[term_index].weight *
+                                    (double) resources->terms[term_index].weight *
                                     residual_idf * tfc;
                             }
                             else
@@ -10645,7 +10772,7 @@ ii42_page_query_try_semantic_accelerator(
                                     {
                                         status =
                                             ii42_weighted_space_saving_offer(
-                                                &residual_summary,
+                                                &resources->residual_summary,
                                                 document,
                                                 candidate_score
                                             );
@@ -10663,7 +10790,7 @@ ii42_page_query_try_semantic_accelerator(
                                 else
                                 {
                                     status = ii42_topk_accumulator_offer(
-                                        &term_candidate_topk,
+                                        &resources->term_candidate_topk,
                                         (float) candidate_score,
                                         document,
                                         document
@@ -10680,7 +10807,7 @@ ii42_page_query_try_semantic_accelerator(
                             bit = (uint8) (
                                 UINT8_C(1) << (document & 7U)
                             );
-                            slot = &residual_documents[document >> 3];
+                            slot = &resources->residual_documents[document >> 3];
                             if ((*slot & bit) == 0)
                             {
                                 *slot |= bit;
@@ -10694,9 +10821,9 @@ ii42_page_query_try_semantic_accelerator(
             if (bound_residual_candidates && !accumulate_residual_candidates)
             {
                 status = ii42_topk_accumulator_finish(
-                    &term_candidate_topk,
+                    &resources->term_candidate_topk,
                     false,
-                    &term_candidate_result
+                    &resources->term_candidate_result
                 );
                 if (status != II42_OK)
                 {
@@ -10706,23 +10833,23 @@ ii42_page_query_try_semantic_accelerator(
                     residual_term_candidate_peak_bytes,
                     ii42_u64_saturating_add(
                         ii42_page_query_topk_accumulator_bytes(
-                            &term_candidate_topk
+                            &resources->term_candidate_topk
                         ),
                         ii42_page_query_topk_result_bytes(
-                            &term_candidate_result
+                            &resources->term_candidate_result
                         )
                     )
                 );
                 for (size_t candidate_index = 0;
-                     candidate_index < term_candidate_result.len;
+                     candidate_index < resources->term_candidate_result.len;
                      candidate_index++)
                 {
                     uint32 document =
-                        term_candidate_result.doc_ids[candidate_index];
+                        resources->term_candidate_result.doc_ids[candidate_index];
                     uint8 bit = (uint8) (
                         UINT8_C(1) << (document & 7U)
                     );
-                    uint8 *slot = &residual_documents[document >> 3];
+                    uint8 *slot = &resources->residual_documents[document >> 3];
 
                     if ((*slot & bit) == 0)
                     {
@@ -10730,11 +10857,11 @@ ii42_page_query_try_semantic_accelerator(
                         residual_document_count++;
                     }
                 }
-                ii42_topk_result_free(&term_candidate_result);
-                ii42_topk_accumulator_free(&term_candidate_topk);
+                ii42_topk_result_free(&resources->term_candidate_result);
+                ii42_topk_accumulator_free(&resources->term_candidate_topk);
             }
         }
-        status = ii42_topk_accumulator_init(&residual_topk, k);
+        status = ii42_topk_accumulator_init(&resources->residual_topk, k);
         if (status != II42_OK)
         {
             goto cleanup;
@@ -10744,7 +10871,7 @@ ii42_page_query_try_semantic_accelerator(
             if (summarize_residual_candidates)
             {
                 status = ii42_topk_accumulator_init(
-                    &residual_candidate_topk,
+                    &resources->residual_candidate_topk,
                     residual_candidate_capacity
                 );
                 if (status != II42_OK)
@@ -10752,11 +10879,11 @@ ii42_page_query_try_semantic_accelerator(
                     goto cleanup;
                 }
                 for (size_t counter_index = 0;
-                     counter_index < residual_summary.len;
+                     counter_index < resources->residual_summary.len;
                      counter_index++)
                 {
                     const ii42_weighted_space_saving_counter *counter =
-                        &residual_summary.counters[counter_index];
+                        &resources->residual_summary.counters[counter_index];
                     float candidate_score;
 
                     if (counter->estimate > FLT_MAX)
@@ -10766,7 +10893,7 @@ ii42_page_query_try_semantic_accelerator(
                     }
                     candidate_score = (float) counter->estimate;
                     status = ii42_topk_accumulator_offer(
-                        &residual_candidate_topk,
+                        &resources->residual_candidate_topk,
                         candidate_score,
                         counter->item,
                         counter->item
@@ -10777,9 +10904,9 @@ ii42_page_query_try_semantic_accelerator(
                     }
                 }
                 status = ii42_topk_accumulator_finish(
-                    &residual_candidate_topk,
+                    &resources->residual_candidate_topk,
                     false,
-                    &residual_candidate_result
+                    &resources->residual_candidate_result
                 );
                 if (status != II42_OK)
                 {
@@ -10792,42 +10919,42 @@ ii42_page_query_try_semantic_accelerator(
              * order so offset and column pages are consumed monotonically.
              */
             qsort(
-                residual_candidate_result.doc_ids,
-                residual_candidate_result.len,
-                sizeof(*residual_candidate_result.doc_ids),
+                resources->residual_candidate_result.doc_ids,
+                resources->residual_candidate_result.len,
+                sizeof(*resources->residual_candidate_result.doc_ids),
                 ii42_page_query_compare_document_id
             );
-            if (residual_candidate_result.len >=
+            if (resources->residual_candidate_result.len >=
                 II42_PAGE_QUERY_FILTER_PREFETCH_MIN_DOCUMENTS)
             {
                 ii42_segment_pages_prefetch_semantic_accelerator_forward_rows(
                     index_relation,
                     context,
-                    &directory,
-                    residual_candidate_result.doc_ids,
-                    residual_candidate_result.len
+                    &resources->directory,
+                    resources->residual_candidate_result.doc_ids,
+                    resources->residual_candidate_result.len
                 );
             }
             for (size_t candidate_index = 0;
-                 candidate_index < residual_candidate_result.len;
+                 candidate_index < resources->residual_candidate_result.len;
                  candidate_index++)
             {
                 uint32 document =
-                    residual_candidate_result.doc_ids[candidate_index];
+                    resources->residual_candidate_result.doc_ids[candidate_index];
                 float score;
 
                 residual_document_count++;
-                if ((accelerated_documents[document >> 3] & (uint8) (
+                if ((resources->accelerated_documents[document >> 3] & (uint8) (
                         UINT8_C(1) << (document & 7U))) != 0)
                 {
                     residual_documents_already_scored++;
                     continue;
                 }
                 status = ii42_page_query_score_forward_document(
-                    &score_context,
+                    &resources->score_context,
                     document,
-                    canonical_ids,
-                    canonical_weights,
+                    resources->canonical_ids,
+                    resources->canonical_weights,
                     term_count,
                     &score
                 );
@@ -10838,7 +10965,7 @@ ii42_page_query_try_semantic_accelerator(
                 if (score > 0.0f)
                 {
                     status = ii42_topk_accumulator_offer(
-                        &residual_topk,
+                        &resources->residual_topk,
                         score,
                         document,
                         document
@@ -10854,27 +10981,27 @@ ii42_page_query_try_semantic_accelerator(
         else
         {
             for (uint32 document = 0;
-                 document < directory.document_count;
+                 document < resources->directory.document_count;
                  document++)
             {
                 uint8 bit = (uint8) (UINT8_C(1) << (document & 7U));
                 float score;
 
-                if ((residual_documents[document >> 3] & bit) == 0)
+                if ((resources->residual_documents[document >> 3] & bit) == 0)
                 {
                     continue;
                 }
-                if ((accelerated_documents[document >> 3] & bit) != 0)
+                if ((resources->accelerated_documents[document >> 3] & bit) != 0)
                 {
                     /* Accelerator already computed the complete score. */
                     residual_documents_already_scored++;
                     continue;
                 }
                 status = ii42_page_query_score_forward_document(
-                    &score_context,
+                    &resources->score_context,
                     document,
-                    canonical_ids,
-                    canonical_weights,
+                    resources->canonical_ids,
+                    resources->canonical_weights,
                     term_count,
                     &score
                 );
@@ -10885,7 +11012,7 @@ ii42_page_query_try_semantic_accelerator(
                 if (score > 0.0f)
                 {
                     status = ii42_topk_accumulator_offer(
-                        &residual_topk,
+                        &resources->residual_topk,
                         score,
                         document,
                         document
@@ -10902,29 +11029,29 @@ ii42_page_query_try_semantic_accelerator(
             }
         }
         status = ii42_topk_accumulator_finish(
-            &residual_topk,
+            &resources->residual_topk,
             true,
-            &residual_result
+            &resources->residual_result
         );
         if (status != II42_OK)
         {
             goto cleanup;
         }
     }
-    status = ii42_topk_accumulator_init(&merged_topk, k);
+    status = ii42_topk_accumulator_init(&resources->merged_topk, k);
     if (status != II42_OK)
     {
         goto cleanup;
     }
     for (size_t result_index = 0;
-         result_index < accelerated_result.len;
+         result_index < resources->accelerated_result.len;
          result_index++)
     {
         status = ii42_topk_accumulator_offer(
-            &merged_topk,
-            accelerated_result.scores[result_index],
-            accelerated_result.doc_ids[result_index],
-            accelerated_result.doc_ids[result_index]
+            &resources->merged_topk,
+            resources->accelerated_result.scores[result_index],
+            resources->accelerated_result.doc_ids[result_index],
+            resources->accelerated_result.doc_ids[result_index]
         );
         if (status != II42_OK)
         {
@@ -10932,20 +11059,20 @@ ii42_page_query_try_semantic_accelerator(
         }
     }
     for (size_t result_index = 0;
-         result_index < residual_result.len;
+         result_index < resources->residual_result.len;
          result_index++)
     {
-        uint32 document = residual_result.doc_ids[result_index];
+        uint32 document = resources->residual_result.doc_ids[result_index];
 
         if (ii42_page_query_accelerator_result_contains(
-                &accelerated_result,
+                &resources->accelerated_result,
                 document))
         {
             continue;
         }
         status = ii42_topk_accumulator_offer(
-            &merged_topk,
-            residual_result.scores[result_index],
+            &resources->merged_topk,
+            resources->residual_result.scores[result_index],
             document,
             document
         );
@@ -10955,7 +11082,7 @@ ii42_page_query_try_semantic_accelerator(
         }
     }
     status = ii42_topk_accumulator_finish(
-        &merged_topk,
+        &resources->merged_topk,
         true,
         result_out
     );
@@ -10969,9 +11096,9 @@ ii42_page_query_try_semantic_accelerator(
         stats->semantic_accelerator_fallback = true;
         goto cleanup;
     }
-    stats->accelerator_forward_chunk_reads = score_context.chunk_reads;
-    stats->accelerator_forward_row_reads = score_context.row_reads;
-    stats->accelerator_forward_bytes = score_context.bytes_read;
+    stats->accelerator_forward_chunk_reads = resources->score_context.chunk_reads;
+    stats->accelerator_forward_row_reads = resources->score_context.row_reads;
+    stats->accelerator_forward_bytes = resources->score_context.bytes_read;
     stats->accelerator_clusters_opened = accelerator_stats.clusters_opened;
     stats->accelerator_clusters_skipped = accelerator_stats.clusters_skipped;
     stats->accelerator_document_refs_examined =
@@ -10981,13 +11108,13 @@ ii42_page_query_try_semantic_accelerator(
         residual_documents_already_scored;
     stats->accelerator_residual_documents = residual_document_count;
     stats->accelerator_residual_summary_capacity = residual_summary_capacity;
-    stats->accelerator_residual_summary_counters = residual_summary.len;
+    stats->accelerator_residual_summary_counters = resources->residual_summary.len;
     stats->accelerator_residual_summary_replacements =
-        residual_summary.replacements;
+        resources->residual_summary.replacements;
     stats->accelerator_residual_summary_total_weight =
-        residual_summary.total_weight;
+        resources->residual_summary.total_weight;
     stats->accelerator_residual_summary_maximum_error =
-        residual_summary.maximum_error;
+        resources->residual_summary.maximum_error;
     stats->semantic_accelerator_block_major =
         accelerator_stats.block_major_query;
     stats->positive_document_count = result_out->len;
@@ -11004,101 +11131,101 @@ cleanup:
         uint64 forward_scratch_bytes;
         uint64 residual_scratch_bytes = 0;
 
-        if (owned_indexes != NULL)
+        if (resources->owned_indexes != NULL)
         {
             owned_index_bytes = ii42_page_query_memory_add(
                 owned_index_bytes,
                 term_count,
-                sizeof(*owned_indexes)
+                sizeof(*resources->owned_indexes)
             );
         }
-        if (indexes != NULL)
+        if (resources->indexes != NULL)
         {
             owned_index_bytes = ii42_page_query_memory_add(
                 owned_index_bytes,
                 term_count,
-                sizeof(*indexes)
+                sizeof(*resources->indexes)
             );
         }
-        for (size_t index = 0; index < index_count; index++)
+        for (size_t index = 0; index < resources->index_count; index++)
         {
             owned_index_bytes = ii42_u64_saturating_add(
                 owned_index_bytes,
                 ii42_page_query_accelerator_index_bytes(
-                    &owned_indexes[index]
+                    &resources->owned_indexes[index]
                 )
             );
         }
-        if (directory.terms != NULL)
+        if (resources->directory.terms != NULL)
         {
             owned_index_bytes = ii42_page_query_memory_add(
                 owned_index_bytes,
-                directory.term_count,
-                sizeof(*directory.terms)
+                resources->directory.term_count,
+                sizeof(*resources->directory.terms)
             );
         }
-        if (directory.forward_chunks != NULL)
+        if (resources->directory.forward_chunks != NULL)
         {
             owned_index_bytes = ii42_page_query_memory_add(
                 owned_index_bytes,
-                directory.forward_chunk_count,
-                sizeof(*directory.forward_chunks)
+                resources->directory.forward_chunk_count,
+                sizeof(*resources->directory.forward_chunks)
             );
         }
-        if (accelerated_documents != NULL)
+        if (resources->accelerated_documents != NULL)
         {
             membership_bytes = ii42_page_query_memory_add(
                 membership_bytes,
-                ((uint64) directory.document_count + 7U) / 8U,
-                sizeof(*accelerated_documents)
+                ((uint64) resources->directory.document_count + 7U) / 8U,
+                sizeof(*resources->accelerated_documents)
             );
         }
-        if (residual_documents != NULL)
+        if (resources->residual_documents != NULL)
         {
             membership_bytes = ii42_page_query_memory_add(
                 membership_bytes,
-                ((uint64) directory.document_count + 7U) / 8U,
-                sizeof(*residual_documents)
+                ((uint64) resources->directory.document_count + 7U) / 8U,
+                sizeof(*resources->residual_documents)
             );
         }
-        if (document_window != NULL)
+        if (resources->document_window != NULL)
         {
             residual_scratch_bytes = ii42_page_query_memory_add(
                 residual_scratch_bytes,
                 II42_SEGMENT_QUERY_POSTING_WINDOW,
-                sizeof(*document_window)
+                sizeof(*resources->document_window)
             );
         }
-        if (value_window != NULL)
+        if (resources->value_window != NULL)
         {
             residual_scratch_bytes = ii42_page_query_memory_add(
                 residual_scratch_bytes,
                 II42_SEGMENT_QUERY_POSTING_WINDOW,
-                sizeof(*value_window)
+                sizeof(*resources->value_window)
             );
         }
         residual_scratch_bytes = ii42_u64_saturating_add(
             residual_scratch_bytes,
-            ii42_page_query_summary_bytes(&residual_summary)
+            ii42_page_query_summary_bytes(&resources->residual_summary)
         );
         residual_scratch_bytes = ii42_u64_saturating_add(
             residual_scratch_bytes,
-            ii42_page_query_topk_accumulator_bytes(&residual_topk)
+            ii42_page_query_topk_accumulator_bytes(&resources->residual_topk)
         );
         residual_scratch_bytes = ii42_u64_saturating_add(
             residual_scratch_bytes,
             ii42_page_query_topk_accumulator_bytes(
-                &residual_candidate_topk
+                &resources->residual_candidate_topk
             )
         );
         residual_scratch_bytes = ii42_u64_saturating_add(
             residual_scratch_bytes,
-            ii42_page_query_topk_result_bytes(&residual_result)
+            ii42_page_query_topk_result_bytes(&resources->residual_result)
         );
         residual_scratch_bytes = ii42_u64_saturating_add(
             residual_scratch_bytes,
             ii42_page_query_topk_result_bytes(
-                &residual_candidate_result
+                &resources->residual_candidate_result
             )
         );
         residual_scratch_bytes = ii42_u64_saturating_add(
@@ -11110,17 +11237,17 @@ cleanup:
             residual_merge_peak_bytes
         );
 
-        if (allowed_forward_chunk_counts != NULL)
+        if (resources->allowed_forward_chunk_counts != NULL)
         {
             membership_bytes = ii42_page_query_memory_add(
                 membership_bytes,
-                directory.forward_chunk_count,
-                sizeof(*allowed_forward_chunk_counts)
+                resources->directory.forward_chunk_count,
+                sizeof(*resources->allowed_forward_chunk_counts)
             );
         }
 
         forward_scratch_bytes =
-            ii42_page_query_forward_scratch_bytes(&score_context);
+            ii42_page_query_forward_scratch_bytes(&resources->score_context);
         stats->accelerator_owned_index_bytes = owned_index_bytes;
         stats->accelerator_membership_bytes = membership_bytes;
         stats->accelerator_candidate_scratch_bytes =
@@ -11158,37 +11285,7 @@ cleanup:
     {
         ii42_topk_result_free(result_out);
     }
-    ii42_topk_accumulator_free(&merged_topk);
-    ii42_weighted_space_saving_free(&residual_summary);
-    ii42_topk_accumulator_free(&residual_candidate_topk);
-    ii42_topk_accumulator_free(&term_candidate_topk);
-    ii42_topk_accumulator_free(&residual_topk);
-    ii42_topk_result_free(&term_candidate_result);
-    ii42_topk_result_free(&residual_candidate_result);
-    ii42_topk_result_free(&residual_result);
-    ii42_topk_result_free(&accelerated_result);
-    ii42_semantic_forward_chunk_free(&score_context.chunk);
-    ii42_segment_forward_row_reader_reset(&score_context.row_reader);
-    ii42_segment_forward_transpose_reader_reset(
-        &score_context.transpose_reader
-    );
-    for (size_t index = 0; index < index_count; index++)
-    {
-        ii42_semantic_accelerator_index_free(&owned_indexes[index]);
-    }
-    ii42_semantic_accelerator_directory_free(&directory);
-    free(value_window);
-    free(document_window);
-    free(residual_documents);
-    free(accelerated_documents);
-    free(indexes);
-    free(owned_indexes);
-    free(canonical_weights);
-    free(canonical_ids);
-    free(allowed_forward_chunk_counts);
-    free(ordered_weights);
-    free(ordered_ids);
-    free(terms);
+    ii42_page_query_accelerator_cleanup_release(resources, false);
     return status;
 }
 

@@ -109,6 +109,21 @@ typedef ii42_status (*ii42_semantic_accelerator_score_cb)(
     float *score_out
 );
 
+/*
+ * Opaque query scratch ownership for hosts whose score callback can perform a
+ * non-local exit. The regular topk APIs retain one-shot ownership semantics;
+ * PostgreSQL keeps this handle in its statement cleanup owner instead.
+ */
+typedef struct ii42_semantic_accelerator_query_scratch
+    ii42_semantic_accelerator_query_scratch;
+
+ii42_semantic_accelerator_query_scratch *
+ii42_semantic_accelerator_query_scratch_create(void);
+
+void ii42_semantic_accelerator_query_scratch_destroy(
+    ii42_semantic_accelerator_query_scratch *scratch
+);
+
 void ii42_semantic_accelerator_index_init(
     ii42_semantic_accelerator_index *index
 );
@@ -193,6 +208,21 @@ ii42_status ii42_semantic_accelerator_topk_many(
     void *score_context,
     ii42_topk_result *result_out,
     ii42_semantic_accelerator_stats *stats_out
+);
+
+ii42_status ii42_semantic_accelerator_topk_many_owned(
+    const ii42_semantic_accelerator_index *const *indexes,
+    size_t index_count,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_count,
+    size_t k,
+    const ii42_semantic_accelerator_options *options,
+    ii42_semantic_accelerator_score_cb score_document,
+    void *score_context,
+    ii42_topk_result *result_out,
+    ii42_semantic_accelerator_stats *stats_out,
+    ii42_semantic_accelerator_query_scratch *scratch
 );
 
 #endif

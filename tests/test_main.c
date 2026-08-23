@@ -17876,6 +17876,7 @@ test_semantic_accelerator_roundtrip_and_search(void)
     ii42_semantic_accelerator_stats restored_stats;
     ii42_semantic_accelerator_stats split_stats;
     ii42_semantic_accelerator_stats block_stats;
+    ii42_semantic_accelerator_query_scratch *query_scratch;
     ii42_topk_result result;
     ii42_topk_result restored_result;
     ii42_topk_result split_result;
@@ -17968,7 +17969,9 @@ test_semantic_accelerator_roundtrip_and_search(void)
         1,
         &term_indexes[1]
     ));
-    ASSERT_STATUS_OK(ii42_semantic_accelerator_topk_many(
+    query_scratch = ii42_semantic_accelerator_query_scratch_create();
+    ASSERT_TRUE(query_scratch != NULL);
+    ASSERT_STATUS_OK(ii42_semantic_accelerator_topk_many_owned(
         term_index_refs,
         2,
         query_ids,
@@ -17979,7 +17982,8 @@ test_semantic_accelerator_roundtrip_and_search(void)
         test_semantic_accelerator_score,
         &scores,
         &split_result,
-        &split_stats
+        &split_stats,
+        query_scratch
     ));
     ASSERT_TRUE(split_result.len == result.len);
     for (size_t rank = 0; rank < result.len; rank++)
@@ -17990,6 +17994,40 @@ test_semantic_accelerator_roundtrip_and_search(void)
         ) < 1e-6f);
     }
     ASSERT_TRUE(split_stats.documents_scored == stats.documents_scored);
+    ii42_topk_result_free(&split_result);
+    scores.fail_document_id = 1;
+    ASSERT_TRUE(ii42_semantic_accelerator_topk_many_owned(
+        term_index_refs,
+        2,
+        query_ids,
+        query_weights,
+        2,
+        3,
+        &options,
+        test_semantic_accelerator_score,
+        &scores,
+        &split_result,
+        &split_stats,
+        query_scratch
+    ) == II42_ERR_INVALID);
+    ASSERT_TRUE(split_result.len == 0);
+    scores.fail_document_id = UINT32_MAX;
+    ASSERT_STATUS_OK(ii42_semantic_accelerator_topk_many_owned(
+        term_index_refs,
+        2,
+        query_ids,
+        query_weights,
+        2,
+        3,
+        &options,
+        test_semantic_accelerator_score,
+        &scores,
+        &split_result,
+        &split_stats,
+        query_scratch
+    ));
+    ASSERT_TRUE(split_result.len == result.len);
+    ii42_semantic_accelerator_query_scratch_destroy(query_scratch);
     ASSERT_STATUS_OK(ii42_semantic_accelerator_serialize(
         &index,
         &serialized,

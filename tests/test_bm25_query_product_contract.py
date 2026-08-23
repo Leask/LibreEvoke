@@ -746,6 +746,101 @@ def test_filtered_forward_layouts_have_same_root_diagnostic_controls() -> None:
     )
 
 
+def test_accelerator_scratch_is_released_after_query_cancellation() -> None:
+    query = (ROOT / 'src' / 'ii42_page_query.c').read_text(
+        encoding='utf-8',
+    )
+    owner_start = query.index(
+        'typedef struct ii42_page_query_accelerator_cleanup',
+    )
+    owner_end = query.index(
+        '} ii42_page_query_accelerator_cleanup;',
+        owner_start,
+    )
+    owner = query[owner_start:owner_end]
+    release_start = query.index(
+        'ii42_page_query_accelerator_cleanup_release(',
+        owner_end,
+    )
+    release_end = query.index(
+        '\nstatic void\nii42_page_query_accelerator_context_reset(',
+        release_start,
+    )
+    release = query[release_start:release_end]
+    accelerator_start = query.index(
+        'ii42_page_query_try_semantic_accelerator(',
+        release_end,
+    )
+    accelerator_end = query.index(
+        '\nii42_status\nii42_page_query_positive_topk_filtered(',
+        accelerator_start,
+    )
+    accelerator = query[accelerator_start:accelerator_end]
+
+    assert 'MemoryContextCallback callback;' in owner
+    assert 'ii42_topk_accumulator filtered_topk;' in query
+    assert 'resources->active = false;' in release
+    assert 'ii42_topk_result_free(resources->result_out);' in release
+    assert 'ii42_semantic_accelerator_directory_free(' in release
+    assert 'ii42_segment_forward_row_reader_reset(' in release
+    assert 'ii42_segment_forward_transpose_reader_reset(' in release
+    assert 'ii42_topk_accumulator_free(' in release
+    assert 'ii42_semantic_accelerator_query_scratch_destroy(' in release
+    assert 'free(resources->terms);' in release
+    register = accelerator.index('MemoryContextRegisterResetCallback(')
+    first_page_load = accelerator.index(
+        'ii42_segment_pages_load_semantic_accelerator_',
+    )
+    assert register < first_page_load
+    assert (
+        'ii42_page_query_accelerator_cleanup_release(resources, false);'
+        in accelerator
+    )
+    assert 'ii42_semantic_accelerator_topk_many_owned(' in accelerator
+
+
+def test_cancel_rss_gate_reuses_one_backend_and_checks_plateau() -> None:
+    gate = (
+        ROOT / 'scripts' / 'qualify_filtered_accelerator_cancel_rss.py'
+    ).read_text(encoding='utf-8')
+
+    assert 'pg_cancel_backend(%s)' in gate
+    assert 'wait_until_active(control, pid)' in gate
+    assert 'except errors.QueryCanceled:' in gate
+    assert "cursor.execute('SELECT 1')" in gate
+    assert "'/proc/' || %s || '/status'" in gate
+    assert "'rss_plateau': True" in gate
+
+
+def test_filtered_forward_trace_counts_physical_work_once() -> None:
+    query = (ROOT / 'src' / 'ii42_page_query.c').read_text(
+        encoding='utf-8',
+    )
+    accelerator_start = query.index(
+        'ii42_page_query_try_semantic_accelerator(',
+    )
+    accelerator_end = query.index(
+        '\nii42_status\nii42_page_query_positive_topk_filtered(',
+        accelerator_start,
+    )
+    accelerator = query[accelerator_start:accelerator_end]
+    transpose_start = query.index(
+        'ii42_page_query_score_filtered_forward_transposed(',
+    )
+    transpose_end = query.index(
+        '\nstatic ii42_status\nii42_page_query_score_filtered_forward(',
+        transpose_start,
+    )
+    transpose = query[transpose_start:transpose_end]
+
+    assert 'score_context->chunk_reads++;' in transpose
+    assert 'resources->score_context.chunk_reads = active_chunk_count;' not in (
+        accelerator
+    )
+    assert 'ii42_page_query_topk_accumulator_bytes(' in transpose
+    assert 'scores_capacity * sizeof(*scores)' in transpose
+
+
 def test_sparse_filtered_rows_use_exact_payload_reads() -> None:
     header = (ROOT / 'src' / 'ii42_segment_pages.h').read_text()
     pages = (ROOT / 'src' / 'ii42_segment_pages.c').read_text()

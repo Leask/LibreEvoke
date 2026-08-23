@@ -31,6 +31,12 @@ SCOPE_PG = (ROOT / 'src' / 'ii42_scope_pg.c').read_text(encoding='utf-8')
 ACCELERATOR_PG = (
     ROOT / 'src' / 'ii42_am_accelerator.c'
 ).read_text(encoding='utf-8')
+ACCELERATOR = (
+    ROOT / 'src' / 'ii42_semantic_accelerator.c'
+).read_text(encoding='utf-8')
+ACCELERATOR_HEADER = (
+    ROOT / 'src' / 'ii42_semantic_accelerator.h'
+).read_text(encoding='utf-8')
 
 
 def test_promoted_accelerator_policy_is_the_product_default() -> None:
@@ -188,7 +194,7 @@ def test_filtered_cold_rows_use_bounded_same_root_prefetch() -> None:
 def test_residual_completion_prefetches_sorted_forward_rows() -> None:
     sort_at = PAGE_QUERY.index(
         'qsort(\n'
-        '                residual_candidate_result.doc_ids,'
+        '                resources->residual_candidate_result.doc_ids,'
     )
     score_at = PAGE_QUERY.index(
         'ii42_page_query_score_forward_document(',
@@ -200,7 +206,31 @@ def test_residual_completion_prefetches_sorted_forward_rows() -> None:
         'ii42_segment_pages_prefetch_semantic_accelerator_forward_rows('
         in completion
     )
-    assert 'residual_candidate_result.len' in completion
+    assert 'resources->residual_candidate_result.len' in completion
+
+
+def test_accelerator_exposes_nonlocal_exit_scratch_ownership() -> None:
+    assert 'ii42_semantic_accelerator_query_scratch_create' in (
+        ACCELERATOR_HEADER
+    )
+    assert 'ii42_semantic_accelerator_topk_many_owned' in ACCELERATOR_HEADER
+    owned_start = ACCELERATOR.index(
+        'ii42_semantic_accelerator_topk_many_owned('
+    )
+    wrapper_start = ACCELERATOR.index(
+        '\nii42_status\nii42_semantic_accelerator_topk_many(',
+        owned_start,
+    )
+    owned = ACCELERATOR[owned_start:wrapper_start]
+    wrapper = ACCELERATOR[wrapper_start:]
+
+    assert 'ii42_semantic_accelerator_query_scratch_clear(scratch);' in owned
+    assert 'ii42_semantic_accelerator_query_scratch_clear_blocks(' in (
+        ACCELERATOR
+    )
+    assert 'ii42_semantic_accelerator_query_scratch_destroy(scratch);' in (
+        wrapper
+    )
 
 
 def test_preload_prioritizes_current_filter_pruning_metadata() -> None:

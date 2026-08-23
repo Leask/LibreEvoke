@@ -33,6 +33,85 @@ typedef struct ii42_semantic_accelerator_ranked_block
     float score;
 } ii42_semantic_accelerator_ranked_block;
 
+struct ii42_semantic_accelerator_query_scratch
+{
+    ii42_semantic_accelerator_query_term *query;
+    ii42_semantic_accelerator_query_term *selected;
+    ii42_semantic_accelerator_ranked_cluster *ranked;
+    uint8_t *visited;
+    ii42_topk_accumulator topk;
+    ii42_semantic_accelerator_block_ref *block_refs;
+    ii42_semantic_accelerator_ranked_block *ranked_blocks;
+    uint32_t *block_ref_counts;
+    uint32_t *block_ref_offsets;
+    uint32_t *block_ref_cursors;
+    float *block_scores;
+    uint8_t *block_visited;
+    ii42_topk_accumulator block_topk;
+};
+
+static void
+ii42_semantic_accelerator_query_scratch_clear_blocks(
+    ii42_semantic_accelerator_query_scratch *scratch
+)
+{
+    if (scratch == NULL)
+    {
+        return;
+    }
+    ii42_topk_accumulator_free(&scratch->block_topk);
+    free(scratch->block_visited);
+    free(scratch->block_scores);
+    free(scratch->block_ref_cursors);
+    free(scratch->block_ref_offsets);
+    free(scratch->block_ref_counts);
+    free(scratch->ranked_blocks);
+    free(scratch->block_refs);
+    scratch->block_visited = NULL;
+    scratch->block_scores = NULL;
+    scratch->block_ref_cursors = NULL;
+    scratch->block_ref_offsets = NULL;
+    scratch->block_ref_counts = NULL;
+    scratch->ranked_blocks = NULL;
+    scratch->block_refs = NULL;
+}
+
+static void
+ii42_semantic_accelerator_query_scratch_clear(
+    ii42_semantic_accelerator_query_scratch *scratch
+)
+{
+    if (scratch == NULL)
+    {
+        return;
+    }
+    ii42_semantic_accelerator_query_scratch_clear_blocks(scratch);
+    ii42_topk_accumulator_free(&scratch->topk);
+    free(scratch->visited);
+    free(scratch->ranked);
+    free(scratch->selected);
+    free(scratch->query);
+    scratch->visited = NULL;
+    scratch->ranked = NULL;
+    scratch->selected = NULL;
+    scratch->query = NULL;
+}
+
+ii42_semantic_accelerator_query_scratch *
+ii42_semantic_accelerator_query_scratch_create(void)
+{
+    return calloc(1, sizeof(ii42_semantic_accelerator_query_scratch));
+}
+
+void
+ii42_semantic_accelerator_query_scratch_destroy(
+    ii42_semantic_accelerator_query_scratch *scratch
+)
+{
+    ii42_semantic_accelerator_query_scratch_clear(scratch);
+    free(scratch);
+}
+
 static uint64_t
 ii42_semantic_accelerator_memory_add(
     uint64_t bytes,
@@ -1065,25 +1144,18 @@ ii42_semantic_accelerator_topk_blocks(
     void *score_context,
     ii42_topk_result *result_out,
     ii42_semantic_accelerator_stats *stats,
-    bool *supported_out
+    bool *supported_out,
+    ii42_semantic_accelerator_query_scratch *scratch
 )
 {
-    ii42_semantic_accelerator_block_ref *refs = NULL;
-    ii42_semantic_accelerator_ranked_block *ranked = NULL;
-    uint32_t *ref_counts = NULL;
-    uint32_t *ref_offsets = NULL;
-    uint32_t *ref_cursors = NULL;
-    float *block_scores = NULL;
-    uint8_t *visited = NULL;
-    ii42_topk_accumulator topk;
     uint32_t documents_per_block;
     uint32_t block_count;
     uint64_t total_refs = 0;
     uint64_t scratch_bytes = 0;
     ii42_status status = II42_OK;
 
-    memset(&topk, 0, sizeof(topk));
     *supported_out = false;
+    ii42_semantic_accelerator_query_scratch_clear_blocks(scratch);
     if (options->document_shift == 0 || options->document_shift > 30)
     {
         return II42_OK;
@@ -1093,13 +1165,31 @@ ii42_semantic_accelerator_topk_blocks(
         ((uint64_t) indexes[0]->document_count + documents_per_block - 1U) /
         documents_per_block
     );
-    ref_counts = calloc(block_count, sizeof(*ref_counts));
-    ref_offsets = calloc((size_t) block_count + 1U, sizeof(*ref_offsets));
-    ref_cursors = calloc(block_count, sizeof(*ref_cursors));
-    block_scores = calloc(block_count, sizeof(*block_scores));
-    ranked = calloc(block_count, sizeof(*ranked));
-    if (ref_counts == NULL || ref_offsets == NULL || ref_cursors == NULL ||
-        block_scores == NULL || ranked == NULL)
+    scratch->block_ref_counts = calloc(
+        block_count,
+        sizeof(*scratch->block_ref_counts)
+    );
+    scratch->block_ref_offsets = calloc(
+        (size_t) block_count + 1U,
+        sizeof(*scratch->block_ref_offsets)
+    );
+    scratch->block_ref_cursors = calloc(
+        block_count,
+        sizeof(*scratch->block_ref_cursors)
+    );
+    scratch->block_scores = calloc(
+        block_count,
+        sizeof(*scratch->block_scores)
+    );
+    scratch->ranked_blocks = calloc(
+        block_count,
+        sizeof(*scratch->ranked_blocks)
+    );
+    if (scratch->block_ref_counts == NULL ||
+        scratch->block_ref_offsets == NULL ||
+        scratch->block_ref_cursors == NULL ||
+        scratch->block_scores == NULL ||
+        scratch->ranked_blocks == NULL)
     {
         status = II42_ERR_NOMEM;
         goto cleanup;
@@ -1153,7 +1243,7 @@ ii42_semantic_accelerator_topk_blocks(
             block = first_document >> options->document_shift;
             if (block >= block_count ||
                 last_document >> options->document_shift != block ||
-                ref_counts[block] == UINT32_MAX)
+                scratch->block_ref_counts[block] == UINT32_MAX)
             {
                 goto cleanup;
             }
@@ -1169,12 +1259,13 @@ ii42_semantic_accelerator_topk_blocks(
                 status = II42_ERR_RANGE;
                 goto cleanup;
             }
-            block_scores[block] = block_scores[block] > FLT_MAX - score
+            scratch->block_scores[block] =
+                scratch->block_scores[block] > FLT_MAX - score
                 ? FLT_MAX
-                : block_scores[block] + score;
-            ref_counts[block]++;
+                : scratch->block_scores[block] + score;
+            scratch->block_ref_counts[block]++;
             total_refs++;
-            if (total_refs > SIZE_MAX / sizeof(*refs))
+            if (total_refs > SIZE_MAX / sizeof(*scratch->block_refs))
             {
                 status = II42_ERR_RANGE;
                 goto cleanup;
@@ -1185,23 +1276,30 @@ ii42_semantic_accelerator_topk_blocks(
     {
         goto cleanup;
     }
-    refs = malloc((size_t) total_refs * sizeof(*refs));
-    if (refs == NULL)
+    scratch->block_refs = malloc(
+        (size_t) total_refs * sizeof(*scratch->block_refs)
+    );
+    if (scratch->block_refs == NULL)
     {
         status = II42_ERR_NOMEM;
         goto cleanup;
     }
     for (uint32_t block = 0; block < block_count; block++)
     {
-        if (UINT32_MAX - ref_offsets[block] < ref_counts[block])
+        if (UINT32_MAX - scratch->block_ref_offsets[block] <
+            scratch->block_ref_counts[block])
         {
             status = II42_ERR_RANGE;
             goto cleanup;
         }
-        ref_offsets[block + 1U] = ref_offsets[block] + ref_counts[block];
-        ref_cursors[block] = ref_offsets[block];
-        ranked[block].block_id = block;
-        ranked[block].score = block_scores[block];
+        scratch->block_ref_offsets[block + 1U] =
+            scratch->block_ref_offsets[block] +
+            scratch->block_ref_counts[block];
+        scratch->block_ref_cursors[block] =
+            scratch->block_ref_offsets[block];
+        scratch->ranked_blocks[block].block_id = block;
+        scratch->ranked_blocks[block].score =
+            scratch->block_scores[block];
     }
     for (size_t selected_index = 0;
          selected_index < selected_count;
@@ -1239,24 +1337,30 @@ ii42_semantic_accelerator_topk_blocks(
             uint32_t first_document =
                 index->document_ids[cluster->first_document];
             uint32_t block = first_document >> options->document_shift;
-            uint32_t cursor = ref_cursors[block]++;
+            uint32_t cursor = scratch->block_ref_cursors[block]++;
 
-            refs[cursor].index = index;
-            refs[cursor].cluster = cluster;
+            scratch->block_refs[cursor].index = index;
+            scratch->block_refs[cursor].cluster = cluster;
         }
     }
-    qsort(ranked, block_count, sizeof(*ranked),
+    qsort(
+        scratch->ranked_blocks,
+        block_count,
+        sizeof(*scratch->ranked_blocks),
         ii42_semantic_accelerator_compare_block_score);
-    visited = calloc(
+    scratch->block_visited = calloc(
         ((size_t) indexes[0]->document_count + 7U) / 8U,
         1
     );
-    if (visited == NULL)
+    if (scratch->block_visited == NULL)
     {
         status = II42_ERR_NOMEM;
         goto cleanup;
     }
-    status = ii42_topk_accumulator_init(&topk, candidate_capacity);
+    status = ii42_topk_accumulator_init(
+        &scratch->block_topk,
+        candidate_capacity
+    );
     if (status != II42_OK)
     {
         goto cleanup;
@@ -1264,57 +1368,62 @@ ii42_semantic_accelerator_topk_blocks(
     scratch_bytes = ii42_semantic_accelerator_memory_add(
         scratch_bytes,
         block_count,
-        sizeof(*ref_counts) + sizeof(*ref_cursors) +
-            sizeof(*block_scores) + sizeof(*ranked)
+        sizeof(*scratch->block_ref_counts) +
+            sizeof(*scratch->block_ref_cursors) +
+            sizeof(*scratch->block_scores) +
+            sizeof(*scratch->ranked_blocks)
     );
     scratch_bytes = ii42_semantic_accelerator_memory_add(
         scratch_bytes,
         (uint64_t) block_count + 1U,
-        sizeof(*ref_offsets)
+        sizeof(*scratch->block_ref_offsets)
     );
     scratch_bytes = ii42_semantic_accelerator_memory_add(
         scratch_bytes,
         total_refs,
-        sizeof(*refs)
+        sizeof(*scratch->block_refs)
     );
     scratch_bytes = ii42_semantic_accelerator_memory_add(
         scratch_bytes,
         ((uint64_t) indexes[0]->document_count + 7U) / 8U,
-        sizeof(*visited)
+        sizeof(*scratch->block_visited)
     );
     scratch_bytes = ii42_semantic_accelerator_memory_add(
         scratch_bytes,
         candidate_capacity,
-        sizeof(*topk.heap)
+        sizeof(*scratch->block_topk.heap)
     );
     stats->query_scratch_peak_bytes = scratch_bytes;
     for (uint32_t ranked_index = 0;
          ranked_index < block_count;
          ranked_index++)
     {
-        uint32_t block = ranked[ranked_index].block_id;
+        uint32_t block =
+            scratch->ranked_blocks[ranked_index].block_id;
         bool skip;
 
-        if (ref_counts[block] == 0)
+        if (scratch->block_ref_counts[block] == 0)
         {
             continue;
         }
-        stats->clusters_considered += ref_counts[block];
-        skip = topk.len == topk.capacity &&
-            ranked[ranked_index].score <
-                options->heap_factor * topk.heap[0].score;
+        stats->clusters_considered +=
+            scratch->block_ref_counts[block];
+        skip = scratch->block_topk.len ==
+                scratch->block_topk.capacity &&
+            scratch->ranked_blocks[ranked_index].score <
+                options->heap_factor * scratch->block_topk.heap[0].score;
         if (skip)
         {
-            stats->clusters_skipped += ref_counts[block];
+            stats->clusters_skipped += scratch->block_ref_counts[block];
             continue;
         }
-        stats->clusters_opened += ref_counts[block];
-        for (uint32_t ref_index = ref_offsets[block];
-             ref_index < ref_offsets[block + 1U];
+        stats->clusters_opened += scratch->block_ref_counts[block];
+        for (uint32_t ref_index = scratch->block_ref_offsets[block];
+             ref_index < scratch->block_ref_offsets[block + 1U];
              ref_index++)
         {
             const ii42_semantic_accelerator_block_ref *ref =
-                &refs[ref_index];
+                &scratch->block_refs[ref_index];
 
             for (uint32_t document_offset = 0;
                  document_offset < ref->cluster->document_count;
@@ -1325,7 +1434,8 @@ ii42_semantic_accelerator_topk_blocks(
                 ];
                 uint8_t bit =
                     (uint8_t) (UINT8_C(1) << (document_id & 7U));
-                uint8_t *slot = &visited[document_id >> 3];
+                uint8_t *slot =
+                    &scratch->block_visited[document_id >> 3];
                 float score;
 
                 stats->document_refs_examined++;
@@ -1356,7 +1466,7 @@ ii42_semantic_accelerator_topk_blocks(
                 if (score > 0.0f)
                 {
                     status = ii42_topk_accumulator_offer(
-                        &topk,
+                        &scratch->block_topk,
                         score,
                         document_id,
                         document_id
@@ -1369,7 +1479,11 @@ ii42_semantic_accelerator_topk_blocks(
             }
         }
     }
-    status = ii42_topk_accumulator_finish(&topk, true, result_out);
+    status = ii42_topk_accumulator_finish(
+        &scratch->block_topk,
+        true,
+        result_out
+    );
     if (status == II42_OK)
     {
         uint64_t finish_bytes = ii42_semantic_accelerator_memory_add(
@@ -1395,19 +1509,12 @@ cleanup:
     {
         ii42_topk_result_free(result_out);
     }
-    ii42_topk_accumulator_free(&topk);
-    free(visited);
-    free(block_scores);
-    free(ref_cursors);
-    free(ref_offsets);
-    free(ref_counts);
-    free(ranked);
-    free(refs);
+    ii42_semantic_accelerator_query_scratch_clear_blocks(scratch);
     return status;
 }
 
 ii42_status
-ii42_semantic_accelerator_topk_many(
+ii42_semantic_accelerator_topk_many_owned(
     const ii42_semantic_accelerator_index *const *indexes,
     size_t index_count,
     const uint32_t *query_ids,
@@ -1418,14 +1525,10 @@ ii42_semantic_accelerator_topk_many(
     ii42_semantic_accelerator_score_cb score_document,
     void *score_context,
     ii42_topk_result *result_out,
-    ii42_semantic_accelerator_stats *stats_out
+    ii42_semantic_accelerator_stats *stats_out,
+    ii42_semantic_accelerator_query_scratch *scratch
 )
 {
-    ii42_semantic_accelerator_query_term *query = NULL;
-    ii42_semantic_accelerator_query_term *selected = NULL;
-    ii42_semantic_accelerator_ranked_cluster *ranked = NULL;
-    uint8_t *visited = NULL;
-    ii42_topk_accumulator topk;
     ii42_semantic_accelerator_stats stats;
     size_t unique_count = 0;
     size_t selected_count;
@@ -1437,8 +1540,12 @@ ii42_semantic_accelerator_topk_many(
     uint64_t source_root_checksum;
     ii42_status status = II42_OK;
 
-    memset(&topk, 0, sizeof(topk));
     memset(&stats, 0, sizeof(stats));
+    if (scratch == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    ii42_semantic_accelerator_query_scratch_clear(scratch);
     if (indexes == NULL || index_count == 0 || indexes[0] == NULL ||
         result_out == NULL || stats_out == NULL ||
         options == NULL || score_document == NULL ||
@@ -1477,15 +1584,17 @@ ii42_semantic_accelerator_topk_many(
     {
         return II42_OK;
     }
-    if (query_count > SIZE_MAX / sizeof(*query) ||
-        query_count > SIZE_MAX / sizeof(*selected))
+    if (query_count > SIZE_MAX / sizeof(*scratch->query) ||
+        query_count > SIZE_MAX / sizeof(*scratch->selected))
     {
         status = II42_ERR_RANGE;
         goto cleanup;
     }
-    query = malloc(query_count * sizeof(*query));
-    selected = malloc(query_count * sizeof(*selected));
-    if (query == NULL || selected == NULL)
+    scratch->query = malloc(query_count * sizeof(*scratch->query));
+    scratch->selected = malloc(
+        query_count * sizeof(*scratch->selected)
+    );
+    if (scratch->query == NULL || scratch->selected == NULL)
     {
         status = II42_ERR_NOMEM;
         goto cleanup;
@@ -1493,7 +1602,7 @@ ii42_semantic_accelerator_topk_many(
     outer_scratch_bytes = ii42_semantic_accelerator_memory_add(
         0,
         query_count,
-        sizeof(*query) + sizeof(*selected)
+        sizeof(*scratch->query) + sizeof(*scratch->selected)
     );
     stats.query_scratch_peak_bytes = outer_scratch_bytes;
     for (size_t index_position = 0;
@@ -1506,13 +1615,13 @@ ii42_semantic_accelerator_topk_many(
             status = II42_ERR_INVALID;
             goto cleanup;
         }
-        query[index_position].term_id = query_ids[index_position];
-        query[index_position].weight = query_weights[index_position];
+        scratch->query[index_position].term_id = query_ids[index_position];
+        scratch->query[index_position].weight = query_weights[index_position];
     }
     qsort(
-        query,
+        scratch->query,
         query_count,
-        sizeof(*query),
+        sizeof(*scratch->query),
         ii42_semantic_accelerator_compare_query_id
     );
     for (size_t index_position = 0;
@@ -1520,10 +1629,12 @@ ii42_semantic_accelerator_topk_many(
          index_position++)
     {
         if (unique_count > 0 &&
-            query[unique_count - 1U].term_id == query[index_position].term_id)
+            scratch->query[unique_count - 1U].term_id ==
+                scratch->query[index_position].term_id)
         {
-            query[unique_count - 1U].weight += query[index_position].weight;
-            if (!isfinite(query[unique_count - 1U].weight))
+            scratch->query[unique_count - 1U].weight +=
+                scratch->query[index_position].weight;
+            if (!isfinite(scratch->query[unique_count - 1U].weight))
             {
                 status = II42_ERR_RANGE;
                 goto cleanup;
@@ -1531,14 +1642,18 @@ ii42_semantic_accelerator_topk_many(
         }
         else
         {
-            query[unique_count++] = query[index_position];
+            scratch->query[unique_count++] = scratch->query[index_position];
         }
     }
-    memcpy(selected, query, unique_count * sizeof(*selected));
+    memcpy(
+        scratch->selected,
+        scratch->query,
+        unique_count * sizeof(*scratch->selected)
+    );
     qsort(
-        selected,
+        scratch->selected,
         unique_count,
-        sizeof(*selected),
+        sizeof(*scratch->selected),
         ii42_semantic_accelerator_compare_query_weight
     );
     selected_count = unique_count < options->query_cut
@@ -1563,9 +1678,9 @@ ii42_semantic_accelerator_topk_many(
         status = ii42_semantic_accelerator_topk_blocks(
             indexes,
             index_count,
-            query,
+            scratch->query,
             unique_count,
-            selected,
+            scratch->selected,
             selected_count,
             query_ids,
             query_weights,
@@ -1577,7 +1692,8 @@ ii42_semantic_accelerator_topk_many(
             score_context,
             result_out,
             &stats,
-            &block_major_supported
+            &block_major_supported,
+            scratch
         );
         if (status != II42_OK)
         {
@@ -1596,13 +1712,13 @@ ii42_semantic_accelerator_topk_many(
         stats.query_scratch_peak_bytes = outer_scratch_bytes;
     }
     visited_bytes = ((size_t) document_count + 7U) / 8U;
-    visited = calloc(visited_bytes, 1);
-    if (visited_bytes > 0 && visited == NULL)
+    scratch->visited = calloc(visited_bytes, 1);
+    if (visited_bytes > 0 && scratch->visited == NULL)
     {
         status = II42_ERR_NOMEM;
         goto cleanup;
     }
-    status = ii42_topk_accumulator_init(&topk, candidate_capacity);
+    status = ii42_topk_accumulator_init(&scratch->topk, candidate_capacity);
     if (status != II42_OK)
     {
         goto cleanup;
@@ -1621,7 +1737,7 @@ ii42_semantic_accelerator_topk_many(
         {
             term = ii42_semantic_accelerator_find_term(
                 indexes[index_position],
-                selected[selected_index].term_id
+                scratch->selected[selected_index].term_id
             );
             if (term != NULL)
             {
@@ -1629,20 +1745,21 @@ ii42_semantic_accelerator_topk_many(
                 break;
             }
         }
-        if (term == NULL || selected[selected_index].weight == 0.0f)
+        if (term == NULL ||
+            scratch->selected[selected_index].weight == 0.0f)
         {
             continue;
         }
         replacement = realloc(
-            ranked,
-            (size_t) term->cluster_count * sizeof(*ranked)
+            scratch->ranked,
+            (size_t) term->cluster_count * sizeof(*scratch->ranked)
         );
         if (term->cluster_count > 0 && replacement == NULL)
         {
             status = II42_ERR_NOMEM;
             goto cleanup;
         }
-        ranked = replacement;
+        scratch->ranked = replacement;
         ranked_capacity_peak = ranked_capacity_peak > term->cluster_count
             ? ranked_capacity_peak
             : term->cluster_count;
@@ -1650,30 +1767,31 @@ ii42_semantic_accelerator_topk_many(
         {
             uint32_t cluster_index = term->first_cluster + offset;
 
-            ranked[offset].cluster_index = cluster_index;
-            ranked[offset].score = ii42_semantic_accelerator_cluster_score(
+            scratch->ranked[offset].cluster_index = cluster_index;
+            scratch->ranked[offset].score =
+                ii42_semantic_accelerator_cluster_score(
                 index,
                 &index->clusters[cluster_index],
-                query,
+                scratch->query,
                 unique_count,
                 &stats
             );
         }
         qsort(
-            ranked,
+            scratch->ranked,
             term->cluster_count,
-            sizeof(*ranked),
+            sizeof(*scratch->ranked),
             ii42_semantic_accelerator_compare_cluster_score
         );
         for (uint32_t offset = 0; offset < term->cluster_count; offset++)
         {
             const ii42_semantic_accelerator_ranked_cluster *candidate =
-                &ranked[offset];
+                &scratch->ranked[offset];
             const ii42_semantic_accelerator_cluster *cluster =
                 &index->clusters[candidate->cluster_index];
-            bool skip = topk.len == topk.capacity &&
+            bool skip = scratch->topk.len == scratch->topk.capacity &&
                 candidate->score <
-                    options->heap_factor * topk.heap[0].score;
+                    options->heap_factor * scratch->topk.heap[0].score;
 
             stats.clusters_considered++;
             if (skip)
@@ -1690,7 +1808,7 @@ ii42_semantic_accelerator_topk_many(
                     cluster->first_document + document_offset
                 ];
                 uint8_t bit = (uint8_t) (UINT8_C(1) << (document_id & 7U));
-                uint8_t *slot = &visited[document_id >> 3];
+                uint8_t *slot = &scratch->visited[document_id >> 3];
                 float score;
 
                 stats.document_refs_examined++;
@@ -1721,7 +1839,7 @@ ii42_semantic_accelerator_topk_many(
                 if (score > 0.0f)
                 {
                     status = ii42_topk_accumulator_offer(
-                        &topk,
+                        &scratch->topk,
                         score,
                         document_id,
                         document_id
@@ -1734,7 +1852,11 @@ ii42_semantic_accelerator_topk_many(
             }
         }
     }
-    status = ii42_topk_accumulator_finish(&topk, true, result_out);
+    status = ii42_topk_accumulator_finish(
+        &scratch->topk,
+        true,
+        result_out
+    );
     if (status == II42_OK)
     {
         uint64_t scratch_bytes = outer_scratch_bytes;
@@ -1742,17 +1864,17 @@ ii42_semantic_accelerator_topk_many(
         scratch_bytes = ii42_semantic_accelerator_memory_add(
             scratch_bytes,
             visited_bytes,
-            sizeof(*visited)
+            sizeof(*scratch->visited)
         );
         scratch_bytes = ii42_semantic_accelerator_memory_add(
             scratch_bytes,
             candidate_capacity,
-            sizeof(*topk.heap)
+            sizeof(*scratch->topk.heap)
         );
         scratch_bytes = ii42_semantic_accelerator_memory_add(
             scratch_bytes,
             ranked_capacity_peak,
-            sizeof(*ranked)
+            sizeof(*scratch->ranked)
         );
         scratch_bytes = ii42_semantic_accelerator_memory_add(
             scratch_bytes,
@@ -1772,11 +1894,48 @@ cleanup:
     {
         ii42_topk_result_free(result_out);
     }
-    ii42_topk_accumulator_free(&topk);
-    free(visited);
-    free(ranked);
-    free(selected);
-    free(query);
+    ii42_semantic_accelerator_query_scratch_clear(scratch);
+    return status;
+}
+
+ii42_status
+ii42_semantic_accelerator_topk_many(
+    const ii42_semantic_accelerator_index *const *indexes,
+    size_t index_count,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_count,
+    size_t k,
+    const ii42_semantic_accelerator_options *options,
+    ii42_semantic_accelerator_score_cb score_document,
+    void *score_context,
+    ii42_topk_result *result_out,
+    ii42_semantic_accelerator_stats *stats_out
+)
+{
+    ii42_semantic_accelerator_query_scratch *scratch =
+        ii42_semantic_accelerator_query_scratch_create();
+    ii42_status status;
+
+    if (scratch == NULL)
+    {
+        return II42_ERR_NOMEM;
+    }
+    status = ii42_semantic_accelerator_topk_many_owned(
+        indexes,
+        index_count,
+        query_ids,
+        query_weights,
+        query_count,
+        k,
+        options,
+        score_document,
+        score_context,
+        result_out,
+        stats_out,
+        scratch
+    );
+    ii42_semantic_accelerator_query_scratch_destroy(scratch);
     return status;
 }
 

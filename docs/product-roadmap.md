@@ -203,11 +203,12 @@ must close the following items before CQ-3 through CQ-8 can complete:
   while linked L0 exists. Shadowed immutable TIDs must be rejected and only the
   bounded L0 projection may add replacement TIDs. A small mutation must not
   trigger materialization, hashing, and a full document-record scan.
-- [x] `CQ-6B`: score a converged immutable root with its eligible accelerator
-  while a bounded L0 projection is present, then merge L0 scores and suppress
+- [x] `CQ-6B`: score a converged immutable root with exact BMP while a bounded
+  L0 projection is present, then merge L0 scores and suppress
   shadowed/tombstoned root documents. Read-your-writes and filtered subset
-  semantics must remain exact; accelerator eligibility must not depend on L0
-  being empty.
+  semantics remain exact. The derived semantic accelerator intentionally stays
+  in `exact_fallback_l0` until maintenance republishes it; linked-L0 safety must
+  not be misreported as derived-accelerator eligibility.
 - [x] `CQ-3B`: replace corpus-sized residual candidate state with a bounded
   exact document-slot merge. A residual term no longer allocates and scans
   `float[document_count]`, or disables the accelerator above 16,777,216 slots.
@@ -227,6 +228,22 @@ must close the following items before CQ-3 through CQ-8 can complete:
 - [x] `CQ-3D`: make filtered zero-score completion bounded by `k`, including
   linked-L0 queries. It must not allocate, load, and sort every allowed
   document merely to fill a short result.
+- [ ] `CQ-3F`: qualify filtered-accelerator cancellation safety. The
+  implementation now binds outer directory/readers, helper top-k state, and
+  generic block-major/fallback scratch to one PostgreSQL statement-context
+  error/reset owner. This closes the discovered non-local-exit leak without
+  suppressing cancellation or changing route thresholds. Focused contracts,
+  native units, and the staged 64-gate lifecycle pass. The item remains open
+  until the same backend survives repeated full-root cancellation with a
+  bounded RSS plateau. The
+  `scripts/qualify_filtered_accelerator_cancel_rss.py` full-root gate requires
+  a live Linux PostgreSQL root and a representative filtered query, so it is a
+  qualification tool rather than a self-contained maturity-suite smoke.
+- [x] `CQ-3G`: make forward-route telemetry measure physical work rather than
+  planner estimates. Direct rows no longer pre-seed `chunk_reads` and then
+  count the same chunk again; transpose counts each chunk when it is actually
+  scored. Filtered top-k and transpose score scratch are included in the
+  statement-memory peak so CQ-3A cannot select a route from understated cost.
 - [x] `CQ-7A`: account for or reuse every visibility retry. Repeated rank-limit
   attempts must be visible in trace work and must not silently repeat an entire
   global scorer under stale/dead tuple pressure.
@@ -235,7 +252,9 @@ must close the following items before CQ-3 through CQ-8 can complete:
   behavior.
 
 The completed implementation slices are `CQ-6A`, `CQ-6B`, `CQ-3B`, `CQ-3D`,
-`CQ-7A`, and `CQ-8A`. The bounded `CQ-3E` implementation is also complete, but
+`CQ-3F`, `CQ-3G`, `CQ-7A`, and `CQ-8A`. `CQ-3F` remains an open qualification
+item because repeated-cancel RSS requires the in-progress full root. The
+bounded `CQ-3E` implementation is also complete, but
 its full-root RSS qualification remains open. The remaining critical order is
 now: finish the permanent
 full-root build; qualify `CQ-3A` and the existing bounded `CQ-3B` on that one
