@@ -1722,6 +1722,29 @@ both 10% and 50% routes still examine about 6.01 million query postings. The
 next broad-filter improvement must reduce that traversal or prove a cheaper
 same-root block-major route rather than adding another selectivity threshold.
 
+A same-root filter-aware prefix candidate now rejects documents outside the
+allowed set before reading their forward rows. It does not add a publication
+artifact, change the route thresholds, or alter direct, transpose, exact-BMP,
+or unfiltered execution. On the permanent 7.79-million-document PubMed root,
+the 10% filter reduced forward bytes from 589,407,818 to 81,989,146 and forward
+row reads from 68,053 to 6,679. Warm p50 fell from 1,175.890 ms to 554.284 ms,
+a 52.9% reduction. The 50% filter reduced forward bytes from 206,440,074 to
+115,582,466, but p50 fell only from 1,046.261 ms to 985.409 ms because both
+routes still examined 6,011,014 prefix postings. The 0.6% direct route and the
+unfiltered accelerator remained statistically unchanged. The complete forced
+exact comparison returned the same 50 document ordinals and score bits for all
+four filters, retained an identical generation and relation size, passed the
+memory plateau gates, and left the production postmaster and host binaries
+unchanged. The evidence is in
+`/data/ii42-builds/cq3-full-filter-aware-ab`; the candidate binary SHA-256 is
+`6d47852a5e080aa1e5b254dcb46811d8bb2181012cc0c156278ed699c4ff701b`.
+
+The candidate therefore closes the erroneous forward-row work in ranked-prefix
+execution and is retained. It does not close the broad-filter SLO. The next
+slice must reduce the fixed prefix posting traversal or select a cheaper
+same-root physical route from measured term/block work; another allowed-count
+threshold is not sufficient.
+
 A live four-session, two-wave smoke against Shadow's small system-chunk scope
 completed all eight requests with zero predicate violations and no residual
 benchmark sessions. Every backend selected `accelerator_block_major`; warm p50

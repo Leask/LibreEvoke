@@ -8421,6 +8421,7 @@ typedef struct ii42_page_query_forward_score_context
     Relation index_relation;
     const ii42_segment_query_context *query_context;
     const ii42_semantic_accelerator_directory *directory;
+    const ii42_page_query_filter *candidate_filter;
     ii42_semantic_forward_chunk chunk;
     ii42_segment_forward_row_reader row_reader;
     ii42_segment_forward_transpose_reader transpose_reader;
@@ -9940,6 +9941,14 @@ ii42_page_query_score_forward_document(
     {
         return II42_ERR_INVALID;
     }
+    if (score_context->candidate_filter != NULL &&
+        !ii42_page_query_document_allowed(
+            score_context->candidate_filter,
+            document_id))
+    {
+        *score_out = 0.0f;
+        return II42_OK;
+    }
     if (score_context->direct_rows)
     {
         uint64 postings_examined = 0;
@@ -10622,6 +10631,7 @@ ii42_page_query_try_semantic_accelerator(
     const ii42_segment_query_context *context,
     const ii42_page_query_l0_projection *projection,
     const ii42_page_query_filter *filter,
+    const ii42_page_query_filter *candidate_filter,
     const uint32 *query_ids,
     const float *query_weights,
     size_t query_len,
@@ -10905,6 +10915,7 @@ ii42_page_query_try_semantic_accelerator(
                         context,
                         projection,
                         NULL,
+                        filter,
                         query_ids,
                         query_weights,
                         query_len,
@@ -11200,6 +11211,7 @@ ii42_page_query_try_semantic_accelerator(
         }
     }
     resources->score_context.base_score = (float) base_score;
+    resources->score_context.candidate_filter = candidate_filter;
     if (resources->index_count == 0)
     {
         stats->semantic_accelerator_fallback = true;
@@ -12093,6 +12105,7 @@ ii42_page_query_positive_topk_filtered(
             context,
             projection,
             filter,
+            NULL,
             query_ids,
             query_weights,
             query_len,

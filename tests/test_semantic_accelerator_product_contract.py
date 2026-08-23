@@ -168,6 +168,35 @@ def test_broad_filter_prefix_uses_same_root_physical_cost_admission() -> None:
     ]
 
 
+def test_ranked_prefix_filters_before_forward_row_scoring() -> None:
+    score_start = PAGE_QUERY.index(
+        'ii42_page_query_score_forward_document(',
+    )
+    score_end = PAGE_QUERY.index(
+        'ii42_page_query_accelerator_result_contains(',
+        score_start,
+    )
+    scorer = PAGE_QUERY[score_start:score_end]
+    direct_row = scorer.index(
+        'if (score_context->direct_rows)',
+    )
+    candidate_filter = scorer.index(
+        'if (score_context->candidate_filter != NULL &&',
+    )
+
+    assert candidate_filter < direct_row
+    assert 'ii42_page_query_document_allowed(' in scorer[
+        candidate_filter:direct_row
+    ]
+    assert '*score_out = 0.0f;' in scorer[candidate_filter:direct_row]
+    assert 'resources->score_context.candidate_filter = candidate_filter;' in (
+        PAGE_QUERY
+    )
+    assert 'NULL,\n                        filter,\n                        query_ids,' in (
+        PAGE_QUERY
+    )
+
+
 def test_filtered_direct_rows_buffer_multi_row_chunks() -> None:
     assert (
         '#define II42_PAGE_QUERY_EXACT_ROWS_PER_FORWARD_CHUNK '
