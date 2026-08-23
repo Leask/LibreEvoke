@@ -314,7 +314,13 @@ document-major forward rows; chunks containing multiple allowed documents load
 one row-offset directory and reuse one-block row windows instead of issuing
 two tiny random reads per document. Broader subsets use the forward-transposed
 route so query terms are scored without walking every allowed row. The
-decision uses only allowed-document density per immutable forward chunk.
+decision compares allowed-document locality per immutable forward chunk. It
+also accounts for the transpose stream of one int8 lane per active document and
+query term: when that stream exceeds the bounded statement-work budget, direct
+rows win only if their estimated logical work remains within the same order of
+magnitude. This prevents a large root from choosing a physically wide
+transpose solely because its document-count estimate is slightly lower, while
+small and genuinely broad subsets retain contiguous transpose access.
 For a large cold subset, the document-major route submits bounded PostgreSQL
 AIO prefetch batches for the exact forward-row metadata and payload pages it is
 about to score. If those pages are already resident, no payload prefetch is

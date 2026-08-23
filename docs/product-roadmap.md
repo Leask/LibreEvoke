@@ -1892,6 +1892,41 @@ predicate construction. This qualifies bounded concurrency on the medium
 root; it does not replace the named Commons production matrix or solve the
 larger allowed-block elimination problem.
 
+The full-root route audit then isolated a second cost-model defect inside the
+complete-probe branch. The old direct-versus-transpose planner compared only
+document/chunk counts. It ignored the physical transpose stream: one int8 lane
+per active forward document and query term. On the 7.79-million-document root,
+the 46,748-document filter therefore selected transpose even though its
+estimated 187--220 MiB lane stream exceeded the 64 MiB statement-work budget.
+The planner now retains the existing locality estimate but prefers direct rows
+when that lane budget is exceeded and direct logical work is no more than twice
+the transpose work. This is an exact physical-route choice, not a result or
+dataset threshold.
+
+A same-binary full-root A/B over three query shapes returned all 150 top-50
+document ordinals and score bits identically. Automatic p50 changed from
+458.1 to 308.2 ms for `cancer`, 427.7 to 328.0 ms for `graph`, and 469.9 to
+326.2 ms for `protein`, a 23.3--32.7% reduction from the recorded panels.
+Independent randomized pgbench waves reduced average latency from 502.9 to
+335.2 ms at c1, 633.1 to 545.5 ms at c4, and 697.1 to 545.6 ms at c8, with no
+failed requests. After excluding the first transaction in each session, warm
+p50 changed from 466.4 to 348.5 ms at c1, 701.5 to 580.8 ms at c4, and 643.8
+to 510.2 ms at c8; warm p95 changed from 508.9 to 359.4 ms, 908.9 to 596.9 ms,
+and 753.9 to 554.3 ms respectively. The concurrent p50 values are improved but
+still do not close the 500 ms CQ-7 gate. The 500,000-document 5,000-row
+controls remained on transpose at 19--21 ms because their estimated lane
+streams were only 22--27 MiB. Ten- and fifty-percent full-root filters still
+exceeded the bounded TID probe and retained ranked-prefix execution.
+
+Deleting the exact filtered scorer's bounded super-reference cache was also
+tested and rejected. It saved about 17 MiB of statement memory but repeated
+page-native record searches made the same exact route 3.16 times slower while
+changing zero results. A future direct block-to-record locator would therefore
+require a same-root format change; removing the cache is not a valid query-only
+optimization. These experiments qualify the new complete-probe route planner,
+but they do not replace the named Commons production matrix or the remaining
+scope-backed block-elimination work.
+
 A live four-session, two-wave smoke against Shadow's small system-chunk scope
 completed all eight requests with zero predicate violations and no residual
 benchmark sessions. Every backend selected `accelerator_block_major`; warm p50

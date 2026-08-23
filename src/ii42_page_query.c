@@ -9517,6 +9517,9 @@ ii42_page_query_accumulate_residual_candidates_exact(
 
 #define II42_PAGE_QUERY_EXACT_ROWS_PER_FORWARD_CHUNK UINT32_C(1)
 #define II42_PAGE_QUERY_EXACT_DATA_ROWS_PER_FORWARD_CHUNK UINT32_C(32)
+#define II42_PAGE_QUERY_FILTER_TRANSPOSE_LANE_BUDGET \
+    II42_PAGE_QUERY_TERM_AT_A_TIME_LIMIT
+#define II42_PAGE_QUERY_FILTER_TRANSPOSE_NEAR_WORK_RATIO UINT64_C(2)
 #define II42_PAGE_QUERY_FILTER_PREFETCH_MIN_DOCUMENTS UINT64_C(1024)
 #define II42_PAGE_QUERY_FILTER_PREFETCH_BATCH_DOCUMENTS UINT32_C(1024)
 #define II42_PAGE_QUERY_FILTER_PREFIX_MAX_K ((size_t) 1024)
@@ -9721,16 +9724,22 @@ ii42_page_query_prefer_direct_forward_rows(
     const ii42_page_query_filter *filter,
     const ii42_semantic_accelerator_directory *directory,
     uint64 active_forward_document_count,
+    size_t query_term_count,
     uint64 *direct_work_out,
-    uint64 *transpose_work_out
+    uint64 *transpose_work_out,
+    uint64 *transpose_lane_bytes_out,
+    bool *transpose_budget_exceeded_out
 )
 {
     uint64 documents_per_chunk;
     uint64 direct_row_work_factor;
     uint64 direct_work;
+    uint64 transpose_lane_bytes;
+    uint64 near_direct_limit;
 
     if (filter == NULL || directory == NULL || direct_work_out == NULL ||
-        transpose_work_out == NULL ||
+        transpose_work_out == NULL || transpose_lane_bytes_out == NULL ||
+        transpose_budget_exceeded_out == NULL || query_term_count == 0 ||
         directory->forward_document_shift == 0 ||
         directory->forward_document_shift >= 32 ||
         active_forward_document_count == 0)
@@ -9758,8 +9767,29 @@ ii42_page_query_prefer_direct_forward_rows(
     );
     *direct_work_out = direct_work;
     *transpose_work_out = active_forward_document_count;
-    /* At equal estimated work, transpose wins on contiguous access. */
-    return direct_work < active_forward_document_count;
+    transpose_lane_bytes = ii42_u64_saturating_mul(
+        active_forward_document_count,
+        (uint64) query_term_count * sizeof(int8)
+    );
+    *transpose_lane_bytes_out = transpose_lane_bytes;
+    *transpose_budget_exceeded_out =
+        transpose_lane_bytes >
+            II42_PAGE_QUERY_FILTER_TRANSPOSE_LANE_BUDGET;
+
+    /*
+     * The transposed executor reads one int8 lane per active document for a
+     * dense query term. At large-root scale that physical stream can exceed
+     * the bounded query-work budget even when its document estimate is lower.
+     * Prefer direct rows only while their logical work remains within the
+     * same order of magnitude; broad filters still select transpose.
+     */
+    near_direct_limit = ii42_u64_saturating_mul(
+        active_forward_document_count,
+        II42_PAGE_QUERY_FILTER_TRANSPOSE_NEAR_WORK_RATIO
+    );
+    return direct_work < active_forward_document_count ||
+        (*transpose_budget_exceeded_out &&
+         direct_work <= near_direct_limit);
 }
 
 static uint64
@@ -10693,6 +10723,8 @@ ii42_page_query_try_semantic_accelerator(
     uint64 active_forward_document_count = 0;
     uint64 direct_forward_work = 0;
     uint64 transpose_forward_work = 0;
+    uint64 transpose_forward_lane_bytes = 0;
+    bool transpose_forward_budget_exceeded = false;
     ii42_status status = II42_OK;
     ii42_page_query_accelerator_cleanup *resources;
 
@@ -10887,11 +10919,20 @@ ii42_page_query_try_semantic_accelerator(
                         filter,
                         &resources->directory,
                         active_forward_document_count,
+                        term_count,
                         &direct_forward_work,
-                        &transpose_forward_work
+                        &transpose_forward_work,
+                        &transpose_forward_lane_bytes,
+                        &transpose_forward_budget_exceeded
                     );
             }
         }
+        stats->filtered_forward_direct_work = direct_forward_work;
+        stats->filtered_forward_transpose_work = transpose_forward_work;
+        stats->filtered_forward_transpose_lane_bytes =
+            transpose_forward_lane_bytes;
+        stats->filtered_forward_transpose_budget_exceeded =
+            transpose_forward_budget_exceeded;
         if (ii42_test_filtered_forward_route ==
             II42_FILTERED_FORWARD_ROUTE_DIRECT)
         {

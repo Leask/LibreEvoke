@@ -44690,6 +44690,18 @@ ii42_am_page_native_stats_accumulate(
         total->accelerator_forward_bytes,
         attempt->accelerator_forward_bytes
     );
+    total->filtered_forward_direct_work = Max(
+        total->filtered_forward_direct_work,
+        attempt->filtered_forward_direct_work
+    );
+    total->filtered_forward_transpose_work = Max(
+        total->filtered_forward_transpose_work,
+        attempt->filtered_forward_transpose_work
+    );
+    total->filtered_forward_transpose_lane_bytes = Max(
+        total->filtered_forward_transpose_lane_bytes,
+        attempt->filtered_forward_transpose_lane_bytes
+    );
     if (attempt->semantic_accelerator_query_bytes >
         total->semantic_accelerator_query_bytes)
     {
@@ -44896,6 +44908,9 @@ ii42_am_page_native_stats_accumulate(
     total->semantic_accelerator_forward_transposed =
         total->semantic_accelerator_forward_transposed ||
         attempt->semantic_accelerator_forward_transposed;
+    total->filtered_forward_transpose_budget_exceeded =
+        total->filtered_forward_transpose_budget_exceeded ||
+        attempt->filtered_forward_transpose_budget_exceeded;
     total->ranked_prefix_query_path =
         total->ranked_prefix_query_path ||
         attempt->ranked_prefix_query_path;
@@ -47589,6 +47604,11 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
         "\"accelerator_forward_postings_examined\":\""
             UINT64_FORMAT "\","
         "\"accelerator_forward_bytes\":\"" UINT64_FORMAT "\","
+        "\"filtered_forward_direct_work\":\"" UINT64_FORMAT "\","
+        "\"filtered_forward_transpose_work\":\"" UINT64_FORMAT "\","
+        "\"filtered_forward_transpose_lane_bytes\":\""
+            UINT64_FORMAT "\","
+        "\"filtered_forward_transpose_budget_exceeded\":%s,"
         "\"semantic_accelerator_query_bytes\":\""
             UINT64_FORMAT "\","
         "\"accelerator_owned_index_bytes\":\""
@@ -47693,6 +47713,16 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
         ii42_am_last_semantic_query_trace.query
             .accelerator_forward_postings_examined,
         ii42_am_last_semantic_query_trace.query.accelerator_forward_bytes,
+        ii42_am_last_semantic_query_trace.query
+            .filtered_forward_direct_work,
+        ii42_am_last_semantic_query_trace.query
+            .filtered_forward_transpose_work,
+        ii42_am_last_semantic_query_trace.query
+            .filtered_forward_transpose_lane_bytes,
+        ii42_am_last_semantic_query_trace.query
+            .filtered_forward_transpose_budget_exceeded
+                ? "true"
+                : "false",
         ii42_am_last_semantic_query_trace.query
             .semantic_accelerator_query_bytes,
         ii42_am_last_semantic_query_trace.query

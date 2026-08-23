@@ -221,6 +221,40 @@ def test_filtered_direct_rows_buffer_multi_row_chunks() -> None:
     ) in SEGMENT_PAGES
 
 
+def test_filtered_forward_planner_accounts_for_transpose_lane_work() -> None:
+    assert (
+        '#define II42_PAGE_QUERY_FILTER_TRANSPOSE_LANE_BUDGET '
+        '\\\n    II42_PAGE_QUERY_TERM_AT_A_TIME_LIMIT'
+    ) in PAGE_QUERY
+    assert (
+        '#define II42_PAGE_QUERY_FILTER_TRANSPOSE_NEAR_WORK_RATIO '
+        'UINT64_C(2)'
+    ) in PAGE_QUERY
+    planner_start = PAGE_QUERY.index(
+        'ii42_page_query_prefer_direct_forward_rows('
+    )
+    planner_end = PAGE_QUERY.index(
+        '\nstatic uint64\nii42_page_query_counter_delta',
+        planner_start,
+    )
+    planner = PAGE_QUERY[planner_start:planner_end]
+
+    assert 'size_t query_term_count' in planner
+    assert 'active_forward_document_count,\n        (uint64) ' in planner
+    assert 'query_term_count * sizeof(int8)' in planner
+    assert 'transpose_lane_bytes >' in planner
+    assert 'direct_work <= near_direct_limit' in planner
+
+    am = (ROOT / 'src' / 'ii42_am.c').read_text(encoding='utf-8')
+    for field in (
+        'filtered_forward_direct_work',
+        'filtered_forward_transpose_work',
+        'filtered_forward_transpose_lane_bytes',
+        'filtered_forward_transpose_budget_exceeded',
+    ):
+        assert f'\\"{field}\\"' in am
+
+
 def test_filtered_cold_rows_use_bounded_same_root_prefetch() -> None:
     for required in (
         '#define II42_PAGE_QUERY_FILTER_PREFETCH_MIN_DOCUMENTS '
