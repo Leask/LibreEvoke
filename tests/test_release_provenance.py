@@ -34,6 +34,9 @@ def test_release_zip_carries_project_and_runtime_licenses() -> None:
     assert 'ONNXRUNTIME-LICENSE' in script
     assert 'MODEL-LICENSE' in script
     assert 'MILESTONE-MODEL-NOTICE' in script
+    assert '${runtime_prefix}/share/licenses/onnxruntime/LICENSE' in script
+    assert '${runtime_prefix}/LICENSE' in script
+    assert '${runtime_prefix}/LICENSE.txt' in script
 
 
 def test_release_builders_require_locked_milestone_model() -> None:

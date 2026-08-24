@@ -190,9 +190,19 @@ mkdir -p "$model_stage_dir"
 cp -R "${model_checkout}/." "$model_stage_dir/"
 chmod -R a+rX "$model_stage_dir"
 runtime_prefix="$(pkg-config --variable=prefix libonnxruntime)"
-runtime_license="${runtime_prefix}/share/licenses/onnxruntime/LICENSE"
-if [ ! -f "$runtime_license" ]; then
-    echo "ONNX Runtime license was not found: ${runtime_license}" >&2
+runtime_license=''
+for candidate in \
+    "${runtime_prefix}/share/licenses/onnxruntime/LICENSE" \
+    "${runtime_prefix}/LICENSE" \
+    "${runtime_prefix}/LICENSE.txt"
+do
+    if [ -f "$candidate" ]; then
+        runtime_license="$candidate"
+        break
+    fi
+done
+if [ -z "$runtime_license" ]; then
+    echo "ONNX Runtime license was not found under ${runtime_prefix}" >&2
     exit 1
 fi
 cp "$runtime_license" "${stage_dir}/LICENSES/ONNXRUNTIME-LICENSE"
