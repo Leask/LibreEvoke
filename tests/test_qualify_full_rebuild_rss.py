@@ -48,3 +48,62 @@ def test_qualification_preserves_psql_failure() -> None:
     errors = MODULE.qualification_errors(3, None, None)
 
     assert errors == ['psql exited with status 3']
+
+
+def test_memory_qualification_accepts_bounded_rss_without_swap() -> None:
+    observed, errors = MODULE.memory_qualification(
+        {
+            'ii42 build: heap scan': {
+                'status_VmHWM_bytes': 512 * 1024 * 1024,
+                'status_VmSwap_bytes': 0,
+            },
+            'ii42 build: segment publish': {
+                'status_VmHWM_bytes': 768 * 1024 * 1024,
+                'smaps_Swap_bytes': 0,
+            },
+        },
+        1024 * 1024 * 1024,
+        0,
+    )
+
+    assert observed == {
+        'peak_rss_bytes': 768 * 1024 * 1024,
+        'peak_swap_bytes': 0,
+    }
+    assert errors == []
+
+
+def test_memory_qualification_rejects_rss_or_swap_over_limit() -> None:
+    observed, errors = MODULE.memory_qualification(
+        {
+            'ii42 build: COW publish': {
+                'status_VmHWM_bytes': 2 * 1024 * 1024 * 1024,
+                'status_VmSwap_bytes': 4096,
+            },
+        },
+        1024 * 1024 * 1024,
+        0,
+    )
+
+    assert observed == {
+        'peak_rss_bytes': 2 * 1024 * 1024 * 1024,
+        'peak_swap_bytes': 4096,
+    }
+    assert errors == [
+        'full rebuild peak RSS exceeds limit: '
+        '2147483648 > 1073741824 bytes',
+        'full rebuild peak swap exceeds limit: 4096 > 0 bytes',
+    ]
+
+
+def test_memory_qualification_rejects_missing_telemetry() -> None:
+    observed, errors = MODULE.memory_qualification({}, 1024, 0)
+
+    assert observed == {
+        'peak_rss_bytes': None,
+        'peak_swap_bytes': None,
+    }
+    assert errors == [
+        'full rebuild RSS telemetry is missing',
+        'full rebuild swap telemetry is missing',
+    ]

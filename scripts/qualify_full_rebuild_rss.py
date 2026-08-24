@@ -31,6 +31,8 @@ SMAPS_KEYS = {
     'Private_Dirty',
     'Swap',
 }
+DEFAULT_MAX_RSS_MIB = 32 * 1024
+DEFAULT_MAX_SWAP_MIB = 0
 
 
 def parse_args() -> argparse.Namespace:
@@ -52,6 +54,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--index')
     parser.add_argument('--sample-interval', type=float, default=1.0)
     parser.add_argument('--record-interval', type=float, default=30.0)
+    parser.add_argument(
+        '--max-rss-mib',
+        type=float,
+        default=DEFAULT_MAX_RSS_MIB,
+    )
+    parser.add_argument(
+        '--max-swap-mib',
+        type=float,
+        default=DEFAULT_MAX_SWAP_MIB,
+    )
     return parser.parse_args()
 
 
@@ -237,6 +249,54 @@ def qualification_errors(
     return errors
 
 
+def peak_memory_metric(
+    peaks: dict[str, dict[str, int]],
+    keys: tuple[str, ...],
+) -> int | None:
+    values = [
+        memory[key]
+        for memory in peaks.values()
+        for key in keys
+        if key in memory
+    ]
+    return max(values) if values else None
+
+
+def memory_qualification(
+    peaks: dict[str, dict[str, int]],
+    max_rss_bytes: int,
+    max_swap_bytes: int,
+) -> tuple[dict[str, int | None], list[str]]:
+    peak_rss = peak_memory_metric(
+        peaks,
+        ('status_VmHWM_bytes', 'smaps_Rss_bytes'),
+    )
+    peak_swap = peak_memory_metric(
+        peaks,
+        ('status_VmSwap_bytes', 'smaps_Swap_bytes'),
+    )
+    observed = {
+        'peak_rss_bytes': peak_rss,
+        'peak_swap_bytes': peak_swap,
+    }
+    errors: list[str] = []
+    if peak_rss is None:
+        errors.append('full rebuild RSS telemetry is missing')
+    elif peak_rss > max_rss_bytes:
+        errors.append(
+            'full rebuild peak RSS exceeds limit: '
+            f'{peak_rss} > {max_rss_bytes} bytes'
+        )
+    if peak_swap is None:
+        errors.append('full rebuild swap telemetry is missing')
+    elif peak_swap > max_swap_bytes:
+        errors.append(
+            'full rebuild peak swap exceeds limit: '
+            f'{peak_swap} > {max_swap_bytes} bytes'
+        )
+    return observed, errors
+
+
 def psql_command(args: argparse.Namespace) -> list[str]:
     return [
         str(args.psql),
@@ -260,8 +320,13 @@ def main() -> int:
     args = parse_args()
     if args.sample_interval <= 0 or args.record_interval <= 0:
         raise ValueError('sampling intervals must be positive')
+    if args.max_rss_mib < 0 or args.max_swap_mib < 0:
+        raise ValueError('memory limits must be nonnegative')
     if not args.sql_file.is_file():
         raise FileNotFoundError(args.sql_file)
+
+    max_rss_bytes = int(args.max_rss_mib * 1024 * 1024)
+    max_swap_bytes = int(args.max_swap_mib * 1024 * 1024)
 
     stdout_path = args.output.with_suffix(f'{args.output.suffix}.stdout')
     stderr_path = args.output.with_suffix(f'{args.output.suffix}.stderr')
@@ -275,6 +340,10 @@ def main() -> int:
         'database': args.database,
         'host': args.host,
         'index': args.index,
+        'memory_limits': {
+            'max_rss_bytes': max_rss_bytes,
+            'max_swap_bytes': max_swap_bytes,
+        },
         'phase_peaks': {},
         'port': args.port,
         'sample_count': 0,
@@ -344,6 +413,13 @@ def main() -> int:
             args.index,
             catalog,
         )
+        memory_observed, memory_errors = memory_qualification(
+            result['phase_peaks'],
+            max_rss_bytes,
+            max_swap_bytes,
+        )
+        result['memory_observed'] = memory_observed
+        errors.extend(memory_errors)
         result['qualification_errors'] = errors
         result['qualified'] = not errors
         result['returncode'] = process_returncode if process_returncode else (
