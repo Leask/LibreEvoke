@@ -2977,6 +2977,24 @@ proves that the catalog-derived transition preserves current topology. It is
 rehearsal evidence only: the destructive rollout must regenerate and compare
 a fresh inventory immediately before package/catalog replacement.
 
+Equivalent read-only rehearsals bound Elm and macOS. Elm's inventory is
+`/home/leask/ii42-builds/ii42-release-98bb9661/cq8-elm-inventory-preflight.json`,
+SHA-256
+`1009d8159bbed8ed19cf44ad496c1a2fc8513d670347c43726c97d3da43e0a61`.
+All 12 roots are valid, ready, and live and map to `reindex_current_sae`, but
+three are transition artifacts: the arXiv `legacy`, CA `current_next`, and
+PubMed `scope_next` roots. CQ-8 must retain nine stable product names, carry
+forward the reviewed scope/filter topology, and remove those three transition
+roots after the stable-name matrix passes. It must not blindly rebuild all 12
+names as independent product roots.
+
+The macOS inventory is
+`/Volumes/Betty/Tmp/ii42-cq8-macos-inventory-98bb9661.json`, SHA-256
+`63ca28fe359c44bcc7b9fa3c3d9875a9d11d5291c3611a8620b5fe2938c55929`.
+The `ii_dev` product catalog contains no roots; all 19 valid roots are research
+indexes in `postgres`. Recreate the empty `ii_dev` product catalog from the
+current package, but keep the research roots outside automatic CQ-8 migration.
+
 The destructive rebuild runner now also reads the sole pinned runtime version
 from `packaging/onnxruntime.version` and requires both the matching compile-time
 ORT API and the matching linked runtime probe before touching a semantic index.
