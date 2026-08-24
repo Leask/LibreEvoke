@@ -2988,6 +2988,18 @@ forward the reviewed scope/filter topology, and remove those three transition
 roots after the stable-name matrix passes. It must not blindly rebuild all 12
 names as independent product roots.
 
+The table/key comparison also fixes Elm's target topology without inventing
+an II42-specific migration rule. Relative to the qualified Shadow shape, Elm
+must add `organizations` to the arXiv INCLUDE set, the corresponding document
+ID to each CA/TX/WA chunk root, and the three generated date-bound columns to
+PubMed's existing four-column scope. Commons already owns these definitions in
+`scripts/prepare_commons_ii42_filter_schema.sql` and
+`scripts/prepare_commons_ii42_scope_indexes.sql`; its focused schema-contract
+suite passes 5/5. CQ-8 must run that application schema preparation before
+building current II42 candidates, validate them, and then promote the nine
+stable names. The generic rebuild runner remains responsible for preserving
+catalog topology, not for synthesizing application columns.
+
 The macOS inventory is
 `/Volumes/Betty/Tmp/ii42-cq8-macos-inventory-98bb9661.json`, SHA-256
 `63ca28fe359c44bcc7b9fa3c3d9875a9d11d5291c3611a8620b5fe2938c55929`.
