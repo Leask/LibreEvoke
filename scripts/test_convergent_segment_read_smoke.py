@@ -232,6 +232,44 @@ def connect(socket_dir: Path, port: int) -> psycopg.Connection[Any]:
     )
 
 
+def quiesce_background_maintenance(
+    connection: psycopg.Connection[Any],
+) -> list[dict[str, int]]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "ALTER SYSTEM SET ii42.maintenance_worker_limit = '0'"
+        )
+        cursor.execute('SELECT pg_reload_conf()')
+        if cursor.fetchone()[0] is not True:
+            raise AssertionError('could not reload maintenance worker limit')
+
+    observations: list[dict[str, int]] = []
+    deadline = time.monotonic() + 15.0
+    while True:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SELECT '
+                "current_setting('ii42.maintenance_worker_limit')::int, "
+                'count(*) FILTER ('
+                "WHERE backend_type = 'ii42 background') "
+                'FROM pg_stat_activity'
+            )
+            worker_limit, active_workers = cursor.fetchone()
+        observation = {
+            'worker_limit': int(worker_limit),
+            'active_workers': int(active_workers),
+        }
+        observations.append(observation)
+        if worker_limit == 0 and active_workers == 0:
+            return observations
+        if time.monotonic() >= deadline:
+            raise AssertionError(
+                'background maintenance did not quiesce: '
+                f'{observations}'
+            )
+        time.sleep(0.05)
+
+
 def create_page_native_reference_index(cursor: Any, statement: str) -> None:
     cursor.execute(statement)
 
@@ -1686,7 +1724,9 @@ def exercise_fixed_live_set_churn(
                 )
                 cursor.execute('VACUUM parity.fixed_churn_docs')
 
-            for _ in range(32):
+            converged = False
+            maintenance_deadline = time.monotonic() + 15.0
+            for _ in range(320):
                 result = try_maintain(connection, v3_index)
                 maintenance.append(result)
                 fields = maintenance_result_fields(result)
@@ -1705,12 +1745,16 @@ def exercise_fixed_live_set_churn(
                 if fields.get('maintained') == 'true':
                     continue
                 if fields.get('reason') in {'lock_busy', 'xid_horizon'}:
+                    if time.monotonic() >= maintenance_deadline:
+                        break
+                    time.sleep(0.05)
                     continue
+                converged = True
                 break
-            else:
+            if not converged:
                 raise AssertionError(
                     'fixed-live-set maintenance did not converge: '
-                    f'cycle={cycle}, results={maintenance[-32:]}'
+                    f'cycle={cycle}, results={maintenance[-320:]}'
                 )
 
             reference_hits = fetch_ids_by_tid(connection, reference_index, [1, 2])
@@ -7523,10 +7567,16 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 'extent-pressure generation changed after restart: '
                 f'{restarted_extent_status}'
             )
+        fixed_churn_background_quiescence = (
+            quiesce_background_maintenance(connection)
+        )
         fixed_churn = exercise_fixed_live_set_churn(connection)
         gates['fixed_live_set_churn_remains_query_exact'] = True
         gates['fixed_live_set_document_slots_plateau'] = True
         gates['fixed_live_set_reusable_cursor_resets'] = True
+        evidence['fixed_churn_background_quiescence'] = (
+            fixed_churn_background_quiescence
+        )
         evidence['fixed_live_set_churn'] = fixed_churn
 
         with connection.cursor() as cursor:
