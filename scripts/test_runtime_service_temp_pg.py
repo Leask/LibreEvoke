@@ -114,6 +114,20 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         help='Optional C++ ii42-runtime-server binary to smoke over HTTP.',
     )
+    parser.add_argument(
+        '--runtime-liveness-timeout-ms',
+        type=int,
+        default=300_000,
+        help='Restart-only runtime liveness timeout for this temp cluster.',
+    )
+    parser.add_argument(
+        '--failover-backpressure-only',
+        action='store_true',
+        help=(
+            'Run only the remote-deadline/local-queue backpressure probe. '
+            'Requires --runtime-server-binary and a short liveness timeout.'
+        ),
+    )
     return parser.parse_args()
 
 
@@ -279,6 +293,9 @@ def run_cpp_runtime_server_probe(
     socket_dir: Path,
     port: int,
     model_path: Path,
+    *,
+    failover_backpressure_only: bool = False,
+    runtime_liveness_timeout_ms: int = 300_000,
 ) -> None:
     if not runtime_server_binary.is_file():
         raise FileNotFoundError(
@@ -327,6 +344,14 @@ def run_cpp_runtime_server_probe(
     )
     try:
         wait_http_ready(base_url, process)
+        if failover_backpressure_only:
+            run_accelerator_local_failover_backpressure_probe(
+                dsn,
+                base_url,
+                model_path,
+                runtime_liveness_timeout_ms,
+            )
+            return
         assert_runtime_connection_capacity(runtime_port, 8)
         status, health = http_json('GET', f'{base_url}/health')
         if (
@@ -472,6 +497,7 @@ def accelerator_proxy(
     bind_port: int = 0,
     response_chunk_bytes: int = 0,
     response_chunk_delay_s: float = 0.0,
+    request_delay_s: float = 0.0,
 ) -> tuple[
     http.server.ThreadingHTTPServer,
     threading.Thread,
@@ -481,6 +507,11 @@ def accelerator_proxy(
         def do_POST(self) -> None:
             length = int(self.headers.get('Content-Length', '0'))
             payload = self.rfile.read(length)
+            with self.server.request_lock:
+                self.server.request_received_count += 1
+            self.server.request_received_event.set()
+            if self.server.request_delay_s > 0:
+                time.sleep(float(self.server.request_delay_s))
             request = urllib.request.Request(
                 f'{base_url}{self.path}',
                 data=payload,
@@ -497,24 +528,27 @@ def accelerator_proxy(
             except urllib.error.HTTPError as error:
                 status = error.code
                 body = error.read()
+            except (urllib.error.URLError, TimeoutError, OSError):
+                status = 503
+                body = b'{"error":"upstream disconnected"}'
             with self.server.request_lock:
                 self.server.request_count += 1
-            self.send_response(status)
-            self.send_header('Content-Type', 'application/json')
-            self.send_header('Content-Length', str(len(body)))
-            self.end_headers()
-            chunk_bytes = int(self.server.response_chunk_bytes)
-            if 0 < chunk_bytes < len(body):
-                try:
+            try:
+                self.send_response(status)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                chunk_bytes = int(self.server.response_chunk_bytes)
+                if 0 < chunk_bytes < len(body):
                     self.wfile.write(body[:chunk_bytes])
                     self.wfile.flush()
                     self.server.partial_response_event.set()
                     time.sleep(float(self.server.response_chunk_delay_s))
                     self.wfile.write(body[chunk_bytes:])
-                except (BrokenPipeError, ConnectionResetError):
-                    pass
-            else:
-                self.wfile.write(body)
+                else:
+                    self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
 
         def log_message(self, format: str, *args: object) -> None:
             return
@@ -524,14 +558,177 @@ def accelerator_proxy(
         Handler,
     )
     server.request_count = 0
+    server.request_received_count = 0
     server.request_lock = threading.Lock()
+    server.request_received_event = threading.Event()
     server.partial_response_event = threading.Event()
     server.response_chunk_bytes = response_chunk_bytes
     server.response_chunk_delay_s = response_chunk_delay_s
+    server.request_delay_s = request_delay_s
     host, port = server.server_address
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     return server, thread, f'http://{host}:{port}'
+
+
+def run_accelerator_local_failover_backpressure_probe(
+    dsn: str,
+    base_url: str,
+    model_path: Path,
+    runtime_liveness_timeout_ms: int,
+) -> None:
+    if runtime_liveness_timeout_ms <= 0:
+        raise ValueError('failover backpressure probe needs a finite timeout')
+    request_delay_s = max(runtime_liveness_timeout_ms / 1000.0 + 3.0, 4.0)
+    proxy, thread, proxy_url = accelerator_proxy(
+        base_url,
+        request_delay_s=request_delay_s,
+    )
+    config = json.dumps(
+        [{'url': proxy_url, 'weight': 64, 'max_batch_size': 1}],
+        separators=(',', ':'),
+    )
+    escaped_config = config.replace("'", "''")
+    escaped_model_path = str(model_path).replace("'", "''")
+    expected_remote_requests = 40
+
+    try:
+        with psycopg.connect(dsn, autocommit=True) as control:
+            with control.cursor() as cursor:
+                cursor.execute(
+                    f"ALTER SYSTEM SET ii42.runtime_accelerators = "
+                    f"'{escaped_config}'"
+                )
+                cursor.execute(
+                    "ALTER SYSTEM SET "
+                    "ii42.runtime_document_pipeline_depth = '64'"
+                )
+                cursor.execute('SELECT pg_reload_conf()')
+                wait_accelerator_service_count(cursor, 1)
+                cursor.execute('SELECT ii42_runtime_service_status()')
+                before = dict(cursor.fetchone()[0])
+                cursor.execute(
+                    """
+                    CREATE TABLE accelerator_backpressure_docs (
+                        id int PRIMARY KEY,
+                        body text NOT NULL
+                    )
+                    """
+                )
+                cursor.execute(
+                    """
+                    INSERT INTO accelerator_backpressure_docs
+                    SELECT value,
+                           'local fallback backpressure document ' || value ||
+                           ' ' || repeat('bounded recovery sentinel ', 8)
+                    FROM pg_catalog.generate_series(1, 96) AS value
+                    """
+                )
+
+        def build_index() -> None:
+            with psycopg.connect(dsn, autocommit=True) as builder:
+                with builder.cursor() as cursor:
+                    cursor.execute(
+                        f"""
+                        CREATE INDEX accelerator_backpressure_docs_idx
+                        ON accelerator_backpressure_docs
+                        USING ii42 (body)
+                        WITH (
+                            sae = true,
+                            model_path = '{escaped_model_path}'
+                        )
+                        """
+                    )
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+            build = executor.submit(build_index)
+            deadline = time.monotonic() + 30.0
+            received = 0
+            while time.monotonic() < deadline:
+                with proxy.request_lock:
+                    received = int(proxy.request_received_count)
+                if received >= expected_remote_requests:
+                    break
+                if build.done():
+                    break
+                time.sleep(0.01)
+            if received < expected_remote_requests:
+                raise AssertionError(
+                    'probe did not exceed local response capacity: '
+                    f'remote_requests={received}, '
+                    f'needed={expected_remote_requests}'
+                )
+            build.result(timeout=120)
+
+        with psycopg.connect(dsn, autocommit=True) as control:
+            with control.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT count(*)
+                    FROM ii42_search(
+                        'accelerator_backpressure_docs_idx'::regclass,
+                        'bounded recovery sentinel 42',
+                        5
+                    )
+                    """
+                )
+                if int(cursor.fetchone()[0]) <= 0:
+                    raise AssertionError('recovered index returned no hits')
+                cursor.execute('SELECT ii42_runtime_service_status()')
+                after = dict(cursor.fetchone()[0])
+                cursor.execute(
+                    'DROP TABLE accelerator_backpressure_docs CASCADE'
+                )
+
+        before_local = next(
+            (
+                entry
+                for entry in list(before.get('accelerator_metrics', []))
+                if isinstance(entry, dict) and entry.get('url') == 'local'
+            ),
+            {},
+        )
+        after_local = next(
+            (
+                entry
+                for entry in list(after.get('accelerator_metrics', []))
+                if isinstance(entry, dict) and entry.get('url') == 'local'
+            ),
+            {},
+        )
+        if int(after_local.get('successes', 0)) <= int(
+            before_local.get('successes', 0)
+        ):
+            raise AssertionError(
+                'expired remote requests did not complete through local '
+                f'fallback: before={before}, after={after}'
+            )
+        for key in (
+            'response_slots_in_use',
+            'response_slots_ready',
+            'response_slots_writing',
+            'document_response_slots_in_use',
+        ):
+            if int(after.get(key, -1)) != 0:
+                raise AssertionError(
+                    f'local fallback leaked {key}: {after}'
+                )
+    finally:
+        with psycopg.connect(dsn, autocommit=True) as control:
+            with control.cursor() as cursor:
+                cursor.execute('ALTER SYSTEM RESET ii42.runtime_accelerators')
+                cursor.execute(
+                    'ALTER SYSTEM RESET ii42.runtime_document_pipeline_depth'
+                )
+                cursor.execute('SELECT pg_reload_conf()')
+                wait_accelerator_service_count(cursor, 0)
+                cursor.execute(
+                    'DROP TABLE IF EXISTS '
+                    'accelerator_backpressure_docs CASCADE'
+                )
+        proxy.shutdown()
+        proxy.server_close()
+        thread.join(timeout=5)
 
 
 def run_accelerator_build_cancellation_probe(
@@ -953,6 +1150,7 @@ def runtime_service_sql(
     model_path: Path,
     worker_count: int,
     model_path_source: str = 'environment',
+    runtime_liveness_timeout_ms: int = 300_000,
 ) -> str:
     escaped_path = str(model_path).replace("'", "''")
     escaped_model_path_source = model_path_source.replace("'", "''")
@@ -1018,7 +1216,7 @@ def runtime_service_sql(
             OR (service_status->>'response_capacity')::int <> 32
             OR service_status->>'control_database' <> 'template1'
             OR (service_status->>'runtime_liveness_timeout_ms')::int
-                <> 300000
+                <> {runtime_liveness_timeout_ms}
             OR (service_status->>'response_slots_in_use')::int <> 0
             OR (service_status->>'response_slots_ready')::int <> 0
             OR (service_status->>'response_slots_writing')::int <> 0
@@ -3945,6 +4143,13 @@ def run_app_role_product_query(
 
 def main() -> None:
     args = parse_args()
+    if args.runtime_liveness_timeout_ms <= 0:
+        raise ValueError('--runtime-liveness-timeout-ms must be positive')
+    if args.failover_backpressure_only and args.runtime_server_binary is None:
+        raise ValueError(
+            '--failover-backpressure-only requires '
+            '--runtime-server-binary'
+        )
     if (args.extension_libdir is None) != (
         args.extension_control_dir is None
     ):
@@ -4003,6 +4208,10 @@ def main() -> None:
             f.write(
                 f'ii42.runtime_worker_count = {args.worker_count}\n'
             )
+            f.write(
+                'ii42.runtime_liveness_timeout = '
+                f"'{args.runtime_liveness_timeout_ms}ms'\n"
+            )
             f.write("listen_addresses = ''\n")
             f.write(f'max_worker_processes = {args.worker_count + 8}\n')
             f.write("ii42.maintenance_timer_interval_ms = '1000ms'\n")
@@ -4037,8 +4246,24 @@ def main() -> None:
                         'package'
                         if args.use_packaged_model
                         else 'environment',
+                        args.runtime_liveness_timeout_ms,
                     ),
                 )
+                if args.failover_backpressure_only:
+                    run_cpp_runtime_server_probe(
+                        args.runtime_server_binary.resolve(),
+                        socket_dir,
+                        port,
+                        model_path,
+                        failover_backpressure_only=True,
+                        runtime_liveness_timeout_ms=
+                            args.runtime_liveness_timeout_ms,
+                    )
+                    print(
+                        'Runtime failover backpressure temp PostgreSQL '
+                        'smoke passed'
+                    )
+                    return
                 if args.runtime_server_binary is not None:
                     run_cpp_runtime_server_probe(
                         args.runtime_server_binary.resolve(),

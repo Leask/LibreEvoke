@@ -85,6 +85,9 @@
 #define II42_RUNTIME_ACCELERATOR_REQUIRED_RETRY_LIMIT 60
 #define II42_RUNTIME_ACCELERATOR_REQUIRED_WAIT_RETRY_LIMIT 600
 #define II42_RUNTIME_ACCELERATOR_REQUIRED_RETRY_WAIT_MS 100
+#define II42_RUNTIME_ACCELERATOR_LOCAL_FAILOVER_WAIT_MS \
+    (II42_RUNTIME_ACCELERATOR_REQUIRED_WAIT_RETRY_LIMIT * \
+        II42_RUNTIME_ACCELERATOR_REQUIRED_RETRY_WAIT_MS)
 #define II42_RUNTIME_ACCELERATOR_HEALTHY_FAILURE_SOFT_LIMIT 2
 #define II42_RUNTIME_ACCELERATOR_IDLE_CONNECTIONS 32
 #define II42_RUNTIME_ACCELERATOR_IDLE_CONNECTION_MAX_AGE_MS 30000
@@ -8128,6 +8131,7 @@ ii42_runtime_request_clear_accelerator(
     handle->accelerator_started_at = 0;
     handle->accelerator_retry_after = 0;
     handle->accelerator_deadline_at = 0;
+    handle->accelerator_local_fallback_deadline_at = 0;
     handle->local_runtime_started_at = 0;
     handle->local_runtime_batch_count = 0;
     handle->accelerator_health_active = false;
@@ -8195,6 +8199,7 @@ ii42_runtime_request_save_accelerator_fallback(
     );
     handle->accelerator_batch_count = batch_count;
     handle->accelerator_retry_after = 0;
+    handle->accelerator_local_fallback_deadline_at = 0;
     handle->accelerator_deadline_at = GetCurrentTimestamp() +
         (TimestampTz) (
             ii42_runtime_liveness_timeout_ms > 0
@@ -10612,6 +10617,21 @@ ii42_runtime_service_failover_accelerator_async(
     }
     if (deadline_reached)
     {
+#ifdef II42_ENABLE_ONNXRUNTIME
+        if (handle->accelerator_local_fallback_deadline_at == 0)
+        {
+            handle->accelerator_local_fallback_deadline_at = now +
+                (TimestampTz)
+                    II42_RUNTIME_ACCELERATOR_LOCAL_FAILOVER_WAIT_MS * 1000;
+        }
+        if (now < handle->accelerator_local_fallback_deadline_at)
+        {
+            handle->accelerator_retry_after = now +
+                (TimestampTz)
+                    II42_RUNTIME_ACCELERATOR_ASYNC_RETRY_WAIT_MS * 1000;
+            return true;
+        }
+#endif
         ii42_runtime_request_clear_accelerator(handle, false);
         handle->active = false;
         return false;
@@ -11150,12 +11170,18 @@ ii42_runtime_service_request_ready(const Ii42RuntimeRequestHandle *handle)
         {
             TimestampTz now = GetCurrentTimestamp();
 
-            return handle->accelerator_retry_after == 0 ||
-                now >= handle->accelerator_retry_after ||
-                (
-                    handle->accelerator_deadline_at > 0 &&
-                    now >= handle->accelerator_deadline_at
-                );
+            if (
+                handle->accelerator_local_fallback_deadline_at > 0 &&
+                now >= handle->accelerator_local_fallback_deadline_at
+            )
+            {
+                return true;
+            }
+            if (handle->accelerator_retry_after > 0)
+            {
+                return now >= handle->accelerator_retry_after;
+            }
+            return true;
         }
         if (handle->accelerator_deadline_at > 0 &&
             GetCurrentTimestamp() >= handle->accelerator_deadline_at)

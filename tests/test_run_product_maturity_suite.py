@@ -465,6 +465,7 @@ def test_maturity_suite_uses_only_current_catalog_stages(
         'runtime service required smoke',
         'runtime service privilege smoke',
         'runtime service temp pg smoke',
+        'runtime failover backpressure smoke',
         'physical replication lifecycle smoke',
         'ONNX Runtime resource soak',
         'production model unified lifecycle smoke',
@@ -477,6 +478,14 @@ def test_maturity_suite_uses_only_current_catalog_stages(
     assert runtime_temp_pg[-2:] == [
         '--runtime-server-binary',
         str(run_product_maturity_suite.REPO_ROOT / 'build/ii42-runtime-server'),
+    ]
+    failover_smoke = commands['runtime failover backpressure smoke']
+    assert failover_smoke[-5:] == [
+        '--runtime-server-binary',
+        str(run_product_maturity_suite.REPO_ROOT / 'build/ii42-runtime-server'),
+        '--runtime-liveness-timeout-ms',
+        '3000',
+        '--failover-backpressure-only',
     ]
     lifecycle = commands['production model unified lifecycle smoke']
     assert lifecycle[1] == (

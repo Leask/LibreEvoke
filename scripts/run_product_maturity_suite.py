@@ -1043,6 +1043,23 @@ def main() -> int:
             ],
         ),
         (
+            'runtime failover backpressure smoke',
+            [
+                sys.executable,
+                'scripts/test_runtime_service_temp_pg.py',
+                '--pg-bin',
+                args.pg_bin,
+                *staged_extension_args,
+                '--model-path',
+                args.model_path,
+                '--runtime-server-binary',
+                REPO_ROOT / 'build/ii42-runtime-server',
+                '--runtime-liveness-timeout-ms',
+                '3000',
+                '--failover-backpressure-only',
+            ],
+        ),
+        (
             'shared preload lifecycle closure',
             [
                 sys.executable,

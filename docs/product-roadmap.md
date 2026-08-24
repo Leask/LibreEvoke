@@ -2598,6 +2598,49 @@ These results qualify the detached package lifecycle, not its installed-host
 binding. Shadow full-root equivalence and Commons matrices, followed by
 controlled Shadow, Elm, and macOS installation, remain mandatory.
 
+The follow-up immutable Linux package binds clean commit
+`83415f93af684af97fa5131058f1ef0412a7087c`, ONNX Runtime 1.26.0, and the
+same milestone-model manifest. Its archive SHA-256 is
+`779b5904c5f1d94618387f08276ad5fa071c09bb110ddba7ccaa00000aca09f5`.
+It completed all 40 non-benchmark product-maturity steps inside an isolated
+mount namespace, with matching package preflight and postflight fingerprint
+`4e2e35cc82f4fd21bd86db8cbd9cf096872fe6f40e8795c577b0e57308ea728d`.
+The report is
+`/data/ii42-builds/ii42-83415f93-namespace-maturity-smoke.json`, SHA-256
+`e6bc32729c9fe0de2178656ae6fd2b920d847df52cd82dc5648c67bdb63397fc`.
+This package adds a portable Linux backend-memory ownership gate: writable
+private mappings remain the hard ownership boundary, while PSS/RSS are
+reported as observational physical footprint and allocator-zone metrics are
+explicitly unavailable rather than reported as zero. The package passed the
+50,000-document lifecycle, concurrent CRUD and DDL, 2PC, VACUUM, crash and
+runtime-worker restart, physical replication, shared preload, a 1,000-iteration
+ONNX Runtime soak, and the memory gate. The suite deliberately skipped the
+throughput benchmark, so this closes the detached Linux package and memory-gate
+blocker only. It does not close the in-progress Shadow full-root build,
+bit-exact five-query comparison, CQ-4 cold/warm matrix, CQ-7 host matrix, or
+CQ-8 rollout.
+
+The first full-root CQ-3E attempt with that package stopped at 818,296 of
+1,414,848 heap blocks (57.836%) with `ii42 accelerator failover failed`.
+The builder remained near 630 MiB RSS with no swap, OOM, kernel fault, or
+postmaster failure. Runtime telemetry instead showed several remote requests
+reaching their five-minute deadline while the single local document lane was
+temporarily full. The asynchronous failover path treated one failed local
+enqueue as permanent after the remote deadline, even though the queue and
+workers were healthy and recoverable. It also allowed the expired remote
+deadline to override the retry backoff in `request_ready()`, creating a busy
+polling risk.
+
+The repair gives each backend-local request a separate, bounded local-fallback
+deadline. After the remote deadline, the request becomes local-only and retries
+queue admission every 100 ms for at most 60 seconds; cancellation remains
+immediate, and terminal failure remains bounded. A dedicated temp-PostgreSQL
+probe now stalls at least 40 concurrent remote batches against the 31-slot
+local document capacity, then requires the 96-document index to finish through
+local fallback with no response slots left in use. This regression passes
+locally. CQ-3E remains open until the repair passes the immutable ORT 1.26
+package suite and a fresh full-root exact-result/RSS run on Shadow.
+
 #### CQ-8: Roll out and remove transitional state
 
 - [ ] Repeat the staged-package and query matrix gates on Elm and local macOS.

@@ -114,6 +114,7 @@ typedef struct Ii42RuntimeRequestHandle
     uint32 accelerator_retry_count;
     TimestampTz accelerator_retry_after;
     TimestampTz accelerator_deadline_at;
+    TimestampTz accelerator_local_fallback_deadline_at;
 } Ii42RuntimeRequestHandle;
 
 typedef struct ii42_runtime_service_worker

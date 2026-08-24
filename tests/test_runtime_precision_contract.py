@@ -393,6 +393,7 @@ def test_async_accelerator_completion_uses_nonblocking_failover() -> None:
     assert 'uint32 accelerator_retry_count;' in header
     assert 'TimestampTz accelerator_retry_after;' in header
     assert 'TimestampTz accelerator_deadline_at;' in header
+    assert 'TimestampTz accelerator_local_fallback_deadline_at;' in header
     assert 'uint64 connect_failures;' in header
     assert 'uint64 read_failures;' in header
     assert 'uint64 status_failures;' in header
@@ -442,7 +443,14 @@ def test_async_accelerator_completion_uses_nonblocking_failover() -> None:
         in request_ready_body
     )
     assert 'now >= handle->accelerator_retry_after' in request_ready_body
-    assert 'now >= handle->accelerator_deadline_at' in request_ready_body
+    assert (
+        'now >= handle->accelerator_local_fallback_deadline_at'
+        in request_ready_body
+    )
+    assert (
+        'return now >= handle->accelerator_retry_after;'
+        in request_ready_body
+    )
     local_failover_start = semantic_c.index(
         'ii42_runtime_service_enqueue_local_failover_async('
     )
@@ -647,12 +655,24 @@ def test_async_accelerator_failover_has_terminal_deadline() -> None:
     assert 'deadline_reached = handle->accelerator_deadline_at > 0' in body
     assert 'ii42_runtime_service_enqueue_local_failover_async(handle)' in body
     assert 'if (deadline_reached)' in body
+    assert (
+        'handle->accelerator_local_fallback_deadline_at == 0'
+        in body
+    )
+    assert (
+        'II42_RUNTIME_ACCELERATOR_LOCAL_FAILOVER_WAIT_MS * 1000'
+        in body
+    )
+    assert (
+        'now < handle->accelerator_local_fallback_deadline_at'
+        in body
+    )
     assert 'handle->accelerator_retry_after = now +' in body
     assert 'ii42_runtime_request_clear_accelerator(handle, false);' in body
     assert 'handle->active = false;' in body
-    assert 'GetCurrentTimestamp() >=\n' in semantic_c
-    assert 'GetCurrentTimestamp() >= handle->accelerator_deadline_at' in (
-        semantic_c
+    assert (
+        '#define II42_RUNTIME_ACCELERATOR_LOCAL_FAILOVER_WAIT_MS'
+        in semantic_c
     )
 
 
