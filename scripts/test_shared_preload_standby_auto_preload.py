@@ -309,13 +309,17 @@ def verify_standby_maintenance_noops(dsn: str) -> list[str]:
     return values
 
 
-def maintain_primary(dsn: str) -> dict[str, Any]:
+def maintain_primary(
+    dsn: str,
+    timeout_s: float,
+) -> dict[str, Any]:
     results: list[str] = []
+    deadline = time.monotonic() + timeout_s
     with psycopg.connect(dsn, autocommit=True) as conn:
         conn.execute(
             "INSERT INTO docs VALUES (3001, 'standby updated replacement')",
         )
-        for _ in range(16):
+        while time.monotonic() < deadline:
             status = index_status(conn)
             delta = status['generation']['delta']
             if (
@@ -331,6 +335,8 @@ def maintain_primary(dsn: str) -> dict[str, Any]:
             if row is None:
                 raise RuntimeError('primary maintenance returned no result')
             results.append(str(row[0]))
+            if 'reason=lock_busy' in results[-1]:
+                time.sleep(0.1)
     raise RuntimeError(f'primary did not converge: {results}')
 
 
@@ -608,7 +614,7 @@ def main() -> None:
             verify_standby_maintenance_noops(standby_dsn)
         )
 
-        primary_maintenance = maintain_primary(primary_dsn)
+        primary_maintenance = maintain_primary(primary_dsn, args.timeout)
         updated_status = primary_maintenance['status']
         updated_generation = generation_id(updated_status)
         if updated_generation <= initial_generation:
