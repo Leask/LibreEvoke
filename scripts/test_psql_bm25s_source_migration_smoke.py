@@ -546,7 +546,7 @@ def main() -> None:
             conn.execute('DELETE FROM docs WHERE id = 3')
             conn.execute('VACUUM docs')
             conn.execute(
-                "SELECT public.psql_bm25s_index_maintain("
+                "SELECT public.psql_bm25s_maintain_index("
                 "'docs_old_idx'::regclass)"
             )
             assert_hits_match(
