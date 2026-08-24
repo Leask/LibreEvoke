@@ -123,7 +123,7 @@ def old_hits(conn: psycopg.Connection[Any], query: str) -> list[Hit]:
     rows = conn.execute(
         '''
         SELECT docs.id, hit.score
-        FROM public.psql_bm25s_query(
+        FROM public.psql_bm25s_search(
             'docs_old_idx'::regclass,
             %s,
             100
