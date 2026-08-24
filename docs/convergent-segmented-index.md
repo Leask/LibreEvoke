@@ -1769,13 +1769,14 @@ and semantic convergence, records the exact source-root checksum in the same
 manifest, and publishes the directory, term geometry, and forward rows in one
 atomic root transition.
 
-Current policy 4 uses compact v4 signed-int8 forward rows, at most 64 seed
-documents per selected term, a `0.7` cluster heap factor, `64x` candidate
-headroom, bounded residual candidates, and cross-term residual accumulation.
-Every retained candidate is scored from its complete unified forward row.
-Publication reads one source term at a time and spills its document transpose
-to PostgreSQL temporary files, so builder RSS is not proportional to total
-corpus postings.
+Current policy 7 uses directory v10, signed-int8 forward/transpose format v6,
+and same-root scope v5 metadata when scope columns are declared. It retains at
+most 64 seed documents per selected term and uses a `0.7` cluster heap factor,
+`64x` candidate headroom, bounded residual candidates, and cross-term residual
+accumulation. Every retained candidate is scored from its complete unified
+forward row. Publication reads one source term at a time and spills its
+document transpose to PostgreSQL temporary files, so builder RSS is not
+proportional to total corpus postings.
 The accepted bounded route is therefore the default when its policy and root
 identity are current; a caller may explicitly request the packed exact route.
 

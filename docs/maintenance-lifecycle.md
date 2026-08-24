@@ -162,10 +162,12 @@ mutation clears the accelerator reference atomically. Later convergence may
 derive a replacement for the new root.
 
 The accelerator directory records a builder-policy identity and its retained-
-document bound. Current policy 4 stores compact v4 signed-int8 forward rows
-and keeps at most 64 seed documents per selected term. The default query path
-uses a `0.7` cluster heap factor, `64x` candidate headroom, bounded residual
-candidates, and cross-term residual accumulation before direct-row scoring.
+document bound. Current policy 7 uses directory v10, signed-int8
+forward/transpose format v6, and same-root scope v5 metadata when scope columns
+are declared. It keeps at most 64 seed documents per selected term. The default
+query path uses a `0.7` cluster heap factor, `64x` candidate headroom, bounded
+residual candidates, and cross-term residual accumulation before direct-row
+scoring.
 This is a bounded candidate surface, not a copy of each source posting list.
 A missing or older identity is reported as `stale_policy`, is excluded from
 approximate execution, and is replaced by the same worker path.
