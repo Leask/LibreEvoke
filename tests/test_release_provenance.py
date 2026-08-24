@@ -64,6 +64,17 @@ def test_release_zip_checksum_is_portable() -> None:
     assert 'zip -T "$zip_path"' in script
 
 
+def test_release_zip_preflights_archive_tools_before_compilation() -> None:
+    script = (
+        REPO_ROOT / 'scripts/build_release_zip.sh'
+    ).read_text(encoding='utf-8')
+    first_make = script.index('make -C "$repo_root" clean')
+
+    assert script.index('command -v zip') < first_make
+    assert script.index('command -v sha256sum') < first_make
+    assert script.index('command -v shasum') < first_make
+
+
 def test_release_zip_records_postgres_installation_identity() -> None:
     script = (
         REPO_ROOT / 'scripts/build_release_zip.sh'

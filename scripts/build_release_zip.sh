@@ -46,6 +46,20 @@ if [ -z "$pg_config" ] || [ ! -x "$pg_config" ]; then
     exit 1
 fi
 
+if ! command -v zip >/dev/null 2>&1; then
+    echo 'zip not found' >&2
+    exit 1
+fi
+
+if command -v sha256sum >/dev/null 2>&1; then
+    checksum_tool='sha256sum'
+elif command -v shasum >/dev/null 2>&1; then
+    checksum_tool='shasum'
+else
+    echo 'no sha256 checksum tool available' >&2
+    exit 1
+fi
+
 if ! pkg-config --exists libonnxruntime; then
     echo 'release builds require the ONNX Runtime C SDK' >&2
     exit 1
@@ -219,13 +233,10 @@ zip_basename="$(basename "$zip_path")"
 checksum_basename="$(basename "$checksum_path")"
 (
     cd "$dist_dir"
-    if command -v sha256sum >/dev/null 2>&1; then
+    if [ "$checksum_tool" = 'sha256sum' ]; then
         sha256sum "$zip_basename" >"$checksum_basename"
-    elif command -v shasum >/dev/null 2>&1; then
-        shasum -a 256 "$zip_basename" >"$checksum_basename"
     else
-        echo 'no sha256 checksum tool available' >&2
-        exit 1
+        shasum -a 256 "$zip_basename" >"$checksum_basename"
     fi
 )
 
