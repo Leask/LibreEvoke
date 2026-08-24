@@ -74,7 +74,7 @@ def matrix(path: Path, concurrency: int, index_name: str) -> Path:
     indexes[index_name] = {'generation_id': '1/2/3'}
     path.write_text(json.dumps({
         'suite': 'commons_query_matrix',
-        'contract_version': 6,
+        'contract_version': 7,
         'mode': 'qualification',
         'passed': True,
         'concurrency': concurrency,

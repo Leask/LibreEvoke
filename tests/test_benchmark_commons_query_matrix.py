@@ -66,6 +66,11 @@ def test_matrix_contains_every_commons_query_shape() -> None:
         'ca_chunk_scope_stress',
         'system_chunk_scope',
     }
+    assert all("'hit_signature'" in case.sql for case in cases)
+    chunk_scope = next(
+        case for case in cases if case.name == 'ca_chunk_scope_ordinary'
+    )
+    assert 'IS DISTINCT FROM sample.document_id' in chunk_scope.sql
 
 
 def test_matrix_uses_exact_subset_filter_contract() -> None:
@@ -283,11 +288,13 @@ def test_summary_rejects_timeouts_and_slo_regressions() -> None:
                 'status': 'completed',
                 'elapsed_ms': 120.0,
                 'violations': 0,
+                'hit_signature': [],
             },
             {
                 'status': 'completed',
                 'elapsed_ms': 80.0,
                 'violations': 0,
+                'hit_signature': [],
             },
         ],
     )
@@ -303,6 +310,30 @@ def test_summary_rejects_timeouts_and_slo_regressions() -> None:
 
     assert passing['passed'] is True
     assert timeout['passed'] is False
+
+
+def test_summary_rejects_result_drift_or_missing_signatures() -> None:
+    module = load_module()
+    case = module.BenchmarkCase('example', 'SELECT 1', 100.0)
+    common = {
+        'status': 'completed',
+        'elapsed_ms': 50.0,
+        'violations': 0,
+    }
+
+    drift = module.summarize_attempts(
+        case,
+        [
+            {**common, 'hit_signature': [['(0,1)', 1, '3f800000']]},
+            {**common, 'hit_signature': [['(0,2)', 2, '3f800000']]},
+        ],
+    )
+    missing = module.summarize_attempts(case, [common, common])
+
+    assert drift['result_stability']['passed'] is False
+    assert drift['passed'] is False
+    assert missing['result_stability']['passed'] is False
+    assert missing['passed'] is False
 
 
 def test_summary_rejects_unbounded_warm_p95() -> None:

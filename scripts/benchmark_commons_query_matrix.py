@@ -18,7 +18,7 @@ from typing import Any
 
 DEFAULT_OUTPUT = Path('/tmp/ii42-commons-query-matrix.json')
 APPLICATION_NAME = 'ii42_commons_query_matrix'
-MATRIX_CONTRACT_VERSION = 6
+MATRIX_CONTRACT_VERSION = 7
 FIRST_QUERY_MAX_MS = 2_000.0
 MAX_RESTART_EVIDENCE_AGE_SECONDS = 600
 REQUIRED_CATALOG_SIGNATURES = (
@@ -491,6 +491,13 @@ def policy_union_case(
         'name', {sql_literal(name)},
         'hits', count(*),
         'violations', 0,
+        'hit_signature', COALESCE(
+            jsonb_agg(
+                candidates.id::text
+                ORDER BY candidates.id::text
+            ),
+            '[]'::jsonb
+        ),
         'elapsed_ms', extract(
             epoch FROM clock_timestamp() - started.started_at
         ) * 1000.0
@@ -536,8 +543,10 @@ def chunk_scope_case(
         SELECT
             count(*)::bigint AS hits,
             count(*) FILTER (
-                WHERE source.{column_name} <> sample.document_id
-            )::bigint AS violations
+                WHERE source.{column_name}
+                    IS DISTINCT FROM sample.document_id
+            )::bigint AS violations,
+            {hit_signature_sql('hits')} AS hit_signature
         FROM sample CROSS JOIN hits
         JOIN {table_name} AS source ON source.ctid = hits.ctid
     )
@@ -545,6 +554,7 @@ def chunk_scope_case(
         'name', {sql_literal(name)},
         'hits', summary.hits,
         'violations', summary.violations,
+        'hit_signature', summary.hit_signature,
         'elapsed_ms', extract(
             epoch FROM clock_timestamp() - started.started_at
         ) * 1000.0
@@ -850,6 +860,14 @@ def summarize_attempts(
         first = elapsed[:1]
         warm = elapsed[1:]
     violations = sum(int(item.get('violations', 0)) for item in completed)
+    result_stability_passed = bool(
+        completed
+        and all('hit_signature' in item for item in completed)
+        and all(
+            item['hit_signature'] == completed[0]['hit_signature']
+            for item in completed[1:]
+        )
+    )
     summary: dict[str, Any] = {
         'name': case.name,
         'expected_max_ms': case.expected_max_ms,
@@ -862,6 +880,10 @@ def summarize_attempts(
         'attempts': attempts,
         'completed': len(completed),
         'violations': violations,
+        'result_stability': {
+            'attempts': len(completed),
+            'passed': result_stability_passed,
+        },
         'passed': False,
     }
     filter_oracle_passed = True
@@ -971,6 +993,7 @@ def summarize_attempts(
     summary['passed'] = bool(
         len(completed) == len(attempts)
         and violations == 0
+        and result_stability_passed
         and first
         and max(first) <= FIRST_QUERY_MAX_MS
         and warm
