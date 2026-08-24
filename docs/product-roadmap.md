@@ -2809,8 +2809,10 @@ an absolute staging path for rebuild evidence, but it cannot qualify as a
 deployed Commons catalog. Elm and the local Homebrew catalog currently satisfy
 the module-path shape; their installed package bytes and SQL catalog still
 require the separate CQ-8 rollout gates below. The complete Python suite passes
-408 tests with one platform-specific skip, and the convergence inventory
-passes.
+409 tests with one platform-specific skip, and the convergence inventory
+passes. The atomic promotion/finalization tool now requires the same contract
+version, and a cross-tool regression prevents the matrix producer and promotion
+authority from drifting apart again.
 
 A current read-only Elm audit confirms that this gate is still necessary.
 The installed binary can read the accelerator summaries for the TX title, WA

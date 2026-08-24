@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -8,6 +9,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'scripts' / 'promote_ii42_index.py'
+MATRIX_SCRIPT = ROOT / 'scripts' / 'benchmark_commons_query_matrix.py'
 SERIAL_RANK_CASES = {
     'arxiv_date_category',
     'ca_chunk_scope_stress',
@@ -55,6 +57,16 @@ def load_module():
     return module
 
 
+def load_matrix_module():
+    name = 'benchmark_commons_query_matrix_for_promotion_test'
+    spec = importlib.util.spec_from_file_location(name, MATRIX_SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 def matrix(path: Path, concurrency: int, index_name: str) -> Path:
     cases = []
     for name in sorted(COMMONS_CASES):
@@ -78,7 +90,7 @@ def matrix(path: Path, concurrency: int, index_name: str) -> Path:
     indexes[index_name] = {'generation_id': '1/2/3'}
     path.write_text(json.dumps({
         'suite': 'commons_query_matrix',
-        'contract_version': 7,
+        'contract_version': 8,
         'mode': 'qualification',
         'passed': True,
         'concurrency': concurrency,
@@ -104,6 +116,15 @@ def matrix(path: Path, concurrency: int, index_name: str) -> Path:
         'cases': cases,
     }))
     return path
+
+
+def test_promotion_contract_matches_matrix_producer() -> None:
+    promotion = load_module()
+    matrix_producer = load_matrix_module()
+
+    assert promotion.COMMONS_MATRIX_CONTRACT_VERSION == (
+        matrix_producer.MATRIX_CONTRACT_VERSION
+    )
 
 
 def test_qualification_requires_same_generation_at_1_4_8(tmp_path) -> None:
