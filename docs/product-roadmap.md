@@ -2482,6 +2482,15 @@ it inside a concurrent latency wave would both multiply database load and
 contaminate the measured cache state. CQ-7 therefore uses one serial exactness
 pass and a separate bounded-concurrency pass over the same cases.
 
+The matrix's row-level predicate check now treats SQL `NULL` as a violation.
+Commit `70ac94e0` changed the result guard from a truth-only count to
+`(<violation expression>) IS NOT FALSE`; a row is accepted only when every
+required predicate is conclusively satisfied. This closes a fail-open case in
+which a returned row with a null date, category, journal, organization, or
+scope value could previously evade the concurrent predicate check. The SQL
+allowed-set and rank oracles retain their existing PostgreSQL predicate
+semantics, and the focused matrix suite passes.
+
 The serial exactness pass now requires five named shapes rather than accepting
 one arbitrary oracle: arXiv date-plus-category, PubMed date-plus-journal,
 PubMed date-plus-category, the large CA document scope, and the system document
