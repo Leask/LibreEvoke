@@ -2650,6 +2650,16 @@ local fallback with no response slots left in use. This regression passes
 locally. CQ-3E remains open until the repair passes the immutable ORT 1.29
 package suite and a fresh full-root exact-result/RSS run on Shadow.
 
+The full-rebuild RSS qualifier now also fails closed on publication state.
+Previously a successful `psql` exit could leave the report marked completed
+when the requested `--index` name was absent, invalid, or not ready. Commit
+`31a19ad7` records the SQL return code separately, captures the final catalog
+state, and returns failure for every incomplete publication. The focused
+qualification suite passed 52 tests with one platform-specific skip. The
+already-running Shadow process predates this harness correction, so its final
+operator gate must still inspect `present`, `indisvalid`, and `indisready`
+explicitly before running the bit-exact postbuild fixture.
+
 #### CQ-8: Roll out and remove transitional state
 
 - [ ] Repeat the staged-package and query matrix gates on Elm and local macOS.
