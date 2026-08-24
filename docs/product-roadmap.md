@@ -2562,17 +2562,23 @@ records the source commit, package fingerprint, model manifest, and model id.
 Rollback remains available without package evidence so a broken release can be
 reverted even when the candidate package is no longer readable.
 
-Matrix contract v6 now fails closed when the measured environment disables
+Matrix contract v7 now fails closed when the measured environment disables
 maintenance or forces either hidden diagnostic query route. It records and
 requires a positive maintenance-worker limit,
 `ii42.test_disable_semantic_accelerator = off`, and
 `ii42.test_filtered_forward_route = auto`. It also records at least two waves,
 and promotion verifies that every case contains separate concurrency-sized
-first and warm panels. Promotion and finalization also re-read the live
-generation and require current scope metadata immediately before each catalog
-action. Diagnostic isolation remains valid for the same-root binary A/B
-harness, but its output cannot substitute for a normal runtime qualification
-matrix.
+first and warm panels. Contract v7 additionally requires every query shape to
+emit a canonical hit signature and requires that signature to remain identical
+across every first/warm wave and client. The policy-union and ordinary chunk
+scope cases now expose the same evidence as native filtered cases, and chunk
+scope violations use null-safe identity. Promotion rejects v6 evidence rather
+than accepting a matrix that did not gate repeated result stability. Promotion
+and finalization also re-read the live generation and require current scope
+metadata immediately before each catalog action. Diagnostic isolation remains
+valid for the same-root binary A/B harness, but its output cannot substitute
+for a normal runtime qualification matrix. Commit `dcabdba1` owns this contract
+change.
 
 Clean immutable macOS and Linux candidate packages now bind commit
 `db03e4d1b5cd48d66996dd80c0b0aaf30c31f0f4`, ONNX Runtime 1.26.0, and model
