@@ -2578,7 +2578,10 @@ and finalization also re-read the live generation and require current scope
 metadata immediately before each catalog action. Diagnostic isolation remains
 valid for the same-root binary A/B harness, but its output cannot substitute
 for a normal runtime qualification matrix. Commit `dcabdba1` owns this contract
-change.
+change. Commit `c9026c8c` makes promotion and finalization independently verify
+that each case's stability attempt count equals its first plus warm panels and
+that the stability gate passed; a top-level `passed=true` cannot substitute for
+the v7 evidence structure.
 
 Clean immutable macOS and Linux candidate packages now bind commit
 `db03e4d1b5cd48d66996dd80c0b0aaf30c31f0f4`, ONNX Runtime 1.26.0, and model
