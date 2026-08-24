@@ -45,7 +45,7 @@ artifact because upstream does not publish that platform combination.
 
 ## Active Plan: CSG-BETA-COMMONS-QUERY-1
 
-Status: active as of 2026-08-21.
+Status: active as of 2026-08-24.
 
 ### Objective
 
@@ -59,6 +59,68 @@ This plan does not permit application-side post-filtering, a parallel metadata
 index lifecycle, query-specific approximation, or a second semantic scorer.
 Existing PostgreSQL indexes and the scope metadata published in the II42 root
 may be used, but II42 remains the only ranking authority.
+
+### Core Goal And Beta Closure
+
+The active core goal is now deliberately narrower than the original
+three-host rollout:
+
+> Produce one current-only II42 beta candidate whose package, catalog, roots,
+> query behavior, and lifecycle are all qualified on Shadow. Remove
+> intermediate II42 format compatibility only after that Shadow gate passes.
+> Elm and macOS then rebuild directly from the cleaned package and do not block
+> the Shadow source cleanup.
+
+Shadow is beta-ready only when all of the following are true. A completed
+heap scan, a ready candidate, or a passing local suite is not sufficient on
+its own.
+
+- [ ] `CQ-3E` completes publication on the package-bound full PubMed root. The
+  combined finalizer must accept both memory reports, prove zero swap and the
+  32 GiB process-family RSS ceiling, verify the candidate is present, valid,
+  and ready, and pass the tracked five-query rank/score equivalence fixture.
+- [ ] Shadow is installed from the exact qualified ORT 1.29 package and its
+  product catalog is recreated coherently. Every declared product root uses
+  the current writer, scope v5 where scope exists, accelerator policy 7, and a
+  ready accelerator under one current generation.
+- [ ] `CQ-4`, `CQ-5`, and `CQ-7` pass on those stable Shadow roots: cold,
+  first-admitted, warm, preload, restart, planner/statistics, unfiltered,
+  selective-filter, broad-filter, cancellation, concurrency, exact
+  membership, latency, physical-work, and RSS evidence must all be recorded.
+- [ ] Stable product names pass the Commons matrix before promotion. Keep one
+  rollback root until final evidence is written; no candidate or maintenance
+  task may remain ambiguous at closure.
+- [ ] Remove scope v2-v4 readers and fixtures, accelerator policies 5-6, and
+  the synthetic fixed-32-extent compatibility contract. Preserve only current
+  BM25/SAE modes and the direct `psql_bm25s` to II42 rebuild boundary.
+- [ ] Build a clean current-only package and rerun codec, mutable lifecycle,
+  CRUD/2PC/VACUUM, restart, physical replication, cancellation/RSS, package
+  binding, and Shadow Commons smoke gates against that exact artifact.
+
+When these gates pass, record **Shadow beta-ready** and end architecture work
+for this milestone. Elm and macOS rollout, documentation refresh, and removal
+of per-host temporary artifacts remain bounded release operations; they are
+not permission to reopen query architecture or add another format. Any new
+failure must map to one of the gates above or be deferred explicitly.
+
+### Remaining Critical Path
+
+1. Let the active Shadow `CQ-3E` run finish without interruption, then run the
+   fail-closed combined finalizer.
+2. Install the qualified package on Shadow, recreate the current catalog and
+   roots, and verify all generation identities before any product swap.
+3. Run the `CQ-4`, `CQ-5`, and `CQ-7` Shadow matrices and promote stable names
+   only if correctness, bounded work, latency, cancellation, and RSS pass.
+4. Remove intermediate format compatibility, build the current-only package,
+   and repeat the full release and Shadow smoke gates.
+5. Rebuild Elm and macOS directly from that cleaned package, update release
+   documentation, and remove host-local transition artifacts.
+
+The work stops immediately before promotion on any exact-result mismatch,
+memory-limit violation, swap use, timeout, unbounded physical work, stale
+generation, package/catalog mismatch, failed cancellation, or unexplained
+active maintenance state. Do not compensate by weakening exact filtered
+top-k or adding another persistent lifecycle.
 
 ### Observed Shadow Baseline
 
