@@ -2702,6 +2702,17 @@ already-running Shadow process predates this harness correction, so its final
 operator gate must still inspect `present`, `indisvalid`, and `indisready`
 explicitly before running the bit-exact postbuild fixture.
 
+The qualifier now also makes the documented full-rebuild memory contract
+fail-closed. Commit `a350613c` records the configured and observed memory
+values, defaults to a 32 GiB backend peak-RSS ceiling and zero process swap,
+and rejects missing RSS or swap telemetry. Its complete Python suite passed
+391 tests with one platform-specific skip, and the product-convergence
+inventory passed. The active Shadow process also predates this harness slice;
+its final operator gate must apply the same limits to the recorded phase peaks
+instead of treating an older report without `memory_limits` as qualified.
+Neither harness correction closes `CQ-3E` before publication, catalog state,
+rank/score equivalence, and full phase peaks are all observed.
+
 #### CQ-8: Roll out and remove transitional state
 
 - [ ] Repeat the staged-package and query matrix gates on Elm and local macOS.
