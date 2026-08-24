@@ -947,6 +947,15 @@ The active decision ledger is now explicit:
   I/O. Statistics may change PostgreSQL predicate plans, never II42 scorer
   correctness or route admission.
 
+The route-scale v2 contract now audits the automatic forward choice directly
+against the same publication-derived byte estimates used by the planner. It
+distinguishes `forward_rows`, `forward_transpose`, and `forward_bound`, rejects
+missing estimates or ambiguous executor flags, and records an aggregate pass
+only when at least one forward decision was observed and every applicable
+decision matches the product formula. This fixes the previous bounded-route
+trace label and makes the full-root matrix self-checking; it does not alter the
+route formula, scoring, root bytes, or any threshold.
+
 The same-root runner now closes a diagnostic execution gap without changing
 the product planner. The candidate binary exposes one hidden
 `auto`/`direct`/`transpose` forward-route control. Forced modes bypass the

@@ -108,6 +108,74 @@ def test_bound_route_is_auditable_against_one_candidate_binary() -> None:
     assert 'pg_temp.ii42_filtered_route_status' in SCRIPT_TEXT
     assert 'auto_vs_direct' in SCRIPT_TEXT
     assert 'direct_vs_bound' in SCRIPT_TEXT
+    assert "'schema': 'ii42_filtered_route_scale_v2'" in SCRIPT_TEXT
+
+
+def forward_trace(**overrides: object) -> dict[str, object]:
+    trace: dict[str, object] = {
+        'query_route': 'forward_rows',
+        'filtered_forward_direct_estimated_bytes': '100',
+        'filtered_forward_transpose_estimated_bytes': '200',
+        'filtered_forward_bound_estimated_bytes': '50',
+        'filtered_forward_transpose_budget_exceeded': False,
+        'semantic_accelerator_forward_direct_rows': True,
+        'semantic_accelerator_forward_transposed': False,
+        'semantic_accelerator_forward_bounded': False,
+    }
+    trace.update(overrides)
+    return trace
+
+
+def test_auto_route_audit_accepts_cheapest_direct_executor() -> None:
+    audit = MODULE.audit_auto_route(forward_trace())
+
+    assert audit['expected_mode'] == 'direct'
+    assert audit['passed'] is True
+
+
+def test_auto_route_audit_accepts_bound_above_working_set_limit() -> None:
+    trace = forward_trace(
+        query_route='forward_bound',
+        filtered_forward_direct_estimated_bytes='100000000',
+        filtered_forward_transpose_estimated_bytes='90000000',
+        filtered_forward_bound_estimated_bytes='10000000',
+        semantic_accelerator_forward_direct_rows=False,
+        semantic_accelerator_forward_bounded=True,
+    )
+
+    audit = MODULE.audit_auto_route(trace)
+
+    assert audit['expected_mode'] == 'bound'
+    assert audit['passed'] is True
+
+
+def test_auto_route_audit_rejects_wrong_or_ambiguous_mode() -> None:
+    wrong = MODULE.audit_auto_route(
+        forward_trace(
+            query_route='forward_transpose',
+            semantic_accelerator_forward_direct_rows=False,
+            semantic_accelerator_forward_transposed=True,
+        )
+    )
+    ambiguous = MODULE.audit_auto_route(
+        forward_trace(semantic_accelerator_forward_transposed=True)
+    )
+
+    assert wrong['expected_mode'] == 'direct'
+    assert wrong['passed'] is False
+    assert ambiguous['observed_modes'] == ['direct', 'transpose']
+    assert ambiguous['passed'] is False
+
+
+def test_auto_route_audit_skips_nonforward_routes() -> None:
+    audit = MODULE.audit_auto_route({'query_route': 'ranked_prefix'})
+
+    assert audit == {
+        'applicable': False,
+        'query_route': 'ranked_prefix',
+        'passed': True,
+        'reason': 'auto route did not select a forward executor',
+    }
 
 
 def test_query_vector_fixture_bypasses_runtime_encoding() -> None:

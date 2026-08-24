@@ -22,6 +22,7 @@ DEFAULT_QUERIES = (
     'graph neural network optimization',
     'protein structure prediction',
 )
+FORWARD_WORKING_SET_LIMIT = 64 * 1024 * 1024
 
 TRACE_COUNTERS = (
     'accelerator_forward_chunk_reads',
@@ -449,6 +450,88 @@ def summarize_attempts(attempts: Sequence[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def audit_auto_route(trace: dict[str, Any]) -> dict[str, Any]:
+    query_route = str(trace.get('query_route') or '')
+    if query_route not in {
+        'forward_rows',
+        'forward_transpose',
+        'forward_bound',
+    }:
+        return {
+            'applicable': False,
+            'query_route': query_route or None,
+            'passed': True,
+            'reason': 'auto route did not select a forward executor',
+        }
+
+    direct_bytes = int(
+        trace.get('filtered_forward_direct_estimated_bytes', 0) or 0
+    )
+    transpose_bytes = int(
+        trace.get('filtered_forward_transpose_estimated_bytes', 0) or 0
+    )
+    bound_bytes = int(
+        trace.get('filtered_forward_bound_estimated_bytes', 0) or 0
+    )
+    transpose_budget_exceeded = bool(
+        trace.get('filtered_forward_transpose_budget_exceeded')
+    )
+    if direct_bytes <= 0 or transpose_bytes <= 0:
+        return {
+            'applicable': True,
+            'query_route': query_route,
+            'passed': False,
+            'reason': 'forward route omitted physical byte estimates',
+        }
+
+    if direct_bytes <= transpose_bytes or transpose_budget_exceeded:
+        expected_mode = 'direct'
+    elif (
+        transpose_bytes > FORWARD_WORKING_SET_LIMIT
+        and 0 < bound_bytes < transpose_bytes
+    ):
+        expected_mode = 'bound'
+    else:
+        expected_mode = 'transpose'
+
+    mode_flags = {
+        'direct': bool(
+            trace.get('semantic_accelerator_forward_direct_rows')
+        ),
+        'transpose': bool(
+            trace.get('semantic_accelerator_forward_transposed')
+        ),
+        'bound': bool(
+            trace.get('semantic_accelerator_forward_bounded')
+        ),
+    }
+    observed_modes = [
+        mode for mode, selected in mode_flags.items() if selected
+    ]
+    observed_mode = observed_modes[0] if len(observed_modes) == 1 else None
+    expected_route = {
+        'direct': 'forward_rows',
+        'transpose': 'forward_transpose',
+        'bound': 'forward_bound',
+    }[expected_mode]
+    passed = (
+        observed_mode == expected_mode
+        and query_route == expected_route
+    )
+    return {
+        'applicable': True,
+        'query_route': query_route,
+        'expected_route': expected_route,
+        'expected_mode': expected_mode,
+        'observed_modes': observed_modes,
+        'direct_estimated_bytes': direct_bytes,
+        'transpose_estimated_bytes': transpose_bytes,
+        'bound_estimated_bytes': bound_bytes,
+        'transpose_budget_exceeded': transpose_budget_exceeded,
+        'passed': passed,
+    }
+
+
 def compare_hits(
     reference: Sequence[tuple[int, str]],
     candidate: Sequence[tuple[int, str]],
@@ -639,6 +722,13 @@ def main() -> int:
                         route_rows[route.name]['result_sha256'] = hit_digest(
                             final_hits[route.name]
                         )
+                    auto_route_decisions = [
+                        audit_auto_route(attempt['trace'])
+                        for attempt in route_attempts['auto']
+                    ]
+                    route_rows['auto']['route_decisions'] = (
+                        auto_route_decisions
+                    )
                     route_equivalence = {
                         'auto_vs_direct': compare_hits(
                             final_hits['direct'],
@@ -676,9 +766,19 @@ def main() -> int:
 
     root_identity_before = root_identity(root_before)
     root_identity_after = root_identity(root_after)
+    route_decisions = [
+        decision
+        for row in rows
+        for decision in row['routes']['auto']['route_decisions']
+    ]
+    applicable_route_decisions = [
+        decision
+        for decision in route_decisions
+        if decision['applicable']
+    ]
 
     result = {
-        'schema': 'ii42_filtered_route_scale_v1',
+        'schema': 'ii42_filtered_route_scale_v2',
         'index': args.index,
         'table': args.table,
         'document_count': int(document_count),
@@ -692,6 +792,17 @@ def main() -> int:
         'root_identity_before': root_identity_before,
         'root_identity_after': root_identity_after,
         'root_stable': root_identity_before == root_identity_after,
+        'auto_route_decision': {
+            'attempts': len(route_decisions),
+            'applicable_attempts': len(applicable_route_decisions),
+            'passed': bool(
+                applicable_route_decisions
+                and all(
+                    decision['passed']
+                    for decision in applicable_route_decisions
+                )
+            ),
+        },
         'rows': rows,
     }
     output = json.dumps(result, indent=2, sort_keys=True) + '\n'

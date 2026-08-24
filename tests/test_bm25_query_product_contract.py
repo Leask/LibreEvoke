@@ -1186,6 +1186,22 @@ def test_query_route_tracks_the_final_visibility_attempt() -> None:
     assert 'structured_prefix_complete,\n        route_query' in trace_finish
 
 
+def test_query_route_names_the_bounded_forward_executor() -> None:
+    route_name = function_body(
+        'ii42_am_semantic_query_route_name',
+        'ii42_am_semantic_query_trace_reset',
+    )
+
+    bound = route_name.index(
+        'if (stats->semantic_accelerator_forward_bounded)'
+    )
+    direct = route_name.index(
+        'if (stats->semantic_accelerator_forward_direct_rows)'
+    )
+    assert bound < direct
+    assert 'return "forward_bound";' in route_name
+
+
 def test_bounded_scope_residual_uses_parallel_materialization() -> None:
     am = (ROOT / 'src' / 'ii42_am.c').read_text(encoding='utf-8')
     source = (ROOT / 'src' / 'ii42_filter.c').read_text(encoding='utf-8')

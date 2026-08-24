@@ -46768,6 +46768,10 @@ ii42_am_semantic_query_route_name(
     {
         return "resident_fold";
     }
+    if (stats->semantic_accelerator_forward_bounded)
+    {
+        return "forward_bound";
+    }
     if (stats->semantic_accelerator_forward_direct_rows)
     {
         return "forward_rows";
