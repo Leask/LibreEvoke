@@ -21,6 +21,12 @@ from qualify_full_rebuild_rss import (
 )
 
 
+EXPECTED_EQUIVALENCE_SQL_SHA256 = (
+    'f74874deda4fd0238224f646a894018fc5f337a69b9c799d6f40788e5effb53f'
+)
+MAX_FAMILY_COVERAGE_DELAY_SECONDS = 5.0
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
@@ -63,12 +69,47 @@ def report_memory_limits(
     )
 
 
+def report_backend_identity(
+    report: dict[str, Any],
+) -> tuple[int, float] | None:
+    samples = report.get('samples')
+    if not isinstance(samples, list) or not samples:
+        return None
+    identities: set[tuple[int, float]] = set()
+    for sample in samples:
+        if not isinstance(sample, dict):
+            return None
+        activity = sample.get('activity')
+        if not isinstance(activity, dict):
+            return None
+        pid = activity.get('pid')
+        started = activity.get('backend_started_unix')
+        if not isinstance(pid, int) or not isinstance(started, (int, float)):
+            return None
+        identities.add((pid, float(started)))
+    return next(iter(identities)) if len(identities) == 1 else None
+
+
+def equivalence_sql_errors(path: Path) -> list[str]:
+    actual = sha256(path)
+    if actual == EXPECTED_EQUIVALENCE_SQL_SHA256:
+        return []
+    return [
+        'postbuild equivalence SQL differs from the tracked fixture: '
+        f'{actual}',
+    ]
+
+
 def build_report_errors(report: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     if report.get('status') != 'completed':
         errors.append('full rebuild report is not completed')
     if report.get('psql_returncode') != 0:
         errors.append('full rebuild psql did not exit successfully')
+    if report.get('sample_count', 0) <= 0:
+        errors.append('full rebuild report has no samples')
+    if report_backend_identity(report) is None:
+        errors.append('full rebuild backend identity is missing or unstable')
     max_rss, max_swap = report_memory_limits(report)
     if max_rss is None or max_swap is None:
         errors.append('full rebuild report has no complete memory limits')
@@ -106,6 +147,23 @@ def family_report_errors(
         errors.append('process-family application identity differs')
     if report.get('sample_count', 0) <= 0:
         errors.append('process-family report has no samples')
+    identity = report_backend_identity(report)
+    if identity is None:
+        errors.append(
+            'process-family backend identity is missing or unstable'
+        )
+    elif report.get('backend_started_unix') != identity[1]:
+        errors.append('process-family backend start identity differs')
+    coverage_delay = report.get('coverage_started_seconds_after_backend')
+    if not isinstance(coverage_delay, (int, float)):
+        errors.append('process-family coverage delay is missing')
+    elif not 0.0 <= float(coverage_delay) <= (
+        MAX_FAMILY_COVERAGE_DELAY_SECONDS
+    ):
+        errors.append(
+            'process-family observation began too late: '
+            f'{coverage_delay} seconds'
+        )
     max_rss, max_swap = report_memory_limits(report)
     if max_rss is None or max_swap is None:
         errors.append('process-family report has no complete memory limits')
@@ -137,6 +195,21 @@ def cross_report_errors(
     errors: list[str] = []
     if build_report.get('index') != candidate_index:
         errors.append('full rebuild candidate index identity differs')
+    for field in ('host', 'port', 'user', 'database'):
+        if build_report.get(field) != family_report.get(field):
+            errors.append(f'process-family {field} identity differs')
+    if report_memory_limits(build_report) != report_memory_limits(
+        family_report
+    ):
+        errors.append('process-family memory limits differ')
+    build_identity = report_backend_identity(build_report)
+    family_identity = report_backend_identity(family_report)
+    if (
+        build_identity is None
+        or family_identity is None
+        or build_identity != family_identity
+    ):
+        errors.append('process-family backend identity differs')
     build_phases = build_report.get('phase_peaks')
     family_phases = family_report.get('family_phase_peaks')
     if not isinstance(build_phases, dict) or not isinstance(
@@ -241,7 +314,8 @@ def main() -> int:
         'status': 'checking',
         'user': args.user,
     }
-    errors = build_report_errors(build_report)
+    errors = equivalence_sql_errors(args.equivalence_sql)
+    errors.extend(build_report_errors(build_report))
     errors.extend(family_report_errors(
         family_report,
         build_report.get('application_name'),

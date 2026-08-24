@@ -2784,6 +2784,20 @@ the local and Shadow equivalence SQL SHA-256 is
 `f74874deda4fd0238224f646a894018fc5f337a69b9c799d6f40788e5effb53f`.
 The complete Python suite passed 401 tests with one platform-specific skip.
 
+The finalizer now treats the equivalence program and observation window as
+qualification authorities rather than descriptive metadata. It requires the
+equivalence SQL to match the tracked five-query fixture SHA-256 above, binds
+the build and process-family reports to one PostgreSQL PID and backend start,
+requires identical host, port, database, user, and memory limits, and rejects
+a process-family observer that attached more than five seconds after backend
+start. A snapshot of the active package-bound run satisfies the new identity
+checks with PID `2529916` and `0.981` seconds of observer delay; its only
+cross-report failure is the expected missing completion timestamp. The updated
+finalizer SHA-256 is
+`d490939f4a414787cbfe3a42991ff2dbfc699fcc298e408c21b40520ce212960`.
+The complete Python suite passes 419 tests with one platform-specific skip,
+and the convergence inventory passes.
+
 #### CQ-8: Roll out and remove transitional state
 
 - [ ] Repeat the staged-package and query matrix gates on Elm and local macOS.

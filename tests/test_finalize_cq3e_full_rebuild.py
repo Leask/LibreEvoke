@@ -17,13 +17,33 @@ assert SPEC is not None
 assert SPEC.loader is not None
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
+EQUIVALENCE_FIXTURE = (
+    Path(__file__).resolve().parent
+    / 'fixtures'
+    / 'cq3_pubmed_full'
+    / 'postbuild_equivalence.sql'
+)
+
+
+def backend_sample() -> dict[str, object]:
+    return {
+        'activity': {
+            'pid': 123,
+            'backend_started_unix': 100.0,
+        },
+    }
 
 
 def bounded_build_report() -> dict[str, object]:
     return {
         'application_name': 'ii42_cq3e',
         'completed_unix': 200.0,
+        'database': 'postgres',
+        'host': '/tmp/pg',
         'index': 'bench.candidate_idx',
+        'port': 56544,
+        'sample_count': 10,
+        'samples': [backend_sample()],
         'status': 'completed',
         'psql_returncode': 0,
         'memory_limits': {
@@ -48,6 +68,7 @@ def bounded_build_report() -> dict[str, object]:
             'peak_swap_bytes': 0,
         },
         'qualification_errors': [],
+        'user': 'admin',
         'binary': {
             'binding': {
                 'qualified': True,
@@ -59,10 +80,16 @@ def bounded_build_report() -> dict[str, object]:
 def bounded_family_report() -> dict[str, object]:
     return {
         'application_name': 'ii42_cq3e',
+        'backend_started_unix': 100.0,
         'completed_unix': 201.0,
+        'coverage_started_seconds_after_backend': 1.0,
+        'database': 'postgres',
+        'host': '/tmp/pg',
         'status': 'completed',
         'qualified': True,
+        'port': 56544,
         'sample_count': 10,
+        'samples': [backend_sample()],
         'memory_limits': {
             'max_rss_bytes': 1_000,
             'max_swap_bytes': 0,
@@ -88,10 +115,12 @@ def bounded_family_report() -> dict[str, object]:
             'peak_swap_bytes': 0,
         },
         'qualification_errors': [],
+        'user': 'admin',
     }
 
 
 def test_reports_accept_complete_bounded_evidence() -> None:
+    assert MODULE.equivalence_sql_errors(EQUIVALENCE_FIXTURE) == []
     assert MODULE.build_report_errors(bounded_build_report()) == []
     assert MODULE.family_report_errors(
         bounded_family_report(),
@@ -138,6 +167,37 @@ def test_family_report_recomputes_memory_and_identity() -> None:
     ]
 
 
+def test_family_report_rejects_late_or_unstable_observation() -> None:
+    report = bounded_family_report()
+    report['coverage_started_seconds_after_backend'] = 5.1
+    report['samples'] = [
+        backend_sample(),
+        {
+            'activity': {
+                'pid': 124,
+                'backend_started_unix': 101.0,
+            },
+        },
+    ]
+
+    assert MODULE.family_report_errors(report, 'ii42_cq3e') == [
+        'process-family backend identity is missing or unstable',
+        'process-family observation began too late: 5.1 seconds',
+    ]
+
+
+def test_equivalence_sql_rejects_untracked_fixture(tmp_path) -> None:
+    replacement = tmp_path / 'replacement.sql'
+    replacement.write_text('SELECT 1;\n', encoding='utf-8')
+
+    errors = MODULE.equivalence_sql_errors(replacement)
+
+    assert len(errors) == 1
+    assert errors[0].startswith(
+        'postbuild equivalence SQL differs from the tracked fixture:'
+    )
+
+
 def test_catalog_requires_present_valid_ready_nonempty_index() -> None:
     assert MODULE.catalog_errors('idx', {'present': False}) == [
         'index is absent: idx',
@@ -162,6 +222,7 @@ def test_cross_report_requires_identity_phase_and_completion_coverage() -> None:
     family = bounded_family_report()
     family['family_phase_peaks'] = {'postgres: loading tuples': {}}
     family['completed_unix'] = 199.0
+    family['samples'][0]['activity']['pid'] = 456
 
     assert MODULE.cross_report_errors(
         build,
@@ -169,6 +230,7 @@ def test_cross_report_requires_identity_phase_and_completion_coverage() -> None:
         'bench.other_idx',
     ) == [
         'full rebuild candidate index identity differs',
+        'process-family backend identity differs',
         'process-family observation ended before the rebuild',
         'process-family report does not cover every build phase',
     ]
