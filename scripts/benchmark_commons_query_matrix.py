@@ -18,7 +18,7 @@ from typing import Any
 
 DEFAULT_OUTPUT = Path('/tmp/ii42-commons-query-matrix.json')
 APPLICATION_NAME = 'ii42_commons_query_matrix'
-MATRIX_CONTRACT_VERSION = 5
+MATRIX_CONTRACT_VERSION = 6
 FIRST_QUERY_MAX_MS = 2_000.0
 MAX_RESTART_EVIDENCE_AGE_SECONDS = 600
 REQUIRED_CATALOG_SIGNATURES = (
@@ -146,8 +146,10 @@ def parse_args() -> argparse.Namespace:
 
 
 def validate_args(args: argparse.Namespace) -> None:
-    if args.repeats < 1:
-        raise ValueError('--repeats must be positive')
+    if args.repeats < 2:
+        raise ValueError(
+            '--repeats must include separate first and warm waves'
+        )
     if args.concurrency < 1:
         raise ValueError('--concurrency must be positive')
     if args.timeout_ms < 1:
@@ -821,6 +823,8 @@ def percentile(values: list[float], fraction: float) -> float:
 def summarize_attempts(
     case: BenchmarkCase,
     attempts: list[dict[str, Any]],
+    *,
+    rank_oracle_required: bool = False,
 ) -> dict[str, Any]:
     completed = [
         item for item in attempts if item.get('status') == 'completed'
@@ -840,11 +844,9 @@ def summarize_attempts(
         ]
         if not first:
             first = elapsed[:1]
-        if not warm:
-            warm = first
     else:
         first = elapsed[:1]
-        warm = elapsed[1:] if len(elapsed) > 1 else elapsed
+        warm = elapsed[1:]
     violations = sum(int(item.get('violations', 0)) for item in completed)
     summary: dict[str, Any] = {
         'name': case.name,
@@ -903,8 +905,9 @@ def summarize_attempts(
             'attempts': oracle_attempts,
             'passed': filter_oracle_passed,
         }
-    rank_oracle_required = any(
-        item.get('rank_oracle') is not None for item in completed
+    rank_oracle_required = bool(
+        rank_oracle_required
+        or any(item.get('rank_oracle') is not None for item in completed)
     )
     rank_oracle_passed = True
     if rank_oracle_required:
@@ -954,6 +957,7 @@ def summarize_attempts(
             'max_ms': max(first),
             'mean_ms': statistics.fmean(first),
         }
+    if warm:
         summary['warm'] = {
             'count': len(warm),
             'min_ms': min(warm),
@@ -1114,7 +1118,11 @@ def run_case(
                     for client in range(1, concurrency + 1)
                 ]
                 attempts.extend(future.result() for future in futures)
-    return summarize_attempts(case, attempts)
+    return summarize_attempts(
+        case,
+        attempts,
+        rank_oracle_required=verify_rank_oracle,
+    )
 
 
 def collect_environment(
@@ -1760,6 +1768,7 @@ def main() -> int:
         'mode': 'plans_only' if plans_only else 'qualification',
         'started_at_epoch': time.time(),
         'concurrency': args.concurrency,
+        'repeats': args.repeats,
         'environment': environment,
         'cases': [],
     }

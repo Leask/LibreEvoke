@@ -1492,12 +1492,14 @@ hidden prewarm job. A qualification environment that lacks a current catalog,
 generation, query-metadata projection, planner health, or plan capture does not
 execute ranked cases at all; `--plans-only` remains the non-warming diagnostic
 surface. Full resident-fold warmth remains optional for large roots.
-The matrix records contract version 5, and promotion/finalization reject older
+The matrix records contract version 6, and promotion/finalization reject older
 evidence that predates the cold-readiness, restart-binding, and generated-
 column schema gates even if it contains a stale `passed=true` value. Contract
-version 5 additionally rejects qualification while maintenance workers are
-disabled, the semantic accelerator is forced off, or a diagnostic filtered
-forward route is forced instead of the product `auto` route. Release
+version 6 additionally requires distinct first and warm waves and makes a
+requested serial rank oracle fail closed when its SQL payload is absent. It
+also rejects qualification while maintenance workers are disabled, the
+semantic accelerator is forced off, or a diagnostic filtered forward route is
+forced instead of the product `auto` route. Release
 qualification records the
 postmaster start time and requires each c1/c4/c8 panel to begin inside an
 explicit `--require-restart-within-seconds` window capped at ten minutes. A
@@ -2455,15 +2457,17 @@ records the source commit, package fingerprint, model manifest, and model id.
 Rollback remains available without package evidence so a broken release can be
 reverted even when the candidate package is no longer readable.
 
-Matrix contract v5 now fails closed when the measured environment disables
+Matrix contract v6 now fails closed when the measured environment disables
 maintenance or forces either hidden diagnostic query route. It records and
 requires a positive maintenance-worker limit,
 `ii42.test_disable_semantic_accelerator = off`, and
-`ii42.test_filtered_forward_route = auto`. Promotion and finalization also
-re-read the live generation and require current scope metadata immediately
-before each catalog action. Diagnostic isolation remains valid for the
-same-root binary A/B harness, but its output cannot substitute for a normal
-runtime qualification matrix.
+`ii42.test_filtered_forward_route = auto`. It also records at least two waves,
+and promotion verifies that every case contains separate concurrency-sized
+first and warm panels. Promotion and finalization also re-read the live
+generation and require current scope metadata immediately before each catalog
+action. Diagnostic isolation remains valid for the same-root binary A/B
+harness, but its output cannot substitute for a normal runtime qualification
+matrix.
 
 Clean immutable macOS and Linux candidate packages now bind commit
 `db03e4d1b5cd48d66996dd80c0b0aaf30c31f0f4`, ONNX Runtime 1.26.0, and model

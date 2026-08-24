@@ -16,7 +16,7 @@ from typing import Any
 
 
 IDENTIFIER_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_$]*$')
-COMMONS_MATRIX_CONTRACT_VERSION = 5
+COMMONS_MATRIX_CONTRACT_VERSION = 6
 MAX_RESTART_EVIDENCE_AGE_SECONDS = 600.0
 REQUIRED_CONCURRENCIES = {1, 4, 8}
 REQUIRED_COMMONS_CASES = {
@@ -406,6 +406,8 @@ def validate_qualification_evidence(
             )
             or document.get('mode') != 'qualification'
             or document.get('passed') is not True
+            or not isinstance(document.get('repeats'), int)
+            or int(document['repeats']) < 2
             or not isinstance(environment, dict)
             or environment.get('qualified') is not True
             or environment.get('catalog_qualified') is not True
@@ -442,6 +444,14 @@ def validate_qualification_evidence(
                 f'unexpected={sorted(case_names - REQUIRED_COMMONS_CASES)}'
             )
         concurrency = int(document.get('concurrency', 0))
+        if not all(
+            case_has_cold_and_warm_panel(case, concurrency)
+            for case in cases
+        ):
+            raise ValueError(
+                'Commons matrix lacks separate cold and warm panels: '
+                f'{path}'
+            )
         observed_concurrency.add(concurrency)
         index_generations = commons_index_generations(
             environment,
@@ -519,6 +529,8 @@ def validate_post_swap_evidence(
         or document.get('mode') != 'qualification'
         or document.get('passed') is not True
         or document.get('concurrency') != 1
+        or not isinstance(document.get('repeats'), int)
+        or int(document['repeats']) < 2
         or not isinstance(environment, dict)
         or environment.get('qualified') is not True
         or environment.get('catalog_qualified') is not True
@@ -555,6 +567,8 @@ def validate_post_swap_evidence(
             f'missing={sorted(REQUIRED_COMMONS_CASES - case_names)}; '
             f'unexpected={sorted(case_names - REQUIRED_COMMONS_CASES)}'
         )
+    if not all(case_has_cold_and_warm_panel(case, 1) for case in cases):
+        raise ValueError('post-swap matrix lacks separate cold and warm panels')
     rank_oracles = {
         str(case.get('name')): case['rank_oracle']
         for case in cases
@@ -576,6 +590,21 @@ def validate_post_swap_evidence(
     identity['generation_id'] = str(generation_id)
     identity['index_generations'] = index_generations
     return identity
+
+
+def case_has_cold_and_warm_panel(
+    case: dict[str, Any],
+    concurrency: int,
+) -> bool:
+    first = case.get('first')
+    warm = case.get('warm')
+    return bool(
+        concurrency > 0
+        and isinstance(first, dict)
+        and int(first.get('count', 0)) == concurrency
+        and isinstance(warm, dict)
+        and int(warm.get('count', 0)) >= concurrency
+    )
 
 
 def commons_index_generations(

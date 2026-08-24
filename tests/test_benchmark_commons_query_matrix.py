@@ -152,6 +152,34 @@ def test_rank_oracle_rejects_result_mismatch() -> None:
     assert summary['passed'] is False
 
 
+def test_requested_rank_oracle_cannot_disappear() -> None:
+    module = load_module()
+    case = module.BenchmarkCase('example', 'SELECT 1', 100.0)
+    summary = module.summarize_attempts(
+        case,
+        [
+            {
+                'attempt': 1,
+                'status': 'completed',
+                'elapsed_ms': 80.0,
+                'violations': 0,
+                'hit_signature': [],
+            },
+            {
+                'attempt': 2,
+                'status': 'completed',
+                'elapsed_ms': 70.0,
+                'violations': 0,
+                'hit_signature': [],
+            },
+        ],
+        rank_oracle_required=True,
+    )
+
+    assert summary['rank_oracle']['passed'] is False
+    assert summary['passed'] is False
+
+
 def test_filter_oracle_rejects_native_membership_mismatch() -> None:
     module = load_module()
     case = module.BenchmarkCase(
@@ -401,6 +429,20 @@ def test_rank_oracle_is_separate_from_concurrent_qualification() -> None:
 
     args.concurrency = 1
     module.validate_args(args)
+
+
+def test_qualification_requires_first_and_warm_waves() -> None:
+    module = load_module()
+    args = SimpleNamespace(
+        repeats=1,
+        concurrency=1,
+        timeout_ms=1_000,
+        verify_rank_oracle=False,
+        require_restart_within_seconds=None,
+    )
+
+    with pytest.raises(ValueError, match='first and warm waves'):
+        module.validate_args(args)
 
 
 def test_restart_window_must_be_positive() -> None:
@@ -905,6 +947,7 @@ def test_main_skips_queries_when_catalog_contract_is_incomplete(
     args = SimpleNamespace(
         ca_stress_document_id='example',
         concurrency=1,
+        repeats=2,
         only=[],
         output=output_path,
     )
@@ -958,6 +1001,7 @@ def test_main_skips_queries_when_query_environment_is_not_ready(
     args = SimpleNamespace(
         ca_stress_document_id='example',
         concurrency=1,
+        repeats=2,
         only=[],
         output=output_path,
     )
@@ -1014,6 +1058,7 @@ def test_plans_only_captures_evidence_without_qualifying(
     args = SimpleNamespace(
         ca_stress_document_id='example',
         concurrency=1,
+        repeats=2,
         only=[],
         output=output_path,
         plans_only=True,

@@ -58,7 +58,12 @@ def load_module():
 def matrix(path: Path, concurrency: int, index_name: str) -> Path:
     cases = []
     for name in sorted(COMMONS_CASES):
-        case = {'name': name, 'passed': True}
+        case = {
+            'name': name,
+            'passed': True,
+            'first': {'count': concurrency},
+            'warm': {'count': concurrency},
+        }
         if concurrency == 1 and name in SERIAL_RANK_CASES:
             case['rank_oracle'] = {'passed': True}
         cases.append(case)
@@ -69,10 +74,11 @@ def matrix(path: Path, concurrency: int, index_name: str) -> Path:
     indexes[index_name] = {'generation_id': '1/2/3'}
     path.write_text(json.dumps({
         'suite': 'commons_query_matrix',
-        'contract_version': 5,
+        'contract_version': 6,
         'mode': 'qualification',
         'passed': True,
         'concurrency': concurrency,
+        'repeats': 2,
         'environment': {
             'qualified': True,
             'catalog_qualified': True,
@@ -107,6 +113,36 @@ def test_qualification_requires_same_generation_at_1_4_8(tmp_path) -> None:
 
     assert {item['concurrency'] for item in evidence} == {1, 4, 8}
     assert {item['generation_id'] for item in evidence} == {'1/2/3'}
+
+
+def test_qualification_rejects_single_wave_evidence(tmp_path) -> None:
+    module = load_module()
+    index_name = 'commons.pubmed_candidate'
+    paths = [
+        matrix(tmp_path / f'c{concurrency}.json', concurrency, index_name)
+        for concurrency in (1, 4, 8)
+    ]
+    document = json.loads(paths[0].read_text())
+    document['repeats'] = 1
+    paths[0].write_text(json.dumps(document))
+
+    with pytest.raises(ValueError, match='unqualified Commons matrix'):
+        module.validate_qualification_evidence(paths, index_name)
+
+
+def test_qualification_rejects_missing_warm_panel(tmp_path) -> None:
+    module = load_module()
+    index_name = 'commons.pubmed_candidate'
+    paths = [
+        matrix(tmp_path / f'c{concurrency}.json', concurrency, index_name)
+        for concurrency in (1, 4, 8)
+    ]
+    document = json.loads(paths[1].read_text())
+    document['cases'][0].pop('warm')
+    paths[1].write_text(json.dumps(document))
+
+    with pytest.raises(ValueError, match='separate cold and warm panels'):
+        module.validate_qualification_evidence(paths, index_name)
 
 
 def test_qualification_rejects_missing_concurrency(tmp_path) -> None:
