@@ -185,6 +185,38 @@ fi
 
 mkdir -p "$runtime_stage_dir" "${stage_dir}/LICENSES"
 cp -P "${runtime_libraries[@]}" "$runtime_stage_dir/"
+if [ "$os_name" = 'darwin' ]; then
+    extension_library="${runtime_stage_dir}/ii42.dylib"
+    runtime_dependency="$(
+        otool -L "$extension_library" |
+            awk '/libonnxruntime\.[0-9]+\.dylib/ { print $1; exit }'
+    )"
+    if [ -z "$runtime_dependency" ]; then
+        echo 'staged extension has no versioned ONNX Runtime dependency' >&2
+        exit 1
+    fi
+    runtime_dependency_name="$(basename "$runtime_dependency")"
+    bundled_runtime="${runtime_stage_dir}/${runtime_dependency_name}"
+    if [ ! -e "$bundled_runtime" ]; then
+        echo "staged ONNX Runtime is missing: ${bundled_runtime}" >&2
+        exit 1
+    fi
+    packaged_dependency="@loader_path/${runtime_dependency_name}"
+    if [ "$runtime_dependency" != "$packaged_dependency" ]; then
+        install_name_tool -change \
+            "$runtime_dependency" \
+            "$packaged_dependency" \
+            "$extension_library"
+    fi
+    runtime_dependency="$(
+        otool -L "$extension_library" |
+            awk '/libonnxruntime\.[0-9]+\.dylib/ { print $1; exit }'
+    )"
+    if [ "$runtime_dependency" != "$packaged_dependency" ]; then
+        echo 'staged extension does not load its bundled ONNX Runtime' >&2
+        exit 1
+    fi
+fi
 model_stage_dir="${stage_dir}${pg_sharedir}/ii42/models/default"
 mkdir -p "$model_stage_dir"
 cp -R "${model_checkout}/." "$model_stage_dir/"

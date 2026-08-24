@@ -39,6 +39,16 @@ def test_release_zip_carries_project_and_runtime_licenses() -> None:
     assert '${runtime_prefix}/LICENSE.txt' in script
 
 
+def test_macos_release_loads_its_bundled_runtime() -> None:
+    script = (
+        REPO_ROOT / 'scripts/build_release_zip.sh'
+    ).read_text(encoding='utf-8')
+
+    assert 'install_name_tool -change' in script
+    assert 'packaged_dependency="@loader_path/' in script
+    assert 'does not load its bundled ONNX Runtime' in script
+
+
 def test_release_builders_require_locked_milestone_model() -> None:
     zip_script = (
         REPO_ROOT / 'scripts/build_release_zip.sh'
