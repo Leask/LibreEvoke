@@ -47,6 +47,11 @@ def test_semantic_rebuild_preserves_product_reloptions():
     )
 
     for expected in (
+        'method = lucene',
+        'idf_method = lucene',
+        'k1 = 1.5',
+        'b = .75',
+        'delta = .5',
         'field_aware = true',
         "model = 'milestone'",
         "scoring_profile = 'p2'",
@@ -56,18 +61,154 @@ def test_semantic_rebuild_preserves_product_reloptions():
     ):
         assert expected in result
     for forbidden in (
-        'method',
-        'idf_method',
-        'k1',
-        'b =',
-        'delta',
         "consistency = 'realtime'",
         "runtime_precision = 'fp32'",
     ):
         assert forbidden not in result
 
 
-def test_extension_refresh_recreates_original_schema(monkeypatch, tmp_path):
+def test_create_index_sql_preserves_include_and_predicate():
+    runner = load_runner()
+    idx = semantic_index()
+    idx.update(
+        {
+            'predicate': "btrim(COALESCE(body, ''::text)) <> ''::text",
+            'include_defs': ['publish_date', 'categories'],
+            'rebuild_plan': {
+                'action': 'reindex_current_sae',
+                'keydefs': ['body'],
+                'include_defs': ['publish_date', 'categories'],
+            },
+        }
+    )
+
+    sql = runner.create_index_sql(
+        idx,
+        'documents_idx',
+        'reindex_current_sae',
+        'fp16',
+    )
+
+    assert 'USING ii42 (body)' in sql
+    assert 'INCLUDE (publish_date, categories)' in sql
+    assert "WHERE btrim(COALESCE(body, ''::text)) <> ''::text;" in sql
+    assert 'field_aware = true' in sql
+    assert 'sae = true' in sql
+
+
+def test_current_text_lexical_index_is_rebuildable():
+    runner = load_runner()
+    idx = semantic_index()
+    idx['indexdef'] = (
+        'CREATE INDEX documents_idx ON search.documents USING ii42 '
+        "(body) WITH (sae=false, consistency='eventual')"
+    )
+    idx['columns'] = [
+        {
+            'attnum': 1,
+            'keydef': 'body',
+            'type': 'text',
+        }
+    ]
+
+    assert runner.classify(idx) == 'rebuild_current_ii42_text_lexical_only'
+
+
+def test_inventory_plan_classifies_current_semantic_topology():
+    runner = load_runner()
+    idx = semantic_index()
+    idx.update(
+        {
+            'columns': [
+                {
+                    'attnum': 1,
+                    'keydef': 'body',
+                    'type': 'text',
+                }
+            ],
+            'include_defs': ['publish_date'],
+        }
+    )
+
+    plan = runner.inventory_rebuild_plan(idx)
+
+    assert plan == {
+        'action': 'reindex_current_sae',
+        'key_count': 1,
+        'keydefs': ['body'],
+        'include_defs': ['publish_date'],
+        'reason': '',
+    }
+
+
+def test_refresh_plan_rejects_missing_live_index(monkeypatch):
+    runner = load_runner()
+    planned = semantic_index()
+    planned.update(
+        {
+            'columns': [{'attnum': 1, 'keydef': 'body', 'type': 'text'}],
+            'rebuild_plan': {
+                'action': 'reindex_current_sae',
+                'keydefs': ['body'],
+                'include_defs': [],
+            },
+        }
+    )
+    live = dict(planned)
+    live.update(
+        {
+            'schema_name': 'search',
+            'index_name': 'unplanned_idx',
+            'index_regclass': 'search.unplanned_idx',
+        }
+    )
+    monkeypatch.setattr(
+        runner,
+        'inventory_database',
+        lambda _db: {'indexes': [planned, live]},
+    )
+
+    with pytest.raises(RuntimeError, match='absent from the runnable plan'):
+        runner.require_refresh_plan_complete(
+            'postgres',
+            [planned],
+            [(planned, 'reindex_current_sae')],
+            runner.REBUILD_PLAN_CONTRACT,
+        )
+
+
+def test_refresh_plan_rejects_stale_scope_topology(monkeypatch):
+    runner = load_runner()
+    planned = semantic_index()
+    planned.update(
+        {
+            'columns': [{'attnum': 1, 'keydef': 'body', 'type': 'text'}],
+            'include_defs': [],
+            'rebuild_plan': {
+                'action': 'reindex_current_sae',
+                'keydefs': ['body'],
+                'include_defs': [],
+            },
+        }
+    )
+    live = dict(planned)
+    live['include_defs'] = ['publish_date']
+    monkeypatch.setattr(
+        runner,
+        'inventory_database',
+        lambda _db: {'indexes': [live]},
+    )
+
+    with pytest.raises(RuntimeError, match='no longer matches'):
+        runner.require_refresh_plan_complete(
+            'postgres',
+            [planned],
+            [(planned, 'reindex_current_sae')],
+            runner.REBUILD_PLAN_CONTRACT,
+        )
+
+
+def test_extension_refresh_is_atomic_and_restrictive(monkeypatch, tmp_path):
     runner = load_runner()
     schemas = iter(['ii42_private', 'ii42_private'])
     statements = []
@@ -85,19 +226,23 @@ def test_extension_refresh_recreates_original_schema(monkeypatch, tmp_path):
         lambda *_args, **_kwargs: None,
     )
 
-    actual = runner.ensure_extension(
+    idx = semantic_index()
+    actual = runner.refresh_extension_catalog(
         'postgres',
+        [idx],
         tmp_path / 'rebuild.jsonl',
-        refresh=True,
     )
 
     assert actual == 'ii42_private'
-    assert 'DROP EXTENSION ii42 CASCADE;' in statements
-    assert (
-        'CREATE EXTENSION IF NOT EXISTS ii42 '
-        'WITH SCHEMA "ii42_private";'
-    ) in statements
-    assert not any('WITH SCHEMA "public"' in sql for sql in statements)
+    transition = statements[0]
+    assert transition.startswith('BEGIN;')
+    assert 'DROP INDEX IF EXISTS "search"."documents_idx";' in transition
+    assert 'DROP EXTENSION ii42;' in transition
+    assert 'DROP EXTENSION ii42 CASCADE;' not in transition
+    assert 'CREATE EXTENSION ii42 WITH SCHEMA "ii42_private";' in transition
+    assert 'ii42_catalog_contract_internal' in transition
+    assert 'ii42_catalog_v1' in transition
+    assert transition.endswith('COMMIT;')
 
 
 def test_extension_catalog_rejects_package_version_mismatch(

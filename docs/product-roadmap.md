@@ -2887,6 +2887,26 @@ rebuild, the complete same-generation matrix, and bootstrap promotion of that
 PubMed root. It must not receive an intermediate catalog repair or beta upgrade
 script.
 
+The reviewed current-only transition is now catalog-derived rather than an
+operator-written DDL list. A read-only inventory of Shadow `ii_dev` records all
+14 live II42 roots: nine Commons roots and five benchmark/calibration roots.
+Six roots contain `INCLUDE` scope columns and 13 are partial indexes. The prior
+rebuild SQL retained neither topology, so using it would have silently removed
+the metadata required by Commons filtered top-k. The rebuild runner now emits a
+versioned plan directly from the live PG18 catalog, preserves key, INCLUDE,
+predicate, and current SAE reloptions, and compares every planned definition
+with the live catalog before destructive work. `--refresh-extension` refuses a
+partial or stale plan. It drops the enumerated indexes and recreates the
+extension in one transaction with restrictive `DROP EXTENSION`; the new
+catalog identity is checked before commit, so a stale installed SQL package or
+an unplanned external dependency rolls the entire transition back. A local
+PG18 scratch proof reproduced a multicolumn field-aware index with two INCLUDE
+columns and a partial predicate, then confirmed that an old catalog missing
+`ii42_catalog_v1` leaves both original indexes and the extension intact after
+the rejected refresh. This closes the orchestration design gap, not CQ-8
+deployment: Shadow still requires the current immutable package and a fresh
+inventory immediately before rollout.
+
 The immutable Linux release evidence is still present at
 `/data/ii42-builds/ii42-9a28a2e7-ort129-namespace-maturity-smoke.json` with
 SHA-256

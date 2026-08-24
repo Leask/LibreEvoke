@@ -21,6 +21,7 @@ PSQL = (
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ONNXRUNTIME_VERSION_PATH = REPO_ROOT / 'packaging/onnxruntime.version'
 CATALOG_CONTRACT = 'ii42_catalog_v1'
+REBUILD_PLAN_CONTRACT = 1
 SIZE_RE = re.compile(r'^(\d+(?:\.\d+)?)([kmgt]i?b?|b)?$', re.IGNORECASE)
 TEXT_LIKE_TYPES = {
     'text',
@@ -39,6 +40,7 @@ LEXICAL_ONLY_ACTIONS = {
     'migrate_psql_bm25s_int4_lexical_only',
     'rebuild_current_ii42_lexical_only',
     'rebuild_current_ii42_expression_lexical_only',
+    'rebuild_current_ii42_text_lexical_only',
 }
 RESET_LEXICAL_ONLY_KEYS = {
     'auto_maintain',
@@ -60,6 +62,16 @@ LEXICAL_ONLY_KEEP_KEYS = {
 }
 SEMANTIC_KEEP_KEYS = {
     'auto_preload',
+    'method',
+    'idf_method',
+    'k1',
+    'b',
+    'delta',
+    'create_empty_token',
+    'text_lowercase',
+    'text_stopwords',
+    'text_stem_english',
+    'text_fold_diacritics',
     'field_aware',
     'model',
     'model_path',
@@ -189,6 +201,219 @@ def psql(db, sql, timeout=None):
             f'psql failed in {db}: {proc.stderr.strip() or proc.stdout.strip()}'
         )
     return proc.stdout.strip(), elapsed
+
+
+def inventory_database(db):
+    sql = r"""
+WITH index_catalog AS (
+    SELECT
+        current_database() AS database,
+        index_namespace.nspname AS schema_name,
+        index_relation.relname AS index_name,
+        table_namespace.nspname AS table_schema_name,
+        table_relation.relname AS table_name,
+        index_relation.oid AS index_oid,
+        table_relation.oid AS table_oid,
+        index_state.indkey,
+        index_state.indnkeyatts,
+        index_state.indnatts,
+        index_state.indisvalid,
+        index_state.indisready,
+        index_state.indislive,
+        access_method.amname AS access_method,
+        pg_catalog.pg_get_indexdef(index_relation.oid) AS indexdef,
+        COALESCE(
+            pg_catalog.pg_get_expr(
+                index_state.indpred,
+                index_state.indrelid,
+                true
+            ),
+            ''
+        ) AS predicate,
+        pg_catalog.pg_relation_size(index_relation.oid) AS index_bytes,
+        index_relation.reltuples::bigint AS index_tuples_est,
+        pg_catalog.pg_relation_size(table_relation.oid) AS table_bytes,
+        pg_catalog.pg_total_relation_size(table_relation.oid)
+            AS table_total_bytes,
+        table_relation.reltuples::bigint AS table_tuples_est
+    FROM pg_catalog.pg_index AS index_state
+    JOIN pg_catalog.pg_class AS index_relation
+      ON index_relation.oid = index_state.indexrelid
+    JOIN pg_catalog.pg_namespace AS index_namespace
+      ON index_namespace.oid = index_relation.relnamespace
+    JOIN pg_catalog.pg_class AS table_relation
+      ON table_relation.oid = index_state.indrelid
+    JOIN pg_catalog.pg_namespace AS table_namespace
+      ON table_namespace.oid = table_relation.relnamespace
+    JOIN pg_catalog.pg_am AS access_method
+      ON access_method.oid = index_relation.relam
+    WHERE access_method.amname IN ('ii42', 'psql_bm25s')
+), index_inventory AS (
+    SELECT
+        index_catalog.*,
+        COALESCE(
+            (
+                SELECT pg_catalog.json_agg(
+                    pg_catalog.json_build_object(
+                        'position', position,
+                        'attnum', index_catalog.indkey[position - 1],
+                        'attname', source_attribute.attname,
+                        'keydef', pg_catalog.pg_get_indexdef(
+                            index_catalog.index_oid,
+                            position,
+                            true
+                        ),
+                        'type', pg_catalog.format_type(
+                            index_attribute.atttypid,
+                            index_attribute.atttypmod
+                        )
+                    )
+                    ORDER BY position
+                )
+                FROM pg_catalog.generate_series(
+                    1,
+                    index_catalog.indnkeyatts
+                ) AS position
+                JOIN pg_catalog.pg_attribute AS index_attribute
+                  ON index_attribute.attrelid = index_catalog.index_oid
+                 AND index_attribute.attnum = position
+                LEFT JOIN pg_catalog.pg_attribute AS source_attribute
+                  ON source_attribute.attrelid = index_catalog.table_oid
+                 AND source_attribute.attnum =
+                     index_catalog.indkey[position - 1]
+            ),
+            '[]'::json
+        ) AS columns,
+        COALESCE(
+            (
+                SELECT pg_catalog.json_agg(
+                    pg_catalog.pg_get_indexdef(
+                        index_catalog.index_oid,
+                        position,
+                        true
+                    )
+                    ORDER BY position
+                )
+                FROM pg_catalog.generate_series(
+                    index_catalog.indnkeyatts + 1,
+                    index_catalog.indnatts
+                ) AS position
+            ),
+            '[]'::json
+        ) AS include_defs
+    FROM index_catalog
+)
+SELECT pg_catalog.json_build_object(
+    'database', current_database(),
+    'server_version_num',
+        current_setting('server_version_num')::integer,
+    'indexes', COALESCE(
+        pg_catalog.json_agg(
+            pg_catalog.json_build_object(
+                'database', index_inventory.database,
+                'schema_name', index_inventory.schema_name,
+                'index_name', index_inventory.index_name,
+                'index_regclass', pg_catalog.format(
+                    '%I.%I',
+                    index_inventory.schema_name,
+                    index_inventory.index_name
+                ),
+                'table_schema_name', index_inventory.table_schema_name,
+                'table_name', index_inventory.table_name,
+                'table_regclass', pg_catalog.format(
+                    '%I.%I',
+                    index_inventory.table_schema_name,
+                    index_inventory.table_name
+                ),
+                'access_method', index_inventory.access_method,
+                'indexdef', index_inventory.indexdef,
+                'predicate', index_inventory.predicate,
+                'columns', index_inventory.columns,
+                'include_defs', index_inventory.include_defs,
+                'index_bytes', index_inventory.index_bytes,
+                'index_tuples_est', index_inventory.index_tuples_est,
+                'table_bytes', index_inventory.table_bytes,
+                'table_total_bytes', index_inventory.table_total_bytes,
+                'table_tuples_est', index_inventory.table_tuples_est,
+                'indisvalid', index_inventory.indisvalid,
+                'indisready', index_inventory.indisready,
+                'indislive', index_inventory.indislive
+            )
+            ORDER BY index_inventory.schema_name, index_inventory.index_name
+        ),
+        '[]'::json
+    )
+)::text
+FROM index_inventory;
+"""
+    value, _ = psql(db, sql)
+    if not value:
+        raise RuntimeError(f'could not inventory indexes in {db}')
+    inventory = json.loads(value)
+    for idx in inventory['indexes']:
+        idx['rebuild_plan'] = inventory_rebuild_plan(idx)
+    return inventory
+
+
+def inventory_rebuild_plan(idx):
+    columns = idx.get('columns') or []
+    types = {col.get('type') for col in columns}
+    keydefs = [col['keydef'] for col in columns]
+    include_defs = list(idx.get('include_defs') or [])
+    access_method = idx.get('access_method')
+    options = index_options(idx.get('indexdef') or '')
+    sae_enabled = options.get('sae', '').strip(" '\"").lower() in {
+        'true',
+        'on',
+        'yes',
+        '1',
+    }
+
+    if access_method == 'ii42' and sae_enabled:
+        action = 'reindex_current_sae'
+    elif access_method == 'ii42' and any(
+        col.get('attnum') == 0 for col in columns
+    ):
+        action = 'rebuild_current_ii42_expression_lexical_only'
+    elif access_method == 'ii42' and types and types <= INT_ARRAY_TYPES:
+        action = 'rebuild_current_ii42_lexical_only'
+    elif access_method == 'ii42' and types and types <= TEXT_LIKE_TYPES:
+        action = 'rebuild_current_ii42_text_lexical_only'
+    elif access_method == 'psql_bm25s' and types and types <= INT_ARRAY_TYPES:
+        action = 'migrate_psql_bm25s_int4_lexical_only'
+    elif access_method == 'psql_bm25s' and types and types <= TEXT_LIKE_TYPES:
+        action = 'migrate_psql_bm25s_text_like'
+    else:
+        action = 'skip'
+
+    return {
+        'action': action,
+        'key_count': len(keydefs),
+        'keydefs': keydefs,
+        'include_defs': include_defs,
+        'reason': '' if action != 'skip' else 'unsupported index topology',
+    }
+
+
+def generate_inventory_plan(databases):
+    inventories = [inventory_database(db) for db in databases]
+    return {
+        'contract': REBUILD_PLAN_CONTRACT,
+        'generated_at': time.strftime('%Y-%m-%dT%H:%M:%S%z'),
+        'databases': [
+            {
+                'database': item['database'],
+                'server_version_num': item['server_version_num'],
+                'index_count': len(item['indexes']),
+            }
+            for item in inventories
+        ],
+        'indexes': [
+            idx
+            for item in inventories
+            for idx in item['indexes']
+        ],
+    }
 
 
 def log_event(log_path, event):
@@ -334,18 +559,29 @@ def reloptions_sql(idx, semantic, runtime_precision):
 def classify(idx):
     plan = idx.get('rebuild_plan') or {}
     action = plan.get('action')
-    if action in SEMANTIC_ACTIONS:
+    if action in SEMANTIC_ACTIONS | LEXICAL_ONLY_ACTIONS:
         return action
 
     cols = idx.get('columns') or []
     types = {col.get('type') for col in cols}
     am = idx.get('access_method')
+    options = index_options(idx.get('indexdef') or '')
+    sae_enabled = options.get('sae', '').strip(" '\"").lower() in {
+        'true',
+        'on',
+        'yes',
+        '1',
+    }
+    if am == 'ii42' and sae_enabled:
+        return 'reindex_current_sae'
     if am == 'psql_bm25s' and types and types <= INT_ARRAY_TYPES:
         return 'migrate_psql_bm25s_int4_lexical_only'
     if am == 'ii42' and types and types <= INT_ARRAY_TYPES:
         return 'rebuild_current_ii42_lexical_only'
     if am == 'ii42' and any((col.get('attnum') == 0 for col in cols)):
         return 'rebuild_current_ii42_expression_lexical_only'
+    if am == 'ii42' and types and types <= TEXT_LIKE_TYPES:
+        return 'rebuild_current_ii42_text_lexical_only'
     return 'skip'
 
 
@@ -435,10 +671,26 @@ def create_index_sql(idx, name, action, runtime_precision):
     table_name = qname(idx['table_schema_name'], idx['table_name'])
     index_name = quote_ident(name)
     keys = ', '.join(keydefs)
+    include_defs = list(
+        (idx.get('rebuild_plan') or {}).get('include_defs')
+        or idx.get('include_defs')
+        or []
+    )
+    predicate = (idx.get('predicate') or '').strip()
+    include_sql = ''
+    predicate_sql = ''
+    if include_defs:
+        include_sql = f"INCLUDE ({', '.join(include_defs)})\n"
+    if predicate:
+        predicate_sql = f'WHERE {predicate};'
+    else:
+        predicate_sql = ';'
     return (
         f'CREATE INDEX {index_name}\n'
         f'ON {table_name} USING ii42 ({keys})\n'
-        f'{options};'
+        f'{include_sql}'
+        f'{options}\n'
+        f'{predicate_sql}'
     )
 
 
@@ -619,17 +871,9 @@ def reconcile_extension_catalog(db, extension_schema_name):
     return state
 
 
-def ensure_extension(db, log_path, refresh):
+def ensure_extension(db, log_path):
     old_schema = extension_schema(db)
     preferred = old_schema or 'public'
-    if refresh and old_schema is not None:
-        log_event(
-            log_path,
-            {'event': 'drop_extension', 'database': db, 'schema': old_schema},
-        )
-        psql(db, 'DROP EXTENSION ii42 CASCADE;')
-        old_schema = None
-
     if old_schema is not None:
         reconcile_extension_catalog(db, old_schema)
         return old_schema
@@ -664,6 +908,61 @@ def ensure_extension(db, log_path, refresh):
                 },
             )
     raise RuntimeError('could not create ii42 extension')
+
+
+def refresh_extension_catalog(db, indexes, log_path):
+    old_schema = extension_schema(db)
+    if old_schema is None:
+        return ensure_extension(db, log_path)
+
+    drop_indexes = [
+        qname(idx['schema_name'], idx['index_name'])
+        for idx in indexes
+        if idx.get('access_method') == 'ii42'
+    ]
+    statements = ['BEGIN;']
+    statements.extend(
+        f'DROP INDEX IF EXISTS {index_name};'
+        for index_name in drop_indexes
+    )
+    statements.extend(
+        [
+            'DROP EXTENSION ii42;',
+            (
+                'CREATE EXTENSION ii42 '
+                f'WITH SCHEMA {quote_ident(old_schema)};'
+            ),
+            (
+                'DO $ii42_catalog$\n'
+                'BEGIN\n'
+                f'    IF {qname(old_schema, "ii42_catalog_contract_internal")}() '
+                f'IS DISTINCT FROM {sql_literal(CATALOG_CONTRACT)} THEN\n'
+                "        RAISE EXCEPTION 'unexpected ii42 catalog contract';\n"
+                '    END IF;\n'
+                'END\n'
+                '$ii42_catalog$;'
+            ),
+            'COMMIT;',
+        ]
+    )
+    psql(db, '\n'.join(statements))
+    actual = extension_schema(db)
+    if actual != old_schema:
+        raise RuntimeError(
+            'refreshed ii42 extension changed schema unexpectedly; '
+            f'expected {old_schema}, got {actual or "<missing>"}'
+        )
+    reconcile_extension_catalog(db, actual)
+    log_event(
+        log_path,
+        {
+            'event': 'refresh_extension',
+            'database': db,
+            'schema': actual,
+            'dropped_indexes': len(drop_indexes),
+        },
+    )
+    return actual
 
 
 def require_semantic_query_runtime(db, extension_schema_name):
@@ -925,6 +1224,61 @@ def maybe_drop_retired_extension(db, name, amname, log_path):
         )
 
 
+def require_refresh_plan_complete(db, indexes, runnable, plan_contract):
+    if plan_contract != REBUILD_PLAN_CONTRACT:
+        raise RuntimeError(
+            'extension refresh requires a current catalog inventory plan; '
+            f'expected contract {REBUILD_PLAN_CONTRACT}, got '
+            f'{plan_contract or "<missing>"}'
+        )
+
+    live_indexes = {
+        (idx['schema_name'], idx['index_name']): idx
+        for idx in inventory_database(db)['indexes']
+        if idx.get('access_method') == 'ii42'
+    }
+    planned_indexes = {
+        (idx['schema_name'], idx['index_name']): (idx, action)
+        for idx, action in runnable
+        if idx.get('access_method') == 'ii42'
+    }
+    missing = sorted(set(live_indexes) - set(planned_indexes))
+    if missing:
+        formatted = ', '.join(qname(*identity) for identity in missing)
+        raise RuntimeError(
+            'extension refresh would drop live II42 indexes absent from the '
+            f'runnable plan: {formatted}'
+        )
+
+    stale = []
+    for identity, live in live_indexes.items():
+        planned, action = planned_indexes[identity]
+        planned_keydefs = keydefs_for(planned, action)
+        live_keydefs = [
+            column['keydef'] for column in live.get('columns') or []
+        ]
+        planned_include = list(
+            (planned.get('rebuild_plan') or {}).get('include_defs')
+            or planned.get('include_defs')
+            or []
+        )
+        live_include = list(live.get('include_defs') or [])
+        if (
+            planned.get('indexdef') != live.get('indexdef')
+            or planned_keydefs != live_keydefs
+            or planned_include != live_include
+            or (planned.get('predicate') or '').strip()
+            != (live.get('predicate') or '').strip()
+        ):
+            stale.append(identity)
+    if stale:
+        formatted = ', '.join(qname(*identity) for identity in stale)
+        raise RuntimeError(
+            'extension refresh plan no longer matches the live index DDL; '
+            f'regenerate it before destructive work: {formatted}'
+        )
+
+
 def process_database(db, indexes, args, log_path):
     started = time.monotonic()
     actions = [(idx, classify(idx)) for idx in indexes]
@@ -943,6 +1297,24 @@ def process_database(db, indexes, args, log_path):
         return {'database': db, 'done': 0, 'skipped': skipped, 'failed': 0}
 
     try:
+        if args.refresh_extension:
+            require_refresh_plan_complete(
+                db,
+                indexes,
+                runnable,
+                args.plan_contract,
+            )
+            log_event(
+                log_path,
+                {
+                    'event': 'refresh_plan_preflight',
+                    'database': db,
+                    'live_ii42_indexes': sum(
+                        idx.get('access_method') == 'ii42'
+                        for idx in indexes
+                    ),
+                },
+            )
         if args.dry_run:
             for idx, action in sort_runnable(runnable, args):
                 log_event(
@@ -961,12 +1333,29 @@ def process_database(db, indexes, args, log_path):
                 'failed': 0,
             }
 
-        status_schema = ensure_extension(
-            db,
-            log_path,
-            refresh=args.refresh_extension,
+        semantic_rebuild = any(
+            action in SEMANTIC_ACTIONS for _, action in runnable
         )
-        if any(action in SEMANTIC_ACTIONS for _, action in runnable):
+        if args.refresh_extension:
+            old_schema = extension_schema(db)
+            if semantic_rebuild and old_schema is not None:
+                runtime = require_semantic_query_runtime(db, old_schema)
+                log_event(
+                    log_path,
+                    {
+                        'event': 'semantic_runtime_preflight_before_refresh',
+                        'database': db,
+                        **runtime,
+                    },
+                )
+            status_schema = refresh_extension_catalog(
+                db,
+                [idx for idx, _action in runnable],
+                log_path,
+            )
+        else:
+            status_schema = ensure_extension(db, log_path)
+        if semantic_rebuild:
             runtime = require_semantic_query_runtime(db, status_schema)
             log_event(
                 log_path,
@@ -1038,7 +1427,7 @@ def load_plan(path):
     by_db = {}
     for idx in manifest['indexes']:
         by_db.setdefault(idx['database'], []).append(idx)
-    return by_db
+    return manifest, by_db
 
 
 def filtered_jobs(by_db, args):
@@ -1089,7 +1478,15 @@ def filtered_jobs(by_db, args):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--plan', required=True, type=Path)
+    input_group = parser.add_mutually_exclusive_group(required=True)
+    input_group.add_argument('--plan', type=Path)
+    input_group.add_argument('--inventory-output', type=Path)
+    parser.add_argument(
+        '--database',
+        action='append',
+        default=[],
+        help='Database to inventory; repeat for multiple databases.',
+    )
     parser.add_argument('--jobs', type=int, default=2)
     parser.add_argument('--include-db')
     parser.add_argument('--exclude-db')
@@ -1123,11 +1520,35 @@ def main():
     args.skip_db_patterns = compile_patterns(args.skip_db)
     args.skip_index_patterns = compile_patterns(args.skip_index)
 
+    if args.inventory_output is not None:
+        if not args.database:
+            parser.error('--inventory-output requires at least one --database')
+        manifest = generate_inventory_plan(args.database)
+        args.inventory_output.parent.mkdir(parents=True, exist_ok=True)
+        args.inventory_output.write_text(
+            json.dumps(manifest, indent=2, sort_keys=True) + '\n',
+            encoding='utf-8',
+        )
+        print(
+            json.dumps(
+                {
+                    'contract': manifest['contract'],
+                    'databases': len(manifest['databases']),
+                    'indexes': len(manifest['indexes']),
+                    'output': str(args.inventory_output),
+                },
+                sort_keys=True,
+            ),
+            flush=True,
+        )
+        return 0
+
     if args.log is None:
         stamp = time.strftime('%Y%m%d-%H%M%S')
         args.log = args.plan.with_name(f'ii42-reindex-run-{stamp}.jsonl')
 
-    by_db = load_plan(args.plan)
+    manifest, by_db = load_plan(args.plan)
+    args.plan_contract = manifest.get('contract')
     jobs = filtered_jobs(by_db, args)
     log_event(
         args.log,

@@ -23,6 +23,47 @@ runtime APIs or reinterpret an intermediate semantic payload.
 The current SAE target is eventual-only; a BM25-to-SAE conversion must replace
 any explicitly stored BM25 realtime/manual policy together with `sae=true`.
 
+## Replace An Older II-42 Beta Catalog
+
+Do not reconstruct current indexes from a handwritten list. Generate a
+versioned plan from the live catalog before stopping traffic:
+
+```bash
+python3 scripts/rebuild_ii42_indexes.py \
+    --inventory-output /secure/path/ii42-rebuild-plan.json \
+    --database application_database
+
+python3 scripts/rebuild_ii42_indexes.py \
+    --plan /secure/path/ii42-rebuild-plan.json \
+    --refresh-extension \
+    --dry-run \
+    --jobs 1
+```
+
+Review every entry and retain the plan with deployment evidence. It records
+indexed keys, INCLUDE scope columns, partial predicates, reloptions, relation
+sizes, and source tables. The refresh preflight compares that topology with the
+live catalog and refuses to proceed if a live II42 index is missing or changed.
+
+After quiescing workers, stopping PostgreSQL, installing one coherent current
+package, and restarting with its binary and pinned runtime, execute the same
+plan without `--dry-run`:
+
+```bash
+python3 scripts/rebuild_ii42_indexes.py \
+    --plan /secure/path/ii42-rebuild-plan.json \
+    --refresh-extension \
+    --stop-on-error \
+    --jobs 1
+```
+
+Catalog replacement is atomic: the runner explicitly drops only the inventoried
+II42 indexes, uses restrictive `DROP EXTENSION`, recreates the extension in its
+existing schema, and verifies the current catalog identity before commit. A
+stale installed SQL package, an unplanned dependent object, or an incomplete
+plan aborts and rolls the transaction back. Index builds occur after the
+catalog transition and remain restartable from the retained plan.
+
 ## Convert A Current II-42 BM25 Index
 
 Install the same current II-42 package and verify the installed version on

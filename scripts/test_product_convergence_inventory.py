@@ -6262,6 +6262,15 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
 def check_rebuild_runner_storage_contract(errors: list[str]) -> None:
     runner = REBUILD_INDEXES_PATH.read_text(encoding='utf-8')
     required = (
+        'REBUILD_PLAN_CONTRACT = 1',
+        'def inventory_database(db):',
+        'def require_refresh_plan_complete(',
+        "'include_defs', index_inventory.include_defs",
+        "predicate = (idx.get('predicate') or '').strip()",
+        "include_sql = f\"INCLUDE ({', '.join(include_defs)})\\n\"",
+        'semantic_runtime_preflight_before_refresh',
+        "'DROP EXTENSION ii42;'",
+        'ii42_catalog_contract_internal',
         'def current_generation_ready(db, idx):',
         "state->'generation'->>'storage' = 'convergent_segments'",
         "state->'generation'->>'payload_health' = 'ok'",
@@ -6276,6 +6285,11 @@ def check_rebuild_runner_storage_contract(errors: list[str]) -> None:
                 f'{REBUILD_INDEXES_PATH.name}: missing current-storage '
                 f'ready contract {contract!r}'
             )
+    if 'DROP EXTENSION ii42 CASCADE' in runner:
+        errors.append(
+            f'{REBUILD_INDEXES_PATH.name}: destructive extension refresh '
+            'still uses CASCADE instead of the audited atomic transition'
+        )
 
 
 def check_replication_smoke(errors: list[str]) -> None:
