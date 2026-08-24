@@ -77,6 +77,37 @@ def test_semantic_runtime_requires_query_trace() -> None:
     assert MODULE.requires_query_trace({'sae_enabled': False}) is False
 
 
+def test_target_eviction_requires_runtime_to_leave_ready_state() -> None:
+    ready = {
+        'generation': {'auto_preload_priority': 100},
+        'shared_preload': {
+            'available': True,
+            'loading': False,
+            'query_warm_marker_valid': True,
+            'query_metadata_warm': True,
+        },
+    }
+
+    assert MODULE.target_eviction_observed(ready) is False
+    ready['shared_preload']['query_metadata_warm'] = False
+    assert MODULE.target_eviction_observed(ready) is True
+
+
+def test_semantic_recovery_requires_the_same_query_route() -> None:
+    baseline = {'trace': {'query_route': 'ranked_prefix'}}
+    clients = [{
+        'samples': [
+            {'trace': {'query_route': 'ranked_prefix'}},
+            {'trace': {'query_route': 'ranked_prefix'}},
+        ],
+    }]
+
+    assert MODULE.query_route_stable(baseline, clients, True) is True
+    clients[0]['samples'][1]['trace']['query_route'] = 'forward_rows'
+    assert MODULE.query_route_stable(baseline, clients, True) is False
+    assert MODULE.query_route_stable({}, clients, False) is True
+
+
 def test_memory_plateau_rejects_unbounded_tail_growth() -> None:
     mib = 1024 * 1024
     stable = {

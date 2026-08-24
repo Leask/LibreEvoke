@@ -183,6 +183,38 @@ def requires_query_trace(state: dict[str, Any]) -> bool:
     return state.get('sae_enabled') is True
 
 
+def target_eviction_observed(state: dict[str, Any]) -> bool:
+    return not runtime_ready(state)
+
+
+def query_route(sample: dict[str, Any]) -> str | None:
+    trace = sample.get('trace')
+    if not isinstance(trace, dict):
+        return None
+    route = trace.get('query_route')
+    if not isinstance(route, str) or not route:
+        return None
+    return route
+
+
+def query_route_stable(
+    baseline: dict[str, Any],
+    clients: list[dict[str, Any]],
+    required: bool,
+) -> bool:
+    if not required:
+        return True
+    expected = query_route(baseline)
+    return bool(
+        expected is not None
+        and all(
+            query_route(sample) == expected
+            for client in clients
+            for sample in client['samples']
+        )
+    )
+
+
 def backend_rss_bytes(
     connection: psycopg.Connection[Any],
     pid: int,
@@ -419,6 +451,7 @@ def main() -> int:
         )
         cleared_entries = clear_runtime(control, schema)
         state_after_clear = runtime_state(control, schema, args.index)
+        eviction_observed = target_eviction_observed(state_after_clear)
         state_after_readmission, readmission_seconds = wait_for_readmission(
             control,
             schema,
@@ -456,6 +489,11 @@ def main() -> int:
         for client in clients
         for sample in client['samples']
     )
+    route_stable = query_route_stable(
+        baseline,
+        clients,
+        require_trace,
+    )
     first_latencies = [
         float(client['samples'][0]['elapsed_ms']) for client in clients
     ]
@@ -476,9 +514,11 @@ def main() -> int:
     }
     passed = bool(
         cleared_entries > 0
+        and eviction_observed
         and runtime_ready(state_after_readmission)
         and identity_before == identity_after
         and exact
+        and route_stable
         and summary['first_max_ms'] <= args.first_max_ms
         and summary['warm_p50_ms'] <= args.warm_p50_max_ms
         and summary['warm_p95_ms'] <= args.warm_p95_max_ms
@@ -495,6 +535,7 @@ def main() -> int:
         'clients': args.clients,
         'warm_repetitions': args.warm_repetitions,
         'cleared_entries': cleared_entries,
+        'target_eviction_observed': eviction_observed,
         'readmission_seconds': readmission_seconds,
         'generation_before': generation_before,
         'generation_after': generation_after,
@@ -507,6 +548,7 @@ def main() -> int:
         'client_results': clients,
         'memory_plateaus': plateaus,
         'rank_and_score_bits_exact': exact,
+        'query_route_stable': route_stable,
         'latency': summary,
         'limits': {
             'first_max_ms': args.first_max_ms,
