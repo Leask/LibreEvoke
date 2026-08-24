@@ -2569,6 +2569,35 @@ standby auto-preload completed generation replacement plus exact preload. This
 closes detached macOS candidate-lifecycle evidence only. The installed macOS
 catalogs, package binding, and query matrices remain CQ-8 requirements.
 
+A newer clean Linux package now binds commit
+`9f86046d956546521b146c4a2d5e1c98f9783824`, ONNX Runtime 1.26.0, PostgreSQL
+18.4, and the same milestone-model manifest. Its archive SHA-256 is
+`7c326a1a236974dfe81a150bf9bcae2eb8473b7a899c0a55bc22ab4b4cc65962`.
+The isolated real-model lifecycle passed 73/73 gates; evidence is
+`/data/ii42-builds/ii42-9f86046d-staged-lifecycle.json`, SHA-256
+`eb4b9f59dbf4fa94bfbf47c8b28db512fd4e6d333bb15fcd55378febfc651dc6`.
+Physical replication then passed prepared commit and rollback, linked-L0
+replay, eventual semantic completion, maintained CRUD, REINDEX, same-relation
+BM25/SAE type conversion, and DROP. Its evidence is
+`/data/ii42-builds/ii42-9f86046d-staged-replication.json`, SHA-256
+`d47d6be50e80c029eef44651a0bc6e6204831c3f7f77c589f3db71b24ee48b03`.
+
+The same package also passed the shared-preload lifecycle closure. An oversized
+80,000-document exact root correctly used bounded PostgreSQL prewarm rather
+than index-sized shared state, while an admissible resident root invalidated
+its old fold after generation replacement and republished the current fold.
+The log is
+`/data/ii42-builds/ii42-9f86046d-staged-shared-preload.log`, SHA-256
+`c705ebc7a3eb8a0fd85f5b1934c52095cf6b6b1aa86ced19a499ebb30e8023ce`.
+The runtime-service restart smoke killed worker PID 2445732 and required a new
+PID generation, 2445781, in the same slot before accepting recovery; degraded
+and recovered product-query rows remained identical. Its evidence is
+`/data/ii42-builds/ii42-9f86046d-staged-runtime-restart.json`, SHA-256
+`e6e2058404e6486f9cf1563df0996085f982a4c9cfc29aaab8356f44e2eaaae4`.
+These results qualify the detached package lifecycle, not its installed-host
+binding. Shadow full-root equivalence and Commons matrices, followed by
+controlled Shadow, Elm, and macOS installation, remain mandatory.
+
 #### CQ-8: Roll out and remove transitional state
 
 - [ ] Repeat the staged-package and query matrix gates on Elm and local macOS.
