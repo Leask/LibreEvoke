@@ -1337,17 +1337,26 @@ def run_runtime_batch_cap_reload_probe(
     def wait_batch_cap(
         cursor: psycopg.Cursor[object],
         expected: int,
+        *,
+        excluded_pids: set[int] | None = None,
     ) -> dict[str, object]:
         deadline = time.monotonic() + 15.0
         last_status: dict[str, object] = {}
+        excluded_pids = excluded_pids or set()
         while time.monotonic() < deadline:
             last_status = fetch_status(cursor)
+            worker_pids = {
+                int(item.get('pid', 0))
+                for item in list(last_status.get('workers', []))
+                if isinstance(item, dict) and int(item.get('pid', 0)) > 0
+            }
             if (
                 int(last_status.get('max_supported_batch_size', -1))
                     == expected
                 and int(last_status.get('worker_count_ready', 0))
                     == int(last_status.get('worker_count_configured', -1))
                 and last_status.get('ready_for_text_encoding') is True
+                and not worker_pids.intersection(excluded_pids)
             ):
                 return last_status
             time.sleep(0.1)
@@ -1389,12 +1398,17 @@ def run_runtime_batch_cap_reload_probe(
             ]
             if not workers:
                 raise AssertionError(f'no runtime workers found: {low_status}')
+            terminated_pids = {int(worker['pid']) for worker in workers}
             for worker in workers:
                 cursor.execute(
                     'SELECT pg_terminate_backend(%s)',
                     (int(worker['pid']),),
                 )
-            low_status = wait_batch_cap(cursor, 2)
+            low_status = wait_batch_cap(
+                cursor,
+                2,
+                excluded_pids=terminated_pids,
+            )
             encode_document_batch(cursor, 2)
 
             cursor.execute(
