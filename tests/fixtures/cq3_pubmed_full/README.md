@@ -47,3 +47,12 @@ keeps five latency samples per filter and binary, and verifies that generation
 identity and relation bytes remain stable. This is the preferred fast gate for
 route-cost changes; the forced exact-BMP fixture remains the representation and
 memory qualification gate.
+
+After the streamed full-root rebuild finishes, run
+`postbuild_equivalence.sql` before any swap. It compares the old and new roots
+with the semantic accelerator disabled, requires five complete top-100 result
+sets, and fails unless membership, rank-position document identity, and
+`float4` score bytes are all identical. Its digest is rank ordered so a result
+reordering cannot pass as equivalent membership. The default roots are
+`bench.pubmed_full_v2_idx` and `bench.pubmed_full_cq3e_streamed_idx`; pass
+`-v baseline_index=... -v candidate_index=...` to qualify another pair.

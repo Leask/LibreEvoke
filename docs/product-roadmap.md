@@ -768,6 +768,16 @@ release occurs before COW construction, and show bounded RSS across failure,
 restart, and repeated publication. Until that evidence exists, `CQ-3E` remains
 open.
 
+The full-root post-build gate is also rank authoritative. The tracked
+`postbuild_equivalence.sql` fixture records `WITH ORDINALITY` for both roots and
+fails closed unless all five top-100 result sets have identical membership,
+rank-position document identity, and `float4` score bytes. A membership-only
+digest cannot close `CQ-3E`, because it would miss tie or ordering regressions.
+The validated fixture is staged on Shadow as
+`/data/ii42-builds/cq3e-postbuild-equivalence.sql` with SHA-256
+`f74874deda4fd0238224f646a894018fc5f337a69b9c799d6f40788e5effb53f`;
+it must not run until the candidate root has completed publication.
+
 The wired slice passes a forced PostgreSQL 18 PGXS rebuild, the standalone C
 byte oracle, all 300 Python product contracts, a fresh staged real-model SAE
 lifecycle with 63/63 gates, and the native page lifecycle with 85/85 gates.
