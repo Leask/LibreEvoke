@@ -20,7 +20,7 @@ Historical plans and issue ledgers belong under `docs/archive/` or
 - [x] Record the clean commit and package fingerprint in release evidence. Do
   not reuse the qualification of an older binary.
 
-The current ORT 1.26 baseline package is bound to clean commit
+The historical ORT 1.26 comparison package is bound to clean commit
 `f1553ad3f0daa65c2ae1bb22695290b0a6652bba`. Its archive SHA-256 is
 `cf9b9789d1878c085d9cd1e8008cee8148db9f94617438ba752fcf7e27d8be66`,
 and the maturity preflight/postflight fingerprint is
@@ -3056,28 +3056,36 @@ from one qualified package and recreate the product catalogs; it must not relax
 the runtime pin or treat the matching model alone as a completed deployment.
 
 The current macOS beta candidate now binds clean commit
-`554afc11fe0e9e828ca40df21df99b2e299d717b`, ONNX Runtime 1.29.0, and the
+`74588c23667012521d74f74de64ac751ac45b17f`, ONNX Runtime 1.29.0, and the
 same milestone-model manifest. The release builder accepts both the canonical
 II42-installed runtime license and Homebrew's formula-root license, then
 rewrites and verifies the staged extension dependency as
 `@loader_path/libonnxruntime.1.dylib`. The extension no longer resolves the
 Homebrew ORT absolute path. The archive SHA-256 is
-`ce52556dc60759e2f5b6afeb068b02d2faee3a851b660adb1fdebbfb1523db7e`;
+`623088e01df66774282519cfe2198f982f80006bae053f230edaa36611700673`;
 the staged extension and versioned ORT SHA-256 values are
 `bb61111435893f64ba68e7f0b1c07b9e13c1261bfc6419a6e4109d8cd942fd57`
 and `70568a2fdf7be410976244cc113276d0345c5e04835154fc7e447be5ecacc46b`.
 
-That package passed the 70/70 convergent SAE lifecycle, shared-preload
-closure, physical replication through prepared commit/rollback and maintained
-CRUD, and exact-generation standby auto-preload. Their evidence SHA-256 values
-are `cba0e6c357400eb3c9ca5bfeacc0d872517f7b7af1406e2c38235bf8e43b50fd`,
-`4996ab3130f01e887c8eb30699e2f1bbb817894938442e1021f6b8da7b697a83`,
-and `a50968947728495f7910f1fe3a24cda1aee86cdd63f658a91a96a95433dae622`.
-The package-bound maturity preflight still fails closed, correctly, because
-the installed Homebrew extension and runtime remain the older candidate and
-ORT 1.26. This closes the detached macOS ORT 1.29 package and lifecycle slice;
-it does not close CQ-8 installed-host binding or authorize installation before
-the Shadow full-root and Commons gates pass.
+The package is installed on the Homebrew PostgreSQL 18.6 host with matching
+binary, SQL, control, model, and versioned ORT bytes. Its complete immutable
+package maturity suite passed 42/42 steps from the clean detached worktree in
+`/Volumes/Betty/Tmp/ii42-product-maturity-74588c23-ort129-full.json`, SHA-256
+`dd267bc485707d1d2e39c3b1a9e134e5c6f0b61ef26d7aaa8dc981b4e138ee06`.
+Preflight and postflight retained fingerprint
+`5374e1afce08a29259bd805e5d2ed8446c6e2f6014f4a46410024ca75c3699a5`.
+The suite covered convergent BM25+SAE lifecycle, migration, 2PC, VACUUM,
+concurrent CRUD and DDL, crash and runtime-worker restart, physical
+replication, shared preload and standby warmup, a 1,000-iteration ORT resource
+soak, the 50,000-document mutable lifecycle, and the 75,000-document,
+96-client product benchmark. All 96 clients succeeded with zero runtime
+failure or busy rejection; semantic query p50 was 575.9 ms and p95 was
+978.1 ms. The benchmark report SHA-256 is
+`2346604f72815581f991ff0f32fe133425adaa68ba6f9be443c0a976146956c7`.
+This closes the immutable and installed-artifact macOS ORT 1.29 package gate.
+It does not close CQ-8 catalog recreation, product-index rollout, or the
+macOS Commons matrix, and it does not authorize Shadow promotion before CQ-3E
+and the Shadow Commons gates pass.
 
 ### Stop and Escalation Conditions
 
