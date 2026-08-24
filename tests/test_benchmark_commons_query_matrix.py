@@ -513,6 +513,8 @@ def test_environment_records_planner_health(monkeypatch) -> None:
 
     def fake_query_json(args, sql_text):
         captured.setdefault('sql', []).append(sql_text)
+        if "json_build_object('value'," in sql_text:
+            return {'value': module.CATALOG_CONTRACT}
         if 'ii42_onnxruntime_build_info' in sql_text:
             return {
                 'build_info': 'enabled:api=29',
@@ -792,6 +794,8 @@ def test_environment_requires_query_metadata_readiness(monkeypatch) -> None:
     module = load_module()
 
     def fake_query_json(args, sql_text):
+        if "json_build_object('value'," in sql_text:
+            return {'value': module.CATALOG_CONTRACT}
         if 'ii42_onnxruntime_build_info' in sql_text:
             return {
                 'build_info': 'enabled:api=29',
@@ -985,6 +989,26 @@ def test_catalog_contract_rejects_stale_c_module_binding(
         'versions_match': True,
         'c_module_paths': paths,
         'c_module_path_current': current,
+        'catalog_identity': module.CATALOG_CONTRACT,
+        'required_functions': {
+            signature: True
+            for signature in module.REQUIRED_CATALOG_SIGNATURES
+        },
+    }
+
+    assert module.catalog_contract_qualified(contract) is False
+
+
+def test_catalog_contract_rejects_stale_sql_identity() -> None:
+    module = load_module()
+    contract = {
+        'installed_version': '0.2.4',
+        'available_version': '0.2.4',
+        'extension_schema': 'ii42_ext',
+        'versions_match': True,
+        'c_module_paths': ['$libdir/ii42'],
+        'c_module_path_current': True,
+        'catalog_identity': 'ii42_catalog_stale',
         'required_functions': {
             signature: True
             for signature in module.REQUIRED_CATALOG_SIGNATURES
@@ -1002,6 +1026,8 @@ def test_environment_records_stale_index_without_hiding_failure(
 
     def fake_query_json(args, sql_text):
         nonlocal status_calls
+        if "json_build_object('value'," in sql_text:
+            return {'value': module.CATALOG_CONTRACT}
         if 'ii42_onnxruntime_build_info' in sql_text:
             return {
                 'build_info': 'enabled:api=29',

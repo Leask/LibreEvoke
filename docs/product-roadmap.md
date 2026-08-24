@@ -2812,7 +2812,16 @@ and the convergence inventory passes.
 Completion gate: Shadow, Elm, and macOS run one current product path with no
 intermediate index-format compatibility or unpublished candidate artifacts.
 
-The Commons matrix contract is now version 9 and makes both the product
+The Commons matrix contract is now version 10 and makes the product catalog,
+C-module authority, and target PostgreSQL runtime identity explicit. The
+current-only install SQL publishes `ii42_catalog_v1` through an
+extension-owned internal function; the matrix and destructive rebuild runner
+must observe that exact value. Matching `extversion` values are insufficient
+because beta packages intentionally do not provide in-place catalog upgrades.
+This catalog marker prevents a newer binary or install SQL file from being
+mistaken for an already-updated database catalog.
+
+The same contract makes both the product
 catalog's C-module authority and the target PostgreSQL runtime identity
 explicit. It schema-qualifies the installed extension's ONNX Runtime probes and
 requires the host to report the repository pin, API 29 and ORT 1.29.0. This
@@ -2859,10 +2868,13 @@ and
 neither authorizes the pinned ORT 1.29 rollout.
 
 The refreshed Shadow production boundary is narrower than Elm's. Its
-PostgreSQL 18.4 `ii_dev` catalog already has `$libdir/ii42`, the current install
-SQL SHA-256
+PostgreSQL 18.4 `ii_dev` catalog already has `$libdir/ii42`, but was created
+from the intermediate install SQL SHA-256
 `3af61761e7f7d63189fbd83cd53c867662ef37d352a910a0898bd6ad6e94304b`,
-and `ii42_query_trace_internal()`. The postmaster has a 112 GiB shared runtime
+not the current package SQL
+`021ab608b4ef614e789d4ff533861a499cb989fee3981a153ee27f95609429f4`.
+It has `ii42_query_trace_internal()` but lacks the current catalog marker. The
+postmaster has a 112 GiB shared runtime
 and four maintenance workers. However, the mapped product binary SHA-256 is
 `cb13ce0a2ace90a2880522c07ea22e8f3cb70aa8689a4e766182249133393770`
 and still reports API 26 and ORT 1.26.0, so it is not the package-qualified
@@ -2870,9 +2882,10 @@ and still reports API 26 and ORT 1.26.0, so it is not the package-qualified
 Commons roots plus five research/diagnostic roots. PubMed exists only under
 `data_pubmed__title_abstract__current_next_idx`; there is no prior stable name.
 After CQ-3E passes, Shadow therefore needs one coherent ORT 1.29 package
-install and restart, the complete same-generation matrix, and bootstrap
-promotion of that PubMed root. It does not need an intermediate catalog repair
-or beta upgrade script.
+install, current-only catalog recreation, restart, reviewed current-root
+rebuild, the complete same-generation matrix, and bootstrap promotion of that
+PubMed root. It must not receive an intermediate catalog repair or beta upgrade
+script.
 
 The immutable Linux release evidence is still present at
 `/data/ii42-builds/ii42-9a28a2e7-ort129-namespace-maturity-smoke.json` with

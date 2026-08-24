@@ -20,10 +20,12 @@ DEFAULT_OUTPUT = Path('/tmp/ii42-commons-query-matrix.json')
 APPLICATION_NAME = 'ii42_commons_query_matrix'
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ONNXRUNTIME_VERSION_PATH = REPO_ROOT / 'packaging/onnxruntime.version'
-MATRIX_CONTRACT_VERSION = 9
+MATRIX_CONTRACT_VERSION = 10
+CATALOG_CONTRACT = 'ii42_catalog_v1'
 FIRST_QUERY_MAX_MS = 2_000.0
 MAX_RESTART_EVIDENCE_AGE_SECONDS = 600
 REQUIRED_CATALOG_SIGNATURES = (
+    'ii42_catalog_contract_internal()',
     'ii42_index_generation_status_internal(regclass)',
     'ii42_index_runtime_state_json(regclass)',
     'ii42_query_trace_internal()',
@@ -1430,8 +1432,14 @@ def collect_environment(
     );
     """
     environment = query_json(args, sql_text)
+    contract = environment.get('catalog_contract')
+    if isinstance(contract, dict):
+        contract['catalog_identity'] = collect_catalog_identity(
+            args,
+            contract,
+        )
     environment['catalog_qualified'] = catalog_contract_qualified(
-        environment.get('catalog_contract')
+        contract
     )
     if environment['catalog_qualified']:
         environment['onnxruntime_contract'] = collect_onnxruntime_contract(
@@ -1523,12 +1531,39 @@ def catalog_contract_qualified(contract: Any) -> bool:
         ) is not None
         and contract.get('c_module_paths') == ['$libdir/ii42']
         and contract.get('c_module_path_current') is True
+        and contract.get('catalog_identity') == CATALOG_CONTRACT
         and isinstance(required_functions, dict)
         and all(
             required_functions.get(signature) is True
             for signature in REQUIRED_CATALOG_SIGNATURES
         )
     )
+
+
+def collect_catalog_identity(
+    args: argparse.Namespace,
+    catalog_contract: dict[str, Any],
+) -> str | None:
+    schema = catalog_contract.get('extension_schema')
+    if not isinstance(schema, str) or (
+        SIMPLE_IDENTIFIER_RE.fullmatch(schema) is None
+    ):
+        return None
+    function = (
+        f'{quote_identifier(schema)}.'
+        '"ii42_catalog_contract_internal"'
+    )
+    try:
+        value = query_json(
+            args,
+            f'SELECT json_build_object(\'value\', {function}());',
+        )
+    except RuntimeError:
+        return None
+    if not isinstance(value, dict):
+        return None
+    result = value.get('value')
+    return result if isinstance(result, str) else None
 
 
 def collect_onnxruntime_contract(

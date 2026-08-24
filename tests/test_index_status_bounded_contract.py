@@ -40,6 +40,17 @@ def test_product_status_uses_bounded_generation_reader() -> None:
     ) in sql
 
 
+def test_current_catalog_exposes_explicit_internal_contract() -> None:
+    sql = current_sql()
+
+    assert 'CREATE FUNCTION ii42_catalog_contract_internal()' in sql
+    assert "SELECT 'ii42_catalog_v1'::text" in sql
+    assert (
+        'REVOKE EXECUTE ON FUNCTION '
+        'ii42_catalog_contract_internal() FROM PUBLIC;'
+    ) in sql
+
+
 def test_bounded_reader_does_not_walk_relation_sized_diagnostics() -> None:
     readiness = c_function(
         'ii42_am_convergent_generation_readiness_datum',

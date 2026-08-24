@@ -18,7 +18,7 @@ from typing import Any
 IDENTIFIER_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_$]*$')
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ONNXRUNTIME_VERSION_PATH = REPO_ROOT / 'packaging/onnxruntime.version'
-COMMONS_MATRIX_CONTRACT_VERSION = 9
+COMMONS_MATRIX_CONTRACT_VERSION = 10
 MAX_RESTART_EVIDENCE_AGE_SECONDS = 600.0
 REQUIRED_CONCURRENCIES = {1, 4, 8}
 REQUIRED_COMMONS_CASES = {

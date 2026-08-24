@@ -136,6 +136,9 @@ SOURCE_MIGRATION_SMOKE_PATH = (
 MATURITY_SUITE_PATH = REPO_ROOT / 'scripts/run_product_maturity_suite.py'
 BUMP_VERSION_PATH = REPO_ROOT / 'scripts/bump_extension_version.py'
 REBUILD_INDEXES_PATH = REPO_ROOT / 'scripts/rebuild_ii42_indexes.py'
+COMMONS_MATRIX_PATH = (
+    REPO_ROOT / 'scripts/benchmark_commons_query_matrix.py'
+)
 PRIVILEGE_SMOKE_PATH = (
     REPO_ROOT / 'scripts/test_runtime_service_privilege_smoke.py'
 )
@@ -529,6 +532,25 @@ def compact_sql(sql: str) -> str:
 
 def check_sql_contract(errors: list[str]) -> None:
     sql = CURRENT_SQL_PATH.read_text(encoding='utf-8')
+    catalog_contract = "ii42_catalog_v1"
+    if (
+        'CREATE FUNCTION ii42_catalog_contract_internal()' not in sql
+        or f"SELECT '{catalog_contract}'::text" not in sql
+        or (
+            'REVOKE EXECUTE ON FUNCTION '
+            'ii42_catalog_contract_internal() FROM PUBLIC;'
+        ) not in sql
+    ):
+        errors.append(
+            f'{CURRENT_SQL_PATH.name}: current catalog identity is missing '
+            'or public'
+        )
+    for path in (COMMONS_MATRIX_PATH, REBUILD_INDEXES_PATH):
+        content = path.read_text(encoding='utf-8')
+        if f"CATALOG_CONTRACT = '{catalog_contract}'" not in content:
+            errors.append(
+                f'{path.name}: catalog identity does not match install SQL'
+            )
 
     if 'DROP FUNCTION IF EXISTS' in sql:
         errors.append(

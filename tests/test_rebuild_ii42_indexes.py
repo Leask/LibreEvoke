@@ -146,6 +146,10 @@ def test_extension_catalog_contract_requires_owned_precision_overloads(
 
     def fake_psql(_db, sql, timeout=None):
         statements.append(sql)
+        if 'ii42_catalog_contract_internal' in sql and sql.startswith(
+            'SELECT '
+        ):
+            return runner.CATALOG_CONTRACT, 0.0
         return '', 0.0
 
     monkeypatch.setattr(runner, 'psql', fake_psql)
@@ -156,6 +160,9 @@ def test_extension_catalog_contract_requires_owned_precision_overloads(
     assert ('ii42_query_trace_internal', '') in (
         runner.REQUIRED_EXTENSION_FUNCTIONS
     )
+    assert ('ii42_catalog_contract_internal', '') in (
+        runner.REQUIRED_EXTENSION_FUNCTIONS
+    )
     assert ('ii42_index_generation_status_internal', 'regclass') in (
         runner.REQUIRED_EXTENSION_FUNCTIONS
     )
@@ -163,6 +170,22 @@ def test_extension_catalog_contract_requires_owned_precision_overloads(
         assert signature in sql
     assert 'pg_catalog.pg_depend' in sql
     assert "dependency.deptype = 'e'" in sql
+    assert len(statements) == 2
+    assert 'ii42_catalog_contract_internal' in statements[1]
+
+
+def test_extension_catalog_contract_rejects_stale_identity(monkeypatch):
+    runner = load_runner()
+
+    def fake_psql(_db, sql, timeout=None):
+        if sql.startswith('SELECT '):
+            return 'ii42_catalog_stale', 0.0
+        return '', 0.0
+
+    monkeypatch.setattr(runner, 'psql', fake_psql)
+
+    with pytest.raises(RuntimeError, match='catalog identity is stale'):
+        runner.require_extension_catalog('postgres', 'ii42_ext')
 
 
 def test_extension_catalog_contract_fails_closed(monkeypatch):

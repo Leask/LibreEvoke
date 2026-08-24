@@ -20,6 +20,7 @@ PSQL = (
 )
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ONNXRUNTIME_VERSION_PATH = REPO_ROOT / 'packaging/onnxruntime.version'
+CATALOG_CONTRACT = 'ii42_catalog_v1'
 SIZE_RE = re.compile(r'^(\d+(?:\.\d+)?)([kmgt]i?b?|b)?$', re.IGNORECASE)
 TEXT_LIKE_TYPES = {
     'text',
@@ -71,6 +72,7 @@ SEMANTIC_FORCED_KEYS = {
     'runtime_precision',
 }
 REQUIRED_EXTENSION_FUNCTIONS = (
+    ('ii42_catalog_contract_internal', ''),
     ('ii42_index_generation_status_internal', 'regclass'),
     ('ii42_query_trace_internal', ''),
     ('ii42_runtime_service_query_atoms', 'text,text,text'),
@@ -550,6 +552,19 @@ FROM resolved;
             'ii42 extension catalog contract is incomplete; missing or '
             f'unowned functions: {missing}. Install one coherent package '
             'and recreate the current extension catalog before rebuilding '
+            'indexes.'
+        )
+    identity_function = qname(
+        extension_schema_name,
+        'ii42_catalog_contract_internal',
+    )
+    identity, _ = psql(db, f'SELECT {identity_function}();')
+    if identity != CATALOG_CONTRACT:
+        raise RuntimeError(
+            'ii42 extension catalog identity is stale or unknown; '
+            f'expected {CATALOG_CONTRACT}, got '
+            f'{identity or "<empty>"}. Install one coherent package and '
+            'recreate the current extension catalog before rebuilding '
             'indexes.'
         )
 
