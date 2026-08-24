@@ -1745,6 +1745,22 @@ final six cycles. The staged lifecycle passed 55/55 gates. Together with the
 existing replication scope checks, this closes CQ-6 without a second filter
 lifecycle or a manual repair step.
 
+The forward-bound publication work later exposed a CQ-6 regression that the
+earlier fixture could not cover. Forward-bound shards were referenced by the
+accelerator directory and used by queries, but neither retirement nor exact
+reachability enumerated those child objects. Each accelerator replacement
+therefore left roughly 900 blocks outside reclamation authority. The lifecycle
+now inventories every forward-bound shard in both closures, and the product
+contract requires the two authority paths to own the same accelerator children.
+An isolated PostgreSQL 18 run on Shadow passed 70/70 gates and twelve repeated
+scope UPDATE/VACUUM cycles. Relation size stayed exactly 39,280,640 bytes,
+physical size stayed at 4,795 blocks, and every settled root returned to one
+retired range containing one block. Backend RSS warmed from 91,885,568 bytes to
+100,212,736 bytes and then remained unchanged for the final eleven observations.
+The evidence is `/data/ii42-builds/cq6-forward-bound-lifecycle-12cycle.json`
+with SHA-256
+`b156a03ef57183e21a4da25c8fa45bc8650e48d88bec1934a5d573fca6836b98`.
+
 #### CQ-7: Qualify Shadow and perform the PubMed swap
 
 - [ ] Run the full matrix at concurrency 1, 4, and 8 with cold and warm panels.

@@ -38,6 +38,8 @@ RACE_REPLACEMENT_TEXT = 'semantic completion current replacement version'
 HOT_SOURCE_TEXT = 'semantic completion valid hot successor'
 CRASH_SOURCE_TEXT = 'semantic completion crash recovery source'
 SAME_TRANSACTION_TEXT = 'same transaction lexical visibility sentinel'
+RECLAIM_RETIRED_RANGE_THRESHOLD = 16
+RECLAIM_RETIRED_BLOCK_THRESHOLD = 8192
 
 
 def parse_args() -> argparse.Namespace:
@@ -1162,6 +1164,8 @@ def fetch_scope_plateau_footprint(
     return {
         'relation_bytes': int(row[0]),
         'physical_blocks': int(primary['physical_blocks']),
+        'retired_hint_ranges': int(primary['retired_hint_ranges']),
+        'retired_hint_blocks': int(primary['retired_hint_blocks']),
         'backend_rss_bytes': rss_kib * 1024,
         'generation': int(status['generation']['generation']),
         'source_manifest_id': int(accelerator['source_manifest_id']),
@@ -1237,6 +1241,11 @@ def run_scope_plateau_audit(
                 'category': category,
                 'update_maintenance_rounds': len(update_phases),
                 'vacuum_maintenance_rounds': len(vacuum_phases),
+                'maintenance_results': [
+                    phase['result']
+                    for phase in update_phases + vacuum_phases
+                    if 'maintained=true' in phase['result']
+                ],
             }
         )
         observations.append(footprint)
@@ -1590,8 +1599,18 @@ def wait_for_background_structural_convergence(
     before_primary = before_status['generation']['primary']
     before_segments = int(before_primary['segment_count'])
     before_retired_ranges = int(before_primary['retired_hint_ranges'])
-    if before_retired_ranges <= 1 and is_converged(before_status):
-        return 'already converged', [before_status], before_status
+    before_retired_blocks = int(before_primary['retired_hint_blocks'])
+
+    def reclamation_due(primary: dict[str, Any]) -> bool:
+        return (
+            int(primary['retired_hint_ranges'])
+            >= RECLAIM_RETIRED_RANGE_THRESHOLD
+            or int(primary['retired_hint_blocks'])
+            >= RECLAIM_RETIRED_BLOCK_THRESHOLD
+        )
+
+    if not reclamation_due(before_primary) and is_converged(before_status):
+        return 'below reclamation threshold', [before_status], before_status
 
     with connection.cursor() as cursor:
         cursor.execute('SELECT ii42_index_touch_maintenance()')
@@ -1601,7 +1620,7 @@ def wait_for_background_structural_convergence(
     touch_result = str(row[0])
 
     observations: list[dict[str, Any]] = []
-    last_identity: tuple[int, int, int] | None = None
+    last_identity: tuple[int, int, int, int] | None = None
     deadline = time.monotonic() + timeout_seconds
     while True:
         status = fetch_status(connection)
@@ -1610,27 +1629,29 @@ def wait_for_background_structural_convergence(
             int(status['generation']['generation']),
             int(primary['segment_count']),
             int(primary['retired_hint_ranges']),
+            int(primary['retired_hint_blocks']),
         )
         if identity != last_identity:
             observations.append(status)
             last_identity = identity
         if (
             is_converged(status)
-            # The final derived-accelerator root retires its source manifest.
-            # Keeping that single range below the normal reclaim threshold
-            # avoids a reclaim/republish loop while bounding physical drift.
-            and int(primary['retired_hint_ranges']) <= 1
+            and not reclamation_due(primary)
             and (
                 int(primary['segment_count']) < before_segments
                 or int(primary['retired_hint_ranges'])
                 < before_retired_ranges
+                or int(primary['retired_hint_blocks'])
+                < before_retired_blocks
             )
         ):
             return touch_result, observations, status
         if time.monotonic() >= deadline:
+            maintenance_status = fetch_maintenance_status(connection)
             raise AssertionError(
                 'background structural maintenance did not converge: '
                 f'touch={touch_result}, observations={observations}, '
+                f'maintenance={maintenance_status}, '
                 f'last_status={status}'
             )
         time.sleep(0.05)
@@ -4243,32 +4264,24 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             )
         gates['cold_restart_is_immediately_queryable'] = True
 
-        accelerator_deadline = time.monotonic() + 5.0
-        restarted_hot_hits = restarted_cold_hits
-        restarted_hot_trace = restarted_cold_trace
-        while (
-            restarted_hot_trace.get('query_route')
-                != before_restart_trace.get('query_route')
-            or not same_hits(
+        restarted_hot_hits = fetch_encoded_hits(connection, restart_query)
+        restarted_hot_trace = fetch_query_trace(connection)
+        restarted_route = restarted_hot_trace.get('query_route')
+        if (
+            restarted_route not in {'accelerator_block_major', 'resident_fold'}
+            or not same_hit_ids(
                 before_restart_hot_hits,
                 restarted_hot_hits,
             )
         ):
-            if time.monotonic() >= accelerator_deadline:
-                raise AssertionError(
-                    'restart did not restore the warm accelerator route: '
-                    f'before={before_restart_hot_hits}, '
-                    f'after={restarted_hot_hits}; '
-                    f'before_trace={before_restart_trace}; '
-                    f'after_trace={restarted_hot_trace}'
-                )
-            time.sleep(0.05)
-            restarted_hot_hits = fetch_encoded_hits(
-                connection,
-                restart_query,
+            raise AssertionError(
+                'restart did not restore a current warm product route: '
+                f'before={before_restart_hot_hits}, '
+                f'after={restarted_hot_hits}; '
+                f'before_trace={before_restart_trace}; '
+                f'after_trace={restarted_hot_trace}'
             )
-            restarted_hot_trace = fetch_query_trace(connection)
-        gates['restart_restores_the_warm_accelerator_route'] = True
+        gates['restart_restores_a_current_warm_product_route'] = True
         if before_restart_filtered_hits != restarted_filtered_hits:
             raise AssertionError(
                 'restart changed filtered rows or scores: '

@@ -2431,6 +2431,21 @@ ii42_segment_pages_prepare_retired_ranges(
                     forward_ref->page_count
                 );
             }
+            for (uint32 bound_index = 0;
+                 status == II42_OK &&
+                 bound_index <
+                    accelerator_directory.forward_bound_shard_count;
+                 bound_index++)
+            {
+                const ii42_segment_object_ref *bound_ref =
+                    &accelerator_directory.forward_bound_shards[bound_index];
+
+                status = ii42_block_range_inventory_add(
+                    &inventory,
+                    bound_ref->start_block,
+                    bound_ref->page_count
+                );
+            }
             if (status == II42_OK &&
                 ii42_semantic_accelerator_directory_has_scope(
                     &accelerator_directory))
@@ -14122,6 +14137,17 @@ ii42_segment_pages_inventory_reachable(
                     &accelerator_directory.forward_chunks[
                         forward_index
                     ].forward_object
+                );
+            }
+            for (uint32 bound_index = 0;
+                 status == II42_OK &&
+                 bound_index <
+                    accelerator_directory.forward_bound_shard_count;
+                 bound_index++)
+            {
+                status = ii42_segment_pages_inventory_add_object_ref(
+                    &context,
+                    &accelerator_directory.forward_bound_shards[bound_index]
                 );
             }
             if (status == II42_OK &&

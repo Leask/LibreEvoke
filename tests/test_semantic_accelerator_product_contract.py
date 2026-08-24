@@ -483,15 +483,39 @@ def test_root_successors_invalidate_derived_accelerator() -> None:
 
 
 def test_retirement_and_reachability_own_every_accelerator_child() -> None:
-    for required in (
-        'old_manifest->semantic_accelerator_directory.start_block',
+    retirement_start = SEGMENT_PAGES.index(
+        '\nii42_segment_pages_prepare_retired_ranges(',
+    )
+    retirement_end = SEGMENT_PAGES.index(
+        '\ntypedef struct ii42_term_cow_page_loader_context',
+        retirement_start,
+    )
+    retirement = SEGMENT_PAGES[retirement_start:retirement_end]
+    reachability_start = SEGMENT_PAGES.index(
+        '\nii42_segment_pages_inventory_reachable(',
+    )
+    reachability_end = SEGMENT_PAGES.index(
+        '\nstatic void\nii42_segment_pages_load_sealed_manifest_internal(',
+        reachability_start,
+    )
+    reachability = SEGMENT_PAGES[reachability_start:reachability_end]
+
+    assert (
+        'old_manifest->semantic_accelerator_directory.start_block'
+        in retirement
+    )
+    assert 'manifest->semantic_accelerator_directory' in reachability
+    for child in (
         'accelerator_directory.terms[',
         'accelerator_directory.forward_chunks[',
+        'accelerator_directory.forward_bound_shards[',
         'accelerator_directory.scope_object',
         'accelerator_directory.tid_lookup_object',
-        'ii42_segment_pages_inventory_add_object_ref(',
     ):
-        assert required in SEGMENT_PAGES
+        assert child in retirement
+        assert child in reachability
+    assert 'ii42_block_range_inventory_add(' in retirement
+    assert 'ii42_segment_pages_inventory_add_object_ref(' in reachability
 
 
 def test_durable_tid_lookup_uses_the_accelerator_root_lifecycle() -> None:
