@@ -2858,6 +2858,22 @@ and
 `021ab608b4ef614e789d4ff533861a499cb989fee3981a153ee27f95609429f4`;
 neither authorizes the pinned ORT 1.29 rollout.
 
+The refreshed Shadow production boundary is narrower than Elm's. Its
+PostgreSQL 18.4 `ii_dev` catalog already has `$libdir/ii42`, the current install
+SQL SHA-256
+`3af61761e7f7d63189fbd83cd53c867662ef37d352a910a0898bd6ad6e94304b`,
+and `ii42_query_trace_internal()`. The postmaster has a 112 GiB shared runtime
+and four maintenance workers. However, the mapped product binary SHA-256 is
+`cb13ce0a2ace90a2880522c07ea22e8f3cb70aa8689a4e766182249133393770`
+and still reports API 26 and ORT 1.26.0, so it is not the package-qualified
+`d377...` candidate used by the isolated full-root run. Shadow owns nine
+Commons roots plus five research/diagnostic roots. PubMed exists only under
+`data_pubmed__title_abstract__current_next_idx`; there is no prior stable name.
+After CQ-3E passes, Shadow therefore needs one coherent ORT 1.29 package
+install and restart, the complete same-generation matrix, and bootstrap
+promotion of that PubMed root. It does not need an intermediate catalog repair
+or beta upgrade script.
+
 The destructive rebuild runner now also reads the sole pinned runtime version
 from `packaging/onnxruntime.version` and requires both the matching compile-time
 ORT API and the matching linked runtime probe before touching a semantic index.
