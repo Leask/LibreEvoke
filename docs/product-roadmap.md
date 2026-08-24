@@ -1710,6 +1710,16 @@ plans. The after snapshot is
 This closes statistics refresh and plan capture, but not the remaining aged-
 statistics and ranked-query qualification gate.
 
+A later Shadow postmaster restart reset all six required tables'
+`last_analyze` activity timestamps while retaining nonnegative `reltuples`,
+every required `pg_stats` row, and the same ten healthy planner shapes. The
+corrected contract-v5 plans-only capture remains planner-, schema-, and
+catalog-qualified at
+`/data/ii42-builds/cq5-shadow-plans-postrestart-v5.json`, with SHA-256
+`1f39c48ec57c58745924dc63c505837402aac49ff1e0f4df2624b93e7c73e9b7`.
+This proves restart-safe planner qualification; it does not replace the
+remaining aged-statistics or ranked-query gates.
+
 #### CQ-6: Prove lifecycle correctness for filter scope
 
 - [x] Extend CRUD tests so inserts, updates, deletes, aborted transactions,
