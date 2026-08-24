@@ -1676,6 +1676,14 @@ not the unverified instant after `fadvise`, is now the starting state handed to
 the query panel. Any concurrent maintenance publication therefore invalidates
 the artifact rather than mixing two roots.
 
+The original small smoke also failed to exercise PostgreSQL's segmented
+relation filenames. The collector interpreted `.1` as logical segment 2 and
+would reject every normal relation larger than one gigabyte as incomplete.
+Commit `ab95ab7a` maps the base file to segment 0 and suffix `.N` to segment N,
+while retaining the gap check; a base plus `.1` and `.2` fixture now passes and
+a base plus `.2` fixture still fails. This removes a deterministic blocker from
+the production PubMed cold-page panel.
+
 The production restart also exposed two small roots whose initial fold still
 contained semantic BMP subformat v1 while the only product reader accepts v2.
 Their shallow readiness state remained healthy, but deep fold attachment failed
