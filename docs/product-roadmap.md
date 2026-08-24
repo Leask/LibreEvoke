@@ -2788,6 +2788,30 @@ The complete binding deliberately remained red because the local installed
 from one qualified package and recreate the product catalogs; it must not relax
 the runtime pin or treat the matching model alone as a completed deployment.
 
+The current macOS beta candidate now binds clean commit
+`554afc11fe0e9e828ca40df21df99b2e299d717b`, ONNX Runtime 1.29.0, and the
+same milestone-model manifest. The release builder accepts both the canonical
+II42-installed runtime license and Homebrew's formula-root license, then
+rewrites and verifies the staged extension dependency as
+`@loader_path/libonnxruntime.1.dylib`. The extension no longer resolves the
+Homebrew ORT absolute path. The archive SHA-256 is
+`ce52556dc60759e2f5b6afeb068b02d2faee3a851b660adb1fdebbfb1523db7e`;
+the staged extension and versioned ORT SHA-256 values are
+`bb61111435893f64ba68e7f0b1c07b9e13c1261bfc6419a6e4109d8cd942fd57`
+and `70568a2fdf7be410976244cc113276d0345c5e04835154fc7e447be5ecacc46b`.
+
+That package passed the 70/70 convergent SAE lifecycle, shared-preload
+closure, physical replication through prepared commit/rollback and maintained
+CRUD, and exact-generation standby auto-preload. Their evidence SHA-256 values
+are `cba0e6c357400eb3c9ca5bfeacc0d872517f7b7af1406e2c38235bf8e43b50fd`,
+`4996ab3130f01e887c8eb30699e2f1bbb817894938442e1021f6b8da7b697a83`,
+and `a50968947728495f7910f1fe3a24cda1aee86cdd63f658a91a96a95433dae622`.
+The package-bound maturity preflight still fails closed, correctly, because
+the installed Homebrew extension and runtime remain the older candidate and
+ORT 1.26. This closes the detached macOS ORT 1.29 package and lifecycle slice;
+it does not close CQ-8 installed-host binding or authorize installation before
+the Shadow full-root and Commons gates pass.
+
 ### Stop and Escalation Conditions
 
 - Stop before swap on any filter mismatch, timeout, unbounded RSS, catalog and
