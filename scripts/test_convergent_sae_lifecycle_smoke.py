@@ -1372,6 +1372,41 @@ def maintain_once(connection: psycopg.Connection[Any]) -> str:
     return str(row[0])
 
 
+def prepare_sealed_semantic_debt(
+    maintenance_connection: psycopg.Connection[Any],
+    status_connection: psycopg.Connection[Any],
+    *,
+    source_name: str,
+    timeout_seconds: float = 5.0,
+) -> tuple[list[str], dict[str, Any]]:
+    results: list[str] = []
+    deadline = time.monotonic() + timeout_seconds
+    while True:
+        status = fetch_status(status_connection)
+        delta = status['generation']['delta']
+        completion = semantic_completion(status)
+        if (
+            int(delta['active']['records']) == 0
+            and int(delta['pending']['records']) == 0
+            and int(completion['sealed_pending']) == 1
+            and completion['pending_exact'] is True
+        ):
+            return results, status
+
+        if time.monotonic() >= deadline:
+            raise AssertionError(
+                f'{source_name} did not reach sealed semantic debt: '
+                f'{results}, {status}'
+            )
+
+        result = maintain_once(maintenance_connection)
+        results.append(result)
+        if 'reason=xid_horizon' in result or 'reason=lock_busy' in result:
+            time.sleep(0.05)
+        else:
+            time.sleep(0.01)
+
+
 def configure_maintenance_budget(
     connection: psycopg.Connection[Any],
     value: str | None,
@@ -3675,23 +3710,11 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                     'UPDATE convergent_sae.docs SET body = %s WHERE id = 4',
                     (RACE_SOURCE_TEXT,),
                 )
-            race_prepare = [
-                maintain_once(race_maintenance),
-                maintain_once(race_maintenance),
-            ]
-            race_pending_status = fetch_status(connection)
-            race_delta = race_pending_status['generation']['delta']
-            race_completion = semantic_completion(race_pending_status)
-            if not (
-                int(race_delta['active']['records']) == 0
-                and int(race_delta['pending']['records']) == 0
-                and int(race_completion['sealed_pending']) == 1
-                and race_completion['pending_exact'] is True
-            ):
-                raise AssertionError(
-                    'race source did not reach sealed semantic debt: '
-                    f'{race_prepare}, {race_pending_status}'
-                )
+            race_prepare, race_pending_status = prepare_sealed_semantic_debt(
+                race_maintenance,
+                connection,
+                source_name='race source',
+            )
 
             def replace_race_source() -> None:
                 with connection.cursor() as cursor:
@@ -3748,23 +3771,11 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                     'SET body = %s, revision = 0 WHERE id = 4',
                     (HOT_SOURCE_TEXT,),
                 )
-            hot_prepare = [
-                maintain_once(hot_maintenance),
-                maintain_once(hot_maintenance),
-            ]
-            hot_pending_status = fetch_status(connection)
-            hot_delta = hot_pending_status['generation']['delta']
-            hot_completion = semantic_completion(hot_pending_status)
-            if not (
-                int(hot_delta['active']['records']) == 0
-                and int(hot_delta['pending']['records']) == 0
-                and int(hot_completion['sealed_pending']) == 1
-                and hot_completion['pending_exact'] is True
-            ):
-                raise AssertionError(
-                    'HOT source did not reach sealed semantic debt: '
-                    f'{hot_prepare}, {hot_pending_status}'
-                )
+            hot_prepare, hot_pending_status = prepare_sealed_semantic_debt(
+                hot_maintenance,
+                connection,
+                source_name='HOT source',
+            )
             hot_immediate_hits = fetch_hits(connection, HOT_SOURCE_TEXT)
             hot_immediate_score = score_for_id(hot_immediate_hits, 4)
             with connection.cursor() as cursor:
@@ -3841,23 +3852,11 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 'SET body = %s WHERE id = 4',
                 (CRASH_SOURCE_TEXT,),
             )
-        crash_prepare = [
-            maintain_once(crash_maintenance),
-            maintain_once(crash_maintenance),
-        ]
-        crash_pending_status = fetch_status(connection)
-        crash_delta = crash_pending_status['generation']['delta']
-        crash_completion = semantic_completion(crash_pending_status)
-        if not (
-            int(crash_delta['active']['records']) == 0
-            and int(crash_delta['pending']['records']) == 0
-            and int(crash_completion['sealed_pending']) == 1
-            and crash_completion['pending_exact'] is True
-        ):
-            raise AssertionError(
-                'crash source did not reach sealed semantic debt: '
-                f'{crash_prepare}, {crash_pending_status}'
-            )
+        crash_prepare, crash_pending_status = prepare_sealed_semantic_debt(
+            crash_maintenance,
+            connection,
+            source_name='crash source',
+        )
         crash_immediate_hits = fetch_hits(connection, CRASH_SOURCE_TEXT)
         crash_immediate_score = score_for_id(crash_immediate_hits, 4)
         (
