@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Promote one qualified II42 candidate while retaining a rollback index."""
+"""Publish one qualified II42 candidate under its stable product name."""
 
 from __future__ import annotations
 
@@ -62,7 +62,8 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
             'Atomically promote, roll back, or finalize one II42 candidate. '
-            'Promotion keeps the previous stable index under a rollback name.'
+            'Promotion keeps the previous stable index under a rollback name; '
+            'an explicit bootstrap publishes the first stable index.'
         ),
     )
     parser.add_argument('action', choices=('promote', 'rollback', 'finalize'))
@@ -93,6 +94,14 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--dry-run', action='store_true')
+    parser.add_argument(
+        '--bootstrap',
+        action='store_true',
+        help=(
+            'publish or finalize the first stable index when no rollback '
+            'index exists; invalid for rollback and ordinary replacement'
+        ),
+    )
     return parser.parse_args()
 
 
@@ -691,6 +700,8 @@ def main() -> int:
     candidate = parse_relation(args.candidate)
     rollback = parse_relation(args.rollback)
     validate_names(stable, candidate, rollback)
+    if args.bootstrap and args.action == 'rollback':
+        raise ValueError('--bootstrap is invalid for rollback')
 
     before = {
         'stable': catalog_snapshot(args, stable),
@@ -708,15 +719,27 @@ def main() -> int:
 
     if args.action == 'promote':
         release_evidence = validate_release_evidence(args.release_evidence)
-        stable_snapshot = require_catalog_index(before['stable'], 'stable')
         candidate_snapshot = require_catalog_index(
             before['candidate'],
             'candidate',
         )
         if before['rollback'] is not None:
             raise RuntimeError('rollback index already exists')
-        if stable_snapshot['table_oid'] != candidate_snapshot['table_oid']:
-            raise RuntimeError('stable and candidate indexes own different tables')
+        stable_snapshot = before['stable']
+        if args.bootstrap:
+            if stable_snapshot is not None:
+                raise RuntimeError(
+                    'bootstrap requires the stable index name to be absent'
+                )
+        else:
+            stable_snapshot = require_catalog_index(
+                stable_snapshot,
+                'stable',
+            )
+            if stable_snapshot['table_oid'] != candidate_snapshot['table_oid']:
+                raise RuntimeError(
+                    'stable and candidate indexes own different tables'
+                )
         before_generation = generation_snapshot(args, candidate)
         if not generation_qualified(before_generation):
             raise RuntimeError('candidate generation is not qualified')
@@ -735,18 +758,22 @@ def main() -> int:
             raise RuntimeError(
                 'live Commons generations changed after qualification'
             )
-        statements = [
-            identity_guard_sql({
-                'stable': (stable_name, stable_snapshot['oid']),
-                'candidate': (candidate_name, candidate_snapshot['oid']),
-                'rollback': ('.'.join(rollback), None),
-            }),
-            rename_sql(stable, rollback),
-            rename_sql(candidate, stable),
-        ]
+        statements = [identity_guard_sql({
+            'stable': (
+                stable_name,
+                None if args.bootstrap else stable_snapshot['oid'],
+            ),
+            'candidate': (candidate_name, candidate_snapshot['oid']),
+            'rollback': ('.'.join(rollback), None),
+        })]
+        if not args.bootstrap:
+            statements.append(rename_sql(stable, rollback))
+        statements.append(rename_sql(candidate, stable))
         expected = {
             'stable_oid': candidate_snapshot['oid'],
-            'rollback_oid': stable_snapshot['oid'],
+            'rollback_oid': (
+                None if args.bootstrap else stable_snapshot['oid']
+            ),
             'candidate_oid': None,
         }
     elif args.action == 'rollback':
@@ -776,14 +803,23 @@ def main() -> int:
     else:
         release_evidence = validate_release_evidence(args.release_evidence)
         stable_snapshot = require_catalog_index(before['stable'], 'stable')
-        rollback_snapshot = require_catalog_index(
-            before['rollback'],
-            'rollback',
-        )
         if before['candidate'] is not None:
             raise RuntimeError('candidate name must be absent before finalize')
-        if stable_snapshot['table_oid'] != rollback_snapshot['table_oid']:
-            raise RuntimeError('stable and rollback indexes own different tables')
+        rollback_snapshot = before['rollback']
+        if args.bootstrap:
+            if rollback_snapshot is not None:
+                raise RuntimeError(
+                    'bootstrap finalization requires no rollback index'
+                )
+        else:
+            rollback_snapshot = require_catalog_index(
+                rollback_snapshot,
+                'rollback',
+            )
+            if stable_snapshot['table_oid'] != rollback_snapshot['table_oid']:
+                raise RuntimeError(
+                    'stable and rollback indexes own different tables'
+                )
         before_generation = generation_snapshot(args, stable)
         if not generation_qualified(before_generation):
             raise RuntimeError('stable generation is not qualified')
@@ -809,14 +845,16 @@ def main() -> int:
             raise RuntimeError(
                 'post-swap evidence identifies a different stable generation'
             )
-        statements = [
-            identity_guard_sql({
-                'stable': (stable_name, stable_snapshot['oid']),
-                'candidate': (candidate_name, None),
-                'rollback': ('.'.join(rollback), rollback_snapshot['oid']),
-            }),
-            f'DROP INDEX {qualified_name(rollback)};',
-        ]
+        statements = [identity_guard_sql({
+            'stable': (stable_name, stable_snapshot['oid']),
+            'candidate': (candidate_name, None),
+            'rollback': (
+                '.'.join(rollback),
+                None if args.bootstrap else rollback_snapshot['oid'],
+            ),
+        })]
+        if not args.bootstrap:
+            statements.append(f'DROP INDEX {qualified_name(rollback)};')
         expected = {
             'stable_oid': stable_snapshot['oid'],
             'rollback_oid': None,
@@ -859,6 +897,7 @@ def main() -> int:
     evidence = {
         'suite': 'ii42_index_promotion',
         'action': args.action,
+        'bootstrap': args.bootstrap,
         'dry_run': args.dry_run,
         'recorded_at_epoch': time.time(),
         'names': {

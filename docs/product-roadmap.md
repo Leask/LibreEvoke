@@ -2400,6 +2400,16 @@ name; rollback remains a separate atomic operation. The tool records matrix
 hashes plus before/after catalog and generation identities. It must not be run
 until the full-root and complete Commons gates above pass.
 
+Shadow's first PubMed publication has no former stable index. The promotion
+tool therefore supports an explicit `--bootstrap` mode only when both the
+stable and rollback names are absent. It applies the same package, c1/c4/c8,
+serial-oracle, complete-generation-set, live-generation, and transactional
+identity gates, then renames only the candidate to the stable name. A
+bootstrap finalization still requires a second passing stable-name matrix and
+records the final generation, but has no synthetic rollback index to drop.
+Ordinary promotion continues to require and retain the former stable index;
+the missing-stable case never silently selects bootstrap behavior.
+
 Promotion and finalization also require passing product-maturity evidence for
 the installed staged package. The package fingerprint covers the complete
 locked milestone-model bundle in addition to the extension binary, current

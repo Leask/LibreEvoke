@@ -493,7 +493,12 @@ def test_generation_gate_requires_complete_accelerator() -> None:
     assert module.generation_qualified(qualified) is False
 
 
-def test_promote_dry_run_retains_both_indexes(monkeypatch, tmp_path) -> None:
+@pytest.mark.parametrize('bootstrap', [False, True])
+def test_promote_dry_run_retains_or_bootstraps_stable_index(
+    monkeypatch,
+    tmp_path,
+    bootstrap,
+) -> None:
     module = load_module()
     stable = {
         'oid': 10,
@@ -505,7 +510,7 @@ def test_promote_dry_run_retains_both_indexes(monkeypatch, tmp_path) -> None:
     }
     candidate = {**stable, 'oid': 20}
     snapshots = {
-        ('commons', 'stable'): stable,
+        ('commons', 'stable'): None if bootstrap else stable,
         ('commons', 'candidate'): candidate,
         ('commons', 'rollback'): None,
     }
@@ -536,6 +541,7 @@ def test_promote_dry_run_retains_both_indexes(monkeypatch, tmp_path) -> None:
         post_swap_evidence=None,
         output=tmp_path / 'promotion.json',
         dry_run=True,
+        bootstrap=bootstrap,
     )
     monkeypatch.setattr(module, 'parse_args', lambda: args)
     monkeypatch.setattr(
@@ -573,14 +579,154 @@ def test_promote_dry_run_retains_both_indexes(monkeypatch, tmp_path) -> None:
         'live_commons_index_generations',
         lambda *_args: expected_generations,
     )
+    transaction_sql = module.transaction_sql
+    captured = {}
+
+    def capture_transaction(statements, stable_name):
+        captured['statements'] = statements
+        return transaction_sql(statements, stable_name)
+
+    monkeypatch.setattr(module, 'transaction_sql', capture_transaction)
 
     assert module.main() == 0
     evidence = json.loads(args.output.read_text())
     assert evidence['expected'] == {
         'candidate_oid': None,
-        'rollback_oid': 10,
+        'rollback_oid': None if bootstrap else 10,
         'stable_oid': 20,
     }
-    assert evidence['before']['stable']['oid'] == 10
+    assert evidence['bootstrap'] is bootstrap
+    if bootstrap:
+        assert evidence['before']['stable'] is None
+    else:
+        assert evidence['before']['stable']['oid'] == 10
     assert evidence['before']['candidate']['oid'] == 20
     assert evidence['live_commons_generations'] == expected_generations
+    renames = [
+        statement
+        for statement in captured['statements']
+        if statement.startswith('ALTER INDEX')
+    ]
+    assert len(renames) == (1 if bootstrap else 2)
+    assert renames[-1] == (
+        'ALTER INDEX "commons"."candidate" RENAME TO "stable";'
+    )
+
+
+def test_bootstrap_finalize_records_stable_without_rollback(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    module = load_module()
+    stable = {
+        'oid': 20,
+        'table_oid': 1,
+        'access_method': 'ii42',
+        'valid': True,
+        'ready': True,
+        'live': True,
+    }
+    snapshots = {
+        ('commons', 'stable'): stable,
+        ('commons', 'candidate'): None,
+        ('commons', 'rollback'): None,
+    }
+    generations = {
+        name: f'fixed/{offset}'
+        for offset, name in enumerate(sorted(COMMONS_FIXED_INDEXES), start=1)
+    }
+    generations['commons.stable'] = '1/2/3'
+    args = SimpleNamespace(
+        action='finalize',
+        dsn='',
+        psql='psql',
+        stable='commons.stable',
+        candidate='commons.candidate',
+        rollback='commons.rollback',
+        qualification_evidence=[],
+        release_evidence=tmp_path / 'release.json',
+        post_swap_evidence=tmp_path / 'post-swap.json',
+        output=tmp_path / 'finalize.json',
+        dry_run=True,
+        bootstrap=True,
+    )
+    monkeypatch.setattr(module, 'parse_args', lambda: args)
+    monkeypatch.setattr(
+        module,
+        'catalog_snapshot',
+        lambda _args, name: snapshots[name],
+    )
+    monkeypatch.setattr(
+        module,
+        'generation_snapshot',
+        lambda *_args: {
+            'generation_id': '1/2/3',
+            'valid': True,
+            'health': 'ok',
+            'runtime_contract_matches': True,
+            'semantic_accelerator': {
+                'state': 'ready',
+                'forward_complete': True,
+                'scope_current': True,
+            },
+        },
+    )
+    monkeypatch.setattr(
+        module,
+        'validate_release_evidence',
+        lambda _path: {'extension_version': '0.2.4'},
+    )
+    monkeypatch.setattr(
+        module,
+        'validate_post_swap_evidence',
+        lambda *_args: {
+            'generation_id': '1/2/3',
+            'index_generations': generations,
+        },
+    )
+    monkeypatch.setattr(
+        module,
+        'live_commons_index_generations',
+        lambda *_args: generations,
+    )
+    monkeypatch.setattr(
+        module,
+        'run_psql',
+        lambda *_args: pytest.fail('dry run executed SQL'),
+    )
+    transaction_sql = module.transaction_sql
+    captured = {}
+
+    def capture_transaction(statements, stable_name):
+        captured['statements'] = statements
+        return transaction_sql(statements, stable_name)
+
+    monkeypatch.setattr(module, 'transaction_sql', capture_transaction)
+
+    assert module.main() == 0
+    evidence = json.loads(args.output.read_text())
+    assert evidence['bootstrap'] is True
+    assert evidence['expected'] == {
+        'candidate_oid': None,
+        'rollback_oid': None,
+        'stable_oid': 20,
+    }
+    assert not any(
+        statement.startswith('DROP INDEX')
+        for statement in captured['statements']
+    )
+
+
+def test_bootstrap_is_invalid_for_rollback(monkeypatch) -> None:
+    module = load_module()
+    args = SimpleNamespace(
+        action='rollback',
+        stable='commons.stable',
+        candidate='commons.candidate',
+        rollback='commons.rollback',
+        bootstrap=True,
+    )
+    monkeypatch.setattr(module, 'parse_args', lambda: args)
+
+    with pytest.raises(ValueError, match='invalid for rollback'):
+        module.main()
