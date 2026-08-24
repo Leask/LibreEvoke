@@ -4716,7 +4716,8 @@ BEGIN
     EXCEPTION WHEN others THEN
         generation := jsonb_build_object('error', SQLERRM);
     END;
-    IF generation#>>'{layout,storage}' = 'convergent_segments' THEN
+    IF generation#>>'{layout,storage}' = 'convergent_segments'
+       AND generation->>'docs_scope' = 'sealed_generation' THEN
         -- Delta counters remain owned by this page-native generation snapshot.
         -- The separately collected details row may straddle worker publication.
         generation := generation || jsonb_build_object(

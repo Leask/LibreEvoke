@@ -35,6 +35,9 @@ def test_product_status_uses_bounded_generation_reader() -> None:
     ) in sql
     assert 'generation := ii42_index_generation_status_internal(' in sql
     assert 'CREATE FUNCTION ii42_index_generation_audit_internal(' in sql
+    assert (
+        "generation->>'docs_scope' = 'sealed_generation'"
+    ) in sql
 
 
 def test_bounded_reader_does_not_walk_relation_sized_diagnostics() -> None:
