@@ -239,7 +239,7 @@ def segment_number(path: Path, base: Path) -> int:
     suffix = path.name[len(prefix):]
     if SEGMENT_SUFFIX.fullmatch(suffix) is None:
         raise RuntimeError(f'invalid relation segment suffix: {path}')
-    return int(suffix) + 1
+    return int(suffix)
 
 
 def relation_segments(data_directory: Path, relative_path: str) -> list[Path]:

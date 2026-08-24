@@ -148,6 +148,23 @@ def test_relation_segment_order_rejects_gaps(tmp_path: Path) -> None:
         MODULE.relation_segments(tmp_path, relative)
 
 
+def test_relation_segment_order_accepts_postgresql_suffixes(
+    tmp_path: Path,
+) -> None:
+    relative = 'base/1/42'
+    base = tmp_path / relative
+    base.parent.mkdir(parents=True)
+    base.write_bytes(b'a')
+    Path(str(base) + '.1').write_bytes(b'b')
+    Path(str(base) + '.2').write_bytes(b'c')
+
+    assert MODULE.relation_segments(tmp_path, relative) == [
+        base,
+        Path(str(base) + '.1'),
+        Path(str(base) + '.2'),
+    ]
+
+
 def test_mincore_residency_and_eviction_on_regular_file(
     tmp_path: Path,
 ) -> None:
