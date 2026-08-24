@@ -2874,6 +2874,20 @@ install and restart, the complete same-generation matrix, and bootstrap
 promotion of that PubMed root. It does not need an intermediate catalog repair
 or beta upgrade script.
 
+The immutable Linux release evidence is still present at
+`/data/ii42-builds/ii42-9a28a2e7-ort129-namespace-maturity-smoke.json` with
+SHA-256
+`959be98b184a81bd1997808f8f1ed51a77949a8af5ccf409b8e35545ab8eb51e`.
+It records a passing clean `9a28a2e7` package, stable fingerprint
+`77997c56023adfd8514423fcad900d5d27f61c24797c7734cd7425ae707e2811`,
+ORT 1.29.0 bundled in the PostgreSQL pkglibdir, and a passing milestone-model
+binding. Every staged artifact remains present. Promotion correctly cannot use
+the report before installation because Shadow production does not yet contain
+the report's installed `libonnxruntime.so.1.29.0`. Installing the exact package
+and restarting must make every installed artifact identity match before the
+matrix or promotion gate runs; the gate must not be relaxed or regenerated
+against the old host files.
+
 The destructive rebuild runner now also reads the sole pinned runtime version
 from `packaging/onnxruntime.version` and requires both the matching compile-time
 ORT API and the matching linked runtime probe before touching a semantic index.
