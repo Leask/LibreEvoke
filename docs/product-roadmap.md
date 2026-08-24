@@ -2713,6 +2713,23 @@ instead of treating an older report without `memory_limits` as qualified.
 Neither harness correction closes `CQ-3E` before publication, catalog state,
 rank/score equivalence, and full phase peaks are all observed.
 
+The backend-only memory gate understated rebuild ownership because document
+encoding runs in postmaster-owned II42 runtime workers. Commit `c355bce1`
+extends the qualifier to sample the complete isolated PostgreSQL process
+family and adds an attach-only observer for builds already in flight. The
+current ORT 1.29 Shadow run is monitored at
+`/data/ii42-builds/cq3e-full-ort129-family-memory.json`. Its first attached
+sample observed 15,035,322,368 bytes of family PSS, a 26,701,451,264-byte
+runtime-worker high-water mark, and zero process swap. This is below the
+32 GiB gate, but remains provisional: the observer attached 3,441.729 seconds
+after the backend started and must remain present through publication. The
+runtime-worker high-water mark is process-lifetime evidence and therefore
+retains the earlier transient peak; instantaneous family PSS/private memory
+continues to establish simultaneous ownership. The complete Python suite
+passed 396 tests with one platform-specific skip, and the convergence
+inventory passed. CQ-3E remains open until the final process-family report,
+catalog state, and bit-exact postbuild fixture all pass.
+
 #### CQ-8: Roll out and remove transitional state
 
 - [ ] Repeat the staged-package and query matrix gates on Elm and local macOS.
