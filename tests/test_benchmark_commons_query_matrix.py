@@ -562,6 +562,8 @@ def test_environment_records_planner_health(monkeypatch) -> None:
                 'installed_version': '0.2.4',
                 'available_version': '0.2.4',
                 'versions_match': True,
+                'c_module_paths': ['$libdir/ii42'],
+                'c_module_path_current': True,
                 'required_functions': {
                     signature: True
                     for signature in module.REQUIRED_CATALOG_SIGNATURES
@@ -608,6 +610,8 @@ def test_environment_records_planner_health(monkeypatch) -> None:
     assert "'track_counts'" in environment_sql
     assert "'reltuples'" in environment_sql
     assert "'filter_stats'" in environment_sql
+    assert "'$libdir/ii42'" in environment_sql
+    assert 'installed_procedure.probin' in environment_sql
     assert "'generated_columns'" in environment_sql
     assert 'attribute.attgenerated' in environment_sql
     assert 'pg_get_expr(' in environment_sql
@@ -818,6 +822,8 @@ def test_environment_requires_query_metadata_readiness(monkeypatch) -> None:
                 'installed_version': '0.2.4',
                 'available_version': '0.2.4',
                 'versions_match': True,
+                'c_module_paths': ['$libdir/ii42'],
+                'c_module_path_current': True,
                 'required_functions': {
                     signature: True
                     for signature in module.REQUIRED_CATALOG_SIGNATURES
@@ -916,6 +922,8 @@ def test_environment_rejects_incomplete_catalog_contract(monkeypatch) -> None:
                 'installed_version': '0.2.4',
                 'available_version': '0.2.4',
                 'versions_match': True,
+                'c_module_paths': ['$libdir/ii42'],
+                'c_module_path_current': True,
                 'required_functions': {
                     'ii42_index_generation_status_internal(regclass)': True,
                     'ii42_index_runtime_state_json(regclass)': True,
@@ -935,6 +943,34 @@ def test_environment_rejects_incomplete_catalog_contract(monkeypatch) -> None:
     assert result['catalog_qualified'] is False
 
 
+@pytest.mark.parametrize(
+    ('paths', 'current'),
+    [
+        (['/opt/ii42-old/lib/ii42.so'], False),
+        (['$libdir/ii42', '/opt/ii42-old/lib/ii42.so'], False),
+        (['/opt/ii42-old/lib/ii42.so'], True),
+    ],
+)
+def test_catalog_contract_rejects_stale_c_module_binding(
+    paths,
+    current,
+) -> None:
+    module = load_module()
+    contract = {
+        'installed_version': '0.2.4',
+        'available_version': '0.2.4',
+        'versions_match': True,
+        'c_module_paths': paths,
+        'c_module_path_current': current,
+        'required_functions': {
+            signature: True
+            for signature in module.REQUIRED_CATALOG_SIGNATURES
+        },
+    }
+
+    assert module.catalog_contract_qualified(contract) is False
+
+
 def test_environment_records_stale_index_without_hiding_failure(
     monkeypatch,
 ) -> None:
@@ -949,6 +985,8 @@ def test_environment_records_stale_index_without_hiding_failure(
                     'installed_version': '0.2.4',
                     'available_version': '0.2.4',
                     'versions_match': True,
+                    'c_module_paths': ['$libdir/ii42'],
+                    'c_module_path_current': True,
                     'required_functions': {
                         signature: True
                         for signature in module.REQUIRED_CATALOG_SIGNATURES

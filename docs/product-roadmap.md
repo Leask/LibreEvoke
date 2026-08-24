@@ -2798,6 +2798,20 @@ The complete Python suite passed 401 tests with one platform-specific skip.
 Completion gate: Shadow, Elm, and macOS run one current product path with no
 intermediate index-format compatibility or unpublished candidate artifacts.
 
+The Commons matrix contract is now version 8 and makes the product catalog's
+C-module authority explicit. It enumerates every II42 extension-owned C
+function through `pg_depend`, records the distinct `pg_proc.probin` values,
+and qualifies the catalog only when the sole value is `$libdir/ii42`. This
+rejects stale absolute staging paths and mixed old/new module bindings before
+any ranked query runs. The check complements rather than replaces CQ-3E's
+Linux `/proc/<pid>/maps` byte binding: an isolated package-bound build may use
+an absolute staging path for rebuild evidence, but it cannot qualify as a
+deployed Commons catalog. Elm and the local Homebrew catalog currently satisfy
+the module-path shape; their installed package bytes and SQL catalog still
+require the separate CQ-8 rollout gates below. The complete Python suite passes
+408 tests with one platform-specific skip, and the convergence inventory
+passes.
+
 A current read-only Elm audit confirms that this gate is still necessary.
 The installed binary can read the accelerator summaries for the TX title, WA
 title, and system-chunk indexes, but rejects the summaries for arXiv, PubMed,

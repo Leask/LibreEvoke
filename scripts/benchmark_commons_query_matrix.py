@@ -18,7 +18,7 @@ from typing import Any
 
 DEFAULT_OUTPUT = Path('/tmp/ii42-commons-query-matrix.json')
 APPLICATION_NAME = 'ii42_commons_query_matrix'
-MATRIX_CONTRACT_VERSION = 7
+MATRIX_CONTRACT_VERSION = 8
 FIRST_QUERY_MAX_MS = 2_000.0
 MAX_RESTART_EVIDENCE_AGE_SECONDS = 600
 REQUIRED_CATALOG_SIGNATURES = (
@@ -1201,6 +1201,31 @@ def collect_environment(
         FROM required_catalog_function AS required
         CROSS JOIN extension_catalog
     ),
+    extension_c_modules AS (
+        SELECT
+            coalesce(
+                jsonb_agg(
+                    DISTINCT installed_procedure.probin
+                    ORDER BY installed_procedure.probin
+                ),
+                '[]'::jsonb
+            ) AS paths,
+            count(*) > 0
+            AND bool_and(
+                installed_procedure.probin = '$libdir/ii42'
+            ) AS current
+        FROM extension_catalog
+        JOIN pg_depend AS dependency
+          ON dependency.refclassid = 'pg_extension'::regclass
+         AND dependency.refobjid = extension_catalog.extension_oid
+         AND dependency.classid = 'pg_proc'::regclass
+         AND dependency.deptype = 'e'
+        JOIN pg_proc AS installed_procedure
+          ON installed_procedure.oid = dependency.objid
+        JOIN pg_language AS language
+          ON language.oid = installed_procedure.prolang
+        WHERE language.lanname = 'c'
+    ),
     catalog_contract AS (
         SELECT jsonb_build_object(
             'installed_version', extension_catalog.installed_version,
@@ -1208,6 +1233,8 @@ def collect_environment(
             'versions_match',
                 extension_catalog.installed_version =
                     extension_catalog.available_version,
+            'c_module_paths', extension_c_modules.paths,
+            'c_module_path_current', extension_c_modules.current,
             'required_functions', (
                 SELECT jsonb_object_agg(
                     resolved.signature,
@@ -1229,6 +1256,7 @@ def collect_environment(
             )
         ) AS value
         FROM extension_catalog
+        CROSS JOIN extension_c_modules
     ),
     settings AS (
         SELECT jsonb_object_agg(name, setting ORDER BY name) AS value
@@ -1438,6 +1466,8 @@ def catalog_contract_qualified(contract: Any) -> bool:
     required_functions = contract.get('required_functions')
     return (
         contract.get('versions_match') is True
+        and contract.get('c_module_paths') == ['$libdir/ii42']
+        and contract.get('c_module_path_current') is True
         and isinstance(required_functions, dict)
         and all(
             required_functions.get(signature) is True
