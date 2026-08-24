@@ -16,6 +16,8 @@ from typing import Any
 
 
 IDENTIFIER_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_$]*$')
+REPO_ROOT = Path(__file__).resolve().parents[1]
+ONNXRUNTIME_VERSION_PATH = REPO_ROOT / 'packaging/onnxruntime.version'
 COMMONS_MATRIX_CONTRACT_VERSION = 8
 MAX_RESTART_EVIDENCE_AGE_SECONDS = 600.0
 REQUIRED_CONCURRENCIES = {1, 4, 8}
@@ -46,6 +48,25 @@ REQUIRED_SERIAL_RANK_ORACLE_CASES = {
     'pubmed_date_journal',
     'system_chunk_scope',
 }
+
+
+def pinned_onnxruntime_version() -> str:
+    try:
+        version = ONNXRUNTIME_VERSION_PATH.read_text(
+            encoding='utf-8',
+        ).strip()
+    except OSError as exc:
+        raise ValueError(
+            'promotion requires the pinned ONNX Runtime version; '
+            f'could not read {ONNXRUNTIME_VERSION_PATH}: {exc}'
+        ) from exc
+    if not version:
+        raise ValueError(
+            'promotion requires a non-empty pinned ONNX Runtime version'
+        )
+    return version
+
+
 REQUIRED_COMMONS_FIXED_INDEXES = {
     'commons.data_arxiv__title_abstract__field_aware_bm25_idx',
     'commons.data_policy_ca__title_description__field_aware_bm25_idx',
@@ -341,11 +362,16 @@ def validate_release_evidence(path: Path | None) -> dict[str, Any]:
         raise ValueError('release package binding is not stable')
     build_info = postflight.get('build_info')
     model_binding = postflight.get('model_binding')
+    expected_onnxruntime = pinned_onnxruntime_version()
     if (
         not isinstance(build_info, dict)
         or build_info.get('Git tree') != 'clean'
         or not build_info.get('Git commit')
         or not build_info.get('Version')
+        or build_info.get('ONNX Runtime') != expected_onnxruntime
+        or build_info.get('ONNX Runtime linkage') != (
+            'bundled in PostgreSQL pkglibdir'
+        )
         or not isinstance(model_binding, dict)
         or model_binding.get('passed') is not True
         or not model_binding.get('model_id')
@@ -377,6 +403,7 @@ def validate_release_evidence(path: Path | None) -> dict[str, Any]:
         'fingerprint': postflight['fingerprint'],
         'git_commit': build_info['Git commit'],
         'extension_version': build_info['Version'],
+        'onnxruntime_version': expected_onnxruntime,
         'model_id': model_binding['model_id'],
         'model_manifest_sha256': model_binding['manifest_sha256'],
     })

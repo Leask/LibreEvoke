@@ -2813,7 +2813,10 @@ promotion/finalization tool now requires the same contract version, and a
 cross-tool regression prevents the matrix producer and promotion authority from
 drifting apart again. The rebuild catalog reconciliation enforces the same
 single-module authority before any destructive index action, so an old absolute
-path cannot survive until the post-rebuild matrix.
+path cannot survive until the post-rebuild matrix. Promotion also re-reads the
+repository's sole ORT pin and requires the immutable maturity report's
+`BUILD-INFO` to name that exact version with bundled pkglibdir linkage; a
+historical passing ORT 1.26 report cannot authorize the ORT 1.29 candidate.
 
 The destructive rebuild runner now also reads the sole pinned runtime version
 from `packaging/onnxruntime.version` and requires both the matching compile-time

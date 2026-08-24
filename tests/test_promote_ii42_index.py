@@ -429,6 +429,8 @@ def test_release_evidence_revalidates_installed_artifacts(tmp_path) -> None:
             'Git tree': 'clean',
             'Git commit': 'abc123',
             'Version': '0.2.4',
+            'ONNX Runtime': '1.29.0',
+            'ONNX Runtime linkage': 'bundled in PostgreSQL pkglibdir',
         },
         'artifacts': [artifact],
         'model_binding': {
@@ -452,6 +454,28 @@ def test_release_evidence_revalidates_installed_artifacts(tmp_path) -> None:
     result = module.validate_release_evidence(evidence_path)
     assert result['fingerprint'] == 'release-fingerprint'
     assert result['model_id'] == 'model-v1'
+    assert result['onnxruntime_version'] == '1.29.0'
+
+    stale = json.loads(evidence_path.read_text())
+    stale['package_binding']['preflight']['build_info'][
+        'ONNX Runtime'
+    ] = '1.26.0'
+    stale['package_binding']['postflight']['build_info'][
+        'ONNX Runtime'
+    ] = '1.26.0'
+    evidence_path.write_text(json.dumps(stale))
+    with pytest.raises(ValueError, match='source or model identity'):
+        module.validate_release_evidence(evidence_path)
+
+    evidence_path.write_text(json.dumps({
+        'suite': 'ii42_product_maturity',
+        'passed': True,
+        'package_binding': {
+            'stable': True,
+            'preflight': binding,
+            'postflight': binding,
+        },
+    }))
 
     installed.write_bytes(b'changed')
     with pytest.raises(ValueError, match='changed after qualification'):
