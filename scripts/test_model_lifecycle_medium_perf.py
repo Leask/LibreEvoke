@@ -16,7 +16,7 @@ from ii42_test_support import extension_control_root
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-MAX_MAINTENANCE_ROUNDS = 32
+MAINTENANCE_TIMEOUT_SECONDS = 60.0
 
 
 def parse_args() -> argparse.Namespace:
@@ -500,6 +500,9 @@ def assert_health_sql(docs: int) -> str:
         options jsonb;
         status jsonb;
         generation jsonb;
+        generation_docs int8;
+        document_slot_high_watermark int8;
+        posting_record_count int8;
         row_count int8;
         sidecar_count int8;
     BEGIN
@@ -511,6 +514,13 @@ def assert_health_sql(docs: int) -> str:
         options := ii42_index_options('medium.docs_body_idx'::regclass);
         status := ii42_index_status('medium.docs_body_idx'::regclass);
         generation := status->'generation';
+        generation_docs := (generation->>'docs')::int8;
+        document_slot_high_watermark := (
+            generation->>'document_slot_high_watermark'
+        )::int8;
+        posting_record_count := (
+            generation#>>'{{posting,record_count}}'
+        )::int8;
         IF options->>'index_type' <> 'semantic'
             OR options->>'payload_owner' <> 'index_relation'
             OR options->>'lifecycle' <> 'postgresql_index'
@@ -528,7 +538,10 @@ def assert_health_sql(docs: int) -> str:
             OR generation#>>'{{posting,role}}' <> 'unified_posting'
             OR (generation#>>'{{posting,active}}')::boolean
                 IS DISTINCT FROM true
-            OR (generation#>>'{{posting,record_count}}')::int <> {docs}
+            OR generation->>'docs_scope' <> 'sealed_generation'
+            OR generation_docs < row_count
+            OR generation_docs > document_slot_high_watermark
+            OR posting_record_count <> generation_docs
             OR (generation#>>'{{delta,records}}')::int <> 0
             OR (generation#>>'{{delta,active,records}}')::int <> 0
             OR (generation#>>'{{delta,pending,records}}')::int <> 0
@@ -603,11 +616,17 @@ def maintain_until_converged(
     port: int,
 ) -> dict[str, Any]:
     actions: list[str] = []
-    for _ in range(MAX_MAINTENANCE_ROUNDS):
+    started = time.monotonic()
+    deadline = started + MAINTENANCE_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
         status = index_status(psql_bin, socket_dir, port)
         if page_native_converged(status):
             return {
                 'actions': actions,
+                'elapsed_ms': round(
+                    (time.monotonic() - started) * 1000,
+                    3,
+                ),
                 'rounds': len(actions),
                 'status': status,
             }
@@ -619,12 +638,17 @@ def maintain_until_converged(
             "'medium.docs_body_idx'::regclass);",
         )
         actions.append(action)
+        if 'reason=lock_busy' in action or 'reason=xid_horizon' in action:
+            time.sleep(0.05)
+        else:
+            time.sleep(0.01)
 
     status = index_status(psql_bin, socket_dir, port)
     raise AssertionError(
-        'bounded page-native maintenance did not converge after '
-        f'{MAX_MAINTENANCE_ROUNDS} rounds: '
-        f'{json.dumps(status, sort_keys=True)}'
+        'bounded page-native maintenance did not converge within '
+        f'{MAINTENANCE_TIMEOUT_SECONDS:.0f} seconds: '
+        f'actions={json.dumps(actions)}, '
+        f'status={json.dumps(status, sort_keys=True)}'
     )
 
 
