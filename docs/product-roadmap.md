@@ -2921,6 +2921,34 @@ and restarting must make every installed artifact identity match before the
 matrix or promotion gate runs; the gate must not be relaxed or regenerated
 against the old host files.
 
+The current Linux release candidate supersedes that packaging evidence at
+clean commit `98bb9661492f90976ab82a2c4d554b22b93c6c02`. Its immutable
+PostgreSQL 18 x86-64 archive is
+`ii42-v0.2.4-linux-x86_64-pg18.zip`, SHA-256
+`bfd9e23b7bf5ba1f0f0792269260fe7307610d99e6d0512e532dbcb60a5a22e3`.
+The staged extension and install SQL SHA-256 values are
+`640cbaefda82dbb71133231b1f408d71d106d15bfa937c341bee95389319dc72`
+and
+`a755eb5d40bd87360a26a2a3c913b74cd9d6e393e540eb76a387a23c51eccdee`.
+The package records a clean source tree, bundled ORT 1.29.0, and milestone
+model manifest
+`419e3521eff91bdca149d7014dc71a5cd9538d6904854849056f4f327dd30364`.
+
+The complete Linux product-maturity suite passed 41/41 steps from a private
+mount namespace in 3,314,645 ms. Its report is
+`/home/leask/ii42-builds/ii42-98bb9661-ort129-namespace-maturity-smoke.json`,
+SHA-256
+`1b0c62db61c89902564ba09bb20e9b05cd982a3e2352927d9821bc1abf7f3845`.
+Preflight and postflight retained package fingerprint
+`d27cd86b45c95a1c4e53bf753e55d3082fe75ad55dfe4d2a874ac7387f5d3fa7`;
+all staged and installed binary, SQL, ORT, and model identities matched. The
+namespace exited without leaving package bind mounts on Elm. This closes the
+current Linux package and lifecycle gate, but does not replace the running
+full-root CQ-3E publication, process-family memory, cancellation, and exact
+result gates. The CQ-3E build remains bound to its recorded `9a28a2e7`
+artifact; no C source changed between that build and `98bb9661`, while the
+later commits tighten qualification, migration, and test contracts.
+
 The destructive rebuild runner now also reads the sole pinned runtime version
 from `packaging/onnxruntime.version` and requires both the matching compile-time
 ORT API and the matching linked runtime probe before touching a semantic index.
