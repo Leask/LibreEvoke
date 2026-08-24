@@ -5,6 +5,7 @@
 /*.so
 /*.dylib
 /src/*.o
+/src/*.bc
 /results/
 /upstream_bm25s/
 /dist/

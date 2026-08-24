@@ -18,6 +18,12 @@ def test_release_builders_reject_dirty_trees_by_default() -> None:
         )
 
 
+def test_pgxs_bitcode_does_not_dirty_release_worktrees() -> None:
+    gitignore = (REPO_ROOT / '.gitignore').read_text(encoding='utf-8')
+
+    assert '/src/*.bc' in gitignore.splitlines()
+
+
 def test_release_zip_carries_project_and_runtime_licenses() -> None:
     script = (
         REPO_ROOT / 'scripts/build_release_zip.sh'
