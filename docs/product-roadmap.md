@@ -12,13 +12,25 @@ Historical plans and issue ledgers belong under `docs/archive/` or
 
 - [x] Freeze a clean candidate commit containing the bundled milestone model
   contract, package integration, and current product documentation.
-- [ ] Build an immutable staged package and verify its binary, SQL, control,
+- [x] Build an immutable staged package and verify its binary, SQL, control,
   model checkout, source-migration package, and provenance fingerprint.
 - [ ] Run the complete product maturity suite on that exact package, including
   exact lifecycle, 2PC, VACUUM, concurrent CRUD, restart, replication, RSS,
   storage plateau, 50k model lifecycle, and the current benchmark gate.
 - [ ] Record the clean commit and package fingerprint in release evidence. Do
   not reuse the qualification of an older binary.
+
+The current ORT 1.26 baseline package is bound to clean commit
+`f1553ad3f0daa65c2ae1bb22695290b0a6652bba`. Its archive SHA-256 is
+`cf9b9789d1878c085d9cd1e8008cee8148db9f94617438ba752fcf7e27d8be66`,
+and the maturity preflight/postflight fingerprint is
+`bb8918fcb6dfa16ed1b3078c4e721b5ff268128440d2542a93658726f30771c4`.
+The clean package passed all 40 lifecycle and package-binding steps, including
+the 50,000-document production-model gate, in
+`/Volumes/Betty/Tmp/ii42-product-maturity-f1553ad3-clean.json`. That run used
+`--skip-benchmark`, so it closes immutable-package and lifecycle evidence but
+does not close the benchmark, Commons full-root matrix, or final release
+evidence gates.
 
 ## Active Plan: CSG-BETA-COMMONS-QUERY-1
 
