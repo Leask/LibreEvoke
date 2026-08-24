@@ -2966,6 +2966,17 @@ qualified artifacts above. They are staged only. The production binary,
 catalog, and indexes remain unchanged while CQ-3E runs in its isolated
 PostgreSQL instance.
 
+The same staged runner produced a read-only Shadow transition rehearsal at
+`/data/ii42-builds/releases/98bb9661/cq8-shadow-inventory-preflight.json`,
+SHA-256
+`e020d36d8e23bd0f2a74bf0d994dc3901cce52ead239f12e77980b9a9ad20d82`.
+It found 14/14 roots valid, ready, and live; all 14 map to
+`reindex_current_sae`. Six roots retain INCLUDE columns and 13 retain partial
+predicates, including arXiv's three filter columns and PubMed's seven. This
+proves that the catalog-derived transition preserves current topology. It is
+rehearsal evidence only: the destructive rollout must regenerate and compare
+a fresh inventory immediately before package/catalog replacement.
+
 The destructive rebuild runner now also reads the sole pinned runtime version
 from `packaging/onnxruntime.version` and requires both the matching compile-time
 ORT API and the matching linked runtime probe before touching a semantic index.
