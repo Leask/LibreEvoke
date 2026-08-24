@@ -217,6 +217,26 @@ def index_catalog(
     }
 
 
+def qualification_errors(
+    process_returncode: int,
+    index_name: str | None,
+    catalog: dict[str, Any] | None,
+) -> list[str]:
+    errors: list[str] = []
+    if process_returncode != 0:
+        errors.append(f'psql exited with status {process_returncode}')
+    if index_name is None:
+        return errors
+    if catalog is None or not catalog.get('present'):
+        errors.append(f'qualified index is absent: {index_name}')
+        return errors
+    if not catalog.get('valid'):
+        errors.append(f'qualified index is not valid: {index_name}')
+    if not catalog.get('ready'):
+        errors.append(f'qualified index is not ready: {index_name}')
+    return errors
+
+
 def psql_command(args: argparse.Namespace) -> list[str]:
     return [
         str(args.psql),
@@ -308,16 +328,28 @@ def main() -> int:
                     write_json(args.output, result)
             time.sleep(args.sample_interval)
 
-        returncode = process.wait()
+        process_returncode = process.wait()
         result['completed_unix'] = time.time()
         result['elapsed_seconds'] = round(
             result['completed_unix'] - result['started_unix'],
             3,
         )
-        result['returncode'] = returncode
-        result['status'] = 'completed' if returncode == 0 else 'failed'
+        result['psql_returncode'] = process_returncode
+        catalog = None
         if args.index is not None:
-            result['index_catalog'] = index_catalog(observer, args.index)
+            catalog = index_catalog(observer, args.index)
+            result['index_catalog'] = catalog
+        errors = qualification_errors(
+            process_returncode,
+            args.index,
+            catalog,
+        )
+        result['qualification_errors'] = errors
+        result['qualified'] = not errors
+        result['returncode'] = process_returncode if process_returncode else (
+            0 if not errors else 1
+        )
+        result['status'] = 'completed' if not errors else 'failed'
         write_json(args.output, result)
     return result['returncode']
 
