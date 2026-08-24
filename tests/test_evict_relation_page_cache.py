@@ -69,6 +69,45 @@ def test_runtime_ready_accepts_both_shared_query_tiers() -> None:
     assert MODULE.runtime_ready(metadata) is False
 
 
+def test_publication_stability_requires_generation_and_relation() -> None:
+    generation = {
+        'generation_id': '1/2/3',
+        'contract_signature': 'contract',
+        'posting': {'signature': 'posting'},
+        'primary': {'manifest_start_block': 42},
+        'semantic_accelerator': {
+            'source_manifest_id': '2',
+            'builder_policy_id': 7,
+        },
+    }
+    relation = {
+        'oid': 42,
+        'relkind': 'i',
+        'access_method': 'ii42',
+        'relative_path': 'base/1/42',
+        'main_fork_bytes': 8192,
+    }
+
+    assert MODULE.publication_stable(
+        generation,
+        generation,
+        relation,
+        relation,
+    ) is True
+    assert MODULE.publication_stable(
+        generation,
+        {**generation, 'generation_id': '1/2/4'},
+        relation,
+        relation,
+    ) is False
+    assert MODULE.publication_stable(
+        generation,
+        generation,
+        relation,
+        {**relation, 'main_fork_bytes': 16384},
+    ) is False
+
+
 def test_catalog_text_normalizes_sql_ascii_values() -> None:
     assert MODULE.catalog_text(b'i') == 'i'
     assert MODULE.catalog_text(b'ii42') == 'ii42'

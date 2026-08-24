@@ -117,6 +117,19 @@ def generation_identity(status: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def publication_stable(
+    generation_before: dict[str, Any],
+    generation_after: dict[str, Any],
+    relation_before: dict[str, Any],
+    relation_after: dict[str, Any],
+) -> bool:
+    return bool(
+        generation_identity(generation_before) ==
+            generation_identity(generation_after)
+        and relation_before == relation_after
+    )
+
+
 def runtime_ready(state: dict[str, Any]) -> bool:
     generation = state.get('generation') or {}
     preload = state.get('shared_preload') or {}
@@ -347,21 +360,21 @@ def main() -> int:
         guard = qualification_guard(connection, args.expected_port)
         schema = extension_schema(connection)
         relation = relation_details(connection, args.index)
-        generation = call_json(
+        generation_before = call_json(
             connection,
             schema,
             'ii42_index_generation_status_internal',
             args.index,
         )
-        runtime = call_json(
+        runtime_before = call_json(
             connection,
             schema,
             'ii42_index_runtime_state_json',
             args.index,
         )
-        if generation.get('valid') is not True:
+        if generation_before.get('valid') is not True:
             raise RuntimeError('target generation is not valid')
-        if not runtime_ready(runtime):
+        if not runtime_ready(runtime_before):
             raise RuntimeError('target shared query metadata is not ready')
         with connection.cursor() as cursor:
             cursor.execute('CHECKPOINT')
@@ -375,22 +388,66 @@ def main() -> int:
         )
     before = residency(paths)
     evict(paths)
-    after = residency(paths)
+
+    with psycopg.connect(args.dsn, autocommit=True) as connection:
+        guard_after = qualification_guard(connection, args.expected_port)
+        schema_after = extension_schema(connection)
+        relation_after = relation_details(connection, args.index)
+        generation_after = call_json(
+            connection,
+            schema_after,
+            'ii42_index_generation_status_internal',
+            args.index,
+        )
+        runtime_after = call_json(
+            connection,
+            schema_after,
+            'ii42_index_runtime_state_json',
+            args.index,
+        )
+    stable = publication_stable(
+        generation_before,
+        generation_after,
+        relation,
+        relation_after,
+    )
+    paths_after = relation_segments(
+        Path(guard_after['data_directory']),
+        relation_after['relative_path'],
+    )
+    after_physical_bytes = sum(path.stat().st_size for path in paths_after)
+    relation_bytes_stable = bool(
+        after_physical_bytes == relation_after['main_fork_bytes']
+        and after_physical_bytes == physical_bytes
+    )
+    after = residency(paths_after)
     max_bytes = args.max_resident_mib * 1024 * 1024
-    passed = residency_qualified(
-        after,
-        args.max_resident_ratio,
-        max_bytes,
+    passed = bool(
+        stable
+        and relation_bytes_stable
+        and generation_after.get('valid') is True
+        and runtime_ready(runtime_after)
+        and residency_qualified(
+            after,
+            args.max_resident_ratio,
+            max_bytes,
+        )
     )
     output = {
         'schema': 'ii42_relation_page_cache_eviction_v1',
         'started_at_epoch': started,
         'finished_at_epoch': time.time(),
         'guard': guard,
+        'guard_after': guard_after,
         'index': args.index,
         'relation': relation,
-        'generation_identity': generation_identity(generation),
-        'runtime': runtime,
+        'relation_after': relation_after,
+        'relation_bytes_stable': relation_bytes_stable,
+        'generation_identity': generation_identity(generation_before),
+        'generation_identity_after': generation_identity(generation_after),
+        'publication_stable': stable,
+        'runtime': runtime_before,
+        'runtime_after': runtime_after,
         'checkpoint_completed': True,
         'before': before,
         'after': after,
