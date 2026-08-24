@@ -1643,6 +1643,14 @@ plateaued. This validates the qualifier and worker-owned recovery mechanism.
 It does not simulate OS page-cache eviction and does not replace the pending
 production-size SAE, CA-chunk, or controlled cold-page panels.
 
+The qualifier now fails closed unless the target itself is observed outside
+the ready state immediately after the cache clear and returns through the
+worker-owned path. A positive global clear count alone is not proof that the
+named index was evicted. Semantic recovery also requires every concurrent
+first and warm query to retain the baseline `query_route`, in addition to the
+existing rank, float-score-bit, generation, latency, and RSS checks. Commit
+`d9af99ed` records these gates.
+
 The controlled cold-page companion is also reproducible without using the
 host-wide Linux `drop_caches` interface. It requires an explicitly acknowledged
 isolated PostgreSQL port, superuser access, no active index build or other
@@ -1659,6 +1667,14 @@ The fixture used a small resident fold, so it validates the eviction mechanism
 and safety guards only. The pending production panel must use a metadata-only
 large root and immediately run the existing distinct first/warm query waves;
 the eviction artifact alone is not latency or exactness evidence.
+
+Commit `35d9424a` closes a publication-race gap in that companion. After
+`POSIX_FADV_DONTNEED`, it reopens the isolated catalog and requires the same
+generation identity, relation OID/path/size, valid generation, and ready query
+metadata before measuring the final cold residency. The post-check residency,
+not the unverified instant after `fadvise`, is now the starting state handed to
+the query panel. Any concurrent maintenance publication therefore invalidates
+the artifact rather than mixing two roots.
 
 The production restart also exposed two small roots whose initial fold still
 contained semantic BMP subformat v1 while the only product reader accepts v2.
