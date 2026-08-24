@@ -172,11 +172,16 @@ exactness, and latency qualification remain open.
 - [x] For medium and broad exact sets, intersect the allowed bitmap during the
   existing posting/block-major candidate traversal so excluded blocks and
   documents are not decoded or scored.
-- [ ] Base route selection on explicit physical work estimates such as allowed density,
+- [x] Base route selection on explicit physical work estimates such as allowed density,
   touched chunks, query posting bounds, and forward rows. Do not add a learned
   gate or an unexplained threshold grid. Directory v7 removes the linear
   planning scan, but full-root evidence shows that its term-work count omits
-  the transpose executor's fixed byte and page-I/O floor.
+  the transpose executor's fixed byte and page-I/O floor. Directory v10 adds
+  exact block-local row offsets. Automatic bounded admission is now restricted
+  to cases where direct has already lost the publication-derived byte
+  comparison, transpose exceeds the existing 64 MiB statement-work budget,
+  and the published bound stream is physically smaller than transpose. This
+  rule contains no corpus identity, document-count cutoff, or fitted ratio.
 - [x] Preserve exact subset top-k. Candidate exhaustion must use a deterministic
   exact continuation or zero-score completion, never global top-k post-filter.
 - [x] Bound statement memory and release all statement-local bitmaps, row
@@ -232,14 +237,15 @@ must close the following items before CQ-3 through CQ-8 can complete:
 - [x] `CQ-3D`: make filtered zero-score completion bounded by `k`, including
   linked-L0 queries. It must not allocate, load, and sort every allowed
   document merely to fill a short result.
-- [ ] `CQ-3F`: qualify filtered-accelerator cancellation safety. The
+- [x] `CQ-3F`: qualify filtered-accelerator cancellation safety. The
   implementation now binds outer directory/readers, helper top-k state, and
   generic block-major/fallback scratch to one PostgreSQL statement-context
   error/reset owner. This closes the discovered non-local-exit leak without
   suppressing cancellation or changing route thresholds. Focused contracts,
-  native units, and the staged 64-gate lifecycle pass. The item remains open
-  until the same backend survives repeated full-root cancellation with a
-  bounded RSS plateau. The
+  native units, and the staged 64-gate lifecycle pass. The same backend now
+  survives 12 repeated full-root bounded-route cancellations at 10 ms and is
+  reusable after every cancellation. RSS rises once from 53.9 MiB to about
+  76.0 MiB and then remains flat through the final sample. The
   `scripts/qualify_filtered_accelerator_cancel_rss.py` full-root gate requires
   a live Linux PostgreSQL root and a representative filtered query, so it is a
   qualification tool rather than a self-contained maturity-suite smoke.
@@ -248,16 +254,18 @@ must close the following items before CQ-3 through CQ-8 can complete:
   count the same chunk again; transpose counts each chunk when it is actually
   scored. Filtered top-k and transpose score scratch are included in the
   statement-memory peak so CQ-3A cannot select a route from understated cost.
-- [ ] `CQ-3H`: make every page-native scoring fallback cancellation-safe, not
+- [x] `CQ-3H`: make every page-native scoring fallback cancellation-safe, not
   only the derived accelerator. The audit found that exact-BMP, ordered-block,
   and exact residual-merge helpers owned libc scratch in function-local
   variables while calling page readers and `CHECK_FOR_INTERRUPTS()`. The local
   implementation now places that scratch under statement-context owners and
   leaves scoring algorithms and route thresholds unchanged. The PG18 build,
-  316 focused tests, inventory gate, and staged lifecycle `64/64` pass. Keep
-  this item open until repeated-cancel RSS qualification forces accelerator,
-  exact-BMP, ordered-block, and streaming fallback routes independently on the
-  current full root.
+  focused tests, inventory gate, and staged lifecycle pass. Existing full-root
+  evidence covers accelerator, exact-BMP, filtered exact streaming, and
+  term-at-a-time. A four-atom, two-field full-root query independently selected
+  ordered-block scoring, considered 60,781 blocks, and survived twelve 5 ms
+  cancellations in one reusable backend. RSS reached an approximately
+  34.6 MiB plateau. This closes the final fallback owner.
 - [x] `CQ-7A`: account for or reuse every visibility retry. Repeated rank-limit
   attempts must be visible in trace work and must not silently repeat an entire
   global scorer under stale/dead tuple pressure.
@@ -266,21 +274,17 @@ must close the following items before CQ-3 through CQ-8 can complete:
   behavior.
 
 The completed implementation slices are `CQ-6A`, `CQ-6B`, `CQ-3B`, `CQ-3D`,
-`CQ-3F`, `CQ-3G`, `CQ-7A`, and `CQ-8A`. `CQ-3F` remains an open qualification
-item because repeated-cancel RSS requires the in-progress full root. The
-bounded `CQ-3E` implementation is also complete, but
-its full-root RSS qualification remains open. `CQ-3H` is the current local
-correctness slice because cancellation safety cannot depend on which exact
-fallback the router selects. The remaining critical order is now: close
-`CQ-3H`; finish the permanent
-full-root build; qualify `CQ-3A` and the existing bounded `CQ-3B` on that one
-root; use the owner matrix to decide whether `CQ-3C` needs a format change;
-then run `CQ-4`, `CQ-5`, and `CQ-7`. `CQ-3E` is an independent
-build/publication slice and must not disturb the in-progress full-root query
-qualification. Each slice requires focused source-contract tests plus staged
-PostgreSQL behavior evidence. Full-root CQ-3 A/B remains the promotion
-authority for the normal route; a forced test route cannot close the item by
-itself.
+`CQ-3F`, `CQ-3G`, `CQ-3H`, `CQ-7A`, and `CQ-8A`. `CQ-3F` and `CQ-3H` are
+closed by the repeated full-root cancellation and RSS evidence below. The
+bounded `CQ-3E`
+implementation is also complete, but its full-root rebuild RSS qualification
+remains open. The remaining critical order is: qualify the normal `CQ-3A`
+route in the application matrix; use the owner matrix to decide whether
+`CQ-3C` needs another format change; then run `CQ-4`, `CQ-5`, and `CQ-7`.
+`CQ-3E` is an independent build/publication slice
+and must not disturb query qualification. Each slice requires focused
+source-contract tests plus staged PostgreSQL behavior evidence. A forced test
+route cannot substitute for the normal-route product gate.
 
 `CQ-3E` is split at the actual ownership boundary instead of being treated as
 one allocator change. The first source-compatible slice introduced a
@@ -1977,14 +1981,24 @@ All 200 top-50 document ordinals and score bytes matched the preceding product
 candidate. This confirms that the 33.4% and 42.0% medium-root improvements do
 not move the production-sized broad-filter routes or alter ranking.
 
-Repeated five-millisecond cancellation on that root now covers automatic
-direct rows, forced transpose, forced exact BMP, filtered exact streaming, and
+Repeated five-millisecond cancellation on that root covers automatic direct
+rows, forced transpose, forced exact BMP, filtered exact streaming, and
 unfiltered term-at-a-time scoring. Each route survived twelve cancellations in
 one backend, remained reusable, and reached a stable RSS plateau after the
-allocator high-water mark. This materially narrows `CQ-3F` and `CQ-3H`, but
-does not close the latter: a production-sized surface that independently
-selects ordered-block scoring is still required before every fallback owner is
-qualified.
+allocator high-water mark. A final production-sized four-atom, two-field query
+then independently selected ordered-block scoring. It considered 60,781
+blocks, scored 27,603, skipped 33,178, and used 3,533,305 bytes of traced query
+memory. Twelve more five-millisecond cancellations in one backend reached a
+34,607,104-byte RSS plateau and left the backend reusable. Evidence is
+`docs/performance/data/raw/filtered-bound-v10-2026-08-23/pubmed-full-v10-ordered-route.txt`,
+SHA-256
+`3b4c4496ce0522c1a5ced164ea041801274cc9fc09d6100ea8208721630a9e2c`,
+and
+`docs/performance/data/raw/filtered-bound-v10-2026-08-23/pubmed-full-v10-ordered-cancel-rss.txt`,
+SHA-256
+`1fb75ba3dd8981dde812fb88614074f2c253950bb3a417d58f62c0ab9afd0c7d`.
+This closes `CQ-3F` and `CQ-3H`; cancellation ownership no longer depends on
+the selected exact scorer.
 
 Deleting the exact filtered scorer's bounded super-reference cache was also
 tested and rejected. It saved about 17 MiB of statement memory but repeated
@@ -2138,6 +2152,197 @@ and stop only when the next conservative bound is below the live kth score.
 This makes the pruning exact rather than result-informed. The publication
 gate additionally requires total bound bytes and build RSS to remain bounded;
 query-local savings alone are insufficient.
+
+The first same-root `b8` product implementation now passes the small-to-medium
+representation gate. Accelerator directory v8 owns fixed eight-document
+forward-bound shards beneath the existing accelerator root; normal accelerator
+maintenance can republish them from current forward-score authority without
+semantic inference or a primary-index rebuild. Query execution intersects the
+allowed bitmap before row decode, visits candidate blocks in descending
+conservative-bound order, and scores documents with the unchanged quantized
+forward-row scorer. Direct rows and transpose remain exact comparison routes,
+and an absent, stale, or over-budget bound projection falls back rather than
+creating a second score authority.
+
+Across three query shapes and three filter densities on both the 20,000-
+document synthetic root and the 57,638-document FIQA root, all 18 forced
+direct-versus-bound comparisons returned bit-identical top-50 document ordinals
+and score bytes. The measured executor, rather than the earlier rank oracle,
+reduced scored rows as follows:
+
+- on the 20,000-document root, 124 to 99--110 rows, 2,000 to 259--584 rows,
+  and 10,000 to 292--584 rows for the 0.6%, 10%, and 50% filters;
+- on FIQA, 358 to 274--296 rows, 5,763 to 388--777 rows, and 28,819 to
+  419--642 rows for the same filter ladder.
+
+The corrected trace also reports bound bytes and entries, candidate and scored
+blocks, fallback, and budget exhaustion. For example, the FIQA 50% cancer
+query read 86,338 bound bytes, considered 5,523 blocks, scored 106 blocks and
+419 documents, and examined 37,129 row postings instead of direct rows'
+2,542,415 postings. This is a real scorer-work reduction, not a route-planner
+estimate.
+
+This result does not yet promote `b8` to automatic routing. On small and medium
+roots, transpose can still be faster because its contiguous term lanes cost
+less than reading bound metadata and scattered competitive forward rows. The
+FIQA example took about 9.5 ms through `b8` versus 8.9 ms through transpose,
+despite scoring 98.5% fewer documents. Directory v7 is therefore frozen as the
+retained planner correction, global-factor and threshold tuning remains
+stopped, and the next decision is a forced-route full-root A/B. Promotion
+requires bit-exact results plus lower decoded work, latency, and concurrent RSS
+than the best existing route. If full-root savings do not offset bound and
+random-row costs, `b8` is rejected rather than tuned by another global
+constant. A coarse-to-fine bound hierarchy is considered only if full-root
+telemetry specifically identifies bound metadata as the remaining dominant
+cost.
+
+The first full-root publication attempt rejected a generic global tuplesort
+for the bound stream. Although each term's block identifiers are naturally
+produced in increasing order, that implementation expanded every
+`(term, block, maximum)` entry into a PostgreSQL heap tuple and sorted the
+complete set again. After 25 minutes it had written more than 200 GiB of
+temporary I/O without completing, so the attempt was cancelled without
+publishing a root. This is a writer defect rather than an inherent query cost.
+
+The replacement writer appends each already ordered term stream to a logical
+tape, then concatenates those streams into the existing shard publisher. It
+does not rescan the corpus, add an artifact, or change the v8 format. Logical
+tape extent preallocation is disabled because hundreds of sparse term tapes
+otherwise reserve sort-sized extents. On the current-format 2,000-document
+root, accelerator publication completed in 11.8 seconds. Existing forward
+publication used about 276 MiB of temporary space, while the bound tape and
+final bound stream used about 4.2 MiB and 0.87 MiB. All nine forced
+direct-versus-bound comparisons remained score-bit identical; at 50%
+selectivity the bound executor scored 184--344 rows instead of 1,000. This
+qualifies the bounded writer for full-root testing but does not yet qualify
+automatic routing.
+
+The forced-route full-root panel then separated the retained planner result
+from the scorer result. At 0.6% selectivity, direct rows remained correct at
+about 553 ms while the bounded route took about 562 ms: its mandatory 158 MiB
+bound stream exceeded direct rows' roughly 63 MiB, so automatic execution must
+decline it. At 10% selectivity, the bounded route completed in about 1.01 s
+versus transpose's 1.71 s, scored 8,324 documents, and examined about 2.29
+million row postings. At 50%, it completed in about 1.45 s versus transpose's
+2.47 s, scored 6,081 documents, and examined about 1.67 million row postings.
+All forced direct, transpose, and bounded results remained score-bit identical.
+This is a material 40--41% full-root latency reduction with lower actual scorer
+work, not merely a better executor prediction.
+
+Directory v9 therefore publishes physical route statistics during the existing
+accelerator validation pass: direct row payload bytes by chunk, transpose fixed
+bytes by chunk, transpose query-term bytes, and forward-bound bytes by term.
+Automatic admission compares these publication-derived quantities and retains
+only the existing transpose scratch-memory safety gate. The old global 5:4
+factor is removed rather than retuned. Runtime telemetry reports estimated and
+actual bytes separately because selected row work is query dependent. Bound
+automatic admission was initially conditioned on mandatory query-term metadata
+being below both forward alternatives, subject to medium-root qualification.
+Promotion requires an automatic route to reproduce the forced-route exactness,
+decoded-work, latency, cancellation, concurrency, and RSS results. If it only
+improves route prediction without reducing actual work, planner tuning stops and
+the next boundary is a new posting/block layout.
+
+The current-format 57,638-document FIQA qualification rejected that initial
+automatic bound admission before another full-root run. All 27 filtered
+direct/transpose/bound comparisons remained score-bit identical, but automatic
+execution selected the bounded route for every 0.6%, 10%, and 50% case. For the
+0.6% cancer query, the 86 KiB bound estimate omitted competitive forward-row
+reads: bounded execution read 4.42 MiB and took about 10.0 ms, while direct read
+2.23 MiB at 9.2 ms and transpose read 3.13 MiB at 8.7 ms. At 10%, transpose was
+about 9.7--10.0 ms while bound ranged from 11.5--14.3 ms. At 50%, transpose
+remained about 10.4--10.7 ms while bound ranged from 11.2--12.2 ms.
+
+The failure is structural rather than another cost-factor error: the probe
+knows block upper bounds, but its descending block order can revisit forward
+chunks and repeatedly load row metadata. Mandatory bound bytes therefore do not
+predict total scorer bytes. Automatic bound promotion is withdrawn; the v9
+physical statistics and direct/transpose route remain, and bound remains a
+same-root forced diagnostic. The next scorer experiment must make filter/block
+intersection and competitive-row locality first-class, then demonstrate lower
+actual decoded bytes and latency. No additional global ratio or threshold is
+accepted as a substitute.
+
+Directory v10 closes the identified competitive-row locality defect without a
+second artifact or lifecycle. The existing forward artifact now publishes one
+row-data offset per document under the same accelerator directory. A bounded
+executor can therefore score an aligned eight-document block with one
+contiguous object-range read instead of reopening and validating each row.
+Versions v5--v9 remain retirement-only formats; v10 is the sole current
+directory format.
+
+The 57,638-document FIQA rerun kept all 27 filtered route comparisons
+score-bit identical. Relative to the previous bounded implementation, actual
+bounded forward bytes fell by 87.9--97.9% and latency improved in eight of nine
+rows. Bound nevertheless remained about 0.2--1.4 ms slower than the best direct
+or transpose route in most rows, so small-root automatic admission remains
+rejected. Raw evidence is
+`docs/performance/data/raw/filtered-bound-v10-2026-08-23/fiqa-v10-block.json`,
+SHA-256
+`2e7d785735e5943a35703d82232a6cc45563a20e52d5e7686a57a83b3d35b9da`.
+
+The same-binary 500,000-document scale point then established that the result
+is not confined to the full root. For 10% filters, bounded p50 averaged 70.6 ms
+versus transpose's 125.9 ms; for 50%, it averaged 95.2 ms versus 166.0 ms. At
+0.6%, direct rows remained the safer aggregate choice at 35.7 ms versus bound's
+41.8 ms. All 27 comparisons stayed score-bit identical. Raw evidence is
+`docs/performance/data/raw/filtered-bound-v10-2026-08-23/pubmed-500k-v10-block.json`,
+SHA-256
+`8ab1c8766bd5839130d5ca21e455e09469b9ee2fe59b5a028551d7a44dab5233`.
+
+On the immutable 7,791,171-document PubMed root, v10 publication completed
+without inference or a primary-root rebuild. The accelerator directory grew
+from 1,672,704 to 35,466,672 bytes, source manifest 2454 remained the published
+authority, and the root stayed stable through the query panel. Bounded p50
+averaged 892.8 ms at 10% versus transpose's 1,707.9 ms, and 1,363.4 ms at 50%
+versus 2,392.0 ms. Actual bounded forward reads averaged about 120 MiB versus
+about 687 MiB for transpose. At 0.6%, bound also averaged 501.6 ms versus direct
+rows' 584.2 ms. All 27 direct, transpose, and bound results remained score-bit
+identical. Raw evidence is
+`docs/performance/data/raw/filtered-bound-v10-2026-08-23/pubmed-full-v10-block.json`,
+SHA-256
+`3dbfd664d8ebbc85ee15aa96d3cc21d6e2cb80d35d7c938679e1e61941c464fa`.
+
+Full-root runtime safety also passes. Twelve 10 ms cancellations in one backend
+reached an RSS plateau and left the backend reusable. A separate warm p500
+bounded panel returned identical digests at concurrency 1, 4, and 8; per-query
+p50 was 1,267, 1,405, and 1,411 ms respectively. Evidence is
+`docs/performance/data/raw/filtered-bound-v10-2026-08-23/pubmed-full-v10-bound-cancel-rss.txt`,
+SHA-256
+`47db3d85a325845aa79e9f5764f9f82b6081a36ff0778b1cfc4247b972bfcfc7`,
+and
+`docs/performance/data/raw/filtered-bound-v10-2026-08-23/pubmed-full-v10-bound-concurrency.json`,
+SHA-256
+`9061dde64885294b66c506d31b0a2d559614687b6f938967ce2c7bc15f7e6d98`.
+
+The v10 bounded executor is therefore retained as a qualified same-root
+capability. Automatic admission now uses the existing 64 MiB statement-work
+budget as a resource boundary rather than fitting a new corpus threshold. It
+preserves direct whenever direct wins the publication-derived byte estimate;
+otherwise it selects bound only when transpose exceeds that budget and the
+published bound stream is smaller. On the immutable full PubMed root, the
+normal route kept all three 0.6% cases on direct and selected bound for all six
+10%/50% cases. All nine automatic results were score-bit identical to direct.
+Across the three queries, automatic p50 was 735.5--1,020.1 ms at 10% versus
+transpose's 1,620.5--1,782.9 ms, and 1,232.0--1,468.9 ms at 50% versus
+transpose's 2,221.1--2,499.1 ms. Raw evidence is
+`docs/performance/data/raw/filtered-bound-v10-2026-08-23/pubmed-full-v10-auto-policy.json`,
+SHA-256
+`ad010fb0f5c70a37b9beda583a533b45837021329a4ec1c9837d2a58eff90ad1`.
+
+A second same-binary panel forced all four routes for one representative query.
+At 0.6%, automatic remained direct; at 10% and 50%, automatic and forced bound
+used the same route, scored the same blocks, and returned identical result
+digests and score bits. Automatic/forced-bound p50 was 730.6/738.5 ms at 10%
+and 1,223.5/1,231.0 ms at 50%. The root identity remained stable and the
+isolated postmaster was stopped without touching Shadow's main service. Raw
+evidence is
+`docs/performance/data/raw/filtered-bound-v10-2026-08-23/pubmed-full-v10-auto-bound-forced.json`,
+SHA-256
+`663089317e43e58add5619b9761a21f849dbfe8bdb88bf99ecdb5346c5a1a8d9`.
+This closes the current planner adjustment: no document-count threshold,
+cost-ratio tuning, or further bound-route micro-optimization is planned before
+the CQ-7 application matrix.
 
 A live four-session, two-wave smoke against Shadow's small system-chunk scope
 completed all eight requests with zero predicate violations and no residual

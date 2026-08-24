@@ -135,8 +135,11 @@ def test_filtered_accelerator_prefers_transposed_forward_route() -> None:
     assert 'ii42_page_query_prefer_direct_forward_rows(' in filtered
     assert 'direct_forward_work' in filtered
     assert 'transpose_forward_work' in filtered
-    assert 'weighted_direct_work < weighted_transpose_work' in PAGE_QUERY
-    assert 'direct_work <= estimated_transpose_posting_work' in PAGE_QUERY
+    assert 'direct_forward_estimated_bytes' in filtered
+    assert 'transpose_forward_estimated_bytes' in filtered
+    assert 'bound_forward_estimated_bytes' in filtered
+    assert 'estimated_direct_bytes <= estimated_transpose_bytes' in PAGE_QUERY
+    assert 'weighted_direct_work' not in PAGE_QUERY
     assert 'FILTER_TRANSPOSE_NEAR_WORK_RATIO' not in PAGE_QUERY
     assert 'if (!prefer_direct_rows)' in filtered
     assert 'if (prefer_direct_rows || !transposed_available)' in filtered
@@ -247,14 +250,8 @@ def test_filtered_forward_planner_accounts_for_transpose_lane_work() -> None:
         '#define II42_PAGE_QUERY_FILTER_TRANSPOSE_LANE_BUDGET '
         '\\\n    II42_PAGE_QUERY_TERM_AT_A_TIME_LIMIT'
     ) in PAGE_QUERY
-    assert (
-        '#define II42_PAGE_QUERY_FILTER_DIRECT_COST_NUMERATOR '
-        'UINT64_C(5)'
-    ) in PAGE_QUERY
-    assert (
-        '#define II42_PAGE_QUERY_FILTER_DIRECT_COST_DENOMINATOR '
-        'UINT64_C(4)'
-    ) in PAGE_QUERY
+    assert 'II42_PAGE_QUERY_FILTER_DIRECT_COST_NUMERATOR' not in PAGE_QUERY
+    assert 'II42_PAGE_QUERY_FILTER_DIRECT_COST_DENOMINATOR' not in PAGE_QUERY
     planner_start = PAGE_QUERY.index(
         'ii42_page_query_prefer_direct_forward_rows('
     )
@@ -270,11 +267,10 @@ def test_filtered_forward_planner_accounts_for_transpose_lane_work() -> None:
         in planner
     )
     assert 'transpose_lane_bytes >' in planner
-    assert 'direct_work <= estimated_transpose_posting_work' in planner
-    assert 'estimated_direct_posting_work' in planner
-    assert 'estimated_transpose_posting_work' in planner
-    assert 'estimated_transpose_stream_bytes' in planner
-    assert 'weighted_direct_work < weighted_transpose_work' in planner
+    assert 'estimated_direct_bytes <= estimated_transpose_bytes' in planner
+    assert 'estimated_direct_bytes' in planner
+    assert 'estimated_transpose_bytes' in planner
+    assert 'weighted_direct_work' not in planner
     assert 'active_forward_posting_count' not in PAGE_QUERY
     assert 'directory->retained_document_cap' not in planner
     assert 'entry->posting_count' in PAGE_QUERY
@@ -283,7 +279,7 @@ def test_filtered_forward_planner_accounts_for_transpose_lane_work() -> None:
     assert 'active_forward_document_count' in PAGE_QUERY
     assert 'transpose_stream_bytes' in PAGE_QUERY
     assert 'forward_object.object_bytes' in PAGE_QUERY
-    assert 'II42_PAGE_QUERY_FILTER_TRANSPOSE_STREAM_BUDGET' in PAGE_QUERY
+    assert 'II42_PAGE_QUERY_FILTER_TRANSPOSE_STREAM_BUDGET' not in PAGE_QUERY
     planning_charge = PAGE_QUERY.index(
         'resources->score_context.bytes_read = ii42_u64_saturating_add(',
         planner_end,
@@ -303,14 +299,21 @@ def test_filtered_forward_planner_accounts_for_transpose_lane_work() -> None:
     )
     assert 'II42_PAGE_QUERY_EXACT_DATA_ROWS_PER_FORWARD_CHUNK' not in planner
 
-    assert 'ii42_segment_pages_accumulate_forward_term_work(' in SEGMENT_PAGES
+    assert 'ii42_segment_pages_accumulate_forward_costs(' in SEGMENT_PAGES
     assert 'header.transpose_term_offsets_offset' in SEGMENT_PAGES
     assert 'header.transpose_dense_term_count' in SEGMENT_PAGES
+    assert 'directory.forward_row_data_bytes' in SEGMENT_PAGES
+    assert 'directory.forward_transpose_fixed_bytes' in SEGMENT_PAGES
+    assert 'directory.forward_term_bytes' in SEGMENT_PAGES
+    assert 'directory.forward_bound_term_bytes' in SEGMENT_PAGES
 
     am = (ROOT / 'src' / 'ii42_am.c').read_text(encoding='utf-8')
     for field in (
         'filtered_forward_direct_work',
         'filtered_forward_transpose_work',
+        'filtered_forward_direct_estimated_bytes',
+        'filtered_forward_transpose_estimated_bytes',
+        'filtered_forward_bound_estimated_bytes',
         'filtered_forward_transpose_planning_bytes',
         'filtered_forward_transpose_stream_bytes',
         'filtered_forward_transpose_lane_bytes',
@@ -671,3 +674,23 @@ def test_accelerator_build_temporaries_use_pg_memory_contexts() -> None:
         'slots = malloc(',
     ):
         assert temporary not in ACCELERATOR_PG
+
+
+def test_forward_bound_publication_uses_sparse_logical_tapes() -> None:
+    flush_start = ACCELERATOR_PG.index(
+        '\nii42_am_accelerator_flush_forward_bound_block('
+    )
+    start = ACCELERATOR_PG.index(
+        '\nii42_am_accelerator_finalize_forward('
+    )
+    end = ACCELERATOR_PG.index(
+        '\nstatic ii42_status\nii42_am_accelerator_read_document(',
+        start,
+    )
+    finalize = ACCELERATOR_PG[start:end]
+
+    assert 'LogicalTapeSetCreate(false, NULL, -1)' in finalize
+    assert 'LogicalTapeSetCreate(true' not in finalize
+    assert 'tuplesort_begin' not in finalize
+    assert 'LogicalTapeWrite(' in ACCELERATOR_PG[flush_start:start]
+    assert 'ii42_am_accelerator_write_forward_bound_file(' in finalize

@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "ii42_segments.h"
+#include "ii42_semantic_forward_bound.h"
 
 #define II42_SEMANTIC_ACCELERATOR_POLICY_BLOCK_LOCAL_FORWARD_INT8 \
     UINT32_C(5)
@@ -35,6 +36,7 @@ typedef struct ii42_semantic_accelerator_forward_entry
     uint32_t first_document;
     uint32_t document_count;
     uint32_t posting_count;
+    uint32_t row_data_offset;
     ii42_segment_object_ref forward_object;
 } ii42_semantic_accelerator_forward_entry;
 
@@ -47,6 +49,7 @@ typedef struct ii42_semantic_accelerator_directory
     uint32_t vocab_size;
     uint32_t term_count;
     uint32_t forward_chunk_count;
+    uint32_t forward_bound_shard_count;
     uint32_t forward_document_shift;
     uint32_t builder_policy_id;
     uint32_t retained_document_cap;
@@ -55,6 +58,12 @@ typedef struct ii42_semantic_accelerator_directory
     ii42_semantic_accelerator_directory_entry *terms;
     ii42_semantic_accelerator_forward_entry *forward_chunks;
     uint64_t *forward_term_work;
+    uint64_t *forward_row_data_bytes;
+    uint64_t *forward_transpose_fixed_bytes;
+    uint32_t *forward_row_offsets;
+    uint64_t *forward_term_bytes;
+    uint64_t *forward_bound_term_bytes;
+    ii42_segment_object_ref *forward_bound_shards;
 } ii42_semantic_accelerator_directory;
 
 typedef struct ii42_semantic_accelerator_directory_summary
@@ -71,10 +80,15 @@ typedef struct ii42_semantic_accelerator_directory_summary
     uint32_t vocab_size;
     uint32_t term_count;
     uint32_t forward_chunk_count;
+    uint32_t forward_bound_shard_count;
     uint32_t forward_document_shift;
     uint32_t builder_policy_id;
     uint32_t retained_document_cap;
     uint32_t forward_term_work_count;
+    uint32_t forward_chunk_cost_count;
+    uint64_t forward_row_offset_count;
+    uint32_t forward_term_bytes_count;
+    uint32_t forward_bound_term_bytes_count;
     ii42_segment_object_ref scope_object;
     ii42_segment_object_ref tid_lookup_object;
 } ii42_semantic_accelerator_directory_summary;
@@ -123,6 +137,16 @@ bool ii42_semantic_accelerator_directory_has_complete_forward(
     const ii42_semantic_accelerator_directory *directory
 );
 
+bool ii42_semantic_accelerator_directory_has_complete_forward_bounds(
+    const ii42_semantic_accelerator_directory *directory
+);
+
+const ii42_segment_object_ref *
+ii42_semantic_accelerator_directory_find_forward_bound(
+    const ii42_semantic_accelerator_directory *directory,
+    uint32_t term_id
+);
+
 bool ii42_semantic_accelerator_directory_is_current(
     const ii42_semantic_accelerator_directory *directory
 );
@@ -165,6 +189,10 @@ bool ii42_semantic_accelerator_directory_summary_has_complete_forward(
     const ii42_semantic_accelerator_directory_summary *summary
 );
 
+bool ii42_semantic_accelerator_directory_summary_has_complete_forward_bounds(
+    const ii42_semantic_accelerator_directory_summary *summary
+);
+
 ii42_status ii42_semantic_accelerator_directory_forward_slice(
     const uint8_t *header_bytes,
     size_t header_size,
@@ -173,7 +201,10 @@ ii42_status ii42_semantic_accelerator_directory_forward_slice(
     size_t *size_out
 );
 
-/* directory_out owns only forward_chunks; terms remain intentionally lazy. */
+/*
+ * directory_out owns forward chunks, term-work data, and bound refs. Term
+ * objects remain intentionally lazy.
+ */
 ii42_status ii42_semantic_accelerator_forward_directory_deserialize(
     const ii42_semantic_accelerator_directory_summary *summary,
     const uint8_t *bytes,

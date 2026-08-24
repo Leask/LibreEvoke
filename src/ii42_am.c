@@ -191,6 +191,7 @@ ii42_test_filtered_forward_route_options[] = {
     {"auto", II42_FILTERED_FORWARD_ROUTE_AUTO, false},
     {"direct", II42_FILTERED_FORWARD_ROUTE_DIRECT, false},
     {"transpose", II42_FILTERED_FORWARD_ROUTE_TRANSPOSE, false},
+    {"bound", II42_FILTERED_FORWARD_ROUTE_BOUND, false},
     {NULL, 0, false}
 };
 
@@ -867,7 +868,6 @@ Datum ii42_test_term_cow_pages_read(PG_FUNCTION_ARGS);
 Datum ii42_test_term_fold_publish(PG_FUNCTION_ARGS);
 Datum ii42_test_term_fold_state(PG_FUNCTION_ARGS);
 Datum ii42_test_unpublished_tail_append(PG_FUNCTION_ARGS);
-Datum ii42_test_semantic_accelerator_publish(PG_FUNCTION_ARGS);
 Datum ii42_test_query_term_plan_stats(PG_FUNCTION_ARGS);
 Datum ii42_test_query_term_page_native(PG_FUNCTION_ARGS);
 Datum ii42_test_query_term_page_native_topk(PG_FUNCTION_ARGS);
@@ -35841,249 +35841,6 @@ ii42_test_unpublished_tail_append(PG_FUNCTION_ARGS)
     PG_RETURN_DATUM(result);
 }
 
-PG_FUNCTION_INFO_V1(ii42_test_semantic_accelerator_publish);
-Datum
-ii42_test_semantic_accelerator_publish(PG_FUNCTION_ARGS)
-{
-    Oid index_oid = PG_GETARG_OID(0);
-    Relation index_relation;
-    ii42_am_meta_page meta;
-    ii42_segment_read_root build_root;
-    ii42_segment_read_root published_root;
-    ii42_segment_manifest old_manifest;
-    ii42_segment_manifest next_manifest;
-    ii42_segment_manifest published_manifest;
-    ii42_segment_cow_result cow_result;
-    ii42_semantic_accelerator_directory directory;
-    ii42_semantic_accelerator_index term_index;
-    const uint32 document_ids[] = {0};
-    ii42_semantic_accelerator_summary_input summary;
-    ii42_semantic_accelerator_cluster_input cluster;
-    ii42_semantic_accelerator_term_input term;
-    ii42_semantic_accelerator_term_artifact artifact;
-    uint64 authority_checksum = 0;
-    uint8 *term_bytes = NULL;
-    size_t term_size = 0;
-    uint32 term_id = 0;
-    bool published;
-    StringInfoData json;
-    Datum result = (Datum) 0;
-    ii42_status status;
-
-    if (!superuser())
-    {
-        ereport(
-            ERROR,
-            (
-                errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
-                errmsg("ii42 semantic accelerator probe is superuser-only")
-            )
-        );
-    }
-    ii42_segment_manifest_init(&old_manifest);
-    ii42_segment_manifest_init(&next_manifest);
-    ii42_segment_manifest_init(&published_manifest);
-    ii42_segment_cow_result_init(&cow_result);
-    ii42_semantic_accelerator_directory_init(&directory);
-    ii42_semantic_accelerator_index_init(&term_index);
-    ii42_init_reloptions();
-    index_relation = index_open(index_oid, AccessExclusiveLock);
-
-    PG_TRY();
-    {
-        ii42_am_require_index_relation(index_relation);
-        ii42_am_read_meta(index_relation, &meta);
-        if (!ii42_am_meta_uses_convergent_segment_storage(&meta) ||
-            ii42_am_segment_read_root_from_meta(
-                &meta,
-                &build_root) != II42_OK)
-        {
-            ereport(
-                ERROR,
-                (errmsg(
-                    "ii42 semantic accelerator probe requires "
-                    "a convergent index"
-                ))
-            );
-        }
-        ii42_segment_pages_load_sealed_manifest(
-            index_relation,
-            &build_root,
-            &old_manifest
-        );
-        if (old_manifest.vocab_size == 0 ||
-            old_manifest.document_slot_count == 0)
-        {
-            ereport(
-                ERROR,
-                (errmsg(
-                    "ii42 semantic accelerator probe requires "
-                    "a nonempty index"
-                ))
-            );
-        }
-        status = ii42_segment_manifest_authority_checksum(
-            &old_manifest,
-            &authority_checksum
-        );
-        if (status != II42_OK)
-        {
-            ereport(
-                ERROR,
-                (
-                    errmsg(
-                        "failed to compute ii42 semantic accelerator "
-                        "authority"
-                    ),
-                    errdetail(
-                        "Validation failed: %s.",
-                        ii42_strerror(status)
-                    )
-                )
-            );
-        }
-        summary.term_id = term_id;
-        summary.max_impact = 1.0f;
-        cluster.document_ids = document_ids;
-        cluster.document_count = 1;
-        cluster.summary = &summary;
-        cluster.summary_count = 1;
-        term.term_id = term_id;
-        term.clusters = &cluster;
-        term.cluster_count = 1;
-        status = ii42_semantic_accelerator_term_serialize(
-            authority_checksum,
-            (uint32) old_manifest.document_slot_count,
-            &term,
-            &term_bytes,
-            &term_size
-        );
-        if (status != II42_OK || term_size > MaxAllocSize)
-        {
-            ereport(
-                ERROR,
-                (
-                    errmsg(
-                        "failed to serialize ii42 semantic "
-                        "accelerator probe"
-                    ),
-                    errdetail(
-                        "Validation failed: %s.",
-                        ii42_strerror(
-                            status == II42_OK
-                                ? II42_ERR_RANGE
-                                : status
-                        )
-                    )
-                )
-            );
-        }
-        artifact.term_id = term_id;
-        artifact.bytes = term_bytes;
-        artifact.size = (Size) term_size;
-        ii42_segment_pages_write_semantic_accelerator(
-            index_relation,
-            &build_root,
-            &old_manifest,
-            &artifact,
-            1,
-            &next_manifest,
-            &cow_result
-        );
-        published = ii42_am_publish_cow_manifest(
-            index_relation,
-            &build_root,
-            &next_manifest,
-            &cow_result,
-            false,
-            true,
-            false,
-            NULL
-        );
-        if (!published)
-        {
-            ereport(
-                ERROR,
-                (errmsg("ii42 semantic accelerator publication raced"))
-            );
-        }
-
-        ii42_am_read_meta(index_relation, &meta);
-        if (ii42_am_segment_read_root_from_meta(
-                &meta,
-                &published_root) != II42_OK)
-        {
-            ereport(
-                ERROR,
-                (errmsg("invalid published ii42 accelerator root"))
-            );
-        }
-        ii42_segment_pages_load_sealed_manifest(
-            index_relation,
-            &published_root,
-            &published_manifest
-        );
-        ii42_segment_pages_load_semantic_accelerator_directory(
-            index_relation,
-            &published_root,
-            &published_manifest,
-            &directory
-        );
-        ii42_segment_pages_load_semantic_accelerator_term(
-            index_relation,
-            &published_root,
-            &published_manifest,
-            &directory,
-            term_id,
-            &term_index
-        );
-        if (!ii42_segment_manifest_semantic_accelerator_eligible(
-                &published_root,
-                &published_manifest) ||
-            directory.term_count != 1 ||
-            term_index.term_count != 1)
-        {
-            ereport(
-                ERROR,
-                (errmsg("ii42 semantic accelerator probe is incomplete"))
-            );
-        }
-
-        initStringInfo(&json);
-        appendStringInfo(
-            &json,
-            "{\"published\":true,\"source_root\":\"" UINT64_FORMAT
-            "\",\"root\":\"" UINT64_FORMAT
-            "\",\"term_count\":%u,\"eligible\":true,"
-            "\"directory_pages\":%u,\"term_pages\":%u}",
-            build_root.root_id,
-            published_root.root_id,
-            directory.term_count,
-            published_manifest.semantic_accelerator_directory.page_count,
-            directory.terms[0].term_object.page_count
-        );
-        result = DirectFunctionCall1(
-            jsonb_in,
-            CStringGetDatum(json.data)
-        );
-        pfree(json.data);
-    }
-    PG_FINALLY();
-    {
-        free(term_bytes);
-        ii42_semantic_accelerator_index_free(&term_index);
-        ii42_semantic_accelerator_directory_free(&directory);
-        ii42_segment_cow_result_free(&cow_result);
-        ii42_segment_manifest_free(&published_manifest);
-        ii42_segment_manifest_free(&next_manifest);
-        ii42_segment_manifest_free(&old_manifest);
-        index_close(index_relation, AccessExclusiveLock);
-    }
-    PG_END_TRY();
-
-    PG_RETURN_DATUM(result);
-}
-
 static uint32
 ii42_am_test_extent_document_id(
     const ii42_posting_extent *extent,
@@ -38221,6 +37978,15 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
             "\"accelerator_forward_postings_examined\":\""
                 UINT64_FORMAT "\","
             "\"accelerator_forward_bytes\":\"" UINT64_FORMAT "\","
+            "\"semantic_accelerator_forward_bounded\":%s,"
+            "\"filtered_forward_bound_bytes\":\"" UINT64_FORMAT "\","
+            "\"filtered_forward_bound_entries\":\"" UINT64_FORMAT "\","
+            "\"filtered_forward_bound_blocks_considered\":\""
+                UINT64_FORMAT "\","
+            "\"filtered_forward_bound_blocks_scored\":\""
+                UINT64_FORMAT "\","
+            "\"filtered_forward_bound_budget_exceeded\":%s,"
+            "\"filtered_forward_bound_probe_fallback\":%s,"
             "\"semantic_accelerator_query_bytes\":\""
                 UINT64_FORMAT "\","
             "\"accelerator_owned_index_bytes\":\""
@@ -38331,6 +38097,17 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
             stats.accelerator_forward_row_reads,
             stats.accelerator_forward_postings_examined,
             stats.accelerator_forward_bytes,
+            stats.semantic_accelerator_forward_bounded ? "true" : "false",
+            stats.filtered_forward_bound_bytes,
+            stats.filtered_forward_bound_entries,
+            stats.filtered_forward_bound_blocks_considered,
+            stats.filtered_forward_bound_blocks_scored,
+            stats.filtered_forward_bound_budget_exceeded
+                ? "true"
+                : "false",
+            stats.filtered_forward_bound_probe_fallback
+                ? "true"
+                : "false",
             stats.semantic_accelerator_query_bytes,
             stats.accelerator_owned_index_bytes,
             stats.accelerator_membership_bytes,
@@ -40600,6 +40377,7 @@ ii42_am_try_publish_converged_accelerator(
     bool scope_memory_blocked = false;
     bool prepared = false;
     bool defer_fsm_handoff = false;
+    bool accelerator_current = false;
     uint64 scope_output_budget = UINT64_MAX;
     uint64 scope_required_bytes = 0;
     ii42_am_accelerator_maintenance_outcome outcome =
@@ -40636,15 +40414,16 @@ ii42_am_try_publish_converged_accelerator(
             &build_root,
             &source_manifest
         );
+        accelerator_current = ii42_am_semantic_accelerator_current(
+            index_relation,
+            &build_root,
+            &source_manifest
+        );
         if (build_root.active_l0.record_count != 0 ||
             build_root.pending_l0.record_count != 0 ||
             (source_manifest.flags &
              II42_SEGMENT_MANIFEST_FLAG_SAE) == 0 ||
-            ii42_am_semantic_accelerator_current(
-                index_relation,
-                &build_root,
-                &source_manifest
-            ) ||
+            accelerator_current ||
             source_manifest.document_slot_count == 0)
         {
             goto accelerator_done;
@@ -40708,6 +40487,7 @@ ii42_am_try_publish_converged_accelerator(
             }
             else
             {
+                outcome = II42_AM_ACCELERATOR_MAINTENANCE_DEFERRED;
                 *reason_out = "accelerator_reader_fence_busy";
             }
             goto accelerator_done;
@@ -44977,6 +44757,18 @@ ii42_am_page_native_stats_accumulate(
         total->filtered_forward_transpose_work,
         attempt->filtered_forward_transpose_work
     );
+    total->filtered_forward_direct_estimated_bytes = Max(
+        total->filtered_forward_direct_estimated_bytes,
+        attempt->filtered_forward_direct_estimated_bytes
+    );
+    total->filtered_forward_transpose_estimated_bytes = Max(
+        total->filtered_forward_transpose_estimated_bytes,
+        attempt->filtered_forward_transpose_estimated_bytes
+    );
+    total->filtered_forward_bound_estimated_bytes = Max(
+        total->filtered_forward_bound_estimated_bytes,
+        attempt->filtered_forward_bound_estimated_bytes
+    );
     total->filtered_forward_transpose_planning_bytes = Max(
         total->filtered_forward_transpose_planning_bytes,
         attempt->filtered_forward_transpose_planning_bytes
@@ -44989,6 +44781,24 @@ ii42_am_page_native_stats_accumulate(
         total->filtered_forward_transpose_lane_bytes,
         attempt->filtered_forward_transpose_lane_bytes
     );
+    total->filtered_forward_bound_bytes = ii42_u64_saturating_add(
+        total->filtered_forward_bound_bytes,
+        attempt->filtered_forward_bound_bytes
+    );
+    total->filtered_forward_bound_entries = ii42_u64_saturating_add(
+        total->filtered_forward_bound_entries,
+        attempt->filtered_forward_bound_entries
+    );
+    total->filtered_forward_bound_blocks_considered =
+        ii42_u64_saturating_add(
+            total->filtered_forward_bound_blocks_considered,
+            attempt->filtered_forward_bound_blocks_considered
+        );
+    total->filtered_forward_bound_blocks_scored =
+        ii42_u64_saturating_add(
+            total->filtered_forward_bound_blocks_scored,
+            attempt->filtered_forward_bound_blocks_scored
+        );
     if (attempt->semantic_accelerator_query_bytes >
         total->semantic_accelerator_query_bytes)
     {
@@ -45195,9 +45005,18 @@ ii42_am_page_native_stats_accumulate(
     total->semantic_accelerator_forward_transposed =
         total->semantic_accelerator_forward_transposed ||
         attempt->semantic_accelerator_forward_transposed;
+    total->semantic_accelerator_forward_bounded =
+        total->semantic_accelerator_forward_bounded ||
+        attempt->semantic_accelerator_forward_bounded;
     total->filtered_forward_transpose_budget_exceeded =
         total->filtered_forward_transpose_budget_exceeded ||
         attempt->filtered_forward_transpose_budget_exceeded;
+    total->filtered_forward_bound_budget_exceeded =
+        total->filtered_forward_bound_budget_exceeded ||
+        attempt->filtered_forward_bound_budget_exceeded;
+    total->filtered_forward_bound_probe_fallback =
+        total->filtered_forward_bound_probe_fallback ||
+        attempt->filtered_forward_bound_probe_fallback;
     total->ranked_prefix_query_path =
         total->ranked_prefix_query_path ||
         attempt->ranked_prefix_query_path;
@@ -47893,6 +47712,12 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
         "\"accelerator_forward_bytes\":\"" UINT64_FORMAT "\","
         "\"filtered_forward_direct_work\":\"" UINT64_FORMAT "\","
         "\"filtered_forward_transpose_work\":\"" UINT64_FORMAT "\","
+        "\"filtered_forward_direct_estimated_bytes\":\""
+            UINT64_FORMAT "\","
+        "\"filtered_forward_transpose_estimated_bytes\":\""
+            UINT64_FORMAT "\","
+        "\"filtered_forward_bound_estimated_bytes\":\""
+            UINT64_FORMAT "\","
         "\"filtered_forward_transpose_planning_bytes\":\""
             UINT64_FORMAT "\","
         "\"filtered_forward_transpose_stream_bytes\":\""
@@ -47900,6 +47725,15 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
         "\"filtered_forward_transpose_lane_bytes\":\""
             UINT64_FORMAT "\","
         "\"filtered_forward_transpose_budget_exceeded\":%s,"
+        "\"semantic_accelerator_forward_bounded\":%s,"
+        "\"filtered_forward_bound_bytes\":\"" UINT64_FORMAT "\","
+        "\"filtered_forward_bound_entries\":\"" UINT64_FORMAT "\","
+        "\"filtered_forward_bound_blocks_considered\":\""
+            UINT64_FORMAT "\","
+        "\"filtered_forward_bound_blocks_scored\":\""
+            UINT64_FORMAT "\","
+        "\"filtered_forward_bound_budget_exceeded\":%s,"
+        "\"filtered_forward_bound_probe_fallback\":%s,"
         "\"semantic_accelerator_query_bytes\":\""
             UINT64_FORMAT "\","
         "\"accelerator_owned_index_bytes\":\""
@@ -48009,6 +47843,12 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
         ii42_am_last_semantic_query_trace.query
             .filtered_forward_transpose_work,
         ii42_am_last_semantic_query_trace.query
+            .filtered_forward_direct_estimated_bytes,
+        ii42_am_last_semantic_query_trace.query
+            .filtered_forward_transpose_estimated_bytes,
+        ii42_am_last_semantic_query_trace.query
+            .filtered_forward_bound_estimated_bytes,
+        ii42_am_last_semantic_query_trace.query
             .filtered_forward_transpose_planning_bytes,
         ii42_am_last_semantic_query_trace.query
             .filtered_forward_transpose_stream_bytes,
@@ -48016,6 +47856,26 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
             .filtered_forward_transpose_lane_bytes,
         ii42_am_last_semantic_query_trace.query
             .filtered_forward_transpose_budget_exceeded
+                ? "true"
+                : "false",
+        ii42_am_last_semantic_query_trace.query
+            .semantic_accelerator_forward_bounded
+                ? "true"
+                : "false",
+        ii42_am_last_semantic_query_trace.query
+            .filtered_forward_bound_bytes,
+        ii42_am_last_semantic_query_trace.query
+            .filtered_forward_bound_entries,
+        ii42_am_last_semantic_query_trace.query
+            .filtered_forward_bound_blocks_considered,
+        ii42_am_last_semantic_query_trace.query
+            .filtered_forward_bound_blocks_scored,
+        ii42_am_last_semantic_query_trace.query
+            .filtered_forward_bound_budget_exceeded
+                ? "true"
+                : "false",
+        ii42_am_last_semantic_query_trace.query
+            .filtered_forward_bound_probe_fallback
                 ? "true"
                 : "false",
         ii42_am_last_semantic_query_trace.query

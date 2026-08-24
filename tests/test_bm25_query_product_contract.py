@@ -771,11 +771,12 @@ def test_filtered_forward_layouts_have_same_root_diagnostic_controls() -> None:
     assert 'II42_FILTERED_FORWARD_ROUTE_AUTO' in header
     assert 'II42_FILTERED_FORWARD_ROUTE_DIRECT' in header
     assert 'II42_FILTERED_FORWARD_ROUTE_TRANSPOSE' in header
+    assert 'II42_FILTERED_FORWARD_ROUTE_BOUND' in header
     assert 'ii42.test_filtered_forward_route' in am
     assert 'DefineCustomEnumVariable(' in am
     assert (
         'ii42_test_filtered_forward_route ==\n'
-        '            II42_FILTERED_FORWARD_ROUTE_AUTO'
+        '                II42_FILTERED_FORWARD_ROUTE_AUTO'
         in query
     )
     assert (
@@ -788,6 +789,33 @@ def test_filtered_forward_layouts_have_same_root_diagnostic_controls() -> None:
         '                 II42_FILTERED_FORWARD_ROUTE_TRANSPOSE'
         in query
     )
+    assert (
+        'ii42_test_filtered_forward_route ==\n'
+        '                 II42_FILTERED_FORWARD_ROUTE_BOUND'
+        in query
+    )
+    bound_policy_start = query.index(
+        'ii42_page_query_prefer_bounded_forward_rows(',
+    )
+    bound_policy_end = query.index(
+        '\nstatic uint64\nii42_page_query_estimate_direct_forward_work(',
+        bound_policy_start,
+    )
+    bound_policy = query[bound_policy_start:bound_policy_end]
+
+    assert 'if (prefer_direct_rows' in bound_policy
+    assert (
+        'estimated_transpose_bytes >\n'
+        '            II42_PAGE_QUERY_TERM_AT_A_TIME_LIMIT'
+        in bound_policy
+    )
+    assert (
+        'estimated_bound_bytes < estimated_transpose_bytes'
+        in bound_policy
+    )
+    assert 'filter->allowed_document_count' not in bound_policy
+    assert 'directory->document_count' not in bound_policy
+    assert 'prefer_bounded_rows =\n' in query
 
 
 def test_accelerator_scratch_is_released_after_query_cancellation() -> None:

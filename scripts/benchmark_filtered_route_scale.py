@@ -30,10 +30,19 @@ TRACE_COUNTERS = (
     'accelerator_forward_row_reads',
     'filtered_forward_direct_work',
     'filtered_forward_transpose_work',
+    'filtered_forward_direct_estimated_bytes',
+    'filtered_forward_transpose_estimated_bytes',
+    'filtered_forward_bound_estimated_bytes',
     'filtered_forward_transpose_planning_bytes',
     'filtered_forward_transpose_stream_bytes',
     'filtered_forward_transpose_lane_bytes',
     'filtered_forward_transpose_budget_exceeded',
+    'filtered_forward_bound_bytes',
+    'filtered_forward_bound_entries',
+    'filtered_forward_bound_blocks_considered',
+    'filtered_forward_bound_blocks_scored',
+    'filtered_forward_bound_budget_exceeded',
+    'filtered_forward_bound_probe_fallback',
     'accelerator_membership_bytes',
     'accelerator_owned_index_bytes',
     'accelerator_candidate_scratch_bytes',
@@ -94,6 +103,7 @@ ROUTES = (
     Route('auto', False, False, 'auto'),
     Route('direct', False, False, 'direct'),
     Route('transpose', False, False, 'transpose'),
+    Route('bound', False, False, 'bound'),
 )
 
 
@@ -133,6 +143,14 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--query', action='append', dest='queries')
     parser.add_argument(
+        '--query-vector-table',
+        help=(
+            'Schema-qualified table containing exactly one atoms, weights, '
+            'signature row. This isolates scorer qualification from the '
+            'runtime encoder and therefore requires exactly one query.'
+        ),
+    )
+    parser.add_argument(
         '--filter',
         action='append',
         dest='filters',
@@ -151,6 +169,14 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument('--output', type=Path)
+    parser.add_argument(
+        '--candidate-library',
+        type=Path,
+        help=(
+            'Load native scorer/status/trace symbols from this exact shared '
+            'library instead of the installed $libdir/ii42 binary.'
+        ),
+    )
     return parser.parse_args()
 
 
@@ -182,14 +208,65 @@ def configure_route(cursor: psycopg.Cursor[Any], route: Route) -> None:
         cursor.execute('SELECT set_config(%s, %s, false)', (name, value))
 
 
-def bind_trace_probe(cursor: psycopg.Cursor[Any]) -> None:
+def bind_candidate_probes(
+    cursor: psycopg.Cursor[Any],
+    candidate_library: Path | None,
+) -> tuple[str, str]:
+    library = (
+        str(candidate_library.resolve())
+        if candidate_library is not None
+        else '$libdir/ii42'
+    )
     cursor.execute(
-        """
+        sql.SQL(
+            """
         CREATE OR REPLACE FUNCTION pg_temp.ii42_filtered_route_trace()
         RETURNS jsonb
-        AS '$libdir/ii42', 'ii42_query_trace_internal'
+        AS {}, 'ii42_query_trace_internal'
         LANGUAGE C VOLATILE PARALLEL UNSAFE
         """
+        ).format(sql.Literal(library))
+    )
+    if candidate_library is None:
+        return (
+            'ii42_index_semantic_query_native_internal',
+            'ii42_index_generation_status_internal',
+        )
+    cursor.execute(
+        sql.SQL(
+            """
+        CREATE OR REPLACE FUNCTION pg_temp.ii42_filtered_route_query(
+            regclass, int4[], real[], text[], real[], int4, text,
+            int4[], tid[], jsonb
+        )
+        RETURNS TABLE(
+            rank int4, ctid tid, doc_ord int4, score float8,
+            selected_terms int4, candidate_docs int4, scored_docs int4,
+            generator_entry_visits int8, generator_decoded_postings int8,
+            candidate_postings int8, rerank_binary_steps int8,
+            rerank_slice_hits int8, rerank_score_terms int8,
+            rerank_doc_terms int8, memory_bytes int8
+        )
+        AS {}, 'ii42_index_semantic_query_native_internal'
+        LANGUAGE C VOLATILE PARALLEL UNSAFE
+        """
+        ).format(sql.Literal(library))
+    )
+    cursor.execute(
+        sql.SQL(
+            """
+        CREATE OR REPLACE FUNCTION pg_temp.ii42_filtered_route_status(
+            regclass
+        )
+        RETURNS jsonb
+        AS {}, 'ii42_index_generation_readiness_internal_c'
+        LANGUAGE C STABLE PARALLEL SAFE STRICT
+        """
+        ).format(sql.Literal(library))
+    )
+    return (
+        'pg_temp.ii42_filtered_route_query',
+        'pg_temp.ii42_filtered_route_status',
     )
 
 
@@ -239,21 +316,42 @@ def encode_query(
     cursor: psycopg.Cursor[Any],
     index_name: str,
     text: str,
+    query_vector_table: str | None = None,
 ) -> tuple[list[int], list[float], str]:
+    if query_vector_table is None:
+        cursor.execute(
+            'SELECT ii42_encode_text_internal(%s::regclass, %s)',
+            (index_name, text),
+        )
+        encoded = cursor.fetchone()[0]
+        return (
+            [int(value) for value in encoded['atoms']],
+            [float(value) for value in encoded['weights']],
+            str(encoded['runtime_signature']),
+        )
+
+    schema_name, relation_name = split_qualified_name(query_vector_table)
     cursor.execute(
-        'SELECT ii42_encode_text_internal(%s::regclass, %s)',
-        (index_name, text),
+        sql.SQL(
+            'SELECT atoms, weights, signature FROM {} LIMIT 2'
+        ).format(sql.Identifier(schema_name, relation_name))
     )
-    encoded = cursor.fetchone()[0]
+    rows = cursor.fetchall()
+    if len(rows) != 1:
+        raise RuntimeError(
+            'query vector fixture must contain exactly one row'
+        )
+    atoms, weights, signature = rows[0]
     return (
-        [int(value) for value in encoded['atoms']],
-        [float(value) for value in encoded['weights']],
-        str(encoded['runtime_signature']),
+        [int(value) for value in atoms],
+        [float(value) for value in weights],
+        str(signature),
     )
 
 
 def execute_query(
     cursor: psycopg.Cursor[Any],
+    query_function: str,
     index_name: str,
     fields: Sequence[str] | None,
     atoms: Sequence[int],
@@ -264,11 +362,12 @@ def execute_query(
 ) -> tuple[list[tuple[int, str]], float, dict[str, Any]]:
     started = time.perf_counter()
     cursor.execute(
-        """
+        sql.SQL(
+            """
         SELECT
             hit.doc_ord,
             encode(float8send(hit.score::float8), 'hex')
-        FROM ii42_index_semantic_query_native_internal(
+        FROM {}(
             %s::regclass,
             %s::int4[],
             %s::real[],
@@ -285,7 +384,8 @@ def execute_query(
             NULL
         ) AS hit
         ORDER BY hit.rank
-        """,
+        """
+        ).format(sql.SQL(query_function)),
         (
             index_name,
             list(atoms),
@@ -323,6 +423,15 @@ def summarize_attempts(attempts: Sequence[dict[str, Any]]) -> dict[str, Any]:
             if int(trace.get('accelerator_residual_postings', 0) or 0) > 0
         }
     )
+    forward_modes = sorted(
+        mode
+        for mode, key in (
+            ('direct', 'semantic_accelerator_forward_direct_rows'),
+            ('transpose', 'semantic_accelerator_forward_transposed'),
+            ('bound', 'semantic_accelerator_forward_bounded'),
+        )
+        if any(bool(trace.get(key)) for trace in traces)
+    )
     counters = {
         key: max(int(trace.get(key, 0) or 0) for trace in traces)
         for key in TRACE_COUNTERS
@@ -334,6 +443,7 @@ def summarize_attempts(attempts: Sequence[dict[str, Any]]) -> dict[str, Any]:
         'maximum_ms': max(latencies),
         'samples_ms': latencies,
         'query_routes': routes,
+        'forward_modes': forward_modes,
         'residual_strategies': residual_strategies,
         'counters': counters,
     }
@@ -399,18 +509,28 @@ def main() -> int:
         FilterSpec('unfiltered', None),
     ]
     queries = args.queries or list(DEFAULT_QUERIES)
+    if args.query_vector_table is not None and len(queries) != 1:
+        raise SystemExit(
+            '--query-vector-table requires exactly one --query value'
+        )
     rows: list[dict[str, Any]] = []
 
     with psycopg.connect(args.dsn, autocommit=True) as connection:
         with connection.cursor() as cursor:
-            bind_trace_probe(cursor)
+            query_function, status_function = bind_candidate_probes(
+                cursor,
+                args.candidate_library,
+            )
             schema_name, relation_name = split_qualified_name(args.table)
             cursor.execute(
                 sql.SQL(
                     'SELECT count(*), pg_relation_size(%s::regclass), '
-                    'ii42_index_generation_status_internal(%s::regclass) '
+                    '{}(%s::regclass) '
                     'FROM {}'
-                ).format(sql.Identifier(schema_name, relation_name)),
+                ).format(
+                    sql.SQL(status_function),
+                    sql.Identifier(schema_name, relation_name),
+                ),
                 (args.table, args.index),
             )
             document_count, table_bytes, root_before = cursor.fetchone()
@@ -425,6 +545,7 @@ def main() -> int:
                     cursor,
                     args.index,
                     query_text,
+                    args.query_vector_table,
                 )
                 for filter_spec in filters:
                     route_rows: dict[str, Any] = {}
@@ -441,6 +562,7 @@ def main() -> int:
                         for _warmup in range(args.warmups):
                             execute_query(
                                 cursor,
+                                query_function,
                                 args.index,
                                 args.fields,
                                 atoms,
@@ -452,6 +574,7 @@ def main() -> int:
                         for _attempt in range(args.repetitions):
                             hits, elapsed_ms, trace = execute_query(
                                 cursor,
+                                query_function,
                                 args.index,
                                 args.fields,
                                 atoms,
@@ -472,6 +595,7 @@ def main() -> int:
                         for _warmup in range(args.warmups):
                             execute_query(
                                 cursor,
+                                query_function,
                                 args.index,
                                 args.fields,
                                 atoms,
@@ -483,6 +607,7 @@ def main() -> int:
                         for _attempt in range(args.repetitions):
                             hits, elapsed_ms, trace = execute_query(
                                 cursor,
+                                query_function,
                                 args.index,
                                 args.fields,
                                 atoms,
@@ -515,9 +640,17 @@ def main() -> int:
                             final_hits[route.name]
                         )
                     route_equivalence = {
+                        'auto_vs_direct': compare_hits(
+                            final_hits['direct'],
+                            final_hits['auto'],
+                        ),
                         'direct_vs_transpose': compare_hits(
                             final_hits['direct'],
                             final_hits['transpose'],
+                        ),
+                        'direct_vs_bound': compare_hits(
+                            final_hits['direct'],
+                            final_hits['bound'],
                         ),
                     }
                     rows.append(
@@ -534,7 +667,9 @@ def main() -> int:
                         }
                     )
             cursor.execute(
-                'SELECT ii42_index_generation_status_internal(%s::regclass)',
+                sql.SQL('SELECT {}(%s::regclass)').format(
+                    sql.SQL(status_function)
+                ),
                 (args.index,),
             )
             root_after = cursor.fetchone()[0]

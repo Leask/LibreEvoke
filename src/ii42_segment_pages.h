@@ -69,6 +69,20 @@ typedef ii42_status (*ii42_semantic_forward_artifact_producer)(
     ii42_semantic_forward_artifact *artifact_out
 );
 
+typedef struct ii42_semantic_forward_bound_artifact
+{
+    uint32 first_term;
+    uint32 term_count;
+    const uint8 *bytes;
+    Size size;
+} ii42_semantic_forward_bound_artifact;
+
+typedef ii42_status (*ii42_semantic_forward_bound_artifact_producer)(
+    void *context,
+    uint32 artifact_index,
+    ii42_semantic_forward_bound_artifact *artifact_out
+);
+
 /* The producer transfers one initialized bundle to the caller per call. */
 typedef ii42_status (*ii42_initial_fold_bundle_producer)(
     void *context,
@@ -790,6 +804,35 @@ void ii42_segment_pages_load_semantic_accelerator_forward(
     ii42_semantic_forward_chunk *chunk_out
 );
 
+typedef struct ii42_segment_forward_bound_reader
+{
+    ii42_segment_object_ref shard_ref;
+    ii42_semantic_forward_bound_summary summary;
+    uint8 offsets[
+        (II42_SEMANTIC_FORWARD_BOUND_TERMS_PER_SHARD + 1U) *
+            sizeof(uint64)
+    ];
+    uint64 authority_checksum;
+    bool authority_ready;
+    bool shard_ready;
+} ii42_segment_forward_bound_reader;
+
+void ii42_segment_forward_bound_reader_init(
+    ii42_segment_forward_bound_reader *reader
+);
+
+void ii42_segment_pages_visit_semantic_accelerator_forward_bound(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_semantic_accelerator_directory *directory,
+    ii42_segment_forward_bound_reader *reader,
+    uint32 term_id,
+    ii42_semantic_forward_bound_visitor visitor,
+    void *visitor_context,
+    uint32 *entry_count_out,
+    uint64 *bytes_read_out
+);
+
 typedef struct ii42_segment_forward_row_reader
 {
     const ii42_semantic_accelerator_forward_entry *entry;
@@ -853,6 +896,27 @@ void ii42_segment_pages_score_semantic_accelerator_forward_row(
     uint64 *bytes_read_out
 );
 
+/*
+ * Score one aligned eight-document block from its published row offsets. The
+ * payload is fetched with one contiguous object-range read; no forward header
+ * or per-chunk offset table is revisited at query time.
+ */
+void ii42_segment_pages_score_semantic_accelerator_forward_block(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const ii42_semantic_accelerator_directory *directory,
+    ii42_segment_forward_row_reader *reader,
+    uint32 block_id,
+    uint8 allowed_mask,
+    const uint32 *query_ids,
+    const float *query_weights,
+    size_t query_count,
+    float scores_out[8],
+    uint32 *documents_scored_out,
+    uint64 *postings_examined_out,
+    uint64 *bytes_read_out
+);
+
 typedef struct ii42_segment_forward_transpose_reader
 {
     uint8 *scales;
@@ -903,33 +967,6 @@ void ii42_segment_pages_score_semantic_accelerator_forward_transposed(
     uint64 *bytes_read_out
 );
 
-/*
- * Write a derived-only child manifest. The caller publishes result_out only
- * after rechecking that build_root is still current.
- */
-void ii42_segment_pages_write_semantic_accelerator(
-    Relation index_relation,
-    const ii42_segment_read_root *build_root,
-    const ii42_segment_manifest *old_manifest,
-    const ii42_semantic_accelerator_term_artifact *artifacts,
-    uint32 artifact_count,
-    ii42_segment_manifest *next_manifest,
-    ii42_segment_cow_result *result_out
-);
-
-/* Streaming form used by large REINDEX and maintenance publications. */
-void ii42_segment_pages_write_semantic_accelerator_stream_fork(
-    Relation index_relation,
-    ForkNumber fork_number,
-    const ii42_segment_read_root *build_root,
-    const ii42_segment_manifest *old_manifest,
-    uint32 artifact_count,
-    ii42_semantic_accelerator_artifact_producer produce_artifact,
-    void *producer_context,
-    ii42_segment_manifest *next_manifest,
-    ii42_segment_cow_result *result_out
-);
-
 /* Product form: geometric term objects plus complete exact forward chunks. */
 ii42_segment_cow_write_outcome
 ii42_segment_pages_write_semantic_accelerator_complete_stream_fork(
@@ -944,6 +981,9 @@ ii42_segment_pages_write_semantic_accelerator_complete_stream_fork(
     uint32 forward_document_shift,
     ii42_semantic_forward_artifact_producer produce_forward,
     void *forward_context,
+    uint32 forward_bound_shard_count,
+    ii42_semantic_forward_bound_artifact_producer produce_forward_bound,
+    void *forward_bound_context,
     const uint8 *scope_bytes,
     Size scope_size,
     const uint8 *tid_lookup_bytes,

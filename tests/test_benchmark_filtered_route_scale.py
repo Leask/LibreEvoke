@@ -83,16 +83,55 @@ def test_routes_for_run_can_reuse_direct_after_exact_qualification() -> None:
         'auto',
         'direct',
         'transpose',
+        'bound',
     ]
     assert [route.name for route in MODULE.routes_for_run(True)] == [
         'auto',
         'direct',
         'transpose',
+        'bound',
     ]
 
 
 def test_trace_counters_include_bmp_metadata_windows() -> None:
     assert 'posting_block_metadata_reads' in MODULE.TRACE_COUNTERS
+
+
+def test_bound_route_is_auditable_against_one_candidate_binary() -> None:
+    assert 'filtered_forward_bound_bytes' in MODULE.TRACE_COUNTERS
+    assert 'filtered_forward_direct_estimated_bytes' in MODULE.TRACE_COUNTERS
+    assert 'filtered_forward_transpose_estimated_bytes' in MODULE.TRACE_COUNTERS
+    assert 'filtered_forward_bound_estimated_bytes' in MODULE.TRACE_COUNTERS
+    assert 'filtered_forward_bound_blocks_scored' in MODULE.TRACE_COUNTERS
+    assert '--candidate-library' in SCRIPT_TEXT
+    assert 'pg_temp.ii42_filtered_route_query' in SCRIPT_TEXT
+    assert 'pg_temp.ii42_filtered_route_status' in SCRIPT_TEXT
+    assert 'auto_vs_direct' in SCRIPT_TEXT
+    assert 'direct_vs_bound' in SCRIPT_TEXT
+
+
+def test_query_vector_fixture_bypasses_runtime_encoding() -> None:
+    class Cursor:
+        def __init__(self) -> None:
+            self.executed = False
+
+        def execute(self, _query: object) -> None:
+            self.executed = True
+
+        def fetchall(self) -> list[tuple[list[int], list[float], str]]:
+            return [([7, 11], [0.5, 1.25], 'fixture-signature')]
+
+    cursor = Cursor()
+    encoded = MODULE.encode_query(
+        cursor,
+        'bench.index',
+        'fixture query',
+        'bench.query_vector',
+    )
+
+    assert cursor.executed is True
+    assert encoded == ([7, 11], [0.5, 1.25], 'fixture-signature')
+    assert '--query-vector-table' in SCRIPT_TEXT
 
 
 def test_large_filter_sets_remain_server_side() -> None:

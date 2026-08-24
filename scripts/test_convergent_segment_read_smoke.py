@@ -380,14 +380,6 @@ def setup(connection: psycopg.Connection[Any]) -> None:
             'LANGUAGE C STRICT'
         )
         cursor.execute(
-            'CREATE FUNCTION '
-            'parity.test_semantic_accelerator_publish(regclass) '
-            'RETURNS jsonb '
-            "AS '$libdir/ii42', "
-            "'ii42_test_semantic_accelerator_publish' "
-            'LANGUAGE C STRICT'
-        )
-        cursor.execute(
             'CREATE FUNCTION parity.test_query_term_plan_stats('
             'regclass, int4) RETURNS jsonb '
             "AS '$libdir/ii42', 'ii42_test_query_term_plan_stats' "

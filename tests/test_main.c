@@ -2107,12 +2107,51 @@ test_semantic_accelerator_directory_roundtrip(void)
         directory.vocab_size,
         sizeof(*directory.forward_term_work)
     );
+    directory.forward_row_data_bytes = calloc(
+        directory.forward_chunk_count,
+        sizeof(*directory.forward_row_data_bytes)
+    );
+    directory.forward_transpose_fixed_bytes = calloc(
+        directory.forward_chunk_count,
+        sizeof(*directory.forward_transpose_fixed_bytes)
+    );
+    directory.forward_row_offsets = calloc(
+        directory.document_count + directory.forward_chunk_count,
+        sizeof(*directory.forward_row_offsets)
+    );
+    directory.forward_term_bytes = calloc(
+        directory.vocab_size,
+        sizeof(*directory.forward_term_bytes)
+    );
+    directory.forward_bound_term_bytes = calloc(
+        directory.vocab_size,
+        sizeof(*directory.forward_bound_term_bytes)
+    );
+    directory.forward_bound_shard_count = 2;
+    directory.forward_bound_shards = calloc(
+        directory.forward_bound_shard_count,
+        sizeof(*directory.forward_bound_shards)
+    );
     ASSERT_TRUE(
         directory.terms != NULL && directory.forward_chunks != NULL &&
-        directory.forward_term_work != NULL
+        directory.forward_term_work != NULL &&
+        directory.forward_row_data_bytes != NULL &&
+        directory.forward_transpose_fixed_bytes != NULL &&
+        directory.forward_row_offsets != NULL &&
+        directory.forward_term_bytes != NULL &&
+        directory.forward_bound_term_bytes != NULL &&
+        directory.forward_bound_shards != NULL
     );
     directory.forward_term_work[7] = 1000;
     directory.forward_term_work[29] = 420;
+    directory.forward_row_data_bytes[0] = 32000;
+    directory.forward_row_data_bytes[1] = 29000;
+    directory.forward_transpose_fixed_bytes[0] = 4096;
+    directory.forward_transpose_fixed_bytes[1] = 4000;
+    directory.forward_term_bytes[7] = 3008;
+    directory.forward_term_bytes[29] = 1268;
+    directory.forward_bound_term_bytes[7] = 800;
+    directory.forward_bound_term_bytes[29] = 360;
     directory.terms[0].term_id = 7;
     initialize_test_object_ref(
         &directory.terms[0].term_object,
@@ -2138,29 +2177,43 @@ test_semantic_accelerator_directory_roundtrip(void)
     directory.forward_chunks[0].first_document = 0;
     directory.forward_chunks[0].document_count = 512;
     directory.forward_chunks[0].posting_count = 16384;
+    directory.forward_chunks[0].row_data_offset = 4096;
     initialize_test_object_ref(
         &directory.forward_chunks[0].forward_object,
         II42_SEGMENT_OBJECT_SEMANTIC_ACCELERATOR_FORWARD,
         110,
-        4,
+        8,
         1,
         UINT64_C(0x201)
     );
     directory.forward_chunks[0].forward_object.owner_manifest_id =
         directory.owner_manifest_id;
+    directory.forward_chunks[0].forward_object.object_bytes = 36096;
     directory.forward_chunks[1].first_document = 512;
     directory.forward_chunks[1].document_count = 488;
     directory.forward_chunks[1].posting_count = 14640;
+    directory.forward_chunks[1].row_data_offset = 4096;
     initialize_test_object_ref(
         &directory.forward_chunks[1].forward_object,
         II42_SEGMENT_OBJECT_SEMANTIC_ACCELERATOR_FORWARD,
         120,
-        4,
+        8,
         2,
         UINT64_C(0x202)
     );
     directory.forward_chunks[1].forward_object.owner_manifest_id =
         directory.owner_manifest_id;
+    directory.forward_chunks[1].forward_object.object_bytes = 33096;
+    for (index = 0; index <= 512; index++)
+    {
+        directory.forward_row_offsets[index] =
+            (uint32_t) ((uint64_t) index * 32000U / 512U);
+    }
+    for (index = 0; index <= 488; index++)
+    {
+        directory.forward_row_offsets[513U + index] =
+            (uint32_t) ((uint64_t) index * 29000U / 488U);
+    }
     initialize_test_object_ref(
         &directory.scope_object,
         II42_SEGMENT_OBJECT_SEMANTIC_ACCELERATOR_SCOPE,
@@ -2179,6 +2232,26 @@ test_semantic_accelerator_directory_roundtrip(void)
         UINT64_C(0x302)
     );
     directory.tid_lookup_object.owner_manifest_id =
+        directory.owner_manifest_id;
+    initialize_test_object_ref(
+        &directory.forward_bound_shards[0],
+        II42_SEGMENT_OBJECT_SEMANTIC_ACCELERATOR_FORWARD_BOUND,
+        150,
+        2,
+        1,
+        UINT64_C(0x401)
+    );
+    directory.forward_bound_shards[0].owner_manifest_id =
+        directory.owner_manifest_id;
+    initialize_test_object_ref(
+        &directory.forward_bound_shards[1],
+        II42_SEGMENT_OBJECT_SEMANTIC_ACCELERATOR_FORWARD_BOUND,
+        160,
+        2,
+        2,
+        UINT64_C(0x402)
+    );
+    directory.forward_bound_shards[1].owner_manifest_id =
         directory.owner_manifest_id;
 
     ASSERT_STATUS_OK(ii42_semantic_accelerator_directory_validate(
@@ -2202,6 +2275,11 @@ test_semantic_accelerator_directory_roundtrip(void)
     ASSERT_TRUE(summary.term_count == 2);
     ASSERT_TRUE(summary.forward_chunk_count == 2);
     ASSERT_TRUE(summary.forward_term_work_count == 128);
+    ASSERT_TRUE(summary.forward_chunk_cost_count == 2);
+    ASSERT_TRUE(summary.forward_row_offset_count == 1002);
+    ASSERT_TRUE(summary.forward_term_bytes_count == 128);
+    ASSERT_TRUE(summary.forward_bound_term_bytes_count == 128);
+    ASSERT_TRUE(summary.forward_bound_shard_count == 2);
     ASSERT_TRUE(
         ii42_semantic_accelerator_directory_summary_has_scope(&summary)
     );
@@ -2239,6 +2317,18 @@ test_semantic_accelerator_directory_roundtrip(void)
     ASSERT_TRUE(forward_only.forward_chunk_count == 2);
     ASSERT_TRUE(forward_only.forward_term_work[7] == 1000);
     ASSERT_TRUE(forward_only.forward_term_work[29] == 420);
+    ASSERT_TRUE(forward_only.forward_row_data_bytes[0] == 32000);
+    ASSERT_TRUE(forward_only.forward_transpose_fixed_bytes[1] == 4000);
+    ASSERT_TRUE(forward_only.forward_term_bytes[7] == 3008);
+    ASSERT_TRUE(forward_only.forward_bound_term_bytes[29] == 360);
+    ASSERT_TRUE(forward_only.forward_bound_shard_count == 2);
+    ASSERT_TRUE(forward_only.forward_bound_shards != NULL);
+    ASSERT_TRUE(
+        ii42_semantic_accelerator_directory_find_forward_bound(
+            &forward_only,
+            127
+        ) == &forward_only.forward_bound_shards[1]
+    );
     ASSERT_TRUE(
         ii42_semantic_accelerator_directory_find_forward(
             &forward_only,
@@ -2265,6 +2355,17 @@ test_semantic_accelerator_directory_roundtrip(void)
     ASSERT_TRUE(restored.forward_chunks[1].posting_count == 14640);
     ASSERT_TRUE(restored.forward_term_work[7] == 1000);
     ASSERT_TRUE(restored.forward_term_work[29] == 420);
+    ASSERT_TRUE(restored.forward_row_data_bytes[1] == 29000);
+    ASSERT_TRUE(restored.forward_transpose_fixed_bytes[0] == 4096);
+    ASSERT_TRUE(restored.forward_term_bytes[29] == 1268);
+    ASSERT_TRUE(restored.forward_bound_term_bytes[7] == 800);
+    ASSERT_TRUE(restored.forward_bound_shard_count == 2);
+    ASSERT_TRUE(
+        ii42_semantic_accelerator_directory_find_forward_bound(
+            &restored,
+            127
+        ) == &restored.forward_bound_shards[1]
+    );
     ASSERT_TRUE(ii42_semantic_accelerator_directory_has_scope(&restored));
     ASSERT_TRUE(
         ii42_semantic_accelerator_directory_has_tid_lookup(&restored)
@@ -2368,6 +2469,14 @@ test_semantic_accelerator_directory_roundtrip(void)
     memcpy(retired_bytes, bytes, retired_size);
     test_write_u16_le(retired_bytes + 4, 6);
     test_write_u64_le(retired_bytes + 56, retired_size);
+    for (index = 0; index < directory.forward_chunk_count; index++)
+    {
+        write_u32_le(
+            retired_bytes + retired_forward_offset +
+                (size_t) index * 64U + 12U,
+            0
+        );
+    }
     test_write_u64_le(retired_bytes + 64, 0);
     test_write_u64_le(
         retired_bytes + 64,
@@ -2408,6 +2517,159 @@ test_semantic_accelerator_directory_roundtrip(void)
     ASSERT_TRUE(retired.forward_chunks[1].posting_count == 14640);
     ASSERT_TRUE(retired.forward_term_work == NULL);
 
+    free(retired_bytes);
+    retired_size = II42_SEMANTIC_ACCELERATOR_DIRECTORY_HEADER_SIZE +
+        (size_t) directory.term_count * 56U +
+        (size_t) directory.forward_chunk_count * 64U +
+        (size_t) directory.vocab_size * sizeof(uint64_t);
+    retired_bytes = malloc(retired_size);
+    ASSERT_TRUE(retired_bytes != NULL);
+    memcpy(retired_bytes, bytes, retired_size);
+    test_write_u16_le(retired_bytes + 4, 7);
+    test_write_u64_le(retired_bytes + 56, retired_size);
+    for (index = 0; index < directory.forward_chunk_count; index++)
+    {
+        write_u32_le(
+            retired_bytes + retired_forward_offset +
+                (size_t) index * 64U + 12U,
+            0
+        );
+    }
+    test_write_u64_le(retired_bytes + 64, 0);
+    test_write_u64_le(
+        retired_bytes + 64,
+        test_semantic_accelerator_directory_checksum(
+            retired_bytes,
+            retired_size
+        )
+    );
+    ASSERT_STATUS_OK(
+        ii42_semantic_accelerator_directory_deserialize_retired(
+            retired_bytes,
+            retired_size,
+            &retired
+        )
+    );
+    ASSERT_TRUE(retired.forward_term_work[7] == 1000);
+    ASSERT_TRUE(retired.forward_bound_shards == NULL);
+
+    free(retired_bytes);
+    retired_size = II42_SEMANTIC_ACCELERATOR_DIRECTORY_HEADER_SIZE +
+        (size_t) directory.term_count * 56U +
+        (size_t) directory.forward_chunk_count * 64U +
+        (size_t) directory.vocab_size * sizeof(uint64_t) +
+        (size_t) directory.forward_bound_shard_count * 48U;
+    retired_bytes = malloc(retired_size);
+    ASSERT_TRUE(retired_bytes != NULL);
+    retired_forward_offset =
+        II42_SEMANTIC_ACCELERATOR_DIRECTORY_HEADER_SIZE +
+        (size_t) directory.term_count * 56U +
+        (size_t) directory.forward_chunk_count * 64U +
+        (size_t) directory.vocab_size * sizeof(uint64_t);
+    memcpy(retired_bytes, bytes, retired_forward_offset);
+    memcpy(
+        retired_bytes + retired_forward_offset,
+        bytes + size -
+            (size_t) directory.forward_bound_shard_count * 48U,
+        (size_t) directory.forward_bound_shard_count * 48U
+    );
+    test_write_u16_le(retired_bytes + 4, 8);
+    test_write_u64_le(retired_bytes + 56, retired_size);
+    for (index = 0; index < directory.forward_chunk_count; index++)
+    {
+        write_u32_le(
+            retired_bytes +
+                II42_SEMANTIC_ACCELERATOR_DIRECTORY_HEADER_SIZE +
+                (size_t) directory.term_count * 56U +
+                (size_t) index * 64U + 12U,
+            0
+        );
+    }
+    test_write_u64_le(retired_bytes + 64, 0);
+    test_write_u64_le(
+        retired_bytes + 64,
+        test_semantic_accelerator_directory_checksum(
+            retired_bytes,
+            retired_size
+        )
+    );
+    ASSERT_STATUS_OK(
+        ii42_semantic_accelerator_directory_deserialize_retired(
+            retired_bytes,
+            retired_size,
+            &retired
+        )
+    );
+    ASSERT_TRUE(retired.forward_term_work[29] == 420);
+    ASSERT_TRUE(retired.forward_bound_shard_count == 2);
+    ASSERT_TRUE(
+        ii42_semantic_accelerator_directory_find_forward_bound(
+            &retired,
+            127
+        ) == &retired.forward_bound_shards[1]
+    );
+    ASSERT_TRUE(retired.forward_row_data_bytes == NULL);
+    ASSERT_TRUE(retired.forward_term_bytes == NULL);
+
+    free(retired_bytes);
+    {
+        size_t term_bytes = (size_t) directory.term_count * 56U;
+        size_t forward_bytes =
+            (size_t) directory.forward_chunk_count * 64U;
+        size_t work_bytes =
+            (size_t) directory.vocab_size * sizeof(uint64_t);
+        size_t chunk_cost_bytes =
+            (size_t) directory.forward_chunk_count * 2U * sizeof(uint64_t);
+        size_t row_offset_bytes =
+            (size_t) (directory.document_count +
+                directory.forward_chunk_count) * sizeof(uint32_t);
+        size_t metric_bytes = work_bytes * 2U;
+        size_t bound_ref_bytes =
+            (size_t) directory.forward_bound_shard_count * 48U;
+        size_t prefix_size =
+            II42_SEMANTIC_ACCELERATOR_DIRECTORY_HEADER_SIZE + term_bytes +
+            forward_bytes + work_bytes + chunk_cost_bytes;
+
+        retired_size = prefix_size + metric_bytes + bound_ref_bytes;
+        retired_bytes = malloc(retired_size);
+        ASSERT_TRUE(retired_bytes != NULL);
+        memcpy(retired_bytes, bytes, prefix_size);
+        memcpy(
+            retired_bytes + prefix_size,
+            bytes + prefix_size + row_offset_bytes,
+            metric_bytes + bound_ref_bytes
+        );
+        for (index = 0; index < directory.forward_chunk_count; index++)
+        {
+            write_u32_le(
+                retired_bytes +
+                    II42_SEMANTIC_ACCELERATOR_DIRECTORY_HEADER_SIZE +
+                    term_bytes + (size_t) index * 64U + 12U,
+                0
+            );
+        }
+    }
+    test_write_u16_le(retired_bytes + 4, 9);
+    test_write_u64_le(retired_bytes + 56, retired_size);
+    test_write_u64_le(retired_bytes + 64, 0);
+    test_write_u64_le(
+        retired_bytes + 64,
+        test_semantic_accelerator_directory_checksum(
+            retired_bytes,
+            retired_size
+        )
+    );
+    ASSERT_STATUS_OK(
+        ii42_semantic_accelerator_directory_deserialize_retired(
+            retired_bytes,
+            retired_size,
+            &retired
+        )
+    );
+    ASSERT_TRUE(retired.forward_bound_shard_count == 2);
+    ASSERT_TRUE(retired.forward_row_offsets == NULL);
+    ASSERT_TRUE(retired.forward_row_data_bytes == NULL);
+
     test_write_u16_le(bytes + 4, 4);
     test_write_u64_le(bytes + 64, 0);
     test_write_u64_le(
@@ -2420,7 +2682,7 @@ test_semantic_accelerator_directory_roundtrip(void)
         &restored
     ) == II42_ERR_FORMAT);
 
-    test_write_u16_le(bytes + 4, 7);
+    test_write_u16_le(bytes + 4, 10);
     test_write_u64_le(bytes + 64, 0);
     test_write_u64_le(
         bytes + 64,

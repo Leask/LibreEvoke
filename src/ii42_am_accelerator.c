@@ -17,6 +17,7 @@
 #include "storage/lmgr.h"
 #include "utils/backend_status.h"
 #include "utils/array.h"
+#include "utils/logtape.h"
 #include "utils/lsyscache.h"
 #include "utils/memutils.h"
 #include "utils/snapmgr.h"
@@ -28,6 +29,7 @@
 #include "ii42_scope_pg.h"
 #include "ii42_segment_pages.h"
 #include "ii42_semantic_accelerator_builder.h"
+#include "ii42_semantic_forward_bound.h"
 
 #define II42_AM_ACCELERATOR_MAX_DOCUMENT_SHIFT 12U
 #define II42_AM_ACCELERATOR_FORWARD_TARGET_BYTES \
@@ -110,9 +112,15 @@ typedef struct ii42_am_accelerator_source
     size_t term_size;
     uint8 *forward_bytes;
     size_t forward_size;
+    uint8 *forward_bound_bytes;
+    size_t forward_bound_size;
     BufFile *forward_file;
+    BufFile *forward_bound_file;
     int *document_file_numbers;
     off_t *document_file_offsets;
+    int *forward_bound_file_numbers;
+    off_t *forward_bound_file_offsets;
+    uint64 *forward_bound_term_sizes;
     ii42_am_accelerator_forward_entry *forward_entries;
     uint64 forward_capacity;
     uint32 *chunk_offsets;
@@ -147,12 +155,20 @@ ii42_am_accelerator_source_free(ii42_am_accelerator_source *source)
     free(source->view_impacts);
     free(source->term_bytes);
     free(source->forward_bytes);
+    free(source->forward_bound_bytes);
     if (source->forward_file != NULL)
     {
         BufFileClose(source->forward_file);
     }
+    if (source->forward_bound_file != NULL)
+    {
+        BufFileClose(source->forward_bound_file);
+    }
     free(source->document_file_numbers);
     free(source->document_file_offsets);
+    free(source->forward_bound_file_numbers);
+    free(source->forward_bound_file_offsets);
+    free(source->forward_bound_term_sizes);
     free(source->forward_entries);
     free(source->chunk_offsets);
     free(source->chunk_term_ids);
@@ -334,6 +350,64 @@ ii42_am_accelerator_next_forward_term(
 }
 
 static ii42_status
+ii42_am_accelerator_next_quantized_forward_term(
+    const ii42_am_accelerator_source *source,
+    uint64 end,
+    uint64 *position_io,
+    float scale,
+    uint32 *term_id_out,
+    double *contribution_out,
+    double *quantized_contribution_out
+)
+{
+    uint64 position;
+    uint32 term_id;
+    double contribution = 0.0;
+    double quantized_contribution = 0.0;
+
+    if (source == NULL || position_io == NULL || term_id_out == NULL ||
+        contribution_out == NULL || quantized_contribution_out == NULL ||
+        *position_io >= end || !isfinite(scale) || scale <= 0.0f)
+    {
+        return II42_ERR_INVALID;
+    }
+    position = *position_io;
+    term_id = ii42_am_accelerator_forward_term(
+        &source->forward_entries[position]
+    );
+    do
+    {
+        double raw = source->forward_entries[position].contribution;
+        long code = lround(raw / scale);
+
+        if (code > INT8_MAX)
+        {
+            code = INT8_MAX;
+        }
+        else if (code < -INT8_MAX)
+        {
+            code = -INT8_MAX;
+        }
+        contribution += raw;
+        quantized_contribution += (double) code * scale;
+        position++;
+    }
+    while (position < end &&
+           ii42_am_accelerator_forward_term(
+               &source->forward_entries[position]
+           ) == term_id);
+    if (!isfinite(contribution) || !isfinite(quantized_contribution))
+    {
+        return II42_ERR_RANGE;
+    }
+    *position_io = position;
+    *term_id_out = term_id;
+    *contribution_out = contribution;
+    *quantized_contribution_out = quantized_contribution;
+    return II42_OK;
+}
+
+static ii42_status
 ii42_am_accelerator_choose_document_shift(
     ii42_am_accelerator_source *source
 )
@@ -461,6 +535,130 @@ ii42_am_accelerator_load_forward_range(
 }
 
 static ii42_status
+ii42_am_accelerator_flush_forward_bound_block(
+    ii42_am_accelerator_source *source,
+    LogicalTape **term_tapes,
+    uint32 *previous_blocks,
+    const float *maxima,
+    const uint32 *touched_terms,
+    uint32 touched_count,
+    uint32 block_id
+)
+{
+    if (source == NULL || term_tapes == NULL || previous_blocks == NULL ||
+        source->forward_bound_term_sizes == NULL || maxima == NULL ||
+        (touched_count > 0 && touched_terms == NULL))
+    {
+        return II42_ERR_INVALID;
+    }
+    for (uint32 touched = 0; touched < touched_count; touched++)
+    {
+        uint32 term_id = touched_terms[touched];
+        float maximum = maxima[term_id];
+        uint32 delta;
+        uint8 encoded[9];
+        size_t encoded_size;
+        ii42_status status;
+
+        if (term_id >= source->vocab_size || term_tapes[term_id] == NULL ||
+            !isfinite(maximum) || maximum <= 0.0f)
+        {
+            return II42_ERR_FORMAT;
+        }
+        if (source->forward_bound_term_sizes[term_id] > 0 &&
+            block_id <= previous_blocks[term_id])
+        {
+            return II42_ERR_FORMAT;
+        }
+        delta = source->forward_bound_term_sizes[term_id] == 0
+            ? block_id
+            : block_id - previous_blocks[term_id];
+        status = ii42_semantic_forward_bound_encode_entry(
+            encoded,
+            sizeof(encoded),
+            delta,
+            maximum,
+            &encoded_size
+        );
+        if (status != II42_OK ||
+            UINT64_MAX - source->forward_bound_term_sizes[term_id] <
+                encoded_size)
+        {
+            return status == II42_OK ? II42_ERR_RANGE : status;
+        }
+        LogicalTapeWrite(term_tapes[term_id], encoded, encoded_size);
+        source->forward_bound_term_sizes[term_id] += encoded_size;
+        previous_blocks[term_id] = block_id;
+    }
+    return II42_OK;
+}
+
+static ii42_status
+ii42_am_accelerator_write_forward_bound_file(
+    ii42_am_accelerator_source *source,
+    LogicalTape **term_tapes
+)
+{
+    uint8 copy_buffer[BLCKSZ];
+
+    if (source == NULL || term_tapes == NULL || source->vocab_size == 0 ||
+        source->block_count == 0 ||
+        source->forward_bound_term_sizes == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    source->forward_bound_file_numbers = calloc(
+        source->vocab_size,
+        sizeof(*source->forward_bound_file_numbers)
+    );
+    source->forward_bound_file_offsets = calloc(
+        source->vocab_size,
+        sizeof(*source->forward_bound_file_offsets)
+    );
+    if (source->forward_bound_file_numbers == NULL ||
+        source->forward_bound_file_offsets == NULL)
+    {
+        return II42_ERR_NOMEM;
+    }
+    source->forward_bound_file = BufFileCreateTemp(false);
+    for (uint32 term_id = 0; term_id < source->vocab_size; term_id++)
+    {
+        uint64 remaining = source->forward_bound_term_sizes[term_id];
+
+        BufFileTell(
+            source->forward_bound_file,
+            &source->forward_bound_file_numbers[term_id],
+            &source->forward_bound_file_offsets[term_id]
+        );
+        if (remaining == 0)
+        {
+            continue;
+        }
+        LogicalTapeRewindForRead(term_tapes[term_id], BLCKSZ);
+        while (remaining > 0)
+        {
+            size_t requested = (size_t) Min(
+                remaining,
+                (uint64) sizeof(copy_buffer)
+            );
+            size_t read_size = LogicalTapeRead(
+                term_tapes[term_id],
+                copy_buffer,
+                requested
+            );
+
+            if (read_size != requested)
+            {
+                return II42_ERR_FORMAT;
+            }
+            BufFileWrite(source->forward_bound_file, copy_buffer, read_size);
+            remaining -= read_size;
+        }
+    }
+    return II42_OK;
+}
+
+static ii42_status
 ii42_am_accelerator_finalize_forward(
     ii42_am_accelerator_source *source,
     const uint32 *document_frequencies
@@ -469,7 +667,15 @@ ii42_am_accelerator_finalize_forward(
     int32 *selected_map = NULL;
     ii42_am_accelerator_retained_document *retained_documents = NULL;
     uint32 *retained_counts = NULL;
+    float *bound_maxima = NULL;
+    uint32 *bound_touched_terms = NULL;
+    LogicalTapeSet *bound_tape_set = NULL;
+    LogicalTape **bound_term_tapes = NULL;
+    uint32 *bound_previous_blocks = NULL;
     uint64 retained_capacity = 0;
+    uint32 bound_touched_count = 0;
+    uint32 current_bound_block = 0;
+    bool have_bound_block = false;
     float actual_mass = 0.0f;
     ii42_status status = II42_OK;
 
@@ -537,6 +743,39 @@ ii42_am_accelerator_finalize_forward(
 
         selected_map[term_id] = (int32) selected;
     }
+    bound_maxima = calloc(source->vocab_size, sizeof(*bound_maxima));
+    bound_touched_terms = malloc(
+        (size_t) source->vocab_size * sizeof(*bound_touched_terms)
+    );
+    if (bound_maxima == NULL || bound_touched_terms == NULL)
+    {
+        status = II42_ERR_NOMEM;
+        goto cleanup;
+    }
+    source->forward_bound_term_sizes = calloc(
+        source->vocab_size,
+        sizeof(*source->forward_bound_term_sizes)
+    );
+    bound_previous_blocks = calloc(
+        source->vocab_size,
+        sizeof(*bound_previous_blocks)
+    );
+    bound_term_tapes = calloc(
+        source->vocab_size,
+        sizeof(*bound_term_tapes)
+    );
+    if (source->forward_bound_term_sizes == NULL ||
+        bound_previous_blocks == NULL || bound_term_tapes == NULL)
+    {
+        status = II42_ERR_NOMEM;
+        goto cleanup;
+    }
+    /* Hundreds of sparse term tapes must not reserve sort-sized extents. */
+    bound_tape_set = LogicalTapeSetCreate(false, NULL, -1);
+    for (uint32 term_id = 0; term_id < source->vocab_size; term_id++)
+    {
+        bound_term_tapes[term_id] = LogicalTapeCreate(bound_tape_set);
+    }
     for (uint32 first_document = 0;
          first_document < source->document_count;
          first_document += source->documents_per_chunk)
@@ -563,12 +802,64 @@ ii42_am_accelerator_finalize_forward(
              document_offset++)
         {
             uint32 document = first_document + document_offset;
+            uint32 bound_block = document >>
+                II42_SEMANTIC_FORWARD_BOUND_BLOCK_SHIFT;
             uint64 position = source->document_offsets[document] -
                 first_posting;
             uint64 end = source->document_offsets[document + 1U] -
                 first_posting;
+            double maximum_absolute = 0.0;
+            float scale;
 
+            if (!have_bound_block)
+            {
+                current_bound_block = bound_block;
+                have_bound_block = true;
+            }
+            else if (bound_block != current_bound_block)
+            {
+                status = ii42_am_accelerator_flush_forward_bound_block(
+                    source,
+                    bound_term_tapes,
+                    bound_previous_blocks,
+                    bound_maxima,
+                    bound_touched_terms,
+                    bound_touched_count,
+                    current_bound_block
+                );
+                if (status != II42_OK)
+                {
+                    goto cleanup;
+                }
+                for (uint32 touched = 0;
+                     touched < bound_touched_count;
+                     touched++)
+                {
+                    bound_maxima[bound_touched_terms[touched]] = 0.0f;
+                }
+                bound_touched_count = 0;
+                current_bound_block = bound_block;
+            }
             if (end < position || end > posting_count)
+            {
+                status = II42_ERR_RANGE;
+                goto cleanup;
+            }
+            for (uint64 posting = position; posting < end; posting++)
+            {
+                double absolute = fabs(
+                    source->forward_entries[posting].contribution
+                );
+
+                if (absolute > maximum_absolute)
+                {
+                    maximum_absolute = absolute;
+                }
+            }
+            scale = maximum_absolute == 0.0
+                ? 1.0f
+                : (float) (maximum_absolute / (double) INT8_MAX);
+            if (!isfinite(scale) || scale <= 0.0f)
             {
                 status = II42_ERR_RANGE;
                 goto cleanup;
@@ -577,14 +868,17 @@ ii42_am_accelerator_finalize_forward(
             {
                 uint32 term_id;
                 double contribution;
+                double quantized_contribution;
                 int32 selected;
 
-                status = ii42_am_accelerator_next_forward_term(
+                status = ii42_am_accelerator_next_quantized_forward_term(
                     source,
                     end,
                     &position,
+                    scale,
                     &term_id,
-                    &contribution
+                    &contribution,
+                    &quantized_contribution
                 );
                 if (status != II42_OK || term_id >= source->vocab_size)
                 {
@@ -592,6 +886,37 @@ ii42_am_accelerator_finalize_forward(
                         ? II42_ERR_RANGE
                         : status;
                     goto cleanup;
+                }
+                if (quantized_contribution > 0.0)
+                {
+                    float maximum;
+
+                    if (quantized_contribution >= FLT_MAX)
+                    {
+                        maximum = FLT_MAX;
+                    }
+                    else
+                    {
+                        maximum = (float) quantized_contribution;
+                        if ((double) maximum < quantized_contribution)
+                        {
+                            maximum = nextafterf(maximum, INFINITY);
+                        }
+                    }
+
+                    if (bound_maxima[term_id] == 0.0f)
+                    {
+                        if (bound_touched_count >= source->vocab_size)
+                        {
+                            status = II42_ERR_RANGE;
+                            goto cleanup;
+                        }
+                        bound_touched_terms[bound_touched_count++] = term_id;
+                    }
+                    if (maximum > bound_maxima[term_id])
+                    {
+                        bound_maxima[term_id] = maximum;
+                    }
                 }
                 selected = selected_map[term_id];
                 if (selected >= 0 && contribution > 0.0)
@@ -609,6 +934,30 @@ ii42_am_accelerator_finalize_forward(
             }
         }
         CHECK_FOR_INTERRUPTS();
+    }
+    if (have_bound_block)
+    {
+        status = ii42_am_accelerator_flush_forward_bound_block(
+            source,
+            bound_term_tapes,
+            bound_previous_blocks,
+            bound_maxima,
+            bound_touched_terms,
+            bound_touched_count,
+            current_bound_block
+        );
+        if (status != II42_OK)
+        {
+            goto cleanup;
+        }
+    }
+    status = ii42_am_accelerator_write_forward_bound_file(
+        source,
+        bound_term_tapes
+    );
+    if (status != II42_OK)
+    {
+        goto cleanup;
     }
     for (uint32 selected = 0; selected < source->selected_count; selected++)
     {
@@ -658,6 +1007,24 @@ ii42_am_accelerator_finalize_forward(
         }
     }
 cleanup:
+    if (bound_term_tapes != NULL)
+    {
+        for (uint32 term_id = 0; term_id < source->vocab_size; term_id++)
+        {
+            if (bound_term_tapes[term_id] != NULL)
+            {
+                LogicalTapeClose(bound_term_tapes[term_id]);
+            }
+        }
+    }
+    if (bound_tape_set != NULL)
+    {
+        LogicalTapeSetClose(bound_tape_set);
+    }
+    free(bound_term_tapes);
+    free(bound_previous_blocks);
+    free(bound_maxima);
+    free(bound_touched_terms);
     if (selected_map != NULL)
     {
         pfree(selected_map);
@@ -1415,6 +1782,8 @@ ii42_am_accelerator_source_build_query_context(
         next_document++;
     }
     source->document_offsets[source->document_count] = output_count;
+    tuplesort_end(sort);
+    sort = NULL;
     status = ii42_am_accelerator_finalize_forward(
         source,
         document_frequencies
@@ -1672,6 +2041,125 @@ ii42_am_accelerator_produce_forward(
     artifact_out->document_count = document_count;
     artifact_out->bytes = source->forward_bytes;
     artifact_out->size = (Size) source->forward_size;
+    return II42_OK;
+}
+
+static ii42_status
+ii42_am_accelerator_produce_forward_bound(
+    void *context,
+    uint32 artifact_index,
+    ii42_semantic_forward_bound_artifact *artifact_out
+)
+{
+    ii42_am_accelerator_source *source = context;
+    uint64 payload_offsets[
+        II42_SEMANTIC_FORWARD_BOUND_TERMS_PER_SHARD + 1U
+    ] = {0};
+    uint8 *payload = NULL;
+    uint32 shard_count;
+    uint32 first_term;
+    uint32 term_count;
+    size_t payload_size;
+    ii42_status status;
+
+    if (source == NULL || artifact_out == NULL ||
+        source->forward_bound_file == NULL ||
+        source->forward_bound_file_numbers == NULL ||
+        source->forward_bound_file_offsets == NULL ||
+        source->forward_bound_term_sizes == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    shard_count = (source->vocab_size - 1U) /
+        II42_SEMANTIC_FORWARD_BOUND_TERMS_PER_SHARD + 1U;
+    if (artifact_index >= shard_count)
+    {
+        return II42_ERR_INVALID;
+    }
+    free(source->forward_bound_bytes);
+    source->forward_bound_bytes = NULL;
+    source->forward_bound_size = 0;
+    first_term = artifact_index *
+        II42_SEMANTIC_FORWARD_BOUND_TERMS_PER_SHARD;
+    term_count = Min(
+        II42_SEMANTIC_FORWARD_BOUND_TERMS_PER_SHARD,
+        source->vocab_size - first_term
+    );
+    for (uint32 local_term = 0; local_term < term_count; local_term++)
+    {
+        uint64 term_size = source->forward_bound_term_sizes[
+            first_term + local_term
+        ];
+
+        if (term_size > SIZE_MAX ||
+            payload_offsets[local_term] > UINT64_MAX - term_size)
+        {
+            return II42_ERR_RANGE;
+        }
+        payload_offsets[local_term + 1U] =
+            payload_offsets[local_term] + term_size;
+    }
+    if (payload_offsets[term_count] > MaxAllocSize)
+    {
+        return II42_ERR_RANGE;
+    }
+    payload_size = (size_t) payload_offsets[term_count];
+    if (payload_size > 0)
+    {
+        payload = malloc(payload_size);
+        if (payload == NULL)
+        {
+            return II42_ERR_NOMEM;
+        }
+    }
+    for (uint32 local_term = 0; local_term < term_count; local_term++)
+    {
+        uint32 term_id = first_term + local_term;
+        size_t term_size =
+            (size_t) source->forward_bound_term_sizes[term_id];
+
+        if (BufFileSeek(
+                source->forward_bound_file,
+                source->forward_bound_file_numbers[term_id],
+                source->forward_bound_file_offsets[term_id],
+                SEEK_SET) != 0)
+        {
+            free(payload);
+            return II42_ERR_FORMAT;
+        }
+        if (term_size > 0)
+        {
+            BufFileReadExact(
+                source->forward_bound_file,
+                payload + payload_offsets[local_term],
+                term_size
+            );
+        }
+    }
+    status = ii42_semantic_forward_bound_shard_serialize(
+        source->authority_checksum,
+        source->document_count,
+        source->vocab_size,
+        first_term,
+        term_count,
+        payload_offsets,
+        payload,
+        payload_size,
+        &source->forward_bound_bytes,
+        &source->forward_bound_size
+    );
+    free(payload);
+    if (status != II42_OK || source->forward_bound_size > MaxAllocSize)
+    {
+        free(source->forward_bound_bytes);
+        source->forward_bound_bytes = NULL;
+        source->forward_bound_size = 0;
+        return status == II42_OK ? II42_ERR_RANGE : status;
+    }
+    artifact_out->first_term = first_term;
+    artifact_out->term_count = term_count;
+    artifact_out->bytes = source->forward_bound_bytes;
+    artifact_out->size = (Size) source->forward_bound_size;
     return II42_OK;
 }
 
@@ -1953,6 +2441,10 @@ ii42_am_prepare_converged_accelerator(
                 source.document_shift,
                 ii42_am_accelerator_produce_forward,
                 &source,
+                (source.vocab_size - 1U) /
+                    II42_SEMANTIC_FORWARD_BOUND_TERMS_PER_SHARD + 1U,
+                ii42_am_accelerator_produce_forward_bound,
+                &source,
                 source.scope_bytes,
                 source.scope_size,
                 source.tid_lookup_bytes,
@@ -1992,6 +2484,10 @@ ii42_am_prepare_converged_accelerator(
                         source.forward_chunk_count,
                         source.document_shift,
                         ii42_am_accelerator_produce_forward,
+                        &source,
+                        (source.vocab_size - 1U) /
+                            II42_SEMANTIC_FORWARD_BOUND_TERMS_PER_SHARD + 1U,
+                        ii42_am_accelerator_produce_forward_bound,
                         &source,
                         source.scope_bytes,
                         source.scope_size,

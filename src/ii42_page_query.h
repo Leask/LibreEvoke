@@ -45,9 +45,16 @@ typedef struct ii42_page_query_stats
     uint64 accelerator_forward_bytes;
     uint64 filtered_forward_direct_work;
     uint64 filtered_forward_transpose_work;
+    uint64 filtered_forward_direct_estimated_bytes;
+    uint64 filtered_forward_transpose_estimated_bytes;
+    uint64 filtered_forward_bound_estimated_bytes;
     uint64 filtered_forward_transpose_planning_bytes;
     uint64 filtered_forward_transpose_stream_bytes;
     uint64 filtered_forward_transpose_lane_bytes;
+    uint64 filtered_forward_bound_bytes;
+    uint64 filtered_forward_bound_entries;
+    uint64 filtered_forward_bound_blocks_considered;
+    uint64 filtered_forward_bound_blocks_scored;
     uint64 semantic_accelerator_query_bytes;
     uint64 accelerator_owned_index_bytes;
     uint64 accelerator_membership_bytes;
@@ -104,7 +111,10 @@ typedef struct ii42_page_query_stats
     bool semantic_accelerator_block_major;
     bool semantic_accelerator_forward_direct_rows;
     bool semantic_accelerator_forward_transposed;
+    bool semantic_accelerator_forward_bounded;
     bool filtered_forward_transpose_budget_exceeded;
+    bool filtered_forward_bound_budget_exceeded;
+    bool filtered_forward_bound_probe_fallback;
     bool ranked_prefix_query_path;
     bool ranked_prefix_probe_fallback;
     bool semantic_accelerator_residual_candidates_bounded;
@@ -119,7 +129,8 @@ typedef enum ii42_filtered_forward_route
 {
     II42_FILTERED_FORWARD_ROUTE_AUTO = 0,
     II42_FILTERED_FORWARD_ROUTE_DIRECT,
-    II42_FILTERED_FORWARD_ROUTE_TRANSPOSE
+    II42_FILTERED_FORWARD_ROUTE_TRANSPOSE,
+    II42_FILTERED_FORWARD_ROUTE_BOUND
 } ii42_filtered_forward_route;
 
 extern bool ii42_test_disable_semantic_bmp;

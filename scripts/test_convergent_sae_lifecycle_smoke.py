@@ -1756,15 +1756,6 @@ def setup(
             "AS '$libdir/ii42', 'ii42_test_query_page_native_topk' "
             'LANGUAGE C STRICT'
         )
-        cursor.execute(
-            'CREATE FUNCTION '
-            'convergent_sae.test_semantic_accelerator_publish(regclass) '
-            'RETURNS jsonb '
-            "AS '$libdir/ii42', "
-            "'ii42_test_semantic_accelerator_publish' "
-            'LANGUAGE C STRICT'
-        )
-
 
 def run_owner_bm25_diagnostic_contract_audit(
     connection: psycopg.Connection[Any],
