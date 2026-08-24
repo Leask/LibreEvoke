@@ -1654,7 +1654,7 @@ actionable without adding a compatibility lifecycle.
   autovacuum/analyze policy will refresh them after ingestion.
 - [x] Record plans for selective and broad date, category, organization,
   journal, and document-id predicates before and after statistics refresh.
-- [ ] Treat statistics as planner support, not as a substitute for a bounded
+- [x] Treat statistics as planner support, not as a substitute for a bounded
   II42 filter route. Qualification must remain correct after statistics age.
 
 Completion gate: production tables have current statistics, expected metadata
@@ -1753,8 +1753,20 @@ corrected contract-v5 plans-only capture remains planner-, schema-, and
 catalog-qualified at
 `/data/ii42-builds/cq5-shadow-plans-postrestart-v5.json`, with SHA-256
 `1f39c48ec57c58745924dc63c505837402aac49ff1e0f4df2624b93e7c73e9b7`.
-This proves restart-safe planner qualification; it does not replace the
-remaining aged-statistics or ranked-query gates.
+This proved restart-safe planner qualification. At that point the separate
+aged-statistics observation and ranked-query gates still remained.
+
+The contract-v6 aged-statistics capture was taken approximately 56,730 seconds
+after the restarted Shadow postmaster began serving. Without another
+statistics refresh or any session planner override, catalog, generated-column
+schema, all nine index generations, query metadata, runtime policy, persistent
+statistics, and all ten planner cases remained qualified. The artifact is
+`/data/ii42-builds/cq5-shadow-plans-aged-v6.json`, with SHA-256
+`65e48e53daaef16ce6dbfc66153edc0d467f8e517f1749838d24bb9f569b8b1a`.
+It is deliberately `mode=plans_only`, records no ranked case, and keeps the
+matrix-level `passed=false`. This closes CQ-5's statistics-age and planner
+support gate without turning statistics into scorer authority. Ranked latency
+and result exactness remain CQ-7 requirements on the newly published root.
 
 #### CQ-6: Prove lifecycle correctness for filter scope
 
