@@ -2736,18 +2736,41 @@ The backend-only memory gate understated rebuild ownership because document
 encoding runs in postmaster-owned II42 runtime workers. Commit `c355bce1`
 extends the qualifier to sample the complete isolated PostgreSQL process
 family and adds an attach-only observer for builds already in flight. The
-current ORT 1.29 Shadow run is monitored at
+first attach-only Shadow run was monitored at
 `/data/ii42-builds/cq3e-full-ort129-family-memory.json`. Its first attached
 sample observed 15,035,322,368 bytes of family PSS, a 26,701,451,264-byte
-runtime-worker high-water mark, and zero process swap. This is below the
-32 GiB gate, but remains provisional: the observer attached 3,441.729 seconds
-after the backend started and must remain present through publication. The
-runtime-worker high-water mark is process-lifetime evidence and therefore
-retains the earlier transient peak; instantaneous family PSS/private memory
-continues to establish simultaneous ownership. The complete Python suite
-passed 396 tests with one platform-specific skip, and the convergence
-inventory passed. CQ-3E remains open until the final process-family report,
-catalog state, and bit-exact postbuild fixture all pass.
+runtime-worker high-water mark, and zero process swap. This was below the
+32 GiB gate, but remained provisional because the observer attached
+3,441.729 seconds after the backend started.
+
+A subsequent process-image audit rejected that run before publication. The
+PostgreSQL family had mapped II42 binary SHA-256
+`c23f8ef8be4624db18bc8e7159b826d4027eab904812e627b5c30b132c1f52c7`,
+while the report's manually supplied package path had SHA-256
+`d377c1b408b746f7104b3baaaf9d41f58ad2e6d8053268a36acd9cd2d640e759`.
+The original qualifier hashed the argument but did not prove which object was
+mapped. The run was cancelled cleanly at 165,207 of 1,414,848 heap blocks and
+its evidence was retained under
+`/data/ii42-builds/rejected-cq3e-ort129-binary-mismatch-20260824T1325Z`.
+It is not CQ-3E evidence.
+
+Commit `bf4b14a5` makes that boundary fail closed. Before starting the rebuild,
+the qualifier now obtains its own PostgreSQL backend PID, reads the loaded
+extension from `/proc/<pid>/maps`, hashes the mapped file, and requires it to
+match the qualified artifact. The finalizer independently requires that
+binding evidence. Shadow's isolated install tree was atomically replaced with
+the exact package bytes and restarted; catalog calls, preload, and application
+backends now map the `d377...` binary with ORT 1.29. The replacement full-root
+run writes
+`/data/ii42-builds/cq3e-full-ort129-bound-rss.json` and its process-family
+report to
+`/data/ii42-builds/cq3e-full-ort129-bound-family-memory.json`. The report
+records `qualified=true` for the binary binding, and the family observer began
+0.981 seconds after the build backend. The complete Python suite passed 405
+tests with one platform-specific skip, and the convergence inventory passed.
+CQ-3E remains open until this run completes publication, both memory reports
+pass, current catalog state is present, and the bit-exact postbuild fixture
+passes.
 
 Commit `eb8302f2` adds the fail-closed CQ-3E finalizer used after that build.
 It independently revalidates both memory reports, binds their application,
@@ -2755,8 +2778,8 @@ candidate-index, phase, and completion-time identities, re-reads baseline and
 candidate catalog state, and only then executes the tracked five-query
 rank/score equivalence SQL. It writes one combined qualification JSON and
 refuses to run equivalence when any evidence is incomplete. The deployed
-finalizer SHA-256 is
-`891463e600f5d9f25235caaa921246680bfd008e92e1a5e11dc0a973b5154949`;
+finalizer SHA-256, including the mapped-binary requirement, is
+`b087a4b0b9004ba78a2c62ec9ade379767cb2bb3e12b67165fb08c2a5674a89c`;
 the local and Shadow equivalence SQL SHA-256 is
 `f74874deda4fd0238224f646a894018fc5f337a69b9c799d6f40788e5effb53f`.
 The complete Python suite passed 401 tests with one platform-specific skip.
