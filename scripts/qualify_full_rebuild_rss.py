@@ -1,0 +1,326 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import subprocess
+import time
+from pathlib import Path
+from typing import Any
+
+import psycopg
+
+
+PROC_STATUS_KEYS = {
+    'VmRSS',
+    'VmHWM',
+    'RssAnon',
+    'RssFile',
+    'RssShmem',
+    'VmSwap',
+}
+SMAPS_KEYS = {
+    'Rss',
+    'Pss',
+    'Shared_Clean',
+    'Shared_Dirty',
+    'Private_Clean',
+    'Private_Dirty',
+    'Swap',
+}
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description=(
+            'Run one PostgreSQL rebuild statement and record backend RSS '
+            'peaks by II42 build phase.'
+        ),
+    )
+    parser.add_argument('--psql', type=Path, default=Path('psql'))
+    parser.add_argument('--host', required=True)
+    parser.add_argument('--port', type=int, default=5432)
+    parser.add_argument('--user', default=os.environ.get('USER', 'postgres'))
+    parser.add_argument('--database', default='postgres')
+    parser.add_argument('--sql-file', type=Path, required=True)
+    parser.add_argument('--application-name', required=True)
+    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--binary', type=Path)
+    parser.add_argument('--index')
+    parser.add_argument('--sample-interval', type=float, default=1.0)
+    parser.add_argument('--record-interval', type=float, default=30.0)
+    return parser.parse_args()
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open('rb') as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def read_kib_values(path: Path, keys: set[str]) -> dict[str, int]:
+    values: dict[str, int] = {}
+    try:
+        lines = path.read_text(encoding='utf-8').splitlines()
+    except (FileNotFoundError, PermissionError, ProcessLookupError):
+        return values
+    for line in lines:
+        name, separator, raw_value = line.partition(':')
+        if not separator or name not in keys:
+            continue
+        fields = raw_value.split()
+        if fields and fields[0].isdigit():
+            values[name] = int(fields[0]) * 1024
+    return values
+
+
+def process_memory(pid: int) -> dict[str, int]:
+    root = Path('/proc') / str(pid)
+    values = {
+        f'status_{key}_bytes': value
+        for key, value in read_kib_values(
+            root / 'status',
+            PROC_STATUS_KEYS,
+        ).items()
+    }
+    values.update({
+        f'smaps_{key}_bytes': value
+        for key, value in read_kib_values(
+            root / 'smaps_rollup',
+            SMAPS_KEYS,
+        ).items()
+    })
+    return values
+
+
+def phase_name(activity: dict[str, Any]) -> str:
+    query = str(activity.get('query') or '')
+    if query.startswith('ii42 build:'):
+        return query
+    progress = activity.get('progress_phase')
+    if progress:
+        return f'postgres: {progress}'
+    return 'sql'
+
+
+def update_peaks(
+    peaks: dict[str, dict[str, int]],
+    phase: str,
+    memory: dict[str, int],
+) -> None:
+    phase_peak = peaks.setdefault(phase, {})
+    for key, value in memory.items():
+        phase_peak[key] = max(phase_peak.get(key, 0), value)
+
+
+def write_json(path: Path, value: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(f'{path.suffix}.tmp')
+    temporary.write_text(
+        json.dumps(value, indent=2, sort_keys=True) + '\n',
+        encoding='utf-8',
+    )
+    os.replace(temporary, path)
+
+
+def observer_dsn(args: argparse.Namespace) -> str:
+    return ' '.join([
+        f'host={args.host}',
+        f'port={args.port}',
+        f'user={args.user}',
+        f'dbname={args.database}',
+        "application_name=ii42_full_rebuild_rss_observer",
+    ])
+
+
+def fetch_activity(
+    connection: psycopg.Connection[Any],
+    application_name: str,
+) -> dict[str, Any] | None:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            '''
+            SELECT
+                activity.pid,
+                activity.state,
+                activity.query,
+                activity.wait_event_type,
+                activity.wait_event,
+                progress.phase,
+                progress.blocks_total,
+                progress.blocks_done,
+                progress.tuples_total,
+                progress.tuples_done
+            FROM pg_catalog.pg_stat_activity AS activity
+            LEFT JOIN pg_catalog.pg_stat_progress_create_index AS progress
+              ON progress.pid = activity.pid
+            WHERE activity.application_name = %s
+              AND activity.backend_type = 'client backend'
+            ORDER BY activity.backend_start DESC
+            LIMIT 1
+            ''',
+            (application_name,),
+        )
+        row = cursor.fetchone()
+    if row is None:
+        return None
+    keys = (
+        'pid',
+        'state',
+        'query',
+        'wait_event_type',
+        'wait_event',
+        'progress_phase',
+        'blocks_total',
+        'blocks_done',
+        'tuples_total',
+        'tuples_done',
+    )
+    return dict(zip(keys, row, strict=True))
+
+
+def index_catalog(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            '''
+            SELECT
+                index_relation.oid,
+                index_state.indisvalid,
+                index_state.indisready,
+                pg_catalog.pg_relation_size(index_relation.oid),
+                pg_catalog.pg_get_indexdef(index_relation.oid)
+            FROM pg_catalog.pg_class AS index_relation
+            JOIN pg_catalog.pg_index AS index_state
+              ON index_state.indexrelid = index_relation.oid
+            WHERE index_relation.oid = pg_catalog.to_regclass(%s)
+            ''',
+            (index_name,),
+        )
+        row = cursor.fetchone()
+    if row is None:
+        return {'present': False}
+    return {
+        'present': True,
+        'oid': row[0],
+        'valid': row[1],
+        'ready': row[2],
+        'bytes': row[3],
+        'definition': row[4],
+    }
+
+
+def psql_command(args: argparse.Namespace) -> list[str]:
+    return [
+        str(args.psql),
+        '-X',
+        '-v',
+        'ON_ERROR_STOP=1',
+        '-h',
+        args.host,
+        '-p',
+        str(args.port),
+        '-U',
+        args.user,
+        '-d',
+        args.database,
+        '-f',
+        str(args.sql_file),
+    ]
+
+
+def main() -> int:
+    args = parse_args()
+    if args.sample_interval <= 0 or args.record_interval <= 0:
+        raise ValueError('sampling intervals must be positive')
+    if not args.sql_file.is_file():
+        raise FileNotFoundError(args.sql_file)
+
+    stdout_path = args.output.with_suffix(f'{args.output.suffix}.stdout')
+    stderr_path = args.output.with_suffix(f'{args.output.suffix}.stderr')
+    result: dict[str, Any] = {
+        'application_name': args.application_name,
+        'binary': None if args.binary is None else {
+            'path': str(args.binary),
+            'sha256': sha256(args.binary),
+        },
+        'command': psql_command(args),
+        'database': args.database,
+        'host': args.host,
+        'index': args.index,
+        'phase_peaks': {},
+        'port': args.port,
+        'sample_count': 0,
+        'samples': [],
+        'sql_file': str(args.sql_file),
+        'started_unix': time.time(),
+        'status': 'running',
+        'stderr_log': str(stderr_path),
+        'stdout_log': str(stdout_path),
+        'user': args.user,
+    }
+    write_json(args.output, result)
+
+    environment = dict(os.environ)
+    environment['PGAPPNAME'] = args.application_name
+    with stdout_path.open('w', encoding='utf-8') as stdout_handle, \
+            stderr_path.open('w', encoding='utf-8') as stderr_handle, \
+            psycopg.connect(observer_dsn(args), autocommit=True) as observer:
+        process = subprocess.Popen(
+            psql_command(args),
+            env=environment,
+            stdout=stdout_handle,
+            stderr=stderr_handle,
+            text=True,
+        )
+        last_phase: str | None = None
+        last_record = 0.0
+        while process.poll() is None:
+            activity = fetch_activity(observer, args.application_name)
+            now = time.time()
+            if activity is not None:
+                pid = int(activity['pid'])
+                phase = phase_name(activity)
+                memory = process_memory(pid)
+                update_peaks(result['phase_peaks'], phase, memory)
+                result['sample_count'] += 1
+                if phase != last_phase or now - last_record >= (
+                    args.record_interval
+                ):
+                    result['samples'].append({
+                        'activity': activity,
+                        'elapsed_seconds': round(
+                            now - result['started_unix'],
+                            3,
+                        ),
+                        'memory': memory,
+                        'phase': phase,
+                    })
+                    last_phase = phase
+                    last_record = now
+                    write_json(args.output, result)
+            time.sleep(args.sample_interval)
+
+        returncode = process.wait()
+        result['completed_unix'] = time.time()
+        result['elapsed_seconds'] = round(
+            result['completed_unix'] - result['started_unix'],
+            3,
+        )
+        result['returncode'] = returncode
+        result['status'] = 'completed' if returncode == 0 else 'failed'
+        if args.index is not None:
+            result['index_catalog'] = index_catalog(observer, args.index)
+        write_json(args.output, result)
+    return result['returncode']
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

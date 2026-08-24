@@ -11305,8 +11305,9 @@ ii42_runtime_service_submit_document_prefix_checkout_async(
         }
         PG_CATCH();
         {
+            int caught_sqlerrcode = geterrcode();
+
             MemoryContextSwitchTo(old_context);
-            FlushErrorState();
             if (accelerator_fd >= 0)
             {
                 close(accelerator_fd);
@@ -11318,6 +11319,11 @@ ii42_runtime_service_submit_document_prefix_checkout_async(
             accelerator_fd = -1;
             accelerator_url = NULL;
             batch_count = 0;
+            if (caught_sqlerrcode == ERRCODE_QUERY_CANCELED)
+            {
+                PG_RE_THROW();
+            }
+            FlushErrorState();
         }
         PG_END_TRY();
         if (accelerator_fd >= 0)
@@ -11479,8 +11485,9 @@ ii42_runtime_service_submit_document_checkout_async(
         }
         PG_CATCH();
         {
+            int caught_sqlerrcode = geterrcode();
+
             MemoryContextSwitchTo(old_context);
-            FlushErrorState();
             if (accelerator_fd >= 0)
             {
                 close(accelerator_fd);
@@ -11491,6 +11498,11 @@ ii42_runtime_service_submit_document_checkout_async(
             }
             accelerator_fd = -1;
             accelerator_url = NULL;
+            if (caught_sqlerrcode == ERRCODE_QUERY_CANCELED)
+            {
+                PG_RE_THROW();
+            }
+            FlushErrorState();
         }
         PG_END_TRY();
         if (accelerator_fd >= 0)

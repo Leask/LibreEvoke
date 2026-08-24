@@ -127,6 +127,32 @@ def test_remote_request_is_canceled_before_result_context_deletion() -> None:
     assert cancel < delete
 
 
+def test_remote_accelerator_submission_does_not_swallow_query_cancel() -> None:
+    semantic_c = read_text('src/ii42_semantic.c')
+
+    for function_name, next_function_name in (
+        (
+            'ii42_runtime_service_submit_document_prefix_checkout_async(',
+            'ii42_runtime_service_submit_document_checkout_async(',
+        ),
+        (
+            'ii42_runtime_service_submit_document_checkout_async(',
+            'ii42_runtime_service_submit_document_async(',
+        ),
+    ):
+        start = semantic_c.index('\n' + function_name)
+        end = semantic_c.index('\n' + next_function_name, start)
+        body = semantic_c[start:end]
+        catch = body.index('PG_CATCH();')
+        rethrow = body.index(
+            'caught_sqlerrcode == ERRCODE_QUERY_CANCELED',
+            catch,
+        )
+        flush = body.index('FlushErrorState();', catch)
+
+        assert rethrow < flush
+
+
 def test_semantic_runtime_result_ownership_detaches_before_apply() -> None:
     am_c = read_text('src/ii42_am.c')
     retire_start = am_c.index(
