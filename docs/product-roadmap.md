@@ -2671,6 +2671,25 @@ blocker only. It does not close the in-progress Shadow full-root build,
 bit-exact five-query comparison, CQ-4 cold/warm matrix, CQ-7 host matrix, or
 CQ-8 rollout.
 
+The current Linux x86-64 beta package binds clean commit
+`9a28a2e7db32f866f72b2ef9e105c807c433b212`, ONNX Runtime 1.29.0, and the
+same milestone-model manifest. Its archive SHA-256 is
+`0937d1523b4557f31542686ba148e157e1ec5bd9d827b7500e3b4406c5e51726`.
+All 41 non-benchmark package-maturity steps passed in an isolated mount
+namespace, including convergent BM25+SAE lifecycle, 2PC, VACUUM, crash,
+physical replication, shared preload and standby warmup, runtime backpressure
+and restart, an ONNX Runtime soak, the production model lifecycle, concurrent
+DDL, and the medium mutable lifecycle. Package preflight and postflight both
+record fingerprint
+`77997c56023adfd8514423fcad900d5d27f61c24797c7734cd7425ae707e2811`.
+The report is
+`/data/ii42-builds/ii42-9a28a2e7-ort129-namespace-maturity-smoke.json`,
+SHA-256
+`959be98b184a81bd1997808f8f1ed51a77949a8af5ccf409b8e35545ab8eb51e`.
+This closes the detached Linux ORT 1.29 package gate only; the package remains
+unqualified for host rollout until the active Shadow full-root and Commons
+matrices pass.
+
 The first full-root CQ-3E attempt with that package stopped at 818,296 of
 1,414,848 heap blocks (57.836%) with `ii42 accelerator failover failed`.
 The builder remained near 630 MiB RSS with no swap, OOM, kernel fault, or
