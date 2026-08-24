@@ -2808,11 +2808,20 @@ Linux `/proc/<pid>/maps` byte binding: an isolated package-bound build may use
 an absolute staging path for rebuild evidence, but it cannot qualify as a
 deployed Commons catalog. Elm and the local Homebrew catalog currently satisfy
 the module-path shape; their installed package bytes and SQL catalog still
-require the separate CQ-8 rollout gates below. The complete Python suite passes
-409 tests with one platform-specific skip, and the convergence inventory
-passes. The atomic promotion/finalization tool now requires the same contract
-version, and a cross-tool regression prevents the matrix producer and promotion
-authority from drifting apart again.
+require the separate CQ-8 rollout gates below. The atomic
+promotion/finalization tool now requires the same contract version, and a
+cross-tool regression prevents the matrix producer and promotion authority from
+drifting apart again.
+
+The destructive rebuild runner now also reads the sole pinned runtime version
+from `packaging/onnxruntime.version` and requires both the matching compile-time
+ORT API and the matching linked runtime probe before touching a semantic index.
+Elm and local macOS currently report API 26 and ORT 1.26.0, so the runner
+correctly rejects them until the qualified ORT 1.29 package and current catalog
+are installed. An explicit environment override is available only for a
+separately authorized package boundary; an unavailable or empty pin fails
+closed. The complete Python suite passes 412 tests with one platform-specific
+skip, and the convergence inventory passes.
 
 A current read-only Elm audit confirms that this gate is still necessary.
 The installed binary can read the accelerator summaries for the TX title, WA

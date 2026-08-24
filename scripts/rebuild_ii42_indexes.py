@@ -18,6 +18,8 @@ PSQL = (
     or shutil.which('psql')
     or '/opt/homebrew/opt/postgresql@18/bin/psql'
 )
+REPO_ROOT = Path(__file__).resolve().parents[1]
+ONNXRUNTIME_VERSION_PATH = REPO_ROOT / 'packaging/onnxruntime.version'
 SIZE_RE = re.compile(r'^(\d+(?:\.\d+)?)([kmgt]i?b?|b)?$', re.IGNORECASE)
 TEXT_LIKE_TYPES = {
     'text',
@@ -83,6 +85,37 @@ REQUIRED_EXTENSION_FUNCTIONS = (
 
 
 log_lock = threading.Lock()
+
+
+def expected_onnxruntime_version():
+    override = os.environ.get('II42_EXPECTED_ONNXRUNTIME_VERSION')
+    if override is not None:
+        version = override.strip()
+    else:
+        try:
+            version = ONNXRUNTIME_VERSION_PATH.read_text(
+                encoding='utf-8',
+            ).strip()
+        except OSError as exc:
+            raise RuntimeError(
+                'semantic rebuild requires the pinned ONNX Runtime version; '
+                f'could not read {ONNXRUNTIME_VERSION_PATH}: {exc}'
+            ) from exc
+    if not version:
+        raise RuntimeError(
+            'semantic rebuild requires a non-empty pinned ONNX Runtime '
+            f'version in {ONNXRUNTIME_VERSION_PATH}'
+        )
+    return version
+
+
+def expected_onnxruntime_api(version):
+    parts = version.split('.')
+    if len(parts) < 2 or parts[0] != '1' or not parts[1].isdigit():
+        raise RuntimeError(
+            f'unsupported pinned ONNX Runtime version: {version!r}'
+        )
+    return int(parts[1])
 
 
 def quote_ident(value):
@@ -581,24 +614,37 @@ def ensure_extension(db, log_path, refresh):
 
 
 def require_semantic_query_runtime(db, extension_schema_name):
+    expected_version = expected_onnxruntime_version()
+    expected_api = expected_onnxruntime_api(expected_version)
     build_info_fn = qname(
         extension_schema_name,
         'ii42_onnxruntime_build_info',
     )
     probe_fn = qname(extension_schema_name, 'ii42_onnxruntime_probe')
     build_info, _ = psql(db, f'SELECT {build_info_fn}();', timeout=60)
-    if not build_info.startswith('enabled:'):
+    expected_build_info = f'enabled:api={expected_api}'
+    if build_info != expected_build_info:
         raise RuntimeError(
-            'semantic rebuild requires a query-capable ii42 binary; '
-            f'ONNX Runtime build status is {build_info or "<empty>"}'
+            'semantic rebuild requires the pinned query-capable ii42 '
+            f'binary; expected {expected_build_info}, got '
+            f'{build_info or "<empty>"}'
         )
     probe, _ = psql(db, f'SELECT {probe_fn}();', timeout=60)
-    if not probe.startswith('available:'):
+    expected_probe_suffix = f':version={expected_version}'
+    if (
+        not probe.startswith('available:')
+        or not probe.endswith(expected_probe_suffix)
+    ):
         raise RuntimeError(
-            'semantic rebuild requires a working local ONNX Runtime; '
-            f'probe status is {probe or "<empty>"}'
+            'semantic rebuild requires the pinned local ONNX Runtime; '
+            f'expected version {expected_version}, got '
+            f'{probe or "<empty>"}'
         )
-    return {'build_info': build_info, 'probe': probe}
+    return {
+        'expected_version': expected_version,
+        'build_info': build_info,
+        'probe': probe,
+    }
 
 
 def index_exists(db, idx):

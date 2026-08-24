@@ -1,6 +1,8 @@
 import importlib.util
 from pathlib import Path
 
+import pytest
+
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT_PATH = REPO_ROOT / 'scripts' / 'rebuild_ii42_indexes.py'
@@ -266,8 +268,8 @@ def test_semantic_runtime_preflight_requires_local_query_runtime(monkeypatch):
     statements = []
     results = iter(
         [
-            ('enabled:api=26', 0.0),
-            ('available:linked:version=1.26.0', 0.0),
+            ('enabled:api=29', 0.0),
+            ('available:linked:version=1.29.0', 0.0),
         ]
     )
 
@@ -280,13 +282,49 @@ def test_semantic_runtime_preflight_requires_local_query_runtime(monkeypatch):
     actual = runner.require_semantic_query_runtime('postgres', 'ii42_ext')
 
     assert actual == {
-        'build_info': 'enabled:api=26',
-        'probe': 'available:linked:version=1.26.0',
+        'expected_version': '1.29.0',
+        'build_info': 'enabled:api=29',
+        'probe': 'available:linked:version=1.29.0',
     }
     assert statements == [
         ('SELECT "ii42_ext"."ii42_onnxruntime_build_info"();', 60),
         ('SELECT "ii42_ext"."ii42_onnxruntime_probe"();', 60),
     ]
+
+
+@pytest.mark.parametrize(
+    ('build_info', 'probe'),
+    [
+        ('enabled:api=26', 'available:linked:version=1.26.0'),
+        ('enabled:api=29', 'available:linked:version=1.26.0'),
+    ],
+)
+def test_semantic_runtime_preflight_rejects_unpinned_ort(
+    monkeypatch,
+    build_info,
+    probe,
+):
+    runner = load_runner()
+    results = iter([(build_info, 0.0), (probe, 0.0)])
+
+    monkeypatch.setattr(
+        runner,
+        'psql',
+        lambda *_args, **_kwargs: next(results),
+    )
+
+    with pytest.raises(RuntimeError, match='pinned'):
+        runner.require_semantic_query_runtime('postgres', 'ii42_ext')
+
+
+def test_semantic_runtime_preflight_rejects_empty_version_override(
+    monkeypatch,
+) -> None:
+    runner = load_runner()
+    monkeypatch.setenv('II42_EXPECTED_ONNXRUNTIME_VERSION', '   ')
+
+    with pytest.raises(RuntimeError, match='non-empty pinned'):
+        runner.require_semantic_query_runtime('postgres', 'ii42_ext')
 
 
 def test_semantic_runtime_preflight_rejects_no_ort_binary(monkeypatch):
