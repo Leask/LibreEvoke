@@ -1634,6 +1634,23 @@ plateaued. This validates the qualifier and worker-owned recovery mechanism.
 It does not simulate OS page-cache eviction and does not replace the pending
 production-size SAE, CA-chunk, or controlled cold-page panels.
 
+The controlled cold-page companion is also reproducible without using the
+host-wide Linux `drop_caches` interface. It requires an explicitly acknowledged
+isolated PostgreSQL port, superuser access, no active index build or other
+active client, a valid II42 generation, and ready shared query metadata. It
+checkpoints that isolated instance, resolves only the target relation's main-
+fork segment files, verifies their physical byte total against PostgreSQL, and
+applies `POSIX_FADV_DONTNEED` only to those files. Batched `mincore` observations
+record relation-specific residency before and after the operation. A Shadow
+smoke reduced a 6,971,392-byte relation from 1,702/1,702 resident pages to
+0/1,702 without changing its generation. The evidence is
+`/data/ii42-builds/cq4-cache-smoke.json`, with SHA-256
+`c8671d46868a054f25ced7aff7831863589402f7f60d1b199aa36c18cf42738b`.
+The fixture used a small resident fold, so it validates the eviction mechanism
+and safety guards only. The pending production panel must use a metadata-only
+large root and immediately run the existing distinct first/warm query waves;
+the eviction artifact alone is not latency or exactness evidence.
+
 The production restart also exposed two small roots whose initial fold still
 contained semantic BMP subformat v1 while the only product reader accepts v2.
 Their shallow readiness state remained healthy, but deep fold attachment failed
