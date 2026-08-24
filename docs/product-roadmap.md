@@ -2836,6 +2836,28 @@ repository's sole ORT pin and requires the immutable maturity report's
 `BUILD-INFO` to name that exact version with bundled pkglibdir linkage; a
 historical passing ORT 1.26 report cannot authorize the ORT 1.29 candidate.
 
+A refreshed read-only rollout inventory on 2026-08-24 narrows the remaining
+host work. Elm runs PostgreSQL 18.6 with a 96 GiB shared runtime and one
+maintenance worker. Its `ii_demo` and `ii_dev` catalogs use the correct
+`$libdir/ii42` module authority, but both still report API 26, ORT 1.26.0, and
+no `ii42_query_trace_internal()` catalog object. Elm owns twelve II42 indexes:
+one demo root plus eleven Commons roots. The Commons set still includes the
+arXiv `legacy`, CA `current_next`, and PubMed `scope_next` transition names, so
+it requires one coherent ORT 1.29 package/catalog replacement and reviewed
+current-root rebuild rather than an in-place beta upgrade.
+
+The current Homebrew PostgreSQL 18.6 product postmaster uses a 1 GiB shared
+runtime and four maintenance workers. Its declared `ii_dev` and `postgres`
+catalogs also have the correct `$libdir/ii42` authority but still report API 26,
+ORT 1.26.0, and no trace object. `ii_dev` has no II42 index to migrate. The
+nineteen II42 indexes in `postgres` are the previously declared research roots
+and remain outside CQ-8 automatic rebuild scope. The current installed macOS
+binary and SQL SHA-256 values are
+`c2d5b4a45a02b20a850d97efb61fc76eb1fc3e6f93f64770a8f3b8bd79d0435e`
+and
+`021ab608b4ef614e789d4ff533861a499cb989fee3981a153ee27f95609429f4`;
+neither authorizes the pinned ORT 1.29 rollout.
+
 The destructive rebuild runner now also reads the sole pinned runtime version
 from `packaging/onnxruntime.version` and requires both the matching compile-time
 ORT API and the matching linked runtime probe before touching a semantic index.
