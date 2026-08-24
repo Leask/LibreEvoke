@@ -18,7 +18,9 @@ from typing import Any
 
 DEFAULT_OUTPUT = Path('/tmp/ii42-commons-query-matrix.json')
 APPLICATION_NAME = 'ii42_commons_query_matrix'
-MATRIX_CONTRACT_VERSION = 8
+REPO_ROOT = Path(__file__).resolve().parents[1]
+ONNXRUNTIME_VERSION_PATH = REPO_ROOT / 'packaging/onnxruntime.version'
+MATRIX_CONTRACT_VERSION = 9
 FIRST_QUERY_MAX_MS = 2_000.0
 MAX_RESTART_EVIDENCE_AGE_SECONDS = 600
 REQUIRED_CATALOG_SIGNATURES = (
@@ -79,6 +81,7 @@ CA_STRESS_DOCUMENT_ID = '5fff0827-f141-456c-bdae-315b8f8cf9fb'
 IDENTIFIER_RE = re.compile(
     r'^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$'
 )
+SIMPLE_IDENTIFIER_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
 
 
 @dataclass(frozen=True)
@@ -174,6 +177,39 @@ def validate_args(args: argparse.Namespace) -> None:
 
 def sql_literal(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
+
+
+def quote_identifier(value: str) -> str:
+    if not SIMPLE_IDENTIFIER_RE.fullmatch(value):
+        raise ValueError(f'unsafe SQL identifier: {value!r}')
+    return '"' + value.replace('"', '""') + '"'
+
+
+def pinned_onnxruntime_version() -> str:
+    try:
+        version = ONNXRUNTIME_VERSION_PATH.read_text(
+            encoding='utf-8',
+        ).strip()
+    except OSError as exc:
+        raise RuntimeError(
+            'Commons qualification requires the pinned ONNX Runtime '
+            f'version; could not read {ONNXRUNTIME_VERSION_PATH}: {exc}'
+        ) from exc
+    if not version:
+        raise RuntimeError(
+            'Commons qualification requires a non-empty pinned ONNX '
+            'Runtime version'
+        )
+    return version
+
+
+def expected_onnxruntime_api(version: str) -> int:
+    parts = version.split('.')
+    if len(parts) < 2 or parts[0] != '1' or not parts[1].isdigit():
+        raise RuntimeError(
+            f'unsupported pinned ONNX Runtime version: {version!r}'
+        )
+    return int(parts[1])
 
 
 def regclass_literal(value: str) -> str:
@@ -1230,6 +1266,7 @@ def collect_environment(
         SELECT jsonb_build_object(
             'installed_version', extension_catalog.installed_version,
             'available_version', extension_catalog.available_version,
+            'extension_schema', extension_catalog.extension_schema,
             'versions_match',
                 extension_catalog.installed_version =
                     extension_catalog.available_version,
@@ -1393,6 +1430,22 @@ def collect_environment(
     );
     """
     environment = query_json(args, sql_text)
+    environment['catalog_qualified'] = catalog_contract_qualified(
+        environment.get('catalog_contract')
+    )
+    if environment['catalog_qualified']:
+        environment['onnxruntime_contract'] = collect_onnxruntime_contract(
+            args,
+            environment['catalog_contract'],
+        )
+    else:
+        environment['onnxruntime_contract'] = {
+            'qualified': False,
+            'error': 'catalog contract is not qualified',
+        }
+    environment['onnxruntime_qualified'] = environment[
+        'onnxruntime_contract'
+    ].get('qualified') is True
     environment['indexes'] = {}
     for index_name in indexes:
         try:
@@ -1402,9 +1455,6 @@ def collect_environment(
             )
         except RuntimeError as exc:
             environment['indexes'][index_name] = {'error': str(exc)}
-    environment['catalog_qualified'] = catalog_contract_qualified(
-        environment.get('catalog_contract')
-    )
     environment['schema_health'] = evaluate_schema_health(environment)
     environment['schema_qualified'] = environment[
         'schema_health'
@@ -1448,6 +1498,7 @@ def collect_environment(
     )
     environment['qualified'] = (
         environment['schema_qualified']
+        and environment['onnxruntime_qualified']
         and environment['generation_qualified']
         and environment['query_metadata_qualified']
         and environment['planner_qualified']
@@ -1466,6 +1517,10 @@ def catalog_contract_qualified(contract: Any) -> bool:
     required_functions = contract.get('required_functions')
     return (
         contract.get('versions_match') is True
+        and isinstance(contract.get('extension_schema'), str)
+        and SIMPLE_IDENTIFIER_RE.fullmatch(
+            contract['extension_schema']
+        ) is not None
         and contract.get('c_module_paths') == ['$libdir/ii42']
         and contract.get('c_module_path_current') is True
         and isinstance(required_functions, dict)
@@ -1474,6 +1529,53 @@ def catalog_contract_qualified(contract: Any) -> bool:
             for signature in REQUIRED_CATALOG_SIGNATURES
         )
     )
+
+
+def collect_onnxruntime_contract(
+    args: argparse.Namespace,
+    catalog_contract: dict[str, Any],
+) -> dict[str, Any]:
+    schema = catalog_contract.get('extension_schema')
+    if not isinstance(schema, str):
+        return {
+            'qualified': False,
+            'error': 'extension schema is unavailable',
+        }
+    qualified_schema = quote_identifier(schema)
+    build_info_fn = f'{qualified_schema}."ii42_onnxruntime_build_info"'
+    probe_fn = f'{qualified_schema}."ii42_onnxruntime_probe"'
+    try:
+        observed = query_json(
+            args,
+            f"""
+            SELECT json_build_object(
+                'build_info', {build_info_fn}(),
+                'probe', {probe_fn}()
+            );
+            """,
+        )
+    except RuntimeError as exc:
+        return {
+            'qualified': False,
+            'error': str(exc),
+        }
+    expected_version = pinned_onnxruntime_version()
+    expected_api = expected_onnxruntime_api(expected_version)
+    expected_build_info = f'enabled:api={expected_api}'
+    expected_probe_suffix = f':version={expected_version}'
+    build_info = observed.get('build_info')
+    probe = observed.get('probe')
+    observed.update({
+        'expected_version': expected_version,
+        'expected_build_info': expected_build_info,
+        'qualified': (
+            build_info == expected_build_info
+            and isinstance(probe, str)
+            and probe.startswith('available:')
+            and probe.endswith(expected_probe_suffix)
+        ),
+    })
+    return observed
 
 
 def normalized_expression(value: Any) -> str | None:

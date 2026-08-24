@@ -2798,8 +2798,12 @@ The complete Python suite passed 401 tests with one platform-specific skip.
 Completion gate: Shadow, Elm, and macOS run one current product path with no
 intermediate index-format compatibility or unpublished candidate artifacts.
 
-The Commons matrix contract is now version 8 and makes the product catalog's
-C-module authority explicit. It enumerates every II42 extension-owned C
+The Commons matrix contract is now version 9 and makes both the product
+catalog's C-module authority and the target PostgreSQL runtime identity
+explicit. It schema-qualifies the installed extension's ONNX Runtime probes and
+requires the host to report the repository pin, API 29 and ORT 1.29.0. This
+prevents release evidence from authorizing a catalog that still has an ORT 1.26
+binary mapped. It also enumerates every II42 extension-owned C
 function through `pg_depend`, records the distinct `pg_proc.probin` values,
 and qualifies the catalog only when the sole value is `$libdir/ii42`. This
 rejects stale absolute staging paths and mixed old/new module bindings before

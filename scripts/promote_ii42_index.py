@@ -18,7 +18,7 @@ from typing import Any
 IDENTIFIER_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_$]*$')
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ONNXRUNTIME_VERSION_PATH = REPO_ROOT / 'packaging/onnxruntime.version'
-COMMONS_MATRIX_CONTRACT_VERSION = 8
+COMMONS_MATRIX_CONTRACT_VERSION = 9
 MAX_RESTART_EVIDENCE_AGE_SECONDS = 600.0
 REQUIRED_CONCURRENCIES = {1, 4, 8}
 REQUIRED_COMMONS_CASES = {
@@ -438,6 +438,7 @@ def validate_qualification_evidence(
             or not isinstance(environment, dict)
             or environment.get('qualified') is not True
             or environment.get('catalog_qualified') is not True
+            or environment.get('onnxruntime_qualified') is not True
             or environment.get('schema_qualified') is not True
             or environment.get('generation_qualified') is not True
             or environment.get('planner_qualified') is not True
@@ -565,6 +566,7 @@ def validate_post_swap_evidence(
         or not isinstance(environment, dict)
         or environment.get('qualified') is not True
         or environment.get('catalog_qualified') is not True
+        or environment.get('onnxruntime_qualified') is not True
         or environment.get('schema_qualified') is not True
         or environment.get('generation_qualified') is not True
         or environment.get('planner_qualified') is not True

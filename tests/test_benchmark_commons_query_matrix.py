@@ -513,6 +513,11 @@ def test_environment_records_planner_health(monkeypatch) -> None:
 
     def fake_query_json(args, sql_text):
         captured.setdefault('sql', []).append(sql_text)
+        if 'ii42_onnxruntime_build_info' in sql_text:
+            return {
+                'build_info': 'enabled:api=29',
+                'probe': 'available:linked:version=1.29.0',
+            }
         if 'WITH source AS (' in sql_text:
             return {
                 'generation_id': '1/2/3',
@@ -561,6 +566,7 @@ def test_environment_records_planner_health(monkeypatch) -> None:
             'catalog_contract': {
                 'installed_version': '0.2.4',
                 'available_version': '0.2.4',
+                'extension_schema': 'ii42_ext',
                 'versions_match': True,
                 'c_module_paths': ['$libdir/ii42'],
                 'c_module_path_current': True,
@@ -580,6 +586,7 @@ def test_environment_records_planner_health(monkeypatch) -> None:
 
     assert result['ok'] is True
     assert result['catalog_qualified'] is True
+    assert result['onnxruntime_qualified'] is True
     assert result['schema_qualified'] is True
     assert result['generation_qualified'] is True
     assert result['query_metadata_qualified'] is True
@@ -622,7 +629,15 @@ def test_environment_records_planner_health(monkeypatch) -> None:
     assert 'pg_available_extensions' in environment_sql
     assert 'ii42_index_runtime_state_json(regclass)' in environment_sql
     assert 'ii42_query_trace_internal()' in environment_sql
-    index_status_sql = captured['sql'][1]
+    runtime_sql = next(
+        sql for sql in captured['sql']
+        if 'ii42_onnxruntime_build_info' in sql
+    )
+    assert '"ii42_ext"."ii42_onnxruntime_probe"' in runtime_sql
+    index_status_sql = next(
+        sql for sql in captured['sql']
+        if 'WITH source AS (' in sql
+    )
     assert 'ii42_index_runtime_state_json' in index_status_sql
     assert "'{semantic_accelerator,scope_present}'" in index_status_sql
     assert "'{semantic_accelerator,scope_version}'" in index_status_sql
@@ -777,6 +792,11 @@ def test_environment_requires_query_metadata_readiness(monkeypatch) -> None:
     module = load_module()
 
     def fake_query_json(args, sql_text):
+        if 'ii42_onnxruntime_build_info' in sql_text:
+            return {
+                'build_info': 'enabled:api=29',
+                'probe': 'available:linked:version=1.29.0',
+            }
         if 'WITH source AS (' in sql_text:
             return {
                 'generation_id': '1/2/3',
@@ -821,6 +841,7 @@ def test_environment_requires_query_metadata_readiness(monkeypatch) -> None:
             'catalog_contract': {
                 'installed_version': '0.2.4',
                 'available_version': '0.2.4',
+                'extension_schema': 'ii42_ext',
                 'versions_match': True,
                 'c_module_paths': ['$libdir/ii42'],
                 'c_module_path_current': True,
@@ -921,6 +942,7 @@ def test_environment_rejects_incomplete_catalog_contract(monkeypatch) -> None:
             'catalog_contract': {
                 'installed_version': '0.2.4',
                 'available_version': '0.2.4',
+                'extension_schema': 'ii42_ext',
                 'versions_match': True,
                 'c_module_paths': ['$libdir/ii42'],
                 'c_module_path_current': True,
@@ -959,6 +981,7 @@ def test_catalog_contract_rejects_stale_c_module_binding(
     contract = {
         'installed_version': '0.2.4',
         'available_version': '0.2.4',
+        'extension_schema': 'ii42_ext',
         'versions_match': True,
         'c_module_paths': paths,
         'c_module_path_current': current,
@@ -979,11 +1002,17 @@ def test_environment_records_stale_index_without_hiding_failure(
 
     def fake_query_json(args, sql_text):
         nonlocal status_calls
+        if 'ii42_onnxruntime_build_info' in sql_text:
+            return {
+                'build_info': 'enabled:api=29',
+                'probe': 'available:linked:version=1.29.0',
+            }
         if 'WITH source AS (' not in sql_text:
             return {
                 'catalog_contract': {
                     'installed_version': '0.2.4',
                     'available_version': '0.2.4',
+                    'extension_schema': 'ii42_ext',
                     'versions_match': True,
                     'c_module_paths': ['$libdir/ii42'],
                     'c_module_path_current': True,
@@ -1018,6 +1047,29 @@ def test_environment_records_stale_index_without_hiding_failure(
 
     assert result['qualified'] is False
     assert sum('error' in status for status in result['indexes'].values()) == 1
+
+
+def test_onnxruntime_contract_rejects_unpinned_runtime(monkeypatch) -> None:
+    module = load_module()
+    captured = {}
+
+    def fake_query_json(args, sql_text):
+        captured['sql'] = sql_text
+        return {
+            'build_info': 'enabled:api=26',
+            'probe': 'available:linked:version=1.26.0',
+        }
+
+    monkeypatch.setattr(module, 'query_json', fake_query_json)
+    result = module.collect_onnxruntime_contract(
+        SimpleNamespace(),
+        {'extension_schema': 'ii42_ext'},
+    )
+
+    assert result['qualified'] is False
+    assert result['expected_version'] == '1.29.0'
+    assert result['expected_build_info'] == 'enabled:api=29'
+    assert '"ii42_ext"."ii42_onnxruntime_build_info"' in captured['sql']
 
 
 def test_main_skips_queries_when_catalog_contract_is_incomplete(

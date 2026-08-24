@@ -90,7 +90,7 @@ def matrix(path: Path, concurrency: int, index_name: str) -> Path:
     indexes[index_name] = {'generation_id': '1/2/3'}
     path.write_text(json.dumps({
         'suite': 'commons_query_matrix',
-        'contract_version': 8,
+        'contract_version': 9,
         'mode': 'qualification',
         'passed': True,
         'concurrency': concurrency,
@@ -98,6 +98,7 @@ def matrix(path: Path, concurrency: int, index_name: str) -> Path:
         'environment': {
             'qualified': True,
             'catalog_qualified': True,
+            'onnxruntime_qualified': True,
             'schema_qualified': True,
             'generation_qualified': True,
             'planner_qualified': True,
