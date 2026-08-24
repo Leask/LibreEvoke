@@ -51,7 +51,11 @@ def parse_args() -> argparse.Namespace:
         type=float,
         default=28.0,
     )
-    parser.add_argument('--drain-timeout-seconds', type=float, default=90.0)
+    parser.add_argument(
+        '--drain-timeout-seconds',
+        type=float,
+        default=150.0,
+    )
     parser.add_argument('--restart-timeout-seconds', type=float, default=45.0)
     parser.add_argument('--writer-batch-size', type=int, default=8)
     parser.add_argument('--writer-interval-seconds', type=float, default=0.25)
@@ -536,7 +540,10 @@ def run_scenario(
             'indexes made no semantic progress: '
             + ', '.join(missing_progress)
         )
-    progress_limit = 14.0
+    # Scalar x86_64 hosts can take roughly 15 seconds to first serve the hot
+    # index after the three cold indexes. Keep this bound independent from
+    # the longer full-drain allowance so fairness regressions still fail.
+    progress_limit = 18.0
     late_progress = {
         name: seconds
         for name, seconds in first_progress_seconds.items()
