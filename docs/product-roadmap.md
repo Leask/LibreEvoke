@@ -2803,9 +2803,13 @@ and the convergence inventory passes.
 - [ ] Repeat the staged-package and query matrix gates on Elm and local macOS.
 - [ ] Update bootstrap and operational documentation to the qualified filter,
   residency, statistics, and preload contract.
-- [ ] Remove candidate names, temporary scripts, obsolete format branches, and
-  compatibility code only after all supported deployments use the current
-  generation. Keep only the direct `psql_bm25s` to II42 migration boundary.
+- [ ] After Shadow alone uses the current generation and passes its complete
+  matrix, remove obsolete format branches and compatibility code and qualify a
+  cleaned current-only package. Keep only the direct `psql_bm25s` to II42
+  migration boundary. Elm and macOS then rebuild directly with that package;
+  they do not delay the Shadow source cleanup.
+- [ ] Remove per-host candidate names and temporary run artifacts after each
+  host's stable-name matrix passes.
 - [ ] Record the package fingerprint, per-host generation identities, complete
   performance matrix, and cleanup evidence in release evidence.
 
@@ -3076,9 +3080,9 @@ The transition-removal inventory is deliberately narrow:
 
 | State | Current authority | CQ-8 action |
 | --- | --- | --- |
-| Scope codec v2-v4 readers | `ii42_scope_header_deserialize()` accepts v2-v5; only v5 is maintenance-current | Remove the v2-v4 constants, decoder branches, and synthetic compatibility fixtures only after Shadow, Elm, and the declared macOS product catalogs all report current v5 scope objects and pass the same-generation matrix. |
-| Accelerator policies 5 and 6 | Policy 7 is publication-current; policies 5 and 6 remain query-readable and maintenance-stale | Remove the old policy constants and queryability branches after every declared product index reports policy 7 and a ready current accelerator. |
-| Fixed 32-extent term directory | Current writers support up to 64 extents and compact each COW leaf to its actual maximum; readers still accept the former fixed 32-extent shape | Remove only the synthetic fixed-width compatibility contract after every product root has been rebuilt by the current writer. Preserve variable-width current leaves, including a legitimate current leaf whose actual maximum happens to be 32. |
+| Scope codec v2-v4 readers | `ii42_scope_header_deserialize()` accepts v2-v5; only v5 is maintenance-current | Remove the v2-v4 constants, decoder branches, and synthetic compatibility fixtures after Shadow reports current v5 scope objects and passes the same-generation matrix. Elm and macOS subsequently rebuild with the cleaned current-only package. |
+| Accelerator policies 5 and 6 | Policy 7 is publication-current; policies 5 and 6 remain query-readable and maintenance-stale | Remove the old policy constants and queryability branches after every declared Shadow product index reports policy 7 and a ready current accelerator. |
+| Fixed 32-extent term directory | Current writers support up to 64 extents and compact each COW leaf to its actual maximum; readers still accept the former fixed 32-extent shape | Remove only the synthetic fixed-width compatibility contract after every Shadow product root has been rebuilt by the current writer. Preserve variable-width current leaves, including a legitimate current leaf whose actual maximum happens to be 32. |
 | Candidate and rollback roots | The dedicated promotion tool owns atomic stable/rollback naming | Remove candidate names and temporary run artifacts only after the stable-name matrix passes; retain one rollback root until finalization evidence is recorded. |
 | Product SQL catalogs | One coherent current install SQL and binary define the product catalog | Recreate the declared product catalogs from the qualified package. Do not add beta-to-beta upgrade SQL or parser fallback for catalog drift. |
 | Direct migration boundary | Existing `psql_bm25s` data may be rebuilt as a current II42 index | Preserve this one supported migration boundary and its documentation; it does not imply support for intermediate II42 formats. |
@@ -3101,14 +3105,18 @@ objects remain query-readable during convergence, but report `stale_scope` and
 cannot pass the release matrix. This read is bounded to one header and does not
 scan the relation or create a second lifecycle.
 
-Removal is a post-convergence source change, not part of host repair. Before
-deleting any reader branch, release evidence must contain the installed package
-fingerprint, catalog function inventory, stable generation identity, scope
-version, accelerator freshness, and passing `c1/c4/c8` matrix for every declared
-product host. The current-only package must then pass a fresh build, codec tests,
-the complete mutable lifecycle, restart, physical replication, and package
-smoke. This prevents a clean source tree from hiding a deployment that still
-depends on an intermediate format.
+Removal is a post-Shadow-convergence source change, not part of the active host
+repair. Before deleting any reader branch, Shadow release evidence must contain
+the installed package fingerprint, catalog function inventory, stable
+generation identity, scope version, accelerator freshness, and passing
+`c1/c4/c8` matrix for every declared Shadow product root. The cleaned
+current-only package must then pass a fresh build, codec tests, the complete
+mutable lifecycle, restart, physical replication, and package smoke. Elm and
+macOS are migrated afterward by rebuilding directly with that package, so no
+intermediate reader remains solely to support their transition. This prevents
+a clean source tree from hiding a Shadow deployment that still depends on an
+intermediate format without making slower secondary-host rollout a prerequisite
+for source convergence.
 
 Elm also predates the current Commons PubMed filter schema. Shadow already has
 the three generated partial-date columns, their two B-tree indexes, and a
