@@ -186,6 +186,49 @@ def test_extension_catalog_contract_fails_closed(monkeypatch):
         raise AssertionError('incomplete extension catalog passed preflight')
 
 
+def test_extension_module_authority_requires_current_libdir(monkeypatch):
+    runner = load_runner()
+    statements = []
+
+    monkeypatch.setattr(
+        runner,
+        'psql',
+        lambda _db, sql, timeout=None: (
+            statements.append(sql) or '["$libdir/ii42"]',
+            0.0,
+        ),
+    )
+
+    runner.require_extension_module_authority('postgres')
+
+    assert 'procedure.probin' in statements[0]
+    assert "language.lanname = 'c'" in statements[0]
+    assert "dependency.deptype = 'e'" in statements[0]
+
+
+@pytest.mark.parametrize(
+    'paths',
+    [
+        '[]',
+        '["/opt/ii42-old/lib/ii42"]',
+        '["$libdir/ii42", "/opt/ii42-old/lib/ii42"]',
+    ],
+)
+def test_extension_module_authority_rejects_stale_paths(
+    monkeypatch,
+    paths,
+):
+    runner = load_runner()
+    monkeypatch.setattr(
+        runner,
+        'psql',
+        lambda *_args, **_kwargs: (paths, 0.0),
+    )
+
+    with pytest.raises(RuntimeError, match='C-module authority'):
+        runner.require_extension_module_authority('postgres')
+
+
 def test_ready_check_requires_catalog_and_current_generation(monkeypatch):
     runner = load_runner()
     statements = []

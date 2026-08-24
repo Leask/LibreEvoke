@@ -554,6 +554,43 @@ FROM resolved;
         )
 
 
+def require_extension_module_authority(db):
+    sql = """
+WITH extension_object AS (
+    SELECT oid
+    FROM pg_catalog.pg_extension
+    WHERE extname = 'ii42'
+), c_modules AS (
+    SELECT DISTINCT procedure.probin
+    FROM extension_object
+    JOIN pg_catalog.pg_depend AS dependency
+      ON dependency.refclassid = 'pg_catalog.pg_extension'::regclass
+     AND dependency.refobjid = extension_object.oid
+     AND dependency.classid = 'pg_catalog.pg_proc'::regclass
+     AND dependency.deptype = 'e'
+    JOIN pg_catalog.pg_proc AS procedure
+      ON procedure.oid = dependency.objid
+    JOIN pg_catalog.pg_language AS language
+      ON language.oid = procedure.prolang
+    WHERE language.lanname = 'c'
+)
+SELECT COALESCE(
+    pg_catalog.json_agg(c_modules.probin ORDER BY c_modules.probin)::text,
+    '[]'
+)
+FROM c_modules;
+"""
+    value, _ = psql(db, sql)
+    paths = json.loads(value)
+    if paths != ['$libdir/ii42']:
+        raise RuntimeError(
+            'ii42 extension catalog has stale or mixed C-module authority; '
+            f'expected ["$libdir/ii42"], got {paths}. Install one coherent '
+            'package and recreate the current extension catalog before '
+            'rebuilding indexes.'
+        )
+
+
 def reconcile_extension_catalog(db, extension_schema_name):
     state = extension_version_state(db)
     if state['installed'] != state['default']:
@@ -563,6 +600,7 @@ def reconcile_extension_catalog(db, extension_schema_name):
             '--refresh-extension after preserving the source tables'
         )
     require_extension_catalog(db, extension_schema_name)
+    require_extension_module_authority(db)
     return state
 
 
