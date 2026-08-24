@@ -103,6 +103,19 @@ def test_matrix_uses_exact_subset_filter_contract() -> None:
     assert 'unnest(source.categories)' in category.planner_sql
 
 
+def test_result_validation_treats_null_predicates_as_violations() -> None:
+    module = load_module()
+    case = module.timed_search_case(
+        name='null_safe_filter',
+        search_sql='ii42_search(1::regclass, \'query\', 10)',
+        table_name='commons.data_pubmed',
+        violation_sql='source.publish_date < 20240101',
+        expected_max_ms=100.0,
+    )
+
+    assert '(source.publish_date < 20240101) IS NOT FALSE' in case.sql
+
+
 def test_serial_matrix_covers_representative_rank_oracles() -> None:
     module = load_module()
     cases = module.build_cases(

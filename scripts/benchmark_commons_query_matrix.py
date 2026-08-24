@@ -336,7 +336,9 @@ def timed_search_case(
         summary_sql = f"""
         SELECT
             count(*)::bigint AS hits,
-            count(*) FILTER (WHERE {violation_sql})::bigint AS violations,
+            count(*) FILTER (
+                WHERE ({violation_sql}) IS NOT FALSE
+            )::bigint AS violations,
             {hit_signature_sql('h')} AS hit_signature
         FROM hits AS h
         JOIN {table_name} AS source ON source.ctid = h.ctid
