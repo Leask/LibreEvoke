@@ -2949,6 +2949,23 @@ result gates. The CQ-3E build remains bound to its recorded `9a28a2e7`
 artifact; no C source changed between that build and `98bb9661`, while the
 later commits tighten qualification, migration, and test contracts.
 
+A fresh read-only product-catalog inventory on 2026-08-24 records the exact
+remaining CQ-8 boundary:
+
+| Host and catalog | Runtime API | Current trace | Current catalog contract | II42 roots | Required action |
+| --- | ---: | --- | --- | ---: | --- |
+| Shadow `ii_dev` | 26 | present | absent | 14 | Finish CQ-3E, then install the qualified ORT 1.29 package and recreate the declared product catalog and roots. |
+| Elm `ii_dev` | 26 | absent | absent | 12 | Recreate from the same qualified package only after Shadow promotion passes. |
+| macOS `ii_dev` | 29 | absent | absent | 0 | Recreate the empty product catalog from the installed current package. |
+| macOS `postgres` | 29 | absent | absent | 19 | Retain as research data outside automatic CQ-8 migration unless explicitly promoted to product scope. |
+
+The Shadow staging directory now contains the exact `98bb9661` Linux archive
+and its complete maturity report under
+`/data/ii42-builds/releases/98bb9661/`; their SHA-256 values match the
+qualified artifacts above. They are staged only. The production binary,
+catalog, and indexes remain unchanged while CQ-3E runs in its isolated
+PostgreSQL instance.
+
 The destructive rebuild runner now also reads the sole pinned runtime version
 from `packaging/onnxruntime.version` and requires both the matching compile-time
 ORT API and the matching linked runtime probe before touching a semantic index.
