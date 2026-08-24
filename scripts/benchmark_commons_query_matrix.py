@@ -1470,9 +1470,6 @@ def evaluate_planner_health(environment: dict[str, Any]) -> dict[str, Any]:
             reltuples = stats.get('reltuples')
             if not isinstance(reltuples, (int, float)) or reltuples < 0:
                 reasons.append(f'{table_name} cardinality is unknown')
-            if (stats.get('last_analyze') is None and
-                    stats.get('last_autoanalyze') is None):
-                reasons.append(f'{table_name} has no analyze evidence')
 
         observed_columns = (
             set(filter_stats.get(table_name, []))

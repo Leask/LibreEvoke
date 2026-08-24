@@ -1672,12 +1672,15 @@ incompatible column. Matrix contract v4 makes this schema check mandatory for
 promotion and post-swap finalization.
 
 The Commons matrix now also fails planner qualification when autovacuum or
-`track_counts` is disabled, a declared filter table has unknown cardinality or
-no analyze evidence, or any declared filter column lacks `pg_stats`. The plan
-capture remains descriptive rather than requiring one brittle node or index
-name: broad predicates may legitimately select a sequential scan. This turns
-CQ-5 into an environment gate without confusing planner support with scorer
-correctness.
+`track_counts` is disabled, a declared filter table has unknown cardinality,
+or any declared filter column lacks persistent `pg_stats`. The
+`last_analyze`/`last_autoanalyze` activity timestamps remain diagnostic only:
+PostgreSQL can reset them at restart while retaining `pg_class.reltuples` and
+the `pg_statistic` catalog used by the planner. Requiring those timestamps
+would therefore make a healthy restart fail CQ-5. The plan capture remains
+descriptive rather than requiring one brittle node or index name: broad
+predicates may legitimately select a sequential scan. This turns CQ-5 into an
+environment gate without confusing planner support with scorer correctness.
 
 For the required before/after audit, `--plans-only` captures the same catalog,
 generation, statistics, residency, and `EXPLAIN` payloads without executing a

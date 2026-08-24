@@ -461,7 +461,7 @@ def test_environment_records_planner_health(monkeypatch) -> None:
             'table_stats': {
                 table_name: {
                     'reltuples': 100.0,
-                    'last_analyze': '2026-08-22T00:00:00Z',
+                    'last_analyze': None,
                     'last_autoanalyze': None,
                 }
                 for table_name in module.REQUIRED_FILTER_STATS
@@ -575,7 +575,6 @@ def test_planner_health_rejects_disabled_maintenance_and_missing_stats() -> None
         'autovacuum is not on',
         'data_arxiv missing pg_stats columns: categories',
         'data_pubmed cardinality is unknown',
-        'data_pubmed has no analyze evidence',
     ]
 
 
