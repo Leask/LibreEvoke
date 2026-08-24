@@ -9,6 +9,7 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -251,21 +252,20 @@ def parse_vmmap_bytes(value: str) -> int:
     return int(float(match.group(1)) * multipliers[match.group(2)])
 
 
-def process_private_memory(pid: int) -> dict[str, Any]:
-    result = run(['vmmap', '-wide', str(pid)])
+def parse_vmmap_private_memory(text: str) -> dict[str, Any]:
     footprint_match = re.search(
         r'^Physical footprint:\s+([^\s]+)$',
-        result.stdout,
+        text,
         re.MULTILINE,
     )
     if footprint_match is None:
         raise RuntimeError('vmmap did not report a physical footprint')
 
-    malloc_section = result.stdout.rfind('\nMALLOC ZONE')
+    malloc_section = text.rfind('\nMALLOC ZONE')
     if malloc_section < 0:
         raise RuntimeError('vmmap did not report malloc-zone ownership')
     malloc_allocated = None
-    for line in result.stdout[malloc_section:].splitlines():
+    for line in text[malloc_section:].splitlines():
         fields = line.split()
         if fields and fields[0] == 'TOTAL' and len(fields) >= 7:
             malloc_allocated = parse_vmmap_bytes(fields[6])
@@ -282,7 +282,7 @@ def process_private_memory(pid: int) -> dict[str, Any]:
         r'\[\s*([^\s]+)\s+([^\s]+)\s+([^\s]+)\s+'
         r'([^\s]+)\]\s+([rwx-]+)/[rwx-]+\s+SM=([A-Z/]+)',
     )
-    for line in result.stdout.splitlines():
+    for line in text.splitlines():
         match = region_pattern.match(line)
         if match is None:
             continue
@@ -306,6 +306,13 @@ def process_private_memory(pid: int) -> dict[str, Any]:
         )
 
     return {
+        'observer': 'darwin_vmmap',
+        'capabilities': {
+            'allocator_empty': True,
+            'malloc_allocated': True,
+            'physical_footprint': True,
+            'private_writable': True,
+        },
         'physical_footprint_bytes': parse_vmmap_bytes(
             footprint_match.group(1),
         ),
@@ -315,6 +322,133 @@ def process_private_memory(pid: int) -> dict[str, Any]:
         'allocator_empty_bytes': allocator_empty,
         'private_writable_by_region_bytes': private_writable_by_region,
     }
+
+
+def parse_proc_kb_fields(text: str) -> dict[str, int]:
+    fields: dict[str, int] = {}
+    for line in text.splitlines():
+        match = re.fullmatch(r'([A-Za-z_]+):\s+([0-9]+)\s+kB', line)
+        if match is not None:
+            fields[match.group(1)] = int(match.group(2)) * 1024
+    return fields
+
+
+def parse_proc_private_memory(
+    smaps_text: str,
+    rollup_text: str | None,
+) -> dict[str, Any]:
+    header_pattern = re.compile(
+        r'^([0-9a-f]+)-([0-9a-f]+)\s+'
+        r'([rwxps-]{4})\s+[0-9a-f]+\s+\S+\s+\d+\s*(.*)$',
+        re.IGNORECASE,
+    )
+    private_writable = 0
+    private_writable_by_region: dict[str, int] = {}
+    pss_from_mappings = 0
+    current_permissions: str | None = None
+    current_region = '[anonymous]'
+    current_fields: dict[str, int] = {}
+
+    def finish_mapping() -> None:
+        nonlocal private_writable, pss_from_mappings
+        if current_permissions is None:
+            return
+        pss_from_mappings += current_fields.get('Pss', 0)
+        if (
+            'w' not in current_permissions or
+            not current_permissions.endswith('p')
+        ):
+            return
+        private_bytes = sum(
+            current_fields.get(name, 0)
+            for name in (
+                'Private_Clean',
+                'Private_Dirty',
+                'Private_Hugetlb',
+            )
+        )
+        private_writable += private_bytes
+        if private_bytes > 0:
+            private_writable_by_region[current_region] = (
+                private_writable_by_region.get(current_region, 0) +
+                private_bytes
+            )
+
+    for line in smaps_text.splitlines():
+        header = header_pattern.fullmatch(line)
+        if header is not None:
+            finish_mapping()
+            current_permissions = header.group(3)
+            current_region = header.group(4).strip() or '[anonymous]'
+            current_fields = {}
+            continue
+        field = re.fullmatch(
+            r'([A-Za-z_]+):\s+([0-9]+)\s+kB',
+            line,
+        )
+        if field is not None and current_permissions is not None:
+            current_fields[field.group(1)] = int(field.group(2)) * 1024
+    finish_mapping()
+
+    rollup_fields = (
+        parse_proc_kb_fields(rollup_text)
+        if rollup_text is not None
+        else {}
+    )
+    physical_footprint = rollup_fields.get('Pss', pss_from_mappings)
+    return {
+        'observer': 'linux_proc_smaps',
+        'capabilities': {
+            'allocator_empty': False,
+            'malloc_allocated': False,
+            'physical_footprint': True,
+            'private_writable': True,
+        },
+        # PSS is the process's proportional resident ownership on Linux.
+        'physical_footprint_bytes': physical_footprint,
+        'malloc_allocated_bytes': None,
+        'private_writable_bytes': private_writable,
+        'private_live_writable_bytes': private_writable,
+        'allocator_empty_bytes': None,
+        'private_writable_by_region_bytes': private_writable_by_region,
+    }
+
+
+def process_private_memory(pid: int) -> dict[str, Any]:
+    if sys.platform == 'darwin':
+        result = run(['vmmap', '-wide', str(pid)])
+        return parse_vmmap_private_memory(result.stdout)
+    if sys.platform.startswith('linux'):
+        proc_root = Path('/proc') / str(pid)
+        smaps_text = (proc_root / 'smaps').read_text(encoding='utf-8')
+        rollup_path = proc_root / 'smaps_rollup'
+        rollup_text = (
+            rollup_path.read_text(encoding='utf-8')
+            if rollup_path.exists()
+            else None
+        )
+        return parse_proc_private_memory(smaps_text, rollup_text)
+    raise RuntimeError(
+        f'unsupported private-memory observer platform: {sys.platform}',
+    )
+
+
+def nonnegative_growth(
+    after: int | None,
+    before: int | None,
+) -> int | None:
+    if after is None or before is None:
+        return None
+    return max(0, after - before)
+
+
+def scaled_growth(
+    large: int | None,
+    small: int | None,
+) -> int | None:
+    if large is None or small is None:
+        return None
+    return max(0, large - small)
 
 
 def backend_context_bytes(
@@ -490,9 +624,25 @@ def observe_index(
             raise AssertionError(
                 f'{index_name} has no exact shared root marker: {state}',
             )
+        observers = {
+            private_before['observer'],
+            private_first['observer'],
+            private_after['observer'],
+        }
+        capabilities = {
+            tuple(sorted(private_before['capabilities'].items())),
+            tuple(sorted(private_first['capabilities'].items())),
+            tuple(sorted(private_after['capabilities'].items())),
+        }
+        if len(observers) != 1 or len(capabilities) != 1:
+            raise AssertionError(
+                'private-memory observer changed during measurement',
+            )
         return {
             'index': index_name,
             'query_path': query_path,
+            'private_memory_observer': observers.pop(),
+            'private_memory_capabilities': dict(capabilities.pop()),
             'rows': state['generation']['docs'],
             'relation_bytes': state['generation']['payload_capacity_bytes'],
             'shared_expected_bytes': (
@@ -515,9 +665,8 @@ def observe_index(
             'physical_footprint_after_bytes': (
                 private_after['physical_footprint_bytes']
             ),
-            'physical_footprint_growth_bytes': max(
-                0,
-                private_after['physical_footprint_bytes'] -
+            'physical_footprint_growth_bytes': nonnegative_growth(
+                private_after['physical_footprint_bytes'],
                 private_before['physical_footprint_bytes'],
             ),
             'malloc_allocated_before_bytes': (
@@ -529,9 +678,8 @@ def observe_index(
             'malloc_allocated_after_bytes': (
                 private_after['malloc_allocated_bytes']
             ),
-            'malloc_allocated_growth_bytes': max(
-                0,
-                private_after['malloc_allocated_bytes'] -
+            'malloc_allocated_growth_bytes': nonnegative_growth(
+                private_after['malloc_allocated_bytes'],
                 private_before['malloc_allocated_bytes'],
             ),
             'private_writable_before_bytes': (
@@ -543,9 +691,8 @@ def observe_index(
             'private_writable_after_bytes': (
                 private_after['private_writable_bytes']
             ),
-            'private_writable_growth_bytes': max(
-                0,
-                private_after['private_writable_bytes'] -
+            'private_writable_growth_bytes': nonnegative_growth(
+                private_after['private_writable_bytes'],
                 private_before['private_writable_bytes'],
             ),
             'private_live_writable_before_bytes': (
@@ -557,9 +704,8 @@ def observe_index(
             'private_live_writable_after_bytes': (
                 private_after['private_live_writable_bytes']
             ),
-            'private_live_writable_growth_bytes': max(
-                0,
-                private_after['private_live_writable_bytes'] -
+            'private_live_writable_growth_bytes': nonnegative_growth(
+                private_after['private_live_writable_bytes'],
                 private_before['private_live_writable_bytes'],
             ),
             'allocator_empty_before_bytes': (
@@ -571,9 +717,8 @@ def observe_index(
             'allocator_empty_after_bytes': (
                 private_after['allocator_empty_bytes']
             ),
-            'allocator_empty_growth_bytes': max(
-                0,
-                private_after['allocator_empty_bytes'] -
+            'allocator_empty_growth_bytes': nonnegative_growth(
+                private_after['allocator_empty_bytes'],
                 private_before['allocator_empty_bytes'],
             ),
             'private_writable_before_by_region_bytes': (
@@ -589,14 +734,12 @@ def observe_index(
                 0,
                 context_after - context_before,
             ),
-            'repeat_private_live_growth_bytes': max(
-                0,
-                private_after['private_live_writable_bytes'] -
+            'repeat_private_live_growth_bytes': nonnegative_growth(
+                private_after['private_live_writable_bytes'],
                 private_first['private_live_writable_bytes'],
             ),
-            'repeat_malloc_growth_bytes': max(
-                0,
-                private_after['malloc_allocated_bytes'] -
+            'repeat_malloc_growth_bytes': nonnegative_growth(
+                private_after['malloc_allocated_bytes'],
                 private_first['malloc_allocated_bytes'],
             ),
             'repeat_context_growth_bytes': max(
@@ -668,34 +811,39 @@ def main() -> int:
             large['ii42_context_growth_bytes'] -
             small['ii42_context_growth_bytes'],
         )
-        scaled_footprint = max(
-            0,
-            large['physical_footprint_growth_bytes'] -
+        scaled_footprint = scaled_growth(
+            large['physical_footprint_growth_bytes'],
             small['physical_footprint_growth_bytes'],
         )
-        scaled_malloc = max(
-            0,
-            large['malloc_allocated_growth_bytes'] -
+        scaled_malloc = scaled_growth(
+            large['malloc_allocated_growth_bytes'],
             small['malloc_allocated_growth_bytes'],
         )
-        scaled_private_writable = max(
-            0,
-            large['private_writable_growth_bytes'] -
+        scaled_private_writable = scaled_growth(
+            large['private_writable_growth_bytes'],
             small['private_writable_growth_bytes'],
         )
-        scaled_private_live_writable = max(
-            0,
-            large['private_live_writable_growth_bytes'] -
+        scaled_private_live_writable = scaled_growth(
+            large['private_live_writable_growth_bytes'],
             small['private_live_writable_growth_bytes'],
         )
-        scaled_allocator_empty = max(
-            0,
-            large['allocator_empty_growth_bytes'] -
+        scaled_allocator_empty = scaled_growth(
+            large['allocator_empty_growth_bytes'],
             small['allocator_empty_growth_bytes'],
+        )
+        private_gate_available = (
+            scaled_private_live_writable is not None and
+            small['repeat_private_live_growth_bytes'] is not None and
+            large['repeat_private_live_growth_bytes'] is not None
+        )
+        malloc_gate_available = (
+            scaled_malloc is not None and
+            small['repeat_malloc_growth_bytes'] is not None and
+            large['repeat_malloc_growth_bytes'] is not None
         )
         passed = (
             scaled_context <= args.max_index_scaled_private_bytes and
-            scaled_malloc <= args.max_index_scaled_private_bytes and
+            private_gate_available and
             scaled_private_live_writable <= (
                 args.max_index_scaled_private_bytes
             ) and
@@ -704,12 +852,16 @@ def main() -> int:
             ) and
             large['repeat_private_live_growth_bytes'] <= (
                 args.max_index_scaled_private_bytes
-            ) and
-            small['repeat_malloc_growth_bytes'] <= (
-                args.max_index_scaled_private_bytes
-            ) and
-            large['repeat_malloc_growth_bytes'] <= (
-                args.max_index_scaled_private_bytes
+            ) and (
+                not malloc_gate_available or (
+                    scaled_malloc <= args.max_index_scaled_private_bytes and
+                    small['repeat_malloc_growth_bytes'] <= (
+                        args.max_index_scaled_private_bytes
+                    ) and
+                    large['repeat_malloc_growth_bytes'] <= (
+                        args.max_index_scaled_private_bytes
+                    )
+                )
             )
         )
         output.update({
@@ -729,6 +881,8 @@ def main() -> int:
             'rss_is_observational_only': True,
             'physical_footprint_is_observational_only': True,
             'allocator_empty_is_observational_only': True,
+            'private_writable_gate_applied': private_gate_available,
+            'malloc_allocated_gate_applied': malloc_gate_available,
             'max_index_scaled_private_bytes': (
                 args.max_index_scaled_private_bytes
             ),

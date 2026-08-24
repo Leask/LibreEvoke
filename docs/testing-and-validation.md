@@ -143,6 +143,12 @@ Acceptance requires:
 - bounded backend private memory and worker-owned model sessions;
 - storage plateau for a fixed live set after reader-safe reclamation.
 
+The backend-memory gate uses allocator-zone and private-writable ownership from
+`vmmap` on macOS. On Linux it uses PSS from `smaps_rollup` as an observational
+resident metric and counts only writable private mappings from `smaps` for the
+hard ownership gate. Linux does not expose the macOS allocator-zone split, so
+that unavailable metric remains explicit rather than being reported as zero.
+
 Cache clear, eviction, and cold warmup may change latency only. Disposable
 residency is never correctness evidence.
 
