@@ -67,7 +67,14 @@ def test_memory_qualification_accepts_bounded_rss_without_swap() -> None:
     )
 
     assert observed == {
+        'peak_backend_rss_bytes': 768 * 1024 * 1024,
+        'peak_backend_swap_bytes': 0,
+        'peak_family_hwm_bytes': None,
+        'peak_family_private_bytes': None,
+        'peak_family_pss_bytes': None,
+        'peak_family_swap_bytes': None,
         'peak_rss_bytes': 768 * 1024 * 1024,
+        'peak_runtime_worker_hwm_bytes': None,
         'peak_swap_bytes': 0,
     }
     assert errors == []
@@ -86,7 +93,14 @@ def test_memory_qualification_rejects_rss_or_swap_over_limit() -> None:
     )
 
     assert observed == {
+        'peak_backend_rss_bytes': 2 * 1024 * 1024 * 1024,
+        'peak_backend_swap_bytes': 4096,
+        'peak_family_hwm_bytes': None,
+        'peak_family_private_bytes': None,
+        'peak_family_pss_bytes': None,
+        'peak_family_swap_bytes': None,
         'peak_rss_bytes': 2 * 1024 * 1024 * 1024,
+        'peak_runtime_worker_hwm_bytes': None,
         'peak_swap_bytes': 4096,
     }
     assert errors == [
@@ -100,10 +114,105 @@ def test_memory_qualification_rejects_missing_telemetry() -> None:
     observed, errors = MODULE.memory_qualification({}, 1024, 0)
 
     assert observed == {
+        'peak_backend_rss_bytes': None,
+        'peak_backend_swap_bytes': None,
+        'peak_family_hwm_bytes': None,
+        'peak_family_private_bytes': None,
+        'peak_family_pss_bytes': None,
+        'peak_family_swap_bytes': None,
         'peak_rss_bytes': None,
+        'peak_runtime_worker_hwm_bytes': None,
         'peak_swap_bytes': None,
     }
     assert errors == [
         'full rebuild RSS telemetry is missing',
         'full rebuild swap telemetry is missing',
+    ]
+
+
+def test_process_family_memory_accounts_runtime_worker_footprint() -> None:
+    family = MODULE.aggregate_process_family_memory([
+        (
+            'postgres: postmaster',
+            {
+                'status_VmHWM_bytes': 120,
+                'status_VmRSS_bytes': 100,
+                'status_VmSwap_bytes': 0,
+                'smaps_Pss_bytes': 80,
+                'smaps_Private_Clean_bytes': 10,
+                'smaps_Private_Dirty_bytes': 50,
+            },
+        ),
+        (
+            'postgres: ii42 runtime service 2',
+            {
+                'status_VmHWM_bytes': 800,
+                'status_VmRSS_bytes': 700,
+                'status_VmSwap_bytes': 5,
+                'smaps_Pss_bytes': 650,
+                'smaps_Private_Clean_bytes': 20,
+                'smaps_Private_Dirty_bytes': 600,
+            },
+        ),
+    ])
+
+    assert family == {
+        'family_MaxProcessHwm_bytes': 800,
+        'family_Private_bytes': 680,
+        'family_Pss_bytes': 730,
+        'family_Rss_bytes': 800,
+        'family_Swap_bytes': 5,
+        'family_process_count': 2,
+        'runtime_worker_Hwm_bytes': 800,
+        'runtime_worker_Pss_bytes': 650,
+        'runtime_worker_Rss_bytes': 700,
+        'runtime_worker_Swap_bytes': 5,
+    }
+
+
+def test_memory_qualification_uses_process_family_peak() -> None:
+    observed, errors = MODULE.memory_qualification(
+        {
+            'ii42 build: heap scan': {
+                'status_VmHWM_bytes': 200,
+                'status_VmSwap_bytes': 0,
+            },
+        },
+        700,
+        0,
+        {
+            'ii42 build: heap scan': {
+                'family_MaxProcessHwm_bytes': 800,
+                'family_Private_bytes': 680,
+                'family_Pss_bytes': 730,
+                'family_Swap_bytes': 0,
+                'runtime_worker_Hwm_bytes': 800,
+            },
+        },
+    )
+
+    assert observed['peak_backend_rss_bytes'] == 200
+    assert observed['peak_family_pss_bytes'] == 730
+    assert observed['peak_runtime_worker_hwm_bytes'] == 800
+    assert observed['peak_rss_bytes'] == 800
+    assert errors == [
+        'full rebuild peak RSS exceeds limit: 800 > 700 bytes',
+    ]
+
+
+def test_memory_qualification_requires_family_pss_when_requested() -> None:
+    _, errors = MODULE.memory_qualification(
+        {
+            'ii42 build: heap scan': {
+                'status_VmHWM_bytes': 200,
+                'status_VmSwap_bytes': 0,
+            },
+        },
+        700,
+        0,
+        {},
+    )
+
+    assert errors == [
+        'full rebuild process-family PSS telemetry is missing',
     ]

@@ -38,8 +38,8 @@ DEFAULT_MAX_SWAP_MIB = 0
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            'Run one PostgreSQL rebuild statement and record backend RSS '
-            'peaks by II42 build phase.'
+            'Run one PostgreSQL rebuild statement and record backend and '
+            'PostgreSQL process-family memory peaks by II42 build phase.'
         ),
     )
     parser.add_argument('--psql', type=Path, default=Path('psql'))
@@ -110,6 +110,113 @@ def process_memory(pid: int) -> dict[str, int]:
     return values
 
 
+def process_parent_pid(pid: int) -> int | None:
+    try:
+        lines = (Path('/proc') / str(pid) / 'status').read_text(
+            encoding='utf-8'
+        ).splitlines()
+    except (FileNotFoundError, PermissionError, ProcessLookupError):
+        return None
+    for line in lines:
+        name, separator, raw_value = line.partition(':')
+        if separator and name == 'PPid':
+            fields = raw_value.split()
+            if fields and fields[0].isdigit():
+                return int(fields[0])
+    return None
+
+
+def process_label(pid: int) -> str:
+    root = Path('/proc') / str(pid)
+    try:
+        raw = (root / 'cmdline').read_bytes().split(b'\0', 1)[0]
+        if raw:
+            return raw.decode('utf-8', errors='replace')
+        return (root / 'comm').read_text(encoding='utf-8').strip()
+    except (FileNotFoundError, PermissionError, ProcessLookupError):
+        return ''
+
+
+def process_family_pids(anchor_pid: int) -> list[int]:
+    postmaster_pid = process_parent_pid(anchor_pid)
+    if postmaster_pid is None or postmaster_pid <= 1:
+        return [anchor_pid]
+    children_path = (
+        Path('/proc')
+        / str(postmaster_pid)
+        / 'task'
+        / str(postmaster_pid)
+        / 'children'
+    )
+    try:
+        child_fields = children_path.read_text(encoding='utf-8').split()
+    except (FileNotFoundError, PermissionError, ProcessLookupError):
+        child_fields = []
+    child_pids = [
+        int(value)
+        for value in child_fields
+        if value.isdigit()
+    ]
+    return sorted({postmaster_pid, anchor_pid, *child_pids})
+
+
+def aggregate_process_family_memory(
+    processes: list[tuple[str, dict[str, int]]],
+) -> dict[str, int]:
+    aggregate = {
+        'family_MaxProcessHwm_bytes': 0,
+        'family_Private_bytes': 0,
+        'family_Pss_bytes': 0,
+        'family_Rss_bytes': 0,
+        'family_Swap_bytes': 0,
+        'family_process_count': len(processes),
+        'runtime_worker_Hwm_bytes': 0,
+        'runtime_worker_Pss_bytes': 0,
+        'runtime_worker_Rss_bytes': 0,
+        'runtime_worker_Swap_bytes': 0,
+    }
+    for label, memory in processes:
+        hwm = memory.get('status_VmHWM_bytes', 0)
+        rss = memory.get(
+            'status_VmRSS_bytes',
+            memory.get('smaps_Rss_bytes', 0),
+        )
+        pss = memory.get('smaps_Pss_bytes', 0)
+        private = memory.get('smaps_Private_Clean_bytes', 0) + memory.get(
+            'smaps_Private_Dirty_bytes',
+            0,
+        )
+        swap = max(
+            memory.get('status_VmSwap_bytes', 0),
+            memory.get('smaps_Swap_bytes', 0),
+        )
+        aggregate['family_MaxProcessHwm_bytes'] = max(
+            aggregate['family_MaxProcessHwm_bytes'],
+            hwm,
+        )
+        aggregate['family_Rss_bytes'] += rss
+        aggregate['family_Pss_bytes'] += pss
+        aggregate['family_Private_bytes'] += private
+        aggregate['family_Swap_bytes'] += swap
+        if 'ii42 runtime service' in label:
+            aggregate['runtime_worker_Hwm_bytes'] = max(
+                aggregate['runtime_worker_Hwm_bytes'],
+                hwm,
+            )
+            aggregate['runtime_worker_Rss_bytes'] += rss
+            aggregate['runtime_worker_Pss_bytes'] += pss
+            aggregate['runtime_worker_Swap_bytes'] += swap
+    return aggregate
+
+
+def process_family_memory(anchor_pid: int) -> dict[str, int]:
+    processes = [
+        (process_label(pid), process_memory(pid))
+        for pid in process_family_pids(anchor_pid)
+    ]
+    return aggregate_process_family_memory(processes)
+
+
 def phase_name(activity: dict[str, Any]) -> str:
     query = str(activity.get('query') or '')
     if query.startswith('ii42 build:'):
@@ -159,6 +266,7 @@ def fetch_activity(
             '''
             SELECT
                 activity.pid,
+                EXTRACT(EPOCH FROM activity.backend_start)::float8,
                 activity.state,
                 activity.query,
                 activity.wait_event_type,
@@ -183,6 +291,7 @@ def fetch_activity(
         return None
     keys = (
         'pid',
+        'backend_started_unix',
         'state',
         'query',
         'wait_event_type',
@@ -266,20 +375,74 @@ def memory_qualification(
     peaks: dict[str, dict[str, int]],
     max_rss_bytes: int,
     max_swap_bytes: int,
+    family_peaks: dict[str, dict[str, int]] | None = None,
 ) -> tuple[dict[str, int | None], list[str]]:
-    peak_rss = peak_memory_metric(
+    peak_backend_rss = peak_memory_metric(
         peaks,
         ('status_VmHWM_bytes', 'smaps_Rss_bytes'),
     )
-    peak_swap = peak_memory_metric(
+    peak_backend_swap = peak_memory_metric(
         peaks,
         ('status_VmSwap_bytes', 'smaps_Swap_bytes'),
     )
+    peak_family_pss = None
+    peak_family_private = None
+    peak_family_hwm = None
+    peak_runtime_worker_hwm = None
+    peak_family_swap = None
+    if family_peaks is not None:
+        peak_family_pss = peak_memory_metric(
+            family_peaks,
+            ('family_Pss_bytes',),
+        )
+        peak_family_private = peak_memory_metric(
+            family_peaks,
+            ('family_Private_bytes',),
+        )
+        peak_family_hwm = peak_memory_metric(
+            family_peaks,
+            ('family_MaxProcessHwm_bytes',),
+        )
+        peak_runtime_worker_hwm = peak_memory_metric(
+            family_peaks,
+            ('runtime_worker_Hwm_bytes',),
+        )
+        peak_family_swap = peak_memory_metric(
+            family_peaks,
+            ('family_Swap_bytes',),
+        )
+    rss_values = [
+        value
+        for value in (
+            peak_backend_rss,
+            peak_family_pss,
+            peak_family_private,
+            peak_family_hwm,
+            peak_runtime_worker_hwm,
+        )
+        if value is not None
+    ]
+    swap_values = [
+        value
+        for value in (peak_backend_swap, peak_family_swap)
+        if value is not None
+    ]
+    peak_rss = max(rss_values) if rss_values else None
+    peak_swap = max(swap_values) if swap_values else None
     observed = {
+        'peak_backend_rss_bytes': peak_backend_rss,
+        'peak_backend_swap_bytes': peak_backend_swap,
+        'peak_family_hwm_bytes': peak_family_hwm,
+        'peak_family_private_bytes': peak_family_private,
+        'peak_family_pss_bytes': peak_family_pss,
+        'peak_family_swap_bytes': peak_family_swap,
         'peak_rss_bytes': peak_rss,
+        'peak_runtime_worker_hwm_bytes': peak_runtime_worker_hwm,
         'peak_swap_bytes': peak_swap,
     }
     errors: list[str] = []
+    if family_peaks is not None and peak_family_pss is None:
+        errors.append('full rebuild process-family PSS telemetry is missing')
     if peak_rss is None:
         errors.append('full rebuild RSS telemetry is missing')
     elif peak_rss > max_rss_bytes:
@@ -344,6 +507,7 @@ def main() -> int:
             'max_rss_bytes': max_rss_bytes,
             'max_swap_bytes': max_swap_bytes,
         },
+        'family_phase_peaks': {},
         'phase_peaks': {},
         'port': args.port,
         'sample_count': 0,
@@ -378,7 +542,13 @@ def main() -> int:
                 pid = int(activity['pid'])
                 phase = phase_name(activity)
                 memory = process_memory(pid)
+                family_memory = process_family_memory(pid)
                 update_peaks(result['phase_peaks'], phase, memory)
+                update_peaks(
+                    result['family_phase_peaks'],
+                    phase,
+                    family_memory,
+                )
                 result['sample_count'] += 1
                 if phase != last_phase or now - last_record >= (
                     args.record_interval
@@ -389,6 +559,7 @@ def main() -> int:
                             now - result['started_unix'],
                             3,
                         ),
+                        'family_memory': family_memory,
                         'memory': memory,
                         'phase': phase,
                     })
@@ -417,6 +588,7 @@ def main() -> int:
             result['phase_peaks'],
             max_rss_bytes,
             max_swap_bytes,
+            result['family_phase_peaks'],
         )
         result['memory_observed'] = memory_observed
         errors.extend(memory_errors)
