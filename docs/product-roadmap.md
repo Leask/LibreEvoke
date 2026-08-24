@@ -2749,6 +2749,18 @@ passed 396 tests with one platform-specific skip, and the convergence
 inventory passed. CQ-3E remains open until the final process-family report,
 catalog state, and bit-exact postbuild fixture all pass.
 
+Commit `eb8302f2` adds the fail-closed CQ-3E finalizer used after that build.
+It independently revalidates both memory reports, binds their application,
+candidate-index, phase, and completion-time identities, re-reads baseline and
+candidate catalog state, and only then executes the tracked five-query
+rank/score equivalence SQL. It writes one combined qualification JSON and
+refuses to run equivalence when any evidence is incomplete. The deployed
+finalizer SHA-256 is
+`891463e600f5d9f25235caaa921246680bfd008e92e1a5e11dc0a973b5154949`;
+the local and Shadow equivalence SQL SHA-256 is
+`f74874deda4fd0238224f646a894018fc5f337a69b9c799d6f40788e5effb53f`.
+The complete Python suite passed 401 tests with one platform-specific skip.
+
 #### CQ-8: Roll out and remove transitional state
 
 - [ ] Repeat the staged-package and query matrix gates on Elm and local macOS.
