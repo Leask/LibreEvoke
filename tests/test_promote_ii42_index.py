@@ -63,6 +63,10 @@ def matrix(path: Path, concurrency: int, index_name: str) -> Path:
             'passed': True,
             'first': {'count': concurrency},
             'warm': {'count': concurrency},
+            'result_stability': {
+                'attempts': concurrency * 2,
+                'passed': True,
+            },
         }
         if concurrency == 1 and name in SERIAL_RANK_CASES:
             case['rank_oracle'] = {'passed': True}
@@ -142,6 +146,38 @@ def test_qualification_rejects_missing_warm_panel(tmp_path) -> None:
     paths[1].write_text(json.dumps(document))
 
     with pytest.raises(ValueError, match='separate cold and warm panels'):
+        module.validate_qualification_evidence(paths, index_name)
+
+
+def test_qualification_rejects_missing_result_stability(tmp_path) -> None:
+    module = load_module()
+    index_name = 'commons.pubmed_candidate'
+    paths = [
+        matrix(tmp_path / f'c{concurrency}.json', concurrency, index_name)
+        for concurrency in (1, 4, 8)
+    ]
+    document = json.loads(paths[1].read_text())
+    document['cases'][0].pop('result_stability')
+    paths[1].write_text(json.dumps(document))
+
+    with pytest.raises(ValueError, match='stable repeated results'):
+        module.validate_qualification_evidence(paths, index_name)
+
+
+def test_qualification_rejects_wrong_stability_attempt_count(
+    tmp_path,
+) -> None:
+    module = load_module()
+    index_name = 'commons.pubmed_candidate'
+    paths = [
+        matrix(tmp_path / f'c{concurrency}.json', concurrency, index_name)
+        for concurrency in (1, 4, 8)
+    ]
+    document = json.loads(paths[2].read_text())
+    document['cases'][0]['result_stability']['attempts'] = 1
+    paths[2].write_text(json.dumps(document))
+
+    with pytest.raises(ValueError, match='stable repeated results'):
         module.validate_qualification_evidence(paths, index_name)
 
 

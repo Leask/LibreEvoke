@@ -452,6 +452,10 @@ def validate_qualification_evidence(
                 'Commons matrix lacks separate cold and warm panels: '
                 f'{path}'
             )
+        if not all(case_result_stability_qualified(case) for case in cases):
+            raise ValueError(
+                f'Commons matrix lacks stable repeated results: {path}'
+            )
         observed_concurrency.add(concurrency)
         index_generations = commons_index_generations(
             environment,
@@ -569,6 +573,10 @@ def validate_post_swap_evidence(
         )
     if not all(case_has_cold_and_warm_panel(case, 1) for case in cases):
         raise ValueError('post-swap matrix lacks separate cold and warm panels')
+    if not all(case_result_stability_qualified(case) for case in cases):
+        raise ValueError(
+            'post-swap matrix lacks stable repeated results'
+        )
     rank_oracles = {
         str(case.get('name')): case['rank_oracle']
         for case in cases
@@ -604,6 +612,26 @@ def case_has_cold_and_warm_panel(
         and int(first.get('count', 0)) == concurrency
         and isinstance(warm, dict)
         and int(warm.get('count', 0)) >= concurrency
+    )
+
+
+def case_result_stability_qualified(case: dict[str, Any]) -> bool:
+    first = case.get('first')
+    warm = case.get('warm')
+    stability = case.get('result_stability')
+    if not all(isinstance(value, dict) for value in (
+        first,
+        warm,
+        stability,
+    )):
+        return False
+    expected_attempts = int(first.get('count', 0)) + int(
+        warm.get('count', 0)
+    )
+    return bool(
+        stability.get('passed') is True
+        and expected_attempts > 0
+        and int(stability.get('attempts', 0)) == expected_attempts
     )
 
 
