@@ -75,6 +75,66 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def process_mapped_files(pid: int) -> list[Path]:
+    maps_path = Path('/proc') / str(pid) / 'maps'
+    try:
+        lines = maps_path.read_text(encoding='utf-8').splitlines()
+    except (FileNotFoundError, PermissionError, ProcessLookupError):
+        return []
+    mapped: set[Path] = set()
+    for line in lines:
+        fields = line.split(maxsplit=5)
+        if len(fields) != 6 or not fields[5].startswith('/'):
+            continue
+        path = fields[5]
+        if path.endswith(' (deleted)'):
+            continue
+        mapped.add(Path(path))
+    return sorted(mapped)
+
+
+def binary_binding(
+    pid: int,
+    expected_binary: Path,
+) -> dict[str, Any]:
+    expected_path = expected_binary.resolve(strict=True)
+    expected_sha256 = sha256(expected_path)
+    candidates = [
+        path
+        for path in process_mapped_files(pid)
+        if path.name == expected_path.name
+    ]
+    mapped: list[dict[str, str]] = []
+    for path in candidates:
+        try:
+            mapped.append({
+                'path': str(path),
+                'sha256': sha256(path),
+            })
+        except (FileNotFoundError, PermissionError, ProcessLookupError):
+            continue
+    matching = [
+        item['path']
+        for item in mapped
+        if item['sha256'] == expected_sha256
+    ]
+    return {
+        'expected_path': str(expected_path),
+        'expected_sha256': expected_sha256,
+        'mapped_files': mapped,
+        'matching_paths': matching,
+        'qualified': bool(matching),
+    }
+
+
+def binary_binding_errors(binding: dict[str, Any] | None) -> list[str]:
+    if not isinstance(binding, dict):
+        return ['loaded extension binary binding is missing']
+    if binding.get('qualified') is not True:
+        return ['loaded extension binary differs from qualified artifact']
+    return []
+
+
 def read_kib_values(path: Path, keys: set[str]) -> dict[str, int]:
     values: dict[str, int] = {}
     try:
@@ -255,6 +315,15 @@ def observer_dsn(args: argparse.Namespace) -> str:
         f'dbname={args.database}',
         "application_name=ii42_full_rebuild_rss_observer",
     ])
+
+
+def connection_backend_pid(connection: psycopg.Connection[Any]) -> int:
+    with connection.cursor() as cursor:
+        cursor.execute('SELECT pg_catalog.pg_backend_pid()')
+        row = cursor.fetchone()
+    if row is None:
+        raise RuntimeError('observer backend PID is unavailable')
+    return int(row[0])
 
 
 def fetch_activity(
@@ -526,6 +595,27 @@ def main() -> int:
     with stdout_path.open('w', encoding='utf-8') as stdout_handle, \
             stderr_path.open('w', encoding='utf-8') as stderr_handle, \
             psycopg.connect(observer_dsn(args), autocommit=True) as observer:
+        if args.binary is not None:
+            binding = binary_binding(
+                connection_backend_pid(observer),
+                args.binary,
+            )
+            result['binary']['binding'] = binding
+            binding_errors = binary_binding_errors(binding)
+            if binding_errors:
+                result['completed_unix'] = time.time()
+                result['elapsed_seconds'] = round(
+                    result['completed_unix'] - result['started_unix'],
+                    3,
+                )
+                result['psql_returncode'] = None
+                result['memory_observed'] = None
+                result['qualification_errors'] = binding_errors
+                result['qualified'] = False
+                result['returncode'] = 1
+                result['status'] = 'failed'
+                write_json(args.output, result)
+                return 1
         process = subprocess.Popen(
             psql_command(args),
             env=environment,

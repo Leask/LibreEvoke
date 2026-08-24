@@ -50,6 +50,56 @@ def test_qualification_preserves_psql_failure() -> None:
     assert errors == ['psql exited with status 3']
 
 
+def test_binary_binding_accepts_exact_mapped_copy(tmp_path: Path) -> None:
+    expected = tmp_path / 'expected' / 'ii42.so'
+    mapped = tmp_path / 'loaded' / 'ii42.so'
+    expected.parent.mkdir()
+    mapped.parent.mkdir()
+    expected.write_bytes(b'qualified artifact')
+    mapped.write_bytes(expected.read_bytes())
+
+    original = MODULE.process_mapped_files
+    MODULE.process_mapped_files = lambda _pid: [mapped]
+    try:
+        binding = MODULE.binary_binding(123, expected)
+    finally:
+        MODULE.process_mapped_files = original
+
+    assert binding['qualified'] is True
+    assert binding['matching_paths'] == [str(mapped)]
+    assert MODULE.binary_binding_errors(binding) == []
+
+
+def test_binary_binding_rejects_different_mapped_binary(
+    tmp_path: Path,
+) -> None:
+    expected = tmp_path / 'expected' / 'ii42.so'
+    mapped = tmp_path / 'loaded' / 'ii42.so'
+    expected.parent.mkdir()
+    mapped.parent.mkdir()
+    expected.write_bytes(b'qualified artifact')
+    mapped.write_bytes(b'other artifact')
+
+    original = MODULE.process_mapped_files
+    MODULE.process_mapped_files = lambda _pid: [mapped]
+    try:
+        binding = MODULE.binary_binding(123, expected)
+    finally:
+        MODULE.process_mapped_files = original
+
+    assert binding['qualified'] is False
+    assert binding['matching_paths'] == []
+    assert MODULE.binary_binding_errors(binding) == [
+        'loaded extension binary differs from qualified artifact',
+    ]
+
+
+def test_binary_binding_rejects_missing_evidence() -> None:
+    assert MODULE.binary_binding_errors(None) == [
+        'loaded extension binary binding is missing',
+    ]
+
+
 def test_memory_qualification_accepts_bounded_rss_without_swap() -> None:
     observed, errors = MODULE.memory_qualification(
         {

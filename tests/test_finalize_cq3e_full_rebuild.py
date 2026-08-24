@@ -48,6 +48,11 @@ def bounded_build_report() -> dict[str, object]:
             'peak_swap_bytes': 0,
         },
         'qualification_errors': [],
+        'binary': {
+            'binding': {
+                'qualified': True,
+            },
+        },
     }
 
 
@@ -107,6 +112,15 @@ def test_build_report_fails_closed_without_completion_or_limits() -> None:
     assert MODULE.build_report_errors(report) == [
         'full rebuild report has no complete memory limits',
         'full rebuild report is not completed',
+    ]
+
+
+def test_build_report_requires_loaded_binary_binding() -> None:
+    report = bounded_build_report()
+    del report['binary']
+
+    assert MODULE.build_report_errors(report) == [
+        'loaded extension binary binding is missing',
     ]
 
 

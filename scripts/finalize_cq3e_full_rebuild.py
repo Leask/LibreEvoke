@@ -13,6 +13,7 @@ from typing import Any
 import psycopg
 
 from qualify_full_rebuild_rss import (
+    binary_binding_errors,
     index_catalog,
     memory_qualification,
     sha256,
@@ -86,6 +87,9 @@ def build_report_errors(report: dict[str, Any]) -> list[str]:
         for error in report.get('qualification_errors', [])
         if str(error)
     )
+    binary = report.get('binary')
+    binding = binary.get('binding') if isinstance(binary, dict) else None
+    errors.extend(binary_binding_errors(binding))
     return sorted(set(errors))
 
 
