@@ -105,6 +105,12 @@ provides the BEIR15/MTEB10 single-index evidence behind this default:
 Install only a package matching the target operating system, architecture,
 PostgreSQL major, and dependency ABI. Verify the checksum and compare
 `BUILD-INFO.txt` with the target `pg_config` directories before copying files.
+For a fresh installation, copy the package before starting PostgreSQL. When
+replacing an installation loaded through `shared_preload_libraries`, first
+quiesce II-42 maintenance and stop PostgreSQL; never overwrite `ii42` or its
+bundled ONNX Runtime beneath a running postmaster. Follow the complete
+[deployment boundary](docs/upgrading.md#deployment-boundary), including the
+required restart and installed-package validation.
 
 ```bash
 shasum -a 256 -c ii42-*.zip.sha256
