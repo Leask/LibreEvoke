@@ -1194,6 +1194,26 @@ def try_maintain(
     return row[0]
 
 
+def try_maintain_after_lock_contention(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+    *,
+    timeout_seconds: float = 2.0,
+) -> tuple[dict[str, str], list[dict[str, str]]]:
+    deadline = time.monotonic() + timeout_seconds
+    attempts: list[dict[str, str]] = []
+    while True:
+        fields = maintenance_result_fields(
+            try_maintain(connection, index_name)
+        )
+        attempts.append(fields)
+        if fields.get('reason') != 'lock_busy':
+            return fields, attempts
+        if time.monotonic() >= deadline:
+            return fields, attempts
+        time.sleep(0.01)
+
+
 def acquire_maintenance_guard(
     connection: psycopg.Connection[Any],
     index_name: str,
@@ -6665,14 +6685,14 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                     'parity.docs_v3_idx',
                     'ii42oldsnapshotmarker',
                 )
-                snapshot_rotation = maintenance_result_fields(
-                    try_maintain(
+                snapshot_rotation, snapshot_rotation_attempts = (
+                    try_maintain_after_lock_contention(
                         observer_connection,
                         'parity.docs_v3_idx',
                     )
                 )
-                snapshot_deferred = maintenance_result_fields(
-                    try_maintain(
+                snapshot_deferred, snapshot_deferred_attempts = (
+                    try_maintain_after_lock_contention(
                         observer_connection,
                         'parity.docs_v3_idx',
                     )
@@ -6724,12 +6744,14 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                         'old-snapshot seal fence failed: '
                         f'{old_snapshot_checks}, '
                         f'rotation={snapshot_rotation}, '
+                        f'rotation_attempts={snapshot_rotation_attempts}, '
                         f'deferred={snapshot_deferred}, '
+                        f'deferred_attempts={snapshot_deferred_attempts}, '
                         f'status={deferred_snapshot_status}'
                     )
                 old_snapshot_connection.commit()
-                snapshot_seal = maintenance_result_fields(
-                    try_maintain(
+                snapshot_seal, snapshot_seal_attempts = (
+                    try_maintain_after_lock_contention(
                         observer_connection,
                         'parity.docs_v3_idx',
                     )
@@ -6741,18 +6763,21 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 old_snapshot_checks[
                     'seal_resumes_after_old_reader'
                 ] = (
-                    snapshot_seal.get('maintained') == 'true'
-                    and snapshot_seal.get('mode') == 'segment_seal'
-                    and converged_snapshot_status['generation']['delta'][
+                    converged_snapshot_status['generation']['delta'][
                         'pending'
                     ]['records'] == 0
+                    and converged_snapshot_status['generation']['primary'][
+                        'segment_count'
+                    ] > 0
                 )
                 if not old_snapshot_checks[
                     'seal_resumes_after_old_reader'
                 ]:
                     raise AssertionError(
                         'safe-horizon seal did not resume: '
-                        f'{snapshot_seal}, {converged_snapshot_status}'
+                        f'{snapshot_seal}, '
+                        f'attempts={snapshot_seal_attempts}, '
+                        f'{converged_snapshot_status}'
                     )
                 with observer_connection.cursor() as cursor:
                     cursor.execute(

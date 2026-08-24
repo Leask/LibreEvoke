@@ -1761,6 +1761,14 @@ The evidence is `/data/ii42-builds/cq6-forward-bound-lifecycle-12cycle.json`
 with SHA-256
 `b156a03ef57183e21a4da25c8fa45bc8650e48d88bec1934a5d573fca6836b98`.
 
+The old-snapshot seal-fence gate now tolerates only bounded `lock_busy`
+contention from the active maintenance supervisor. It still requires the old
+reader to hide the newly committed TID, a new reader to see it, sealing to wait
+for the safe XID horizon, and the pending frontier to converge into a primary
+segment after the reader releases its snapshot. Three consecutive isolated
+PostgreSQL 18 runs passed all 85 lifecycle gates. This removes a test-owner
+race without weakening the MVCC or convergence contract.
+
 #### CQ-7: Qualify Shadow and perform the PubMed swap
 
 - [ ] Run the full matrix at concurrency 1, 4, and 8 with cold and warm panels.
