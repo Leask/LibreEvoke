@@ -1619,6 +1619,21 @@ the CA chunk stress root, and a controlled cold OS page-cache panel remain
 release gates. A future cold-page improvement must remain worker-owned; it
 must not reintroduce synchronous query-side projection construction.
 
+The shared-residency recovery qualifier now makes the eviction/re-admission
+contract reproducible without weakening that remaining production gate. It
+requires an explicitly acknowledged isolated PostgreSQL port, superuser
+access, no active index build, and no other active client before clearing the
+single shared runtime. It accepts either a current resident fold or a valid
+same-root page-metadata marker, but a semantic index must also produce its
+query trace. An isolated 5,000-document resident-fold smoke cleared three
+shared entries, observed the fold disappear, and then saw the existing worker
+restore the same generation in 0.94 seconds. Eight simultaneous clients
+preserved every rank and float4 score bit; first-query maximum latency was
+14.6 ms, warm p95 was 9.8 ms, and all eight backend RSS/memory tails
+plateaued. This validates the qualifier and worker-owned recovery mechanism.
+It does not simulate OS page-cache eviction and does not replace the pending
+production-size SAE, CA-chunk, or controlled cold-page panels.
+
 The production restart also exposed two small roots whose initial fold still
 contained semantic BMP subformat v1 while the only product reader accepts v2.
 Their shallow readiness state remained healthy, but deep fold attachment failed
