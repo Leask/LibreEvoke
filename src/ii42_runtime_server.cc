@@ -500,6 +500,9 @@ void verify_artifact_sha256(json_t *manifest, const std::string &model_path,
 
 const OrtApi *ort_api()
 {
+    if (std::getenv("ORT_DISABLE_TELEMETRY") == nullptr) {
+        setenv("ORT_DISABLE_TELEMETRY", "1", 0);
+    }
     const OrtApiBase *api_base = OrtGetApiBase();
     if (api_base == nullptr) {
         throw std::runtime_error("ONNX Runtime API base is unavailable");

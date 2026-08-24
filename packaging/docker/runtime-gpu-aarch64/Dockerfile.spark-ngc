@@ -16,7 +16,11 @@ RUN set -eux; \
     rm -rf /var/lib/apt/lists/*
 
 COPY --from=ii42_onnxruntime_pkg . /tmp/ort_pkg/
+COPY packaging/onnxruntime.version /tmp/ii42-onnxruntime.version
 RUN set -eux; \
+    expected_version="$(tr -d '[:space:]' \
+        </tmp/ii42-onnxruntime.version)"; \
+    test -e "/tmp/ort_pkg/lib/libonnxruntime.so.${expected_version}"; \
     mkdir -p /usr/local/include/onnxruntime /usr/local/lib/pkgconfig; \
     cp -P /tmp/ort_pkg/lib/libonnxruntime*.so* /usr/local/lib/; \
     cp -P /tmp/ort_pkg/lib/libonnxruntime_providers_cuda.so /usr/local/lib/; \
@@ -32,7 +36,7 @@ RUN set -eux; \
         '' \
         'Name: onnxruntime' \
         'Description: ONNX Runtime C API' \
-        'Version: 1.26.0' \
+        "Version: ${expected_version}" \
         'Libs: -L${libdir} -lonnxruntime' \
         'Cflags: -I${includedir}' \
         > /usr/local/lib/pkgconfig/libonnxruntime.pc; \
@@ -41,7 +45,7 @@ RUN set -eux; \
         /usr/local/cuda/targets/sbsa-linux/lib \
         > /etc/ld.so.conf.d/ii42-gpu.conf; \
     ldconfig; \
-    rm -rf /tmp/ort_pkg
+    rm -rf /tmp/ort_pkg /tmp/ii42-onnxruntime.version
 
 WORKDIR /src
 COPY Makefile CMakeLists.txt ii42.control LICENSE README.md ./

@@ -34,6 +34,15 @@ failures, zero busy rejections, and zero batch-parity mismatches. This closes
 the immutable-package and local maturity gates. It does not substitute for the
 Commons full-root matrix, host package binding, or CQ-7/CQ-8 release gates.
 
+ORT 1.26 remains historical comparison evidence. The active beta candidate
+now pins ONNX Runtime 1.29.0 as its sole CPU runtime on Linux x64, Linux
+aarch64, and macOS arm64. The candidate must pass a fresh immutable-package
+suite and Shadow full-root qualification; evidence collected with 1.26 is not
+silently promoted. Official 1.29 packages may include POSIX telemetry, so II42
+disables it by default before runtime initialization. The Spark CUDA 13/SM121
+runtime requires a separately built and checksum-qualified 1.29 aarch64 GPU
+artifact because upstream does not publish that platform combination.
+
 ## Active Plan: CSG-BETA-COMMONS-QUERY-1
 
 Status: active as of 2026-08-21.
@@ -2638,7 +2647,7 @@ immediate, and terminal failure remains bounded. A dedicated temp-PostgreSQL
 probe now stalls at least 40 concurrent remote batches against the 31-slot
 local document capacity, then requires the 96-document index to finish through
 local fallback with no response slots left in use. This regression passes
-locally. CQ-3E remains open until the repair passes the immutable ORT 1.26
+locally. CQ-3E remains open until the repair passes the immutable ORT 1.29
 package suite and a fresh full-root exact-result/RSS run on Shadow.
 
 #### CQ-8: Roll out and remove transitional state
@@ -2767,12 +2776,11 @@ Commons library suite passed. This closes the deployment-tooling gap, not the
 Elm host gate: the production-size heap rewrite still requires a declared
 maintenance window after Shadow qualification.
 
-A clean detached macOS package smoke at commit `2a3bebaf` also validates the
-new release-identity gate against real artifacts. Homebrew currently exposes
-ONNX Runtime 1.29.0, so the first build correctly refused to violate the 1.26.0
-product pin. Installing the checksum-locked 1.26.0 archive under `/tmp` and
-selecting only its pkg-config file produced a valid 0.2.4 package without
-changing the system runtime. All fourteen staged and installed milestone-model
+A clean detached macOS package smoke at commit `2a3bebaf` validated the former
+1.26 release-identity gate against real artifacts. Installing its
+checksum-locked archive under `/tmp` and selecting only its pkg-config file
+produced a valid historical 0.2.4 package without changing the system runtime.
+All fourteen staged and installed milestone-model
 files matched, including manifest SHA-256
 `419e3521eff91bdca149d7014dc71a5cd9538d6904854849056f4f327dd30364`.
 The complete binding deliberately remained red because the local installed

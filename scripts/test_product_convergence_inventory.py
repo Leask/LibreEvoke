@@ -825,9 +825,10 @@ def check_install_contract(errors: list[str]) -> None:
                 f'{retired_bump_contract!r}'
             )
 
-    if not ONNXRUNTIME_VERSION_PATH.read_text(
+    onnxruntime_version = ONNXRUNTIME_VERSION_PATH.read_text(
         encoding='utf-8',
-    ).strip():
+    ).strip()
+    if not onnxruntime_version:
         errors.append('packaging/onnxruntime.version is empty')
     checksum_lines = ONNXRUNTIME_CHECKSUM_PATH.read_text(
         encoding='utf-8',
@@ -842,6 +843,19 @@ def check_install_contract(errors: list[str]) -> None:
             errors.append(
                 'packaging/onnxruntime.sha256 lacks '
                 f'{archive_prefix}*'
+            )
+    for checksum_line in checksum_lines:
+        checksum_parts = checksum_line.split()
+        if len(checksum_parts) != 2:
+            errors.append(
+                'packaging/onnxruntime.sha256 contains a malformed entry: '
+                f'{checksum_line!r}'
+            )
+            continue
+        if onnxruntime_version not in checksum_parts[1]:
+            errors.append(
+                'packaging/onnxruntime.sha256 retains a non-current archive: '
+                f'{checksum_parts[1]}'
             )
     installer = ONNXRUNTIME_INSTALLER_PATH.read_text(encoding='utf-8')
     if 'packaging/onnxruntime.version' not in installer:

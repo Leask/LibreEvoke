@@ -838,6 +838,38 @@ def test_runtime_server_requires_matching_precision() -> None:
     assert 'runtime precision mismatch' in server_cc
 
 
+def test_onnxruntime_telemetry_is_disabled_before_initialization() -> None:
+    semantic_c = read_text('src/ii42_semantic.c')
+    server_cc = read_text('src/ii42_runtime_server.cc')
+    entrypoint = read_text(
+        'packaging/docker/runtime-gpu-aarch64/'
+        'ii42-gpu-runtime-entrypoint'
+    )
+
+    api_start = semantic_c.index('ii42_ort_api(void)')
+    api_end = semantic_c.index(
+        '\nstatic void\nii42_ort_cache_release_entry',
+        api_start,
+    )
+    api_body = semantic_c[api_start:api_end]
+    server_start = server_cc.index('const OrtApi *ort_api()')
+    server_end = server_cc.index('\nvoid ort_check(', server_start)
+    server_body = server_cc[server_start:server_end]
+
+    assert 'ii42_ort_prepare_process();' in api_body
+    assert api_body.index('ii42_ort_prepare_process();') < api_body.index(
+        'OrtGetApiBase()'
+    )
+    assert 'setenv("ORT_DISABLE_TELEMETRY", "1", 0)' in semantic_c
+    assert server_body.index('ORT_DISABLE_TELEMETRY') < server_body.index(
+        'OrtGetApiBase()'
+    )
+    assert (
+        'export ORT_DISABLE_TELEMETRY=${ORT_DISABLE_TELEMETRY:-1}'
+        in entrypoint
+    )
+
+
 def test_runtime_server_allows_overlong_semantic_inputs() -> None:
     server_cc = read_text('src/ii42_runtime_server.cc')
 

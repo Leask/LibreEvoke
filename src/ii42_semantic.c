@@ -2073,6 +2073,7 @@ ii42_runtime_precision_normalize(
 
 #ifdef II42_ENABLE_ONNXRUNTIME
 static uint64 ii42_ort_error_count = 0;
+static void ii42_ort_prepare_process(void);
 
 static void
 ii42_ort_check(const OrtApi *ort, OrtStatus *status, const char *step)
@@ -2534,6 +2535,7 @@ ii42_ort_api(void)
     const OrtApiBase *api_base;
     const OrtApi *ort;
 
+    ii42_ort_prepare_process();
     api_base = OrtGetApiBase();
     if (api_base == NULL)
     {
@@ -2673,10 +2675,34 @@ ii42_ort_cache_shmem_exit(int code, Datum arg)
 }
 
 static void
-ii42_ort_prepare_coreml_process(void)
+ii42_ort_prepare_process(void)
 {
+    const char *disable_telemetry = getenv("ORT_DISABLE_TELEMETRY");
 #ifdef __APPLE__
-    const char *activity_mode = getenv("OS_ACTIVITY_MODE");
+    const char *activity_mode;
+#endif
+
+    /*
+     * ORT 1.29 can include POSIX telemetry. Runtime workers must remain
+     * self-contained data-plane processes, so disable it by default before
+     * the first ORT API or environment initialization. An explicit operator
+     * value remains authoritative.
+     */
+    if (disable_telemetry == NULL || disable_telemetry[0] == '\0')
+    {
+        if (setenv("ORT_DISABLE_TELEMETRY", "1", 0) != 0)
+        {
+            ereport(
+                WARNING,
+                (
+                    errmsg("could not disable ONNX Runtime telemetry"),
+                    errdetail("%m")
+                )
+            );
+        }
+    }
+#ifdef __APPLE__
+    activity_mode = getenv("OS_ACTIVITY_MODE");
 
     /*
      * CoreML compilation reports metrics through CoreAnalytics/os_log. In a
@@ -2976,7 +3002,7 @@ ii42_ort_append_coreml_provider(
     const char *values[3];
     size_t count = 0;
 
-    ii42_ort_prepare_coreml_process();
+    ii42_ort_prepare_process();
 
     keys[count] = "MLComputeUnits";
     values[count] = "CPUAndGPU";

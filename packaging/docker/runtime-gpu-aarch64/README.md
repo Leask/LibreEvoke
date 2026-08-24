@@ -11,20 +11,23 @@ then copies only:
 - `/usr/local/bin/ii42-runtime-server`;
 - the default model checkout named build context into
   `/usr/local/share/ii42/models/default`;
-- the pinned Linux aarch64 CUDA 13 / SM121 ONNX Runtime C artifact and CUDA
-  runtime libraries from the `ii42_gpu_rootfs` named build context;
+- a Linux aarch64 CUDA 13 / SM121 ONNX Runtime 1.29 C artifact and CUDA runtime
+  libraries from the `ii42_gpu_rootfs` named build context;
 - the matching ONNX Runtime headers from the `ii42_onnxruntime_headers` named
   build context;
 - `ii42-gpu-runtime-entrypoint`, which starts the direct HTTP service.
 
 The `ii42_gpu_rootfs` build context must provide GPU ONNX Runtime and CUDA
-libraries using the target filesystem layout. The ONNX Runtime archive is
-pinned in `packaging/onnxruntime.sha256` and can be installed into a staging
-root with:
+libraries using the target filesystem layout. Microsoft does not publish a
+Linux aarch64 GPU archive for ONNX Runtime 1.29, so this input must be built
+from the pinned upstream tag and independently checksum-locked before use.
+Do not reuse the former 1.26 SM121 artifact. Install the qualified custom
+archive into a staging root with a manifest that contains its exact checksum:
 
 ```bash
 scripts/install_onnxruntime_c.sh \
-    --archive /path/to/onnxruntime-linux-aarch64-gpu-cuda13-sm121-1.26.0.tar.gz \
+    --version 1.29.0 \
+    --archive /path/to/onnxruntime-linux-aarch64-gpu-cuda13-sm121-1.29.0.tar.gz \
     --prefix /tmp/ii42-gpu-rootfs/usr/local
 ```
 
@@ -35,7 +38,7 @@ ONNX Runtime headers, and exact milestone checkout as named contexts:
 docker build \
     -f packaging/docker/runtime-gpu-aarch64/Dockerfile \
     --build-context ii42_gpu_rootfs=/tmp/ii42-gpu-rootfs \
-    --build-context ii42_onnxruntime_headers=/path/to/onnxruntime-1.26.0 \
+    --build-context ii42_onnxruntime_headers=/path/to/onnxruntime-1.29.0 \
     --build-context ii42_milestone_model=/path/to/ii42-milestone-model \
     -t ii42-runtime-gpu:direct-cuda13 \
     .

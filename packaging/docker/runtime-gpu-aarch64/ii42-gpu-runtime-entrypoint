@@ -2,6 +2,10 @@
 
 set -euo pipefail
 
+# ORT 1.29 can emit POSIX telemetry when its build enables that feature. II42
+# runtime workers disable it unless the operator explicitly opted in.
+export ORT_DISABLE_TELEMETRY=${ORT_DISABLE_TELEMETRY:-1}
+
 model_path=${II42_MODEL_PATH:-/usr/local/share/ii42/models/default}
 checkout_signature=${II42_CHECKOUT_SIGNATURE:-}
 runtime_precision=${II42_RUNTIME_PRECISION:-fp16}
