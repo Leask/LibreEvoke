@@ -7,6 +7,9 @@ ROOT = Path(__file__).resolve().parents[1]
 AM = (ROOT / 'src' / 'ii42_am.c').read_text(encoding='utf-8')
 FILTER = (ROOT / 'src' / 'ii42_filter.c').read_text(encoding='utf-8')
 PRELOAD = (ROOT / 'src' / 'ii42_am_preload.c').read_text(encoding='utf-8')
+RESIDENT_FOLD = (
+    ROOT / 'src' / 'ii42_am_resident_fold.c'
+).read_text(encoding='utf-8')
 CONTROL_SQL = (ROOT / 'ii42.control').read_text(encoding='utf-8')
 VERSION = CONTROL_SQL.split("default_version = '", 1)[1].split("'", 1)[0]
 INSTALL_SQL = (ROOT / 'sql' / f'ii42--{VERSION}.sql').read_text(
@@ -335,6 +338,26 @@ def test_shared_exact_root_fold_precedes_page_native_context_loading() -> None:
         'ii42_am_resident_fold_root_id(&view) != root->root_id'
         in resident_path
     )
+
+
+def test_resident_fold_identity_tie_order_uses_the_core_null_contract() -> None:
+    start = RESIDENT_FOLD.index('\nii42_am_resident_fold_topk_internal(')
+    end = RESIDENT_FOLD.index(
+        '\nii42_am_resident_fold_topk(',
+        start,
+    )
+    topk = RESIDENT_FOLD[start:end]
+
+    assert topk.count(
+        'tie_break_order == NULL\n'
+        '                        ? 0\n'
+        '                        : header->tie_break_order_count'
+    ) == 1
+    assert topk.count(
+        'tie_break_order == NULL\n'
+        '                    ? 0\n'
+        '                    : header->tie_break_order_count'
+    ) == 1
 
 
 def test_semantic_resident_fold_preload_keeps_residual_projection_ready() -> None:

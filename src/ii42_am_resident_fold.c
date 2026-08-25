@@ -1491,7 +1491,9 @@ ii42_am_resident_fold_topk_internal(
                     header->retired_document_count,
                     tie_break_keys,
                     tie_break_order,
-                    header->tie_break_order_count,
+                    tie_break_order == NULL
+                        ? 0
+                        : header->tie_break_order_count,
                     allowed_document_bitmap,
                     allowed_document_count,
                     query.mapped_query_ids,
@@ -1520,7 +1522,9 @@ ii42_am_resident_fold_topk_internal(
                 header->retired_document_count,
                 tie_break_keys,
                 tie_break_order,
-                header->tie_break_order_count,
+                tie_break_order == NULL
+                    ? 0
+                    : header->tie_break_order_count,
                 query.mapped_query_ids,
                 query_weights,
                 query_len,
