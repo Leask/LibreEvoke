@@ -2907,6 +2907,55 @@ completed with `qualified=true`, no precheck or qualification errors, and
 five passing rows. This closes `CQ-3E`; it does not install the product catalog
 or close the remaining Shadow query/lifecycle matrices.
 
+The next Shadow CQ-7 slice isolated two independent PubMed costs without a
+rebuild. Scope format v6 stores a no-false-negative 32-bit gram mask in the
+existing reserved bytes of each value entry. The shared worker republished the
+scope object in the current root without document inference while queries
+continued to use the exact v5 object. On the 8,214,026-document PubMed root,
+the `publish_date + category ILIKE` case reduced exact value comparisons from
+2,796,310 to 370,259, an 86.8% reduction. All eight measured allowed sets
+contained exactly 51,033 documents, predicate violations remained zero, and
+every top-50 TID and score bit matched the exact `tid[]` rank oracle. Warm p50
+fell from about 579.6 ms on v5 to 464.5 ms on v6. Scope relation bytes did not
+grow because the mask reused reserved storage.
+
+That republish also exposed a separate maintenance cost. The PubMed scope
+publication took about 41 minutes and peaked near 42.45 GiB of temporary
+external-sort files before atomic publication and complete reclamation. It did
+not block reads, invalidate the prior scope, or re-encode documents, but scope
+publication latency and temporary storage remain an explicit CQ-5 maintenance
+cost rather than a query-path regression.
+
+Commit `d7147107` then extended the existing bounded page-native prewarm pass.
+After warming required accelerator directories, gram filters, and semantic
+forward heads, it uses only the remaining `ii42.prewarm_max_bytes` budget for
+the scope value-entry table and dictionary. It creates no new artifact,
+readiness state, or worker. On Shadow, the PubMed warm marker increased from
+15,154 pages, about 118 MiB, to 49,086 pages, about 383 MiB. A guarded
+relation-local eviction first proved that page-cache residency fell from
+46,210,416,640 bytes to zero while relation bytes, generation identity, and
+accelerator identity remained unchanged.
+
+The controlled post-eviction query separates the remaining cold cost. The
+first exact filtered attempt still exceeded the 35-second client timeout.
+After those data pages had been faulted in, server latency was 432.0 ms for the
+first completed attempt and 424.4 ms warm p50; exact filter membership, result
+stability, and the `tid[]` rank oracle all passed. The settled route scores
+51,033 rows and reads 14,500,417 forward postings, about 64.7 MiB of selected
+row data. Therefore scope parsing and metadata prewarm are no longer the cold
+blocker. The blocker is synchronous, dispersed forward-row page access across
+the large relation.
+
+The next bounded CQ-7 experiment must improve the existing forward-row I/O
+submission depth or use PostgreSQL's batched read stream for the already known
+sorted page set, then repeat the same guarded eviction and exact oracle. It
+must not add a persistent artifact, change route thresholds, weaken settled
+semantic exactness, or treat a warmed retry as cold evidence. Separately,
+foreground eventual-SAE behavior remains lexical-first: committed rows are
+immediately searchable while semantic score and rank may temporarily differ
+until worker completion. That freshness contract is not a substitute for the
+settled-root cold-page performance gate.
+
 #### CQ-8: Roll out and remove transitional state
 
 - [ ] Repeat the staged-package and query matrix gates on Elm and local macOS.

@@ -68,6 +68,14 @@ A newly committed semantic row may initially have lexical evidence only. This
 is a valid progressive state, not a second index. Shared workers later append
 semantic completion for the same document version.
 
+During that bounded catch-up interval, committed-row membership and lexical
+evidence remain snapshot-correct, but the unified score and top-k may differ
+from their settled values because the matching semantic contribution is not
+available yet. This is the intended eventual contract: a new write must not
+disappear while waiting for inference, and a completion for an obsolete row
+version must never attach. Background completion improves semantic freshness;
+it does not repair foreground CRUD visibility.
+
 ## MVCC And Freshness
 
 Returned rows follow the statement snapshot:
