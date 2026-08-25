@@ -123,6 +123,91 @@ ii42_scope_ascii_gram_bit(uint8_t first, uint8_t second, uint8_t third)
 }
 
 bool
+ii42_scope_ascii_ilike_contains_pattern(
+    const uint8_t *pattern,
+    size_t pattern_size,
+    const uint8_t **literal_out,
+    size_t *literal_size_out
+)
+{
+    if (pattern == NULL || pattern_size < 2 || literal_out == NULL ||
+        literal_size_out == NULL || pattern[0] != (uint8_t) '%' ||
+        pattern[pattern_size - 1U] != (uint8_t) '%')
+    {
+        return false;
+    }
+    for (size_t offset = 1; offset + 1U < pattern_size; offset++)
+    {
+        uint8_t value = pattern[offset];
+
+        if (value >= UINT8_C(0x80) || value == (uint8_t) '%' ||
+            value == (uint8_t) '_' || value == (uint8_t) '\\')
+        {
+            return false;
+        }
+    }
+    *literal_out = pattern + 1U;
+    *literal_size_out = pattern_size - 2U;
+    return true;
+}
+
+bool
+ii42_scope_ascii_case_insensitive_contains(
+    const uint8_t *value,
+    size_t value_size,
+    const uint8_t *literal,
+    size_t literal_size,
+    bool *matches_out
+)
+{
+    if ((value == NULL && value_size != 0) ||
+        (literal == NULL && literal_size != 0) || matches_out == NULL)
+    {
+        return false;
+    }
+    for (size_t offset = 0; offset < value_size; offset++)
+    {
+        if (value[offset] >= UINT8_C(0x80))
+        {
+            return false;
+        }
+    }
+    for (size_t offset = 0; offset < literal_size; offset++)
+    {
+        if (literal[offset] >= UINT8_C(0x80))
+        {
+            return false;
+        }
+    }
+    *matches_out = literal_size == 0;
+    if (literal_size == 0 || literal_size > value_size)
+    {
+        return true;
+    }
+    for (size_t start = 0; start <= value_size - literal_size; start++)
+    {
+        bool matches = true;
+
+        for (size_t offset = 0; offset < literal_size; offset++)
+        {
+            if (ii42_scope_ascii_lower(value[start + offset]) !=
+                ii42_scope_ascii_lower(literal[offset]))
+            {
+                matches = false;
+                break;
+            }
+        }
+        if (matches)
+        {
+            *matches_out = true;
+            return true;
+        }
+    }
+    *matches_out = false;
+    return true;
+}
+
+bool
 ii42_scope_header_is_current(const ii42_scope_header *header)
 {
     return header != NULL &&

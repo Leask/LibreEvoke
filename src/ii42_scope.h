@@ -200,4 +200,19 @@ uint32_t ii42_scope_ascii_gram_bit(
     uint8_t third
 );
 
+bool ii42_scope_ascii_ilike_contains_pattern(
+    const uint8_t *pattern,
+    size_t pattern_size,
+    const uint8_t **literal_out,
+    size_t *literal_size_out
+);
+
+bool ii42_scope_ascii_case_insensitive_contains(
+    const uint8_t *value,
+    size_t value_size,
+    const uint8_t *literal,
+    size_t literal_size,
+    bool *matches_out
+);
+
 #endif

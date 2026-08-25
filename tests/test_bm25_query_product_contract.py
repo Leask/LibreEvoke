@@ -1062,6 +1062,11 @@ def test_include_scope_filter_uses_same_root_and_exact_fallback() -> None:
     assert 'root->pending_l0.record_count != 0' in segment_pages
     assert 'ii42_filter_scope_parse(' in filter_source
     assert 'ii42_filter_scope_add_ilike(' in filter_source
+    assert 'ii42_scope_ascii_ilike_contains_pattern(' in filter_source
+    assert (
+        'ii42_scope_ascii_case_insensitive_contains('
+        in filter_source
+    )
     assert 'DirectFunctionCall2Coll(' in filter_source
     assert 'texticlike' in filter_source
     assert 'candidate = candidate == NULL' in filter_source

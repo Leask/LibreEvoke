@@ -2432,6 +2432,13 @@ typedef struct ii42_filter_scope_gram_reader
     uint32 cache_block_count;
 } ii42_filter_scope_gram_reader;
 
+typedef struct ii42_filter_scope_simple_pattern
+{
+    const uint8 *literal;
+    Size literal_size;
+    bool valid;
+} ii42_filter_scope_simple_pattern;
+
 static bool
 ii42_filter_scope_ascii_casefold_safe(Oid collation)
 {
@@ -2643,6 +2650,7 @@ ii42_filter_scope_add_ilike(
     text *candidate = NULL;
     Size candidate_capacity = 0;
     ii42_filter_scope_pattern_grams *pattern_grams = NULL;
+    ii42_filter_scope_simple_pattern *simple_patterns = NULL;
     ii42_filter_scope_gram_reader gram_reader;
     uint64 candidate_values;
     uint32 pattern_count = 0;
@@ -2652,6 +2660,7 @@ ii42_filter_scope_add_ilike(
     uint8 kind;
     MemoryContext caller_context = CurrentMemoryContext;
     MemoryContext value_context = NULL;
+    bool ascii_contains_safe = false;
     bool gram_pruning = false;
     bool supported = false;
 
@@ -2755,16 +2764,32 @@ ii42_filter_scope_add_ilike(
     pattern_grams = palloc0(
         (Size) pattern_count * sizeof(*pattern_grams)
     );
-    if (ii42_scope_header_is_current(&reader->header) &&
-        OidIsValid(attribute->attcollation))
+    if (OidIsValid(attribute->attcollation))
     {
         pg_locale_t locale = pg_newlocale_from_collation(
             attribute->attcollation
         );
 
-        gram_pruning = locale != NULL && locale->deterministic &&
+        ascii_contains_safe = locale != NULL && locale->deterministic &&
             ii42_filter_scope_ascii_casefold_safe(
                 attribute->attcollation
+            );
+        gram_pruning = ii42_scope_header_is_current(&reader->header) &&
+            ascii_contains_safe;
+    }
+    simple_patterns = palloc0(
+        (Size) pattern_count * sizeof(*simple_patterns)
+    );
+    for (uint32 pattern = 0;
+         ascii_contains_safe && pattern < pattern_count;
+         pattern++)
+    {
+        simple_patterns[pattern].valid =
+            ii42_scope_ascii_ilike_contains_pattern(
+                (const uint8 *) VARDATA_ANY(patterns[pattern]),
+                VARSIZE_ANY_EXHDR(patterns[pattern]),
+                &simple_patterns[pattern].literal,
+                &simple_patterns[pattern].literal_size
             );
     }
     for (uint32 pattern = 0; gram_pruning && pattern < pattern_count; pattern++)
@@ -2973,31 +2998,23 @@ ii42_filter_scope_add_ilike(
         }
         for (uint32 value = 0; value < window_count; value++)
         {
-            MemoryContext previous_context;
-            Size candidate_size;
+            const uint8 *candidate_bytes = dictionary +
+                entries[value].value_offset - dictionary_start;
+            MemoryContext previous_context = NULL;
+            bool context_switched = false;
 
-            if ((Size) entries[value].value_size > MaxAllocSize - VARHDRSZ)
-            {
-                ereport(ERROR, (errmsg("invalid ii42 scope ILIKE value")));
-            }
-            candidate_size = VARHDRSZ + (Size) entries[value].value_size;
-            if (candidate_size > candidate_capacity)
-            {
-                candidate = candidate == NULL
-                    ? palloc(candidate_size)
-                    : repalloc(candidate, candidate_size);
-                candidate_capacity = candidate_size;
-            }
-            SET_VARSIZE(candidate, candidate_size);
-            memcpy(
-                VARDATA(candidate),
-                dictionary + entries[value].value_offset - dictionary_start,
-                entries[value].value_size
-            );
-            MemoryContextReset(value_context);
-            previous_context = MemoryContextSwitchTo(value_context);
             for (uint32 pattern = 0; pattern < pattern_count; pattern++)
             {
+                bool matches = false;
+                bool handled = simple_patterns[pattern].valid &&
+                    ii42_scope_ascii_case_insensitive_contains(
+                        candidate_bytes,
+                        entries[value].value_size,
+                        simple_patterns[pattern].literal,
+                        simple_patterns[pattern].literal_size,
+                        &matches
+                    );
+
                 if (trace != NULL)
                 {
                     trace->ilike_comparisons =
@@ -3005,17 +3022,58 @@ ii42_filter_scope_add_ilike(
                             ? UINT64_MAX
                             : trace->ilike_comparisons + 1U;
                 }
-                if (DatumGetBool(DirectFunctionCall2Coll(
+                if (!handled)
+                {
+                    Size candidate_size;
+
+                    if ((Size) entries[value].value_size >
+                        MaxAllocSize - VARHDRSZ)
+                    {
+                        ereport(
+                            ERROR,
+                            (errmsg("invalid ii42 scope ILIKE value"))
+                        );
+                    }
+                    candidate_size = VARHDRSZ +
+                        (Size) entries[value].value_size;
+                    if (candidate_size > candidate_capacity)
+                    {
+                        candidate = candidate == NULL
+                            ? palloc(candidate_size)
+                            : repalloc(candidate, candidate_size);
+                        candidate_capacity = candidate_size;
+                    }
+                    SET_VARSIZE(candidate, candidate_size);
+                    memcpy(
+                        VARDATA(candidate),
+                        candidate_bytes,
+                        entries[value].value_size
+                    );
+                    if (!context_switched)
+                    {
+                        MemoryContextReset(value_context);
+                        previous_context = MemoryContextSwitchTo(
+                            value_context
+                        );
+                        context_switched = true;
+                    }
+                    matches = DatumGetBool(DirectFunctionCall2Coll(
                         texticlike,
                         attribute->attcollation,
                         PointerGetDatum(candidate),
-                        PointerGetDatum(patterns[pattern]))))
+                        PointerGetDatum(patterns[pattern])
+                    ));
+                }
+                if (matches)
                 {
                     matched_entries[value] = 1;
                     break;
                 }
             }
-            MemoryContextSwitchTo(previous_context);
+            if (context_switched)
+            {
+                MemoryContextSwitchTo(previous_context);
+            }
             if (((first_value + value) & UINT32_C(4095)) == 0)
             {
                 CHECK_FOR_INTERRUPTS();
@@ -3090,6 +3148,10 @@ cleanup:
     if (pattern_grams != NULL)
     {
         pfree(pattern_grams);
+    }
+    if (simple_patterns != NULL)
+    {
+        pfree(simple_patterns);
     }
     return supported;
 }

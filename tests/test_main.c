@@ -3013,6 +3013,94 @@ test_scope_roundtrip_and_validation(void)
 }
 
 static void
+test_scope_ascii_ilike_contains(void)
+{
+    static const uint8_t pattern[] = "%Cancer%";
+    static const uint8_t value[] = "Lung CANCER Biology";
+    static const uint8_t miss[] = "cardiology";
+    static const uint8_t non_ascii[] = {'x', UINT8_C(0xe2), UINT8_C(0x84),
+        UINT8_C(0xaa)};
+    const uint8_t *literal = NULL;
+    size_t literal_size = 0;
+    bool matches = false;
+
+    ASSERT_TRUE(ii42_scope_ascii_ilike_contains_pattern(
+        pattern,
+        sizeof(pattern) - 1U,
+        &literal,
+        &literal_size
+    ));
+    ASSERT_TRUE(literal_size == 6);
+    ASSERT_TRUE(memcmp(literal, "Cancer", literal_size) == 0);
+    ASSERT_TRUE(ii42_scope_ascii_case_insensitive_contains(
+        value,
+        sizeof(value) - 1U,
+        literal,
+        literal_size,
+        &matches
+    ));
+    ASSERT_TRUE(matches);
+    ASSERT_TRUE(ii42_scope_ascii_case_insensitive_contains(
+        miss,
+        sizeof(miss) - 1U,
+        literal,
+        literal_size,
+        &matches
+    ));
+    ASSERT_TRUE(!matches);
+    ASSERT_TRUE(!ii42_scope_ascii_case_insensitive_contains(
+        non_ascii,
+        sizeof(non_ascii),
+        literal,
+        literal_size,
+        &matches
+    ));
+    ASSERT_TRUE(!ii42_scope_ascii_ilike_contains_pattern(
+        (const uint8_t *) "Cancer%",
+        7,
+        &literal,
+        &literal_size
+    ));
+    ASSERT_TRUE(!ii42_scope_ascii_ilike_contains_pattern(
+        (const uint8_t *) "%Can_er%",
+        8,
+        &literal,
+        &literal_size
+    ));
+    ASSERT_TRUE(!ii42_scope_ascii_ilike_contains_pattern(
+        (const uint8_t *) "%Can\\%er%",
+        9,
+        &literal,
+        &literal_size
+    ));
+    ASSERT_TRUE(!ii42_scope_ascii_ilike_contains_pattern(
+        (const uint8_t *) "%Can%er%",
+        8,
+        &literal,
+        &literal_size
+    ));
+    {
+        static const uint8_t non_ascii_pattern[] = {
+            '%', 'c', UINT8_C(0xc3), UINT8_C(0xa9), '%'
+        };
+
+        ASSERT_TRUE(!ii42_scope_ascii_ilike_contains_pattern(
+            non_ascii_pattern,
+            sizeof(non_ascii_pattern),
+            &literal,
+            &literal_size
+        ));
+    }
+    ASSERT_TRUE(ii42_scope_ascii_ilike_contains_pattern(
+        (const uint8_t *) "%%",
+        2,
+        &literal,
+        &literal_size
+    ));
+    ASSERT_TRUE(literal_size == 0);
+}
+
+static void
 test_semantic_forward_chunk_roundtrip(void)
 {
     const uint32_t row_offsets[] = {0, 3, 4, 6};
@@ -19111,6 +19199,7 @@ main(void)
     test_document_tid_lookup_roundtrip();
     test_semantic_accelerator_directory_roundtrip();
     test_scope_roundtrip_and_validation();
+    test_scope_ascii_ilike_contains();
     test_semantic_forward_chunk_roundtrip();
     test_semantic_forward_bound_roundtrip();
     test_semantic_forward_adaptive_dense_lane();
