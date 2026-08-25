@@ -1762,6 +1762,33 @@ uninitialized, and attachment errors retain the failing term, run, object
 reference, and stage. This keeps obsolete or malformed folds fail-closed and
 actionable without adding a compatibility lifecycle.
 
+A later Shadow restart exposed one more preload-order defect on the 765,095-
+document CA field-aware semantic root. After an operator raised
+`ii42.prewarm_max_bytes`, a complete same-root unified marker incorrectly made
+resident-fold admission appear complete. Commit `deddf2d5` makes preload
+admission kind-specific, so the existing worker admitted the 174.7 MiB fold
+without rebuilding the index. The same restart then showed that successful
+fold publication returned before publishing the document-length projection
+required by exact semantic-accelerator residual scoring. Product queries fell
+back from `semantic_accelerator` to `semantic_bmp` at approximately 733 ms.
+
+Commit `f9e7d345` keeps that projection restart-ready for semantic roots even
+when a resident fold is admitted. It adds no cache or worker and does not alter
+root bytes, query scores, or WAL authority. The isolated real-model lifecycle
+passes 70/70 gates. On Shadow, the worker restored the fold and the sixth
+document-length projection before any manual preload; the first query finished
+in 1.07 seconds and five warm queries stabilized at 451--454 ms on
+`semantic_accelerator` with no fallback. The current ORT 1.29 binary SHA-256 is
+`f9110fbb1048d1759aa05fc8abb327b90a5dae2d7a63d2c68454379fd6d555cc`.
+Evidence is retained under
+`/data/ii42-runs/cq4-resident-projection-f9e7d345-20260825`.
+
+The independent CA policy union remains above its 300 ms application gate:
+six stable attempts measured 685.9 ms first and 688.4 ms warm p50. That case
+serially searches the document and chunk indexes and is a CQ-7 application
+cost, not evidence that preload recovery failed. CQ-4 therefore retains its
+remaining CA-chunk stress and controlled cold-page acceptance gates.
+
 #### CQ-5: Restore PostgreSQL metadata planning health
 
 - [x] Run targeted `ANALYZE` on the Commons filter columns and confirm normal
