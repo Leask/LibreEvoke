@@ -11508,7 +11508,6 @@ ii42_segment_pages_prefetch_semantic_accelerator_forward_rows(
     size_t document_index = 0;
     uint32 previous_document = 0;
     bool have_previous_document = false;
-    bool metadata_io_started = false;
     ii42_status status;
 
     if (index_relation == NULL || context == NULL || directory == NULL ||
@@ -11584,13 +11583,15 @@ ii42_segment_pages_prefetch_semantic_accelerator_forward_rows(
             0,
             Min((Size) entry->forward_object.object_bytes, (Size) BLCKSZ),
             NULL,
-            &metadata_io_started
+            NULL
         );
     }
-    if (!metadata_io_started)
-    {
-        return;
-    }
+
+    /*
+     * Resident chunk metadata does not imply resident row payloads.  Decode
+     * the offsets and submit payload prefetches even when every header was
+     * already cached by the background warm pass.
+     */
 
     header_bytes = palloc(header_size);
     while (document_index < document_count)

@@ -333,13 +333,28 @@ def test_filtered_cold_rows_use_bounded_same_root_prefetch() -> None:
     ):
         assert required in PAGE_QUERY
 
+    prefetch_start = SEGMENT_PAGES.index(
+        'ii42_segment_pages_prefetch_semantic_accelerator_forward_rows('
+    )
+    prefetch_end = SEGMENT_PAGES.index(
+        '\nstatic void\n'
+        'ii42_segment_pages_score_semantic_accelerator_forward_row_internal(',
+        prefetch_start,
+    )
+    prefetch = SEGMENT_PAGES[prefetch_start:prefetch_end]
+
+    assert 'PrefetchBuffer(' in SEGMENT_PAGES
     for required in (
-        'PrefetchBuffer(',
-        'if (!metadata_io_started)',
         'ii42_segment_pages_accelerator_identity_matches(',
         'ii42_segment_pages_prefetch_query_range(',
+        'Resident chunk metadata does not imply resident row payloads.',
     ):
-        assert required in SEGMENT_PAGES
+        assert required in prefetch
+
+    assert 'metadata_io_started' not in prefetch
+    assert prefetch.count(
+        'ii42_segment_pages_prefetch_query_range('
+    ) >= 2
 
 
 def test_residual_completion_prefetches_sorted_forward_rows() -> None:
