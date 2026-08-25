@@ -2923,6 +2923,39 @@ test_scope_roundtrip_and_validation(void)
     ASSERT_TRUE(!ii42_scope_header_is_current(&header));
     free(stale);
     stale = NULL;
+    stale = malloc(size);
+    ASSERT_TRUE(stale != NULL);
+    memcpy(stale, bytes, size);
+    test_write_u16_le(stale + 4, 5);
+    test_write_u64_le(stale + 72, test_scope_checksum(stale, size));
+    ASSERT_STATUS_OK(ii42_scope_validate(stale, size, authority));
+    ASSERT_STATUS_OK(ii42_scope_header_deserialize(
+        stale,
+        II42_SCOPE_HEADER_SIZE,
+        size,
+        authority,
+        &header
+    ));
+    ASSERT_TRUE(header.version == 5);
+    ASSERT_TRUE(!ii42_scope_header_is_current(&header));
+    ASSERT_STATUS_OK(ii42_scope_value_entry_deserialize(
+        stale + II42_SCOPE_HEADER_SIZE +
+            2 * II42_SCOPE_COLUMN_ENTRY_SIZE,
+        3 * II42_SCOPE_VALUE_ENTRY_SIZE,
+        &header,
+        2,
+        &value
+    ));
+    ASSERT_TRUE(value.gram_mask == UINT32_MAX);
+    free(stale);
+    stale = NULL;
+    ASSERT_STATUS_OK(ii42_scope_header_deserialize(
+        bytes,
+        II42_SCOPE_HEADER_SIZE,
+        size,
+        authority,
+        &header
+    ));
     ASSERT_STATUS_OK(ii42_scope_column_entry_deserialize(
         bytes + II42_SCOPE_HEADER_SIZE,
         2 * II42_SCOPE_COLUMN_ENTRY_SIZE,
@@ -2942,6 +2975,9 @@ test_scope_roundtrip_and_validation(void)
     ));
     ASSERT_TRUE(value.column_index == 1);
     ASSERT_TRUE(value.document_count == 2);
+    ASSERT_TRUE((value.gram_mask &
+        (UINT32_C(1) <<
+            (ii42_scope_ascii_gram_bit('k', 'e', 'l') % 32U))) != 0);
     ASSERT_TRUE(test_read_u32_le(
         bytes + header.postings_offset + value.postings_offset
     ) == 0);

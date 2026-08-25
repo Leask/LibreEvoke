@@ -2421,6 +2421,7 @@ ii42_filter_scope_add_operand(
 typedef struct ii42_filter_scope_pattern_grams
 {
     uint16 bits[II42_FILTER_SCOPE_PATTERN_GRAMS];
+    uint32 value_mask;
     uint8 count;
 } ii42_filter_scope_pattern_grams;
 
@@ -2528,6 +2529,8 @@ ii42_filter_scope_pattern_grams_build(
                 grams_out->count < II42_FILTER_SCOPE_PATTERN_GRAMS)
             {
                 grams_out->bits[grams_out->count++] = bit;
+                grams_out->value_mask |=
+                    UINT32_C(1) << (bit % 32U);
             }
         }
         previous[0] = literal_size == 0 ? value : previous[1];
@@ -2535,6 +2538,24 @@ ii42_filter_scope_pattern_grams_build(
         literal_size++;
     }
     return grams_out->count > 0;
+}
+
+static bool
+ii42_filter_scope_value_gram_matches(
+    const ii42_scope_value_entry *entry,
+    const ii42_filter_scope_pattern_grams *patterns,
+    uint32 pattern_count
+)
+{
+    for (uint32 pattern = 0; pattern < pattern_count; pattern++)
+    {
+        if ((entry->gram_mask & patterns[pattern].value_mask) ==
+            patterns[pattern].value_mask)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 static void
@@ -2653,6 +2674,7 @@ ii42_filter_scope_add_ilike(
     ii42_filter_scope_simple_pattern *simple_patterns = NULL;
     ii42_filter_scope_gram_reader gram_reader;
     uint64 candidate_values;
+    uint64 comparison_candidates = 0;
     uint32 pattern_count = 0;
     Oid comparison_type;
     char type_category;
@@ -2662,6 +2684,7 @@ ii42_filter_scope_add_ilike(
     MemoryContext value_context = NULL;
     bool ascii_contains_safe = false;
     bool gram_pruning = false;
+    bool value_gram_pruning = false;
     bool supported = false;
 
     memset(&gram_reader, 0, sizeof(gram_reader));
@@ -2799,6 +2822,8 @@ ii42_filter_scope_add_ilike(
             &pattern_grams[pattern]
         );
     }
+    value_gram_pruning = gram_pruning &&
+        ii42_scope_header_is_current(&reader->header);
     candidate_values = scope_column->value_count;
     if (gram_pruning)
     {
@@ -2843,12 +2868,8 @@ ii42_filter_scope_add_ilike(
                 UINT32_MAX - scope_column->value_count
             ? UINT32_MAX
             : trace->ilike_values + scope_column->value_count;
-        trace->ilike_values_examined = trace->ilike_values_examined >
-                UINT64_MAX - candidate_values
-            ? UINT64_MAX
-            : trace->ilike_values_examined + candidate_values;
     }
-    if (candidate_values >
+    if (!value_gram_pruning && candidate_values >
         II42_FILTER_SCOPE_ILIKE_MAX_COMPARISONS / pattern_count)
     {
         if (trace != NULL)
@@ -2918,6 +2939,7 @@ ii42_filter_scope_add_ilike(
             uint64 metadata_size =
                 (uint64) window_count * II42_SCOPE_VALUE_ENTRY_SIZE;
 
+            memset(matched_entries, 0, (Size) window_count);
             ii42_filter_scope_read(
                 reader,
                 II42_SCOPE_HEADER_SIZE +
@@ -2966,6 +2988,15 @@ ii42_filter_scope_add_ilike(
                     );
                 }
                 dictionary_end += entries[value].value_size;
+                if (!value_gram_pruning ||
+                    ii42_filter_scope_value_gram_matches(
+                        &entries[value],
+                        pattern_grams,
+                        pattern_count
+                    ))
+                {
+                    matched_entries[value] = 1;
+                }
             }
             if (dictionary_end < dictionary_start)
             {
@@ -2982,11 +3013,43 @@ ii42_filter_scope_add_ilike(
             }
             window_count = Max(window_count / 2U, 1U);
         }
+        {
+            uint64 window_candidates = 0;
+
+            for (uint32 value = 0; value < window_count; value++)
+            {
+                window_candidates += matched_entries[value] != 0;
+            }
+            if (trace != NULL)
+            {
+                trace->ilike_values_examined =
+                    trace->ilike_values_examined >
+                        UINT64_MAX - window_candidates
+                        ? UINT64_MAX
+                        : trace->ilike_values_examined + window_candidates;
+            }
+            if (window_candidates >
+                II42_FILTER_SCOPE_ILIKE_MAX_COMPARISONS / pattern_count -
+                    comparison_candidates)
+            {
+                if (trace != NULL)
+                {
+                    trace->ilike_comparison_limit_exceeded = true;
+                }
+                goto cleanup;
+            }
+            comparison_candidates += window_candidates;
+            if (window_candidates == 0)
+            {
+                first_value += window_count;
+                CHECK_FOR_INTERRUPTS();
+                continue;
+            }
+        }
         dictionary = palloc(Max(
             (Size) (dictionary_end - dictionary_start),
             (Size) 1
         ));
-        memset(matched_entries, 0, (Size) window_count);
         if (dictionary_end > dictionary_start)
         {
             ii42_filter_scope_read(
@@ -3002,6 +3065,12 @@ ii42_filter_scope_add_ilike(
                 entries[value].value_offset - dictionary_start;
             MemoryContext previous_context = NULL;
             bool context_switched = false;
+
+            if (matched_entries[value] == 0)
+            {
+                continue;
+            }
+            matched_entries[value] = 0;
 
             for (uint32 pattern = 0; pattern < pattern_count; pattern++)
             {

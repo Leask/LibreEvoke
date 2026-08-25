@@ -28,6 +28,7 @@ FORWARD_HEADER = (ROOT / 'src' / 'ii42_semantic_forward.h').read_text(
 )
 SCOPE_HEADER = (ROOT / 'src' / 'ii42_scope.h').read_text(encoding='utf-8')
 SCOPE_PG = (ROOT / 'src' / 'ii42_scope_pg.c').read_text(encoding='utf-8')
+FILTER_SOURCE = (ROOT / 'src' / 'ii42_filter.c').read_text(encoding='utf-8')
 ACCELERATOR_PG = (
     ROOT / 'src' / 'ii42_am_accelerator.c'
 ).read_text(encoding='utf-8')
@@ -617,9 +618,12 @@ def test_fixed_root_filter_reuses_only_same_generation_shared_lengths() -> None:
 
 
 def test_scope_format_upgrade_uses_existing_maintenance_lifecycle() -> None:
-    assert '#define II42_SCOPE_CURRENT_VERSION 5U' in SCOPE_HEADER
+    assert '#define II42_SCOPE_CURRENT_VERSION 6U' in SCOPE_HEADER
+    assert 'uint32_t gram_mask;' in SCOPE_HEADER
     assert 'ii42_scope_header_is_current(&scope_header)' in AM
     assert 'ii42_segment_pages_open_semantic_accelerator_scope(' in AM
+    assert 'ii42_filter_scope_value_gram_matches(' in FILTER_SOURCE
+    assert 'value_gram_pruning' in FILTER_SOURCE
 
 
 def test_scope_publication_has_exact_memory_admission() -> None:

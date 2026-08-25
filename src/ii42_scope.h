@@ -12,7 +12,7 @@
 #define II42_SCOPE_VALUE_ENTRY_SIZE 32U
 #define II42_SCOPE_GRAM_BLOCK_VALUES 256U
 #define II42_SCOPE_GRAM_FILTER_BYTES 1024U
-#define II42_SCOPE_CURRENT_VERSION 5U
+#define II42_SCOPE_CURRENT_VERSION 6U
 
 typedef enum ii42_scope_value_kind
 {
@@ -87,6 +87,7 @@ typedef struct ii42_scope_value_entry
     uint32_t value_size;
     uint64_t postings_offset;
     uint32_t document_count;
+    uint32_t gram_mask;
 } ii42_scope_value_entry;
 
 typedef struct ii42_scope_writer

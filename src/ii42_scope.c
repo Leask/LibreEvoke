@@ -8,6 +8,7 @@
 #define II42_SCOPE_VERSION_V2 UINT16_C(2)
 #define II42_SCOPE_VERSION_V3 UINT16_C(3)
 #define II42_SCOPE_VERSION_V4 UINT16_C(4)
+#define II42_SCOPE_VERSION_V5 UINT16_C(5)
 #define II42_SCOPE_VERSION UINT16_C(II42_SCOPE_CURRENT_VERSION)
 #define II42_SCOPE_CHECKSUM_OFFSET 72U
 
@@ -273,11 +274,18 @@ ii42_scope_add_value_grams(
     uint8_t *filter,
     const uint8_t *value,
     uint32_t value_size,
-    bool collation_folded
+    bool collation_folded,
+    uint32_t *value_mask_out
 )
 {
     bool ascii_only = true;
+    uint32_t value_mask = 0;
 
+    if (value_mask_out == NULL)
+    {
+        return;
+    }
+    *value_mask_out = 0;
     if (filter == NULL || value == NULL || value_size < 3)
     {
         return;
@@ -299,6 +307,7 @@ ii42_scope_add_value_grams(
          * without baking a PostgreSQL collation into the durable codec.
          */
         memset(filter, UINT8_MAX, II42_SCOPE_GRAM_FILTER_BYTES);
+        *value_mask_out = UINT32_MAX;
         return;
     }
     for (uint32_t offset = 0; offset + 2U < value_size; offset++)
@@ -310,7 +319,9 @@ ii42_scope_add_value_grams(
             value[offset + 2U]
         );
         filter[bit / 8U] |= (uint8_t) (UINT8_C(1) << (bit % 8U));
+        value_mask |= UINT32_C(1) << (bit % 32U);
     }
+    *value_mask_out = value_mask;
 }
 
 void
@@ -525,6 +536,7 @@ ii42_scope_writer_start_value(
     uint8_t *column_entry;
     uint32_t first_value;
     uint32_t column_value_count;
+    uint32_t value_gram_mask = 0;
 
     if (writer == NULL || writer->bytes == NULL || value == NULL ||
         writer->next_value >= writer->value_count ||
@@ -623,9 +635,11 @@ ii42_scope_writer_start_value(
                     II42_SCOPE_GRAM_FILTER_BYTES,
             gram_value,
             gram_value_size,
-            value->gram_value != NULL
+            value->gram_value != NULL,
+            &value_gram_mask
         );
     }
+    ii42_scope_write_u32(entry + 28, value_gram_mask);
     writer->dictionary_cursor += value->value_size;
     writer->next_value++;
     writer->value_open = true;
@@ -799,6 +813,7 @@ ii42_scope_header_deserialize(
         (version != II42_SCOPE_VERSION_V2 &&
          version != II42_SCOPE_VERSION_V3 &&
          version != II42_SCOPE_VERSION_V4 &&
+         version != II42_SCOPE_VERSION_V5 &&
          version != II42_SCOPE_VERSION) ||
         ii42_scope_read_u16(bytes + 6) != II42_SCOPE_HEADER_SIZE ||
         ii42_scope_read_u16(bytes + 8) != II42_SCOPE_COLUMN_ENTRY_SIZE ||
@@ -938,6 +953,9 @@ ii42_scope_value_entry_deserialize_one(
     entry_out->value_size = ii42_scope_read_u32(entry + 12);
     entry_out->postings_offset = ii42_scope_read_u64(entry + 16);
     entry_out->document_count = ii42_scope_read_u32(entry + 24);
+    entry_out->gram_mask = header->version >= II42_SCOPE_VERSION
+        ? ii42_scope_read_u32(entry + 28)
+        : UINT32_MAX;
     posting_bytes = (uint64_t) entry_out->document_count * sizeof(uint32_t);
     if (entry_out->column_index >= header->column_count ||
         (entry_out->kind != II42_SCOPE_VALUE_SCALAR &&
