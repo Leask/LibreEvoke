@@ -2225,6 +2225,20 @@ ii42_am_prewarm_unified_generation(
         if (publish_result == II42_AM_RESIDENT_FOLD_PUBLISH_DONE ||
             publish_result == II42_AM_RESIDENT_FOLD_PUBLISH_READY)
         {
+            /*
+             * A semantic query may still use the accelerator when the
+             * resident fold cannot serve its exact scoring contract.  Keep
+             * the residual-scoring projection restart-ready even when the
+             * complete fold was admitted.
+             */
+            if (ii42_am_sae_enabled(indexRelation))
+            {
+                (void) ii42_am_prewarm_page_native_document_lengths(
+                    indexRelation,
+                    meta,
+                    &root
+                );
+            }
             return publish_result == II42_AM_RESIDENT_FOLD_PUBLISH_DONE
                 ? II42_AM_AUTO_PRELOAD_DONE
                 : II42_AM_AUTO_PRELOAD_NONE;

@@ -337,6 +337,27 @@ def test_shared_exact_root_fold_precedes_page_native_context_loading() -> None:
     )
 
 
+def test_semantic_resident_fold_preload_keeps_residual_projection_ready() -> None:
+    prewarm = function_body(
+        'ii42_am_prewarm_unified_generation',
+        'ii42_am_read_unified_warm_marker',
+    )
+    resident_success = prewarm.index(
+        'publish_result == II42_AM_RESIDENT_FOLD_PUBLISH_DONE'
+    )
+    resident_return = prewarm.index(
+        'return publish_result == II42_AM_RESIDENT_FOLD_PUBLISH_DONE',
+        resident_success,
+    )
+    success_path = prewarm[resident_success:resident_return]
+
+    assert 'ii42_am_sae_enabled(indexRelation)' in success_path
+    assert (
+        'ii42_am_prewarm_page_native_document_lengths('
+        in success_path
+    )
+
+
 def test_filtered_search_never_attempts_term_major_shared_fold() -> None:
     resident = function_body(
         'ii42_am_try_shared_resident_fold_search',
