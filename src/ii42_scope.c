@@ -160,12 +160,30 @@ ii42_scope_ascii_case_insensitive_contains(
     bool *matches_out
 )
 {
+    const size_t high_bits =
+        (SIZE_MAX / UINT8_MAX) * (size_t) UINT8_C(0x80);
+    uint8_t first_lower;
+    uint8_t first_upper;
+
     if ((value == NULL && value_size != 0) ||
         (literal == NULL && literal_size != 0) || matches_out == NULL)
     {
         return false;
     }
-    for (size_t offset = 0; offset < value_size; offset++)
+    for (size_t offset = 0; offset + sizeof(size_t) <= value_size;
+         offset += sizeof(size_t))
+    {
+        size_t word;
+
+        memcpy(&word, value + offset, sizeof(word));
+        if ((word & high_bits) != 0)
+        {
+            return false;
+        }
+    }
+    for (size_t offset = value_size - value_size % sizeof(size_t);
+         offset < value_size;
+         offset++)
     {
         if (value[offset] >= UINT8_C(0x80))
         {
@@ -184,13 +202,46 @@ ii42_scope_ascii_case_insensitive_contains(
     {
         return true;
     }
-    for (size_t start = 0; start <= value_size - literal_size; start++)
+    first_lower = ii42_scope_ascii_lower(literal[0]);
+    first_upper = first_lower >= (uint8_t) 'a' &&
+            first_lower <= (uint8_t) 'z'
+        ? (uint8_t) (first_lower - ((uint8_t) 'a' - (uint8_t) 'A'))
+        : first_lower;
+    for (const uint8_t *cursor = value;
+         (size_t) (cursor - value) <= value_size - literal_size;)
     {
+        size_t remaining = value_size - (size_t) (cursor - value);
+        size_t searchable = remaining - literal_size + 1U;
+        const uint8_t *lower_match = memchr(
+            cursor,
+            first_lower,
+            searchable
+        );
+        const uint8_t *upper_match = first_upper == first_lower
+            ? NULL
+            : memchr(cursor, first_upper, searchable);
+        const uint8_t *start;
         bool matches = true;
 
-        for (size_t offset = 0; offset < literal_size; offset++)
+        if (lower_match == NULL)
         {
-            if (ii42_scope_ascii_lower(value[start + offset]) !=
+            start = upper_match;
+        }
+        else if (upper_match == NULL || lower_match < upper_match)
+        {
+            start = lower_match;
+        }
+        else
+        {
+            start = upper_match;
+        }
+        if (start == NULL)
+        {
+            break;
+        }
+        for (size_t offset = 1; offset < literal_size; offset++)
+        {
+            if (ii42_scope_ascii_lower(start[offset]) !=
                 ii42_scope_ascii_lower(literal[offset]))
             {
                 matches = false;
@@ -202,6 +253,7 @@ ii42_scope_ascii_case_insensitive_contains(
             *matches_out = true;
             return true;
         }
+        cursor = start + 1U;
     }
     *matches_out = false;
     return true;
