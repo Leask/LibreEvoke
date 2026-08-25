@@ -338,11 +338,13 @@ per-chunk transpose metadata and page I/O can dominate query-term work. Route
 selection therefore remains a qualification item rather than a stable
 cross-root performance guarantee.
 For a large cold subset, the document-major route submits bounded PostgreSQL
-AIO prefetch batches for the exact forward-row metadata and payload pages it is
-about to score. If those pages are already resident, no payload prefetch is
-submitted and the warm path remains unchanged. The later checked read still
-validates every consumed page, so prefetch changes latency only and cannot
-change membership or scores.
+prefetch batches for the exact forward-row metadata and payload pages it is
+about to score. Metadata residency is not treated as proof that row payloads
+are resident. The later checked read still validates every consumed page, so
+prefetch changes latency only and cannot change membership or scores. This is
+a cold-path safety improvement, not a complete physical solution: a selective
+filter whose rows are dispersed across a large relation can still be limited
+by random page reads, while the warm path still performs linear row scoring.
 These structures remain inside the published semantic accelerator object and
 share its root identity, publication, retirement, and reclamation lifecycle;
 filtering does not create a side index or persistent cache. Without an eligible

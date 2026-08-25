@@ -221,6 +221,9 @@ $(error II42_ENABLE_ONNXRUNTIME must be 0 or 1)
 endif
 endif
 
+II42_ONNXRUNTIME_REQUIRED_VERSION := $(shell tr -d '[:space:]' \
+    < packaging/onnxruntime.version)
+
 II42_CLEAN_ONLY_GOALS := clean clean-ii42-runtime-server
 II42_BUILD_GOALS := $(if $(MAKECMDGOALS),\
     $(filter-out $(II42_CLEAN_ONLY_GOALS),$(MAKECMDGOALS)),default)
@@ -229,11 +232,16 @@ ifneq ($(strip $(II42_BUILD_GOALS)),)
 ifeq ($(II42_ENABLE_ONNXRUNTIME),1)
 ONNXRUNTIME_CPPFLAGS := $(shell pkg-config --cflags libonnxruntime 2>/dev/null)
 ONNXRUNTIME_LIBS := $(shell pkg-config --libs libonnxruntime 2>/dev/null)
+ONNXRUNTIME_VERSION := $(shell pkg-config --modversion libonnxruntime 2>/dev/null)
 ONNXRUNTIME_LIB_DIRS := $(filter -L%,$(ONNXRUNTIME_LIBS))
 ONNXRUNTIME_LINK_LIBS := $(filter-out -L%,$(ONNXRUNTIME_LIBS))
 HOST_OS := $(shell uname -s)
 ifeq ($(strip $(ONNXRUNTIME_CPPFLAGS)),)
 $(error II42_ENABLE_ONNXRUNTIME=1 requires pkg-config libonnxruntime)
+endif
+ifneq ($(ONNXRUNTIME_VERSION),$(II42_ONNXRUNTIME_REQUIRED_VERSION))
+$(error II42 requires ONNX Runtime $(II42_ONNXRUNTIME_REQUIRED_VERSION), \
+    but pkg-config resolved $(ONNXRUNTIME_VERSION))
 endif
 PG_CPPFLAGS += -DII42_ENABLE_ONNXRUNTIME=1 $(ONNXRUNTIME_CPPFLAGS)
 # Put ONNX Runtime library directories before PostgreSQL's default linker

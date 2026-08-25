@@ -2956,6 +2956,41 @@ immediately searchable while semantic score and rank may temporarily differ
 until worker completion. That freshness contract is not a substitute for the
 settled-root cold-page performance gate.
 
+Commit `23f45d00` fixed the first prefetch admission defect. Bounded metadata
+prewarm made all forward headers resident, but the old prefetch helper used
+"header I/O was initiated" as a proxy for row-payload residency and returned
+before submitting any payload reads. The repaired helper always derives the
+selected row ranges before prefetching their payload pages. On the same
+guarded PubMed eviction, the first exact query completed in 5,550 ms instead
+of exceeding 35 seconds. All eight attempts retained 51,033 allowed documents,
+zero predicate violations, stable top-50 score bits, and the exact `tid[]`
+rank oracle. Warm attempts were 451-464 ms. This is a real cold-path recovery,
+but it misses the 2,000 ms first-query gate and adds work to the settled warm
+path, so it is not the final CQ-7 promotion result.
+
+Full-root forced-route evidence localizes the remaining physical boundary.
+The direct document-major route completed warm in about 470 ms while reading
+51,033 rows, 14,500,417 postings, and 64.7 MiB of selected row data. The
+forward-bound route returned bit-identical results and reduced scored rows to
+1,462 and row postings to 435,554, but it decoded 29,412,347 bound entries and
+147.1 MiB of bound metadata, taking about 1,528 ms. Forced transpose exceeded
+the 30-second statement timeout. Therefore neither a route threshold change
+nor deeper payload prefetch is the next structural fix. A future bound path
+must eliminate irrelevant bound ranges before decoding them, using a compact
+same-root skip directory aligned with allowed document blocks. Until that
+representation has a small-root byte/work oracle, keep direct rows as the
+exact warm default and do not enlarge the current experiment into another
+route-tuning loop.
+
+The Shadow deployment also exposed a package-integrity failure in the ad hoc
+candidate build: a later validation command relinked the extension against the
+host's default ORT 1.26 after the initial ORT 1.29 build. PostgreSQL failed
+closed at startup, the prior qualified binary was restored, and the candidate
+was rebuilt and verified against `VERS_1.29.0` before redeployment. The regular
+Makefile now rejects any `pkg-config` ONNX Runtime version that differs from
+`packaging/onnxruntime.version`; release scripts retain their existing staged
+artifact and runtime checks.
+
 #### CQ-8: Roll out and remove transitional state
 
 - [ ] Repeat the staged-package and query matrix gates on Elm and local macOS.

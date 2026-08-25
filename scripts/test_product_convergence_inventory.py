@@ -884,6 +884,18 @@ def check_install_contract(errors: list[str]) -> None:
         errors.append('ONNX Runtime installer ignores the pinned version')
     if 'packaging/onnxruntime.sha256' not in installer:
         errors.append('ONNX Runtime installer ignores pinned checksums')
+    makefile_runtime = MAKEFILE_PATH.read_text(encoding='utf-8')
+    for required_make_contract in (
+        'II42_ONNXRUNTIME_REQUIRED_VERSION',
+        'pkg-config --modversion libonnxruntime',
+        'ifneq ($(ONNXRUNTIME_VERSION),'
+        '$(II42_ONNXRUNTIME_REQUIRED_VERSION))',
+    ):
+        if required_make_contract not in makefile_runtime:
+            errors.append(
+                'Makefile does not fail closed on the pinned ONNX Runtime '
+                f'version: {required_make_contract!r}'
+            )
     postgres_installer = POSTGRES_APT_INSTALLER_PATH.read_text(
         encoding='utf-8',
     )
