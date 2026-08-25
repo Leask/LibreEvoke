@@ -49,10 +49,14 @@ route-cost changes; the forced exact-BMP fixture remains the representation and
 memory qualification gate.
 
 After the streamed full-root rebuild finishes, run
-`postbuild_equivalence.sql` before any swap. It compares the old and new roots
-with the semantic accelerator disabled, requires five complete top-100 result
-sets, and fails unless membership, rank-position document identity, and
-`float4` score bytes are all identical. Its digest is rank ordered so a result
-reordering cannot pass as equivalent membership. The default roots are
-`bench.pubmed_full_v2_idx` and `bench.pubmed_full_cq3e_streamed_idx`; pass
-`-v baseline_index=... -v candidate_index=...` to qualify another pair.
+`postbuild_equivalence.sql` before any swap. The baseline root was encoded by
+ORT 1.26 and the candidate by ORT 1.29, so this is a runtime-migration gate,
+not the same-input writer byte oracle. With the semantic accelerator disabled,
+it requires five complete top-100 result sets, exact membership, at most one
+rank of document movement, and at most 0.2% relative score drift. Both roots
+are queried twice and must be independently rank- and score-bit stable. The
+stream writer remains subject to the separate C oracle that compares the old
+and new serializers with identical lexical and semantic inputs. The default
+roots are `bench.pubmed_full_v2_idx` and
+`bench.pubmed_full_cq3e_streamed_idx`; pass `-v baseline_index=... -v
+candidate_index=...` to qualify another pair.

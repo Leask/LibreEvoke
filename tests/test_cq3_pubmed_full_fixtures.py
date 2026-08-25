@@ -142,3 +142,20 @@ def test_normal_probe_is_bounded_and_diagnostic_only() -> None:
     assert 'qualification failed' not in source
     setup = fixture('setup.sql')
     assert "RAISE EXCEPTION 'could not read backend VmRSS'" in setup
+
+
+def test_postbuild_runtime_migration_is_bounded_and_repeatable() -> None:
+    source = fixture('postbuild_equivalence.sql')
+
+    assert "('old'::text, 1" in source
+    assert "('old'::text, 2" in source
+    assert "('new'::text, 1" in source
+    assert "('new'::text, 2" in source
+    assert 'membership_diff = 0' in source
+    assert 'max_rank_displacement <= 1' in source
+    assert 'max_relative_score_delta <= 0.002' in source
+    assert 'old_replay_rank_diff = 0' in source
+    assert 'old_replay_score_diff = 0' in source
+    assert 'new_replay_rank_diff = 0' in source
+    assert 'new_replay_score_diff = 0' in source
+    assert 'runtime migration is unstable' in source

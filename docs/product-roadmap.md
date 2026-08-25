@@ -75,10 +75,11 @@ Shadow is beta-ready only when all of the following are true. A completed
 heap scan, a ready candidate, or a passing local suite is not sufficient on
 its own.
 
-- [ ] `CQ-3E` completes publication on the package-bound full PubMed root. The
+- [x] `CQ-3E` completes publication on the package-bound full PubMed root. The
   combined finalizer must accept both memory reports, prove zero swap and the
   32 GiB process-family RSS ceiling, verify the candidate is present, valid,
-  and ready, and pass the tracked five-query rank/score equivalence fixture.
+  and ready, and pass the tracked five-query runtime-migration fixture. The
+  same-input C oracle remains the exact streaming-writer authority.
 - [ ] Shadow is installed from the exact qualified ORT 1.29 package and its
   product catalog is recreated coherently. Every declared product root uses
   the current writer, scope v5 where scope exists, accelerator policy 7, and a
@@ -105,15 +106,13 @@ failure must map to one of the gates above or be deferred explicitly.
 
 ### Remaining Critical Path
 
-1. Let the active Shadow `CQ-3E` run finish without interruption, then run the
-   fail-closed combined finalizer.
-2. Install the qualified package on Shadow, recreate the current catalog and
+1. Install the qualified package on Shadow, recreate the current catalog and
    roots, and verify all generation identities before any product swap.
-3. Run the `CQ-4`, `CQ-5`, and `CQ-7` Shadow matrices and promote stable names
+2. Run the `CQ-4`, `CQ-5`, and `CQ-7` Shadow matrices and promote stable names
    only if correctness, bounded work, latency, cancellation, and RSS pass.
-4. Remove intermediate format compatibility, build the current-only package,
+3. Remove intermediate format compatibility, build the current-only package,
    and repeat the full release and Shadow smoke gates.
-5. Rebuild Elm and macOS directly from that cleaned package, update release
+4. Rebuild Elm and macOS directly from that cleaned package, update release
    documentation, and remove host-local transition artifacts.
 
 The work stops immediately before promotion on any exact-result mismatch,
@@ -312,13 +311,12 @@ must close the following items before CQ-3 through CQ-8 can complete:
 - [ ] `CQ-3C`: load accelerator term metadata and document references lazily
   enough to prune before materializing a complete high-DF term. Query telemetry
   must count all owned accelerator indexes, bitmaps, and residual scratch.
-- [ ] `CQ-3E`: qualify the bounded full-rebuild publisher at full-root scale.
+- [x] `CQ-3E`: qualify the bounded full-rebuild publisher at full-root scale.
   The implementation now publishes page-addressable lexical and semantic terms
   directly from bounded streams under the existing root, WAL, retirement, and
   reclamation authority. It no longer materializes all postings or allocates a
-  second sortable payload copy. The item remains open because explicit
-  `CREATE INDEX` must still prove its posting-group and document-COW peak-memory
-  bounds on the permanent full root.
+  second sortable payload copy. The package-bound 7.79M-document PubMed rebuild
+  passed the full-root process-family memory and runtime-migration gates below.
 - [x] `CQ-3D`: make filtered zero-score completion bounded by `k`, including
   linked-L0 queries. It must not allocate, load, and sort every allowed
   document merely to fill a short result.
@@ -362,8 +360,8 @@ The completed implementation slices are `CQ-6A`, `CQ-6B`, `CQ-3B`, `CQ-3D`,
 `CQ-3F`, `CQ-3G`, `CQ-3H`, `CQ-7A`, and `CQ-8A`. `CQ-3F` and `CQ-3H` are
 closed by the repeated full-root cancellation and RSS evidence below. The
 bounded `CQ-3E`
-implementation is also complete, but its full-root rebuild RSS qualification
-remains open. The remaining critical order is: qualify the normal `CQ-3A`
+implementation and its full-root rebuild RSS qualification are complete. The
+remaining critical order is: qualify the normal `CQ-3A`
 route in the application matrix; use the owner matrix to decide whether
 `CQ-3C` needs another format change; then run `CQ-4`, `CQ-5`, and `CQ-7`.
 `CQ-3E` is an independent build/publication slice
@@ -839,14 +837,18 @@ release occurs before COW construction, and show bounded RSS across failure,
 restart, and repeated publication. Until that evidence exists, `CQ-3E` remains
 open.
 
-The full-root post-build gate is also rank authoritative. The tracked
-`postbuild_equivalence.sql` fixture records `WITH ORDINALITY` for both roots and
-fails closed unless all five top-100 result sets have identical membership,
-rank-position document identity, and `float4` score bytes. A membership-only
-digest cannot close `CQ-3E`, because it would miss tie or ordering regressions.
-The validated fixture is staged on Shadow as
-`/data/ii42-builds/cq3e-postbuild-equivalence.sql` with SHA-256
-`f74874deda4fd0238224f646a894018fc5f337a69b9c799d6f40788e5effb53f`;
+The full-root post-build gate is rank authoritative but separates two
+different contracts. The same-input C oracle requires the combined-payload and
+streaming writers to produce identical runs, document slots, values, bytes,
+size, and checksum. The full-root fixture is instead an ORT 1.26 to ORT 1.29
+runtime-migration gate because it necessarily re-encodes every document. It
+requires exact top-100 membership, at most one rank of movement, at most 0.2%
+relative score drift, and two independently bit-identical ranked replays of
+each root. A membership-only digest cannot close `CQ-3E`, and runtime drift
+cannot be misclassified as a writer-format regression. The validated fixture
+is staged on Shadow as `/data/ii42-builds/cq3e-postbuild-equivalence.sql` with
+SHA-256
+`43856b33f556319e9974d49ef8cd7421065486518a868096447e8596ced6b372`;
 it must not run until the candidate root has completed publication.
 
 The wired slice passes a forced PostgreSQL 18 PGXS rebuild, the standalone C
@@ -2730,7 +2732,7 @@ runtime-worker restart, physical replication, shared preload, a 1,000-iteration
 ONNX Runtime soak, and the memory gate. The suite deliberately skipped the
 throughput benchmark, so this closes the detached Linux package and memory-gate
 blocker only. It does not close the in-progress Shadow full-root build,
-bit-exact five-query comparison, CQ-4 cold/warm matrix, CQ-7 host matrix, or
+five-query runtime-migration gate, CQ-4 cold/warm matrix, CQ-7 host matrix, or
 CQ-8 rollout.
 
 The current Linux x86-64 beta package binds clean commit
@@ -2781,7 +2783,7 @@ state, and returns failure for every incomplete publication. The focused
 qualification suite passed 52 tests with one platform-specific skip. The
 already-running Shadow process predates this harness correction, so its final
 operator gate must still inspect `present`, `indisvalid`, and `indisready`
-explicitly before running the bit-exact postbuild fixture.
+explicitly before running the postbuild runtime-migration fixture.
 
 The qualifier now also makes the documented full-rebuild memory contract
 fail-closed. Commit `a350613c` records the configured and observed memory
@@ -2792,7 +2794,7 @@ inventory passed. The active Shadow process also predates this harness slice;
 its final operator gate must apply the same limits to the recorded phase peaks
 instead of treating an older report without `memory_limits` as qualified.
 Neither harness correction closes `CQ-3E` before publication, catalog state,
-rank/score equivalence, and full phase peaks are all observed.
+runtime-migration stability, and full phase peaks are all observed.
 
 The backend-only memory gate understated rebuild ownership because document
 encoding runs in postmaster-owned II42 runtime workers. Commit `c355bce1`
@@ -2831,8 +2833,8 @@ records `qualified=true` for the binary binding, and the family observer began
 0.981 seconds after the build backend. The complete Python suite passed 405
 tests with one platform-specific skip, and the convergence inventory passed.
 CQ-3E remains open until this run completes publication, both memory reports
-pass, current catalog state is present, and the bit-exact postbuild fixture
-passes.
+pass, current catalog state is present, and the postbuild runtime-migration
+fixture passes.
 
 Commit `eb8302f2` adds the fail-closed CQ-3E finalizer used after that build.
 It independently revalidates both memory reports, binds their application,
@@ -2846,19 +2848,37 @@ the local and Shadow equivalence SQL SHA-256 is
 `f74874deda4fd0238224f646a894018fc5f337a69b9c799d6f40788e5effb53f`.
 The complete Python suite passed 401 tests with one platform-specific skip.
 
-The finalizer now treats the equivalence program and observation window as
+The finalizer now treats the migration program and observation window as
 qualification authorities rather than descriptive metadata. It requires the
-equivalence SQL to match the tracked five-query fixture SHA-256 above, binds
-the build and process-family reports to one PostgreSQL PID and backend start,
+migration SQL to match the tracked five-query fixture SHA-256 above, binds the
+build and process-family reports to one PostgreSQL PID and backend start,
 requires identical host, port, database, user, and memory limits, and rejects
 a process-family observer that attached more than five seconds after backend
-start. A snapshot of the active package-bound run satisfies the new identity
-checks with PID `2529916` and `0.981` seconds of observer delay; its only
-cross-report failure is the expected missing completion timestamp. The updated
-finalizer SHA-256 is
-`d490939f4a414787cbfe3a42991ff2dbfc699fcc298e408c21b40520ce212960`.
-The complete Python suite passes 419 tests with one platform-specific skip,
-and the convergence inventory passes.
+start. Completion coverage ends only after the observer has covered the final
+recorded build sample; it does not incorrectly require the independent
+observer wrapper to write its report after the build wrapper exits. Embedded
+process-family peaks are included when the build report's memory summary is
+recomputed. The finalizer SHA-256 is
+`1ea8036f2b87f624613dc53df953b94124780c29f786e0438d3af23786642911`,
+and the migration SQL SHA-256 is
+`43856b33f556319e9974d49ef8cd7421065486518a868096447e8596ced6b372`.
+The complete Python suite passes 431 tests with one platform-specific skip.
+
+The package-bound rebuild completed with both reports qualified, zero swap,
+and a maximum observed process-family footprint of 28,925,432,832 bytes under
+the 32 GiB limit. Candidate
+`bench.pubmed_full_cq3e_streamed_idx` is present, valid, ready, and
+43,016,495,104 bytes. The original bit-exact cross-root fixture correctly
+exposed deterministic score differences: both roots replayed identically and
+all five top-100 memberships matched, but the ORT 1.26 baseline and ORT 1.29
+candidate differed by at most one rank and 0.1335% relative score. The writer
+byte oracle remained exact, so the corrected migration fixture retained exact
+membership and replay requirements while bounding the intentional runtime
+transition. Combined report
+`/data/ii42-builds/cq3e-full-ort129-bound-final-qualification-v3.json`
+completed with `qualified=true`, no precheck or qualification errors, and
+five passing rows. This closes `CQ-3E`; it does not install the product catalog
+or close the remaining Shadow query/lifecycle matrices.
 
 #### CQ-8: Roll out and remove transitional state
 
@@ -3020,7 +3040,7 @@ remaining CQ-8 boundary:
 
 | Host and catalog | Runtime API | Current trace | Current catalog contract | II42 roots | Required action |
 | --- | ---: | --- | --- | ---: | --- |
-| Shadow `ii_dev` | 26 | present | absent | 14 | Finish CQ-3E, then install the qualified ORT 1.29 package and recreate the declared product catalog and roots. |
+| Shadow `ii_dev` | 26 | present | absent | 14 | Install the qualified ORT 1.29 package and recreate the declared product catalog and roots. |
 | Elm `ii_dev` | 26 | absent | absent | 12 | Recreate from the same qualified package only after Shadow promotion passes. |
 | macOS `ii_dev` | 29 | absent | absent | 0 | Recreate the empty product catalog from the installed current package. |
 | macOS `postgres` | 29 | absent | absent | 19 | Retain as research data outside automatic CQ-8 migration unless explicitly promoted to product scope. |

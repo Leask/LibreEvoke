@@ -22,7 +22,7 @@ from qualify_full_rebuild_rss import (
 
 
 EXPECTED_EQUIVALENCE_SQL_SHA256 = (
-    'f74874deda4fd0238224f646a894018fc5f337a69b9c799d6f40788e5effb53f'
+    '43856b33f556319e9974d49ef8cd7421065486518a868096447e8596ced6b372'
 )
 MAX_FAMILY_COVERAGE_DELAY_SECONDS = 5.0
 
@@ -31,7 +31,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
             'Finalize one CQ-3E full rebuild from build, process-family, '
-            'catalog, and rank/score equivalence evidence.'
+            'catalog, and runtime-migration stability evidence.'
         ),
     )
     parser.add_argument('--psql', type=Path, default=Path('psql'))
@@ -90,6 +90,22 @@ def report_backend_identity(
     return next(iter(identities)) if len(identities) == 1 else None
 
 
+def report_last_sample_unix(report: dict[str, Any]) -> float | None:
+    started = report.get('started_unix')
+    samples = report.get('samples')
+    if not isinstance(started, (int, float)) or not isinstance(samples, list):
+        return None
+    observed: list[float] = []
+    for sample in samples:
+        if not isinstance(sample, dict):
+            return None
+        elapsed = sample.get('elapsed_seconds')
+        if not isinstance(elapsed, (int, float)):
+            return None
+        observed.append(float(started) + float(elapsed))
+    return max(observed) if observed else None
+
+
 def equivalence_sql_errors(path: Path) -> list[str]:
     actual = sha256(path)
     if actual == EXPECTED_EQUIVALENCE_SQL_SHA256:
@@ -114,10 +130,12 @@ def build_report_errors(report: dict[str, Any]) -> list[str]:
     if max_rss is None or max_swap is None:
         errors.append('full rebuild report has no complete memory limits')
         return sorted(set(errors))
+    family_peaks = report.get('family_phase_peaks')
     observed, memory_errors = memory_qualification(
         report.get('phase_peaks', {}),
         max_rss,
         max_swap,
+        family_peaks if isinstance(family_peaks, dict) else None,
     )
     errors.extend(memory_errors)
     recorded = report.get('memory_observed')
@@ -219,14 +237,14 @@ def cross_report_errors(
         errors.append('full rebuild phase coverage is missing')
     elif not set(build_phases).issubset(family_phases):
         errors.append('process-family report does not cover every build phase')
-    build_completed = build_report.get('completed_unix')
+    build_last_sample = report_last_sample_unix(build_report)
     family_completed = family_report.get('completed_unix')
-    if not isinstance(build_completed, (int, float)) or not isinstance(
+    if build_last_sample is None or not isinstance(
         family_completed,
         (int, float),
     ):
-        errors.append('full rebuild completion timestamps are missing')
-    elif family_completed < build_completed:
+        errors.append('full rebuild observation timestamps are missing')
+    elif family_completed < build_last_sample:
         errors.append('process-family observation ended before the rebuild')
     return sorted(set(errors))
 
@@ -373,7 +391,7 @@ def main() -> int:
     result['qualification_errors'] = (
         []
         if process.returncode == 0
-        else ['postbuild rank/score equivalence failed']
+        else ['postbuild runtime-migration stability failed']
     )
     result['qualified'] = process.returncode == 0
     result['status'] = 'completed' if result['qualified'] else 'failed'

@@ -31,6 +31,7 @@ def backend_sample() -> dict[str, object]:
             'pid': 123,
             'backend_started_unix': 100.0,
         },
+        'elapsed_seconds': 99.0,
     }
 
 
@@ -44,6 +45,7 @@ def bounded_build_report() -> dict[str, object]:
         'port': 56544,
         'sample_count': 10,
         'samples': [backend_sample()],
+        'started_unix': 100.0,
         'status': 'completed',
         'psql_returncode': 0,
         'memory_limits': {
@@ -153,6 +155,32 @@ def test_build_report_requires_loaded_binary_binding() -> None:
     ]
 
 
+def test_build_report_recomputes_embedded_family_memory() -> None:
+    report = bounded_build_report()
+    report['family_phase_peaks'] = {
+        'ii42 build: heap scan': {
+            'family_MaxProcessHwm_bytes': 900,
+            'family_Private_bytes': 850,
+            'family_Pss_bytes': 880,
+            'family_Swap_bytes': 0,
+            'runtime_worker_Hwm_bytes': 900,
+        },
+    }
+    report['memory_observed'] = {
+        'peak_backend_rss_bytes': 700,
+        'peak_backend_swap_bytes': 0,
+        'peak_family_hwm_bytes': 900,
+        'peak_family_private_bytes': 850,
+        'peak_family_pss_bytes': 880,
+        'peak_family_swap_bytes': 0,
+        'peak_rss_bytes': 900,
+        'peak_runtime_worker_hwm_bytes': 900,
+        'peak_swap_bytes': 0,
+    }
+
+    assert MODULE.build_report_errors(report) == []
+
+
 def test_family_report_recomputes_memory_and_identity() -> None:
     report = bounded_family_report()
     report['application_name'] = 'other'
@@ -221,7 +249,7 @@ def test_cross_report_requires_identity_phase_and_completion_coverage() -> None:
     build = bounded_build_report()
     family = bounded_family_report()
     family['family_phase_peaks'] = {'postgres: loading tuples': {}}
-    family['completed_unix'] = 199.0
+    family['completed_unix'] = 198.9
     family['samples'][0]['activity']['pid'] = 456
 
     assert MODULE.cross_report_errors(
@@ -234,3 +262,26 @@ def test_cross_report_requires_identity_phase_and_completion_coverage() -> None:
         'process-family observation ended before the rebuild',
         'process-family report does not cover every build phase',
     ]
+
+
+def test_cross_report_accepts_observer_before_wrapper_completion() -> None:
+    build = bounded_build_report()
+    family = bounded_family_report()
+    family['completed_unix'] = 199.5
+
+    assert MODULE.cross_report_errors(
+        build,
+        family,
+        'bench.candidate_idx',
+    ) == []
+
+
+def test_cross_report_requires_last_sample_timestamp() -> None:
+    build = bounded_build_report()
+    del build['samples'][0]['elapsed_seconds']
+
+    assert MODULE.cross_report_errors(
+        build,
+        bounded_family_report(),
+        'bench.candidate_idx',
+    ) == ['full rebuild observation timestamps are missing']
