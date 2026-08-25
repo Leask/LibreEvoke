@@ -1295,23 +1295,40 @@ def eventual_deferred_status(
 
 def eventual_deferred_query_rows(
     connection: psycopg.Connection[Any],
+    *,
+    exact: bool = False,
 ) -> list[tuple[str, float]]:
     with connection.cursor() as cursor:
-        cursor.execute(
-            """
-            SELECT source.id, hit.score::float8
-            FROM ii42_search(
-                'p2_eventual.deferred_idx'::regclass,
-                %s,
-                20
-            ) AS hit
-            JOIN p2_eventual.deferred_docs AS source
-              ON source.ctid = hit.ctid
-            ORDER BY hit.score DESC, source.id
-            """,
-            (QUERY,),
-        )
-        return [(str(row[0]), float(row[1])) for row in cursor.fetchall()]
+        if exact:
+            cursor.execute(
+                "SELECT set_config("
+                "'ii42.test_disable_semantic_accelerator', 'on', false)"
+            )
+        try:
+            cursor.execute(
+                """
+                SELECT source.id, hit.score::float8
+                FROM ii42_search(
+                    'p2_eventual.deferred_idx'::regclass,
+                    %s,
+                    20
+                ) AS hit
+                JOIN p2_eventual.deferred_docs AS source
+                  ON source.ctid = hit.ctid
+                ORDER BY hit.score DESC, source.id
+                """,
+                (QUERY,),
+            )
+            return [
+                (str(row[0]), float(row[1]))
+                for row in cursor.fetchall()
+            ]
+        finally:
+            if exact:
+                cursor.execute(
+                    "SELECT set_config("
+                    "'ii42.test_disable_semantic_accelerator', 'off', false)"
+                )
 
 
 def eventual_deferred_query_hits(
@@ -4965,6 +4982,9 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 connection,
                 'p2_eventual.deferred_idx',
             )
+            deferred_exact_rows_before_repreload = (
+                eventual_deferred_query_rows(connection, exact=True)
+            )
             with connection.cursor() as cursor:
                 cursor.execute(
                     "SELECT ii42_index_preload("
@@ -4976,6 +4996,9 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 'p2_eventual.deferred_idx',
             )
             deferred_rows_after = eventual_deferred_query_rows(connection)
+            deferred_exact_rows_after_repreload = (
+                eventual_deferred_query_rows(connection, exact=True)
+            )
             deferred_hits_after = [
                 doc_id for doc_id, _score in deferred_rows_after
             ]
@@ -4996,6 +5019,12 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             )
             evidence['eventual_deferred_hits_after_maintain'] = (
                 deferred_hits_after
+            )
+            evidence['eventual_deferred_exact_digest_before_repreload'] = (
+                query_digest(deferred_exact_rows_before_repreload)
+            )
+            evidence['eventual_deferred_exact_digest_after_repreload'] = (
+                query_digest(deferred_exact_rows_after_repreload)
             )
             evidence['eventual_deferred_digest_after_maintain'] = (
                 query_digest(deferred_rows_after)
@@ -5034,6 +5063,12 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                     'resident_fold_bytes'
                 ] > 0
                 and 'tier=shared_resident_fold' in deferred_repreload_result
+            )
+            gates['resident_fold_matches_page_native_exact_root'] = (
+                query_rows_match(
+                    deferred_exact_rows_before_repreload,
+                    deferred_exact_rows_after_repreload,
+                )
             )
             with connection.cursor() as cursor:
                 cursor.execute(
