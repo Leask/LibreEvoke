@@ -176,6 +176,7 @@ int ii42_am_preload_clear(void);
 void ii42_am_preload_status_snapshot(
     Relation index_relation,
     const ii42_am_meta_page *meta,
+    ii42_am_preload_kind requested_kind,
     Size candidate_bytes,
     ii42_am_preload_status *status_out
 );

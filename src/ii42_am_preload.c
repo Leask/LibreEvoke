@@ -1560,6 +1560,7 @@ void
 ii42_am_preload_status_snapshot(
     Relation index_relation,
     const ii42_am_meta_page *meta,
+    ii42_am_preload_kind requested_kind,
     Size candidate_bytes,
     ii42_am_preload_status *status_out
 )
@@ -1582,7 +1583,7 @@ ii42_am_preload_status_snapshot(
     ii42_am_preload_exact_state_locked(
         index_relation,
         meta,
-        II42_AM_PRELOAD_UNIFIED_WARM,
+        requested_kind,
         &status_out->resident,
         &status_out->loading
     );
@@ -1704,7 +1705,7 @@ ii42_am_preload_status_snapshot(
             meta,
             candidate_bytes,
             true,
-            II42_AM_PRELOAD_UNIFIED_WARM
+            requested_kind
         );
     LWLockRelease(ii42_preload_lock);
 

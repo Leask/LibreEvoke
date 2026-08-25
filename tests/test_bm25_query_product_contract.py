@@ -181,6 +181,7 @@ def test_resident_fold_materialization_has_admission_preflight() -> None:
     materialize = prewarm.index('ii42_segment_pages_load_sealed_snapshot(')
     assert preflight < materialize
     assert 'resident_fold_admitted' in prewarm
+    assert 'II42_AM_PRELOAD_RESIDENT_FOLD' in prewarm[preflight:materialize]
     assert 'II42_AM_PRELOAD_ADMISSION_ADMISSIBLE' in prewarm
     assert 'relation_bytes <= (uint64) ii42_prewarm_max_bytes' in prewarm
     assert 'ii42_am_resident_fold_materialization_fits(' in prewarm

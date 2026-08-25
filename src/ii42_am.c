@@ -2153,6 +2153,7 @@ ii42_am_prewarm_unified_generation(
         ii42_am_preload_status_snapshot(
             indexRelation,
             meta,
+            II42_AM_PRELOAD_RESIDENT_FOLD,
             (Size) relation_bytes,
             &preload_status
         );
@@ -34886,6 +34887,7 @@ ii42_index_runtime_state(PG_FUNCTION_ARGS)
     ii42_am_preload_status_snapshot(
         indexRelation,
         &meta,
+        II42_AM_PRELOAD_UNIFIED_WARM,
         shared_preload_candidate_bytes,
         &preload_status
     );
