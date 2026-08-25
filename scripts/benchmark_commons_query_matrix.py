@@ -79,6 +79,10 @@ REQUIRED_GENERATED_COLUMNS = {
 DEFAULT_QUERY = 'consumer privacy data deletion rights'
 ARXIV_QUERY = 'graph neural network optimization'
 PUBMED_QUERY = 'cancer immunotherapy survival'
+PUBMED_INDEX_VISIBILITY_SQL = (
+    "btrim(coalesce(source.title, '')) <> '' OR "
+    "btrim(coalesce(source.abstract, '')) <> ''"
+)
 CA_STRESS_DOCUMENT_ID = '5fff0827-f141-456c-bdae-315b8f8cf9fb'
 IDENTIFIER_RE = re.compile(
     r'^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$'
@@ -263,14 +267,19 @@ def query_json(args: argparse.Namespace, sql_text: str) -> Any:
     return json.loads(lines[0])
 
 
-def filter_oracle_sql(table_name: str, violation_sql: str) -> str:
+def filter_oracle_sql(
+    table_name: str,
+    violation_sql: str,
+    index_visibility_sql: str,
+) -> str:
     regclass_literal(table_name)
     return f"""
     SELECT json_build_object(
         'allowed_documents', count(*)::bigint
     )
     FROM ONLY {table_name} AS source
-    WHERE NOT ({violation_sql});
+    WHERE ({index_visibility_sql})
+      AND NOT ({violation_sql});
     """
 
 
@@ -293,6 +302,7 @@ def hit_signature_sql(hit_alias: str) -> str:
 def rank_oracle_sql(
     table_name: str,
     violation_sql: str,
+    index_visibility_sql: str,
     allowed_search_sql: str,
 ) -> str:
     regclass_literal(table_name)
@@ -303,7 +313,8 @@ def rank_oracle_sql(
             ARRAY[]::tid[]
         ) AS tids
         FROM ONLY {table_name} AS source
-        WHERE NOT ({violation_sql})
+        WHERE ({index_visibility_sql})
+          AND NOT ({violation_sql})
     ),
     hits AS MATERIALIZED (
         SELECT hit.*
@@ -350,6 +361,7 @@ def timed_search_case(
     search_sql: str,
     table_name: str | None = None,
     violation_sql: str = 'FALSE',
+    index_visibility_sql: str = 'TRUE',
     allowed_search_sql: str | None = None,
     expected_max_ms: float,
 ) -> BenchmarkCase:
@@ -358,17 +370,23 @@ def timed_search_case(
     planner_sql = None
     if table_name is not None:
         regclass_literal(table_name)
-        oracle_sql = filter_oracle_sql(table_name, violation_sql)
+        oracle_sql = filter_oracle_sql(
+            table_name,
+            violation_sql,
+            index_visibility_sql,
+        )
         planner_sql = f"""
         EXPLAIN (FORMAT JSON, COSTS true, SETTINGS true)
         SELECT source.ctid
         FROM ONLY {table_name} AS source
-        WHERE NOT ({violation_sql});
+        WHERE ({index_visibility_sql})
+          AND NOT ({violation_sql});
         """
         if allowed_search_sql is not None:
             ranked_oracle_sql = rank_oracle_sql(
                 table_name,
                 violation_sql,
+                index_visibility_sql,
                 allowed_search_sql,
             )
         summary_sql = f"""
@@ -754,6 +772,7 @@ def build_cases(
                 },
             ),
             table_name='commons.data_pubmed',
+            index_visibility_sql=PUBMED_INDEX_VISIBILITY_SQL,
             violation_sql=(
                 'source.publish_date < 20240101 OR '
                 "source.journal_title::text NOT ILIKE '%nature%'"
@@ -777,6 +796,7 @@ def build_cases(
                 {'publish_date': {'range': {'gte': 20240101}}},
             ),
             table_name='commons.data_pubmed',
+            index_visibility_sql=PUBMED_INDEX_VISIBILITY_SQL,
             violation_sql='source.publish_date < 20240101',
             expected_max_ms=1_000.0,
         ),
@@ -797,6 +817,7 @@ def build_cases(
                 },
             ),
             table_name='commons.data_pubmed',
+            index_visibility_sql=PUBMED_INDEX_VISIBILITY_SQL,
             violation_sql=(
                 'source.publish_date_end_bound < 20240101 OR '
                 'source.publish_date_start_bound > 20241231'
@@ -813,6 +834,7 @@ def build_cases(
                 pubmed_category_filters,
             ),
             table_name='commons.data_pubmed',
+            index_visibility_sql=PUBMED_INDEX_VISIBILITY_SQL,
             violation_sql=pubmed_category_violation,
             allowed_search_sql=field_search_allowed(
                 pubmed_index,

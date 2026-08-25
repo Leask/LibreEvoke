@@ -94,16 +94,19 @@ def test_matrix_uses_exact_subset_filter_contract() -> None:
     assert category.oracle_sql is not None
     assert 'count(*)::bigint' in category.oracle_sql
     assert 'NOT EXISTS' in category.oracle_sql
+    assert module.PUBMED_INDEX_VISIBILITY_SQL in category.oracle_sql
     assert category.rank_oracle_sql is not None
     assert 'array_agg(source.ctid ORDER BY source.ctid)' in (
         category.rank_oracle_sql
     )
     assert 'allowed.tids' in category.rank_oracle_sql
+    assert module.PUBMED_INDEX_VISIBILITY_SQL in category.rank_oracle_sql
     assert partial_date.planner_sql is not None
     assert 'EXPLAIN (FORMAT JSON, COSTS true, SETTINGS true)' in (
         partial_date.planner_sql
     )
     assert 'publish_date_end_bound' in partial_date.planner_sql
+    assert module.PUBMED_INDEX_VISIBILITY_SQL in partial_date.planner_sql
     assert category.planner_sql is not None
     assert 'unnest(source.categories)' in category.planner_sql
 
