@@ -257,6 +257,15 @@ def test_unified_warm_marker_reports_query_metadata_readiness() -> None:
     assert 'ii42_am_unified_warm_marker' in header
     assert 'II42_AM_UNIFIED_WARM_QUERY_METADATA_COMPLETE' in header
     assert 'ii42_am_prewarm_semantic_forward_heads(' in semantic_prewarm
+    forward_heads = semantic_prewarm.index(
+        'ii42_am_prewarm_semantic_forward_heads('
+    )
+    value_metadata = semantic_prewarm.index(
+        'scope_header.gram_filter_offset - value_metadata_offset'
+    )
+    assert forward_heads < value_metadata
+    assert '(void) ii42_segment_pages_prewarm_range(' in semantic_prewarm
+    assert '*pages_warmed < page_budget' in semantic_prewarm
     assert 'ii42_am_prewarm_page_native_document_lengths(' in prewarm
     assert 'page_metadata_complete' in prewarm
     assert 'query_metadata_complete = query_metadata_complete &&' in prewarm

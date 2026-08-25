@@ -12074,6 +12074,9 @@ ii42_am_prewarm_semantic_query_metadata(
     uint8 scope_bytes[II42_SCOPE_HEADER_SIZE];
     uint64 authority_checksum = 0;
     uint64 column_metadata_size;
+    uint64 value_metadata_offset = 0;
+    uint64 value_metadata_size = 0;
+    bool scope_header_loaded = false;
     bool complete = false;
     ii42_status status;
 
@@ -12157,6 +12160,7 @@ ii42_am_prewarm_semantic_query_metadata(
             {
                 ereport(ERROR, (errmsg("invalid ii42 scope prewarm header")));
             }
+            scope_header_loaded = true;
             column_metadata_size = II42_SCOPE_HEADER_SIZE +
                 (uint64) scope_header.column_count *
                     II42_SCOPE_COLUMN_ENTRY_SIZE;
@@ -12200,6 +12204,42 @@ ii42_am_prewarm_semantic_query_metadata(
                 index_relation,
                 root,
                 &directory,
+                page_budget,
+                pages_warmed
+            );
+        }
+        if (complete && scope_header_loaded &&
+            *pages_warmed < page_budget)
+        {
+            value_metadata_offset = II42_SCOPE_HEADER_SIZE +
+                (uint64) scope_header.column_count *
+                    II42_SCOPE_COLUMN_ENTRY_SIZE;
+            if (scope_header.gram_filter_offset < value_metadata_offset ||
+                scope_header.gram_filter_offset - value_metadata_offset >
+                    SIZE_MAX)
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("ii42 scope value metadata is too large"))
+                );
+            }
+            value_metadata_size =
+                scope_header.gram_filter_offset - value_metadata_offset;
+
+            /*
+             * Scope value entries and dictionary bytes are not required to
+             * prove readiness, but cold ILIKE resolution reads them at
+             * dispersed offsets. Spend only the budget left after the
+             * directory, gram filters, and forward heads are warm. This
+             * preserves bounded startup behavior while avoiding first-query
+             * random I/O on deployments that provision a larger budget.
+             */
+            (void) ii42_segment_pages_prewarm_range(
+                index_relation,
+                &directory.scope_object,
+                (Size) value_metadata_offset,
+                (Size) value_metadata_size,
+                root->published_block_high_watermark,
                 page_budget,
                 pages_warmed
             );
