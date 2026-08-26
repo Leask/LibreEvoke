@@ -109,9 +109,10 @@ static bool
 ii42_am_preload_kind_rekey_safe(ii42_am_preload_kind kind)
 {
     /*
-     * Resident folds and document TID lookups embed exact root identity. The
-     * unified warm marker now records root-specific accelerator and scope
-     * metadata readiness, so it must also be rebuilt for every successor.
+     * Resident folds and the unified warm marker embed exact root state and
+     * must be rebuilt for every successor. A document TID lookup reaches this
+     * allow-list only so rekey_generation() can apply its stricter root-id and
+     * manifest-object identity guard; it is never rekeyed across a new root.
      */
     return kind == II42_AM_PRELOAD_HOT_FOLD ||
         kind == II42_AM_PRELOAD_DOCUMENT_LENGTHS ||

@@ -43,6 +43,44 @@ disables it by default before runtime initialization. The Spark CUDA 13/SM121
 runtime requires a separately built and checksum-qualified 1.29 aarch64 GPU
 artifact because upstream does not publish that platform combination.
 
+## Closed Audit: CSG-BETA-CORRECTNESS-1
+
+Status: completed on 2026-08-26 without changing product query policy.
+
+The audit froze the query routes and performance results at source baseline
+`810374f7`, then reviewed the current root, mutation, maintenance, runtime,
+preload, failure, and package boundaries. No route threshold, cache size,
+scorer, format, or publication policy changed. The only new regression closes
+the combined structured-filter and `REPEATABLE READ` metadata-visibility gap.
+
+Current source passes build/core tests, the complete Python suite, extension
+regression, convergent BM25/SAE lifecycle, transactional/2PC, concurrent CRUD,
+DDL/rewrite, VACUUM frontier, crash/restart, runtime cancellation/restart,
+shared preload, corruption fail-closed, schema/privilege, and physical
+replication gates. The evidence summary and local artifact paths are recorded in
+`analysis/reports/beta-correctness-stability-audit-2026-08-26.md`.
+
+This is a source-level correctness and stability closure, not beta release
+qualification. A clean immutable ORT 1.29 package and stable full-root Shadow
+qualification remain separate release evidence. The stopped Commons
+performance plan below remains closed; this audit does not reopen performance
+micro-tuning.
+
+### Deferred Next-Version Item: QDIR-RSS-1
+
+- [ ] Qualify and, only if necessary, reduce query-local semantic accelerator
+  directory memory on a production-sized root. Directory v10 currently loads
+  one `uint32` forward-row offset for each document plus each forward chunk,
+  or approximately `4 * (document_count + forward_chunk_count)` bytes per
+  concurrent query. The allocation is bounded and released at query cleanup;
+  it is not a leak. The open risk is aggregate backend RSS under full-root
+  concurrency. Measure exact same-root result parity, cancellation cleanup,
+  backend RSS/PSS plateaus, and concurrent throughput before changing the
+  representation. If the cost is material, prefer a shared root-identity-keyed
+  directory or bounded page-local/lazy offsets inside the existing accelerator
+  lifecycle. Do not create another artifact authority, retain index-sized
+  backend state, or reopen route-threshold tuning.
+
 ## Closed Plan: CSG-BETA-COMMONS-QUERY-1
 
 Status: stopped without completion on 2026-08-26 by product decision.

@@ -2611,6 +2611,116 @@ def run_same_transaction_audit(
     }
 
 
+def run_structured_filter_repeatable_read_audit(
+    connection: psycopg.Connection[Any],
+    socket_dir: Path,
+    port: int,
+) -> dict[str, Any]:
+    reader = connect(socket_dir, port)
+    reader.autocommit = False
+    old_filter = {'categories': {'overlap': ['database']}}
+    new_filter = {'categories': {'overlap': ['snapshot-new']}}
+
+    try:
+        with reader.cursor() as cursor:
+            cursor.execute(
+                'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ'
+            )
+        before_update = fetch_structured_filtered_hits(
+            reader,
+            INITIAL_ROWS[0][1],
+            old_filter,
+            limit=3,
+        )
+        score_for_id(before_update, 1)
+
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'UPDATE convergent_sae.docs '
+                'SET categories = %s WHERE id = 1',
+                (['snapshot-new'],),
+            )
+
+        old_snapshot_old_filter = fetch_structured_filtered_hits(
+            reader,
+            INITIAL_ROWS[0][1],
+            old_filter,
+            limit=3,
+        )
+        old_snapshot_new_filter = fetch_structured_filtered_hits(
+            reader,
+            INITIAL_ROWS[0][1],
+            new_filter,
+            limit=3,
+        )
+        fresh_old_filter = fetch_structured_filtered_hits(
+            connection,
+            INITIAL_ROWS[0][1],
+            old_filter,
+            limit=3,
+        )
+        fresh_new_filter = fetch_structured_filtered_hits(
+            connection,
+            INITIAL_ROWS[0][1],
+            new_filter,
+            limit=3,
+        )
+
+        score_for_id(old_snapshot_old_filter, 1)
+        score_for_id(fresh_new_filter, 1)
+        if any(row_id == 1 for row_id, _score in old_snapshot_new_filter):
+            raise AssertionError(
+                'REPEATABLE READ structured filter observed new metadata'
+            )
+        if any(row_id == 1 for row_id, _score in fresh_old_filter):
+            raise AssertionError(
+                'fresh structured filter retained old metadata'
+            )
+    finally:
+        reader.rollback()
+        reader.close()
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'UPDATE convergent_sae.docs '
+            'SET categories = %s WHERE id = 1',
+            (['database', 'systems'],),
+        )
+    maintenance, status = maintain_until_converged(
+        connection,
+        expected_docs=None,
+    )
+    restored_old_filter = fetch_structured_filtered_hits(
+        connection,
+        INITIAL_ROWS[0][1],
+        old_filter,
+        limit=3,
+    )
+    restored_new_filter = fetch_structured_filtered_hits(
+        connection,
+        INITIAL_ROWS[0][1],
+        new_filter,
+        limit=3,
+    )
+    score_for_id(restored_old_filter, 1)
+    if any(row_id == 1 for row_id, _score in restored_new_filter):
+        raise AssertionError(
+            'restored structured filter retained transient metadata'
+        )
+
+    return {
+        'before_update': before_update,
+        'old_snapshot_old_filter': old_snapshot_old_filter,
+        'old_snapshot_new_filter': old_snapshot_new_filter,
+        'fresh_old_filter': fresh_old_filter,
+        'fresh_new_filter': fresh_new_filter,
+        'restored_old_filter': restored_old_filter,
+        'restored_new_filter': restored_new_filter,
+        'restore_maintenance': maintenance,
+        'restored_status': status,
+    }
+
+
 def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
     extension_libdir = args.extension_libdir.expanduser().resolve()
     extension_control_dir = extension_control_root(
@@ -4307,6 +4417,17 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         )
         gates['page_native_exact_route_survives_cold_restart'] = True
 
+        structured_filter_repeatable_read = (
+            run_structured_filter_repeatable_read_audit(
+                connection,
+                socket_dir,
+                port,
+            )
+        )
+        gates[
+            'structured_filters_preserve_repeatable_read_metadata'
+        ] = True
+
         same_transaction = run_same_transaction_audit(connection)
         gates['default_sae_same_transaction_visibility_is_exact'] = True
         gates['filter_scope_savepoint_and_abort_visibility_is_exact'] = True
@@ -4414,6 +4535,9 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             'restarted_semantic_bmp_probe': restarted_bmp_probe,
             'restarted_semantic_bmp_fallback_probe': (
                 restarted_fallback_probe
+            ),
+            'structured_filter_repeatable_read': (
+                structured_filter_repeatable_read
             ),
             'same_transaction': same_transaction,
             'scope_plateau': scope_plateau,

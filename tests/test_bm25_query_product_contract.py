@@ -136,6 +136,11 @@ def test_root_embedded_resident_fold_is_rebuilt_after_reclamation() -> None:
     assert 'II42_AM_PRELOAD_RESIDENT_FOLD' not in rekey_safe
     assert 'ii42_am_preload_kind_rekey_safe(kind)' in rekey
     assert 'ii42_am_preload_retire_entry_locked(entry);' in rekey
+    assert (
+        'kind == II42_AM_PRELOAD_DOCUMENT_TID_LOOKUP &&'
+        in rekey
+    )
+    assert 'ii42_am_preload_tid_authority_matches(' in rekey
 
 
 def test_obsolete_preload_reservation_cannot_be_republished() -> None:
@@ -303,7 +308,7 @@ def test_query_warm_marker_is_not_rekeyed_across_root_changes() -> None:
     )
     rekey = PRELOAD[start:end]
 
-    assert 'root-specific accelerator and scope' in rekey
+    assert 'unified warm marker embed exact root state' in rekey
     assert 'II42_AM_PRELOAD_UNIFIED_WARM' not in rekey.split('return ', 1)[1]
 
 
