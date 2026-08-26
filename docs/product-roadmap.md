@@ -47,6 +47,23 @@ artifact because upstream does not publish that platform combination.
 
 Status: active as of 2026-08-24.
 
+The 2026-08-26 Shadow physical-cost ledger supersedes earlier route-threshold
+experiments. The running current root is healthy and exact for the qualified
+date-category subset, but the current contract-10 matrix still fails two
+latency rows: unfiltered PubMed is about 443 ms against a 300 ms gate, and
+date-category is about 500--531 ms against a 500 ms gate. Date-journal,
+partial-date, and broad-date pass. The complete evidence and phase-separated
+costs are recorded in
+`docs/performance/reports/cq3-shadow-physical-cost-ledger-2026-08-26.md`.
+
+No further route ratio, cardinality threshold, cache size, or scorer parameter
+change is admitted. Selective direct search must first prove that a
+query-independent row checkpoint can skip at least 15% of decoded postings and
+physical row bytes. Broad search may proceed only through the exact
+essential-term decomposition already validated on 500K and full PubMed. Both
+lines require forced same-root physical A/B before any automatic product
+policy changes.
+
 ### Objective
 
 Qualify the current unified II42 index for every query shape used by Commons.
