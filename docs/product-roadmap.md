@@ -57,12 +57,14 @@ costs are recorded in
 `docs/performance/reports/cq3-shadow-physical-cost-ledger-2026-08-26.md`.
 
 No further route ratio, cardinality threshold, cache size, or scorer parameter
-change is admitted. Selective direct search must first prove that a
-query-independent row checkpoint can skip at least 15% of decoded postings and
-physical row bytes. Broad search may proceed only through the exact
-essential-term decomposition already validated on 500K and full PubMed. Both
-lines require forced same-root physical A/B before any automatic product
-policy changes.
+change is admitted. The directory-only max-query-term checkpoint oracle has
+now failed on current FIQA, 500K PubMed, and full PubMed roots: its maximum
+physical saving is only 0.75--1.25% of forward bytes and about 0.11--0.12% of
+term work. That selective branch is closed rather than implemented. Broad
+search may proceed only through the exact essential-term decomposition already
+validated on 500K and full PubMed. Any replacement selective representation
+and the broad executor both require forced same-root physical A/B before an
+automatic product policy changes.
 
 ### Objective
 

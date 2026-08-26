@@ -36,6 +36,12 @@ e97990c51a48fc4829efa220cc916cdde47889d6b49393d7e5160438e8d63ab6
 
 cq3-current-pubmed-date-category-20260826.json
 4ee87bc1a08aeb687fd1b1b3160c1ce049aa0ccf2c7399173bd9bb8ef5840809
+
+fiqa-term-suffix-ceiling-20260826.json
+25affa21f241ef765b9dd98b194ec98e334ec474089bd7b45353bbeacdf6bbfc
+
+shadow-term-suffix-ceiling-20260826.json
+c6fb9387cc882a977b09ac648025dc686591dd1731a0f6d97754f07761d1c302
 ```
 
 ## Current Matrix
@@ -70,10 +76,23 @@ by a hidden fallback or semantic inference.
 
 The current row codec is already a sorted delta-varint term stream with int8
 codes. It linearly decodes each selected row and merge-matches the sorted query
-terms. Before changing this codec, a read-only audit must measure how much row
-data lies beyond the largest query term or can otherwise be skipped by a
-query-independent checkpoint. If the physical reduction is below 15%, this
-branch stops; another loop-level rewrite is not admitted.
+terms. A directory-only probe now measures the maximum saving available to any
+checkpoint that stops after the largest query term. It loads the fixed current
+root term-work table, does not read forward rows, and does not run a scorer.
+
+| Surface | Documents | Fields | Max query term / vocabulary | Suffix work | Suffix bytes | 15% gate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| FIQA current root | 57,638 | 1 | 77,376 / 79,787 | 0.123% | 1.253% | fail |
+| PubMed medium root | 500,000 | 2 | 157,163 / 159,574 | 0.114% | 0.746% | fail |
+| PubMed full current root | 8,214,026 | 2 | 157,163 / 159,574 | 0.113% | 0.995% | fail |
+
+The full-root probe completed in 48 ms and retained generation
+`57036813/1/2440`. The result is decisive: field expansion places the largest
+query term near the end of the vocabulary, so a term-id prefix would still
+decode more than 99% of the physical bytes and 99.8% of the work. The
+max-query-term checkpoint branch is rejected. Selective direct-row work now
+requires a different addressability structure with an independently proven
+physical saving; no codec-loop or checkpoint micro-tuning is admitted.
 
 ### Broad filters
 
@@ -101,15 +120,15 @@ work; otherwise unfiltered acceleration remains a separate bounded issue.
 
 ## Next Bounded Slice
 
-1. Add read-only row-addressability telemetry for the selective direct route.
-2. Reject it unless it predicts at least 15% fewer decoded postings and fewer
-   physical row bytes on 500K and full PubMed with identical scores.
-3. Implement the already-proved essential-prefix decomposition only behind a
+1. Keep the selective max-query-term checkpoint rejected. Admit another
+   selective representation only after a read-only oracle proves at least 15%
+   fewer decoded postings and physical bytes on medium and full PubMed.
+2. Implement the already-proved essential-prefix decomposition only behind a
    forced test route. Keep the current score authority and generation.
-4. Compare the forced route with the installed product binary on the same root
+3. Compare the forced route with the installed product binary on the same root
    and report exact IDs and score bytes, bound pages, postings, row bytes,
    latency, cancellation, RSS, and concurrency.
-5. Promote no automatic policy until both physical work and p50/p95 improve.
+4. Promote no automatic policy until both physical work and p50/p95 improve.
 
 The slice stops on any result mismatch, full prepass, corpus-sized second score
 array, route-specific constant, or improvement visible only in an estimator.

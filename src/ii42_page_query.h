@@ -267,11 +267,29 @@ typedef struct ii42_page_query_forward_bound_audit
     uint64 allowed_document_count;
     uint64 forward_chunk_count;
     uint64 forward_object_bytes;
+    uint64 forward_term_work_total;
+    uint64 forward_term_work_suffix;
+    uint64 forward_term_bytes_total;
+    uint64 forward_term_bytes_suffix;
     uint32 query_term_count;
+    uint32 maximum_query_term;
     uint32 topk_count;
     uint32 failure_stage;
     float kth_score;
 } ii42_page_query_forward_bound_audit;
+
+typedef struct ii42_page_query_term_suffix_ceiling
+{
+    uint64 document_count;
+    uint64 forward_chunk_count;
+    uint64 forward_term_work_total;
+    uint64 forward_term_work_suffix;
+    uint64 forward_term_bytes_total;
+    uint64 forward_term_bytes_suffix;
+    uint32 vocab_size;
+    uint32 query_term_count;
+    uint32 maximum_query_term;
+} ii42_page_query_term_suffix_ceiling;
 
 #define II42_PAGE_QUERY_L0_VISIBILITY_INCLUDE UINT8_C(0x01)
 #define II42_PAGE_QUERY_L0_VISIBILITY_SNAPSHOT_SENSITIVE UINT8_C(0x02)
@@ -484,6 +502,19 @@ ii42_status ii42_page_query_forward_bound_audit_run(
     size_t query_len,
     size_t k,
     ii42_page_query_forward_bound_audit *audit_out
+);
+
+/*
+ * Read only the fixed current-root term work table. This establishes the
+ * maximum physical saving available to any term-id prefix representation
+ * without scanning forward rows or running a scorer.
+ */
+ii42_status ii42_page_query_term_suffix_ceiling_run(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const uint32_t *query_ids,
+    size_t query_len,
+    ii42_page_query_term_suffix_ceiling *ceiling_out
 );
 
 #endif

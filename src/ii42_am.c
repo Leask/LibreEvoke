@@ -874,6 +874,7 @@ Datum ii42_test_query_term_page_native_topk(PG_FUNCTION_ARGS);
 Datum ii42_test_query_page_native_topk(PG_FUNCTION_ARGS);
 Datum ii42_test_query_block_cost(PG_FUNCTION_ARGS);
 Datum ii42_test_query_forward_bound_cost(PG_FUNCTION_ARGS);
+Datum ii42_test_query_term_suffix_ceiling(PG_FUNCTION_ARGS);
 Datum ii42_test_query_page_native_l0_topk(PG_FUNCTION_ARGS);
 Datum ii42_test_query_context_page_native(PG_FUNCTION_ARGS);
 Datum ii42_test_query_lexicon_page_native(PG_FUNCTION_ARGS);
@@ -37420,6 +37421,145 @@ typedef struct ii42_am_test_forward_bound_cost_cleanup
     ii42_page_query_filter filter;
 } ii42_am_test_forward_bound_cost_cleanup;
 
+typedef struct ii42_am_test_term_suffix_ceiling_cleanup
+{
+    Relation index_relation;
+    ii42_segment_query_context context;
+    uint32 *query_ids;
+} ii42_am_test_term_suffix_ceiling_cleanup;
+
+static void
+ii42_am_test_term_suffix_ceiling_cleanup_free(
+    ii42_am_test_term_suffix_ceiling_cleanup *cleanup
+)
+{
+    if (cleanup == NULL)
+    {
+        return;
+    }
+    if (cleanup->query_ids != NULL)
+    {
+        pfree(cleanup->query_ids);
+        cleanup->query_ids = NULL;
+    }
+    ii42_segment_query_context_free(&cleanup->context);
+    if (cleanup->index_relation != NULL)
+    {
+        index_close(cleanup->index_relation, AccessShareLock);
+        cleanup->index_relation = NULL;
+    }
+}
+
+PG_FUNCTION_INFO_V1(ii42_test_query_term_suffix_ceiling);
+Datum
+ii42_test_query_term_suffix_ceiling(PG_FUNCTION_ARGS)
+{
+    Oid index_oid;
+    ArrayType *query_array;
+    ii42_am_test_term_suffix_ceiling_cleanup *cleanup;
+    ii42_page_query_term_suffix_ceiling ceiling;
+    ii42_am_meta_page meta;
+    ii42_segment_read_root root;
+    size_t query_len = 0;
+    StringInfoData json;
+    Datum result = (Datum) 0;
+
+    if (PG_ARGISNULL(0) || PG_ARGISNULL(1))
+    {
+        ereport(ERROR, (errmsg("invalid ii42 term-suffix request")));
+    }
+    if (!superuser())
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                errmsg("ii42 term-suffix probe is superuser-only")
+            )
+        );
+    }
+    index_oid = PG_GETARG_OID(0);
+    query_array = PG_GETARG_ARRAYTYPE_P(1);
+    cleanup = palloc0(sizeof(*cleanup));
+    memset(&ceiling, 0, sizeof(ceiling));
+    ii42_segment_query_context_init(&cleanup->context);
+    ii42_init_reloptions();
+
+    PG_TRY();
+    {
+        ii42_status status;
+
+        cleanup->index_relation = index_open(index_oid, AccessShareLock);
+        ii42_am_require_index_relation(cleanup->index_relation);
+        ii42_am_read_meta(cleanup->index_relation, &meta);
+        if (!ii42_am_meta_uses_convergent_segment_storage(&meta) ||
+            ii42_am_segment_read_root_from_meta(&meta, &root) != II42_OK)
+        {
+            ereport(
+                ERROR,
+                (errmsg("term-suffix probe requires v3 storage"))
+            );
+        }
+        ii42_segment_pages_load_query_context(
+            cleanup->index_relation,
+            &root,
+            &cleanup->context
+        );
+        cleanup->query_ids = ii42_array_read_query_ids(
+            query_array,
+            &query_len
+        );
+        status = ii42_page_query_term_suffix_ceiling_run(
+            cleanup->index_relation,
+            &cleanup->context,
+            cleanup->query_ids,
+            query_len,
+            &ceiling
+        );
+        if (status != II42_OK)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg("failed to audit ii42 term suffix"),
+                    errdetail("Audit failed: %s.", ii42_strerror(status))
+                )
+            );
+        }
+
+        initStringInfo(&json);
+        appendStringInfo(
+            &json,
+            "{\"document_count\":\"" UINT64_FORMAT "\","
+            "\"forward_chunk_count\":\"" UINT64_FORMAT "\","
+            "\"vocab_size\":%u,\"query_term_count\":%u,"
+            "\"maximum_query_term\":%u,"
+            "\"forward_term_work_total\":\"" UINT64_FORMAT "\","
+            "\"forward_term_work_suffix\":\"" UINT64_FORMAT "\","
+            "\"forward_term_bytes_total\":\"" UINT64_FORMAT "\","
+            "\"forward_term_bytes_suffix\":\"" UINT64_FORMAT "\"}",
+            ceiling.document_count,
+            ceiling.forward_chunk_count,
+            ceiling.vocab_size,
+            ceiling.query_term_count,
+            ceiling.maximum_query_term,
+            ceiling.forward_term_work_total,
+            ceiling.forward_term_work_suffix,
+            ceiling.forward_term_bytes_total,
+            ceiling.forward_term_bytes_suffix
+        );
+        result = DirectFunctionCall1(jsonb_in, CStringGetDatum(json.data));
+        pfree(json.data);
+    }
+    PG_FINALLY();
+    {
+        ii42_am_test_term_suffix_ceiling_cleanup_free(cleanup);
+        pfree(cleanup);
+    }
+    PG_END_TRY();
+    PG_RETURN_DATUM(result);
+}
+
 static void
 ii42_am_test_forward_bound_cost_cleanup_free(
     ii42_am_test_forward_bound_cost_cleanup *cleanup
@@ -37570,13 +37710,23 @@ ii42_test_query_forward_bound_cost(PG_FUNCTION_ARGS)
             "\"allowed_document_count\":\"" UINT64_FORMAT "\","
             "\"forward_chunk_count\":\"" UINT64_FORMAT "\","
             "\"forward_object_bytes\":\"" UINT64_FORMAT "\","
-            "\"query_term_count\":%u,\"topk_count\":%u,"
+            "\"forward_term_work_total\":\"" UINT64_FORMAT "\","
+            "\"forward_term_work_suffix\":\"" UINT64_FORMAT "\","
+            "\"forward_term_bytes_total\":\"" UINT64_FORMAT "\","
+            "\"forward_term_bytes_suffix\":\"" UINT64_FORMAT "\","
+            "\"query_term_count\":%u,\"maximum_query_term\":%u,"
+            "\"topk_count\":%u,"
             "\"k\":%d,\"kth_score\":%.9g,\"levels\":[",
             audit.document_count,
             audit.allowed_document_count,
             audit.forward_chunk_count,
             audit.forward_object_bytes,
+            audit.forward_term_work_total,
+            audit.forward_term_work_suffix,
+            audit.forward_term_bytes_total,
+            audit.forward_term_bytes_suffix,
             audit.query_term_count,
+            audit.maximum_query_term,
             audit.topk_count,
             requested_k,
             (double) audit.kth_score

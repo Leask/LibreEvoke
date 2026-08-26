@@ -37,6 +37,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--library-path', default='$libdir/ii42')
     parser.add_argument('--filter', action='append', dest='filters')
     parser.add_argument('--k', type=int, default=50)
+    parser.add_argument('--ceiling-only', action='store_true')
     parser.add_argument('--output', type=Path)
     return parser.parse_args()
 
@@ -45,6 +46,18 @@ def bind_probe(
     cursor: psycopg.Cursor[Any],
     library_path: str,
 ) -> None:
+    cursor.execute(
+        sql.SQL(
+            """
+        CREATE OR REPLACE FUNCTION pg_temp.ii42_term_suffix_ceiling(
+            regclass,
+            int4[]
+        ) RETURNS jsonb
+        AS {}, 'ii42_test_query_term_suffix_ceiling'
+        LANGUAGE C STRICT
+        """
+        ).format(sql.Literal(library_path))
+    )
     cursor.execute(
         sql.SQL(
             """
@@ -234,6 +247,24 @@ def gate_level(level: dict[str, Any], filter_name: str) -> dict[str, Any]:
     }
 
 
+def prefix_ceiling(audit: dict[str, Any]) -> dict[str, Any]:
+    total_work = int(audit['forward_term_work_total'])
+    suffix_work = int(audit['forward_term_work_suffix'])
+    total_bytes = int(audit['forward_term_bytes_total'])
+    suffix_bytes = int(audit['forward_term_bytes_suffix'])
+    work_fraction = suffix_work / total_work if total_work > 0 else 0.0
+    byte_fraction = suffix_bytes / total_bytes if total_bytes > 0 else 0.0
+
+    return {
+        'maximum_query_term': int(audit['maximum_query_term']),
+        'global_suffix_work_fraction': work_fraction,
+        'global_suffix_byte_fraction': byte_fraction,
+        'can_reach_15pct_physical_reduction': (
+            work_fraction >= 0.15 and byte_fraction >= 0.15
+        ),
+    }
+
+
 def main() -> int:
     args = parse_args()
     if (
@@ -292,6 +323,27 @@ def main() -> int:
                     )
                     queries.append((query_text, query_ids, query_weights))
             for query_text, query_ids, query_weights in queries:
+                if args.ceiling_only:
+                    started = time.perf_counter()
+                    cursor.execute(
+                        'SELECT pg_temp.ii42_term_suffix_ceiling('
+                        '%s::regclass, %s::int4[])',
+                        (args.index, query_ids),
+                    )
+                    audit = cursor.fetchone()[0]
+                    rows.append(
+                        {
+                            'query': query_text,
+                            'elapsed_ms': 1000.0 * (
+                                time.perf_counter() - started
+                            ),
+                            'audit': {
+                                **audit,
+                                'prefix_ceiling': prefix_ceiling(audit),
+                            },
+                        }
+                    )
+                    continue
                 for filter_spec in filters:
                     slots = filter_spec.selector(document_count)
                     started = time.perf_counter()
@@ -326,7 +378,11 @@ def main() -> int:
                             'query': query_text,
                             'filter': filter_spec.name,
                             'elapsed_ms': elapsed_ms,
-                            'audit': {**audit, 'levels': levels},
+                            'audit': {
+                                **audit,
+                                'prefix_ceiling': prefix_ceiling(audit),
+                                'levels': levels,
+                            },
                         }
                     )
             cursor.execute(
@@ -336,7 +392,11 @@ def main() -> int:
             root_after = cursor.fetchone()[0]
 
     result = {
-        'schema': 'ii42_forward_bound_projection_oracle_v2',
+        'schema': (
+            'ii42_term_suffix_ceiling_v1'
+            if args.ceiling_only
+            else 'ii42_forward_bound_projection_oracle_v2'
+        ),
         'index': args.index,
         'document_count': document_count,
         'lexical_dims': args.lexical_dims,

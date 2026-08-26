@@ -40,6 +40,21 @@ def test_forward_bound_oracle_is_bounded_and_read_only() -> None:
     script_source = SCRIPT.read_text(encoding='utf-8')
     assert 'ii42_index_generation_readiness_internal_c' in script_source
     assert '--query-vector-table' in script_source
+    assert '--ceiling-only' in script_source
+    assert 'ii42_test_query_term_suffix_ceiling' in script_source
+
+
+def test_term_suffix_probe_does_not_scan_forward_rows() -> None:
+    probe_source = QUERY_SOURCE.split(
+        'ii42_page_query_term_suffix_ceiling_run(',
+        maxsplit=1,
+    )[1].split(
+        'ii42_page_query_forward_bound_audit_run(',
+        maxsplit=1,
+    )[0]
+    assert 'load_semantic_accelerator_forward_directory' in probe_source
+    assert 'load_semantic_accelerator_forward(' not in probe_source
+    assert 'forward_chunks[' not in probe_source
 
 
 def test_expand_query_preserves_field_namespaces() -> None:
@@ -84,6 +99,27 @@ def test_promotion_gate_requires_exactness_and_structural_reduction() -> None:
     assert (
         module.gate_level(expensive, 'scattered_p025')['promotion_gate']
         is False
+    )
+
+
+def test_prefix_ceiling_requires_work_and_byte_reduction() -> None:
+    module = load_script()
+    audit = {
+        'maximum_query_term': 157_163,
+        'forward_term_work_total': '1000',
+        'forward_term_work_suffix': '149',
+        'forward_term_bytes_total': '2000',
+        'forward_term_bytes_suffix': '400',
+    }
+    ceiling = module.prefix_ceiling(audit)
+    assert ceiling['global_suffix_work_fraction'] == 0.149
+    assert ceiling['global_suffix_byte_fraction'] == 0.2
+    assert ceiling['can_reach_15pct_physical_reduction'] is False
+
+    audit['forward_term_work_suffix'] = '150'
+    assert (
+        module.prefix_ceiling(audit)['can_reach_15pct_physical_reduction']
+        is True
     )
 
 

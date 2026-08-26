@@ -16537,6 +16537,120 @@ ii42_page_query_forward_bound_finalize_level(
     return II42_OK;
 }
 
+static ii42_status
+ii42_page_query_term_suffix_ceiling_from_directory(
+    const ii42_semantic_accelerator_directory *directory,
+    const ii42_segment_query_context *context,
+    const uint32_t *query_ids,
+    size_t query_len,
+    ii42_page_query_term_suffix_ceiling *ceiling_out
+)
+{
+    if (directory == NULL || context == NULL || query_ids == NULL ||
+        query_len == 0 || ceiling_out == NULL ||
+        directory->builder_policy_id !=
+            II42_SEMANTIC_ACCELERATOR_CURRENT_POLICY ||
+        directory->retained_document_cap !=
+            II42_SEMANTIC_ACCELERATOR_RETAINED_DOCUMENT_CAP ||
+        directory->forward_term_work == NULL ||
+        directory->forward_term_bytes == NULL ||
+        directory->document_count !=
+            context->manifest.document_slot_count)
+    {
+        return II42_ERR_FORMAT;
+    }
+
+    memset(ceiling_out, 0, sizeof(*ceiling_out));
+    for (size_t query = 0; query < query_len; query++)
+    {
+        if (query_ids[query] >= directory->vocab_size ||
+            (query > 0 && query_ids[query - 1U] >= query_ids[query]))
+        {
+            return II42_ERR_INVALID;
+        }
+    }
+
+    ceiling_out->document_count = directory->document_count;
+    ceiling_out->forward_chunk_count = directory->forward_chunk_count;
+    ceiling_out->vocab_size = directory->vocab_size;
+    ceiling_out->query_term_count = (uint32) query_len;
+    ceiling_out->maximum_query_term = query_ids[query_len - 1U];
+    for (uint32 term_id = 0; term_id < directory->vocab_size; term_id++)
+    {
+        uint64 term_work = directory->forward_term_work[term_id];
+        uint64 term_bytes = directory->forward_term_bytes[term_id];
+
+        if ((term_id & UINT32_C(4095)) == 0)
+        {
+            CHECK_FOR_INTERRUPTS();
+        }
+        if (ceiling_out->forward_term_work_total >
+                UINT64_MAX - term_work ||
+            ceiling_out->forward_term_bytes_total >
+                UINT64_MAX - term_bytes)
+        {
+            return II42_ERR_RANGE;
+        }
+        ceiling_out->forward_term_work_total += term_work;
+        ceiling_out->forward_term_bytes_total += term_bytes;
+        if (term_id <= ceiling_out->maximum_query_term)
+        {
+            continue;
+        }
+        if (ceiling_out->forward_term_work_suffix >
+                UINT64_MAX - term_work ||
+            ceiling_out->forward_term_bytes_suffix >
+                UINT64_MAX - term_bytes)
+        {
+            return II42_ERR_RANGE;
+        }
+        ceiling_out->forward_term_work_suffix += term_work;
+        ceiling_out->forward_term_bytes_suffix += term_bytes;
+    }
+    return II42_OK;
+}
+
+ii42_status
+ii42_page_query_term_suffix_ceiling_run(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    const uint32_t *query_ids,
+    size_t query_len,
+    ii42_page_query_term_suffix_ceiling *ceiling_out
+)
+{
+    ii42_semantic_accelerator_directory directory;
+    ii42_status status;
+
+    if (index_relation == NULL || context == NULL || query_ids == NULL ||
+        query_len == 0 || ceiling_out == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    ii42_semantic_accelerator_directory_init(&directory);
+    PG_TRY();
+    {
+        ii42_segment_pages_load_semantic_accelerator_forward_directory(
+            index_relation,
+            context,
+            &directory
+        );
+        status = ii42_page_query_term_suffix_ceiling_from_directory(
+            &directory,
+            context,
+            query_ids,
+            query_len,
+            ceiling_out
+        );
+    }
+    PG_FINALLY();
+    {
+        ii42_semantic_accelerator_directory_free(&directory);
+    }
+    PG_END_TRY();
+    return status;
+}
+
 ii42_status
 ii42_page_query_forward_bound_audit_run(
     Relation index_relation,
@@ -16557,6 +16671,7 @@ ii42_page_query_forward_bound_audit_run(
     ];
     ii42_semantic_accelerator_directory directory;
     ii42_semantic_forward_chunk chunk;
+    ii42_page_query_term_suffix_ceiling ceiling;
     ii42_topk_accumulator accumulator;
     ii42_topk_result topk;
     uint64 expected_first_document = 0;
@@ -16566,6 +16681,7 @@ ii42_page_query_forward_bound_audit_run(
     memset(work, 0, sizeof(work));
     memset(&accumulator, 0, sizeof(accumulator));
     memset(&topk, 0, sizeof(topk));
+    memset(&ceiling, 0, sizeof(ceiling));
     ii42_semantic_accelerator_directory_init(&directory);
     ii42_semantic_forward_chunk_init(&chunk);
     if (index_relation == NULL || context == NULL || audit_out == NULL ||
@@ -16603,6 +16719,7 @@ ii42_page_query_forward_bound_audit_run(
         directory.retained_document_cap !=
             II42_SEMANTIC_ACCELERATOR_RETAINED_DOCUMENT_CAP ||
         directory.forward_term_work == NULL ||
+        directory.forward_term_bytes == NULL ||
         !ii42_semantic_accelerator_directory_has_tid_lookup(&directory))
     {
         audit_out->failure_stage = 11;
@@ -16624,12 +16741,33 @@ ii42_page_query_forward_bound_audit_run(
         status = II42_ERR_FORMAT;
         goto done;
     }
-    audit_out->document_count = directory.document_count;
+    status = ii42_page_query_term_suffix_ceiling_from_directory(
+        &directory,
+        context,
+        query_ids,
+        query_len,
+        &ceiling
+    );
+    if (status != II42_OK)
+    {
+        audit_out->failure_stage = 14;
+        goto done;
+    }
+    audit_out->document_count = ceiling.document_count;
     audit_out->allowed_document_count = filter == NULL
         ? directory.document_count
         : filter->allowed_document_count;
-    audit_out->forward_chunk_count = directory.forward_chunk_count;
-    audit_out->query_term_count = (uint32) query_len;
+    audit_out->forward_chunk_count = ceiling.forward_chunk_count;
+    audit_out->query_term_count = ceiling.query_term_count;
+    audit_out->maximum_query_term = ceiling.maximum_query_term;
+    audit_out->forward_term_work_total =
+        ceiling.forward_term_work_total;
+    audit_out->forward_term_work_suffix =
+        ceiling.forward_term_work_suffix;
+    audit_out->forward_term_bytes_total =
+        ceiling.forward_term_bytes_total;
+    audit_out->forward_term_bytes_suffix =
+        ceiling.forward_term_bytes_suffix;
     status = ii42_page_query_forward_bound_estimate_bytes(
         directory.document_count,
         query_len,
