@@ -36,6 +36,10 @@ def test_forward_bound_oracle_is_bounded_and_read_only() -> None:
     )[1]
     assert 'store_semantic' not in oracle_source
     assert 'publish_semantic' not in oracle_source
+    assert '] = {3, 4, 6};' in oracle_source
+    script_source = SCRIPT.read_text(encoding='utf-8')
+    assert 'ii42_index_generation_readiness_internal_c' in script_source
+    assert '--query-vector-table' in script_source
 
 
 def test_expand_query_preserves_field_namespaces() -> None:
@@ -55,13 +59,42 @@ def test_promotion_gate_requires_exactness_and_structural_reduction() -> None:
     passing = {
         'posting_fraction': 0.49,
         'row_byte_fraction': 0.48,
-        'projected_bound_bytes': 10,
+        'projected_bound_bytes': 40,
+        'addressable_query_bytes': 10,
         'competitive_row_bytes': 40,
         'allowed_row_bytes': 100,
         'topk_contained': True,
     }
-    assert module.gate_level(passing, 'p025')['promotion_gate'] is True
+    assert (
+        module.gate_level(passing, 'scattered_p025')['promotion_gate']
+        is True
+    )
 
     failing = dict(passing, posting_fraction=0.51)
-    assert module.gate_level(failing, 'p025')['promotion_gate'] is False
-    assert module.gate_level(passing, 'p005')['promotion_gate'] is False
+    assert (
+        module.gate_level(failing, 'scattered_p025')['promotion_gate']
+        is False
+    )
+    assert (
+        module.gate_level(passing, 'scattered_p006')['promotion_gate']
+        is False
+    )
+
+    expensive = dict(passing, addressable_query_bytes=40)
+    assert (
+        module.gate_level(expensive, 'scattered_p025')['promotion_gate']
+        is False
+    )
+
+
+def test_filter_shapes_keep_equal_cardinality_but_change_locality() -> None:
+    module = load_script()
+    document_count = 12_800
+    scattered = module.scattered_slots(document_count, 40)
+    distributed = module.distributed_run_slots(document_count, 8, 320)
+    clustered = module.clustered_slots(document_count, 0.025)
+
+    assert len(scattered) == len(distributed) == len(clustered) == 320
+    assert scattered[:3] == [0, 40, 80]
+    assert distributed[:9] == list(range(8)) + [320]
+    assert clustered[-1] == 319

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure a read-only b8/b16 bound projection over II42 forward rows."""
+"""Measure fine-bound granularity and addressability over forward rows."""
 
 from __future__ import annotations
 
@@ -7,9 +7,10 @@ import argparse
 import json
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, NamedTuple
 
 import psycopg
+from psycopg import sql
 
 
 DEFAULT_QUERIES = (
@@ -17,6 +18,11 @@ DEFAULT_QUERIES = (
     'graph neural network optimization',
     'protein structure prediction',
 )
+
+
+class FilterSpec(NamedTuple):
+    name: str
+    selector: Callable[[int], list[int] | None]
 
 
 def parse_args() -> argparse.Namespace:
@@ -27,14 +33,21 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--semantic-dims', type=int, required=True)
     parser.add_argument('--field-count', type=int, default=1)
     parser.add_argument('--query', action='append', dest='queries')
+    parser.add_argument('--query-vector-table')
+    parser.add_argument('--library-path', default='$libdir/ii42')
+    parser.add_argument('--filter', action='append', dest='filters')
     parser.add_argument('--k', type=int, default=50)
     parser.add_argument('--output', type=Path)
     return parser.parse_args()
 
 
-def bind_probe(cursor: psycopg.Cursor[Any]) -> None:
+def bind_probe(
+    cursor: psycopg.Cursor[Any],
+    library_path: str,
+) -> None:
     cursor.execute(
-        """
+        sql.SQL(
+            """
         CREATE OR REPLACE FUNCTION pg_temp.ii42_forward_bound_cost(
             regclass,
             int4[],
@@ -42,10 +55,51 @@ def bind_probe(cursor: psycopg.Cursor[Any]) -> None:
             int4[],
             int4
         ) RETURNS jsonb
-        AS '$libdir/ii42', 'ii42_test_query_forward_bound_cost'
+        AS {}, 'ii42_test_query_forward_bound_cost'
         LANGUAGE C CALLED ON NULL INPUT
         """
+        ).format(sql.Literal(library_path))
     )
+    cursor.execute(
+        sql.SQL(
+            """
+        CREATE OR REPLACE FUNCTION pg_temp.ii42_forward_bound_status(
+            regclass
+        ) RETURNS jsonb
+        AS {}, 'ii42_index_generation_readiness_internal_c'
+        LANGUAGE C STRICT
+        """
+        ).format(sql.Literal(library_path))
+    )
+
+
+def qualified_identifier(value: str) -> sql.Composed:
+    parts = value.split('.')
+    if not parts or any(not part for part in parts):
+        raise ValueError('query vector table must be schema-qualified')
+    return sql.SQL('.').join(sql.Identifier(part) for part in parts)
+
+
+def load_frozen_queries(
+    cursor: psycopg.Cursor[Any],
+    table: str,
+) -> list[tuple[str, list[int], list[float]]]:
+    cursor.execute(
+        sql.SQL('SELECT atoms, weights, signature FROM {}').format(
+            qualified_identifier(table)
+        )
+    )
+    rows = cursor.fetchall()
+    if not rows:
+        raise ValueError('query vector table is empty')
+    queries: list[tuple[str, list[int], list[float]]] = []
+    for atoms, weights, signature in rows:
+        query_ids = [int(value) for value in atoms]
+        query_weights = [float(value) for value in weights]
+        if len(query_ids) != len(query_weights):
+            raise ValueError('frozen query arrays differ in length')
+        queries.append((f'frozen:{signature}', query_ids, query_weights))
+    return queries
 
 
 def expand_query(
@@ -94,18 +148,66 @@ def expand_query(
     )
 
 
-def filter_slots(document_count: int, modulus: int | None) -> list[int] | None:
-    if modulus is None:
-        return None
+def scattered_slots(document_count: int, modulus: int) -> list[int]:
     return list(range(0, document_count, modulus))
+
+
+def clustered_slots(document_count: int, ratio: float) -> list[int]:
+    selected = max(1, min(document_count, round(document_count * ratio)))
+    return list(range(selected))
+
+
+def distributed_run_slots(
+    document_count: int,
+    run_length: int,
+    period: int,
+) -> list[int]:
+    slots: list[int] = []
+    for first in range(0, document_count, period):
+        slots.extend(range(first, min(first + run_length, document_count)))
+    return slots
+
+
+def filter_specs() -> tuple[FilterSpec, ...]:
+    return (
+        FilterSpec(
+            'scattered_p006',
+            lambda count: scattered_slots(count, 167),
+        ),
+        FilterSpec(
+            'scattered_p025',
+            lambda count: scattered_slots(count, 40),
+        ),
+        FilterSpec(
+            'distributed_runs_p025',
+            lambda count: distributed_run_slots(count, 8, 320),
+        ),
+        FilterSpec(
+            'clustered_p025',
+            lambda count: clustered_slots(count, 0.025),
+        ),
+        FilterSpec(
+            'scattered_p100',
+            lambda count: scattered_slots(count, 10),
+        ),
+        FilterSpec('unfiltered', lambda _count: None),
+    )
 
 
 def gate_level(level: dict[str, Any], filter_name: str) -> dict[str, Any]:
     posting_fraction = float(level['posting_fraction'])
     row_byte_fraction = float(level['row_byte_fraction'])
     metadata_bytes = int(level['projected_bound_bytes'])
+    addressable_query_bytes = int(level['addressable_query_bytes'])
     selected_row_bytes = int(level['competitive_row_bytes'])
     full_row_bytes = int(level['allowed_row_bytes'])
+    current_query_bytes = metadata_bytes + selected_row_bytes
+    addressable_total_bytes = addressable_query_bytes + selected_row_bytes
+    representation_ratio = (
+        addressable_total_bytes / current_query_bytes
+        if current_query_bytes > 0
+        else 0.0
+    )
     return {
         'topk_contained': bool(level['topk_contained']),
         'posting_reduction_at_least_50pct': posting_fraction <= 0.5,
@@ -113,12 +215,21 @@ def gate_level(level: dict[str, Any], filter_name: str) -> dict[str, Any]:
         'query_metadata_plus_rows_below_direct_rows': (
             metadata_bytes + selected_row_bytes < full_row_bytes
         ),
+        'addressable_total_bytes': addressable_total_bytes,
+        'addressable_representation_ratio': representation_ratio,
+        'addressable_reduction_at_least_25pct': (
+            representation_ratio <= 0.75
+        ),
+        'addressable_total_below_direct_rows': (
+            addressable_total_bytes < full_row_bytes
+        ),
         'promotion_gate': (
-            filter_name == 'p025'
+            filter_name == 'scattered_p025'
             and bool(level['topk_contained'])
             and posting_fraction <= 0.5
             and row_byte_fraction <= 0.5
-            and metadata_bytes + selected_row_bytes < full_row_bytes
+            and representation_ratio <= 0.75
+            and addressable_total_bytes < full_row_bytes
         ),
     }
 
@@ -133,38 +244,56 @@ def main() -> int:
     ):
         raise SystemExit('dimensions, field count, and k must be positive')
 
-    queries = args.queries or list(DEFAULT_QUERIES)
-    filters: tuple[tuple[str, int | None], ...] = (
-        ('p005', 200),
-        ('p025', 40),
-        ('p100', 10),
-        ('unfiltered', None),
-    )
+    query_texts = args.queries or list(DEFAULT_QUERIES)
+    filters = filter_specs()
+    if args.filters:
+        requested_filters = set(args.filters)
+        known_filters = {filter_spec.name for filter_spec in filters}
+        unknown_filters = requested_filters - known_filters
+        if unknown_filters:
+            raise SystemExit(
+                'unknown filters: ' + ', '.join(sorted(unknown_filters))
+            )
+        filters = tuple(
+            filter_spec
+            for filter_spec in filters
+            if filter_spec.name in requested_filters
+        )
     rows: list[dict[str, Any]] = []
 
     with psycopg.connect(args.dsn, autocommit=True) as connection:
         with connection.cursor() as cursor:
-            bind_probe(cursor)
+            bind_probe(cursor, args.library_path)
             cursor.execute(
-                'SELECT ii42_index_generation_status_internal(%s::regclass)',
+                'SELECT pg_temp.ii42_forward_bound_status(%s::regclass)',
                 (args.index,),
             )
             root_before = cursor.fetchone()[0]
             document_count = int(root_before['docs'])
-            for query_text in queries:
-                cursor.execute(
-                    'SELECT ii42_encode_text_internal(%s::regclass, %s)',
-                    (args.index, query_text),
+            if args.query_vector_table:
+                queries = load_frozen_queries(
+                    cursor,
+                    args.query_vector_table,
                 )
-                encoded = cursor.fetchone()[0]
-                query_ids, query_weights = expand_query(
-                    encoded,
-                    args.lexical_dims,
-                    args.semantic_dims,
-                    args.field_count,
-                )
-                for filter_name, modulus in filters:
-                    slots = filter_slots(document_count, modulus)
+            else:
+                queries = []
+                for query_text in query_texts:
+                    cursor.execute(
+                        'SELECT ii42_encode_text_internal('
+                        '%s::regclass, %s)',
+                        (args.index, query_text),
+                    )
+                    encoded = cursor.fetchone()[0]
+                    query_ids, query_weights = expand_query(
+                        encoded,
+                        args.lexical_dims,
+                        args.semantic_dims,
+                        args.field_count,
+                    )
+                    queries.append((query_text, query_ids, query_weights))
+            for query_text, query_ids, query_weights in queries:
+                for filter_spec in filters:
+                    slots = filter_spec.selector(document_count)
                     started = time.perf_counter()
                     cursor.execute(
                         'SELECT pg_temp.ii42_forward_bound_cost('
@@ -190,25 +319,24 @@ def main() -> int:
                             if forward_bytes > 0
                             else 0.0
                         )
-                        level['gate'] = gate_level(level, filter_name)
+                        level['gate'] = gate_level(level, filter_spec.name)
                         levels.append(level)
                     rows.append(
                         {
                             'query': query_text,
-                            'filter': filter_name,
-                            'modulus': modulus,
+                            'filter': filter_spec.name,
                             'elapsed_ms': elapsed_ms,
                             'audit': {**audit, 'levels': levels},
                         }
                     )
             cursor.execute(
-                'SELECT ii42_index_generation_status_internal(%s::regclass)',
+                'SELECT pg_temp.ii42_forward_bound_status(%s::regclass)',
                 (args.index,),
             )
             root_after = cursor.fetchone()[0]
 
     result = {
-        'schema': 'ii42_forward_bound_projection_oracle_v1',
+        'schema': 'ii42_forward_bound_projection_oracle_v2',
         'index': args.index,
         'document_count': document_count,
         'lexical_dims': args.lexical_dims,

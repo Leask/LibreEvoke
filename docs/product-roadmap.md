@@ -2584,6 +2584,47 @@ This closes the current planner adjustment: no document-count threshold,
 cost-ratio tuning, or further bound-route micro-optimization is planned before
 the CQ-7 application matrix.
 
+A subsequent 500,000-document representation audit tested whether b16/b64
+coarsening or adaptive term membership plus rank-select could reduce the
+mandatory bound stream without changing scores. All levels retained top-50
+containment, but the exact b8 total fell by only 6--7% for dispersed 0.6%,
+2.5%, and 10% filters. Only a contiguous 2.5% filter reached a material 41%
+reduction. Of 45 query terms, only four selected dense membership, while 38
+remained sparse; dispersed allowed blocks also touched nearly every 4 KiB
+bound window. b16 and b64 saved metadata but admitted enough extra forward-row
+work to lose overall. The scale ladder therefore rejects both coarsening and a
+rank-select-only format change before a full-root rebuild. The retained v10
+executor remains unchanged. Any future CQ-3 work must first demonstrate lower
+decoded sparse/high-DF term entries and physical pages under the same-root
+oracle, not another route, threshold, cache, or block-size variation. The
+method and evidence are recorded in
+`docs/performance/reports/filtered-forward-bound-addressability-2026-08-25.md`.
+
+The next read-only audit isolated a more promising structural decomposition.
+Instead of opening every semantic term's bound stream, it sorts terms by their
+sign-safe global contribution cap, accumulates block-local bounds only for an
+essential prefix, and represents every omitted term by one conservative suffix
+cap. Across six 500,000-document queries and three full-PubMed queries, the
+mandatory-plus-essential partial scores produced a conservative kth lower
+bound without using the final reference kth as an input. Conservative projected
+work fell by 23.4--48.3% on 500K and 36.7--58.3% on the full root, with every
+derived lower bound safe and zero missed competitive blocks.
+
+This admits one exact MaxScore-style product experiment, not another tuning
+loop. The audit still used a complete pass to compare every prefix point and
+consumed roughly 7.6--7.9 GiB RSS on the full root, so it is not a deployable
+query path. The implementation gate is to integrate one forced
+essential/residual proof into the current exact BMP executor with bounded
+block-sized memory. All survivors must still use the unchanged score authority.
+The forced `N` is only an executor-capability probe; no query- or corpus-specific
+value may become a product constant. Small, FIQA, 500K, and full-root
+same-binary forced A/B must report exact score bits and physical refs, pages,
+bytes, postings, latency, cancellation, concurrency, and RSS before automatic
+admission is considered. If a complete prepass is still required or measured
+page savings disappear, the route is rejected without changing `N`, ratios,
+thresholds, caches, or block sizes. The evidence and execution contract are in
+`docs/performance/reports/semantic-essential-term-maxscore-oracle-2026-08-25.md`.
+
 A live four-session, two-wave smoke against Shadow's small system-chunk scope
 completed all eight requests with zero predicate violations and no residual
 benchmark sessions. Every backend selected `accelerator_block_major`; warm p50

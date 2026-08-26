@@ -5283,6 +5283,10 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         block_cost_levels = page_native_block_cost['levels']
         hierarchy = page_native_block_cost['hierarchy']
         hierarchy_levels = page_native_block_cost['hierarchy_levels']
+        essential_projection = page_native_block_cost[
+            'essential_term_projection'
+        ]
+        essential_points = essential_projection['points']
         optimal_sparse = hierarchy['optimal_sparse']
         optimal_dense = hierarchy['optimal_dense']
         gates['page_native_block_cost_oracle_is_bounded'] = (
@@ -5316,6 +5320,15 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             and int(optimal_dense['term_probes'])
             <= int(hierarchy_levels[0]['block_count']) * 2
             and (int(optimal_dense['level_mask']) & 1) == 1
+            and int(essential_projection['mandatory_terms']) == 2
+            and int(essential_projection['projectable_semantic_terms']) == 0
+            and len(essential_points) == 1
+            and int(essential_points[0]['essential_semantic_terms']) == 0
+            and int(essential_points[0]['residual_semantic_terms']) == 0
+            and float(essential_points[0]['residual_global_cap']) == 0.0
+            and int(
+                essential_points[0]['missed_full_competitive_blocks']
+            ) == 0
         )
         if not gates['page_native_block_cost_oracle_is_bounded']:
             raise AssertionError(

@@ -36566,7 +36566,8 @@ ii42_test_query_term_plan_stats(PG_FUNCTION_ARGS)
             UINT64_FORMAT "\",\"block_count\":\"" UINT64_FORMAT "\","
             "\"visible_document_count\":\"" UINT64_FORMAT "\","
             "\"document_slot_count\":\"" UINT64_FORMAT "\","
-            "\"active_l0_records\":%u,\"pending_l0_records\":%u}",
+            "\"active_l0_records\":%u,\"pending_l0_records\":%u,"
+            "\"runs\":[",
             plan.term_id,
             plan.raw_document_frequency,
             plan.run_count,
@@ -36581,6 +36582,37 @@ ii42_test_query_term_plan_stats(PG_FUNCTION_ARGS)
             context.root.active_l0.record_count,
             context.root.pending_l0.record_count
         );
+        for (uint32 run_index = 0;
+             run_index < plan.run_count;
+             run_index++)
+        {
+            const ii42_segment_query_run *run = &plan.runs[run_index];
+
+            if (run_index != 0)
+            {
+                appendStringInfoChar(&json, ',');
+            }
+            appendStringInfo(
+                &json,
+                "{\"source\":%u,\"kind\":%u,"
+                "\"posting_count\":\"" UINT64_FORMAT "\","
+                "\"block_count\":%u,\"semantic_bmp_available\":%s,"
+                "\"semantic_ref_count\":%u,"
+                "\"semantic_super_ref_count\":%u,"
+                "\"semantic_min_impact\":%.9g,"
+                "\"semantic_max_impact\":%.9g}",
+                (unsigned) run->source,
+                (unsigned) run->kind,
+                run->posting_count,
+                run->block_count,
+                run->semantic_bmp.available ? "true" : "false",
+                run->semantic_bmp.ref_count,
+                run->semantic_bmp.super_ref_count,
+                (double) run->semantic_bmp.min_impact,
+                (double) run->semantic_bmp.max_impact
+            );
+        }
+        appendStringInfoString(&json, "]}");
         result = DirectFunctionCall1(
             jsonb_in,
             CStringGetDatum(json.data)
@@ -37292,7 +37324,77 @@ ii42_test_query_block_cost(PG_FUNCTION_ARGS)
                 level->competitive_blocks
             );
         }
-        appendStringInfoString(&json, "]}");
+        appendStringInfo(
+            &json,
+            "],\"essential_term_projection\":{"
+            "\"mandatory_terms\":%u,"
+            "\"projectable_semantic_terms\":%u,"
+            "\"mandatory_touched_b16_blocks\":\"" UINT64_FORMAT "\","
+            "\"points\":[",
+            audit.mandatory_term_count,
+            audit.projectable_semantic_term_count,
+            audit.mandatory_touched_b16_blocks
+        );
+        for (uint32 projection_index = 0;
+             projection_index < audit.essential_projection_count;
+             projection_index++)
+        {
+            const ii42_page_query_cost_essential_projection *projection =
+                &audit.essential_projections[projection_index];
+            double posting_fraction = audit.query_postings == 0
+                ? 0.0
+                : (double) projection->competitive_postings /
+                    (double) audit.query_postings;
+            double document_fraction = audit.document_slot_count == 0
+                ? 0.0
+                : (double) projection->competitive_document_slots /
+                    (double) audit.document_slot_count;
+
+            if (projection_index != 0)
+            {
+                appendStringInfoChar(&json, ',');
+            }
+            appendStringInfo(
+                &json,
+                "{\"essential_semantic_terms\":%u,"
+                "\"residual_semantic_terms\":%u,"
+                "\"residual_global_cap\":%.9g,"
+                "\"residual_global_floor\":%.9g,"
+                "\"residual_global_absolute_cap\":%.9g,"
+                "\"kth_lower_bound\":%.9g,"
+                "\"kth_lower_bound_safe\":%s,"
+                "\"essential_semantic_super_refs\":\""
+                    UINT64_FORMAT "\","
+                "\"essential_semantic_refs\":\"" UINT64_FORMAT "\","
+                "\"essential_semantic_postings\":\""
+                    UINT64_FORMAT "\","
+                "\"competitive_blocks\":\"" UINT64_FORMAT "\","
+                "\"competitive_postings\":\"" UINT64_FORMAT "\","
+                "\"competitive_document_slots\":\""
+                    UINT64_FORMAT "\","
+                "\"missed_full_competitive_blocks\":\""
+                    UINT64_FORMAT "\","
+                "\"posting_fraction\":%.9g,"
+                "\"document_fraction\":%.9g}",
+                projection->essential_semantic_terms,
+                projection->residual_semantic_terms,
+                (double) projection->residual_global_cap,
+                (double) projection->residual_global_floor,
+                (double) projection->residual_global_absolute_cap,
+                (double) projection->kth_lower_bound,
+                projection->kth_lower_bound_safe ? "true" : "false",
+                projection->essential_semantic_super_refs,
+                projection->essential_semantic_refs,
+                projection->essential_semantic_postings,
+                projection->competitive_blocks,
+                projection->competitive_postings,
+                projection->competitive_document_slots,
+                projection->missed_full_competitive_blocks,
+                posting_fraction,
+                document_fraction
+            );
+        }
+        appendStringInfoString(&json, "]}}");
         result = DirectFunctionCall1(
             jsonb_in,
             CStringGetDatum(json.data)
@@ -37508,6 +37610,15 @@ ii42_test_query_forward_bound_cost(PG_FUNCTION_ARGS)
                 "\"block_count\":\"" UINT64_FORMAT "\","
                 "\"bound_entries\":\"" UINT64_FORMAT "\","
                 "\"projected_bound_bytes\":\"" UINT64_FORMAT "\","
+                "\"addressable_storage_bytes\":\"" UINT64_FORMAT "\","
+                "\"addressable_query_metadata_bytes\":\"" UINT64_FORMAT "\","
+                "\"addressable_selected_bound_entries\":\"" UINT64_FORMAT "\","
+                "\"addressable_selected_bound_bytes\":\"" UINT64_FORMAT "\","
+                "\"addressable_selected_bound_windows\":\"" UINT64_FORMAT "\","
+                "\"addressable_selected_window_bytes\":\"" UINT64_FORMAT "\","
+                "\"addressable_query_bytes\":\"" UINT64_FORMAT "\","
+                "\"addressable_dense_term_count\":%u,"
+                "\"addressable_sparse_term_count\":%u,"
                 "\"published_bound_entries\":\"" UINT64_FORMAT "\","
                 "\"published_bound_bytes\":\"" UINT64_FORMAT "\","
                 "\"allowed_blocks\":\"" UINT64_FORMAT "\","
@@ -37529,6 +37640,15 @@ ii42_test_query_forward_bound_cost(PG_FUNCTION_ARGS)
                 level->block_count,
                 level->bound_entries,
                 level->projected_bound_bytes,
+                level->addressable_storage_bytes,
+                level->addressable_query_metadata_bytes,
+                level->addressable_selected_bound_entries,
+                level->addressable_selected_bound_bytes,
+                level->addressable_selected_bound_windows,
+                level->addressable_selected_window_bytes,
+                level->addressable_query_bytes,
+                level->addressable_dense_term_count,
+                level->addressable_sparse_term_count,
                 level->published_bound_entries,
                 level->published_bound_bytes,
                 level->allowed_blocks,

@@ -4,12 +4,14 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
 import json
 import time
 from pathlib import Path
 from typing import Any
 
 import psycopg
+from psycopg import sql
 
 
 DEFAULT_QUERIES = (
@@ -26,6 +28,9 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--dsn', required=True)
     parser.add_argument('--index', required=True)
+    parser.add_argument('--encode-dsn')
+    parser.add_argument('--encode-index')
+    parser.add_argument('--probe-library', default='$libdir/ii42')
     parser.add_argument('--lexical-dims', type=int, required=True)
     parser.add_argument('--semantic-dims', type=int, required=True)
     parser.add_argument('--field-count', type=int, default=1)
@@ -35,18 +40,20 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def bind_probe(cursor: psycopg.Cursor[Any]) -> None:
+def bind_probe(cursor: psycopg.Cursor[Any], probe_library: str) -> None:
     cursor.execute(
-        """
+        sql.SQL(
+            """
         CREATE FUNCTION pg_temp.ii42_query_block_cost(
             regclass,
             int4[],
             real[],
             int4
         ) RETURNS jsonb
-        AS '$libdir/ii42', 'ii42_test_query_block_cost'
+        AS {}, 'ii42_test_query_block_cost'
         LANGUAGE C STRICT
         """
+        ).format(sql.Literal(probe_library))
     )
 
 
@@ -92,19 +99,21 @@ def expand_query(
 
 
 def audit_query(
-    cursor: psycopg.Cursor[Any],
+    audit_cursor: psycopg.Cursor[Any],
+    encode_cursor: psycopg.Cursor[Any],
     index_name: str,
+    encode_index_name: str,
     query_text: str,
     lexical_dims: int,
     semantic_dims: int,
     field_count: int,
     k: int,
 ) -> dict[str, Any]:
-    cursor.execute(
+    encode_cursor.execute(
         'SELECT ii42_encode_text_internal(%s::regclass, %s)',
-        (index_name, query_text),
+        (encode_index_name, query_text),
     )
-    encoded = cursor.fetchone()[0]
+    encoded = encode_cursor.fetchone()[0]
     query_ids, query_weights = expand_query(
         encoded,
         lexical_dims,
@@ -112,7 +121,7 @@ def audit_query(
         field_count,
     )
     started = time.perf_counter()
-    cursor.execute(
+    audit_cursor.execute(
         """
         SELECT pg_temp.ii42_query_block_cost(
             %s::regclass,
@@ -123,7 +132,7 @@ def audit_query(
         """,
         (index_name, query_ids, query_weights, k),
     )
-    audit = cursor.fetchone()[0]
+    audit = audit_cursor.fetchone()[0]
     audit['elapsed_ms'] = (time.perf_counter() - started) * 1000.0
     audit['query_text'] = query_text
     audit['encoded_atom_count'] = len(encoded['atoms'])
@@ -140,39 +149,53 @@ def main() -> int:
     queries = tuple(args.queries or DEFAULT_QUERIES)
     result: dict[str, Any] = {
         'index_name': args.index,
+        'encode_index_name': args.encode_index or args.index,
         'lexical_dims': args.lexical_dims,
         'semantic_dims': args.semantic_dims,
         'field_count': args.field_count,
         'k': args.k,
         'queries': [],
     }
-    with psycopg.connect(args.dsn, autocommit=True) as connection:
-        with connection.cursor() as cursor:
-            bind_probe(cursor)
-            for query_text in queries:
-                audit = audit_query(
-                    cursor,
-                    args.index,
-                    query_text,
-                    args.lexical_dims,
-                    args.semantic_dims,
-                    args.field_count,
-                    args.k,
-                )
-                result['queries'].append(audit)
-                level_16 = next(
-                    level
-                    for level in audit['levels']
-                    if int(level['block_size']) == 16
-                )
-                print(
-                    f'{query_text}: '
-                    f'postings={int(audit["query_postings"]):,} '
-                    f'b16={float(level_16["posting_fraction"]):.4%} '
-                    f'bounds={int(level_16["bound_bytes"]):,}B '
-                    f'audit={float(audit["elapsed_ms"]):.1f}ms',
-                    flush=True,
-                )
+    with ExitStack() as stack:
+        audit_connection = stack.enter_context(
+            psycopg.connect(args.dsn, autocommit=True)
+        )
+        if args.encode_dsn is None:
+            encode_connection = audit_connection
+        else:
+            encode_connection = stack.enter_context(
+                psycopg.connect(args.encode_dsn, autocommit=True)
+            )
+        with audit_connection.cursor() as audit_cursor:
+            bind_probe(audit_cursor, args.probe_library)
+            with encode_connection.cursor() as encode_cursor:
+                encode_index_name = args.encode_index or args.index
+                for query_text in queries:
+                    audit = audit_query(
+                        audit_cursor,
+                        encode_cursor,
+                        args.index,
+                        encode_index_name,
+                        query_text,
+                        args.lexical_dims,
+                        args.semantic_dims,
+                        args.field_count,
+                        args.k,
+                    )
+                    result['queries'].append(audit)
+                    level_16 = next(
+                        level
+                        for level in audit['levels']
+                        if int(level['block_size']) == 16
+                    )
+                    print(
+                        f'{query_text}: '
+                        f'postings={int(audit["query_postings"]):,} '
+                        f'b16={float(level_16["posting_fraction"]):.4%} '
+                        f'bounds={int(level_16["bound_bytes"]):,}B '
+                        f'audit={float(audit["elapsed_ms"]):.1f}ms',
+                        flush=True,
+                    )
 
     output = json.dumps(result, indent=2, sort_keys=True)
     if args.output is not None:

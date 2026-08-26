@@ -183,6 +183,26 @@ typedef struct ii42_page_query_cost_plan
     uint16 level_mask;
 } ii42_page_query_cost_plan;
 
+#define II42_PAGE_QUERY_COST_MAX_ESSENTIAL_PROJECTIONS 20
+
+typedef struct ii42_page_query_cost_essential_projection
+{
+    uint32 essential_semantic_terms;
+    uint32 residual_semantic_terms;
+    uint64 essential_semantic_super_refs;
+    uint64 essential_semantic_refs;
+    uint64 essential_semantic_postings;
+    uint64 competitive_blocks;
+    uint64 competitive_postings;
+    uint64 competitive_document_slots;
+    uint64 missed_full_competitive_blocks;
+    float residual_global_cap;
+    float residual_global_floor;
+    float residual_global_absolute_cap;
+    float kth_lower_bound;
+    bool kth_lower_bound_safe;
+} ii42_page_query_cost_essential_projection;
+
 typedef struct ii42_page_query_cost_audit
 {
     ii42_page_query_cost_level levels[II42_PAGE_QUERY_COST_LEVEL_COUNT];
@@ -195,12 +215,19 @@ typedef struct ii42_page_query_cost_audit
     uint64 hierarchy_leaf_postings;
     ii42_page_query_cost_plan optimal_sparse_plan;
     ii42_page_query_cost_plan optimal_dense_plan;
+    ii42_page_query_cost_essential_projection essential_projections[
+        II42_PAGE_QUERY_COST_MAX_ESSENTIAL_PROJECTIONS
+    ];
     uint32 query_term_count;
     uint32 query_run_count;
+    uint32 mandatory_term_count;
+    uint32 projectable_semantic_term_count;
+    uint32 essential_projection_count;
+    uint64 mandatory_touched_b16_blocks;
     float kth_score;
 } ii42_page_query_cost_audit;
 
-#define II42_PAGE_QUERY_FORWARD_BOUND_LEVEL_COUNT 2
+#define II42_PAGE_QUERY_FORWARD_BOUND_LEVEL_COUNT 3
 #define II42_PAGE_QUERY_FORWARD_BOUND_AUDIT_MAX_BYTES \
     (UINT64_C(256) * UINT64_C(1024) * UINT64_C(1024))
 
@@ -209,6 +236,15 @@ typedef struct ii42_page_query_forward_bound_level
     uint64 block_count;
     uint64 bound_entries;
     uint64 projected_bound_bytes;
+    uint64 addressable_storage_bytes;
+    uint64 addressable_query_metadata_bytes;
+    uint64 addressable_selected_bound_entries;
+    uint64 addressable_selected_bound_bytes;
+    uint64 addressable_selected_bound_windows;
+    uint64 addressable_selected_window_bytes;
+    uint64 addressable_query_bytes;
+    uint32 addressable_dense_term_count;
+    uint32 addressable_sparse_term_count;
     uint64 published_bound_entries;
     uint64 published_bound_bytes;
     uint64 allowed_blocks;
