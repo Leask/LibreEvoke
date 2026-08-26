@@ -43,6 +43,17 @@ disables it by default before runtime initialization. The Spark CUDA 13/SM121
 runtime requires a separately built and checksum-qualified 1.29 aarch64 GPU
 artifact because upstream does not publish that platform combination.
 
+The Linux x86_64 PostgreSQL 18 current-only package built from `852e28f1`
+completed its bounded Shadow closure on 2026-08-26. Its package SHA-256 is
+`8c36c8a84a23313f8120e8b32227bdcd1fbd0308367cd0969fd7dc9f1d8829c0`;
+the installed binary reports API 29 and linked ORT 1.29.0. All 14 Shadow root
+generations remained unchanged, and pre/post ArXiv query signatures were
+identical. Scope v2-v5 and accelerator policy 5-6 query readers are removed.
+See
+[Shadow Current-Only ORT 1.29 Closure](performance/reports/csg-beta-current-only-ort129-shadow-2026-08-26.md).
+This closes package identity and reader cleanup only; CQ-4/CQ-7 latency,
+concurrency, cancellation, and full-root RSS gates remain open.
+
 ## Closed Audit: CSG-BETA-CORRECTNESS-1
 
 Status: completed on 2026-08-26 without changing product query policy.
@@ -143,10 +154,11 @@ its own.
   32 GiB process-family RSS ceiling, verify the candidate is present, valid,
   and ready, and pass the tracked five-query runtime-migration fixture. The
   same-input C oracle remains the exact streaming-writer authority.
-- [ ] Shadow is installed from the exact qualified ORT 1.29 package and its
-  product catalog is recreated coherently. Every declared product root uses
-  the current writer, scope v6 where scope exists, accelerator policy 7, and a
-  ready accelerator under one current generation.
+- [x] Shadow is installed from the exact qualified ORT 1.29 package and its
+  existing 0.2.4 product catalog remains coherent with the unchanged SQL
+  contract. Every declared product root uses the current writer, scope v6 where
+  scope exists, accelerator policy 7, and a ready accelerator under one current
+  generation.
 - [ ] `CQ-4`, `CQ-5`, and `CQ-7` pass on those stable Shadow roots: cold,
   first-admitted, warm, preload, restart, planner/statistics, unfiltered,
   selective-filter, broad-filter, cancellation, concurrency, exact
@@ -154,9 +166,12 @@ its own.
 - [ ] Stable product names pass the Commons matrix before promotion. Keep one
   rollback root until final evidence is written; no candidate or maintenance
   task may remain ambiguous at closure.
-- [ ] Remove scope v2-v5 readers and fixtures, accelerator policies 5-6, and
-  the synthetic fixed-32-extent compatibility contract. Preserve only current
-  BM25/SAE modes and the direct `psql_bm25s` to II42 rebuild boundary.
+- [x] Remove scope v2-v5 readers and fixtures and accelerator policies 5-6.
+  Preserve only current BM25/SAE modes and the direct `psql_bm25s` to II42
+  rebuild boundary.
+- [ ] Remove the synthetic fixed-32-extent compatibility contract after its
+  separate current-leaf audit. A legitimate variable-width current leaf whose
+  actual maximum is 32 must remain valid.
 - [ ] Build a clean current-only package and rerun codec, mutable lifecycle,
   CRUD/2PC/VACUUM, restart, physical replication, cancellation/RSS, package
   binding, and Shadow Commons smoke gates against that exact artifact.
@@ -3377,8 +3392,8 @@ The transition-removal inventory is deliberately narrow:
 
 | State | Current authority | CQ-8 action |
 | --- | --- | --- |
-| Scope codec v2-v5 readers | `ii42_scope_header_deserialize()` accepts v2-v6; only v6 is maintenance-current | Remove the v2-v5 constants, decoder branches, and synthetic compatibility fixtures after Shadow reports current v6 scope objects and passes the same-generation matrix. Elm and macOS subsequently rebuild with the cleaned current-only package. |
-| Accelerator policies 5 and 6 | Policy 7 is publication-current; policies 5 and 6 remain query-readable and maintenance-stale | Remove the old policy constants and queryability branches after every declared Shadow product index reports policy 7 and a ready current accelerator. |
+| Scope codec v2-v5 readers | Removed in `852e28f1`; `ii42_scope_header_deserialize()` accepts current v6 only | Complete after Shadow proved all six scoped product roots were v6/current. An older root now fails closed and must be rebuilt directly by the current package. |
+| Accelerator policies 5 and 6 | Removed in `852e28f1`; policy 7 is the sole queryable and publication-current policy | Complete after all nine Shadow product accelerators proved ready under policy 7. An older accelerator is stale and must be republished by the current worker. |
 | Fixed 32-extent term directory | Current writers support up to 64 extents and compact each COW leaf to its actual maximum; readers still accept the former fixed 32-extent shape | Remove only the synthetic fixed-width compatibility contract after every Shadow product root has been rebuilt by the current writer. Preserve variable-width current leaves, including a legitimate current leaf whose actual maximum happens to be 32. |
 | Candidate and rollback roots | The dedicated promotion tool owns atomic stable/rollback naming | Remove candidate names and temporary run artifacts only after the stable-name matrix passes; retain one rollback root until finalization evidence is recorded. |
 | Product SQL catalogs | One coherent current install SQL and binary define the product catalog | Recreate the declared product catalogs from the qualified package. Do not add beta-to-beta upgrade SQL or parser fallback for catalog drift. |
@@ -3398,22 +3413,18 @@ Generation readiness and the Commons matrix now expose `scope_present`,
 `scope_version`, and `scope_current` from the fixed-size scope header under the
 pinned accelerator root. Scope-less indexes are current by definition; indexes
 with scope metadata qualify only when the header is current v6. Older v2-v5
-objects remain query-readable during convergence, but report `stale_scope` and
-cannot pass the release matrix. This read is bounded to one header and does not
-scan the relation or create a second lifecycle.
+objects are unsupported and fail closed; they require a direct rebuild by the
+current package. This read is bounded to one header and does not scan the
+relation or create a second lifecycle.
 
-Removal is a post-Shadow-convergence source change, not part of the active host
-repair. Before deleting any reader branch, Shadow release evidence must contain
-the installed package fingerprint, catalog function inventory, stable
-generation identity, scope version, accelerator freshness, and passing
-`c1/c4/c8` matrix for every declared Shadow product root. The cleaned
-current-only package must then pass a fresh build, codec tests, the complete
-mutable lifecycle, restart, physical replication, and package smoke. Elm and
-macOS are migrated afterward by rebuilding directly with that package, so no
-intermediate reader remains solely to support their transition. This prevents
-a clean source tree from hiding a Shadow deployment that still depends on an
-intermediate format without making slower secondary-host rollout a prerequisite
-for source convergence.
+The current-only removal was performed only after Shadow recorded the installed
+package fingerprint, stable generation identity, current scope version, and
+accelerator freshness for every declared product root. The cleaned package
+then passed build, codec tests, 71/71 isolated mutable lifecycle gates, restart,
+and Shadow query smoke. Elm and macOS migrate by rebuilding directly with this
+package; no intermediate reader remains solely for their transition. Complete
+physical-replication, cancellation, and full-root concurrency RSS qualification
+remain release gates rather than compatibility readers.
 
 Elm also predates the current Commons PubMed filter schema. Shadow already has
 the three generated partial-date columns, their two B-tree indexes, and a

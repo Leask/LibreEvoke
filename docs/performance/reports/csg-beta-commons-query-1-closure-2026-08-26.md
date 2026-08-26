@@ -224,6 +224,22 @@ These items are frozen, not waived. A future release plan must either complete
 them or explicitly redefine the product gate. No completed item in this report
 is evidence that the omitted gate passed.
 
+### 2026-08-26 Current-Only Package Follow-Up
+
+Items 3 and the scope/policy portions of item 4 were completed after this
+historical stop snapshot. Commit `852e28f1` removes scope v2-v5 readers and
+accelerator policy 5-6 query compatibility. A clean ORT 1.29 package built from
+that commit was installed on Shadow without changing any of the 14 root
+generation identifiers. Package identity, 71/71 isolated lifecycle gates,
+runtime API 29, ORT 1.29.0, current scope/policy status, and pre/post query
+correctness are recorded in
+[Shadow Current-Only ORT 1.29 Closure](csg-beta-current-only-ort129-shadow-2026-08-26.md).
+
+The fixed-32-extent fixture, complete CQ-4/CQ-7 performance matrix, replication,
+cancellation, and full-root concurrency RSS remain separate gates. The
+follow-up therefore closes the two bounded package/reader tasks but does not
+change this report's stopped-performance conclusion.
+
 ## Closure Verification
 
 The source snapshot was checked without changing any deployed host:
