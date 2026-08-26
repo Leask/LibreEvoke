@@ -195,6 +195,45 @@ def test_broad_filter_prefix_uses_same_root_physical_cost_admission() -> None:
     ]
 
 
+def test_filtered_forward_locality_reuses_allowed_bitmap_scan() -> None:
+    start = PAGE_QUERY.index(
+        'ii42_page_query_count_allowed_forward_chunks('
+    )
+    end = PAGE_QUERY.index(
+        '\nstatic int\nii42_page_query_compare_accelerator_term(',
+        start,
+    )
+    scanner = PAGE_QUERY[start:end]
+
+    assert 'ii42_page_query_stats *stats' in scanner
+    assert scanner.count('for (uint64 byte_index = 0;') == 1
+    assert 'if (candidates != 0 && stats != NULL)' in scanner
+    for field in (
+        'filtered_forward_allowed_b8_blocks',
+        'filtered_forward_allowed_b8_runs',
+        'filtered_forward_allowed_b8_span',
+        'filtered_forward_allowed_b8_first',
+        'filtered_forward_allowed_b8_last',
+        'filtered_forward_allowed_b64_ranges',
+        'filtered_forward_allowed_b512_ranges',
+        'filtered_forward_allowed_b4096_ranges',
+    ):
+        assert f'stats->{field}' in scanner
+
+    am = (ROOT / 'src' / 'ii42_am.c').read_text(encoding='utf-8')
+    for field in (
+        'filtered_forward_allowed_b8_blocks',
+        'filtered_forward_allowed_b8_runs',
+        'filtered_forward_allowed_b8_span',
+        'filtered_forward_allowed_b8_first',
+        'filtered_forward_allowed_b8_last',
+        'filtered_forward_allowed_b64_ranges',
+        'filtered_forward_allowed_b512_ranges',
+        'filtered_forward_allowed_b4096_ranges',
+    ):
+        assert f'\\"{field}\\"' in am
+
+
 def test_ranked_prefix_filters_before_forward_row_scoring() -> None:
     score_start = PAGE_QUERY.index(
         'ii42_page_query_score_forward_document(',

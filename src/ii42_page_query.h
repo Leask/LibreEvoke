@@ -48,6 +48,14 @@ typedef struct ii42_page_query_stats
     uint64 filtered_forward_direct_estimated_bytes;
     uint64 filtered_forward_transpose_estimated_bytes;
     uint64 filtered_forward_bound_estimated_bytes;
+    uint64 filtered_forward_allowed_b8_blocks;
+    uint64 filtered_forward_allowed_b8_runs;
+    uint64 filtered_forward_allowed_b8_span;
+    uint64 filtered_forward_allowed_b8_first;
+    uint64 filtered_forward_allowed_b8_last;
+    uint64 filtered_forward_allowed_b64_ranges;
+    uint64 filtered_forward_allowed_b512_ranges;
+    uint64 filtered_forward_allowed_b4096_ranges;
     uint64 filtered_forward_transpose_planning_bytes;
     uint64 filtered_forward_transpose_stream_bytes;
     uint64 filtered_forward_transpose_lane_bytes;

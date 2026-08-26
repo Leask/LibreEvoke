@@ -44825,6 +44825,51 @@ ii42_am_page_native_stats_accumulate(
         total->filtered_forward_bound_estimated_bytes,
         attempt->filtered_forward_bound_estimated_bytes
     );
+    if (attempt->filtered_forward_allowed_b8_blocks != 0)
+    {
+        if (total->filtered_forward_allowed_b8_blocks == 0)
+        {
+            total->filtered_forward_allowed_b8_first =
+                attempt->filtered_forward_allowed_b8_first;
+            total->filtered_forward_allowed_b8_last =
+                attempt->filtered_forward_allowed_b8_last;
+        }
+        else
+        {
+            total->filtered_forward_allowed_b8_first = Min(
+                total->filtered_forward_allowed_b8_first,
+                attempt->filtered_forward_allowed_b8_first
+            );
+            total->filtered_forward_allowed_b8_last = Max(
+                total->filtered_forward_allowed_b8_last,
+                attempt->filtered_forward_allowed_b8_last
+            );
+        }
+    }
+    total->filtered_forward_allowed_b8_blocks = Max(
+        total->filtered_forward_allowed_b8_blocks,
+        attempt->filtered_forward_allowed_b8_blocks
+    );
+    total->filtered_forward_allowed_b8_runs = Max(
+        total->filtered_forward_allowed_b8_runs,
+        attempt->filtered_forward_allowed_b8_runs
+    );
+    total->filtered_forward_allowed_b8_span = Max(
+        total->filtered_forward_allowed_b8_span,
+        attempt->filtered_forward_allowed_b8_span
+    );
+    total->filtered_forward_allowed_b64_ranges = Max(
+        total->filtered_forward_allowed_b64_ranges,
+        attempt->filtered_forward_allowed_b64_ranges
+    );
+    total->filtered_forward_allowed_b512_ranges = Max(
+        total->filtered_forward_allowed_b512_ranges,
+        attempt->filtered_forward_allowed_b512_ranges
+    );
+    total->filtered_forward_allowed_b4096_ranges = Max(
+        total->filtered_forward_allowed_b4096_ranges,
+        attempt->filtered_forward_allowed_b4096_ranges
+    );
     total->filtered_forward_transpose_planning_bytes = Max(
         total->filtered_forward_transpose_planning_bytes,
         attempt->filtered_forward_transpose_planning_bytes
@@ -47778,6 +47823,22 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
             UINT64_FORMAT "\","
         "\"filtered_forward_bound_estimated_bytes\":\""
             UINT64_FORMAT "\","
+        "\"filtered_forward_allowed_b8_blocks\":\""
+            UINT64_FORMAT "\","
+        "\"filtered_forward_allowed_b8_runs\":\""
+            UINT64_FORMAT "\","
+        "\"filtered_forward_allowed_b8_span\":\""
+            UINT64_FORMAT "\","
+        "\"filtered_forward_allowed_b8_first\":\""
+            UINT64_FORMAT "\","
+        "\"filtered_forward_allowed_b8_last\":\""
+            UINT64_FORMAT "\","
+        "\"filtered_forward_allowed_b64_ranges\":\""
+            UINT64_FORMAT "\","
+        "\"filtered_forward_allowed_b512_ranges\":\""
+            UINT64_FORMAT "\","
+        "\"filtered_forward_allowed_b4096_ranges\":\""
+            UINT64_FORMAT "\","
         "\"filtered_forward_transpose_planning_bytes\":\""
             UINT64_FORMAT "\","
         "\"filtered_forward_transpose_stream_bytes\":\""
@@ -47908,6 +47969,22 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
             .filtered_forward_transpose_estimated_bytes,
         ii42_am_last_semantic_query_trace.query
             .filtered_forward_bound_estimated_bytes,
+        ii42_am_last_semantic_query_trace.query
+            .filtered_forward_allowed_b8_blocks,
+        ii42_am_last_semantic_query_trace.query
+            .filtered_forward_allowed_b8_runs,
+        ii42_am_last_semantic_query_trace.query
+            .filtered_forward_allowed_b8_span,
+        ii42_am_last_semantic_query_trace.query
+            .filtered_forward_allowed_b8_first,
+        ii42_am_last_semantic_query_trace.query
+            .filtered_forward_allowed_b8_last,
+        ii42_am_last_semantic_query_trace.query
+            .filtered_forward_allowed_b64_ranges,
+        ii42_am_last_semantic_query_trace.query
+            .filtered_forward_allowed_b512_ranges,
+        ii42_am_last_semantic_query_trace.query
+            .filtered_forward_allowed_b4096_ranges,
         ii42_am_last_semantic_query_trace.query
             .filtered_forward_transpose_planning_bytes,
         ii42_am_last_semantic_query_trace.query

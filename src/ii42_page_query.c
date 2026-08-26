@@ -10044,11 +10044,16 @@ static ii42_status
 ii42_page_query_count_allowed_forward_chunks(
     const ii42_page_query_filter *filter,
     const ii42_semantic_accelerator_directory *directory,
-    uint32 **counts_out
+    uint32 **counts_out,
+    ii42_page_query_stats *stats
 )
 {
     uint32 *counts;
     uint64 bitmap_byte_count;
+    uint64 previous_block = UINT64_MAX;
+    uint64 previous_b64_range = UINT64_MAX;
+    uint64 previous_b512_range = UINT64_MAX;
+    uint64 previous_b4096_range = UINT64_MAX;
 
     if (filter == NULL || directory == NULL || counts_out == NULL ||
         filter->allowed_document_bitmap == NULL ||
@@ -10078,6 +10083,40 @@ ii42_page_query_count_allowed_forward_chunks(
     {
         uint8 candidates = filter->allowed_document_bitmap[byte_index];
 
+        if (candidates != 0 && stats != NULL)
+        {
+            uint64 b64_range = byte_index >> 3;
+            uint64 b512_range = byte_index >> 6;
+            uint64 b4096_range = byte_index >> 9;
+
+            if (stats->filtered_forward_allowed_b8_blocks == 0)
+            {
+                stats->filtered_forward_allowed_b8_first = byte_index;
+            }
+            stats->filtered_forward_allowed_b8_last = byte_index;
+            stats->filtered_forward_allowed_b8_blocks++;
+            if (previous_block == UINT64_MAX ||
+                byte_index != previous_block + UINT64_C(1))
+            {
+                stats->filtered_forward_allowed_b8_runs++;
+            }
+            if (b64_range != previous_b64_range)
+            {
+                stats->filtered_forward_allowed_b64_ranges++;
+                previous_b64_range = b64_range;
+            }
+            if (b512_range != previous_b512_range)
+            {
+                stats->filtered_forward_allowed_b512_ranges++;
+                previous_b512_range = b512_range;
+            }
+            if (b4096_range != previous_b4096_range)
+            {
+                stats->filtered_forward_allowed_b4096_ranges++;
+                previous_b4096_range = b4096_range;
+            }
+            previous_block = byte_index;
+        }
         while (candidates != 0)
         {
             unsigned bit_index = (unsigned) __builtin_ctz(
@@ -10102,6 +10141,12 @@ ii42_page_query_count_allowed_forward_chunks(
             }
             counts[chunk_index]++;
         }
+    }
+    if (stats != NULL && stats->filtered_forward_allowed_b8_blocks != 0)
+    {
+        stats->filtered_forward_allowed_b8_span =
+            stats->filtered_forward_allowed_b8_last -
+            stats->filtered_forward_allowed_b8_first + UINT64_C(1);
     }
     *counts_out = counts;
     return II42_OK;
@@ -11416,7 +11461,8 @@ ii42_page_query_try_semantic_accelerator(
             status = ii42_page_query_count_allowed_forward_chunks(
                 filter,
                 &resources->directory,
-                &resources->allowed_forward_chunk_counts
+                &resources->allowed_forward_chunk_counts,
+                stats
             );
             if (status != II42_OK)
             {
