@@ -1413,6 +1413,7 @@ static bool ii42_am_workspace_gucs_initialized = false;
 static bool ii42_am_maintenance_gucs_initialized = false;
 static bool ii42_am_runtime_gucs_initialized = false;
 static char *ii42_semantic_model_path = NULL;
+static double ii42_test_build_semantic_document_alpha_mass = 1.0;
 static ii42_am_sae_lexical_mapper *ii42_am_sae_lexical_mapper_cache = NULL;
 static bool ii42_am_cache_exit_registered = false;
 static ii42_am_local_posting_heat
@@ -4832,6 +4833,23 @@ ii42_am_init_gucs(void)
             NULL,
             NULL
         );
+        DefineCustomRealVariable(
+            "ii42.test_build_semantic_document_alpha_mass",
+            "Sets a hidden semantic document alpha-mass build profile.",
+            "This A/B hook retains the shortest descending-impact prefix "
+            "that reaches the configured fraction of each document field's "
+            "semantic mass, capped by the normal semantic posting budget. "
+            "The default 1.0 preserves the product publisher.",
+            &ii42_test_build_semantic_document_alpha_mass,
+            1.0,
+            0.01,
+            1.0,
+            PGC_POSTMASTER,
+            GUC_NOT_IN_SAMPLE,
+            NULL,
+            NULL,
+            NULL
+        );
         DefineCustomBoolVariable(
             "ii42.test_disable_semantic_bmp",
             "Disables semantic BMP scoring for exact A/B tests.",
@@ -6786,6 +6804,51 @@ ii42_am_semantic_document_keep_count(
     return requested >= (double) semantic_count
         ? semantic_count
         : (uint32) requested;
+}
+
+static uint32
+ii42_am_semantic_pair_alpha_mass_keep_count(
+    const ii42_am_semantic_pair *pairs,
+    uint32 pair_count,
+    double alpha_mass
+)
+{
+    double cumulative = 0.0;
+    double total = 0.0;
+    double target;
+
+    if (pair_count == 0)
+    {
+        return 0;
+    }
+    if (pairs == NULL || !isfinite(alpha_mass) || alpha_mass <= 0.0 ||
+        alpha_mass > 1.0)
+    {
+        ereport(ERROR, (errmsg("semantic document alpha mass is invalid")));
+    }
+    for (uint32 index = 0; index < pair_count; index++)
+    {
+        if (!isfinite((double) pairs[index].impact) ||
+            pairs[index].impact <= 0.0f)
+        {
+            ereport(ERROR, (errmsg("semantic document impact is invalid")));
+        }
+        total += (double) pairs[index].impact;
+    }
+    if (!isfinite(total) || total <= 0.0)
+    {
+        ereport(ERROR, (errmsg("semantic document mass is invalid")));
+    }
+    target = alpha_mass * total;
+    for (uint32 index = 0; index < pair_count; index++)
+    {
+        cumulative += (double) pairs[index].impact;
+        if (cumulative >= target)
+        {
+            return index + 1;
+        }
+    }
+    return pair_count;
 }
 
 static void
@@ -9291,6 +9354,14 @@ ii42_am_semantic_merge_unified_rows(
                     ii42_am_semantic_pair_weight_cmp
                 );
             }
+            keep = Min(
+                keep,
+                ii42_am_semantic_pair_alpha_mass_keep_count(
+                    semantic_pairs + field_start,
+                    field_length,
+                    ii42_test_build_semantic_document_alpha_mass
+                )
+            );
             if (keep > 1)
             {
                 qsort(
@@ -21032,6 +21103,9 @@ ii42_am_prune_convergent_semantic_atoms(
 )
 {
     uint32 keep;
+    double cumulative = 0.0;
+    double total = 0.0;
+    double target;
 
     if (atom_count == NULL || (*atom_count > 0 && atoms == NULL))
     {
@@ -21050,6 +21124,32 @@ ii42_am_prune_convergent_semantic_atoms(
             sizeof(*atoms),
             ii42_am_convergent_semantic_atom_weight_cmp
         );
+    }
+    for (uint32 index = 0; index < *atom_count; index++)
+    {
+        if (!isfinite((double) atoms[index].impact) ||
+            atoms[index].impact <= 0.0f)
+        {
+            ereport(ERROR, (errmsg("semantic completion impact is invalid")));
+        }
+        total += (double) atoms[index].impact;
+    }
+    if (*atom_count > 0)
+    {
+        if (!isfinite(total) || total <= 0.0)
+        {
+            ereport(ERROR, (errmsg("semantic completion mass is invalid")));
+        }
+        target = ii42_test_build_semantic_document_alpha_mass * total;
+        for (uint32 index = 0; index < *atom_count; index++)
+        {
+            cumulative += (double) atoms[index].impact;
+            if (cumulative >= target)
+            {
+                keep = Min(keep, index + 1);
+                break;
+            }
+        }
     }
     if (keep > 1)
     {

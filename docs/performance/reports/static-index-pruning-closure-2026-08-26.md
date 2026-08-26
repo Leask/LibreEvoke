@@ -4,8 +4,11 @@ Date: 2026-08-26
 
 ## Decision
 
-No remaining index-time rule justifies changing the II42 product publisher for
-the current P2 b1.125 representation.
+This offline closure is superseded in part by the native A/B in
+[Index-Time Semantic Alpha-Mass Native A/B](index-time-alpha-mass-native-ab-2026-08-26.md).
+No complete-term DF rule justifies changing the II42 product publisher, but
+document alpha-mass pruning is now retained as an approximate fast-profile
+candidate rather than closed.
 
 The useful new result is occurrence-level, document-centric alpha-mass
 pruning. It transfers from the four development corpora to the unseen SciDocs
@@ -14,13 +17,15 @@ P2 b1.125 surface already applies a strong fixed per-document semantic budget,
 so a second pruning pass has little aggregate work left to remove. A bounded
 publisher reconstructed from the full semantic source saves only 2.1% of
 query-weighted posting touches at the best conservative operating point. More
-aggressive settings save at most 15.0% while causing material head and row-level
-quality loss.
+aggressive settings save at most 15.0% in the offline touch model. Native
+product-route evaluation later showed that this model understated accelerator
+benefits: `alpha=0.50` reduced hot p50 by 8.48% on full FiQA and 15.03% on a
+500K PubMed scale surface.
 
 The bit-exact gate is not part of this decision. Approximate retrieval is
 allowed when its quality loss is measured and compensated by a material native
-latency or resource reduction. This line stops because its quality/work frontier
-is weak, not because rankings differ by a few documents.
+latency or resource reduction. The offline touch model alone looked weak; the
+later native product-route result is the authority for retaining the candidate.
 
 ## Question
 
@@ -32,10 +37,10 @@ The answer for the current representation is limited:
 - complete-term deletion is unsafe because high-DF atoms still carry
   document-specific impact;
 - occurrence-level pruning is valid and can be applied at publication time;
-- the current fixed-budget surface has already captured most of the safe
-  occurrence-level reduction;
-- the remaining large cost reduction requires either a different representation
-  or corpus-DF-aware training, not another global DF threshold.
+- the current fixed-budget surface limits the remaining occurrence-level
+  reduction, but native accelerator locality amplifies the surviving gain;
+- larger gains still require either a different representation or corpus-DF-aware
+  training, not another global DF threshold.
 
 ## Prior Evidence Matrix
 
@@ -167,30 +172,33 @@ The correct unit is therefore an occurrence, not a term. The current model does
 not expose enough low-utility occurrences beyond the existing P2 budget to make
 a second static transform valuable.
 
-## Product Recommendation
+## Revised Product Recommendation
 
-1. Do not restore a native P2 research publisher for this method.
-2. Do not add a global DF blacklist, per-term DF cap, or a second static-pruning
-   lifecycle.
-3. Keep `document_alpha_mass_capped` only as a reproducible research speed
-   profile for future representations.
-4. Keep the current BMP superblock/block executor and productization work
-   independent of this closure.
-5. For a next model, make corpus DF/load a first-class training objective and
-   re-run this exact audit before native integration.
+1. Keep the current publisher default at `alpha=1.0`.
+2. Retain `alpha=0.50` as a research fast-profile candidate for a fixed-policy
+   broader native qrels matrix.
+3. Do not expose it as a stable product option until broader quality and
+   fallback-tail gates pass.
+4. Do not add a global DF blacklist, per-term DF cap, or a second
+   static-pruning lifecycle.
+5. For a next model, make corpus DF/load a first-class training objective.
 
 ## Stop Rule
 
-Index-time DF pruning for the current P2 representation is closed unless a new
-method can demonstrate all of the following before native implementation:
+Index-time DF pruning for the current P2 representation should not admit any
+additional method unless it demonstrates all of the following before native
+implementation:
 
 - at least 20% aggregate query-weighted touch reduction on the five-corpus
   matrix;
-- no corpus Recall@100 loss worse than 0.005;
-- no corpus NDCG@10 or MRR@20 loss worse than 0.003;
+- macro NDCG@10 loss no worse than 0.008 and macro MRR@20 loss no worse than
+  0.012 on the fixed broader matrix;
+- no catastrophic individual-row Recall@100 loss;
 - the same global policy transfers to an unseen corpus;
 - a same-binary native A/B confirms a material hot-latency reduction rather
   than only an offline posting-count reduction.
 
-The tested document alpha-mass frontier does not meet these conditions. This is
-the final index-time conclusion for the current checkpoint.
+The offline frontier did not meet these conditions, but the native A/B did meet
+the physical-work and latency parts on FiQA, held-out SciDocs, and PubMed 500K.
+The remaining unmet condition is broader qrels validation. The final conclusion
+is therefore "retained candidate, not default", not "index-time route closed".

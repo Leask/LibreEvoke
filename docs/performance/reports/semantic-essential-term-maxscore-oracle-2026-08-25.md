@@ -2,6 +2,14 @@
 
 ## Decision
 
+Update on 2026-08-26: this exact executor remains an unpromoted structural
+oracle. After the product gate was changed from score-bit identity to a declared
+retrieval-quality budget, index-time document alpha-mass pruning produced a
+simpler native fast-profile candidate without a query-time prepass. See
+[Index-Time Semantic Alpha-Mass Native A/B](index-time-alpha-mass-native-ab-2026-08-26.md).
+Do not continue essential-prefix tuning unless that candidate fails broader
+quality validation and a bounded executor can avoid the complete audit pass.
+
 Stop planner, route-ratio, threshold, cache-window, and block-size tuning. The
 only admitted CQ-3 query experiment is an essential-term decomposition of the
 existing semantic BMP proof. The first implementation should retain a

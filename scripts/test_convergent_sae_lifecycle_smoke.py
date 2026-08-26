@@ -61,6 +61,12 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument('--model-path', type=Path, required=True)
+    parser.add_argument(
+        '--build-alpha-mass',
+        type=float,
+        default=1.0,
+        help='Test-only semantic document alpha-mass publication profile.',
+    )
     parser.add_argument('--output', type=Path)
     return parser.parse_args()
 
@@ -2618,6 +2624,8 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
     )
     model_path = args.model_path.expanduser().resolve()
     manifest = load_manifest(model_path)
+    if args.build_alpha_mass <= 0.0 or args.build_alpha_mass > 1.0:
+        raise ValueError('build alpha mass must be in (0, 1]')
     extension_libraries = [
         extension_libdir / name for name in ('ii42.so', 'ii42.dylib')
     ]
@@ -2663,6 +2671,14 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             extension_control_dir=extension_control_dir,
             system_sharedir=system_sharedir,
         )
+        with (data_dir / 'postgresql.conf').open(
+            'a',
+            encoding='utf-8',
+        ) as config:
+            config.write(
+                'ii42.test_build_semantic_document_alpha_mass = '
+                f'{args.build_alpha_mass}\n'
+            )
         start_cluster(pg_ctl, data_dir, log_path)
         started = True
         connection = connect(socket_dir, port)
@@ -4441,6 +4457,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         'model_path': str(model_path),
         'model_id': manifest['model_id'],
         'runtime_abi': manifest['runtime_abi'],
+        'build_alpha_mass': args.build_alpha_mass,
         'gates': gates,
         'passed_gates': sum(gates.values()),
         'total_gates': len(gates),

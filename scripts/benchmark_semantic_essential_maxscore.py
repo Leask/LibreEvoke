@@ -53,6 +53,19 @@ def parse_args() -> argparse.Namespace:
         default=None,
     )
     parser.add_argument(
+        '--exact-only',
+        action='store_true',
+        help='Evaluate only the exact native route for index-profile A/B.',
+    )
+    parser.add_argument(
+        '--product-route',
+        action='store_true',
+        help=(
+            'Allow the current semantic accelerator instead of forcing the '
+            'page-native exact route.'
+        ),
+    )
+    parser.add_argument(
         '--boundary-budget-ratio',
         type=float,
         action='append',
@@ -63,6 +76,31 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--extension-control-dir', type=Path, required=True)
     parser.add_argument('--model-path', type=Path, default=DEFAULT_MODEL_PATH)
     parser.add_argument('--runtime-max-batch-size', type=int, default=32)
+    parser.add_argument(
+        '--runtime-accelerator',
+        action='append',
+        default=[],
+        help='Remote document runtime URL; may be repeated.',
+    )
+    parser.add_argument(
+        '--runtime-accelerator-weight',
+        type=int,
+        default=1,
+    )
+    parser.add_argument(
+        '--runtime-document-pipeline-depth',
+        type=int,
+        default=16,
+    )
+    parser.add_argument(
+        '--build-alpha-mass',
+        type=float,
+        default=1.0,
+        help=(
+            'Hidden index-time semantic document alpha-mass profile used '
+            'only by this isolated benchmark.'
+        ),
+    )
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--keep-cluster', action='store_true')
     return parser.parse_args()
@@ -94,9 +132,13 @@ def load_jsonl(
     return rows
 
 
-def row_text(row: dict[str, Any]) -> str:
+def row_text(
+    row: dict[str, Any],
+    *,
+    allow_empty: bool = False,
+) -> str:
     value = row.get('text')
-    if not isinstance(value, str) or not value.strip():
+    if not isinstance(value, str) or (not allow_empty and not value.strip()):
         raise ValueError('corpus row has no non-empty text')
     return value
 
@@ -132,7 +174,10 @@ def setup_database(
             'COPY bench.docs (external_id, body) FROM STDIN'
         ) as copy:
             for row in documents:
-                copy.write_row((row_id(row), row_text(row)))
+                copy.write_row((
+                    row_id(row),
+                    row_text(row, allow_empty=True),
+                ))
         cursor.execute(sql.SQL(
             'CREATE INDEX docs_idx ON bench.docs USING ii42 (body) '
             'WITH (sae = true, auto_preload = 0, model_path = {})'
@@ -186,6 +231,19 @@ def wait_until_converged(
     raise TimeoutError('semantic index did not converge before timeout')
 
 
+def index_size_bytes(
+    connection: psycopg.Connection[Any],
+) -> int:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_relation_size('bench.docs_idx'::regclass)"
+        )
+        row = cursor.fetchone()
+    if row is None:
+        raise RuntimeError('could not read benchmark index size')
+    return int(row[0])
+
+
 def encode_queries(
     connection: psycopg.Connection[Any],
     queries: list[dict[str, Any]],
@@ -225,9 +283,12 @@ def set_route(
     cursor: psycopg.Cursor[Any],
     essential_terms: int,
     boundary_budget_ratio: float,
+    product_route: bool,
 ) -> None:
     settings = {
-        'ii42.test_disable_semantic_accelerator': 'on',
+        'ii42.test_disable_semantic_accelerator': (
+            'off' if product_route else 'on'
+        ),
         'ii42.test_query_max_df_ratio': '1',
         'ii42.test_query_semantic_error_budget_ratio': '0',
         'ii42.test_query_semantic_impact_floor_ratio': '0',
@@ -307,13 +368,25 @@ def retrieval_metrics(
 ) -> dict[str, float]:
     positive = {doc_id for doc_id, score in relevant.items() if score > 0}
     if not positive:
-        return {'recall_100': 0.0, 'mrr_20': 0.0, 'ndcg_10': 0.0}
+        return {
+            'recall_100': 0.0,
+            'map_100': 0.0,
+            'mrr_20': 0.0,
+            'ndcg_10': 0.0,
+        }
     recall = len(set(doc_ids[:100]) & positive) / len(positive)
     reciprocal_rank = 0.0
     for rank, doc_id in enumerate(doc_ids[:20], 1):
         if doc_id in positive:
             reciprocal_rank = 1.0 / rank
             break
+    relevant_seen = 0
+    average_precision = 0.0
+    for rank, doc_id in enumerate(doc_ids[:100], 1):
+        if doc_id in positive:
+            relevant_seen += 1
+            average_precision += relevant_seen / rank
+    average_precision /= min(len(positive), 100)
     dcg = sum(
         1.0 / math.log2(rank + 1)
         for rank, doc_id in enumerate(doc_ids[:10], 1)
@@ -325,9 +398,17 @@ def retrieval_metrics(
     )
     return {
         'recall_100': recall,
+        'map_100': average_precision,
         'mrr_20': reciprocal_rank,
         'ndcg_10': dcg / ideal if ideal else 0.0,
     }
+
+
+def mean_integer_stat(
+    rows: list[dict[str, Any]],
+    name: str,
+) -> float:
+    return statistics.mean(int(row['stats'][name]) for row in rows)
 
 
 def evaluate(
@@ -339,11 +420,15 @@ def evaluate(
     boundary_budget_ratios: list[float],
     k: int,
     repetitions: int,
+    exact_only: bool,
+    product_route: bool,
 ) -> dict[str, Any]:
-    route_specs = [(0, 0.0), *product(
-        essential_terms,
-        boundary_budget_ratios,
-    )]
+    route_specs = [(0, 0.0)]
+    if not exact_only:
+        route_specs.extend(product(
+            essential_terms,
+            boundary_budget_ratios,
+        ))
     per_route: dict[str, list[dict[str, Any]]] = {
         route_key(terms, budget): [] for terms, budget in route_specs
     }
@@ -353,7 +438,7 @@ def evaluate(
             route_latencies: dict[str, list[float]] = {}
             for terms, budget in route_specs:
                 key = route_key(terms, budget)
-                set_route(cursor, terms, budget)
+                set_route(cursor, terms, budget, product_route)
                 query_once(cursor, query, k)
                 samples: list[float] = []
                 stats: dict[str, Any] | None = None
@@ -444,6 +529,9 @@ def evaluate(
             'recall_100': statistics.mean(
                 row['retrieval']['recall_100'] for row in rows
             ),
+            'map_100': statistics.mean(
+                row['retrieval']['map_100'] for row in rows
+            ),
             'mrr_20': statistics.mean(
                 row['retrieval']['mrr_20'] for row in rows
             ),
@@ -489,6 +577,30 @@ def evaluate(
                 row['stats']['semantic_bmp_essential_query_path']
                 for row in rows
             ) else 0.0,
+            'accelerator_activation_rate': statistics.mean(
+                1.0 if row['stats']['semantic_accelerator_query_path'] else 0.0
+                for row in rows
+            ),
+            'accelerator_clusters_opened_mean': mean_integer_stat(
+                rows,
+                'accelerator_clusters_opened',
+            ),
+            'accelerator_document_refs_examined_mean': mean_integer_stat(
+                rows,
+                'accelerator_document_refs_examined',
+            ),
+            'accelerator_documents_scored_mean': mean_integer_stat(
+                rows,
+                'accelerator_documents_scored',
+            ),
+            'accelerator_forward_bytes_mean': mean_integer_stat(
+                rows,
+                'accelerator_forward_bytes',
+            ),
+            'accelerator_owned_index_bytes_mean': mean_integer_stat(
+                rows,
+                'accelerator_owned_index_bytes',
+            ),
         }
     return {'summary': summaries, 'queries': per_route}
 
@@ -501,6 +613,14 @@ def main() -> int:
         raise SystemExit('k and repetitions must be positive')
     if args.runtime_max_batch_size <= 0:
         raise SystemExit('runtime max batch size must be positive')
+    if args.runtime_accelerator_weight <= 0:
+        raise SystemExit('runtime accelerator weight must be positive')
+    if args.runtime_document_pipeline_depth <= 0:
+        raise SystemExit('runtime document pipeline depth must be positive')
+    if args.build_alpha_mass <= 0.0 or args.build_alpha_mass > 1.0:
+        raise SystemExit('build alpha mass must be in (0, 1]')
+    if args.product_route and not args.exact_only:
+        raise SystemExit('product route requires exact-only evaluation')
     essential_terms = args.essential_terms or [24, 32, 48, 56]
     boundary_budget_ratios = args.boundary_budget_ratio or [0.0]
     if any(value <= 0 for value in essential_terms):
@@ -553,9 +673,30 @@ def main() -> int:
             'a',
             encoding='utf-8',
         ) as config:
+            accelerators = json.dumps([
+                {
+                    'url': url,
+                    'weight': args.runtime_accelerator_weight,
+                    'max_batch_size': args.runtime_max_batch_size,
+                }
+                for url in args.runtime_accelerator
+            ], separators=(',', ':'))
+            accelerators = accelerators.replace("'", "''")
             config.write(
                 'ii42.runtime_max_batch_size = '
                 f'{args.runtime_max_batch_size}\n'
+            )
+            config.write(
+                'ii42.runtime_document_pipeline_depth = '
+                f'{args.runtime_document_pipeline_depth}\n'
+            )
+            config.write(
+                "ii42.runtime_accelerators = '"
+                f"{accelerators}'\n"
+            )
+            config.write(
+                'ii42.test_build_semantic_document_alpha_mass = '
+                f'{args.build_alpha_mass}\n'
             )
         start_cluster(pg_bin / 'pg_ctl', data_dir, log_path)
         started = True
@@ -568,6 +709,7 @@ def main() -> int:
         )
         status = wait_until_converged(connection, len(documents))
         build_seconds = time.monotonic() - build_started
+        built_index_size_bytes = index_size_bytes(connection)
         encoded_queries = encode_queries(connection, queries, manifest)
         results = evaluate(
             connection,
@@ -578,6 +720,8 @@ def main() -> int:
             boundary_budget_ratios,
             min(args.k, len(documents)),
             args.repetitions,
+            args.exact_only,
+            args.product_route,
         )
         output = {
             'document_count': len(documents),
@@ -585,8 +729,17 @@ def main() -> int:
             'k': min(args.k, len(documents)),
             'repetitions': args.repetitions,
             'essential_terms': essential_terms,
+            'exact_only': args.exact_only,
+            'product_route': args.product_route,
             'boundary_budget_ratios': boundary_budget_ratios,
+            'build_alpha_mass': args.build_alpha_mass,
             'build_seconds': build_seconds,
+            'index_size_bytes': built_index_size_bytes,
+            'runtime_accelerator_count': len(args.runtime_accelerator),
+            'runtime_accelerator_weight': args.runtime_accelerator_weight,
+            'runtime_document_pipeline_depth': (
+                args.runtime_document_pipeline_depth
+            ),
             'index_status': status,
             **results,
         }
