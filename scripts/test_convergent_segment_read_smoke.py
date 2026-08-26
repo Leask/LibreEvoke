@@ -468,6 +468,12 @@ def setup(connection: psycopg.Connection[Any]) -> None:
             'LANGUAGE C CALLED ON NULL INPUT'
         )
         cursor.execute(
+            'CREATE FUNCTION parity.test_query_term_suffix_ceiling('
+            'regclass, int4[], real[]) RETURNS jsonb '
+            "AS '$libdir/ii42', 'ii42_test_query_term_suffix_ceiling' "
+            'LANGUAGE C STRICT'
+        )
+        cursor.execute(
             'CREATE FUNCTION parity.test_query_page_native_l0_topk('
             'regclass, int4[], int4) RETURNS jsonb '
             "AS '$libdir/ii42', 'ii42_test_query_page_native_l0_topk' "

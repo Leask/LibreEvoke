@@ -43,9 +43,15 @@ disables it by default before runtime initialization. The Spark CUDA 13/SM121
 runtime requires a separately built and checksum-qualified 1.29 aarch64 GPU
 artifact because upstream does not publish that platform combination.
 
-## Active Plan: CSG-BETA-COMMONS-QUERY-1
+## Closed Plan: CSG-BETA-COMMONS-QUERY-1
 
-Status: active as of 2026-08-24.
+Status: stopped without completion on 2026-08-26 by product decision.
+
+No item below is active work. Completed items and their evidence are retained;
+unchecked items remain unachieved rather than waived. The authoritative
+closing inventory, performance matrix, rejected branches, retained research
+candidate, and multi-host deployment snapshot are recorded in
+`docs/performance/reports/csg-beta-commons-query-1-closure-2026-08-26.md`.
 
 The 2026-08-26 Shadow physical-cost ledger supersedes earlier route-threshold
 experiments. The running current root is healthy and exact for the qualified
@@ -81,8 +87,8 @@ may be used, but II42 remains the only ranking authority.
 
 ### Core Goal And Beta Closure
 
-The active core goal is now deliberately narrower than the original
-three-host rollout:
+The stopped goal used a deliberately narrower core release definition than the
+original three-host rollout:
 
 > Produce one current-only II42 beta candidate whose package, catalog, roots,
 > query behavior, and lifecycle are all qualified on Shadow. Remove
@@ -123,7 +129,7 @@ of per-host temporary artifacts remain bounded release operations; they are
 not permission to reopen query architecture or add another format. Any new
 failure must map to one of the gates above or be deferred explicitly.
 
-### Remaining Critical Path
+### Unfinished Critical Path (Frozen)
 
 1. Install the qualified package on Shadow, recreate the current catalog and
    roots, and verify all generation identities before any product swap.
@@ -171,7 +177,7 @@ Commons stable PubMed index name was absent; only
 `data_pubmed__title_abstract__current_next_idx` existed. The relevant Commons
 tables also had no current PostgreSQL `ANALYZE` statistics.
 
-### Execution Order
+### Frozen Execution Record
 
 #### CQ-0: Freeze the benchmark and route evidence
 
