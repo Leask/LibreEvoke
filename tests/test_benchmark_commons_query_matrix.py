@@ -259,14 +259,14 @@ def test_index_status_requires_current_scope_metadata() -> None:
         'accelerator_state': 'ready',
         'forward_complete': True,
         'scope_present': True,
-        'scope_version': 5,
+        'scope_version': 6,
         'scope_current': True,
     }
 
     assert module.index_status_qualified(current) is True
     assert module.index_status_qualified({
         **current,
-        'scope_version': 4,
+        'scope_version': 999,
         'scope_current': False,
     }) is False
     assert module.index_status_qualified({
@@ -533,7 +533,7 @@ def test_environment_records_planner_health(monkeypatch) -> None:
                 'forward_complete': True,
                 'builder_policy_id': 7,
                 'scope_present': True,
-                'scope_version': 5,
+                'scope_version': 6,
                 'scope_current': True,
                 'warm_expected': True,
                 'shared_preload_available': True,
@@ -814,7 +814,7 @@ def test_environment_requires_query_metadata_readiness(monkeypatch) -> None:
                 'forward_complete': True,
                 'builder_policy_id': 7,
                 'scope_present': True,
-                'scope_version': 5,
+                'scope_version': 6,
                 'scope_current': True,
                 'warm_expected': True,
                 'shared_preload_available': True,
@@ -942,7 +942,7 @@ def test_environment_rejects_incomplete_catalog_contract(monkeypatch) -> None:
                 'forward_complete': True,
                 'builder_policy_id': 7,
                 'scope_present': True,
-                'scope_version': 5,
+                'scope_version': 6,
                 'scope_current': True,
             }
         return {
@@ -1063,7 +1063,7 @@ def test_environment_records_stale_index_without_hiding_failure(
             'forward_complete': True,
             'builder_policy_id': 7,
             'scope_present': True,
-            'scope_version': 5,
+            'scope_version': 6,
             'scope_current': True,
         }
 

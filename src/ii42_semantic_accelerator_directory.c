@@ -53,10 +53,7 @@ ii42_accelerator_directory_expected_forward_row_offsets(
 static bool
 ii42_accelerator_directory_policy_is_queryable(uint32_t policy)
 {
-    return policy ==
-            II42_SEMANTIC_ACCELERATOR_POLICY_BLOCK_LOCAL_FORWARD_INT8 ||
-        policy == II42_SEMANTIC_ACCELERATOR_POLICY_ADAPTIVE_FORWARD_INT8 ||
-        policy == II42_SEMANTIC_ACCELERATOR_POLICY_SCOPE_FORWARD_INT8;
+    return policy == II42_SEMANTIC_ACCELERATOR_CURRENT_POLICY;
 }
 
 static void

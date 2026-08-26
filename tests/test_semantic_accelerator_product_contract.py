@@ -42,13 +42,17 @@ ACCELERATOR_HEADER = (
 
 def test_promoted_accelerator_policy_is_the_product_default() -> None:
     for required in (
-        '#define II42_SEMANTIC_ACCELERATOR_POLICY_BLOCK_LOCAL_FORWARD_INT8',
-        '#define II42_SEMANTIC_ACCELERATOR_POLICY_ADAPTIVE_FORWARD_INT8',
         '#define II42_SEMANTIC_ACCELERATOR_POLICY_SCOPE_FORWARD_INT8',
         'II42_SEMANTIC_ACCELERATOR_POLICY_SCOPE_FORWARD_INT8',
         'II42_SEMANTIC_ACCELERATOR_RETAINED_DOCUMENT_CAP UINT32_C(64)',
     ):
         assert required in DIRECTORY
+    assert 'POLICY_BLOCK_LOCAL_FORWARD_INT8' not in DIRECTORY
+    assert 'POLICY_ADAPTIVE_FORWARD_INT8' not in DIRECTORY
+    assert (
+        'return policy == II42_SEMANTIC_ACCELERATOR_CURRENT_POLICY;'
+        in DIRECTORY_SOURCE
+    )
 
     for required in (
         'bool ii42_semantic_accelerator_disabled = false;',

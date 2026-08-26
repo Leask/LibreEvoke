@@ -5,10 +5,6 @@
 #include <string.h>
 
 #define II42_SCOPE_MAGIC UINT32_C(0x50435332)
-#define II42_SCOPE_VERSION_V2 UINT16_C(2)
-#define II42_SCOPE_VERSION_V3 UINT16_C(3)
-#define II42_SCOPE_VERSION_V4 UINT16_C(4)
-#define II42_SCOPE_VERSION_V5 UINT16_C(5)
 #define II42_SCOPE_VERSION UINT16_C(II42_SCOPE_CURRENT_VERSION)
 #define II42_SCOPE_CHECKSUM_OFFSET 72U
 
@@ -810,11 +806,7 @@ ii42_scope_header_deserialize(
     memset(&header, 0, sizeof(header));
     version = ii42_scope_read_u16(bytes + 4);
     if (ii42_scope_read_u32(bytes + 0) != II42_SCOPE_MAGIC ||
-        (version != II42_SCOPE_VERSION_V2 &&
-         version != II42_SCOPE_VERSION_V3 &&
-         version != II42_SCOPE_VERSION_V4 &&
-         version != II42_SCOPE_VERSION_V5 &&
-         version != II42_SCOPE_VERSION) ||
+        version != II42_SCOPE_VERSION ||
         ii42_scope_read_u16(bytes + 6) != II42_SCOPE_HEADER_SIZE ||
         ii42_scope_read_u16(bytes + 8) != II42_SCOPE_COLUMN_ENTRY_SIZE ||
         ii42_scope_read_u16(bytes + 10) != II42_SCOPE_VALUE_ENTRY_SIZE)
@@ -848,9 +840,7 @@ ii42_scope_header_deserialize(
         gram_block_count * II42_SCOPE_GRAM_FILTER_BYTES;
     header.gram_filter_offset =
         header.dictionary_offset + header.dictionary_size;
-    header.gram_filter_size = version >= II42_SCOPE_VERSION_V3
-        ? expected_gram_filter_size
-        : 0;
+    header.gram_filter_size = expected_gram_filter_size;
     if (header.source_authority_checksum == 0 ||
         header.source_authority_checksum !=
             expected_source_authority_checksum ||
@@ -867,12 +857,8 @@ ii42_scope_header_deserialize(
         header.postings_size > object_size - header.postings_offset ||
         header.postings_offset + header.postings_size != object_size ||
         header.object_checksum == 0 || ii42_scope_read_u32(bytes + 36) != 0 ||
-        (version == II42_SCOPE_VERSION_V2 &&
-         (header.gram_block_values != 0 ||
-          header.gram_filter_bytes != 0)) ||
-        (version >= II42_SCOPE_VERSION_V3 &&
-         (header.gram_block_values != II42_SCOPE_GRAM_BLOCK_VALUES ||
-          header.gram_filter_bytes != II42_SCOPE_GRAM_FILTER_BYTES)))
+        header.gram_block_values != II42_SCOPE_GRAM_BLOCK_VALUES ||
+        header.gram_filter_bytes != II42_SCOPE_GRAM_FILTER_BYTES)
     {
         return II42_ERR_FORMAT;
     }
@@ -953,9 +939,7 @@ ii42_scope_value_entry_deserialize_one(
     entry_out->value_size = ii42_scope_read_u32(entry + 12);
     entry_out->postings_offset = ii42_scope_read_u64(entry + 16);
     entry_out->document_count = ii42_scope_read_u32(entry + 24);
-    entry_out->gram_mask = header->version >= II42_SCOPE_VERSION
-        ? ii42_scope_read_u32(entry + 28)
-        : UINT32_MAX;
+    entry_out->gram_mask = ii42_scope_read_u32(entry + 28);
     posting_bytes = (uint64_t) entry_out->document_count * sizeof(uint32_t);
     if (entry_out->column_index >= header->column_count ||
         (entry_out->kind != II42_SCOPE_VALUE_SCALAR &&
