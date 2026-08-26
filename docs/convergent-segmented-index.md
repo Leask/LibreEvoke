@@ -1770,7 +1770,7 @@ manifest, and publishes the directory, term geometry, and forward rows in one
 atomic root transition.
 
 Current policy 7 uses directory v10, signed-int8 forward/transpose format v6,
-and same-root scope v5 metadata when scope columns are declared. It retains at
+and same-root scope v6 metadata when scope columns are declared. It retains at
 most 64 seed documents per selected term and uses a `0.7` cluster heap factor,
 `64x` candidate headroom, bounded residual candidates, and cross-term residual
 accumulation. Every retained candidate is scored from its complete unified
