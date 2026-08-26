@@ -1342,3 +1342,63 @@ def test_query_trace_exposes_zero_completion_cost() -> None:
     assert '\\"zero_score_cow_objects_loaded\\"' in trace
     assert '\\"zero_score_cow_records_examined\\"' in trace
     assert '\\"zero_score_heap_peak\\"' in trace
+
+
+def test_essential_semantic_executor_has_bounded_product_shape() -> None:
+    page_query = (
+        ROOT / 'src' / 'ii42_page_query.c'
+    ).read_text(encoding='utf-8')
+    header = (
+        ROOT / 'src' / 'ii42_page_query.h'
+    ).read_text(encoding='utf-8')
+
+    assert 'ii42.test_query_semantic_essential_terms' not in page_query
+    assert 'ii42_test_query_semantic_essential_terms > 0' in page_query
+    assert 'float *essential_lower_heap = NULL;' in page_query
+    assert 'double *partial_scores' not in page_query[
+        page_query.index('\nii42_page_query_try_score_semantic_bmp('):
+        page_query.index('\nstatic bool\nii42_page_query_term_at_a_time_budget(')
+    ]
+    assert 'residual_global_cap + essential_rounding_error' in page_query
+    assert 'upper < essential_candidate_threshold' in page_query
+    assert 'essential_boundary_error_budget' in page_query
+    assert (
+        'ii42_test_query_semantic_essential_boundary_budget_ratio' in
+        page_query
+    )
+    assert 'residual_super_ref_count' in page_query
+    assert 'essential_mode && essential_terms[term_index] != 0' in page_query
+    assert 'semantic_bmp_essential_query_path' in header
+
+
+def test_essential_semantic_executor_uses_quality_not_bit_exact_gate() -> None:
+    am = (ROOT / 'src' / 'ii42_am.c').read_text(encoding='utf-8')
+    mismatch = am[am.index('            if (!matched &&'):
+                  am.index('        initStringInfo(&json);',
+                           am.index('            if (!matched &&'))]
+    trace_start = am.index('PG_FUNCTION_INFO_V1(ii42_query_trace_internal);')
+    trace_end = am.index(
+        '\nstatic void\nii42_am_direct_search_cleanup_free(',
+        trace_start,
+    )
+    trace = am[trace_start:trace_end]
+    probe_start = am.index(
+        'PG_FUNCTION_INFO_V1(ii42_test_query_page_native_topk);'
+    )
+    probe_end = am.index(
+        '\nPG_FUNCTION_INFO_V1(ii42_test_query_page_native_l0_topk);',
+        probe_start,
+    )
+    probe = am[probe_start:probe_end]
+
+    assert 'ii42_test_query_semantic_essential_terms <= 0' in mismatch
+    assert '\\"semantic_bmp_essential_query_path\\"' in trace
+    assert '\\"semantic_bmp_essential_term_count\\"' in trace
+    assert '\\"semantic_bmp_residual_term_count\\"' in trace
+    assert '\\"semantic_bmp_essential_postings_examined\\"' in trace
+    assert '\\"semantic_bmp_essential_candidate_blocks\\"' in trace
+    assert '\\"semantic_bmp_essential_kth_lower_bound\\"' in trace
+    assert '\\"semantic_bmp_essential_residual_upper_bound\\"' in trace
+    assert '\\"semantic_bmp_essential_boundary_error_budget\\"' in trace
+    assert '\\"semantic_bmp_essential_candidate_threshold\\"' in trace
+    assert '\\"page_native_scores\\"' in probe

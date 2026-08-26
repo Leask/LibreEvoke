@@ -4857,6 +4857,39 @@ ii42_am_init_gucs(void)
             NULL,
             NULL
         );
+        DefineCustomIntVariable(
+            "ii42.test_query_semantic_essential_terms",
+            "Forces an essential semantic-term prefix in BMP tests.",
+            "This hidden test hook decomposes semantic scoring into an "
+            "essential prefix and a globally bounded residual suffix. Zero "
+            "disables the experimental executor.",
+            &ii42_test_query_semantic_essential_terms,
+            0,
+            0,
+            4096,
+            PGC_USERSET,
+            GUC_NOT_IN_SAMPLE,
+            NULL,
+            NULL,
+            NULL
+        );
+        DefineCustomRealVariable(
+            "ii42.test_query_semantic_essential_boundary_budget_ratio",
+            "Sets the essential-term top-k boundary error budget.",
+            "This hidden A/B hook may reject blocks whose conservative "
+            "upper bound is within this fraction of the query semantic "
+            "absolute bound above the derived kth lower bound. Zero keeps "
+            "the essential-term executor exact.",
+            &ii42_test_query_semantic_essential_boundary_budget_ratio,
+            0.0,
+            0.0,
+            1.0,
+            PGC_USERSET,
+            GUC_NOT_IN_SAMPLE,
+            NULL,
+            NULL,
+            NULL
+        );
         DefineCustomBoolVariable(
             "ii42.test_disable_fused_semantic_taat",
             "Disables fused semantic TAAT decoding for exact A/B tests.",
@@ -38191,6 +38224,7 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
                 ii42_test_query_max_df_ratio >= 1.0 &&
                 ii42_test_query_semantic_error_budget_ratio <= 0.0 &&
                 ii42_test_query_semantic_impact_floor_ratio <= 0.0 &&
+                ii42_test_query_semantic_essential_terms <= 0 &&
                 !ii42_semantic_accelerator_bound_residual_candidates)
             {
                 if (mismatch_rank < cleanup->page_native.len &&
@@ -38289,6 +38323,17 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
             "\"semantic_bmp_record_reads\":\"" UINT64_FORMAT "\","
             "\"semantic_bmp_postings_examined\":\""
                 UINT64_FORMAT "\","
+            "\"semantic_bmp_essential_query_path\":%s,"
+            "\"semantic_bmp_essential_term_count\":%u,"
+            "\"semantic_bmp_residual_term_count\":%u,"
+            "\"semantic_bmp_essential_postings_examined\":\""
+                UINT64_FORMAT "\","
+            "\"semantic_bmp_essential_candidate_blocks\":\""
+                UINT64_FORMAT "\","
+            "\"semantic_bmp_essential_kth_lower_bound\":%.17g,"
+            "\"semantic_bmp_essential_residual_upper_bound\":%.17g,"
+            "\"semantic_bmp_essential_boundary_error_budget\":%.17g,"
+            "\"semantic_bmp_essential_candidate_threshold\":%.17g,"
             "\"semantic_accelerator_attempted\":%s,"
             "\"semantic_accelerator_fallback\":%s,"
             "\"semantic_accelerator_query_path\":%s,"
@@ -38403,6 +38448,15 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
             stats.filtered_bmp_matching_super_ref_count,
             stats.semantic_bmp_record_reads,
             stats.semantic_bmp_postings_examined,
+            stats.semantic_bmp_essential_query_path ? "true" : "false",
+            stats.semantic_bmp_essential_term_count,
+            stats.semantic_bmp_residual_term_count,
+            stats.semantic_bmp_essential_postings_examined,
+            stats.semantic_bmp_essential_candidate_blocks,
+            stats.semantic_bmp_essential_kth_lower_bound,
+            stats.semantic_bmp_essential_residual_upper_bound,
+            stats.semantic_bmp_essential_boundary_error_budget,
+            stats.semantic_bmp_essential_candidate_threshold,
             stats.semantic_accelerator_attempted ? "true" : "false",
             stats.semantic_accelerator_fallback ? "true" : "false",
             stats.semantic_accelerator_query_path ? "true" : "false",
@@ -38493,6 +38547,19 @@ ii42_test_query_page_native_topk(PG_FUNCTION_ARGS)
                 &json,
                 "%u",
                 cleanup->page_native.doc_ids[rank]
+            );
+        }
+        appendStringInfoString(&json, "],\"page_native_scores\":[");
+        for (size_t rank = 0; rank < cleanup->page_native.len; rank++)
+        {
+            if (rank != 0)
+            {
+                appendStringInfoChar(&json, ',');
+            }
+            appendStringInfo(
+                &json,
+                "%.9g",
+                cleanup->page_native.scores[rank]
             );
         }
         appendStringInfoString(&json, "]}");
@@ -45051,6 +45118,16 @@ ii42_am_page_native_stats_accumulate(
         total->semantic_bmp_postings_examined,
         attempt->semantic_bmp_postings_examined
     );
+    total->semantic_bmp_essential_postings_examined =
+        ii42_u64_saturating_add(
+            total->semantic_bmp_essential_postings_examined,
+            attempt->semantic_bmp_essential_postings_examined
+        );
+    total->semantic_bmp_essential_candidate_blocks =
+        ii42_u64_saturating_add(
+            total->semantic_bmp_essential_candidate_blocks,
+            attempt->semantic_bmp_essential_candidate_blocks
+        );
     total->filtered_bmp_allowed_blocks = Max(
         total->filtered_bmp_allowed_blocks,
         attempt->filtered_bmp_allowed_blocks
@@ -45311,6 +45388,14 @@ ii42_am_page_native_stats_accumulate(
         total->query_error_budget_pruned_term_count,
         attempt->query_error_budget_pruned_term_count
     );
+    total->semantic_bmp_essential_term_count = Max(
+        total->semantic_bmp_essential_term_count,
+        attempt->semantic_bmp_essential_term_count
+    );
+    total->semantic_bmp_residual_term_count = Max(
+        total->semantic_bmp_residual_term_count,
+        attempt->semantic_bmp_residual_term_count
+    );
     total->query_semantic_total_absolute_bound = Max(
         total->query_semantic_total_absolute_bound,
         attempt->query_semantic_total_absolute_bound
@@ -45318,6 +45403,22 @@ ii42_am_page_native_stats_accumulate(
     total->query_semantic_omitted_absolute_bound = Max(
         total->query_semantic_omitted_absolute_bound,
         attempt->query_semantic_omitted_absolute_bound
+    );
+    total->semantic_bmp_essential_kth_lower_bound = Max(
+        total->semantic_bmp_essential_kth_lower_bound,
+        attempt->semantic_bmp_essential_kth_lower_bound
+    );
+    total->semantic_bmp_essential_residual_upper_bound = Max(
+        total->semantic_bmp_essential_residual_upper_bound,
+        attempt->semantic_bmp_essential_residual_upper_bound
+    );
+    total->semantic_bmp_essential_boundary_error_budget = Max(
+        total->semantic_bmp_essential_boundary_error_budget,
+        attempt->semantic_bmp_essential_boundary_error_budget
+    );
+    total->semantic_bmp_essential_candidate_threshold = Max(
+        total->semantic_bmp_essential_candidate_threshold,
+        attempt->semantic_bmp_essential_candidate_threshold
     );
     total->accelerator_residual_summary_total_weight +=
         attempt->accelerator_residual_summary_total_weight;
@@ -45355,6 +45456,9 @@ ii42_am_page_native_stats_accumulate(
     total->semantic_bmp_query_path =
         total->semantic_bmp_query_path ||
         attempt->semantic_bmp_query_path;
+    total->semantic_bmp_essential_query_path =
+        total->semantic_bmp_essential_query_path ||
+        attempt->semantic_bmp_essential_query_path;
     total->semantic_bmp_direct_flat_filtered =
         total->semantic_bmp_direct_flat_filtered ||
         attempt->semantic_bmp_direct_flat_filtered;
@@ -48153,6 +48257,17 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
             UINT64_FORMAT "\","
         "\"semantic_bmp_record_reads\":\"" UINT64_FORMAT "\","
         "\"semantic_bmp_postings_examined\":\"" UINT64_FORMAT "\","
+        "\"semantic_bmp_essential_query_path\":%s,"
+        "\"semantic_bmp_essential_term_count\":%u,"
+        "\"semantic_bmp_residual_term_count\":%u,"
+        "\"semantic_bmp_essential_postings_examined\":\""
+            UINT64_FORMAT "\","
+        "\"semantic_bmp_essential_candidate_blocks\":\""
+            UINT64_FORMAT "\","
+        "\"semantic_bmp_essential_kth_lower_bound\":%.17g,"
+        "\"semantic_bmp_essential_residual_upper_bound\":%.17g,"
+        "\"semantic_bmp_essential_boundary_error_budget\":%.17g,"
+        "\"semantic_bmp_essential_candidate_threshold\":%.17g,"
         "\"filtered_bmp_allowed_blocks\":\"" UINT64_FORMAT "\","
         "\"filtered_bmp_allowed_superblocks\":\""
             UINT64_FORMAT "\","
@@ -48320,6 +48435,26 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
         ii42_am_last_semantic_query_trace.query.semantic_bmp_record_reads,
         ii42_am_last_semantic_query_trace.query
             .semantic_bmp_postings_examined,
+        ii42_am_last_semantic_query_trace.query
+            .semantic_bmp_essential_query_path
+                ? "true"
+                : "false",
+        ii42_am_last_semantic_query_trace.query
+            .semantic_bmp_essential_term_count,
+        ii42_am_last_semantic_query_trace.query
+            .semantic_bmp_residual_term_count,
+        ii42_am_last_semantic_query_trace.query
+            .semantic_bmp_essential_postings_examined,
+        ii42_am_last_semantic_query_trace.query
+            .semantic_bmp_essential_candidate_blocks,
+        ii42_am_last_semantic_query_trace.query
+            .semantic_bmp_essential_kth_lower_bound,
+        ii42_am_last_semantic_query_trace.query
+            .semantic_bmp_essential_residual_upper_bound,
+        ii42_am_last_semantic_query_trace.query
+            .semantic_bmp_essential_boundary_error_budget,
+        ii42_am_last_semantic_query_trace.query
+            .semantic_bmp_essential_candidate_threshold,
         ii42_am_last_semantic_query_trace.query
             .filtered_bmp_allowed_blocks,
         ii42_am_last_semantic_query_trace.query

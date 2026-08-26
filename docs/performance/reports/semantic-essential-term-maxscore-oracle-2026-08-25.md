@@ -3,9 +3,12 @@
 ## Decision
 
 Stop planner, route-ratio, threshold, cache-window, and block-size tuning. The
-only admitted CQ-3 query experiment is an exact essential-term decomposition of
-the existing semantic BMP proof. It targets the remaining near-linear semantic
-bound work directly and does not create another index, scorer, or lifecycle.
+only admitted CQ-3 query experiment is an essential-term decomposition of the
+existing semantic BMP proof. The first implementation should retain a
+conservative exact bound as a structural baseline, but product admission is
+based on retrieval quality and physical cost rather than score-bit identity.
+The route targets the remaining near-linear semantic bound work directly and
+does not create another index, scorer, or lifecycle.
 
 The representation oracle and a deployable-threshold oracle pass. The latter
 derives a conservative kth-score lower bound from only the mandatory terms and
@@ -127,15 +130,18 @@ Required order:
    WAL, publication, retirement, and reclamation.
 2. Keep query memory bounded to a small multiple of corpus block count; never
    materialize all term-reference evidence or index-sized backend state.
-3. Run bit-exact forced A/B on current-format small, FIQA, 500K, and full PubMed
-   roots. Record decoded superrefs, refs, postings, physical pages and bytes,
-   competitive blocks, exact-scored rows, latency, RSS, cancellation, and
-   concurrency.
+3. Run forced A/B on current-format small, FIQA, 500K, and full PubMed roots.
+   Record `O@10`, `O@100`, `O@256`, Recall, MRR, NDCG, score error, decoded
+   superrefs, refs, postings, physical pages and bytes, competitive blocks,
+   scored rows, latency, RSS, cancellation, and concurrency. Score-bit identity
+   is diagnostic evidence, not a product requirement.
 4. Derive any automatic prefix decision from observable reference, posting, and
    survivor cost. The best forced `N` values above are an executor-capability
    experiment, not product constants.
 5. Consider automatic admission only if full-root p50/p95 and physical proof
-   work both improve materially with zero score-bit difference.
+   work both improve materially while satisfying a declared retrieval-quality
+   budget. Predicate membership, MVCC visibility, and upper-bound safety remain
+   exact even when rank or score approximation is admitted.
 
 ## Stop Conditions
 
@@ -144,11 +150,14 @@ Reject this route without further tuning if any of the following occurs:
 - the partial score pass cannot provide a proven kth lower bound;
 - the exact implementation needs the audit's complete prepass;
 - physical page/reference savings disappear outside the estimator;
-- result ordinals or score bits differ;
+- retrieval quality exceeds the declared loss budget or varies unstably across
+  queries and roots;
+- predicate membership, MVCC visibility, or conservative-bound safety differs;
 - statement memory grows with query postings rather than corpus blocks;
 - cancellation, concurrency, or repeated-query RSS fails;
 - improvement requires query-, corpus-, or dataset-specific `N`, ratios, or
   thresholds.
 
 If rejected, CQ-3 remains at directory v10 and the next research boundary is a
-different skip-capable posting layout. It is not another planner constant.
+different skip-capable posting layout or an explicitly budgeted approximate
+executor. It is not another planner constant.

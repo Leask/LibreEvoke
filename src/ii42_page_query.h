@@ -34,6 +34,8 @@ typedef struct ii42_page_query_stats
     uint64 filtered_bmp_matching_super_ref_count;
     uint64 semantic_bmp_record_reads;
     uint64 semantic_bmp_postings_examined;
+    uint64 semantic_bmp_essential_postings_examined;
+    uint64 semantic_bmp_essential_candidate_blocks;
     uint64 filtered_bmp_allowed_blocks;
     uint64 filtered_bmp_allowed_superblocks;
     uint64 query_df_pruned_postings;
@@ -98,9 +100,15 @@ typedef struct ii42_page_query_stats
     uint32 ranked_prefix_probe_matched_term_count;
     uint32 query_df_pruned_term_count;
     uint32 query_error_budget_pruned_term_count;
+    uint32 semantic_bmp_essential_term_count;
+    uint32 semantic_bmp_residual_term_count;
     uint32 max_document_block_records;
     double query_semantic_total_absolute_bound;
     double query_semantic_omitted_absolute_bound;
+    double semantic_bmp_essential_kth_lower_bound;
+    double semantic_bmp_essential_residual_upper_bound;
+    double semantic_bmp_essential_boundary_error_budget;
+    double semantic_bmp_essential_candidate_threshold;
     double accelerator_residual_summary_total_weight;
     double accelerator_residual_summary_maximum_error;
     float nonoccurrence_base_score;
@@ -112,6 +120,7 @@ typedef struct ii42_page_query_stats
     bool semantic_bmp_admission_skipped;
     bool semantic_bmp_fallback;
     bool semantic_bmp_query_path;
+    bool semantic_bmp_essential_query_path;
     bool semantic_bmp_direct_flat_filtered;
     bool semantic_accelerator_attempted;
     bool semantic_accelerator_fallback;
@@ -143,6 +152,8 @@ typedef enum ii42_filtered_forward_route
 
 extern bool ii42_test_disable_semantic_bmp;
 extern bool ii42_test_force_semantic_bmp;
+extern int ii42_test_query_semantic_essential_terms;
+extern double ii42_test_query_semantic_essential_boundary_budget_ratio;
 extern bool ii42_test_disable_fused_semantic_taat;
 extern int ii42_test_filtered_forward_route;
 extern double ii42_test_query_max_df_ratio;
