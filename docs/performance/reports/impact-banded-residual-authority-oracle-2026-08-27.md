@@ -184,9 +184,9 @@ replaces the exact f32 default from this oracle alone.
 | Exact | f32 block64 | 44.97%-50.62% | 1.00000 | default correctness anchor |
 | Balanced | fp16 block64 | 29.70%-34.96% | mean 0.99906-1.00000, min 0.99 | conservative fast profile |
 | Aggressive oracle | per-term u8 block64 | 22.11%-27.99% | mean 0.99688-0.99786, min 0.98 | representation evidence only |
-| Aggressive product candidate | fixed-range u8 | pending native block64 writer | mean 0.994375-0.996997, min 0.98 | lifecycle-stable online candidate |
+| Aggressive product candidate | fixed-range u8 block64 | native lifecycle qualified | mean 0.994375-0.996997, min 0.98 | selected online candidate |
 
-The product control should be an immutable per-index reloption:
+The product control is an immutable per-index reloption:
 
 ```sql
 CREATE INDEX documents_search_idx
@@ -197,7 +197,7 @@ WITH (
 );
 ```
 
-The proposed values are `f32`, `fp16`, and `u8`, with `f32` as the default.
+The available values are `f32`, `fp16`, and `u8`, with `f32` as the default.
 The option belongs to the generation-contract digest, just like
 `semantic_alpha_mass`; changing it requires `REINDEX`. Initial build, eventual
 semantic completion, compaction, fold, accelerator publication, restart and
@@ -205,12 +205,10 @@ replication must all use the precision recorded in the root. Query execution
 does not accept a precision override: it reads the root authority and cannot
 mix generations.
 
-`ii42_index_options(...)` and `ii42_index_status(...)` should expose configured
-and effective precision, codec version and authority checksum. Publication
-must fail closed if a worker, root or forward projection disagrees. The
-reloption should not be added to installed SQL until the corresponding
-sole-authority writer and reader exist; an accepted but inert option would be
-product debt.
+`ii42_index_options(...)` and `ii42_index_status(...)` expose configured and
+effective precision. Publication fails closed if a worker, root or forward
+projection disagrees. The installed reloption is backed by the sole-authority
+writer and reader; it is not an inert query-only override.
 
 Relative to the exact block64 stream, u8 removes approximately 44.7% to 52.9%
 of authority bytes. Relative to the current packed authority, it removes
@@ -253,14 +251,20 @@ impact = code / 255 * 2.0
 
 Zero remains the absent-posting code. U8 rejects signed/nonpositive terms;
 `fp16` and `f32` remain available for custom models that need them. With
-`semantic_alpha_mass=0.50`, the fixed mapping passed all 73 lifecycle gates,
-including COW publication, compaction, fold, crash recovery, restart, and
-settled score identity after `REINDEX`. Relative to f32, O@100 mean/min was
+`semantic_alpha_mass=0.50`, the fixed mapping first passed all 73 lifecycle
+gates on the prior packed contract. The native block64 writer and reader then
+passed the same 73/73 gate, including COW publication, compaction, fold, crash
+recovery, restart, and settled score identity after `REINDEX`. Native block64
+`f32` and `fp16` at alpha 1.0 also passed 73/73, so precision is selectable
+without changing block geometry or lifecycle.
+
+Relative to f32, O@100 mean/min was
 `0.996997/0.98` on all 323 NFCorpus queries, `0.994375/0.98` on 32 FiQA
 queries, `0.995625/0.98` on 32 TREC-COVID queries, and `0.994375/0.98` on 32
-Touche queries. This qualifies the quantizer under the accepted minimum-overlap
-contract, not the native block64 executor; online rebuild remains blocked until
-the latter passes the same lifecycle and same-binary performance gates.
+Touche queries. This qualifies the selected online representation under the
+accepted minimum-overlap and lifecycle contracts. It does not by itself prove
+full-root production latency: clean-package smoke and same-binary native
+physical-cost evidence remain deployment gates.
 
 ## Rejected Variants
 
@@ -280,10 +284,11 @@ the latter passes the same lifecycle and same-binary performance gates.
 
 ## Lifecycle Fit
 
-The candidate does not require encoder inference during rebuild. The current
-accelerator builder already scans quantized semantic rows and publishes
-root-derived objects. A future writer can emit block64 impact slices from that
-same pass, with no second corpus prepass and no index-sized backend state.
+The candidate does not require encoder inference during ordinary accelerator
+republication. The current writer emits block64 impact slices from the same
+publication pass over quantized semantic rows, with no second corpus prepass
+and no index-sized backend state. A full `REINDEX` still performs document
+encoding because it creates a new semantic root.
 
 The publication must remain under the existing root checksum, WAL, swap,
 retirement, reclamation and worker lifecycle. CRUD writes remain lexical-first;
@@ -294,23 +299,21 @@ the same authority and cannot become a second independently versioned index.
 
 ## Product Gate
 
-The next phase is one bounded product experiment, not more oracle tuning:
+The block64 writer/reader and local lifecycle portion of the original product
+gate is complete. The remaining bounded deployment gate is:
 
-1. define a current-only root object whose directory groups block heads
-   separately from impact tails, so scanning bounds does not page in every
-   skipped tail;
-2. generate it in the existing accelerator publication pass and retire the old
-   packed residual stream in the candidate root;
-3. add a forced, test-only document-order block64/batch1024 executor;
-4. run same-binary f32/fp16/u8 A/B on small lifecycle fixtures, FiQA, PubMed
-   500K and then full PubMed;
-5. record exact ordinals and score bits, directory bytes, decoded tails,
+1. build one clean current-only package from the qualified source;
+2. run same-binary f32/fp16/u8 A/B on a small native fixture, then validate the
+   selected u8/alpha-0.50 profile on a medium root before any full-root rebuild;
+3. expand to one online canary root and record current-format publication,
+   query readiness, and rollback evidence before rebuilding its peers;
+4. record exact ordinals and score bits, directory bytes, decoded tails,
    resolved forward rows, physical pages and bytes, p50/p95, cancellation,
    concurrency and RSS;
-6. keep f32 as the correctness anchor; admit fp16 only if mean O@100 remains at
+5. keep f32 as the correctness anchor; admit fp16 only if mean O@100 remains at
    least 0.999 and minimum O@100 at least 0.99; admit u8 only if mean O@100
    remains at least 0.995 and minimum O@100 at least 0.98 on broader validation;
-7. promote an approximate profile only if physical bytes and native p50/p95
+6. promote an approximate profile only if physical bytes and native p50/p95
    improve materially without lifecycle, cancellation, concurrency, or RSS
    regression.
 

@@ -1168,7 +1168,7 @@ bool ii42_segment_pages_load_query_bmp_record(
     uint32 run_index,
     uint32 block_id,
     ii42_semantic_bmp_record *record_out,
-    float impacts_out[16]
+    float impacts_out[II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS]
 );
 
 /* Resolve an exact record through an already decoded super reference. */
@@ -1180,7 +1180,7 @@ bool ii42_segment_pages_load_query_bmp_cached_record(
     const ii42_segment_query_bmp_cached_super_ref *super_ref,
     uint32 block_id,
     ii42_semantic_bmp_record *record_out,
-    float impacts_out[16]
+    float impacts_out[II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS]
 );
 
 /*

@@ -4425,11 +4425,13 @@ ii42_page_query_bmp_score_block_offset(
         : filtered_block_offsets[block_id];
     if ((filtered_block_offsets != NULL &&
          compact_block >= filtered_block_count) ||
-        compact_block > SIZE_MAX / UINT32_C(16))
+        compact_block > SIZE_MAX /
+            II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS)
     {
         return II42_ERR_FORMAT;
     }
-    *score_offset_out = compact_block * UINT32_C(16);
+    *score_offset_out = compact_block *
+        II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS;
     return II42_OK;
 }
 
@@ -4449,7 +4451,7 @@ ii42_page_query_score_semantic_bmp_block(
 )
 {
     uint32 first_document = block_id <<
-        II42_SEMANTIC_BMP_BLOCK_SHIFT;
+        II42_SEMANTIC_BMP_PACKED_BLOCK_SHIFT;
     size_t score_block_offset;
     ii42_status status;
 
@@ -4477,8 +4479,8 @@ ii42_page_query_score_semantic_bmp_block(
             const ii42_page_query_bmp_run_cache *run_cache;
             const ii42_segment_query_bmp_cached_super_ref *super_ref;
             ii42_semantic_bmp_record record;
-            float impacts[16];
-            uint16 mask;
+            float impacts[II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS];
+            uint64 mask;
             uint16 impact_index = 0;
 
             if (run->kind != II42_POSTING_EXTENT_SEMANTIC_IMPACT)
@@ -4530,7 +4532,7 @@ ii42_page_query_score_semantic_bmp_block(
             {
                 uint32 document_slot;
 
-                if ((mask & UINT16_C(1)) == 0)
+                if ((mask & UINT64_C(1)) == 0)
                 {
                     continue;
                 }
@@ -4659,7 +4661,7 @@ ii42_page_query_load_bmp_liveness(
 )
 {
     uint32 first_document = bmp_block_id <<
-        II42_SEMANTIC_BMP_BLOCK_SHIFT;
+        II42_SEMANTIC_BMP_PACKED_BLOCK_SHIFT;
     uint32 document_block_id = first_document >>
         context->query_contract.block_shift;
 
@@ -4808,10 +4810,10 @@ ii42_page_query_try_score_semantic_bmp(
     }
     needs_liveness = context->manifest.visible_document_count !=
         document_slot_count;
-    block_count64 = (document_slot_count + 15) >>
-        II42_SEMANTIC_BMP_BLOCK_SHIFT;
-    superblock_count64 = (document_slot_count + 255) >>
-        II42_SEMANTIC_BMP_SUPERBLOCK_SHIFT;
+    block_count64 = (document_slot_count + 63) >>
+        II42_SEMANTIC_BMP_PACKED_BLOCK_SHIFT;
+    superblock_count64 = (document_slot_count + 1023) >>
+        II42_SEMANTIC_BMP_PACKED_SUPERBLOCK_SHIFT;
     if (term_count > SIZE_MAX / II42_SEGMENT_QUERY_TERM_MAX_RUNS)
     {
         return II42_ERR_RANGE;
@@ -5019,10 +5021,12 @@ ii42_page_query_try_score_semantic_bmp(
                     continue;
                 }
                 block_id = (uint32) (
-                    document_slot >> II42_SEMANTIC_BMP_BLOCK_SHIFT
+                    document_slot >>
+                        II42_SEMANTIC_BMP_PACKED_BLOCK_SHIFT
                 );
                 superblock_id = (uint32) (
-                    document_slot >> II42_SEMANTIC_BMP_SUPERBLOCK_SHIFT
+                    document_slot >>
+                        II42_SEMANTIC_BMP_PACKED_SUPERBLOCK_SHIFT
                 );
                 if (block_id != previous_block)
                 {
@@ -5043,7 +5047,8 @@ ii42_page_query_try_score_semantic_bmp(
         stats->filtered_bmp_allowed_blocks = allowed_block_count;
         stats->filtered_bmp_allowed_superblocks = allowed_superblock_count;
         use_compact_filtered_scores =
-            (uint64) allowed_block_count * UINT64_C(16) *
+            (uint64) allowed_block_count *
+                II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS *
                 sizeof(*scores) +
                 block_count64 *
                     sizeof(*filtered_document_block_offsets) <
@@ -5082,7 +5087,8 @@ ii42_page_query_try_score_semantic_bmp(
                     II42_PAGE_QUERY_TERM_AT_A_TIME_LIMIT)) &&
                 ii42_page_query_bounded_add(
                     &filtered_length_memory_bytes,
-                    (uint64) allowed_block_count * UINT64_C(16),
+                    (uint64) allowed_block_count *
+                        II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS,
                     sizeof(*filtered_document_lengths),
                     II42_PAGE_QUERY_TERM_AT_A_TIME_LIMIT
                 );
@@ -5093,7 +5099,8 @@ ii42_page_query_try_score_semantic_bmp(
         }
     }
     score_slot_count = use_compact_filtered_scores
-        ? (uint64) allowed_block_count * UINT64_C(16)
+        ? (uint64) allowed_block_count *
+            II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS
         : document_slot_count;
     if (!ii42_page_query_bounded_add(
             &memory_bytes,
@@ -5133,8 +5140,8 @@ ii42_page_query_try_score_semantic_bmp(
         }
     }
     /*
-     * A scattered filter can touch nearly every 256-document superblock while
-     * retaining only a small fraction of the 16-document blocks.  The
+     * A scattered filter can touch nearly every 1024-document superblock while
+     * retaining only a small fraction of the 64-document blocks.  The
      * hierarchical path spends more work materializing coarse bounds than
      * it saves.  Build fine-block bounds once instead; this preserves the same
      * sign-aware upper bound and exact scoring contract without repeated
@@ -5230,7 +5237,8 @@ ii42_page_query_try_score_semantic_bmp(
         if (materialize_filtered_document_lengths)
         {
             filtered_document_lengths = calloc(
-                allowed_block_count * UINT64_C(16),
+                allowed_block_count *
+                    II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS,
                 sizeof(*filtered_document_lengths)
             );
         }
@@ -5319,10 +5327,12 @@ ii42_page_query_try_score_semantic_bmp(
                 uint64 document_slot =
                     byte_index * UINT64_C(8) + bit_index;
                 uint32 block_id = (uint32) (
-                    document_slot >> II42_SEMANTIC_BMP_BLOCK_SHIFT
+                    document_slot >>
+                        II42_SEMANTIC_BMP_PACKED_BLOCK_SHIFT
                 );
                 uint32 superblock_id = (uint32) (
-                    document_slot >> II42_SEMANTIC_BMP_SUPERBLOCK_SHIFT
+                    document_slot >>
+                        II42_SEMANTIC_BMP_PACKED_SUPERBLOCK_SHIFT
                 );
 
                 candidates &= (uint8) (candidates - UINT8_C(1));
@@ -5734,7 +5744,7 @@ validate_cached_super_refs:
                     }
                     document_slot = (uint32) document_slot_u64;
                     block_id = document_slot >>
-                        II42_SEMANTIC_BMP_BLOCK_SHIFT;
+                        II42_SEMANTIC_BMP_PACKED_BLOCK_SHIFT;
                     compact_block =
                         filtered_document_block_offsets[block_id];
                     if (compact_block >= filtered_document_block_count)
@@ -5760,8 +5770,11 @@ validate_cached_super_refs:
                         continue;
                     }
                     filtered_document_lengths[
-                        (size_t) compact_block * UINT32_C(16) +
-                            (document_slot & UINT32_C(15))
+                        (size_t) compact_block *
+                            II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS +
+                            (document_slot &
+                                (II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS -
+                                 UINT32_C(1)))
                     ] = document->version.document_length;
                 }
                 if ((byte_index & UINT64_C(4095)) == 0)
@@ -5915,7 +5928,7 @@ validate_cached_super_refs:
                 {
                     uint32 document_slot = document_slots[posting_index];
                     uint32 block_id = document_slot >>
-                        II42_SEMANTIC_BMP_BLOCK_SHIFT;
+                        II42_SEMANTIC_BMP_PACKED_BLOCK_SHIFT;
                     size_t score_block_offset;
                     size_t score_index;
                     float contribution;
@@ -5947,7 +5960,9 @@ validate_cached_super_refs:
                         goto done;
                     }
                     score_index = score_block_offset +
-                        (document_slot & UINT32_C(15));
+                        (document_slot &
+                            (II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS -
+                             UINT32_C(1)));
 
                     if (run->kind ==
                             II42_POSTING_EXTENT_LEXICAL_NEUTRAL)
@@ -5973,8 +5988,11 @@ validate_cached_super_refs:
                                 goto done;
                             }
                             document_length = filtered_document_lengths[
-                                (size_t) compact_block * UINT32_C(16) +
-                                    (document_slot & UINT32_C(15))
+                                (size_t) compact_block *
+                                    II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS +
+                                    (document_slot &
+                                        (II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS -
+                                         UINT32_C(1)))
                             ];
                         }
                         else
@@ -6329,9 +6347,10 @@ validate_cached_super_refs:
             const ii42_page_query_bmp_block *ranked =
                 &ranked_batch_blocks[ranked_index];
             uint32 first_document = ranked->block_id <<
-                II42_SEMANTIC_BMP_BLOCK_SHIFT;
+                II42_SEMANTIC_BMP_PACKED_BLOCK_SHIFT;
             uint32 document_limit = Min(
-                first_document + UINT32_C(16),
+                first_document +
+                    II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS,
                 (uint32) document_slot_count
             );
             size_t score_block_offset;
@@ -6404,7 +6423,9 @@ validate_cached_super_refs:
             {
                 float score = scores[
                     score_block_offset +
-                        (document_slot & UINT32_C(15))
+                        (document_slot &
+                            (II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS -
+                             UINT32_C(1)))
                 ];
 
                 if (score > 0.0f &&
@@ -6797,9 +6818,10 @@ validate_cached_super_refs:
             const ii42_page_query_bmp_block *ranked =
                 &ranked_flat_blocks[ranked_index];
             uint32 first_document = ranked->block_id <<
-                II42_SEMANTIC_BMP_BLOCK_SHIFT;
+                II42_SEMANTIC_BMP_PACKED_BLOCK_SHIFT;
             uint32 document_limit = Min(
-                first_document + UINT32_C(16),
+                first_document +
+                    II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS,
                 (uint32) document_slot_count
             );
             size_t score_block_offset;
@@ -6872,7 +6894,9 @@ validate_cached_super_refs:
             {
                 float score = scores[
                     score_block_offset +
-                        (document_slot & UINT32_C(15))
+                        (document_slot &
+                            (II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS -
+                             UINT32_C(1)))
                 ];
 
                 if (score > 0.0f &&
@@ -6905,9 +6929,10 @@ validate_cached_super_refs:
              block_id++)
         {
             uint32 first_document = block_id <<
-                II42_SEMANTIC_BMP_BLOCK_SHIFT;
+                II42_SEMANTIC_BMP_PACKED_BLOCK_SHIFT;
             uint32 document_limit = Min(
-                first_document + UINT32_C(16),
+                first_document +
+                    II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS,
                 (uint32) document_slot_count
             );
             size_t score_block_offset;
@@ -6938,7 +6963,9 @@ validate_cached_super_refs:
             {
                 float score = scores[
                     score_block_offset +
-                        (document_slot & UINT32_C(15))
+                        (document_slot &
+                            (II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS -
+                             UINT32_C(1)))
                 ];
 
                 if (score != 0.0f)
@@ -6967,7 +6994,9 @@ validate_cached_super_refs:
                 const ii42_document_cow_record *document;
                 float score = scores[
                     score_block_offset +
-                        (document_slot & UINT32_C(15))
+                        (document_slot &
+                            (II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS -
+                             UINT32_C(1)))
                 ];
 
                 if (score <= 0.0f ||
@@ -7023,7 +7052,7 @@ validate_cached_super_refs:
                 const ii42_document_cow_record *document;
                 uint32 document_slot = seed->doc_ids[result_index];
                 uint32 block_id = document_slot >>
-                    II42_SEMANTIC_BMP_BLOCK_SHIFT;
+                    II42_SEMANTIC_BMP_PACKED_BLOCK_SHIFT;
                 float score = seed->scores[result_index];
 
                 if (document_slot >= document_slot_count ||

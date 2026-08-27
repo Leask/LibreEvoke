@@ -580,7 +580,8 @@ def test_filtered_bmp_streams_fine_bounds_when_super_ref_cache_is_bounded(
     assert 'direct_flat_filtered = restrict_to_allowed_blocks;' in source
     assert (
         'score_slot_count = use_compact_filtered_scores\n'
-        '        ? (uint64) allowed_block_count * UINT64_C(16)\n'
+        '        ? (uint64) allowed_block_count *\n'
+        '            II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS\n'
         '        : document_slot_count;'
     ) in source
     assert 'use_compact_filtered_scores =' in source

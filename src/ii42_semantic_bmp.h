@@ -17,9 +17,12 @@
 #define II42_SEMANTIC_BMP_BLOCK_SIZE 12U
 #define II42_SEMANTIC_BMP_RECORD_SIZE 12U
 #define II42_SEMANTIC_BMP_PACKED_TERM_SIZE 52U
-#define II42_SEMANTIC_BMP_PACKED_REF_SIZE 5U
+#define II42_SEMANTIC_BMP_PACKED_BLOCK_SHIFT 6U
+#define II42_SEMANTIC_BMP_PACKED_SUPERBLOCK_SHIFT 10U
+#define II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS 64U
+#define II42_SEMANTIC_BMP_PACKED_REF_SIZE 11U
 #define II42_SEMANTIC_BMP_PACKED_SUPER_REF_SIZE 16U
-#define II42_SEMANTIC_BMP_PACKED_FORMAT_VERSION 2U
+#define II42_SEMANTIC_BMP_PACKED_FORMAT_VERSION 3U
 
 typedef enum ii42_semantic_impact_precision
 {
@@ -110,7 +113,7 @@ typedef struct ii42_semantic_bmp_record
 {
     uint32_t term_id;
     uint32_t first_impact;
-    uint16_t document_mask;
+    uint64_t document_mask;
     uint16_t impact_count;
 } ii42_semantic_bmp_record;
 
@@ -228,7 +231,7 @@ typedef struct ii42_semantic_bmp_packed_super_ref
 typedef struct ii42_semantic_bmp_packed_ref
 {
     uint8_t local_block_id;
-    uint16_t document_mask;
+    uint64_t document_mask;
     float min_impact;
     float max_impact;
 } ii42_semantic_bmp_packed_ref;

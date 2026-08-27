@@ -31,6 +31,14 @@
 #define II42_RECYCLABLE_PAGE_MAGIC UINT64_C(0x4949343246524545)
 #define II42_RECYCLABLE_PAGE_VERSION UINT32_C(1)
 #define II42_FSM_CLAIM_MAX_PROBES UINT32_C(256)
+#define II42_QUERY_BLOCKS_PER_BMP_SUPERBLOCK_SHIFT \
+    (II42_SEMANTIC_BMP_PACKED_SUPERBLOCK_SHIFT - \
+     II42_DEFAULT_POSTING_BLOCK_SHIFT)
+#define II42_BMP_BLOCKS_PER_QUERY_BLOCK_SHIFT \
+    (II42_DEFAULT_POSTING_BLOCK_SHIFT - \
+     II42_SEMANTIC_BMP_PACKED_BLOCK_SHIFT)
+#define II42_QUERY_BLOCKS_PER_BMP_SUPERBLOCK \
+    (UINT32_C(1) << II42_QUERY_BLOCKS_PER_BMP_SUPERBLOCK_SHIFT)
 
 typedef struct ii42_recyclable_page_marker
 {
@@ -55,6 +63,13 @@ StaticAssertDecl(
 StaticAssertDecl(
     II42_INITIAL_FOLD_TARGET_BYTES < MaxAllocSize,
     "initial fold bundles must fit in one PostgreSQL allocation"
+);
+StaticAssertDecl(
+    II42_SEMANTIC_BMP_PACKED_BLOCK_SHIFT <=
+        II42_DEFAULT_POSTING_BLOCK_SHIFT &&
+    II42_DEFAULT_POSTING_BLOCK_SHIFT <=
+        II42_SEMANTIC_BMP_PACKED_SUPERBLOCK_SHIFT,
+    "packed BMP and query block geometry must remain nested"
 );
 
 static void ii42_segment_pages_report_codec_error(
@@ -5203,6 +5218,7 @@ ii42_segment_query_term_plan_add_run(
 )
 {
     ii42_segment_query_run *run;
+    uint32 semantic_query_blocks_per_superblock;
 
     if (plan == NULL || ref == NULL ||
         plan->run_count >= II42_SEGMENT_QUERY_TERM_MAX_RUNS ||
@@ -5240,15 +5256,22 @@ ii42_segment_query_term_plan_add_run(
     run->source = source;
     if (semantic_bmp != NULL)
     {
-        if (semantic_bmp->super_ref_count > UINT32_MAX / UINT32_C(2))
+        if (II42_SEMANTIC_BMP_PACKED_SUPERBLOCK_SHIFT < block_shift)
+        {
+            return II42_ERR_FORMAT;
+        }
+        semantic_query_blocks_per_superblock = UINT32_C(1) <<
+            (II42_SEMANTIC_BMP_PACKED_SUPERBLOCK_SHIFT - block_shift);
+        if (semantic_bmp->super_ref_count >
+            UINT32_MAX / semantic_query_blocks_per_superblock)
         {
             return II42_ERR_RANGE;
         }
         run->semantic_bmp = *semantic_bmp;
         run->posting_offset = 0;
         run->block_offset = 0;
-        /* Each packed 256-document superblock projects to two query blocks. */
-        run->block_count = semantic_bmp->super_ref_count * UINT32_C(2);
+        run->block_count = semantic_bmp->super_ref_count *
+            semantic_query_blocks_per_superblock;
     }
     return II42_OK;
 }
@@ -5850,8 +5873,10 @@ ii42_segment_pages_load_query_term_block_records(
             ii42_semantic_bmp_ref refs[16];
             uint32 semantic_block_index =
                 first_block_index + record_index;
-            uint32 super_ref_index = semantic_block_index >> 1;
-            uint32 half = semantic_block_index & UINT32_C(1);
+            uint32 super_ref_index = semantic_block_index >>
+                II42_QUERY_BLOCKS_PER_BMP_SUPERBLOCK_SHIFT;
+            uint32 local_query_block = semantic_block_index &
+                (II42_QUERY_BLOCKS_PER_BMP_SUPERBLOCK - UINT32_C(1));
             uint32 loaded;
             uint32 outer_block_id;
             uint64 posting_offset;
@@ -5888,8 +5913,9 @@ ii42_segment_pages_load_query_term_block_records(
                     II42_ERR_FORMAT
                 );
             }
-            outer_block_id =
-                (super_ref.superblock_id << UINT32_C(1)) + half;
+            outer_block_id = (super_ref.superblock_id <<
+                II42_QUERY_BLOCKS_PER_BMP_SUPERBLOCK_SHIFT) +
+                local_query_block;
             posting_offset = super_ref.first_ref ==
                     run->semantic_bmp.first_ref
                 ? 0
@@ -5900,10 +5926,11 @@ ii42_segment_pages_load_query_term_block_records(
             for (uint32 ref_index = 0; ref_index < loaded; ref_index++)
             {
                 ii42_semantic_bmp_record packed_record;
-                float impacts[16];
+                float impacts[II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS];
                 uint32 first_local = 0;
-                uint32 last_local = 15;
-                uint16 mask;
+                uint32 last_local =
+                    II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS - 1U;
+                uint64 mask;
 
                 if (!ii42_segment_pages_load_query_bmp_record(
                         index_relation,
@@ -5926,19 +5953,22 @@ ii42_segment_pages_load_query_term_block_records(
                     posting_offset = packed_record.first_impact -
                         run->semantic_bmp.first_impact;
                 }
-                if ((refs[ref_index].block_id >> UINT32_C(3)) !=
+                if ((refs[ref_index].block_id >>
+                     II42_BMP_BLOCKS_PER_QUERY_BLOCK_SHIFT) !=
                     outer_block_id)
                 {
                     continue;
                 }
                 mask = packed_record.document_mask;
-                while ((mask & UINT16_C(1)) == 0)
+                while ((mask & UINT64_C(1)) == 0)
                 {
                     first_local++;
                     mask >>= 1;
                 }
                 mask = packed_record.document_mask;
-                while ((mask & UINT16_C(0x8000)) == 0)
+                while ((mask & (UINT64_C(1) <<
+                    (II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS -
+                     UINT32_C(1)))) == 0)
                 {
                     last_local--;
                     mask <<= 1;
@@ -5950,7 +5980,8 @@ ii42_segment_pages_load_query_term_block_records(
                             run->semantic_bmp.first_impact;
                     record->first_document_id =
                         (refs[ref_index].block_id <<
-                            II42_SEMANTIC_BMP_BLOCK_SHIFT) + first_local;
+                            II42_SEMANTIC_BMP_PACKED_BLOCK_SHIFT) +
+                            first_local;
                     record->min_impact = refs[ref_index].min_impact;
                     record->max_impact = refs[ref_index].max_impact;
                     found = true;
@@ -5969,7 +6000,7 @@ ii42_segment_pages_load_query_term_block_records(
                 record->posting_count += packed_record.impact_count;
                 record->last_document_id =
                     (refs[ref_index].block_id <<
-                        II42_SEMANTIC_BMP_BLOCK_SHIFT) + last_local;
+                        II42_SEMANTIC_BMP_PACKED_BLOCK_SHIFT) + last_local;
             }
             if (!found)
             {
@@ -6134,8 +6165,8 @@ ii42_segment_pages_load_query_term_posting_window(
         {
             ii42_semantic_bmp_ref ref;
             ii42_semantic_bmp_record packed_record;
-            float impacts[16];
-            uint16 mask;
+            float impacts[II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS];
+            uint64 mask;
             uint32 impact_index = 0;
 
             if (ii42_segment_pages_load_query_bmp_ref_window(
@@ -6181,7 +6212,7 @@ ii42_segment_pages_load_query_term_posting_window(
                     packed_record.first_impact -
                         run->semantic_bmp.first_impact + impact_index;
 
-                if ((mask & UINT16_C(1)) == 0)
+                if ((mask & UINT64_C(1)) == 0)
                 {
                     continue;
                 }
@@ -6190,7 +6221,7 @@ ii42_segment_pages_load_query_term_posting_window(
                 {
                     document_slots_out[output_count] =
                         (ref.block_id <<
-                            II42_SEMANTIC_BMP_BLOCK_SHIFT) +
+                            II42_SEMANTIC_BMP_PACKED_BLOCK_SHIFT) +
                             local_document;
                     values_out[output_count].impact =
                         impacts[impact_index];
@@ -7002,16 +7033,9 @@ ii42_segment_pages_load_query_bmp_super_ref_window(
 }
 
 static uint32
-ii42_segment_pages_mask_count(uint16 mask)
+ii42_segment_pages_mask_count(uint64 mask)
 {
-    uint32 count = 0;
-
-    while (mask != 0)
-    {
-        count += mask & UINT16_C(1);
-        mask >>= 1;
-    }
-    return count;
+    return (uint32) __builtin_popcountll((unsigned long long) mask);
 }
 
 static void
@@ -7342,13 +7366,15 @@ ii42_segment_pages_load_query_bmp_cached_record(
     const ii42_segment_query_bmp_cached_super_ref *super_ref,
     uint32 block_id,
     ii42_semantic_bmp_record *record_out,
-    float impacts_out[16]
+    float impacts_out[II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS]
 )
 {
     const ii42_segment_query_run *run;
     const ii42_segment_query_bmp_term *bmp;
     uint8 ref_bytes[16 * II42_SEMANTIC_BMP_PACKED_REF_SIZE];
-    uint8 impact_bytes[16 * sizeof(uint32)];
+    uint8 impact_bytes[
+        II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS * sizeof(uint32)
+    ];
     size_t impact_width;
     ii42_status status;
 
@@ -7464,14 +7490,16 @@ ii42_segment_pages_load_query_bmp_record(
     uint32 run_index,
     uint32 block_id,
     ii42_semantic_bmp_record *record_out,
-    float impacts_out[16]
+    float impacts_out[II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS]
 )
 {
     const ii42_segment_query_run *run;
     const ii42_segment_query_bmp_term *bmp;
     ii42_semantic_bmp_packed_super_ref super_ref;
     uint8 ref_bytes[16 * II42_SEMANTIC_BMP_PACKED_REF_SIZE];
-    uint8 impact_bytes[16 * sizeof(uint32)];
+    uint8 impact_bytes[
+        II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS * sizeof(uint32)
+    ];
     uint32 low;
     uint32 high;
     size_t impact_width;
@@ -7719,7 +7747,8 @@ ii42_segment_pages_load_query_term_block_from_record(
     {
         ii42_semantic_bmp_super_ref super_ref;
         ii42_semantic_bmp_ref refs[16];
-        uint32 super_ref_index = block_index >> 1;
+        uint32 super_ref_index = block_index >>
+            II42_QUERY_BLOCKS_PER_BMP_SUPERBLOCK_SHIFT;
         uint32 loaded;
         uint32 posting_index = 0;
 
@@ -7757,11 +7786,12 @@ ii42_segment_pages_load_query_term_block_from_record(
         for (uint32 ref_index = 0; ref_index < loaded; ref_index++)
         {
             ii42_semantic_bmp_record packed_record;
-            float impacts[16];
-            uint16 mask;
+            float impacts[II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS];
+            uint64 mask;
             uint32 impact_index = 0;
 
-            if ((refs[ref_index].block_id >> UINT32_C(3)) !=
+            if ((refs[ref_index].block_id >>
+                 II42_BMP_BLOCKS_PER_QUERY_BLOCK_SHIFT) !=
                 source_record->block_id)
             {
                 continue;
@@ -7785,7 +7815,7 @@ ii42_segment_pages_load_query_term_block_from_record(
                  mask != 0;
                  local_document++, mask >>= 1)
             {
-                if ((mask & UINT16_C(1)) == 0)
+                if ((mask & UINT64_C(1)) == 0)
                 {
                     continue;
                 }
@@ -7799,7 +7829,8 @@ ii42_segment_pages_load_query_term_block_from_record(
                 }
                 block.document_slots[posting_index] =
                     (refs[ref_index].block_id <<
-                        II42_SEMANTIC_BMP_BLOCK_SHIFT) + local_document;
+                        II42_SEMANTIC_BMP_PACKED_BLOCK_SHIFT) +
+                        local_document;
                 block.values[posting_index].impact = impacts[impact_index++];
                 if (posting_index == 0)
                 {

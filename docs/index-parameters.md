@@ -75,18 +75,18 @@ per-index value, including field-aware indexes where pruning is applied
 independently to each field.
 
 `semantic_impact_precision` controls stored posting impacts, not model
-inference. `f32` is the exact storage default and `fp16` is the conservative
-approximate profile. `u8` is the aggressive positive-impact profile: it uses
-one fixed `[0, 2.0]` scale for the P2 authority, reserves zero for an absent
-posting, and saturates larger values. The fixed scale makes the encoding
-stable across COW publication, compaction, folds, and a full `REINDEX`.
-Custom models with signed impacts or a wider output range must use `fp16` or
-`f32`.
+inference. All three values use the same 64-document block and 1,024-document
+superblock geometry. `f32` is the exact storage default and `fp16` is the
+conservative approximate profile. `u8` is the aggressive positive-impact
+profile: it uses one fixed `[0, 2.0]` scale for the P2 authority, reserves zero
+for an absent posting, and saturates larger values. The fixed scale makes the
+encoding stable across COW publication, compaction, folds, and a full
+`REINDEX`. Custom models with signed impacts or a wider output range must use
+`fp16` or `f32`.
 
-All three precisions use the same root, worker, CRUD, and reclamation
-lifecycle. The current authority uses its fixed product block geometry; the
-separate 64-document impact-frontier research format is not implied by this
-option. Changing the precision invalidates the current generation until
+All three precisions use the same block64 authority, root, worker, CRUD, and
+reclamation lifecycle. Block geometry is fixed rather than a reloption;
+changing only precision still invalidates the current generation until
 `REINDEX` publishes one root entirely in the selected format.
 
 `runtime_precision` is part of the semantic runtime signature. Changing it

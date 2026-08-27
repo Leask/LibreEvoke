@@ -18020,6 +18020,8 @@ test_semantic_bmp_exact_signed_topk(void)
         &index,
         &packed_index
     ));
+    ASSERT_TRUE(packed_index.block_count == 2);
+    ASSERT_TRUE(packed_index.superblock_count == 1);
     ASSERT_TRUE(packed_index.block_membership_bytes > 0);
     ASSERT_STATUS_OK(ii42_semantic_bmp_packed_serialized_size(
         &packed_index,
@@ -18143,7 +18145,13 @@ test_semantic_bmp_exact_signed_topk(void)
         packed_term.max_impact,
         &packed_ref
     ));
-    ASSERT_TRUE(packed_ref.document_mask == UINT16_C(1));
+    ASSERT_TRUE(
+        packed_ref.document_mask ==
+            (UINT64_C(1) |
+             (UINT64_C(1) << 17) |
+             (UINT64_C(1) << 18) |
+             (UINT64_C(1) << 35))
+    );
     ASSERT_STATUS_OK(ii42_semantic_bmp_packed_term_materialize(
         &direct_packed_index,
         0,
@@ -18347,10 +18355,10 @@ test_semantic_bmp_exact_signed_topk(void)
             sizeof(sparse_runs) / sizeof(sparse_runs[0]),
             &sparse_index
         ));
-        ASSERT_TRUE(sparse_index.block_count == 17);
+        ASSERT_TRUE(sparse_index.block_count == 5);
         ASSERT_TRUE(sparse_index.terms[0].ref_count == 1);
-        ASSERT_TRUE(sparse_index.block_membership_bytes == 0);
-        ASSERT_TRUE(sparse_index.terms[0].block_membership_bytes == 0);
+        ASSERT_TRUE(sparse_index.block_membership_bytes == 1);
+        ASSERT_TRUE(sparse_index.terms[0].block_membership_bytes == 1);
         ASSERT_STATUS_OK(ii42_semantic_bmp_packed_index_validate(
             &sparse_index
         ));
@@ -18664,7 +18672,7 @@ test_semantic_bmp_packed_adaptive_fallback(void)
 {
     enum
     {
-        DOCUMENT_COUNT = 65 * 256,
+        DOCUMENT_COUNT = 65 * 1024,
         TOP_K = 100
     };
     ii42_semantic_bmp_posting *postings = malloc(

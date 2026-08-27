@@ -180,6 +180,8 @@ ii42_index_details(index_name regclass) RETURNS SETOF record
   and semantic configuration. Semantic indexes report
   `semantic_impact_precision`, `semantic_alpha_mass`, and an `exact` or
   `approximate` `semantic_accuracy_profile`; defaults are `f32` and `1.0`.
+  The packed semantic authority always uses 64-document blocks; precision is
+  selectable per index, but block geometry is not.
 - `ii42_index_status(...)` is the application readiness surface. Check
   `query_ready` and `blocker` rather than interpreting internal counters. Its
   generation projection is bounded to root metadata even on relation-sized

@@ -310,7 +310,7 @@ allowed rows from its bounded int8 forward stream. This preserves exact
 predicate membership and computes top-k inside the subset, but scores follow the
 same bounded-approximate contract as the ordinary default accelerator. Disabling
 the accelerator selects the exact packed scorer. The filtered exact path derives
-allowed 16-document blocks and 256-document superblocks from the root-stable
+allowed 64-document blocks and 1,024-document superblocks from the root-stable
 document-slot bitmap before reading posting records. It materializes lexical
 document lengths only for allowed documents instead of walking the whole corpus.
 
