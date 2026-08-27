@@ -40,6 +40,7 @@ bool ii42_semantic_accelerator_disabled = false;
 bool ii42_test_semantic_accelerator_seed_bmp = false;
 double ii42_semantic_accelerator_heap_factor = 0.7;
 int ii42_semantic_accelerator_candidate_multiplier = 64;
+double ii42_test_semantic_accelerator_candidate_query_mass = 1.0;
 bool ii42_semantic_accelerator_bound_residual_candidates = true;
 bool ii42_semantic_accelerator_accumulate_residual_candidates = true;
 bool ii42_test_semantic_accelerator_summarize_residual_candidates = false;
@@ -8304,7 +8305,138 @@ typedef struct ii42_page_query_accelerator_term
     float weight;
     ii42_segment_query_term_plan plan;
     bool accelerated;
+    bool candidate_selected;
 } ii42_page_query_accelerator_term;
+
+static int
+ii42_page_query_compare_candidate_query_mass(
+    const void *left_ptr,
+    const void *right_ptr
+)
+{
+    const ii42_page_query_error_budget_candidate *left = left_ptr;
+    const ii42_page_query_error_budget_candidate *right = right_ptr;
+
+    if (left->absolute_bound > right->absolute_bound)
+    {
+        return -1;
+    }
+    if (left->absolute_bound < right->absolute_bound)
+    {
+        return 1;
+    }
+    if (left->postings > right->postings)
+    {
+        return -1;
+    }
+    if (left->postings < right->postings)
+    {
+        return 1;
+    }
+    return left->term_index < right->term_index
+        ? -1
+        : left->term_index > right->term_index ? 1 : 0;
+}
+
+static ii42_status
+ii42_page_query_select_candidate_query_mass(
+    ii42_page_query_accelerator_term *terms,
+    size_t term_count
+)
+{
+    ii42_page_query_error_budget_candidate *candidates;
+    size_t candidate_count = 0;
+    double total_bound = 0.0;
+    double retained_bound = 0.0;
+    double target;
+    bool accelerated_available = false;
+    bool accelerated_selected = false;
+
+    if (terms == NULL || term_count == 0 ||
+        !isfinite(ii42_test_semantic_accelerator_candidate_query_mass) ||
+        ii42_test_semantic_accelerator_candidate_query_mass <= 0.0 ||
+        ii42_test_semantic_accelerator_candidate_query_mass > 1.0)
+    {
+        return II42_ERR_INVALID;
+    }
+    for (size_t term_index = 0; term_index < term_count; term_index++)
+    {
+        terms[term_index].candidate_selected = true;
+    }
+    if (ii42_test_semantic_accelerator_candidate_query_mass >= 1.0)
+    {
+        return II42_OK;
+    }
+    candidates = palloc(sizeof(*candidates) * term_count);
+    for (size_t term_index = 0; term_index < term_count; term_index++)
+    {
+        double bound;
+        uint64 postings;
+
+        if (!ii42_page_query_semantic_plan_absolute_bound(
+                &terms[term_index].plan,
+                terms[term_index].weight,
+                &bound,
+                &postings))
+        {
+            continue;
+        }
+        if (!isfinite(total_bound + bound))
+        {
+            pfree(candidates);
+            return II42_ERR_RANGE;
+        }
+        terms[term_index].candidate_selected = false;
+        total_bound += bound;
+        candidates[candidate_count].term_index = term_index;
+        candidates[candidate_count].absolute_bound = bound;
+        candidates[candidate_count].postings = postings;
+        accelerated_available = accelerated_available ||
+            terms[term_index].accelerated;
+        candidate_count++;
+    }
+    if (candidate_count == 0 || total_bound <= 0.0)
+    {
+        pfree(candidates);
+        return II42_OK;
+    }
+    qsort(
+        candidates,
+        candidate_count,
+        sizeof(*candidates),
+        ii42_page_query_compare_candidate_query_mass
+    );
+    target = total_bound *
+        ii42_test_semantic_accelerator_candidate_query_mass;
+    for (size_t candidate_index = 0;
+         candidate_index < candidate_count && retained_bound < target;
+         candidate_index++)
+    {
+        size_t term_index = candidates[candidate_index].term_index;
+
+        terms[term_index].candidate_selected = true;
+        retained_bound += candidates[candidate_index].absolute_bound;
+        accelerated_selected = accelerated_selected ||
+            terms[term_index].accelerated;
+    }
+    if (accelerated_available && !accelerated_selected)
+    {
+        for (size_t candidate_index = 0;
+             candidate_index < candidate_count;
+             candidate_index++)
+        {
+            size_t term_index = candidates[candidate_index].term_index;
+
+            if (terms[term_index].accelerated)
+            {
+                terms[term_index].candidate_selected = true;
+                break;
+            }
+        }
+    }
+    pfree(candidates);
+    return II42_OK;
+}
 
 typedef struct ii42_page_query_residual_merge
 {
@@ -9013,7 +9145,7 @@ ii42_page_query_accumulate_residual_candidates_dense(
             &accelerator_terms[term_index];
         double residual_idf = 0.0;
 
-        if (term->accelerated)
+        if (!term->candidate_selected || term->accelerated)
         {
             continue;
         }
@@ -9185,7 +9317,8 @@ ii42_page_query_prefer_dense_residual_accumulation(
     }
     for (size_t term_index = 0; term_index < term_count; term_index++)
     {
-        if (terms[term_index].accelerated)
+        if (!terms[term_index].candidate_selected ||
+            terms[term_index].accelerated)
         {
             continue;
         }
@@ -9280,7 +9413,8 @@ ii42_page_query_accumulate_residual_candidates_merge(
     *available_out = false;
     for (size_t index = 0; index < accelerator_term_count; index++)
     {
-        if (accelerator_terms[index].accelerated)
+        if (!accelerator_terms[index].candidate_selected ||
+            accelerator_terms[index].accelerated)
         {
             continue;
         }
@@ -9351,7 +9485,8 @@ ii42_page_query_accumulate_residual_candidates_merge(
         ii42_page_query_term *term;
         bool lexical_neutral = false;
 
-        if (accelerator_terms[index].accelerated)
+        if (!accelerator_terms[index].candidate_selected ||
+            accelerator_terms[index].accelerated)
         {
             continue;
         }
@@ -11896,13 +12031,22 @@ ii42_page_query_try_semantic_accelerator(
         stats->semantic_accelerator_fallback = true;
         goto cleanup;
     }
+    status = ii42_page_query_select_candidate_query_mass(
+        resources->terms,
+        term_count
+    );
+    if (status != II42_OK)
+    {
+        goto cleanup;
+    }
     if (ii42_semantic_accelerator_bound_residual_candidates)
     {
         for (size_t term_index = 0;
              term_index < term_count && !residual_lexical_neutral;
              term_index++)
         {
-            if (resources->terms[term_index].accelerated)
+            if (!resources->terms[term_index].candidate_selected ||
+                resources->terms[term_index].accelerated)
             {
                 continue;
             }
@@ -11989,7 +12133,8 @@ ii42_page_query_try_semantic_accelerator(
 
             base_score += resources->terms[term_index].weight * nonoccurrence;
         }
-        if (resources->terms[term_index].accelerated)
+        if (resources->terms[term_index].accelerated &&
+            resources->terms[term_index].candidate_selected)
         {
             size_t owned_index = resources->index_count++;
 
@@ -12095,7 +12240,9 @@ ii42_page_query_try_semantic_accelerator(
         bound_residual_candidates;
     for (size_t term_index = 0; term_index < term_count; term_index++)
     {
-        residual_term_count += !resources->terms[term_index].accelerated;
+        residual_term_count +=
+            resources->terms[term_index].candidate_selected &&
+            !resources->terms[term_index].accelerated;
     }
     if (bound_residual_candidates && residual_term_count > 0)
     {
@@ -12213,7 +12360,8 @@ ii42_page_query_try_semantic_accelerator(
                 &resources->terms[term_index].plan;
             double residual_idf = 0.0;
 
-            if (resources->terms[term_index].accelerated)
+            if (!resources->terms[term_index].candidate_selected ||
+                resources->terms[term_index].accelerated)
             {
                 continue;
             }

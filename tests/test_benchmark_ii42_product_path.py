@@ -272,6 +272,9 @@ def test_configure_postgres_records_runtime_thread_cap(tmp_path) -> None:
         SimpleNamespace(
             shared_cache_mb=512,
             onnxruntime_intra_op_threads=4,
+            accelerator_candidate_query_mass=0.5,
+            maintenance_timer_interval_ms=1_000,
+            runtime_accelerators_json=None,
             extension_libdir=tmp_path / 'lib',
             extension_control_dir=tmp_path / 'extension',
         ),
@@ -280,6 +283,11 @@ def test_configure_postgres_records_runtime_thread_cap(tmp_path) -> None:
     text = config.read_text(encoding='utf-8')
     assert "ii42.shared_runtime_size = '512MB'" in text
     assert 'ii42.onnxruntime_intra_op_threads = 4' in text
+    assert (
+        'ii42.test_semantic_accelerator_candidate_query_mass = 0.5'
+        in text
+    )
+    assert 'ii42.maintenance_timer_interval_ms = 1000' in text
     assert "dynamic_library_path = '" in text
     assert str(tmp_path / 'lib') in text
     assert "extension_control_path = '" in text

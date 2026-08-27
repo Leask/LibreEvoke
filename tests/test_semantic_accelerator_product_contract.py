@@ -58,6 +58,7 @@ def test_promoted_accelerator_policy_is_the_product_default() -> None:
         'bool ii42_semantic_accelerator_disabled = false;',
         'double ii42_semantic_accelerator_heap_factor = 0.7;',
         'int ii42_semantic_accelerator_candidate_multiplier = 64;',
+        'double ii42_test_semantic_accelerator_candidate_query_mass = 1.0;',
         'bool ii42_semantic_accelerator_bound_residual_candidates = true;',
         'bool ii42_semantic_accelerator_accumulate_residual_candidates = true;',
         'score_context.direct_rows =',
@@ -70,10 +71,13 @@ def test_promoted_accelerator_policy_is_the_product_default() -> None:
         '&ii42_semantic_accelerator_disabled',
         '&ii42_semantic_accelerator_heap_factor',
         '&ii42_semantic_accelerator_candidate_multiplier',
+        '&ii42_test_semantic_accelerator_candidate_query_mass',
         '&ii42_semantic_accelerator_bound_residual_candidates',
         '&ii42_semantic_accelerator_accumulate_residual_candidates',
     ):
         assert required in AM
+    assert 'ii42_page_query_select_candidate_query_mass' in PAGE_QUERY
+    assert 'bool candidate_selected;' in PAGE_QUERY
 
 
 def test_accelerator_runtime_accepts_only_current_durable_formats() -> None:

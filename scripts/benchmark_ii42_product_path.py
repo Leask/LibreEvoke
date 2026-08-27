@@ -146,6 +146,16 @@ def parse_args() -> argparse.Namespace:
         default=16,
     )
     parser.add_argument(
+        '--accelerator-candidate-query-mass',
+        type=float,
+        default=1.0,
+        help=(
+            'Hidden query-time A/B hook. Use this fraction of conservative '
+            'semantic query mass for candidate generation while retaining '
+            'complete unified scoring for every candidate.'
+        ),
+    )
+    parser.add_argument(
         '--accelerator-bound-residual-candidates',
         action='store_true',
         help=(
@@ -186,8 +196,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--repeats', type=int, default=12)
     parser.add_argument('--concurrency', type=int, default=8)
     parser.add_argument('--shared-cache-mb', type=int, default=512)
+    parser.add_argument(
+        '--maintenance-timer-interval-ms',
+        type=int,
+        default=60_000,
+    )
     parser.add_argument('--extension-libdir', type=Path)
     parser.add_argument('--extension-control-dir', type=Path)
+    parser.add_argument('--runtime-accelerators-file', type=Path)
     parser.add_argument(
         '--onnxruntime-intra-op-threads',
         type=int,
@@ -552,6 +568,34 @@ def result_overlap(
     return len(baseline_ids & candidate_ids) / len(baseline_ids)
 
 
+def wait_semantic_accelerator_ready(
+    cur: psycopg.Cursor[Any],
+    timeout_seconds: float = 120.0,
+) -> dict[str, Any]:
+    deadline = time.monotonic() + timeout_seconds
+
+    while True:
+        cur.execute(
+            "SELECT ii42_index_status("
+            "'bench.docs_body_semantic_idx'::regclass)"
+        )
+        row = cur.fetchone()
+        if row is None or not isinstance(row[0], dict):
+            raise RuntimeError('semantic index status is unavailable')
+        accelerator_status = row[0]['generation']['semantic_accelerator']
+        if (
+            accelerator_status.get('state') == 'ready'
+            and accelerator_status.get('forward_complete')
+        ):
+            return accelerator_status
+        if time.monotonic() >= deadline:
+            raise RuntimeError(
+                'semantic accelerator is not ready after publication: '
+                f'{accelerator_status}'
+            )
+        time.sleep(0.1)
+
+
 def benchmark_semantic_accelerator(
     cur: psycopg.Cursor[Any],
     query_path: Path,
@@ -570,20 +614,7 @@ def benchmark_semantic_accelerator(
     top_k: int = 100,
 ) -> dict[str, Any]:
     queries = load_query_texts(query_path, query_limit)
-    cur.execute(
-        "SELECT ii42_index_status("
-        "'bench.docs_body_semantic_idx'::regclass)"
-    )
-    status = cur.fetchone()[0]
-    accelerator_status = status['generation']['semantic_accelerator']
-    if (
-        accelerator_status.get('state') != 'ready'
-        or not accelerator_status.get('forward_complete')
-    ):
-        raise RuntimeError(
-            'semantic accelerator is not ready after index publication: '
-            f'{accelerator_status}'
-        )
+    accelerator_status = wait_semantic_accelerator_ready(cur)
     cur.execute(
         """
         CREATE OR REPLACE FUNCTION bench.test_query_page_native_topk(
@@ -1025,8 +1056,24 @@ def configure_postgres(data_dir: Path, args: argparse.Namespace) -> None:
             'ii42.onnxruntime_intra_op_threads = '
             f'{args.onnxruntime_intra_op_threads}\n'
         )
+        handle.write(
+            'ii42.test_semantic_accelerator_candidate_query_mass = '
+            f'{args.accelerator_candidate_query_mass}\n'
+        )
+        if args.runtime_accelerators_json is not None:
+            runtime_accelerators = args.runtime_accelerators_json.replace(
+                "'", "''"
+            )
+            handle.write(
+                "ii42.runtime_accelerators = '"
+                f'{runtime_accelerators}'
+                "'\n"
+            )
         handle.write('ii42.preload_timer_interval_ms = 1000\n')
-        handle.write('ii42.maintenance_timer_interval_ms = 60000\n')
+        handle.write(
+            'ii42.maintenance_timer_interval_ms = '
+            f'{args.maintenance_timer_interval_ms}\n'
+        )
 
 
 def setup_bm25(
@@ -1199,7 +1246,8 @@ def setup_semantic(
                 USING ii42 (body)
                 WITH (
                     sae = true,
-                    model_path = '{escaped_path}'
+                    model_path = '{escaped_path}',
+                    consistency = 'eventual'
                 )
             """,
         )
@@ -1549,6 +1597,22 @@ def main() -> int:
             raise ValueError(
                 '--model-path must use the current II-42 model contract'
             )
+    args.runtime_accelerators_json = None
+    if args.runtime_accelerators_file is not None:
+        runtime_path = args.runtime_accelerators_file.expanduser().resolve()
+        if not runtime_path.is_file():
+            raise FileNotFoundError(
+                f'runtime accelerator JSON was not found: {runtime_path}'
+            )
+        runtime_value = json.loads(runtime_path.read_text(encoding='utf-8'))
+        if not isinstance(runtime_value, list):
+            raise ValueError(
+                '--runtime-accelerators-file must contain an array'
+            )
+        args.runtime_accelerators_json = json.dumps(
+            runtime_value,
+            separators=(',', ':'),
+        )
     if not 0 <= args.onnxruntime_intra_op_threads <= 256:
         raise ValueError(
             '--onnxruntime-intra-op-threads must be between 0 and 256'
@@ -1558,6 +1622,14 @@ def main() -> int:
     if args.accelerator_candidate_multiplier <= 0:
         raise ValueError(
             '--accelerator-candidate-multiplier must be positive'
+        )
+    if not 0.01 <= args.accelerator_candidate_query_mass <= 1.0:
+        raise ValueError(
+            '--accelerator-candidate-query-mass must be between 0.01 and 1'
+        )
+    if not 100 <= args.maintenance_timer_interval_ms <= 3_600_000:
+        raise ValueError(
+            '--maintenance-timer-interval-ms must be between 100 and 3600000'
         )
     if args.query_jsonl is not None:
         args.query_jsonl = args.query_jsonl.expanduser().resolve()
@@ -1604,6 +1676,9 @@ def main() -> int:
         'onnxruntime_intra_op_threads': (
             args.onnxruntime_intra_op_threads
         ),
+        'accelerator_candidate_query_mass': (
+            args.accelerator_candidate_query_mass
+        ),
         'extension_libdir': (
             str(args.extension_libdir)
             if args.extension_libdir is not None
@@ -1612,6 +1687,11 @@ def main() -> int:
         'extension_control_dir': (
             str(args.extension_control_dir)
             if args.extension_control_dir is not None
+            else None
+        ),
+        'runtime_accelerators_file': (
+            str(args.runtime_accelerators_file)
+            if args.runtime_accelerators_file is not None
             else None
         ),
     }

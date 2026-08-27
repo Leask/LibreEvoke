@@ -4942,6 +4942,23 @@ ii42_am_init_gucs(void)
             NULL,
             NULL
         );
+        DefineCustomRealVariable(
+            "ii42.test_semantic_accelerator_candidate_query_mass",
+            "Sets the semantic query mass used for candidate generation.",
+            "Values below 1 keep the shortest descending conservative-bound "
+            "prefix of semantic query terms as accelerator and residual "
+            "candidate sources. Lexical terms remain candidate sources and "
+            "retained documents still receive their complete unified score.",
+            &ii42_test_semantic_accelerator_candidate_query_mass,
+            1.0,
+            0.01,
+            1.0,
+            PGC_USERSET,
+            GUC_NOT_IN_SAMPLE,
+            NULL,
+            NULL,
+            NULL
+        );
         DefineCustomBoolVariable(
             "ii42.test_semantic_accelerator_bound_residual_candidates",
             "Overrides bounded residual candidates for A/B tests.",
