@@ -126,6 +126,21 @@ def test_quantized_sole_authorities_preserve_support() -> None:
         assert quantized.shape == impacts.shape
 
 
+def test_fixed_u8_authority_is_value_local_and_idempotent() -> None:
+    impacts = np.asarray(
+        [1e-6, 1.0 / 256.0, 0.05, 0.125, 1.234, 5.0, 100.0],
+        dtype=np.float64,
+    )
+
+    quantized = MODULE.quantize_impacts_fixed_u8(impacts)
+    requantized = MODULE.quantize_impacts_fixed_u8(quantized)
+
+    assert np.array_equal(quantized, requantized)
+    assert np.all(quantized > 0.0)
+    assert quantized[0] == 2.0 / 255.0
+    assert quantized[-1] == 2.0
+
+
 def test_quantized_sole_authority_scores() -> None:
     documents = sparse.csr_matrix(
         np.asarray(

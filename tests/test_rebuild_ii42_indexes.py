@@ -32,6 +32,7 @@ def semantic_index():
             '(body) WITH (method=lucene, idf_method=lucene, k1=1.5, '
             'b=.75, delta=.5, field_aware=true, sae=true, '
             "consistency='realtime', runtime_precision='fp32', "
+            "semantic_impact_precision='fp16', "
             "semantic_alpha_mass=0.5, model='milestone', "
             "scoring_profile='p2')"
         ),
@@ -54,6 +55,7 @@ def test_semantic_rebuild_preserves_product_reloptions():
         'b = .75',
         'delta = .5',
         'field_aware = true',
+        "semantic_impact_precision = 'fp16'",
         'semantic_alpha_mass = 0.5',
         "model = 'milestone'",
         "scoring_profile = 'p2'",
@@ -67,6 +69,25 @@ def test_semantic_rebuild_preserves_product_reloptions():
         "runtime_precision = 'fp32'",
     ):
         assert forbidden not in result
+
+
+def test_semantic_rebuild_overrides_impact_precision_and_alpha_mass():
+    runner = load_runner()
+
+    result = runner.reloptions_sql(
+        semantic_index(),
+        semantic=True,
+        runtime_precision='fp16',
+        semantic_impact_precision='u8',
+        semantic_alpha_mass=0.75,
+    )
+
+    assert result.count('semantic_impact_precision') == 1
+    assert "semantic_impact_precision = 'u8'" in result
+    assert result.count('semantic_alpha_mass') == 1
+    assert 'semantic_alpha_mass = 0.75' in result
+    assert "semantic_impact_precision = 'fp16'" not in result
+    assert 'semantic_alpha_mass = 0.5' not in result
 
 
 def test_create_index_sql_preserves_include_and_predicate():

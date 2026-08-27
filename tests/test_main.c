@@ -18215,6 +18215,136 @@ test_semantic_bmp_random_u32(uint32_t *state)
 }
 
 static void
+test_semantic_bmp_impact_precision_roundtrip(void)
+{
+    const uint32_t positive_ids[] = {0, 17, 35};
+    const uint32_t secondary_ids[] = {1, 18, 36};
+    const ii42_posting_value positive_values[] = {
+        {.impact = 0.125f},
+        {.impact = 1.234f},
+        {.impact = 5.0f}
+    };
+    const ii42_posting_value secondary_values[] = {
+        {.impact = 0.0625f},
+        {.impact = 0.75f},
+        {.impact = 3.5f}
+    };
+    const ii42_semantic_bmp_run runs[] = {
+        {11, 3, positive_ids, positive_values, NULL, 0, 64},
+        {19, 3, secondary_ids, secondary_values, NULL, 0, 64}
+    };
+    const ii42_semantic_impact_precision precisions[] = {
+        II42_SEMANTIC_IMPACT_PRECISION_F32,
+        II42_SEMANTIC_IMPACT_PRECISION_FP16,
+        II42_SEMANTIC_IMPACT_PRECISION_U8
+    };
+    size_t sizes[3] = {0};
+
+    for (size_t precision_index = 0;
+         precision_index < sizeof(precisions) / sizeof(precisions[0]);
+         precision_index++)
+    {
+        ii42_semantic_bmp_packed_index index;
+        ii42_semantic_bmp_packed_index restored;
+        ii42_semantic_bmp_packed_disk_header header;
+        uint8_t *serialized = NULL;
+        uint8_t *reserialized = NULL;
+        size_t serialized_size = 0;
+        size_t reserialized_size = 0;
+
+        ii42_semantic_bmp_packed_index_init(&index);
+        ii42_semantic_bmp_packed_index_init(&restored);
+        ASSERT_STATUS_OK(
+            ii42_semantic_bmp_packed_index_build_runs_with_precision(
+                64,
+                runs,
+                sizeof(runs) / sizeof(runs[0]),
+                precisions[precision_index],
+                &index
+            )
+        );
+        ASSERT_TRUE(index.impact_precision == precisions[precision_index]);
+        ASSERT_STATUS_OK(ii42_semantic_bmp_packed_serialize(
+            &index,
+            &serialized,
+            &serialized_size
+        ));
+        sizes[precision_index] = serialized_size;
+        ASSERT_STATUS_OK(ii42_semantic_bmp_packed_disk_header_decode(
+            serialized,
+            serialized_size,
+            &header
+        ));
+        ASSERT_TRUE(header.impact_precision == precisions[precision_index]);
+        ASSERT_STATUS_OK(ii42_semantic_bmp_packed_deserialize(
+            serialized,
+            serialized_size,
+            &restored
+        ));
+        ASSERT_TRUE(restored.impact_precision == precisions[precision_index]);
+        ASSERT_TRUE(restored.posting_count == index.posting_count);
+        for (uint64_t posting_index = 0;
+             posting_index < index.posting_count;
+             posting_index++)
+        {
+            ASSERT_TRUE(index.impacts[posting_index] != 0.0f);
+            ASSERT_TRUE(fabsf(
+                restored.impacts[posting_index] - index.impacts[posting_index]
+            ) < 1e-6f);
+        }
+        ASSERT_STATUS_OK(ii42_semantic_bmp_packed_serialize(
+            &restored,
+            &reserialized,
+            &reserialized_size
+        ));
+        ASSERT_TRUE(reserialized_size == serialized_size);
+        ASSERT_TRUE(memcmp(
+            reserialized,
+            serialized,
+            serialized_size
+        ) == 0);
+        free(reserialized);
+        free(serialized);
+        ii42_semantic_bmp_packed_index_free(&restored);
+        ii42_semantic_bmp_packed_index_free(&index);
+    }
+    ASSERT_TRUE(sizes[0] > sizes[1]);
+    ASSERT_TRUE(sizes[1] > sizes[2]);
+    ASSERT_TRUE(sizes[0] - sizes[1] == 6 * sizeof(uint16_t));
+    ASSERT_TRUE(sizes[1] - sizes[2] == 6 * sizeof(uint8_t));
+
+    {
+        const uint32_t signed_ids[] = {0, 1};
+        const ii42_posting_value signed_values[] = {
+            {.impact = -0.5f},
+            {.impact = 1.0f}
+        };
+        const ii42_semantic_bmp_run signed_run = {
+            23,
+            2,
+            signed_ids,
+            signed_values,
+            NULL,
+            0,
+            64
+        };
+        ii42_semantic_bmp_packed_index index;
+
+        ii42_semantic_bmp_packed_index_init(&index);
+        ASSERT_TRUE(
+            ii42_semantic_bmp_packed_index_build_runs_with_precision(
+                64,
+                &signed_run,
+                1,
+                II42_SEMANTIC_IMPACT_PRECISION_U8,
+                &index
+            ) == II42_ERR_RANGE
+        );
+        ii42_semantic_bmp_packed_index_free(&index);
+    }
+}
+
+static void
 test_semantic_bmp_randomized_exactness(void)
 {
     enum
@@ -19387,6 +19517,7 @@ main(void)
     test_u32_saturating_add();
     test_u64_saturating_arithmetic();
     test_semantic_bmp_exact_signed_topk();
+    test_semantic_bmp_impact_precision_roundtrip();
     test_semantic_bmp_randomized_exactness();
     test_semantic_bmp_packed_adaptive_fallback();
     test_semantic_accelerator_geometric_builder();

@@ -268,6 +268,7 @@ typedef struct ii42_segment_query_bmp_term
     uint32 doc_delta_width;
     float min_impact;
     float max_impact;
+    ii42_semantic_impact_precision impact_precision;
     bool available;
 } ii42_segment_query_bmp_term;
 

@@ -21,6 +21,13 @@
 #define II42_SEMANTIC_BMP_PACKED_SUPER_REF_SIZE 16U
 #define II42_SEMANTIC_BMP_PACKED_FORMAT_VERSION 2U
 
+typedef enum ii42_semantic_impact_precision
+{
+    II42_SEMANTIC_IMPACT_PRECISION_F32 = 32,
+    II42_SEMANTIC_IMPACT_PRECISION_FP16 = 16,
+    II42_SEMANTIC_IMPACT_PRECISION_U8 = 8
+} ii42_semantic_impact_precision;
+
 typedef struct ii42_semantic_bmp_disk_header
 {
     uint32_t document_count;
@@ -205,6 +212,7 @@ typedef struct ii42_semantic_bmp_packed_disk_header
     uint64_t impacts_offset;
     uint64_t total_size;
     uint64_t checksum;
+    ii42_semantic_impact_precision impact_precision;
 } ii42_semantic_bmp_packed_disk_header;
 
 typedef struct ii42_semantic_bmp_packed_super_ref
@@ -245,6 +253,7 @@ typedef struct ii42_semantic_bmp_packed_index
     uint8_t *doc_deltas;
     uint32_t doc_delta_bytes;
     float *impacts;
+    ii42_semantic_impact_precision impact_precision;
 } ii42_semantic_bmp_packed_index;
 
 void ii42_semantic_bmp_index_init(ii42_semantic_bmp_index *index);
@@ -339,6 +348,25 @@ ii42_status ii42_semantic_bmp_impacts_decode(
     float *impacts_out
 );
 
+ii42_status ii42_semantic_bmp_packed_impact_decode(
+    const uint8_t *bytes,
+    size_t size,
+    ii42_semantic_impact_precision impact_precision,
+    float term_min_impact,
+    float term_max_impact,
+    float *impact_out
+);
+
+ii42_status ii42_semantic_bmp_packed_impacts_decode(
+    const uint8_t *bytes,
+    size_t size,
+    uint16_t impact_count,
+    ii42_semantic_impact_precision impact_precision,
+    float term_min_impact,
+    float term_max_impact,
+    float *impacts_out
+);
+
 float ii42_semantic_bmp_contribution_bound(
     float weight,
     float min_impact,
@@ -377,6 +405,18 @@ ii42_status ii42_semantic_bmp_packed_index_build_runs(
     const ii42_semantic_bmp_run *runs,
     size_t run_count,
     ii42_semantic_bmp_packed_index *index_out
+);
+
+ii42_status ii42_semantic_bmp_packed_index_build_runs_with_precision(
+    uint32_t document_count,
+    const ii42_semantic_bmp_run *runs,
+    size_t run_count,
+    ii42_semantic_impact_precision impact_precision,
+    ii42_semantic_bmp_packed_index *index_out
+);
+
+size_t ii42_semantic_bmp_impact_width(
+    ii42_semantic_impact_precision impact_precision
 );
 
 ii42_status ii42_semantic_bmp_packed_index_validate(

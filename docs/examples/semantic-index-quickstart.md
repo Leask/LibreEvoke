@@ -64,7 +64,11 @@ selects the qualified approximate fast profile:
 ```sql
 CREATE INDEX docs_search_fast_idx
 ON docs USING ii42 (body)
-WITH (sae = true, semantic_alpha_mass = 0.50);
+WITH (
+    sae = true,
+    semantic_impact_precision = 'u8',
+    semantic_alpha_mass = 0.50
+);
 ```
 
 This profile preserves lexical postings but retains only the shortest
@@ -72,6 +76,11 @@ descending semantic-impact prefix reaching half of each field's positive
 semantic mass. It can change ranking and recall, so validate it against the
 target corpus. The option belongs to the physical generation; changing it
 requires `REINDEX`.
+
+The precision and alpha controls are independent approximations. Use `f32`,
+`fp16`, or `u8` for semantic posting impacts; `f32` remains the exact default.
+The `u8` plus `0.50` combination is the aggressive online profile and must be
+qualified against the target corpus before promotion.
 
 To encode several homogeneous text-like columns as one document, list them in
 index order:

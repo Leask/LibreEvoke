@@ -6193,10 +6193,11 @@ ii42_term_fold_semantic_bmp_build(
         target->values = &bundle->values[run->posting_offset];
         target->local_document_count = document_count;
     }
-    status = ii42_semantic_bmp_packed_index_build_runs(
+    status = ii42_semantic_bmp_packed_index_build_runs_with_precision(
         document_count,
         runs,
         semantic_run_count,
+        bundle->semantic_impact_precision,
         index_out
     );
     if (status == II42_OK)
@@ -6216,6 +6217,8 @@ ii42_term_fold_bundle_init(ii42_term_fold_bundle *bundle)
     if (bundle != NULL)
     {
         memset(bundle, 0, sizeof(*bundle));
+        bundle->semantic_impact_precision =
+            II42_SEMANTIC_IMPACT_PRECISION_F32;
     }
 }
 
@@ -6230,7 +6233,7 @@ ii42_term_fold_bundle_free(ii42_term_fold_bundle *bundle)
     free(bundle->blocks);
     free(bundle->document_slots);
     free(bundle->values);
-    memset(bundle, 0, sizeof(*bundle));
+    ii42_term_fold_bundle_init(bundle);
 }
 
 ii42_status
@@ -6249,6 +6252,9 @@ ii42_term_fold_bundle_validate(const ii42_term_fold_bundle *bundle)
         bundle->owner_manifest_id == 0 ||
         bundle->run_count == 0 ||
         bundle->posting_count == 0 ||
+        ii42_semantic_bmp_impact_width(
+            bundle->semantic_impact_precision
+        ) == 0 ||
         bundle->runs == NULL ||
         bundle->document_slots == NULL ||
         bundle->values == NULL ||
@@ -8300,6 +8306,8 @@ ii42_segment_payload_init(ii42_segment_payload *payload)
     if (payload != NULL)
     {
         memset(payload, 0, sizeof(*payload));
+        payload->semantic_impact_precision =
+            II42_SEMANTIC_IMPACT_PRECISION_F32;
     }
 }
 
@@ -8318,7 +8326,7 @@ ii42_segment_payload_free(ii42_segment_payload *payload)
     free(payload->versions);
     free(payload->retirements);
     free(payload->semantic_states);
-    memset(payload, 0, sizeof(*payload));
+    ii42_segment_payload_init(payload);
 }
 
 static uint64_t
@@ -10090,6 +10098,9 @@ ii42_segment_payload_validate(
     ii42_status status;
 
     if (payload == NULL || manifest == NULL || segment == NULL ||
+        ii42_semantic_bmp_impact_width(
+            payload->semantic_impact_precision
+        ) == 0 ||
         (payload->flags & ~II42_SEGMENT_PAYLOAD_KNOWN_FLAGS) != 0 ||
         payload->vocab_size > manifest->vocab_size ||
         payload->version_count != segment->document_count ||
@@ -11391,10 +11402,11 @@ ii42_segment_payload_semantic_bmp_build(
         destination->document_id_base = payload->document_id_base;
         destination->local_document_count = payload->local_document_count;
     }
-    status = ii42_semantic_bmp_packed_index_build_runs(
+    status = ii42_semantic_bmp_packed_index_build_runs_with_precision(
         (uint32_t) manifest->document_slot_count,
         runs,
         semantic_run_count,
+        payload->semantic_impact_precision,
         bmp_out
     );
     free(runs);
@@ -12252,6 +12264,8 @@ ii42_segment_payload_deserialize(
             status = II42_ERR_FORMAT;
             goto cleanup;
         }
+        payload.semantic_impact_precision =
+            semantic_bmp.impact_precision;
     }
 
     for (uint32_t run_index = 0;

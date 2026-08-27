@@ -62,4 +62,8 @@ def test_alpha_mass_has_a_lifecycle_gate() -> None:
     assert 'run_semantic_alpha_contract_audit(' in LIFECYCLE_SOURCE
     assert "'semantic_alpha_mass_is_generation_bound'" in LIFECYCLE_SOURCE
     assert 'does not match the configured index contract' in SQL_SOURCE
-    assert 'runtime_precision, semantic_alpha_mass' in SQL_SOURCE
+    assert (
+        'runtime_precision, semantic_impact_precision, '
+        in SQL_SOURCE
+    )
+    assert 'semantic_alpha_mass, the default' in SQL_SOURCE

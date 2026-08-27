@@ -17,6 +17,7 @@
 #include "utils/rel.h"
 
 #include "ii42_core.h"
+#include "ii42_am_options.h"
 #include "ii42_block_ranges.h"
 #include "ii42_document_cow.h"
 #include "ii42_document_tid_lookup.h"
@@ -5137,6 +5138,7 @@ ii42_segment_pages_load_query_bmp_term(
             term_out->doc_delta_width = term.doc_delta_width;
             term_out->min_impact = term.min_impact;
             term_out->max_impact = term.max_impact;
+            term_out->impact_precision = header.impact_precision;
             {
                 uint8 super_bytes[
                     II42_SEMANTIC_BMP_PACKED_SUPER_REF_SIZE
@@ -6393,6 +6395,7 @@ ii42_segment_pages_accumulate_query_semantic_stream_window(
     uint64 delta_byte_count;
     uint64 first_impact;
     uint64 impact_byte_offset;
+    size_t impact_width;
     uint32 document_slot;
     uint32 posting_count;
 
@@ -6484,8 +6487,11 @@ ii42_segment_pages_accumulate_query_semantic_stream_window(
         );
     }
     first_impact = bmp->first_impact + first_posting_index;
-    if (first_impact > UINT64_MAX / sizeof(uint32) ||
-        bmp->impacts_offset > SIZE_MAX - first_impact * sizeof(uint32))
+    impact_width = ii42_semantic_bmp_impact_width(
+        bmp->impact_precision
+    );
+    if (impact_width == 0 || first_impact > UINT64_MAX / impact_width ||
+        bmp->impacts_offset > SIZE_MAX - first_impact * impact_width)
     {
         ii42_segment_pages_report_codec_error(
             "packed semantic score impact range",
@@ -6493,13 +6499,13 @@ ii42_segment_pages_accumulate_query_semantic_stream_window(
         );
     }
     impact_byte_offset = bmp->impacts_offset +
-        first_impact * sizeof(uint32);
+        first_impact * impact_width;
     ii42_segment_pages_read_query_range(
         index_relation,
         context,
         &run->ref,
         (Size) impact_byte_offset,
-        (Size) posting_count * sizeof(uint32),
+        (Size) posting_count * impact_width,
         impact_scratch
     );
 
@@ -6507,7 +6513,6 @@ ii42_segment_pages_accumulate_query_semantic_stream_window(
          posting_index < posting_count;
          posting_index++)
     {
-        uint32 impact_bits;
         float impact;
 
         if (!(first_posting_index == 0 && posting_index == 0))
@@ -6539,10 +6544,24 @@ ii42_segment_pages_accumulate_query_semantic_stream_window(
                 II42_ERR_FORMAT
             );
         }
-        impact_bits = ii42_segment_pages_read_u32_le(
-            impact_scratch + (Size) posting_index * sizeof(uint32)
-        );
-        memcpy(&impact, &impact_bits, sizeof(impact));
+        {
+            ii42_status status = ii42_semantic_bmp_packed_impact_decode(
+                impact_scratch + (Size) posting_index * impact_width,
+                (Size) (posting_count - posting_index) * impact_width,
+                bmp->impact_precision,
+                bmp->min_impact,
+                bmp->max_impact,
+                &impact
+            );
+
+            if (status != II42_OK)
+            {
+                ii42_segment_pages_report_codec_error(
+                    "packed semantic score impact stream",
+                    status
+                );
+            }
+        }
         if (!isfinite(impact) || impact == 0.0f)
         {
             ii42_segment_pages_report_codec_error(
@@ -6733,7 +6752,19 @@ ii42_segment_pages_load_query_term_posting_stream_window(
     {
         uint64 first_impact;
         uint64 impact_byte_offset;
-        Size impact_bytes = (Size) posting_count * sizeof(uint32);
+        size_t impact_width = ii42_semantic_bmp_impact_width(
+            bmp->impact_precision
+        );
+        Size impact_bytes;
+
+        if (impact_width == 0 || posting_count > SIZE_MAX / impact_width)
+        {
+            ii42_segment_pages_report_codec_error(
+                "packed semantic impact stream precision",
+                II42_ERR_FORMAT
+            );
+        }
+        impact_bytes = (Size) posting_count * impact_width;
 
         if (bmp->first_impact > UINT64_MAX - first_posting_index)
         {
@@ -6743,9 +6774,9 @@ ii42_segment_pages_load_query_term_posting_stream_window(
             );
         }
         first_impact = bmp->first_impact + first_posting_index;
-        if (first_impact > UINT64_MAX / sizeof(uint32) ||
+        if (first_impact > UINT64_MAX / impact_width ||
             bmp->impacts_offset > SIZE_MAX -
-                first_impact * sizeof(uint32))
+                first_impact * impact_width)
         {
             ii42_segment_pages_report_codec_error(
                 "packed semantic impact stream range",
@@ -6753,7 +6784,7 @@ ii42_segment_pages_load_query_term_posting_stream_window(
             );
         }
         impact_byte_offset = bmp->impacts_offset +
-            first_impact * sizeof(uint32);
+            first_impact * impact_width;
         ii42_segment_pages_read_query_range(
             index_relation,
             context,
@@ -6762,27 +6793,58 @@ ii42_segment_pages_load_query_term_posting_stream_window(
             impact_bytes,
             (uint8 *) values_out
         );
-        for (uint32 posting_index = 0;
-             posting_index < posting_count;
-             posting_index++)
+        if (bmp->impact_precision == II42_SEMANTIC_IMPACT_PRECISION_F32)
         {
-            uint8 *impact_bytes_at = (uint8 *) values_out +
-                (Size) posting_index * sizeof(uint32);
-            uint32 impact_bits =
-                ii42_segment_pages_read_u32_le(impact_bytes_at);
-
-            memcpy(
-                &values_out[posting_index].impact,
-                &impact_bits,
-                sizeof(impact_bits)
-            );
-            if (!isfinite(values_out[posting_index].impact) ||
-                values_out[posting_index].impact == 0.0f)
+            for (uint32 posting_index = 0;
+                 posting_index < posting_count;
+                 posting_index++)
             {
-                ii42_segment_pages_report_codec_error(
-                    "packed semantic impact stream",
-                    II42_ERR_FORMAT
+                uint8 *impact_bytes_at = (uint8 *) values_out +
+                    (Size) posting_index * impact_width;
+                uint32 impact_bits =
+                    ii42_segment_pages_read_u32_le(impact_bytes_at);
+
+                memcpy(
+                    &values_out[posting_index].impact,
+                    &impact_bits,
+                    sizeof(impact_bits)
                 );
+                if (!isfinite(values_out[posting_index].impact) ||
+                    values_out[posting_index].impact == 0.0f)
+                {
+                    ii42_segment_pages_report_codec_error(
+                        "packed semantic impact stream",
+                        II42_ERR_FORMAT
+                    );
+                }
+            }
+        }
+        else
+        {
+            uint8 *encoded = (uint8 *) values_out;
+
+            for (uint32 posting_index = posting_count;
+                 posting_index > 0;
+                 posting_index--)
+            {
+                uint32 position = posting_index - 1;
+                ii42_status status =
+                    ii42_semantic_bmp_packed_impact_decode(
+                        encoded + (Size) position * impact_width,
+                        impact_bytes - (Size) position * impact_width,
+                        bmp->impact_precision,
+                        bmp->min_impact,
+                        bmp->max_impact,
+                        &values_out[position].impact
+                    );
+
+                if (status != II42_OK)
+                {
+                    ii42_segment_pages_report_codec_error(
+                        "packed semantic impact stream",
+                        status
+                    );
+                }
             }
         }
     }
@@ -7287,6 +7349,7 @@ ii42_segment_pages_load_query_bmp_cached_record(
     const ii42_segment_query_bmp_term *bmp;
     uint8 ref_bytes[16 * II42_SEMANTIC_BMP_PACKED_REF_SIZE];
     uint8 impact_bytes[16 * sizeof(uint32)];
+    size_t impact_width;
     ii42_status status;
 
     if (index_relation == NULL || context == NULL || plan == NULL ||
@@ -7297,8 +7360,12 @@ ii42_segment_pages_load_query_bmp_cached_record(
     }
     run = &plan->runs[run_index];
     bmp = &run->semantic_bmp;
+    impact_width = ii42_semantic_bmp_impact_width(
+        bmp->impact_precision
+    );
     if (run->kind != II42_POSTING_EXTENT_SEMANTIC_IMPACT ||
         !bmp->available || block_id >= bmp->block_count ||
+        impact_width == 0 ||
         super_ref->superblock_id != (block_id >> UINT32_C(4)) ||
         super_ref->first_ref < bmp->first_ref ||
         super_ref->ref_count > bmp->ref_count -
@@ -7364,14 +7431,17 @@ ii42_segment_pages_load_query_bmp_cached_record(
             context,
             &run->ref,
             (Size) (bmp->impacts_offset +
-                (uint64) record_out->first_impact * sizeof(uint32)),
-            (Size) impact_count * sizeof(uint32),
+                (uint64) record_out->first_impact * impact_width),
+            (Size) impact_count * impact_width,
             impact_bytes
         );
-        status = ii42_semantic_bmp_impacts_decode(
+        status = ii42_semantic_bmp_packed_impacts_decode(
             impact_bytes,
-            (Size) impact_count * sizeof(uint32),
+            (Size) impact_count * impact_width,
             impact_count,
+            bmp->impact_precision,
+            bmp->min_impact,
+            bmp->max_impact,
             impacts_out
         );
         if (status != II42_OK)
@@ -7404,6 +7474,7 @@ ii42_segment_pages_load_query_bmp_record(
     uint8 impact_bytes[16 * sizeof(uint32)];
     uint32 low;
     uint32 high;
+    size_t impact_width;
     ii42_status status;
 
     if (index_relation == NULL || context == NULL || plan == NULL ||
@@ -7414,8 +7485,12 @@ ii42_segment_pages_load_query_bmp_record(
     }
     run = &plan->runs[run_index];
     bmp = &run->semantic_bmp;
+    impact_width = ii42_semantic_bmp_impact_width(
+        bmp->impact_precision
+    );
     if (run->kind != II42_POSTING_EXTENT_SEMANTIC_IMPACT ||
-        !bmp->available || block_id >= bmp->block_count)
+        !bmp->available || block_id >= bmp->block_count ||
+        impact_width == 0)
     {
         return false;
     }
@@ -7515,14 +7590,17 @@ ii42_segment_pages_load_query_bmp_record(
             context,
             &run->ref,
             (Size) (bmp->impacts_offset +
-                (uint64) record_out->first_impact * sizeof(uint32)),
-            (Size) impact_count * sizeof(uint32),
+                (uint64) record_out->first_impact * impact_width),
+            (Size) impact_count * impact_width,
             impact_bytes
         );
-        status = ii42_semantic_bmp_impacts_decode(
+        status = ii42_semantic_bmp_packed_impacts_decode(
             impact_bytes,
-            (Size) impact_count * sizeof(uint32),
+            (Size) impact_count * impact_width,
             impact_count,
+            bmp->impact_precision,
+            bmp->min_impact,
+            bmp->max_impact,
             impacts_out
         );
         if (status != II42_OK)
@@ -16167,13 +16245,17 @@ ii42_segment_pages_write_payload(
     ii42_segment_page_reuse_arena *reuse_arena
 )
 {
+    ii42_segment_payload encoded_payload;
     ii42_segment_object_ref ref;
     size_t size = 0;
     uint64 checksum = 0;
     ii42_status status;
 
+    encoded_payload = *payload;
+    encoded_payload.semantic_impact_precision =
+        ii42_am_get_semantic_impact_precision(index_relation);
     status = ii42_segment_payload_serialize(
-        payload,
+        &encoded_payload,
         manifest,
         descriptor,
         &cleanup->serialized_bytes,
@@ -16370,6 +16452,7 @@ ii42_segment_pages_write_initial_fold_bundle(
     ii42_segment_bundle_write_cleanup *cleanup
 )
 {
+    ii42_term_fold_bundle encoded_bundle;
     ii42_segment_object_ref ref;
     uint64 checksum = 0;
     size_t size = 0;
@@ -16382,9 +16465,12 @@ ii42_segment_pages_write_initial_fold_bundle(
     {
         ereport(ERROR, (errmsg("invalid ii42 initial fold bundle")));
     }
+    encoded_bundle = *bundle;
+    encoded_bundle.semantic_impact_precision =
+        ii42_am_get_semantic_impact_precision(index_relation);
     memset(&ref, 0, sizeof(ref));
     status = ii42_term_fold_bundle_serialize(
-        bundle,
+        &encoded_bundle,
         &cleanup->serialized_bytes,
         &size,
         &checksum
@@ -21313,8 +21399,12 @@ ii42_segment_pages_write_cow_term_fold(
 
     PG_TRY();
     {
+        ii42_term_fold_bundle encoded_fold = *fold_bundle;
+
+        encoded_fold.semantic_impact_precision =
+            ii42_am_get_semantic_impact_precision(index_relation);
         status = ii42_term_fold_bundle_serialize(
-            fold_bundle,
+            &encoded_fold,
             &cleanup->serialized_bytes,
             &fold_size,
             &fold_checksum

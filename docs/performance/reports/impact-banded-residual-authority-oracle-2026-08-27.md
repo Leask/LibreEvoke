@@ -150,9 +150,11 @@ scale ladder stops here.
 ## Precision and Storage
 
 The source matrices are already float32. The f32 codec is therefore exact for
-the current authority. fp16 and per-term u8 were also evaluated as the sole
-scoring authority, not as conservative guidance followed by hidden f32
-rescoring.
+the current authority. fp16 and per-term u8 were initially evaluated as the
+sole scoring authority, not as conservative guidance followed by hidden f32
+rescoring. Product qualification subsequently replaced per-term u8 with a
+fixed global `[0, 2.0]` scale because per-term scales change when COW segments
+are merged and therefore cannot preserve scores across the lifecycle.
 
 | Surface | Current packed | f32 block64 | fp16 block64 | u8 block64 |
 | --- | ---: | ---: | ---: | ---: |
@@ -181,7 +183,8 @@ replaces the exact f32 default from this oracle alone.
 | --- | --- | ---: | ---: | --- |
 | Exact | f32 block64 | 44.97%-50.62% | 1.00000 | default correctness anchor |
 | Balanced | fp16 block64 | 29.70%-34.96% | mean 0.99906-1.00000, min 0.99 | conservative fast profile |
-| Aggressive | per-term u8 block64 | 22.11%-27.99% | mean 0.99688-0.99786, min 0.98 | explicit quality-for-cost profile |
+| Aggressive oracle | per-term u8 block64 | 22.11%-27.99% | mean 0.99688-0.99786, min 0.98 | representation evidence only |
+| Aggressive product candidate | fixed-range u8 | pending native block64 writer | mean 0.994375-0.996997, min 0.98 | lifecycle-stable online candidate |
 
 The product control should be an immutable per-index reloption:
 
@@ -233,6 +236,31 @@ about 0.05 to 0.21 percentage points, but it requires a separate exact score
 authority. That duplicates the representation and is rejected. If u8 is
 continued, the u8 values and every forward projection must be one quantized
 authority under the same root.
+
+### Fixed-U8 Lifecycle Qualification
+
+The first per-term implementation was rejected after a settled field-aware
+`UPDATE` followed by compaction and `REINDEX` produced different scores. The
+same impact had been encoded against different term-local ranges in small COW
+segments and the rebuilt full term.
+
+The retained product mapping is value-local and generation-independent:
+
+```text
+code = clamp(round(impact / 2.0 * 255), 1, 255)
+impact = code / 255 * 2.0
+```
+
+Zero remains the absent-posting code. U8 rejects signed/nonpositive terms;
+`fp16` and `f32` remain available for custom models that need them. With
+`semantic_alpha_mass=0.50`, the fixed mapping passed all 73 lifecycle gates,
+including COW publication, compaction, fold, crash recovery, restart, and
+settled score identity after `REINDEX`. Relative to f32, O@100 mean/min was
+`0.996997/0.98` on all 323 NFCorpus queries, `0.994375/0.98` on 32 FiQA
+queries, `0.995625/0.98` on 32 TREC-COVID queries, and `0.994375/0.98` on 32
+Touche queries. This qualifies the quantizer under the accepted minimum-overlap
+contract, not the native block64 executor; online rebuild remains blocked until
+the latter passes the same lifecycle and same-binary performance gates.
 
 ## Rejected Variants
 

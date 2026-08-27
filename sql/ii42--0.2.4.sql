@@ -3653,6 +3653,7 @@ DECLARE
     consistency text;
     runtime_precision text := 'fp16';
     runtime_precision_source text := 'default';
+    semantic_impact_precision text := 'f32';
     semantic_alpha_mass double precision := 1.0;
     runtime_signature text;
 BEGIN
@@ -3698,6 +3699,10 @@ BEGIN
         WHEN option_map ? 'runtime_precision' THEN 'index'
         ELSE 'default'
     END;
+    semantic_impact_precision := lower(COALESCE(
+        NULLIF(option_map->>'semantic_impact_precision', ''),
+        'f32'
+    ));
     semantic_alpha_mass := COALESCE(
         NULLIF(option_map->>'semantic_alpha_mass', '')::double precision,
         1.0
@@ -3706,6 +3711,12 @@ BEGIN
         semantic_configuration_error := format(
             'unsupported runtime_precision: %s',
             runtime_precision
+        );
+    END IF;
+    IF semantic_impact_precision NOT IN ('f32', 'fp16', 'u8') THEN
+        semantic_configuration_error := format(
+            'unsupported semantic_impact_precision: %s',
+            semantic_impact_precision
         );
     END IF;
     configured_model_path := NULLIF(option_map->>'model_path', '');
@@ -3821,6 +3832,7 @@ BEGIN
         'model_path_source', model_path_source,
         'runtime_precision', runtime_precision,
         'runtime_precision_source', runtime_precision_source,
+        'semantic_impact_precision', semantic_impact_precision,
         'semantic_alpha_mass', semantic_alpha_mass,
         'semantic_accuracy_profile', CASE
             WHEN semantic_alpha_mass = 1.0 THEN 'exact'
@@ -4048,7 +4060,8 @@ BEGIN
             ),
             HINT =
                 'REINDEX the ii42 index after changing model_path, '
-                || 'runtime_precision, semantic_alpha_mass, the default '
+                || 'runtime_precision, semantic_impact_precision, '
+                || 'semantic_alpha_mass, the default '
                 || 'model checkout, or any model artifact.';
     END IF;
 
@@ -4268,7 +4281,8 @@ BEGIN
             ),
             HINT =
                 'REINDEX the ii42 index after changing model_path, '
-                || 'runtime_precision, semantic_alpha_mass, the default '
+                || 'runtime_precision, semantic_impact_precision, '
+                || 'semantic_alpha_mass, the default '
                 || 'model checkout, or any model artifact.';
     END IF;
 

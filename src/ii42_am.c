@@ -5590,6 +5590,10 @@ ii42_am_runtime_signature_for_contract(
     {
         double semantic_alpha_mass =
             ii42_am_semantic_alpha_mass(indexRelation);
+        ii42_semantic_impact_precision impact_precision =
+            ii42_am_get_semantic_impact_precision(indexRelation);
+        const char *impact_precision_name =
+            ii42_am_semantic_impact_precision_name(impact_precision);
 
         ii42_checkout_signature(model_path, checkout_signature);
         ii42_am_append_contract_string(
@@ -5617,6 +5621,14 @@ ii42_am_runtime_signature_for_contract(
             "runtime_precision",
             runtime_precision
         );
+        if (impact_precision != II42_SEMANTIC_IMPACT_PRECISION_F32)
+        {
+            ii42_am_append_contract_string(
+                &contract,
+                "semantic_impact_precision",
+                impact_precision_name
+            );
+        }
         if (semantic_alpha_mass < 1.0)
         {
             memcpy(

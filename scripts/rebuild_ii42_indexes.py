@@ -73,6 +73,7 @@ SEMANTIC_KEEP_KEYS = {
     'text_stem_english',
     'text_fold_diacritics',
     'field_aware',
+    'semantic_impact_precision',
     'semantic_alpha_mass',
     'model',
     'model_path',
@@ -525,12 +526,26 @@ def index_options(indexdef):
     return options
 
 
-def reloptions_sql(idx, semantic, runtime_precision):
+def reloptions_sql(
+    idx,
+    semantic,
+    runtime_precision,
+    semantic_impact_precision=None,
+    semantic_alpha_mass=None,
+):
     original = index_options(idx.get('indexdef') or '')
     if semantic:
         options = []
         for key, value in original.items():
             if key in RESET_LEXICAL_ONLY_KEYS or key in SEMANTIC_FORCED_KEYS:
+                continue
+            if semantic_impact_precision is not None and (
+                key == 'semantic_impact_precision'
+            ):
+                continue
+            if semantic_alpha_mass is not None and (
+                key == 'semantic_alpha_mass'
+            ):
                 continue
             if key in SEMANTIC_KEEP_KEYS:
                 options.append(f'{key} = {value}')
@@ -541,6 +556,15 @@ def reloptions_sql(idx, semantic, runtime_precision):
                 f"runtime_precision = '{runtime_precision}'",
             ]
         )
+        if semantic_impact_precision is not None:
+            options.append(
+                'semantic_impact_precision = '
+                f"'{semantic_impact_precision}'"
+            )
+        if semantic_alpha_mass is not None:
+            options.append(
+                f'semantic_alpha_mass = {semantic_alpha_mass:.17g}'
+            )
         return 'WITH (' + ', '.join(options) + ')'
 
     kept = []
@@ -659,7 +683,14 @@ def keydefs_for(idx, action):
     return keydefs
 
 
-def create_index_sql(idx, name, action, runtime_precision):
+def create_index_sql(
+    idx,
+    name,
+    action,
+    runtime_precision,
+    semantic_impact_precision=None,
+    semantic_alpha_mass=None,
+):
     semantic = action in SEMANTIC_ACTIONS
     keydefs = keydefs_for(idx, action)
     if not keydefs:
@@ -668,6 +699,8 @@ def create_index_sql(idx, name, action, runtime_precision):
         idx,
         semantic=semantic,
         runtime_precision=runtime_precision,
+        semantic_impact_precision=semantic_impact_precision,
+        semantic_alpha_mass=semantic_alpha_mass,
     )
     table_name = qname(idx['table_schema_name'], idx['table_name'])
     index_name = quote_ident(name)
@@ -1074,7 +1107,14 @@ def current_generation_ready(db, idx):
     return out == 't'
 
 
-def target_index_ready(db, idx, action, runtime_precision):
+def target_index_ready(
+    db,
+    idx,
+    action,
+    runtime_precision,
+    semantic_impact_precision=None,
+    semantic_alpha_mass=None,
+):
     semantic = action in SEMANTIC_ACTIONS
     if not semantic:
         return False
@@ -1082,6 +1122,23 @@ def target_index_ready(db, idx, action, runtime_precision):
     schema_literal = sql_literal(idx['schema_name'])
     index_literal = sql_literal(idx['index_name'])
     precision_literal = sql_literal(runtime_precision)
+    impact_condition = ''
+    alpha_condition = ''
+    if semantic_impact_precision is not None:
+        impact_literal = sql_literal(semantic_impact_precision)
+        impact_condition = (
+            " AND COALESCE((SELECT split_part(option, '=', 2) "
+            "FROM unnest(COALESCE(c.reloptions, ARRAY[]::text[])) option "
+            "WHERE option LIKE 'semantic_impact_precision=%' LIMIT 1), "
+            f"'f32') = {impact_literal}"
+        )
+    if semantic_alpha_mass is not None:
+        alpha_condition = (
+            " AND COALESCE((SELECT split_part(option, '=', 2)::float8 "
+            "FROM unnest(COALESCE(c.reloptions, ARRAY[]::text[])) option "
+            "WHERE option LIKE 'semantic_alpha_mass=%' LIMIT 1), 1.0) "
+            f"= {semantic_alpha_mass:.17g}::float8"
+        )
     sql = (
         "SELECT COALESCE(bool_or("
         "am.amname = 'ii42' AND i.indisvalid AND i.indisready "
@@ -1091,6 +1148,7 @@ def target_index_ready(db, idx, action, runtime_precision):
         "FROM unnest(COALESCE(c.reloptions, ARRAY[]::text[])) option "
         "WHERE option LIKE 'runtime_precision=%' LIMIT 1"
         f"), 'fp16') = {precision_literal}"
+        f"{impact_condition}{alpha_condition}"
         "), false) "
         "FROM pg_class c "
         "JOIN pg_namespace n ON n.oid = c.relnamespace "
@@ -1116,6 +1174,8 @@ def rebuild_index(
     had_ii42_refresh,
     log_path,
     runtime_precision,
+    semantic_impact_precision=None,
+    semantic_alpha_mass=None,
 ):
     if not table_exists(db, idx):
         log_event(
@@ -1129,7 +1189,14 @@ def rebuild_index(
         )
         return 'skipped'
 
-    if target_index_ready(db, idx, action, runtime_precision):
+    if target_index_ready(
+        db,
+        idx,
+        action,
+        runtime_precision,
+        semantic_impact_precision,
+        semantic_alpha_mass,
+    ):
         log_event(
             log_path,
             {
@@ -1164,7 +1231,17 @@ def rebuild_index(
         },
     )
     start = time.monotonic()
-    psql(db, create_index_sql(idx, create_name, action, runtime_precision))
+    psql(
+        db,
+        create_index_sql(
+            idx,
+            create_name,
+            action,
+            runtime_precision,
+            semantic_impact_precision,
+            semantic_alpha_mass,
+        ),
+    )
     validate_index(db, idx, create_name)
     if not direct_create and old_exists:
         psql(
@@ -1377,6 +1454,8 @@ def process_database(db, indexes, args, log_path):
                     args.refresh_extension,
                     log_path,
                     args.runtime_precision,
+                    args.semantic_impact_precision,
+                    args.semantic_alpha_mass,
                 )
                 done += int(result == 'done')
                 skipped += int(result == 'skipped')
@@ -1513,11 +1592,31 @@ def main():
         default='fp16',
         help='Runtime precision for rebuilt semantic SAE indexes.',
     )
+    parser.add_argument(
+        '--semantic-impact-precision',
+        choices=('f32', 'fp16', 'u8'),
+        help=(
+            'Override stored semantic impact precision for rebuilt SAE '
+            'indexes; omit to preserve each index setting.'
+        ),
+    )
+    parser.add_argument(
+        '--semantic-alpha-mass',
+        type=float,
+        help=(
+            'Override retained semantic impact mass for rebuilt SAE '
+            'indexes; omit to preserve each index setting.'
+        ),
+    )
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--refresh-extension', action='store_true')
     parser.add_argument('--stop-on-error', action='store_true')
     parser.add_argument('--log', type=Path)
     args = parser.parse_args()
+    if args.semantic_alpha_mass is not None and not (
+        0.01 <= args.semantic_alpha_mass <= 1.0
+    ):
+        parser.error('--semantic-alpha-mass must be between 0.01 and 1.0')
     args.skip_db_patterns = compile_patterns(args.skip_db)
     args.skip_index_patterns = compile_patterns(args.skip_index)
 

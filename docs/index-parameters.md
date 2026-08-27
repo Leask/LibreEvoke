@@ -53,6 +53,7 @@ normalization and atom generation still come from the checkout.
 | --- | --- | --- |
 | `model_path` | unset; server override, then bundled milestone | Server-local checkout path override. |
 | `runtime_precision` | `fp16` | Runtime precision for both index-time document encoding and query-time text encoding. Values: `fp16`, `fp32`. |
+| `semantic_impact_precision` | `f32` | Physical precision of semantic impacts in the packed posting authority. Values: `f32`, `fp16`, `u8`. |
 | `semantic_alpha_mass` | `1.0` | Per-field fraction of positive semantic impact mass retained after the normal semantic budget. `1.0` is the exact product default; values below `1.0` select an approximate, smaller posting profile. |
 | `model` | Manifest value | Optional model-id assertion. |
 | `atom_space` | Manifest value | Optional atom-space assertion. |
@@ -72,6 +73,21 @@ not query-ready until `REINDEX` publishes a generation built entirely with the
 new value. Initial build and eventual semantic completion use the same
 per-index value, including field-aware indexes where pruning is applied
 independently to each field.
+
+`semantic_impact_precision` controls stored posting impacts, not model
+inference. `f32` is the exact storage default and `fp16` is the conservative
+approximate profile. `u8` is the aggressive positive-impact profile: it uses
+one fixed `[0, 2.0]` scale for the P2 authority, reserves zero for an absent
+posting, and saturates larger values. The fixed scale makes the encoding
+stable across COW publication, compaction, folds, and a full `REINDEX`.
+Custom models with signed impacts or a wider output range must use `fp16` or
+`f32`.
+
+All three precisions use the same root, worker, CRUD, and reclamation
+lifecycle. The current authority uses its fixed product block geometry; the
+separate 64-document impact-frontier research format is not implied by this
+option. Changing the precision invalidates the current generation until
+`REINDEX` publishes one root entirely in the selected format.
 
 `runtime_precision` is part of the semantic runtime signature. Changing it
 requires `REINDEX`, and the runtime rejects responses that do not report the
@@ -103,6 +119,7 @@ CREATE INDEX docs_semantic_fast_idx
 ON docs USING ii42 (body)
 WITH (
     sae = true,
+    semantic_impact_precision = 'u8',
     semantic_alpha_mass = 0.50
 );
 ```

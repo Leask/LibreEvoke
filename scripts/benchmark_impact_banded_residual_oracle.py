@@ -198,6 +198,14 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        '--include-fixed-u8-authority',
+        action='store_true',
+        help=(
+            'Also measure the lifecycle-stable positive fixed-range u8 '
+            'authority used by the product precision slice.'
+        ),
+    )
+    parser.add_argument(
         '--include-document-order',
         action='store_true',
         help=(
@@ -323,6 +331,19 @@ def quantize_impacts_nearest(
     return codes.astype(np.float64, copy=False) * scale
 
 
+def quantize_impacts_fixed_u8(impacts: np.ndarray) -> np.ndarray:
+    """Quantize positive P2 impacts with a fixed 2.0 global range."""
+
+    values = impacts.astype(np.float64, copy=False)
+    if values.size == 0:
+        return values
+    if not np.all(np.isfinite(values)) or np.any(values <= 0.0):
+        raise ValueError('fixed u8 requires finite positive impacts')
+    codes = np.rint(values * 255.0 / 2.0)
+    codes = np.clip(codes, 1, 255)
+    return codes.astype(np.float64, copy=False) * (2.0 / 255.0)
+
+
 def sole_authority_scores(
     columns: sparse.csc_matrix,
     query_ids: np.ndarray,
@@ -335,6 +356,21 @@ def sole_authority_scores(
     for term_id, query_weight in zip(query_ids, query_weights, strict=True):
         postings = load_posting(columns, int(term_id))
         quantized = quantize_impacts_nearest(postings.impacts, bits)
+        scores[postings.documents] += float(query_weight) * quantized
+    return scores
+
+
+def sole_fixed_u8_authority_scores(
+    columns: sparse.csc_matrix,
+    query_ids: np.ndarray,
+    query_weights: np.ndarray,
+) -> np.ndarray:
+    """Score one query using only fixed-range u8 document impacts."""
+
+    scores = np.zeros(columns.shape[0], dtype=np.float64)
+    for term_id, query_weight in zip(query_ids, query_weights, strict=True):
+        postings = load_posting(columns, int(term_id))
+        quantized = quantize_impacts_fixed_u8(postings.impacts)
         scores[postings.documents] += float(query_weight) * quantized
     return scores
 
@@ -1115,6 +1151,11 @@ def main() -> int:
             for bits in sole_authority_impact_bits
         },
     }
+    if args.include_fixed_u8_authority:
+        authority_values['u8_fixed'] = {
+            'overlap_at_k': [],
+            'metrics': [],
+        }
     query_rows: list[dict[str, Any]] = []
 
     def record(
@@ -1195,6 +1236,25 @@ def main() -> int:
             )
             authority_top = topk(authority_scores, args.k)
             authority = authority_values[f'i{bits}']
+            authority['overlap_at_k'].append(
+                overlap(authority_top, exact_top)
+            )
+            authority['metrics'].append(
+                metric_row(
+                    authority_top,
+                    authority_scores,
+                    document_ids,
+                    query_qrels,
+                )
+            )
+        if args.include_fixed_u8_authority:
+            authority_scores = sole_fixed_u8_authority_scores(
+                columns,
+                query.indices,
+                query.data,
+            )
+            authority_top = topk(authority_scores, args.k)
+            authority = authority_values['u8_fixed']
             authority['overlap_at_k'].append(
                 overlap(authority_top, exact_top)
             )
@@ -1468,6 +1528,7 @@ def main() -> int:
         'hierarchical_super_shifts': list(hierarchical_super_shifts),
         'frontier_impact_bits': list(frontier_impact_bits),
         'sole_authority_impact_bits': list(sole_authority_impact_bits),
+        'include_fixed_u8_authority': args.include_fixed_u8_authority,
         'publication': publication,
         'sole_authority_quality': authority_quality,
         'variants': variants,

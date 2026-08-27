@@ -6,6 +6,7 @@
 
 #include "ii42_block_ranges.h"
 #include "ii42_core.h"
+#include "ii42_semantic_bmp.h"
 
 #define II42_SEGMENT_MANIFEST_VERSION UINT16_C(13)
 #define II42_SEGMENT_MANIFEST_MAX_SEGMENTS UINT32_C(1024)
@@ -409,6 +410,7 @@ typedef struct ii42_term_fold_bundle
     ii42_posting_block_record *blocks;
     uint32_t *document_slots;
     ii42_posting_value *values;
+    ii42_semantic_impact_precision semantic_impact_precision;
 } ii42_term_fold_bundle;
 
 /*
@@ -502,6 +504,7 @@ typedef struct ii42_segment_payload
     uint32_t retirement_count;
     ii42_semantic_state_record *semantic_states;
     uint32_t semantic_state_count;
+    ii42_semantic_impact_precision semantic_impact_precision;
 } ii42_segment_payload;
 
 typedef struct ii42_segment_payload_view
