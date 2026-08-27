@@ -177,7 +177,9 @@ ii42_index_details(index_name regclass) RETURNS SETOF record
 ```
 
 - `ii42_index_options(...)` reports effective type, source shape, reloptions,
-  and semantic configuration.
+  and semantic configuration. Semantic indexes report
+  `semantic_alpha_mass` and an `exact` or `approximate`
+  `semantic_accuracy_profile`; the default alpha is `1.0`.
 - `ii42_index_status(...)` is the application readiness surface. Check
   `query_ready` and `blocker` rather than interpreting internal counters. Its
   generation projection is bounded to root metadata even on relation-sized

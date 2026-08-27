@@ -53,12 +53,26 @@ normalization and atom generation still come from the checkout.
 | --- | --- | --- |
 | `model_path` | unset; server override, then bundled milestone | Server-local checkout path override. |
 | `runtime_precision` | `fp16` | Runtime precision for both index-time document encoding and query-time text encoding. Values: `fp16`, `fp32`. |
+| `semantic_alpha_mass` | `1.0` | Per-field fraction of positive semantic impact mass retained after the normal semantic budget. `1.0` is the exact product default; values below `1.0` select an approximate, smaller posting profile. |
 | `model` | Manifest value | Optional model-id assertion. |
 | `atom_space` | Manifest value | Optional atom-space assertion. |
 | `scoring_profile` | Manifest value | Optional scoring-profile assertion. |
 
 The checkout manifest and referenced artifacts are digest-validated. Overrides
 must match the checkout; they do not create independent model registrations.
+`semantic_alpha_mass` accepts values from `0.01` through `1.0`. Only `1.0`
+and `0.50` currently have product qualification: `1.0` preserves the exact
+default, while `0.50` is an explicit fast profile that may change retrieval
+quality. Other values are expert tuning points and require workload-specific
+quality and latency validation.
+
+The alpha profile is part of the immutable index-generation contract. Set it
+when creating the index. Changing it with `ALTER INDEX` makes the current root
+not query-ready until `REINDEX` publishes a generation built entirely with the
+new value. Initial build and eventual semantic completion use the same
+per-index value, including field-aware indexes where pruning is applied
+independently to each field.
+
 `runtime_precision` is part of the semantic runtime signature. Changing it
 requires `REINDEX`, and the runtime rejects responses that do not report the
 same precision as the index contract. It does not force a specific execution
@@ -79,6 +93,17 @@ WITH (
     runtime_precision = fp16,
     model_path = '/opt/ii42/models/search-v1',
     auto_preload = 10
+);
+```
+
+An explicitly approximate fast profile can be created as follows:
+
+```sql
+CREATE INDEX docs_semantic_fast_idx
+ON docs USING ii42 (body)
+WITH (
+    sae = true,
+    semantic_alpha_mass = 0.50
 );
 ```
 

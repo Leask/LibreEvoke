@@ -32,7 +32,8 @@ def semantic_index():
             '(body) WITH (method=lucene, idf_method=lucene, k1=1.5, '
             'b=.75, delta=.5, field_aware=true, sae=true, '
             "consistency='realtime', runtime_precision='fp32', "
-            "model='milestone', scoring_profile='p2')"
+            "semantic_alpha_mass=0.5, model='milestone', "
+            "scoring_profile='p2')"
         ),
     }
 
@@ -53,6 +54,7 @@ def test_semantic_rebuild_preserves_product_reloptions():
         'b = .75',
         'delta = .5',
         'field_aware = true',
+        'semantic_alpha_mass = 0.5',
         "model = 'milestone'",
         "scoring_profile = 'p2'",
         'sae = true',

@@ -5513,6 +5513,7 @@ ii42_am_runtime_signature_for_contract(
     uint32 k1_bits;
     uint32 b_bits;
     uint32 delta_bits;
+    uint64 semantic_alpha_mass_bits;
 
     if (indexRelation == NULL || signature_out == NULL)
     {
@@ -5587,6 +5588,9 @@ ii42_am_runtime_signature_for_contract(
 
     if (sae_enabled)
     {
+        double semantic_alpha_mass =
+            ii42_am_semantic_alpha_mass(indexRelation);
+
         ii42_checkout_signature(model_path, checkout_signature);
         ii42_am_append_contract_string(
             &contract,
@@ -5613,6 +5617,19 @@ ii42_am_runtime_signature_for_contract(
             "runtime_precision",
             runtime_precision
         );
+        if (semantic_alpha_mass < 1.0)
+        {
+            memcpy(
+                &semantic_alpha_mass_bits,
+                &semantic_alpha_mass,
+                sizeof(semantic_alpha_mass_bits)
+            );
+            appendStringInfo(
+                &contract,
+                "semantic_alpha_mass=%016llx;",
+                (unsigned long long) semantic_alpha_mass_bits
+            );
+        }
     }
     if (!sae_enabled ||
         contract_version == II42_AM_GENERATION_CONTRACT_UNIFIED_VERSION)
@@ -6753,6 +6770,54 @@ ii42_am_semantic_document_keep_count(
     return requested >= (double) semantic_count
         ? semantic_count
         : (uint32) requested;
+}
+
+static uint32
+ii42_am_semantic_pair_alpha_mass_keep_count(
+    const ii42_am_semantic_pair *pairs,
+    uint32 pair_count,
+    double alpha_mass
+)
+{
+    double cumulative = 0.0;
+    double total = 0.0;
+    double target;
+
+    if (!isfinite(alpha_mass) || alpha_mass < 0.01 || alpha_mass > 1.0)
+    {
+        ereport(ERROR, (errmsg("semantic_alpha_mass is invalid")));
+    }
+    if (pair_count == 0 || alpha_mass == 1.0)
+    {
+        return pair_count;
+    }
+    if (pairs == NULL)
+    {
+        ereport(ERROR, (errmsg("semantic document postings are missing")));
+    }
+    for (uint32 index = 0; index < pair_count; index++)
+    {
+        if (!isfinite((double) pairs[index].impact) ||
+            pairs[index].impact <= 0.0f)
+        {
+            ereport(ERROR, (errmsg("semantic document impact is invalid")));
+        }
+        total += (double) pairs[index].impact;
+    }
+    if (!isfinite(total) || total <= 0.0)
+    {
+        ereport(ERROR, (errmsg("semantic document mass is invalid")));
+    }
+    target = alpha_mass * total;
+    for (uint32 index = 0; index < pair_count; index++)
+    {
+        cumulative += (double) pairs[index].impact;
+        if (cumulative >= target)
+        {
+            return index + 1;
+        }
+    }
+    return pair_count;
 }
 
 static void
@@ -9116,6 +9181,8 @@ ii42_am_semantic_merge_unified_rows(
     uint32 *unified_starts;
     uint32 unified_count = 0;
     uint64 semantic_kept_count = 0;
+    double semantic_alpha_mass =
+        ii42_am_semantic_alpha_mass(builder->index_relation);
 
     if (builder->pair_len > UINT32_MAX)
     {
@@ -9258,6 +9325,14 @@ ii42_am_semantic_merge_unified_rows(
                     ii42_am_semantic_pair_weight_cmp
                 );
             }
+            keep = Min(
+                keep,
+                ii42_am_semantic_pair_alpha_mass_keep_count(
+                    semantic_pairs + field_start,
+                    field_length,
+                    semantic_alpha_mass
+                )
+            );
             if (keep > 1)
             {
                 qsort(
@@ -20990,12 +21065,61 @@ ii42_am_convergent_semantic_atom_weight_cmp(
     return ii42_am_convergent_semantic_atom_cmp(left, right);
 }
 
+static uint32
+ii42_am_convergent_semantic_alpha_mass_keep_count(
+    const ii42_l0_semantic_atom *atoms,
+    uint32 atom_count,
+    double alpha_mass
+)
+{
+    double cumulative = 0.0;
+    double total = 0.0;
+    double target;
+
+    if (!isfinite(alpha_mass) || alpha_mass < 0.01 || alpha_mass > 1.0)
+    {
+        ereport(ERROR, (errmsg("semantic_alpha_mass is invalid")));
+    }
+    if (atom_count == 0 || alpha_mass == 1.0)
+    {
+        return atom_count;
+    }
+    if (atoms == NULL)
+    {
+        ereport(ERROR, (errmsg("semantic completion atoms are missing")));
+    }
+    for (uint32 index = 0; index < atom_count; index++)
+    {
+        if (!isfinite((double) atoms[index].impact) ||
+            atoms[index].impact <= 0.0f)
+        {
+            ereport(ERROR, (errmsg("semantic completion impact is invalid")));
+        }
+        total += (double) atoms[index].impact;
+    }
+    if (!isfinite(total) || total <= 0.0)
+    {
+        ereport(ERROR, (errmsg("semantic completion mass is invalid")));
+    }
+    target = alpha_mass * total;
+    for (uint32 index = 0; index < atom_count; index++)
+    {
+        cumulative += (double) atoms[index].impact;
+        if (cumulative >= target)
+        {
+            return index + 1;
+        }
+    }
+    return atom_count;
+}
+
 static void
 ii42_am_prune_convergent_semantic_atoms(
     ii42_l0_semantic_atom *atoms,
     uint32 *atom_count,
     uint32 lexical_atom_count,
-    double semantic_budget_ratio
+    double semantic_budget_ratio,
+    double semantic_alpha_mass
 )
 {
     uint32 keep;
@@ -21018,6 +21142,14 @@ ii42_am_prune_convergent_semantic_atoms(
             ii42_am_convergent_semantic_atom_weight_cmp
         );
     }
+    keep = Min(
+        keep,
+        ii42_am_convergent_semantic_alpha_mass_keep_count(
+            atoms,
+            *atom_count,
+            semantic_alpha_mass
+        )
+    );
     if (keep > 1)
     {
         qsort(
@@ -21139,6 +21271,8 @@ ii42_am_compile_convergent_semantic_subset(
     Datum args[2];
     char nulls[2] = {' ', ' '};
     volatile bool spi_connected = false;
+    double semantic_alpha_mass =
+        ii42_am_semantic_alpha_mass(indexRelation);
     int ret;
 
     if (row_count == 0 || rows == NULL || mutations == NULL)
@@ -21369,7 +21503,8 @@ ii42_am_compile_convergent_semantic_subset(
                     field_atoms,
                     &field_atom_count,
                     rows[row_index].lexical_field_atom_counts[field_index],
-                    cleanup->contract.semantic_budget_ratio
+                    cleanup->contract.semantic_budget_ratio,
+                    semantic_alpha_mass
                 );
                 prior_atom_count = cleanup->atom_counts[row_index];
                 if ((uint64) prior_atom_count + field_atom_count >

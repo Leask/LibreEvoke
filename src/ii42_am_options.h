@@ -83,6 +83,7 @@ int ii42_am_auto_preload_priority(Relation index_relation);
 bool ii42_am_field_aware_enabled(Relation index_relation);
 bool ii42_am_sae_enabled(Relation index_relation);
 int ii42_am_get_runtime_precision(Relation index_relation);
+double ii42_am_semantic_alpha_mass(Relation index_relation);
 const char *ii42_am_relation_model_path(Relation index_relation);
 void ii42_am_read_text_policy(
     Relation index_relation,

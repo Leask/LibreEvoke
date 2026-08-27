@@ -21,7 +21,12 @@ def test_runtime_precision_reloption_defaults_to_fp16() -> None:
     assert '{"fp16", II42_AM_RUNTIME_PRECISION_FP16}' in options_c
     assert '{"fp32", II42_AM_RUNTIME_PRECISION_FP32}' in options_c
     assert 'II42_AM_RUNTIME_PRECISION_FP16,\n        NULL,' in options_c
-    assert '"runtime_precision",\n        "model",' in options_c
+    sae_options = options_c.split(
+        'static const char *sae_option_names[] = {',
+        1,
+    )[1].split('};', 1)[0]
+    assert '"runtime_precision"' in sae_options
+    assert '"model"' in sae_options
 
 
 def test_runtime_precision_participates_in_index_contract() -> None:
