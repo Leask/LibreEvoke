@@ -101,6 +101,7 @@ add_library(
     src/ii42_semantic_accelerator_directory.c
     src/ii42_semantic_forward.c
     src/ii42_semantic_forward_bound.c
+    src/ii42_semantic_impact_frontier.c
     src/ii42_scope.c
     src/ii42_weighted_space_saving.c
     src/ii42_semantic_bmp.c

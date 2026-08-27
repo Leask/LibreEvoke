@@ -52,6 +52,7 @@ Feature-specific local checks:
 
 - [Hybrid Fusion Benchmark](reports/hybrid-fusion-benchmark.md)
 - [Convergent Query-State Matrix](reports/convergent-query-state-matrix-2026-07-31.md)
+- [Impact-Banded Residual Authority Oracle](reports/impact-banded-residual-authority-oracle-2026-08-27.md)
 
 Full raw per-task archives:
 

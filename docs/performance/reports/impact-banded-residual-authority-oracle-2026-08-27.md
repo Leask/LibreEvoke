@@ -1,0 +1,269 @@
+# Impact-Banded Residual Authority Oracle
+
+Date: 2026-08-27
+
+## Decision
+
+The representation experiment is positive, but it is not product latency
+proof.
+
+The only retained exact product candidate is:
+
+```text
+current cap-64 selected-term seed
+  -> document-order stream of 64-document residual blocks
+  -> impact-descending postings inside each block
+  -> exact block-suffix upper bounds
+  -> resolve partial candidates every 1,024 blocks
+  -> deterministic exact top-k
+```
+
+This route requires at most 65,536 pending document slots per batch and does
+not require a query-global block sort. Across full FiQA, TREC-COVID and Touche
+roots it decoded 5.01% to 25.31% of residual postings on average while
+preserving O@100 = 1.0 for every measured query. NFCorpus also remained exact,
+but its p95 decode ratio was 1.0; the route is not universally sublinear and
+must retain an exact fallback.
+
+The projected exact f32 stream occupies 44.97% to 50.62% of the current packed
+semantic authority on the four measured roots. This makes a replacement format
+plausible. It does not justify a duplicate sidecar. No installed SQL, root
+format, writer, worker, or query route changes in this branch.
+
+## Why This Is New
+
+The historical Phase 4.6 and M1569 experiments traversed one global
+impact-ordered frontier. Many active dimensions kept the global residual bound
+high, so those experiments touched most documents and were correctly rejected.
+
+The current experiment differs in four ways:
+
+1. the existing product-shaped high-DF surface first admits at most 64
+   documents per selected query term and establishes a useful exact kth score;
+2. residual postings are partitioned into disjoint document blocks;
+3. each block has its own term-local impact frontier, so a broad term cannot
+   keep unrelated document ranges alive;
+4. exact forward resolution is delayed and bounded rather than performed for
+   every first-seen document.
+
+This also follows the 2026-08-25 essential-term MaxScore result: the remaining
+problem is a skip-capable physical authority, not another planner ratio or
+route threshold.
+
+## Exactness Contract
+
+For block `b`, residual term `t`, query weight `q_t >= 0`, and the next
+unvisited impact `d_t,b,p`, define:
+
+```text
+U_b = sum_t q_t * d_t,b,p
+```
+
+Postings within each term/block slice are sorted by non-increasing impact.
+Therefore every unseen document in `b` has residual contribution no greater
+than `U_b`. A block suffix is skipped only when `U_b` is strictly below the
+visible kth score, with an explicit floating-point slack. Partial candidate
+score plus the remaining `U_b` is also a safe candidate upper bound.
+
+The proof depends on these invariants:
+
+- document and query impacts are nonnegative; signed coordinates are separate
+  positive namespaces;
+- document blocks are disjoint;
+- the cap-64 seed and every resolved candidate use the same exact score
+  authority;
+- f32 maxima are rounded upward before being used as bounds;
+- ties are ordered by document id;
+- natural document order skips an uncompetitive block with `continue`, never
+  terminates the stream with `break`.
+
+The Python harness has randomized exactness tests plus a fixed regression in
+which a low-bound block precedes a later winning block. The C research codec
+checks authority identity, block order, local-document range and uniqueness,
+finite positive impacts, non-increasing impact order, truncation and
+corruption.
+
+## Scale Ladder
+
+All promotion runs model the current product seed with
+`seed_per_selected_term=64` and place all unseeded selected and unselected
+postings in the residual frontier.
+
+| Surface | Documents | Queries | Purpose |
+| --- | ---: | ---: | --- |
+| NFCorpus | 3,633 | 323 | all-query integrity and tail fallback |
+| FiQA | 57,638 | 32 | block-size, scratch and format Pareto |
+| TREC-COVID | 171,332 | 32 | medium-root generalization |
+| Touche | 303,732 | 32 | larger, high-posting-count generalization |
+
+No Elm, Shadow, PubMed, installed extension, or active root was modified.
+
+## Exact Streaming Result
+
+`Decoded` and `Candidates` are fractions of the full exact residual union.
+`Metadata` is the mean number of query term/block directory entries. FiQA fits
+within one 1,024-block batch, so document order and upper-bound order are
+identical. TREC-COVID and Touche use the deployable document-order result.
+
+| Surface | Decoded mean | Decoded p95 | Candidates mean | Candidates p95 | Metadata | Min O@100 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| NFCorpus | 37.51% | 100.00% | 32.94% | 80.58% | 1,554 | 1.00 |
+| FiQA | 25.31% | 55.07% | 27.54% | 71.82% | 39,094 | 1.00 |
+| TREC-COVID | 18.27% | 29.62% | 52.57% | 74.74% | 101,618 | 1.00 |
+| Touche | 5.01% | 8.56% | 9.11% | 22.24% | 181,819 | 1.00 |
+
+On TREC-COVID, a query-global upper-bound sort improved decoded work from
+18.27% to 17.40% and candidates from 52.57% to 42.41%. On Touche it improved
+5.01% to 4.84% and 9.11% to 4.50%. Those gains do not justify index-sized
+query-local metadata or a global sort. Natural order remains the product
+candidate.
+
+## Block-Size Pareto
+
+FiQA used approximately equal maximum pending-document scratch for every row.
+The storage estimate includes all residual postings and the compact term/block
+directory, relative to the current packed semantic authority.
+
+| Block | Batch | Decoded | Candidates | Metadata | Exact f32 bytes/current |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 256 | 256 | 31.64% | 32.26% | 10,710 | 45.77% |
+| 128 | 512 | 28.78% | 30.25% | 20,677 | 47.21% |
+| 64 | 1,024 | 25.31% | 27.54% | 39,094 | 49.02% |
+| 32 | 2,048 | 20.96% | 23.59% | 71,613 | 51.14% |
+| 16 | 4,096 | 15.11% | 17.35% | 125,277 | 53.41% |
+| 8 | 8,192 | 8.39% | 8.87% | 206,197 | 55.62% |
+| 4 | 16,384 | 3.22% | 2.82% | 315,543 | 57.62% |
+
+Block 4 is a useful lower bound, not a product choice. A practical directory
+must expose at least one block head and its upper bound before skipping the
+tail. Below block 64, directory-head work grows faster than the remaining
+posting and candidate work falls. Block 64 is the balanced retained point.
+Testing block 2 would optimize a component that is no longer dominant, so the
+scale ladder stops here.
+
+## Precision and Storage
+
+The source matrices are already float32. The f32 codec is therefore exact for
+the current authority. fp16 and per-term u8 were also evaluated as the sole
+scoring authority, not as conservative guidance followed by hidden f32
+rescoring.
+
+| Surface | Current packed | f32 block64 | fp16 block64 | u8 block64 |
+| --- | ---: | ---: | ---: | ---: |
+| NFCorpus | 7.82 MB | 50.62% | 34.96% | 27.99% |
+| FiQA | 129.49 MB | 49.03% | 32.07% | 23.69% |
+| TREC-COVID | 314.84 MB | 44.97% | 29.70% | 22.11% |
+| Touche | 649.05 MB | 50.23% | 32.50% | 23.65% |
+
+| Surface | fp16 mean/min O@100 | fp16 delta NDCG@10 | u8 mean/min O@100 | u8 delta NDCG@10 |
+| --- | ---: | ---: | ---: | ---: |
+| NFCorpus, 323 queries | 0.99963 / 0.99 | +0.00002 | 0.99786 / 0.98 | -0.00044 |
+| FiQA, 32 queries | 1.00000 / 1.00 | +0.00000 | 0.99688 / 0.99 | -0.00009 |
+| TREC-COVID, 32 queries | 0.99906 / 0.99 | +0.00000 | 0.99719 / 0.99 | +0.00114 |
+| Touche, 32 queries | 0.99938 / 0.99 | +0.00199 | 0.99688 / 0.98 | -0.00085 |
+
+fp16 is the only approximate format strong enough to become the first native
+fast-profile candidate. u8 remains promising, but the broader roots have only
+32 measured queries and its minimum O@100 is 0.98. Neither format replaces the
+exact f32 default from this oracle alone.
+
+A conservative u8 bound sidecar was also tested. It increased work by only
+about 0.05 to 0.21 percentage points, but it requires a separate exact score
+authority. That duplicates the representation and is rejected. If u8 is
+continued, the u8 values and every forward projection must be one quantized
+authority under the same root.
+
+## Rejected Variants
+
+- Block maxima without within-block impact order decoded almost every posting.
+- Global impact order saved postings but concentrated candidates poorly and
+  remained weaker than block64 after the cap-64 seed.
+- Error ratios from 1% to 5% produced only small additional savings; they are
+  not worth a second approximation knob.
+- Coarse 256- and 1,024-document superblock directories rejected no FiQA fine
+  metadata. They increased metadata from 125,277 to 135,987 and 128,061.
+- Block 4 is the oracle minimum but not the physical minimum once directory
+  heads are charged.
+- Query-global block sorting is rejected because it creates large per-query
+  state and is not required for the retained gain.
+- A hidden sidecar product route is rejected because it would preserve both
+  packed BMP and the new impact stream without proving physical I/O savings.
+
+## Lifecycle Fit
+
+The candidate does not require encoder inference during rebuild. The current
+accelerator builder already scans quantized semantic rows and publishes
+root-derived objects. A future writer can emit block64 impact slices from that
+same pass, with no second corpus prepass and no index-sized backend state.
+
+The publication must remain under the existing root checksum, WAL, swap,
+retirement, reclamation and worker lifecycle. CRUD writes remain lexical-first;
+semantic completion publishes only changed rows, and accelerator maintenance
+converges the derived stream. Existing forward projections remain useful for
+filtered scoring and exact candidate resolution, but they must be derived from
+the same authority and cannot become a second independently versioned index.
+
+## Product Gate
+
+The next phase is one bounded product experiment, not more oracle tuning:
+
+1. define a current-only root object whose directory groups block heads
+   separately from impact tails, so scanning bounds does not page in every
+   skipped tail;
+2. generate it in the existing accelerator publication pass and retire the old
+   packed residual stream in the candidate root;
+3. add a forced, test-only document-order block64/batch1024 executor;
+4. run same-binary A/B on small lifecycle fixtures, FiQA, PubMed 500K and then
+   full PubMed;
+5. record exact ordinals and score bits, directory bytes, decoded tails,
+   resolved forward rows, physical pages and bytes, p50/p95, cancellation,
+   concurrency and RSS;
+6. promote only if both physical work and latency improve materially with no
+   exactness or lifecycle regression.
+
+Stop if the native reader still pages in most impact tails, if directory work
+dominates at full scale, if query memory grows with all term/block entries, or
+if the improvement exists only in the Python oracle. The current production
+route remains unchanged until this gate passes.
+
+## Reproduction
+
+Primary harness:
+
+```text
+scripts/benchmark_impact_banded_residual_oracle.py
+```
+
+Focused tests:
+
+```bash
+python3 -m py_compile \
+  scripts/benchmark_impact_banded_residual_oracle.py
+PYTHONPATH=scripts pytest -q \
+  tests/test_impact_banded_residual_oracle.py
+```
+
+Representative product-shaped command:
+
+```bash
+PYTHONPATH=scripts python3 \
+  scripts/benchmark_impact_banded_residual_oracle.py \
+  --dataset-root /path/to/semantic-root \
+  --output /tmp/impact-banded.json \
+  --query-limit 32 \
+  --seed-per-selected-term 64 \
+  --frontier-scope all-unseeded \
+  --block-shift 6 \
+  --error-ratio 0 \
+  --lazy-block-batch 1024 \
+  --frontier-impact-bits 32 \
+  --include-document-order \
+  --sole-authority-impact-bits 16 \
+  --sole-authority-impact-bits 8
+```
+
+Raw outputs are retained outside the repository under:
+
+```text
+/Volumes/Betty/Tmp/ii42-impact-banded-*.json
+```
