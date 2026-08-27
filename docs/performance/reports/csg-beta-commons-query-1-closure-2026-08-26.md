@@ -30,8 +30,9 @@ d7147107 Prewarm semantic filter value metadata
 ```
 
 Before this closure report, the branch was 290 commits ahead of `origin/sae`.
-The only untracked workspace files were two historical 2026-08-21 raw JSON
-files. They were not modified or adopted as current evidence:
+Two historical 2026-08-21 raw JSON files are retained with the report for
+reproducibility. They are archived observations and are not adopted as current
+evidence:
 
 ```text
 docs/performance/data/raw/commons-query-readiness-2026-08-21/
@@ -57,6 +58,17 @@ named `commons.data_pubmed__title_abstract__current_next_idx`. Five additional
 roots belong to benchmark/runtime calibration schemas. Valid and ready catalog
 bits do not prove the cold, concurrency, RSS, exactness, or package-binding
 release gates.
+
+### Post-closure stable-name update
+
+Later on 2026-08-26, after the stopped goal had been preserved, the sole
+Shadow PubMed root was renamed without rebuilding from
+`commons.data_pubmed__title_abstract__current_next_idx` to
+`commons.data_pubmed__title_abstract__field_aware_bm25_idx`. The old and new
+top-20 query signatures were both
+`84d32f56c97c96857d6e5acfe8e5555e`; the root remained valid and ready, and the
+physical standby replayed the stable name. This catalog cleanup does not alter
+the performance-stop decision or declare the remaining beta gates complete.
 
 Elm still contains three transition artifacts in addition to its stable-name
 roots:
