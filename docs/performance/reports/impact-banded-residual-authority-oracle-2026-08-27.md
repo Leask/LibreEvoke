@@ -30,6 +30,12 @@ semantic authority on the four measured roots. This makes a replacement format
 plausible. It does not justify a duplicate sidecar. No installed SQL, root
 format, writer, worker, or query route changes in this branch.
 
+The u8 result is not rejected. With a product tolerance of minimum
+O@100 >= 0.98, it is a credible explicit aggressive profile. Across the 419
+measured queries, its query-weighted mean O@100 is 0.99766. The exact f32
+authority remains the default candidate; fp16 is the conservative approximate
+candidate; u8 should proceed to native validation as an opt-in profile.
+
 ## Why This Is New
 
 The historical Phase 4.6 and M1569 experiments traversed one global
@@ -162,10 +168,39 @@ rescoring.
 | TREC-COVID, 32 queries | 0.99906 / 0.99 | +0.00000 | 0.99719 / 0.99 | +0.00114 |
 | Touche, 32 queries | 0.99938 / 0.99 | +0.00199 | 0.99688 / 0.98 | -0.00085 |
 
-fp16 is the only approximate format strong enough to become the first native
-fast-profile candidate. u8 remains promising, but the broader roots have only
-32 measured queries and its minimum O@100 is 0.98. Neither format replaces the
-exact f32 default from this oracle alone.
+fp16 is the conservative approximate format. u8 is more aggressive, but its
+observed error is small enough to be useful: across the four surfaces, macro
+delta NDCG@10 is -0.00006, MAP@100 is -0.00023, Recall@100 is +0.00018, and
+MRR@20 is +0.00010. The three broader roots have only 32 measured queries, so
+these are admission signals rather than release qualification. Neither format
+replaces the exact f32 default from this oracle alone.
+
+## Usable Profile Matrix
+
+| Profile | Authority | Size vs current packed | Observed O@100 | Intended use |
+| --- | --- | ---: | ---: | --- |
+| Exact | f32 block64 | 44.97%-50.62% | 1.00000 | default correctness anchor |
+| Balanced | fp16 block64 | 29.70%-34.96% | mean 0.99906-1.00000, min 0.99 | conservative fast profile |
+| Aggressive | per-term u8 block64 | 22.11%-27.99% | mean 0.99688-0.99786, min 0.98 | explicit quality-for-cost profile |
+
+Relative to the exact block64 stream, u8 removes approximately 44.7% to 52.9%
+of authority bytes. Relative to the current packed authority, it removes
+approximately 72.0% to 77.9%. This is potentially valuable on large roots where
+page-cache density and memory bandwidth dominate.
+
+Quantization alone does not reduce posting count, candidate count, or the
+number of high-DF blocks. Its expected physical gain comes from fewer bytes per
+decoded posting and more useful blocks per page. The block64 frontier is the
+independent mechanism that reduces decoded blocks and candidates. A native
+implementation should combine both rather than attributing frontier work
+savings to u8.
+
+The existing `semantic_alpha_mass=0.50` profile is a third, orthogonal control:
+it removes posting support and has a larger quality risk. The first native
+matrix should compare f32/fp16/u8 at alpha 1.0. Only after that result should a
+single 2x2 interaction test combine u8 with alpha 0.50; stacking two
+approximations before their errors are separated would make regressions
+unattributable.
 
 A conservative u8 bound sidecar was also tested. It increased work by only
 about 0.05 to 0.21 percentage points, but it requires a separate exact score
@@ -213,13 +248,17 @@ The next phase is one bounded product experiment, not more oracle tuning:
 2. generate it in the existing accelerator publication pass and retire the old
    packed residual stream in the candidate root;
 3. add a forced, test-only document-order block64/batch1024 executor;
-4. run same-binary A/B on small lifecycle fixtures, FiQA, PubMed 500K and then
-   full PubMed;
+4. run same-binary f32/fp16/u8 A/B on small lifecycle fixtures, FiQA, PubMed
+   500K and then full PubMed;
 5. record exact ordinals and score bits, directory bytes, decoded tails,
    resolved forward rows, physical pages and bytes, p50/p95, cancellation,
    concurrency and RSS;
-6. promote only if both physical work and latency improve materially with no
-   exactness or lifecycle regression.
+6. keep f32 as the correctness anchor; admit fp16 only if mean O@100 remains at
+   least 0.999 and minimum O@100 at least 0.99; admit u8 only if mean O@100
+   remains at least 0.995 and minimum O@100 at least 0.98 on broader validation;
+7. promote an approximate profile only if physical bytes and native p50/p95
+   improve materially without lifecycle, cancellation, concurrency, or RSS
+   regression.
 
 Stop if the native reader still pages in most impact tails, if directory work
 dominates at full scale, if query memory grows with all term/block entries, or
