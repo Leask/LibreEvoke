@@ -12,6 +12,7 @@
 #include "ii42_semantic_bmp.h"
 #include "ii42_semantic_forward.h"
 #include "ii42_semantic_forward_bound.h"
+#include "ii42_semantic_impact_frontier.h"
 #include "ii42_scope.h"
 #include "ii42_segments.h"
 #include "ii42_storage.h"
@@ -3712,6 +3713,253 @@ test_semantic_forward_adaptive_dense_lane(void)
     free(bytes);
     ii42_semantic_forward_chunk_free(&restored);
     ii42_semantic_forward_chunk_init(&chunk);
+}
+
+static void
+test_semantic_impact_frontier_roundtrip(void)
+{
+    const uint64_t authority = UINT64_C(0x123456789abcdef0);
+    const uint8_t first_documents[] = {4, 2, 9};
+    const double first_impacts[] = {1.5, 1.25, 0.5};
+    const uint8_t second_documents[] = {7, 1};
+    const double second_impacts[] = {2.0, 0.25};
+    uint64_t offsets[3] = {0};
+    uint8_t payload[64] = {0};
+    uint8_t *bytes = NULL;
+    uint8_t *mutated = NULL;
+    ii42_semantic_impact_frontier_summary summary;
+    ii42_semantic_impact_frontier_cursor cursor;
+    ii42_semantic_impact_frontier_block block;
+    size_t encoded_size = 0;
+    size_t object_size = 0;
+    size_t payload_size = 0;
+    size_t term_offset = 0;
+    size_t term_size = 0;
+    bool has_block = false;
+    uint8_t local_document = 0;
+    float impact = 0.0f;
+    float rounded = 0.0f;
+
+    ASSERT_STATUS_OK(ii42_semantic_impact_frontier_round_up(
+        1.0 + 1e-8,
+        &rounded
+    ));
+    ASSERT_TRUE((double) rounded >= 1.0 + 1e-8);
+    ASSERT_STATUS_OK(ii42_semantic_impact_frontier_encode_block(
+        payload + payload_size,
+        sizeof(payload) - payload_size,
+        1,
+        first_documents,
+        first_impacts,
+        3,
+        &encoded_size
+    ));
+    payload_size += encoded_size;
+    ASSERT_STATUS_OK(ii42_semantic_impact_frontier_encode_block(
+        payload + payload_size,
+        sizeof(payload) - payload_size,
+        3,
+        second_documents,
+        second_impacts,
+        2,
+        &encoded_size
+    ));
+    payload_size += encoded_size;
+    offsets[1] = payload_size;
+    offsets[2] = payload_size;
+
+    ASSERT_STATUS_OK(ii42_semantic_impact_frontier_shard_serialize(
+        authority,
+        2048,
+        100,
+        64,
+        2,
+        offsets,
+        payload,
+        payload_size,
+        &bytes,
+        &object_size
+    ));
+    ASSERT_STATUS_OK(ii42_semantic_impact_frontier_header_deserialize(
+        bytes,
+        II42_SEMANTIC_IMPACT_FRONTIER_HEADER_SIZE,
+        object_size,
+        authority,
+        &summary
+    ));
+    ASSERT_TRUE(summary.block_shift == 6);
+    ASSERT_TRUE(summary.document_count == 2048);
+    ASSERT_TRUE(ii42_semantic_impact_frontier_header_deserialize(
+        bytes,
+        II42_SEMANTIC_IMPACT_FRONTIER_HEADER_SIZE,
+        object_size,
+        authority + 1U,
+        &summary
+    ) == II42_ERR_FORMAT);
+    ASSERT_TRUE(ii42_semantic_impact_frontier_round_up(
+        NAN,
+        &rounded
+    ) == II42_ERR_INVALID);
+    ASSERT_STATUS_OK(ii42_semantic_impact_frontier_term_slice(
+        &summary,
+        bytes + summary.offsets_offset,
+        3U * sizeof(uint64_t),
+        64,
+        &term_offset,
+        &term_size
+    ));
+    {
+        size_t empty_offset = 0;
+        size_t empty_size = 1;
+
+        ASSERT_STATUS_OK(ii42_semantic_impact_frontier_term_slice(
+            &summary,
+            bytes + summary.offsets_offset,
+            3U * sizeof(uint64_t),
+            65,
+            &empty_offset,
+            &empty_size
+        ));
+        ASSERT_TRUE(empty_offset == summary.payload_offset + payload_size);
+        ASSERT_TRUE(empty_size == 0);
+        ASSERT_TRUE(ii42_semantic_impact_frontier_term_slice(
+            &summary,
+            bytes + summary.offsets_offset,
+            2U * sizeof(uint64_t),
+            65,
+            &empty_offset,
+            &empty_size
+        ) == II42_ERR_RANGE);
+    }
+    ASSERT_STATUS_OK(ii42_semantic_impact_frontier_cursor_init(
+        &cursor,
+        bytes + term_offset,
+        term_size,
+        8
+    ));
+    ASSERT_STATUS_OK(ii42_semantic_impact_frontier_cursor_next(
+        &cursor,
+        &block,
+        &has_block
+    ));
+    ASSERT_TRUE(has_block);
+    ASSERT_TRUE(block.block_id == 1);
+    ASSERT_TRUE(block.posting_count == 3);
+    ASSERT_STATUS_OK(ii42_semantic_impact_frontier_block_posting(
+        &block,
+        1,
+        &local_document,
+        &impact
+    ));
+    ASSERT_TRUE(local_document == 2);
+    ASSERT_TRUE(impact == 1.25f);
+    ASSERT_STATUS_OK(ii42_semantic_impact_frontier_cursor_next(
+        &cursor,
+        &block,
+        &has_block
+    ));
+    ASSERT_TRUE(has_block);
+    ASSERT_TRUE(block.block_id == 4);
+    ASSERT_TRUE(block.posting_count == 2);
+    ASSERT_STATUS_OK(ii42_semantic_impact_frontier_cursor_next(
+        &cursor,
+        &block,
+        &has_block
+    ));
+    ASSERT_TRUE(!has_block);
+
+    mutated = malloc(term_size);
+    ASSERT_TRUE(mutated != NULL);
+    memcpy(mutated, bytes + term_offset, term_size);
+    mutated[8] = UINT8_C(0x00);
+    mutated[9] = UINT8_C(0x00);
+    mutated[10] = UINT8_C(0x00);
+    mutated[11] = UINT8_C(0x40);
+    ASSERT_STATUS_OK(ii42_semantic_impact_frontier_cursor_init(
+        &cursor,
+        mutated,
+        term_size,
+        8
+    ));
+    ASSERT_TRUE(ii42_semantic_impact_frontier_cursor_next(
+        &cursor,
+        &block,
+        &has_block
+    ) == II42_ERR_FORMAT);
+
+    memcpy(mutated, bytes + term_offset, term_size);
+    mutated[ii42_semantic_impact_frontier_block_size(1, 3)] = 0;
+    ASSERT_STATUS_OK(ii42_semantic_impact_frontier_cursor_init(
+        &cursor,
+        mutated,
+        term_size,
+        8
+    ));
+    ASSERT_STATUS_OK(ii42_semantic_impact_frontier_cursor_next(
+        &cursor,
+        &block,
+        &has_block
+    ));
+    ASSERT_TRUE(ii42_semantic_impact_frontier_cursor_next(
+        &cursor,
+        &block,
+        &has_block
+    ) == II42_ERR_FORMAT);
+
+    ASSERT_STATUS_OK(ii42_semantic_impact_frontier_cursor_init(
+        &cursor,
+        bytes + term_offset,
+        term_size - 1U,
+        8
+    ));
+    ASSERT_STATUS_OK(ii42_semantic_impact_frontier_cursor_next(
+        &cursor,
+        &block,
+        &has_block
+    ));
+    ASSERT_TRUE(ii42_semantic_impact_frontier_cursor_next(
+        &cursor,
+        &block,
+        &has_block
+    ) == II42_ERR_FORMAT);
+
+    {
+        const uint8_t duplicate_documents[] = {1, 1};
+        const uint8_t out_of_range_documents[] = {64};
+        const double ordered_impacts[] = {1.0, 0.5};
+        const double unordered_impacts[] = {0.5, 1.0};
+
+        ASSERT_TRUE(ii42_semantic_impact_frontier_encode_block(
+            mutated,
+            term_size,
+            0,
+            duplicate_documents,
+            ordered_impacts,
+            2,
+            &encoded_size
+        ) == II42_ERR_INVALID);
+        ASSERT_TRUE(ii42_semantic_impact_frontier_encode_block(
+            mutated,
+            term_size,
+            0,
+            second_documents,
+            unordered_impacts,
+            2,
+            &encoded_size
+        ) == II42_ERR_INVALID);
+        ASSERT_TRUE(ii42_semantic_impact_frontier_encode_block(
+            mutated,
+            term_size,
+            0,
+            out_of_range_documents,
+            ordered_impacts,
+            1,
+            &encoded_size
+        ) == II42_ERR_INVALID);
+    }
+
+    free(mutated);
+    free(bytes);
 }
 
 static void
@@ -19161,6 +19409,7 @@ main(void)
     test_scope_ascii_ilike_contains();
     test_semantic_forward_chunk_roundtrip();
     test_semantic_forward_bound_roundtrip();
+    test_semantic_impact_frontier_roundtrip();
     test_semantic_forward_adaptive_dense_lane();
     test_segment_manifest_published_closure();
     test_segment_query_contract_roundtrip();
