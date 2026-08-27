@@ -183,6 +183,32 @@ replaces the exact f32 default from this oracle alone.
 | Balanced | fp16 block64 | 29.70%-34.96% | mean 0.99906-1.00000, min 0.99 | conservative fast profile |
 | Aggressive | per-term u8 block64 | 22.11%-27.99% | mean 0.99688-0.99786, min 0.98 | explicit quality-for-cost profile |
 
+The product control should be an immutable per-index reloption:
+
+```sql
+CREATE INDEX documents_search_idx
+ON documents USING ii42 (content)
+WITH (
+    sae = true,
+    semantic_impact_precision = 'u8'
+);
+```
+
+The proposed values are `f32`, `fp16`, and `u8`, with `f32` as the default.
+The option belongs to the generation-contract digest, just like
+`semantic_alpha_mass`; changing it requires `REINDEX`. Initial build, eventual
+semantic completion, compaction, fold, accelerator publication, restart and
+replication must all use the precision recorded in the root. Query execution
+does not accept a precision override: it reads the root authority and cannot
+mix generations.
+
+`ii42_index_options(...)` and `ii42_index_status(...)` should expose configured
+and effective precision, codec version and authority checksum. Publication
+must fail closed if a worker, root or forward projection disagrees. The
+reloption should not be added to installed SQL until the corresponding
+sole-authority writer and reader exist; an accepted but inert option would be
+product debt.
+
 Relative to the exact block64 stream, u8 removes approximately 44.7% to 52.9%
 of authority bytes. Relative to the current packed authority, it removes
 approximately 72.0% to 77.9%. This is potentially valuable on large roots where
