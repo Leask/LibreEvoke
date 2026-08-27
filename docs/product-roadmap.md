@@ -3438,8 +3438,9 @@ metadata is their retrieval projection.
 The Commons schema preparation is now independently deployable from its II42
 candidate builds. One idempotent script adds all three stored PubMed bounds in
 a single `ALTER TABLE`, then builds only the two planner B-trees concurrently;
-the scope-index script includes that step before starting its versioned II42
-candidates. An isolated PostgreSQL 18 smoke validated year-only, month-only,
+the scope-index script includes that step before starting its II42 candidates.
+Candidate names are build-time identities and never application contracts. An
+isolated PostgreSQL 18 smoke validated year-only, month-only,
 and exact-day values plus a repeated idempotent execution, and the complete
 Commons library suite passed. This closes the deployment-tooling gap, not the
 Elm host gate: the production-size heap rewrite still requires a declared
@@ -3488,6 +3489,16 @@ This closes the immutable and installed-artifact macOS ORT 1.29 package gate.
 It does not close CQ-8 catalog recreation, product-index rollout, or the
 macOS Commons matrix, and it does not authorize Shadow promotion before CQ-3E
 and the Shadow Commons gates pass.
+
+### Shadow stable-name closure, 2026-08-26
+
+Shadow's sole 90 GB PubMed root was promoted in place from
+`data_pubmed__title_abstract__current_next_idx` to the stable product name
+`data_pubmed__title_abstract__field_aware_bm25_idx`. No index rebuild or root
+rewrite occurred. The old and new top-20 query signatures matched, catalog
+valid/ready bits remained true, and the physical standby replayed the rename.
+All nine Shadow Commons roots now use stable product names; candidate fallback
+is rejected by the qualification runner and by Commons application startup.
 
 ### Stop and Escalation Conditions
 

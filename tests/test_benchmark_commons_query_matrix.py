@@ -41,7 +41,7 @@ def valid_generated_columns(module):
 def test_matrix_contains_every_commons_query_shape() -> None:
     module = load_module()
     cases = module.build_cases(
-        'commons.data_pubmed__title_abstract__current_next_idx',
+        'commons.data_pubmed__title_abstract__field_aware_bm25_idx',
         module.CA_STRESS_DOCUMENT_ID,
     )
     names = {case.name for case in cases}
@@ -73,10 +73,50 @@ def test_matrix_contains_every_commons_query_shape() -> None:
     assert 'IS DISTINCT FROM sample.document_id' in chunk_scope.sql
 
 
+def test_pubmed_index_resolution_uses_only_the_stable_product_name(
+    monkeypatch,
+) -> None:
+    module = load_module()
+
+    def fake_query_json(_args, query):
+        assert 'field_aware_bm25_idx' in query
+        assert 'current_next_idx' not in query
+        return {
+            'stable': (
+                'commons.'
+                'data_pubmed__title_abstract__field_aware_bm25_idx'
+            ),
+        }
+
+    monkeypatch.setattr(module, 'query_json', fake_query_json)
+    resolved = module.resolve_pubmed_index(
+        SimpleNamespace(pubmed_index=None),
+    )
+
+    assert resolved == (
+        'commons.data_pubmed__title_abstract__field_aware_bm25_idx',
+        'stable',
+    )
+
+
+def test_pubmed_index_resolution_rejects_a_missing_stable_root(
+    monkeypatch,
+) -> None:
+    module = load_module()
+    monkeypatch.setattr(
+        module,
+        'query_json',
+        lambda _args, _query: {'stable': None},
+    )
+
+    with pytest.raises(RuntimeError, match='stable Commons PubMed'):
+        module.resolve_pubmed_index(SimpleNamespace(pubmed_index=None))
+
+
 def test_matrix_uses_exact_subset_filter_contract() -> None:
     module = load_module()
     cases = module.build_cases(
-        'commons.data_pubmed__title_abstract__current_next_idx',
+        'commons.data_pubmed__title_abstract__field_aware_bm25_idx',
         module.CA_STRESS_DOCUMENT_ID,
     )
     partial_date = next(
@@ -127,7 +167,7 @@ def test_result_validation_treats_null_predicates_as_violations() -> None:
 def test_serial_matrix_covers_representative_rank_oracles() -> None:
     module = load_module()
     cases = module.build_cases(
-        'commons.data_pubmed__title_abstract__current_next_idx',
+        'commons.data_pubmed__title_abstract__field_aware_bm25_idx',
         module.CA_STRESS_DOCUMENT_ID,
     )
     observed = {
@@ -585,7 +625,7 @@ def test_environment_records_planner_health(monkeypatch) -> None:
     monkeypatch.setattr(module, 'query_json', fake_query_json)
     result = module.collect_environment(
         SimpleNamespace(require_restart_within_seconds=300),
-        'commons.data_pubmed__title_abstract__current_next_idx',
+        'commons.data_pubmed__title_abstract__field_aware_bm25_idx',
         'explicit',
     )
 
@@ -862,7 +902,7 @@ def test_environment_requires_query_metadata_readiness(monkeypatch) -> None:
     monkeypatch.setattr(module, 'query_json', fake_query_json)
     result = module.collect_environment(
         SimpleNamespace(),
-        'commons.data_pubmed__title_abstract__current_next_idx',
+        'commons.data_pubmed__title_abstract__field_aware_bm25_idx',
         'explicit',
     )
 
@@ -964,7 +1004,7 @@ def test_environment_rejects_incomplete_catalog_contract(monkeypatch) -> None:
     monkeypatch.setattr(module, 'query_json', fake_query_json)
     result = module.collect_environment(
         SimpleNamespace(),
-        'commons.data_pubmed__title_abstract__current_next_idx',
+        'commons.data_pubmed__title_abstract__field_aware_bm25_idx',
         'explicit',
     )
 
@@ -1070,7 +1110,7 @@ def test_environment_records_stale_index_without_hiding_failure(
     monkeypatch.setattr(module, 'query_json', fake_query_json)
     result = module.collect_environment(
         SimpleNamespace(),
-        'commons.data_pubmed__title_abstract__current_next_idx',
+        'commons.data_pubmed__title_abstract__field_aware_bm25_idx',
         'explicit',
     )
 

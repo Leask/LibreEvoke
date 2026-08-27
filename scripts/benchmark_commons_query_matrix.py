@@ -341,18 +341,13 @@ def resolve_pubmed_index(args: argparse.Namespace) -> tuple[str, str]:
         SELECT json_build_object(
             'stable', to_regclass(
                 'commons.data_pubmed__title_abstract__field_aware_bm25_idx'
-            )::text,
-            'candidate', to_regclass(
-                'commons.data_pubmed__title_abstract__current_next_idx'
             )::text
         );
         """,
     )
     if result['stable']:
         return result['stable'], 'stable'
-    if result['candidate']:
-        return result['candidate'], 'candidate_fallback'
-    raise RuntimeError('no Commons PubMed II42 index is present')
+    raise RuntimeError('the stable Commons PubMed II42 index is not present')
 
 
 def timed_search_case(
