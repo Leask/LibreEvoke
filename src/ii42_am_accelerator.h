@@ -13,6 +13,7 @@
     (UINT64_C(1024) * 1024)
 
 extern double ii42_test_semantic_accelerator_posting_mass;
+extern double ii42_test_semantic_accelerator_candidate_alpha_mass;
 
 /*
  * Derive an accelerator from one fully converged exact root. This never runs

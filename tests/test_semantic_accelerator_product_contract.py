@@ -525,6 +525,74 @@ def test_unqualified_lossy_routes_remain_disabled_by_default() -> None:
     ):
         assert required in PAGE_QUERY
 
+    assert (
+        'double ii42_test_semantic_accelerator_candidate_alpha_mass = 1.0;'
+        in ACCELERATOR_PG
+    )
+    assert (
+        '"ii42.test_semantic_accelerator_candidate_alpha_mass"'
+        in AM
+    )
+
+
+def test_candidate_alpha_mass_preserves_exact_score_authority() -> None:
+    helper_start = ACCELERATOR_PG.index(
+        '\nii42_am_accelerator_offer_candidate_alpha_mass('
+    )
+    helper_end = ACCELERATOR_PG.index(
+        '\nstatic ii42_status\nii42_am_accelerator_next_forward_term(',
+        helper_start,
+    )
+    helper = ACCELERATOR_PG[helper_start:helper_end]
+    finalize_start = ACCELERATOR_PG.index(
+        '\nii42_am_accelerator_finalize_forward('
+    )
+    finalize_end = ACCELERATOR_PG.index(
+        '\nstatic ii42_status\nii42_am_accelerator_source_build_query_context(',
+        finalize_start,
+    )
+    finalize = ACCELERATOR_PG[finalize_start:finalize_end]
+
+    assert 'ii42_am_accelerator_retained_offer(' in helper
+    assert 'forward_bytes' not in helper
+    assert 'forward_bound' not in helper
+    assert 'term_bytes' not in helper
+    assert 'term_id >= source->index_lexical_dims' in finalize
+    assert 'else if (selected >= 0 && contribution > 0.0)' in finalize
+    assert finalize.index('bound_maxima[term_id]') < finalize.index(
+        'candidate_occurrences['
+    )
+    assert 'ii42_am_accelerator_write_forward_bound_file(' in finalize
+
+    forward_start = ACCELERATOR_PG.index(
+        '\nii42_am_accelerator_produce_forward('
+    )
+    forward_end = ACCELERATOR_PG.index(
+        '\nstatic ii42_status\nii42_am_accelerator_produce_forward_bound(',
+        forward_start,
+    )
+    forward = ACCELERATOR_PG[forward_start:forward_end]
+    assert 'ii42_semantic_forward_chunk_serialize(' in forward
+    assert 'candidate_alpha_mass' not in forward
+
+
+def test_candidate_alpha_mass_uses_field_aware_semantic_namespaces() -> None:
+    build_start = ACCELERATOR_PG.index(
+        '\nii42_am_accelerator_source_build_query_context('
+    )
+    build_end = ACCELERATOR_PG.index(
+        '\nstatic ii42_status\nii42_am_accelerator_produce_term(',
+        build_start,
+    )
+    build = ACCELERATOR_PG[build_start:build_end]
+
+    assert 'ii42_checkout_unified_contract(' in build
+    assert 'ii42_am_field_aware_enabled(index_relation)' in build
+    assert '(uint64) lexical_dims * source->field_count' in build
+    assert '(uint64) total_dims * source->field_count' in build
+    assert 'index_total_dims != source->vocab_size' in build
+    assert 'source->semantic_dims = total_dims - lexical_dims;' in build
+
 
 def test_root_successors_invalidate_derived_accelerator() -> None:
     identity_start = SEGMENTS.index(

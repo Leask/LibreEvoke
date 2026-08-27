@@ -1398,7 +1398,6 @@ static void ii42_am_append_convergent_l0_upsert(
 static void ii42_am_cache_reset_all(void);
 static void ii42_am_cache_shmem_exit(int code, Datum arg);
 static void ii42_am_posting_heat_flush_local(void);
-static const char *ii42_am_resolve_model_path(Relation index_relation);
 
 PGDLLEXPORT void ii42_maintenance_worker_main(Datum main_arg);
 PGDLLEXPORT void ii42_maintenance_supervisor_main(Datum main_arg);
@@ -1436,7 +1435,7 @@ static int ii42_workspace_idle_timeout_ms =
 static int ii42_transaction_mutation_max_bytes =
     II42_AM_DEFAULT_TRANSACTION_MUTATION_MAX_BYTES;
 
-static const char *
+const char *
 ii42_am_resolve_model_path(Relation index_relation)
 {
     const char *model_path;
@@ -5009,6 +5008,24 @@ ii42_am_init_gucs(void)
             0.30,
             0.01,
             0.95,
+            PGC_USERSET,
+            GUC_NOT_IN_SAMPLE,
+            NULL,
+            NULL,
+            NULL
+        );
+        DefineCustomRealVariable(
+            "ii42.test_semantic_accelerator_candidate_alpha_mass",
+            "Sets candidate-only semantic alpha mass for rebuild A/B.",
+            "Values below 1 retain the shortest descending-impact prefix "
+            "that carries the requested mass in each document field, but "
+            "only while deriving accelerator candidate references. Packed "
+            "postings, forward rows, bounds, and exact candidate scores "
+            "remain unchanged.",
+            &ii42_test_semantic_accelerator_candidate_alpha_mass,
+            1.0,
+            0.01,
+            1.0,
             PGC_USERSET,
             GUC_NOT_IN_SAMPLE,
             NULL,

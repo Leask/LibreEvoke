@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 from types import SimpleNamespace
 
 import pytest
@@ -188,6 +189,96 @@ def test_benchmark_validation_rejects_false_green_results() -> None:
     )
 
 
+def test_benchmark_validation_does_not_require_sync_eventual_encoding() -> None:
+    results = {
+        'semantic_enabled': {
+            'docs': 20_000,
+            'status': {
+                'query_ready': True,
+                'runtime_signature_matches': True,
+                'options': {'consistency': 'eventual'},
+                'generation': {
+                    'delta': {
+                        'semantic_completion': {
+                            'converged': True,
+                            'pending': 0,
+                        },
+                    },
+                },
+            },
+            'audit': {
+                'passed': True,
+                'model_artifacts_valid': True,
+            },
+            'index_runtime_phase': {
+                'failures': 0,
+                'encoded_texts': 0,
+                'single_request_execution': False,
+            },
+            'batch_encoding_diagnostic': {'parity_mismatches': 0},
+            'source_lookup': {
+                'tid_scan': True,
+                'sequential_scan': False,
+            },
+        },
+    }
+
+    validation = benchmark_ii42_product_path.validate_benchmark_results(
+        results
+    )
+
+    assert 'eventual semantic completion did not converge' not in (
+        validation['errors']
+    )
+    assert 'semantic index build did not encode every document' not in (
+        validation['errors']
+    )
+
+
+def test_benchmark_validation_rejects_pending_eventual_semantics() -> None:
+    results = {
+        'semantic_enabled': {
+            'docs': 20_000,
+            'status': {
+                'query_ready': True,
+                'runtime_signature_matches': True,
+                'options': {'consistency': 'eventual'},
+                'generation': {
+                    'delta': {
+                        'semantic_completion': {
+                            'converged': False,
+                            'pending': 4,
+                        },
+                    },
+                },
+            },
+            'audit': {
+                'passed': True,
+                'model_artifacts_valid': True,
+            },
+            'index_runtime_phase': {
+                'failures': 0,
+                'encoded_texts': 0,
+                'single_request_execution': False,
+            },
+            'batch_encoding_diagnostic': {'parity_mismatches': 0},
+            'source_lookup': {
+                'tid_scan': True,
+                'sequential_scan': False,
+            },
+        },
+    }
+
+    validation = benchmark_ii42_product_path.validate_benchmark_results(
+        results
+    )
+
+    assert validation['passed'] is False
+    assert 'eventual semantic completion did not converge' in (
+        validation['errors']
+    )
+
+
 def test_runtime_phase_summary_reports_batch_and_overhead() -> None:
     before = {
         'requests': 4,
@@ -272,6 +363,12 @@ def test_configure_postgres_records_runtime_thread_cap(tmp_path) -> None:
         SimpleNamespace(
             shared_cache_mb=512,
             onnxruntime_intra_op_threads=4,
+            maintenance_timer_interval_ms=1_000,
+            accelerator_candidate_alpha_mass=0.5,
+            runtime_accelerators_json=(
+                '[{"url":"http://127.0.0.1:8042",'
+                '"weight":2,"max_batch_size":4}]'
+            ),
             extension_libdir=tmp_path / 'lib',
             extension_control_dir=tmp_path / 'extension',
         ),
@@ -280,10 +377,35 @@ def test_configure_postgres_records_runtime_thread_cap(tmp_path) -> None:
     text = config.read_text(encoding='utf-8')
     assert "ii42.shared_runtime_size = '512MB'" in text
     assert 'ii42.onnxruntime_intra_op_threads = 4' in text
+    assert 'ii42.maintenance_timer_interval_ms = 1000' in text
+    assert (
+        'ii42.test_semantic_accelerator_candidate_alpha_mass = 0.5'
+        in text
+    )
+    assert (
+        'ii42.runtime_accelerators = '
+        "'[{\"url\":\"http://127.0.0.1:8042\","
+        '\"weight\":2,\"max_batch_size\":4}]\''
+        in text
+    )
     assert "dynamic_library_path = '" in text
     assert str(tmp_path / 'lib') in text
     assert "extension_control_path = '" in text
     assert str(tmp_path / 'extension') in text
+
+
+def test_semantic_product_fixture_uses_eventual_lifecycle() -> None:
+    create_sql = inspect.getsource(benchmark_ii42_product_path.setup_semantic)
+
+    assert "consistency = 'eventual'" in create_sql
+
+
+def test_accelerator_benchmark_waits_for_derived_publication() -> None:
+    source = inspect.getsource(
+        benchmark_ii42_product_path.benchmark_semantic_accelerator
+    )
+
+    assert 'wait_semantic_accelerator_ready(cur)' in source
 
 
 def test_extension_control_root_accepts_share_or_extension_dir(
