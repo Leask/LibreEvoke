@@ -43,6 +43,11 @@ typedef struct ii42_page_query_stats
     uint64 accelerator_forward_row_reads;
     uint64 accelerator_forward_postings_examined;
     uint64 accelerator_forward_bytes;
+    uint64 filtered_forward_sparse_oracle_full_bytes;
+    uint64 filtered_forward_sparse_oracle_selected_bytes;
+    uint64 filtered_forward_sparse_oracle_ranges;
+    uint64 filtered_forward_sparse_oracle_full_pages;
+    uint64 filtered_forward_sparse_oracle_selected_pages;
     uint64 filtered_forward_direct_work;
     uint64 filtered_forward_transpose_work;
     uint64 filtered_forward_direct_estimated_bytes;
@@ -138,6 +143,7 @@ typedef enum ii42_filtered_forward_route
     II42_FILTERED_FORWARD_ROUTE_AUTO = 0,
     II42_FILTERED_FORWARD_ROUTE_DIRECT,
     II42_FILTERED_FORWARD_ROUTE_TRANSPOSE,
+    II42_FILTERED_FORWARD_ROUTE_HYBRID,
     II42_FILTERED_FORWARD_ROUTE_BOUND
 } ii42_filtered_forward_route;
 

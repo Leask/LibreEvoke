@@ -7,7 +7,7 @@ for contracts, privileges, and examples.
 
 | Function | Purpose |
 | --- | --- |
-| `ii42_search(...)` | Search either index mode; field-aware overloads weight whole fields, SAE JSON filters provide predicate-defined top-k, and `tid[]` remains the low-level exact-set route. |
+| `ii42_search(...)` | Scalar 2/4-argument overloads provide planner-native semantic ranking; `k`-bearing overloads return explicit hits for either index mode, field-aware weighting, JSON compatibility filters, or low-level `tid[]` subsets. |
 | `ii42_index_options(regclass)` | Report effective index configuration. |
 | `ii42_index_status(regclass)` | Report query readiness and blocker state. |
 | `ii42_index_details(regclass)` | Report operator-level physical and maintenance state. |

@@ -41,6 +41,38 @@ CREATE TYPE ii42_result_hit AS (
     score real
 );
 
+CREATE FUNCTION ii42_search(index_name regclass, query_text text)
+RETURNS real
+AS 'MODULE_PATHNAME', 'ii42_search_marker'
+LANGUAGE C VOLATILE STRICT PARALLEL UNSAFE
+COST 1000000;
+
+COMMENT ON FUNCTION ii42_search(regclass, text) IS
+$ii42_comment$
+Two-argument planner marker for natural II42 ranked SQL. It fails closed unless
+a planner-native II42 CustomScan owns execution; it never performs row-local
+scoring or falls back to a different ranking definition. Explicit-hit search
+uses an overload with a required k argument.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_search(
+    index_name regclass,
+    query_text text,
+    field_names text[],
+    field_weights real[]
+)
+RETURNS real
+AS 'MODULE_PATHNAME', 'ii42_search_marker'
+LANGUAGE C VOLATILE PARALLEL UNSAFE
+COST 1000000;
+
+COMMENT ON FUNCTION ii42_search(regclass, text, text[], real[]) IS
+$ii42_comment$
+Four-argument planner marker for field-aware natural II42 ranked SQL. The
+custom executor evaluates field expressions once per scan and uses the same
+unified index root. Explicit-hit field search also requires k.
+$ii42_comment$;
+
 CREATE TYPE ii42_result_prepared_query AS (
     index_name regclass,
     query_text text,
@@ -1739,7 +1771,7 @@ $$;
 CREATE FUNCTION ii42_search(
     index_name regclass,
     query_text text,
-    k int4 DEFAULT 10,
+    k int4,
     weight_mask real[] DEFAULT NULL,
     lowercase boolean DEFAULT NULL,
     stopwords text[] DEFAULT NULL,
@@ -1773,8 +1805,8 @@ CREATE FUNCTION ii42_search(
     index_name regclass,
     query_text text,
     field_names text[],
-    field_weights real[] DEFAULT NULL,
-    k int4 DEFAULT 10
+    field_weights real[],
+    k int4
 )
 RETURNS SETOF ii42_result_hit
 LANGUAGE SQL SECURITY DEFINER VOLATILE PARALLEL UNSAFE

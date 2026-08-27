@@ -95,9 +95,9 @@ is still calculated over the combined document.
 The same option can be added to a semantic index. In that shape lexical atoms
 and semantic atoms are both field-scoped and use one native scorer.
 
-## 4. Search Any Index
+## 4. Search An Index
 
-Applications use `ii42_search(...)` regardless of index shape or SAE mode:
+The explicit hit API works for every index shape and SAE mode:
 
 ```sql
 SELECT source.id, source.title, hit.score
@@ -114,11 +114,8 @@ Join by `ctid` in the same statement. Do not persist `ctid` or the returned
 `doc_id` as an application identifier. Use the table primary key after the
 join.
 
-Multicolumn indexes are queried through `ii42_search(...)`; PostgreSQL
-operator scans such as `@@`, `@@@`, and `<=>` remain single-column BM25
-surfaces.
-
-For a field-aware index, the same public API accepts fields and weights:
+BM25 also retains its ordinary single-column PostgreSQL operator scan.
+For a field-aware BM25 index, the explicit API accepts fields and weights:
 
 ```sql
 SELECT source.id, source.title, hit.score
@@ -202,17 +199,20 @@ predicates, and queries while linked L0 is nonempty, use the exact PostgreSQL
 predicate path. Updating an included value follows the ordinary index mutation
 lifecycle.
 
-Search it through the same application API used by BM25:
+Search it with ordinary PostgreSQL predicates and semantic ranking:
 
 ```sql
-SELECT source.id, source.title, hit.score
-FROM ii42_search(
-    'docs_semantic_text_idx'::regclass,
-    'semantic retrieval',
-    10
-) AS hit
-JOIN docs AS source ON source.ctid = hit.ctid
-ORDER BY hit.score DESC, source.id;
+SELECT source.id,
+       source.title,
+       ii42_search(
+           'docs_semantic_scope_idx'::regclass,
+           'semantic retrieval'
+       ) AS score
+FROM docs AS source
+WHERE source.publish_date >= DATE '2026-01-01'
+  AND source.categories && ARRAY['cs.LG']
+ORDER BY score DESC
+LIMIT 10;
 ```
 
 To select a custom checkout for one index:
@@ -290,7 +290,7 @@ SELECT ii42_index_drop('docs_semantic_text_idx'::regclass);
 | Model or artifact mismatch | Poll `ii42_index_status(...)` for bounded readiness, then run `ii42_index_audit(...)` explicitly to verify checkout files and digests on every primary and standby. `REINDEX` if the contract changed. |
 | Multicolumn creation is rejected | Use homogeneous `text`, `varchar`, `text[]`, or `varchar[]` columns. |
 | `field_aware` creation is rejected | Use more than one homogeneous `text`, `varchar`, `text[]`, or `varchar[]` column. |
-| A joined query returns fewer than `k` rows | A SQL filter applied after index top-k did not participate in ranking. On SAE indexes, pass a structured JSON predicate to the predicate-defined `ii42_search(...)` overload. |
+| A joined query returns fewer than `k` rows | A SQL filter applied after explicit hit generation did not participate in ranking. On SAE indexes, put the predicate on the base table and use `ORDER BY ii42_search(...) DESC LIMIT k`. |
 | Search is rejected on an RLS table or partitioned parent | These shapes cannot provide a safe, globally exact `ii42_search(...)` result in the current release. |
 
 ## Next Reading

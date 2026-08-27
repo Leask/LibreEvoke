@@ -703,6 +703,17 @@ void ii42_segment_pages_load_term_cow_record(
     ii42_term_cow_record *record_out
 );
 
+/*
+ * Validate current query-authority object headers without materializing
+ * postings. Optional derived maintenance must not retry an older physical
+ * codec forever; foreground readers still report the complete format error.
+ */
+ii42_status ii42_segment_pages_query_authority_format_status(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest
+);
+
 void ii42_segment_query_term_init(ii42_segment_query_term *term);
 
 void ii42_segment_query_term_free(ii42_segment_query_term *term);
@@ -751,6 +762,14 @@ void ii42_segment_pages_load_semantic_accelerator_forward_directory(
 
 /* Read only the authenticated first-page accelerator metadata. */
 void ii42_segment_pages_load_semantic_accelerator_summary(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    ii42_semantic_accelerator_directory_summary *summary_out
+);
+
+/* Return stale derived metadata as a status so maintenance can replace it. */
+ii42_status ii42_segment_pages_try_load_semantic_accelerator_summary(
     Relation index_relation,
     const ii42_segment_read_root *root,
     const ii42_segment_manifest *manifest,
@@ -933,11 +952,23 @@ typedef struct ii42_segment_forward_transpose_reader
     Size query_dense_indexes_capacity;
     uint8 *postings;
     Size postings_capacity;
+    uint8 *sparse_oracle_pages;
+    Size sparse_oracle_pages_capacity;
+    uint32 *document_runs;
+    Size document_runs_capacity;
     double *scores;
     Size score_capacity;
     uint64 authority_checksum;
+    uint64 sparse_oracle_full_bytes;
+    uint64 sparse_oracle_selected_bytes;
+    uint64 sparse_oracle_ranges;
+    uint64 sparse_oracle_full_pages;
+    uint64 sparse_oracle_selected_pages;
     bool authority_ready;
 } ii42_segment_forward_transpose_reader;
+
+extern bool ii42_test_semantic_accelerator_dense_subrange_reads;
+extern bool ii42_test_semantic_accelerator_sparse_block_oracle;
 
 void ii42_segment_forward_transpose_reader_init(
     ii42_segment_forward_transpose_reader *reader

@@ -12,9 +12,11 @@ One `USING ii42` index can run in either of two modes:
   semantic atoms that share one posting space, scorer, relation, and lifecycle
   with lexical evidence.
 
-Both modes use the same product API. Applications create one index, call
-`ii42_search(...)`, inspect it with `ii42_index_status(...)`, maintain it with
-the `ii42_index_maintain*` functions, and remove it with
+Both modes use the same index and lifecycle APIs. BM25 keeps its ordinary
+PostgreSQL operator/index-scan surface. Semantic applications use one
+`ii42_search(...)` family: two- and four-argument scalar overloads mark natural
+ranked SQL, while overloads with an explicit `k` return hit rows. Both modes use
+`ii42_index_status(...)`, the `ii42_index_maintain*` functions, and
 `ii42_index_drop(...)`.
 
 ## Product Shape
@@ -34,7 +36,7 @@ CREATE INDEX ... USING ii42
 one relation-owned page-native index
     |
     v
-ii42_search(...) -> (ctid, doc_id, score)
+ii42_search(...): natural SQL or explicit hit rows
 ```
 
 The current storage path is page-native v3:
@@ -69,8 +71,10 @@ contract is defined in the
 - Lucene, Robertson, ATIRE, BM25L, and BM25+ scoring variants in BM25 mode.
 - Built-in token normalization, stopwords, English stemming, and diacritic
   folding for raw-text BM25 indexes.
-- One single-index application search API for BM25 and semantic-enabled
-  indexes.
+- Planner-visible natural SQL for semantic ranking, including ordinary
+  PostgreSQL predicates and field-aware weights.
+- One explicit `ii42_search(...)` hit API for BM25, semantic, diagnostics, and
+  compatibility.
 - Transactional `INSERT`, `UPDATE`, and `DELETE` with MVCC-correct reads.
 - WAL durability, restart/crash recovery, `VACUUM`, `REINDEX`, and physical
   replication support.
@@ -140,7 +144,7 @@ Build the PostgreSQL 18 image used by the release workflow:
 
 ```bash
 scripts/build_release_docker_image.sh \
-    --version 0.2.4 \
+    --version 0.2.5 \
     --image-tag ii42:local-pg18
 
 docker run -d \
@@ -222,14 +226,15 @@ CREATE INDEX docs_semantic_idx
 ON docs USING ii42 (body)
 WITH (sae = true);
 
-SELECT d.id, d.title, hit.score
-FROM ii42_search(
-    'docs_semantic_idx'::regclass,
-    'database search architecture',
-    10
-) AS hit
-JOIN docs AS d ON d.ctid = hit.ctid
-ORDER BY hit.score DESC, d.id;
+SELECT d.id,
+       d.title,
+       ii42_search(
+           'docs_semantic_idx'::regclass,
+           'database search architecture'
+       ) AS score
+FROM docs AS d
+ORDER BY score DESC
+LIMIT 10;
 ```
 
 To accelerate exact metadata filters inside the same root, declare non-scoring
@@ -258,7 +263,8 @@ and [operations guide](docs/examples/semantic-index-operations.md).
 | Task | API |
 | --- | --- |
 | Create | `CREATE INDEX ... USING ii42` |
-| Search | `ii42_search(index, query, k, ...)` or its field-aware overload |
+| Natural semantic search | `ORDER BY ii42_search(index, query, ...) DESC LIMIT k` |
+| Explicit hit search | `ii42_search(index, query, k, ...)` |
 | Options | `ii42_index_options(index)` |
 | Status | `ii42_index_status(index)` |
 | Details | `ii42_index_details(index)` |
@@ -269,10 +275,11 @@ and [operations guide](docs/examples/semantic-index-operations.md).
 | Compose II-42 indexes | `ii42_fusion_query(...)` |
 | Compose II-42 and vector candidates | `ii42_hybrid_fuse_candidates(...)` |
 
-Exact-BM25 rowset functions, planner operators, token-level diagnostic helpers,
-and runtime diagnostics remain owner surfaces. Use `ii42_search(...)` for one
-index; fusion and hybrid APIs compose independently retrieved sources without
-changing any source index.
+Exact-BM25 rowset functions, token-level diagnostic helpers, and runtime
+diagnostics remain owner surfaces. Prefer ordinary SQL plus `ii42_search(...)`
+for one semantic index when its supported query shape applies. Fusion and
+hybrid APIs compose independently retrieved sources without changing any
+source index.
 
 ## Consistency And Maintenance
 
@@ -297,13 +304,12 @@ SELECT ii42_index_drop('docs_body_idx'::regclass);
 
 ## Current Boundaries
 
-- Row-level security is not supported by `ii42_search(...)`; post-filtering a
-  top-k result would be incomplete and unsafe.
-- SAE-enabled indexes support predicate-defined top-k inside a structured
-  `eq`/`in`/`overlap`/`ilike`/`ilike_any`/`range` predicate through the same
-  `ii42_search(...)` API. Predicate membership is exact under the statement
-  snapshot; ranking uses the index's normal exact or bounded query route.
-  Statement-local `tid[]` remains a low-level exact-set route.
+- The planner-native semantic path accepts one base table, ordinary `WHERE`
+  predicates, descending rank, and a bounded `LIMIT`. Joins, RLS, row locking,
+  secondary ordering, and partitioned-parent global ranking fail closed.
+- `ii42_search(...)` retains structured
+  `eq`/`in`/`overlap`/`ilike`/`ilike_any`/`range` predicates as a compatibility
+  route. Statement-local `tid[]` remains a low-level exact-set route.
 - A partitioned parent does not provide one globally ranked corpus. Query child
   indexes independently or use one unpartitioned search relation.
 - Parallel heap build, parallel AM scan, and parallel VACUUM discovery are not

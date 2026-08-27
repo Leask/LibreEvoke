@@ -12,6 +12,7 @@ import re
 import shutil
 import signal
 import socket
+import statistics
 import struct
 import subprocess
 import sys
@@ -126,6 +127,15 @@ def parse_args() -> argparse.Namespace:
         help=(
             'Run only the remote-deadline/local-queue backpressure probe. '
             'Requires --runtime-server-binary and a short liveness timeout.'
+        ),
+    )
+    parser.add_argument(
+        '--planner-native-scale-docs',
+        type=int,
+        default=0,
+        help=(
+            'Optionally run a planner-native selectivity ladder with this '
+            'many synthetic documents.'
         ),
     )
     return parser.parse_args()
@@ -1162,12 +1172,16 @@ def runtime_service_sql(
     CREATE EXTENSION ii42;
     CREATE TABLE docs (
         id text PRIMARY KEY,
-        body text NOT NULL
+        body text NOT NULL,
+        category text NOT NULL DEFAULT 'keep'
     );
-    INSERT INTO docs (id, body) VALUES
-        ('doc-a', 'alpha cuda'),
-        ('doc-b', 'semantic gpu'),
-        ('doc-c', 'optimization graph');
+    INSERT INTO docs (id, body, category) VALUES
+        ('doc-a', 'alpha cuda', 'keep'),
+        ('doc-b', 'semantic gpu', 'keep'),
+        ('doc-c', 'optimization graph', 'drop');
+    CREATE TABLE allowed_docs (id text PRIMARY KEY);
+    INSERT INTO allowed_docs (id) VALUES ('doc-a'), ('doc-b');
+    CREATE INDEX docs_category_idx ON docs (category);
 
     CREATE INDEX docs_body_idx
     ON docs
@@ -1175,7 +1189,8 @@ def runtime_service_sql(
     WITH (
         sae = true,
         consistency = eventual
-    );
+    )
+    WHERE btrim(coalesce(body, '')) <> '';
 
     CREATE ROLE ii42_app_user;
     GRANT USAGE ON SCHEMA public TO ii42_app_user;
@@ -1192,6 +1207,18 @@ def runtime_service_sql(
         wrapper_encoding jsonb;
         hit_count int;
         hit_ids text[];
+        function_ordered_ids text[];
+        planner_ordered_ids text[];
+        function_ordered_scores float8[];
+        planner_ordered_scores float8[];
+        field_function_ordered_ids text[];
+        field_planner_ordered_ids text[];
+        filtered_function_ordered_ids text[];
+        filtered_planner_ordered_ids text[];
+        empty_filtered_count int;
+        planner_probe_plan json;
+        function_probe_trace jsonb;
+        planner_probe_trace jsonb;
         session_cache_context text;
     BEGIN
         SELECT context
@@ -1354,6 +1381,454 @@ def runtime_service_sql(
                 hit_ids;
         END IF;
 
+        PERFORM pg_catalog.set_config(
+            'ii42.enable_planner_native',
+            'on',
+            true
+        );
+        EXECUTE $plan$
+            EXPLAIN (FORMAT JSON, COSTS false, VERBOSE true)
+            SELECT id
+            FROM docs
+            ORDER BY ii42_search(
+                'docs_body_idx'::regclass,
+                'alpha semantic optimization'
+            ) DESC
+            LIMIT 3
+        $plan$ INTO planner_probe_plan;
+        IF planner_probe_plan::text NOT LIKE '%Custom Scan%'
+            OR planner_probe_plan::text NOT LIKE '%II42 Search%'
+        THEN
+            RAISE EXCEPTION
+                'planner-native probe did not select II42 CustomScan: %',
+                planner_probe_plan;
+        END IF;
+        SELECT array_agg(docs.id ORDER BY hit.rank)
+        INTO function_ordered_ids
+        FROM ii42_search(
+            'docs_body_idx'::regclass,
+            'alpha semantic optimization',
+            3
+        ) WITH ORDINALITY AS hit(ctid, doc_id, score, rank)
+        JOIN docs ON docs.ctid = hit.ctid;
+        SELECT array_agg(ranked.id)
+        INTO planner_ordered_ids
+        FROM (
+            SELECT id
+            FROM docs
+            ORDER BY ii42_search(
+                'docs_body_idx'::regclass,
+                'alpha semantic optimization'
+            ) DESC
+            LIMIT 3
+        ) AS ranked;
+        IF planner_ordered_ids IS DISTINCT FROM function_ordered_ids THEN
+            RAISE EXCEPTION
+                'planner-native TID order mismatch: % versus %',
+                planner_ordered_ids,
+                function_ordered_ids;
+        END IF;
+        SELECT array_agg(hit.score ORDER BY hit.rank)
+        INTO function_ordered_scores
+        FROM ii42_search(
+            'docs_body_idx'::regclass,
+            'alpha semantic optimization',
+            3
+        ) WITH ORDINALITY AS hit(ctid, doc_id, score, rank);
+        SELECT array_agg(ranked.score ORDER BY ranked.score DESC)
+        INTO planner_ordered_scores
+        FROM (
+            SELECT ii42_search(
+                       'docs_body_idx'::regclass,
+                       'alpha semantic optimization'
+                   ) AS score
+            FROM docs
+            ORDER BY ii42_search(
+                'docs_body_idx'::regclass,
+                'alpha semantic optimization'
+            ) DESC
+            LIMIT 3
+        ) AS ranked;
+        IF planner_ordered_scores IS DISTINCT FROM function_ordered_scores THEN
+            RAISE EXCEPTION
+                'planner-native score mismatch: % versus %',
+                planner_ordered_scores,
+                function_ordered_scores;
+        END IF;
+        IF (
+            SELECT count(*)
+            FROM (
+                SELECT aliased_docs.id
+                FROM docs AS aliased_docs
+                ORDER BY ii42_search(
+                    'docs_body_idx'::regclass,
+                    'alpha semantic optimization'
+                ) DESC
+                LIMIT 0
+            ) AS no_rows
+        ) <> 0 THEN
+            RAISE EXCEPTION 'planner-native LIMIT 0 returned rows';
+        END IF;
+        IF (
+            SELECT count(*)
+            FROM (
+                SELECT ctid, tableoid
+                FROM docs
+                ORDER BY ii42_search(
+                    'docs_body_idx'::regclass,
+                    'alpha semantic optimization'
+                ) DESC
+                LIMIT 3
+            ) AS ranked
+            WHERE ranked.ctid IS NULL
+               OR ranked.tableoid <> 'docs'::regclass
+        ) <> 0 THEN
+            RAISE EXCEPTION
+                'planner-native scan did not preserve system identity';
+        END IF;
+
+        EXECUTE 'CREATE INDEX docs_bm25_idx ON docs USING ii42 (body)';
+        EXECUTE $plan$
+            EXPLAIN (FORMAT JSON, COSTS false)
+            SELECT id
+            FROM docs
+            ORDER BY ii42_search(
+                'docs_bm25_idx'::regclass,
+                'alpha semantic optimization'
+            ) DESC
+            LIMIT 3
+        $plan$ INTO planner_probe_plan;
+        IF planner_probe_plan::text LIKE '%II42 Search%' THEN
+            RAISE EXCEPTION
+                'planner-native semantic path captured a BM25 index: %',
+                planner_probe_plan;
+        END IF;
+        EXECUTE 'DROP INDEX docs_bm25_idx';
+
+        EXECUTE $ddl$
+            CREATE INDEX docs_field_idx
+            ON docs
+            USING ii42 (id, body)
+            WITH (
+                sae = true,
+                field_aware = true,
+                consistency = eventual
+            )
+        $ddl$;
+        SELECT array_agg(docs.id ORDER BY hit.rank)
+        INTO field_function_ordered_ids
+        FROM ii42_search(
+            'docs_field_idx'::regclass,
+            'alpha semantic optimization',
+            3
+        ) WITH ORDINALITY AS hit(ctid, doc_id, score, rank)
+        JOIN docs ON docs.ctid = hit.ctid;
+        SELECT array_agg(ranked.id)
+        INTO field_planner_ordered_ids
+        FROM (
+            SELECT id
+            FROM docs
+            ORDER BY ii42_search(
+                'docs_field_idx'::regclass,
+                'alpha semantic optimization'
+            ) DESC
+            LIMIT 3
+        ) AS ranked;
+        IF field_planner_ordered_ids IS DISTINCT FROM
+                field_function_ordered_ids THEN
+            RAISE EXCEPTION
+                'field-aware planner-native order mismatch: % versus %',
+                field_planner_ordered_ids,
+                field_function_ordered_ids;
+        END IF;
+        SELECT array_agg(docs.id ORDER BY hit.rank)
+        INTO field_function_ordered_ids
+        FROM ii42_search(
+            'docs_field_idx'::regclass,
+            'alpha semantic optimization',
+            ARRAY['id', 'body']::text[],
+            ARRAY[0.25, 1.75]::real[],
+            3
+        ) WITH ORDINALITY AS hit(ctid, doc_id, score, rank)
+        JOIN docs ON docs.ctid = hit.ctid;
+        SELECT array_agg(ranked.id)
+        INTO field_planner_ordered_ids
+        FROM (
+            SELECT id
+            FROM docs
+            ORDER BY ii42_search(
+                'docs_field_idx'::regclass,
+                'alpha semantic optimization',
+                ARRAY['id', 'body']::text[],
+                ARRAY[0.25, 1.75]::real[]
+            ) DESC
+            LIMIT 3
+        ) AS ranked;
+        IF field_planner_ordered_ids IS DISTINCT FROM
+                field_function_ordered_ids THEN
+            RAISE EXCEPTION
+                'weighted field planner-native order mismatch: % versus %',
+                field_planner_ordered_ids,
+                field_function_ordered_ids;
+        END IF;
+        EXECUTE 'DROP INDEX docs_field_idx';
+
+        EXECUTE $plan$
+            EXPLAIN (FORMAT JSON, COSTS false)
+            SELECT id
+            FROM docs
+            ORDER BY ii42_search(
+                'docs_body_idx'::regclass,
+                'alpha semantic optimization'
+            ) ASC
+            LIMIT 3
+        $plan$ INTO planner_probe_plan;
+        IF planner_probe_plan::text LIKE '%II42 Search%' THEN
+            RAISE EXCEPTION
+                'planner-native probe accepted ascending order: %',
+                planner_probe_plan;
+        END IF;
+        EXECUTE $plan$
+            EXPLAIN (FORMAT JSON, COSTS false)
+            SELECT id
+            FROM docs
+            ORDER BY ii42_search(
+                'docs_body_idx'::regclass,
+                'alpha semantic optimization'
+            ) DESC,
+            id
+            LIMIT 3
+        $plan$ INTO planner_probe_plan;
+        IF planner_probe_plan::text LIKE '%II42 Search%' THEN
+            RAISE EXCEPTION
+                'planner-native probe accepted a secondary sort key: %',
+                planner_probe_plan;
+        END IF;
+        EXECUTE $plan$
+            EXPLAIN (FORMAT JSON, COSTS false)
+            SELECT docs.id
+            FROM docs
+            JOIN allowed_docs AS allowed ON allowed.id = docs.id
+            ORDER BY ii42_search(
+                'docs_body_idx'::regclass,
+                'alpha semantic optimization'
+            ) DESC
+            LIMIT 3
+        $plan$ INTO planner_probe_plan;
+        IF planner_probe_plan::text LIKE '%II42 Search%' THEN
+            RAISE EXCEPTION
+                'planner-native probe accepted a join: %',
+                planner_probe_plan;
+        END IF;
+        EXECUTE $plan$
+            EXPLAIN (FORMAT JSON, COSTS false)
+            SELECT id
+            FROM docs
+            ORDER BY ii42_search(
+                'docs_body_idx'::regclass,
+                body
+            ) DESC
+            LIMIT 3
+        $plan$ INTO planner_probe_plan;
+        IF planner_probe_plan::text LIKE '%II42 Search%' THEN
+            RAISE EXCEPTION
+                'planner-native probe accepted a row-dependent query: %',
+                planner_probe_plan;
+        END IF;
+        EXECUTE $plan$
+            EXPLAIN (FORMAT JSON, COSTS false)
+            SELECT id
+            FROM docs
+            ORDER BY ii42_search(
+                'docs_body_idx'::regclass,
+                'alpha semantic optimization'
+            ) DESC
+            FETCH FIRST 3 ROWS WITH TIES
+        $plan$ INTO planner_probe_plan;
+        IF planner_probe_plan::text LIKE '%II42 Search%' THEN
+            RAISE EXCEPTION
+                'planner-native probe accepted WITH TIES: %',
+                planner_probe_plan;
+        END IF;
+        EXECUTE $plan$
+            EXPLAIN (FORMAT JSON, COSTS false)
+            SELECT id
+            FROM docs
+            ORDER BY ii42_search(
+                'docs_body_idx'::regclass,
+                'alpha semantic optimization'
+            ) DESC
+            LIMIT 3
+            FOR UPDATE
+        $plan$ INTO planner_probe_plan;
+        IF planner_probe_plan::text LIKE '%II42 Search%' THEN
+            RAISE EXCEPTION
+                'planner-native probe accepted row locking: %',
+                planner_probe_plan;
+        END IF;
+        EXECUTE $plan$
+            EXPLAIN (FORMAT JSON, COSTS false)
+            SELECT id
+            FROM docs
+            ORDER BY ii42_search(
+                'docs_body_idx'::regclass,
+                'alpha semantic optimization'
+            ) DESC
+        $plan$ INTO planner_probe_plan;
+        IF planner_probe_plan::text LIKE '%II42 Search%' THEN
+            RAISE EXCEPTION
+                'planner-native probe accepted an unbounded query: %',
+                planner_probe_plan;
+        END IF;
+        EXECUTE $plan$
+            EXPLAIN (FORMAT JSON, COSTS false)
+            SELECT id
+            FROM docs
+            WHERE id = 'doc-a'
+            ORDER BY ii42_search(
+                'docs_body_idx'::regclass,
+                'alpha semantic optimization'
+            ) DESC
+            LIMIT 3
+        $plan$ INTO planner_probe_plan;
+        IF planner_probe_plan::text NOT LIKE '%II42 Search%' THEN
+            RAISE EXCEPTION
+                'planner-native filtered query missed II42 CustomScan: %',
+                planner_probe_plan;
+        END IF;
+        IF planner_probe_plan::text NOT LIKE '%II42 Index%'
+            OR planner_probe_plan::text NOT LIKE '%docs_body_idx%'
+            OR planner_probe_plan::text NOT LIKE '%Filtered%'
+        THEN
+            RAISE EXCEPTION
+                'planner-native EXPLAIN is missing route identity: %',
+                planner_probe_plan;
+        END IF;
+        SELECT array_agg(docs.id ORDER BY hit.rank)
+        INTO filtered_function_ordered_ids
+        FROM ii42_search(
+            'docs_body_idx'::regclass,
+            'alpha semantic optimization',
+            ARRAY(
+                SELECT ctid
+                FROM docs
+                WHERE category = 'keep'
+                ORDER BY ctid
+            ),
+            3
+        ) WITH ORDINALITY AS hit(ctid, doc_id, score, rank)
+        JOIN docs ON docs.ctid = hit.ctid;
+        function_probe_trace := ii42_query_trace_internal();
+        EXECUTE $plan$
+            EXPLAIN (FORMAT JSON, COSTS false, VERBOSE true)
+            SELECT id
+            FROM docs
+            WHERE category = 'keep'
+            ORDER BY ii42_search(
+                'docs_body_idx'::regclass,
+                'alpha semantic optimization'
+            ) DESC
+            LIMIT 3
+        $plan$ INTO planner_probe_plan;
+        SELECT array_agg(ranked.id)
+        INTO filtered_planner_ordered_ids
+        FROM (
+            SELECT id
+            FROM docs
+            WHERE category = 'keep'
+            ORDER BY ii42_search(
+                'docs_body_idx'::regclass,
+                'alpha semantic optimization'
+            ) DESC
+            LIMIT 3
+        ) AS ranked;
+        planner_probe_trace := ii42_query_trace_internal();
+        IF filtered_planner_ordered_ids IS DISTINCT FROM
+                filtered_function_ordered_ids THEN
+            RAISE EXCEPTION
+                'planner-native filtered order mismatch: % versus %, plan=%, function_trace=%, planner_trace=%',
+                filtered_planner_ordered_ids,
+                filtered_function_ordered_ids,
+                planner_probe_plan,
+                function_probe_trace,
+                planner_probe_trace;
+        END IF;
+        SELECT count(*)
+        INTO empty_filtered_count
+        FROM (
+            SELECT id
+            FROM docs
+            WHERE category = 'missing'
+            ORDER BY ii42_search(
+                'docs_body_idx'::regclass,
+                'alpha semantic optimization'
+            ) DESC
+            LIMIT 3
+        ) AS ranked;
+        IF empty_filtered_count <> 0 THEN
+            RAISE EXCEPTION
+                'planner-native empty filter returned % rows',
+                empty_filtered_count;
+        END IF;
+
+        EXECUTE $prepare$
+            PREPARE ii42_planner_parameter_probe(text, bigint) AS
+            SELECT id
+            FROM docs
+            ORDER BY ii42_search(
+                'docs_body_idx'::regclass,
+                $1
+            ) DESC
+            LIMIT $2
+        $prepare$;
+        EXECUTE $execute$
+            EXECUTE ii42_planner_parameter_probe(
+                'alpha semantic optimization',
+                3
+            )
+        $execute$;
+        PERFORM pg_catalog.set_config(
+            'plan_cache_mode',
+            'force_generic_plan',
+            true
+        );
+        EXECUTE $execute$
+            EXECUTE ii42_planner_parameter_probe(
+                'alpha semantic optimization',
+                2
+            )
+        $execute$;
+        PERFORM pg_catalog.set_config(
+            'plan_cache_mode',
+            'auto',
+            true
+        );
+        EXECUTE 'DEALLOCATE ii42_planner_parameter_probe';
+        EXECUTE $prepare$
+            PREPARE ii42_planner_filtered_probe(text, text, bigint) AS
+            SELECT id
+            FROM docs
+            WHERE category = $2
+            ORDER BY ii42_search(
+                'docs_body_idx'::regclass,
+                $1
+            ) DESC
+            LIMIT $3
+        $prepare$;
+        EXECUTE $execute$
+            EXECUTE ii42_planner_filtered_probe(
+                'alpha semantic optimization',
+                'keep',
+                3
+            )
+        $execute$;
+        EXECUTE 'DEALLOCATE ii42_planner_filtered_probe';
+        PERFORM pg_catalog.set_config(
+            'ii42.enable_planner_native',
+            'off',
+            true
+        );
+
         batch_encoding := ii42_runtime_service_query_atoms_batch(
             '{escaped_path}',
             'fp16',
@@ -1426,20 +1901,38 @@ def run_concurrent_runtime_queries(socket_dir: Path, port: int) -> None:
     def query_once(worker_id: int) -> int:
         with psycopg.connect(dsn, autocommit=True) as conn:
             with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    SELECT count(*)
-                    FROM ii42_search(
-                        'docs_body_idx'::regclass,
-                        %s,
-                        3
-                    )
-                    """,
-                    (
-                        'alpha semantic optimization '
-                        f'concurrent runtime worker {worker_id}',
-                    ),
+                query = (
+                    'alpha semantic optimization '
+                    f'concurrent runtime worker {worker_id}'
                 )
+                if worker_id % 2 == 0:
+                    cur.execute(
+                        """
+                        SELECT count(*)
+                        FROM (
+                            SELECT id
+                            FROM docs
+                            ORDER BY ii42_search(
+                                'docs_body_idx'::regclass,
+                                %s
+                            ) DESC
+                            LIMIT 3
+                        ) AS ranked
+                        """,
+                        (query,),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        SELECT count(*)
+                        FROM ii42_search(
+                            'docs_body_idx'::regclass,
+                            %s,
+                            3
+                        )
+                        """,
+                        (query,),
+                    )
                 row = cur.fetchone()
         if row is None:
             raise AssertionError('concurrent query returned no row')
@@ -1516,6 +2009,78 @@ def run_concurrent_runtime_queries(socket_dir: Path, port: int) -> None:
         raise AssertionError(f'concurrent queries did not hit service: {status}')
     if int(status.get('successes', 0)) < client_count:
         raise AssertionError(f'concurrent queries did not complete: {status}')
+
+
+def run_planner_native_cancellation_probe(
+    socket_dir: Path,
+    port: int,
+) -> None:
+    dsn = f'host={socket_dir} port={port} dbname=postgres'
+
+    with (
+        psycopg.connect(dsn, autocommit=True) as victim,
+        psycopg.connect(dsn, autocommit=True) as controller,
+    ):
+        with victim.cursor() as cursor:
+            cursor.execute('SELECT pg_backend_pid()')
+            victim_pid = int(cursor.fetchone()[0])
+            cursor.execute(
+                "SET ii42.test_convergent_root_snapshot_pause_ms = '5000'"
+            )
+
+        def run_query() -> None:
+            with victim.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT id
+                    FROM docs
+                    ORDER BY ii42_search(
+                        'docs_body_idx'::regclass,
+                        'planner native cancellation sentinel'
+                    ) DESC
+                    LIMIT 3
+                    """
+                )
+                cursor.fetchall()
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(run_query)
+            time.sleep(0.5)
+            with controller.cursor() as cursor:
+                cursor.execute('SELECT pg_cancel_backend(%s)', (victim_pid,))
+                if not bool(cursor.fetchone()[0]):
+                    raise AssertionError(
+                        'planner-native cancellation request failed'
+                    )
+            try:
+                future.result(timeout=10.0)
+            except psycopg.errors.QueryCanceled:
+                pass
+            else:
+                raise AssertionError(
+                    'planner-native query ignored backend cancellation'
+                )
+
+        with victim.cursor() as cursor:
+            cursor.execute('RESET ii42.test_convergent_root_snapshot_pause_ms')
+            cursor.execute(
+                """
+                SELECT count(*)
+                FROM (
+                    SELECT id
+                    FROM docs
+                    ORDER BY ii42_search(
+                        'docs_body_idx'::regclass,
+                        'planner native post-cancellation sentinel'
+                    ) DESC
+                    LIMIT 3
+                ) AS ranked
+                """
+            )
+            if int(cursor.fetchone()[0]) != 3:
+                raise AssertionError(
+                    'planner-native query did not recover after cancellation'
+                )
 
 
 def run_runtime_batch_cap_reload_probe(
@@ -3701,7 +4266,9 @@ def run_semantic_generation_reuse_probe(
         def acquire_lock(
             index_name: str = 'semantic_reuse_docs_idx',
         ) -> None:
-            for _ in range(50):
+            deadline = time.monotonic() + 30.0
+            last_status: dict[str, object] = {}
+            while time.monotonic() < deadline:
                 with lock_conn.cursor() as cursor:
                     cursor.execute(
                         """
@@ -3711,9 +4278,16 @@ def run_semantic_generation_reuse_probe(
                     )
                     if cursor.fetchone()[0] is True:
                         return
+                with worker_conn.cursor() as cursor:
+                    cursor.execute(
+                        'SELECT ii42_index_status(%s::regclass)',
+                        (index_name,),
+                    )
+                    last_status = dict(cursor.fetchone()[0])
                 time.sleep(0.05)
             raise AssertionError(
-                f'failed to lock semantic reuse index {index_name}'
+                f'failed to lock semantic reuse index {index_name}: '
+                f'status={last_status}'
             )
 
         def release_lock(
@@ -3764,7 +4338,33 @@ def run_semantic_generation_reuse_probe(
                     """,
                     (query,),
                 )
-                return {int(row[0]) for row in cursor.fetchall()}
+                function_ids = {
+                    int(row[0])
+                    for row in cursor.fetchall()
+                }
+                cursor.execute(
+                    """
+                    SELECT id
+                    FROM semantic_reuse_docs
+                    ORDER BY ii42_search(
+                        'semantic_reuse_docs_idx'::regclass,
+                        %s
+                    ) DESC
+                    LIMIT 100
+                    """,
+                    (query,),
+                )
+                planner_ids = {
+                    int(row[0])
+                    for row in cursor.fetchall()
+                }
+                if planner_ids != function_ids:
+                    raise AssertionError(
+                        'planner-native lifecycle query diverged: '
+                        f'query={query!r}, planner={planner_ids}, '
+                        f'function={function_ids}'
+                    )
+                return function_ids
 
         saw_reuse = False
         saw_truncate = False
@@ -4110,6 +4710,267 @@ def run_semantic_generation_reuse_probe(
 
 
 
+def run_planner_native_scale_probe(
+    socket_dir: Path,
+    port: int,
+    document_count: int,
+) -> None:
+    if document_count < 1_000:
+        raise ValueError('--planner-native-scale-docs must be at least 1000')
+    dsn = (
+        f'host={socket_dir} port={port} dbname=postgres '
+        'user=' + os.environ.get('USER', '')
+    )
+    query = 'graph neural retrieval optimization'
+    limit = 20
+    natural_sql = '''
+        SELECT id,
+               ii42_search(
+                   'planner_scale_docs_idx'::regclass,
+                   %s,
+                   ARRAY['title', 'body']::text[],
+                   ARRAY[0.75, 1.25]::real[]
+               ) AS score
+        FROM planner_scale_docs
+        WHERE bucket < %s
+        ORDER BY score DESC
+        LIMIT %s
+    '''
+    oracle_sql = '''
+        SELECT source.id, hit.score
+        FROM ii42_search(
+            'planner_scale_docs_idx'::regclass,
+            %s,
+            ARRAY['title', 'body']::text[],
+            ARRAY[0.75, 1.25]::real[],
+            ARRAY(
+                SELECT ctid
+                FROM planner_scale_docs
+                WHERE bucket < %s
+            ),
+            %s
+        ) WITH ORDINALITY AS hit(ctid, doc_id, score, rank)
+        JOIN planner_scale_docs AS source ON source.ctid = hit.ctid
+        ORDER BY hit.rank
+    '''
+    results: list[dict[str, object]] = []
+
+    def find_ii42_node(node: dict[str, object]) -> dict[str, object]:
+        if node.get('Custom Plan Provider') == 'II42 Search':
+            return node
+        for child in node.get('Plans', []):
+            if isinstance(child, dict):
+                match = find_ii42_node(child)
+                if match:
+                    return match
+        return {}
+
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        with conn.cursor() as cursor:
+            cursor.execute('DROP TABLE IF EXISTS planner_scale_docs CASCADE')
+            cursor.execute('''
+                CREATE TABLE planner_scale_docs (
+                    id bigint PRIMARY KEY,
+                    title text NOT NULL,
+                    body text NOT NULL,
+                    bucket int NOT NULL
+                )
+            ''')
+            cursor.execute(
+                '''
+                INSERT INTO planner_scale_docs (id, title, body, bucket)
+                SELECT value,
+                       'graph neural document ' || value,
+                       CASE value %% 5
+                           WHEN 0 THEN 'semantic retrieval optimization'
+                           WHEN 1 THEN 'database indexing systems'
+                           WHEN 2 THEN 'neural information retrieval'
+                           WHEN 3 THEN 'graph learning methods'
+                           ELSE 'scientific document ranking'
+                       END || ' sample ' || value,
+                       value %% 1000
+                FROM generate_series(1, %s) AS value
+                ''',
+                (document_count,),
+            )
+            cursor.execute(
+                'CREATE INDEX planner_scale_docs_bucket_idx '
+                'ON planner_scale_docs (bucket)'
+            )
+            cursor.execute('''
+                CREATE INDEX planner_scale_docs_idx
+                ON planner_scale_docs
+                USING ii42 (title, body)
+                WITH (
+                    sae = true,
+                    field_aware = true,
+                    consistency = eventual
+                )
+            ''')
+            cursor.execute('ANALYZE planner_scale_docs')
+            cursor.execute('SET ii42.enable_planner_native = on')
+
+            cursor.execute('SET enable_seqscan = off')
+            cursor.execute('SET enable_indexscan = off')
+            cursor.execute('SET enable_bitmapscan = on')
+            cursor.execute(
+                '''
+                EXPLAIN (FORMAT JSON, COSTS false)
+                SELECT id
+                FROM planner_scale_docs
+                WHERE bucket < 500
+                ORDER BY ii42_search(
+                    'planner_scale_docs_idx'::regclass,
+                    %s,
+                    ARRAY['title', 'body']::text[],
+                    ARRAY[0.75, 1.25]::real[]
+                ) DESC
+                LIMIT 20
+                ''',
+                (query,),
+            )
+            bitmap_plan = cursor.fetchone()[0]
+            if 'II42 Search' not in json.dumps(bitmap_plan):
+                raise AssertionError(
+                    'bitmap filter did not use planner-native path: '
+                    f'{bitmap_plan}'
+                )
+            cursor.execute('RESET enable_seqscan')
+            cursor.execute('RESET enable_indexscan')
+            cursor.execute('RESET enable_bitmapscan')
+
+            thresholds = (1, 10, 100, 500, 1000)
+            for threshold in thresholds:
+                cursor.execute(
+                    'SELECT count(*) FROM planner_scale_docs '
+                    'WHERE bucket < %s',
+                    (threshold,),
+                )
+                allowed_rows = int(cursor.fetchone()[0])
+                cursor.execute(
+                    oracle_sql,
+                    (query, threshold, limit),
+                )
+                oracle_rows = cursor.fetchall()
+                cursor.execute(
+                    natural_sql,
+                    (query, threshold, limit),
+                )
+                natural_rows = cursor.fetchall()
+                if natural_rows != oracle_rows:
+                    raise AssertionError(
+                        'planner-native scale exactness mismatch: '
+                        f'threshold={threshold}, natural={natural_rows}, '
+                        f'oracle={oracle_rows}'
+                    )
+                natural_timings_ms: list[float] = []
+                for _ in range(6):
+                    started = time.perf_counter()
+                    cursor.execute(
+                        natural_sql,
+                        (query, threshold, limit),
+                    )
+                    cursor.fetchall()
+                    natural_timings_ms.append(
+                        (time.perf_counter() - started) * 1000.0
+                    )
+                cursor.execute('SELECT ii42_query_trace_internal()')
+                trace = cursor.fetchone()[0]
+                oracle_timings_ms: list[float] = []
+                predicate_timings_ms: list[float] = []
+                for _ in range(6):
+                    started = time.perf_counter()
+                    cursor.execute(
+                        oracle_sql,
+                        (query, threshold, limit),
+                    )
+                    cursor.fetchall()
+                    oracle_timings_ms.append(
+                        (time.perf_counter() - started) * 1000.0
+                    )
+                    started = time.perf_counter()
+                    cursor.execute(
+                        'SELECT count(*) FROM planner_scale_docs '
+                        'WHERE bucket < %s',
+                        (threshold,),
+                    )
+                    cursor.fetchone()
+                    predicate_timings_ms.append(
+                        (time.perf_counter() - started) * 1000.0
+                    )
+                cursor.execute(
+                    '''
+                    EXPLAIN (
+                        ANALYZE true,
+                        FORMAT JSON,
+                        COSTS true,
+                        TIMING false,
+                        SUMMARY false
+                    )
+                    SELECT id
+                    FROM planner_scale_docs
+                    WHERE bucket < %s
+                    ORDER BY ii42_search(
+                        'planner_scale_docs_idx'::regclass,
+                        %s,
+                        ARRAY['title', 'body']::text[],
+                        ARRAY[0.75, 1.25]::real[]
+                    ) DESC
+                    LIMIT 20
+                    ''',
+                    (threshold, query),
+                )
+                plan = cursor.fetchone()[0]
+                if 'II42 Search' not in json.dumps(plan):
+                    raise AssertionError(
+                        'scale query did not use planner-native path: '
+                        f'{plan}'
+                    )
+                ii42_plan = find_ii42_node(plan[0]['Plan'])
+                results.append({
+                    'threshold': threshold,
+                    'allowed_rows': allowed_rows,
+                    'selectivity': allowed_rows / document_count,
+                    'natural_p50_ms': statistics.median(
+                        natural_timings_ms[1:]
+                    ),
+                    'natural_max_ms': max(natural_timings_ms[1:]),
+                    'oracle_p50_ms': statistics.median(
+                        oracle_timings_ms[1:]
+                    ),
+                    'predicate_p50_ms': statistics.median(
+                        predicate_timings_ms[1:]
+                    ),
+                    'candidate_first_eligible': ii42_plan.get(
+                        'Candidate First Eligible'
+                    ),
+                    'candidate_prefix_probes': ii42_plan.get(
+                        'Candidate Prefix Probes'
+                    ),
+                    'candidate_prefix_documents': ii42_plan.get(
+                        'Candidate Prefix Documents'
+                    ),
+                    'candidate_prefix_matches': ii42_plan.get(
+                        'Candidate Prefix Matches'
+                    ),
+                    'candidate_prefix_complete': ii42_plan.get(
+                        'Candidate Prefix Complete'
+                    ),
+                    'candidate_prefix_fallback': ii42_plan.get(
+                        'Candidate Prefix Fallback'
+                    ),
+                    'plan_startup_cost': ii42_plan.get('Startup Cost'),
+                    'plan_total_cost': ii42_plan.get('Total Cost'),
+                    'trace': trace,
+                })
+            cursor.execute('RESET ii42.enable_planner_native')
+            cursor.execute('DROP TABLE planner_scale_docs CASCADE')
+    print(json.dumps({
+        'planner_native_scale_docs': document_count,
+        'results': results,
+    }, sort_keys=True, default=str))
+
+
 def run_app_role_product_query(
     psql_bin: Path,
     socket_dir: Path,
@@ -4127,6 +4988,16 @@ def run_app_role_product_query(
             'alpha semantic optimization ordinary app role query',
             3
         );
+        SELECT count(*)
+        FROM (
+            SELECT id
+            FROM docs
+            ORDER BY ii42_search(
+                'docs_body_idx'::regclass,
+                'alpha semantic optimization ordinary app role query'
+            ) DESC
+            LIMIT 3
+        ) AS ranked;
         SELECT
             ii42_index_status('docs_body_idx'::regclass)->>'query_ready',
             ii42_index_status('docs_body_idx'::regclass)
@@ -4137,7 +5008,11 @@ def run_app_role_product_query(
 
     if not output or output[0] != '3':
         raise AssertionError(f'app role product query mismatch: {output}')
-    if len(output) < 2 or output[1] != 'true|true':
+    if len(output) < 2 or output[1] != '3':
+        raise AssertionError(
+            f'app role planner-native query mismatch: {output}'
+        )
+    if len(output) < 3 or output[2] != 'true|true':
         raise AssertionError(f'app role lifecycle status mismatch: {output}')
 
 
@@ -4173,7 +5048,7 @@ def main() -> None:
         data_dir = root / 'data'
         socket_dir = root / 'socket'
         log_path = root / 'postgres.log'
-        port = 55432
+        port = free_tcp_port()
         socket_dir.mkdir()
         model_path = args.model_path.expanduser().resolve()
         if not (model_path / 'manifest.json').is_file():
@@ -4218,17 +5093,22 @@ def main() -> None:
 
         started = False
         try:
-            run([
-                str(pg_ctl),
-                '-D',
-                str(data_dir),
-                '-l',
-                str(log_path),
-                '-o',
-                f'-k {socket_dir} -p {port}',
-                'start',
-                '-w',
-            ])
+            try:
+                run([
+                    str(pg_ctl),
+                    '-D',
+                    str(data_dir),
+                    '-l',
+                    str(log_path),
+                    '-o',
+                    f'-k {socket_dir} -p {port}',
+                    'start',
+                    '-w',
+                ])
+            except subprocess.CalledProcessError:
+                if log_path.is_file():
+                    print(log_path.read_text(), file=sys.stderr)
+                raise
             started = True
             try:
                 run_database_lifecycle_probe(
@@ -4249,6 +5129,12 @@ def main() -> None:
                         args.runtime_liveness_timeout_ms,
                     ),
                 )
+                if args.planner_native_scale_docs > 0:
+                    run_planner_native_scale_probe(
+                        socket_dir,
+                        port,
+                        args.planner_native_scale_docs,
+                    )
                 if args.failover_backpressure_only:
                     run_cpp_runtime_server_probe(
                         args.runtime_server_binary.resolve(),
@@ -4286,6 +5172,7 @@ def main() -> None:
                     model_path,
                 )
                 run_concurrent_runtime_queries(socket_dir, port)
+                run_planner_native_cancellation_probe(socket_dir, port)
                 run_parallel_worker_probe(
                     socket_dir,
                     port,

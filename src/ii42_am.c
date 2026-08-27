@@ -25,13 +25,16 @@
 #include "access/xlog.h"
 #include "access/xloginsert.h"
 #include "catalog/index.h"
+#include "catalog/dependency.h"
 #include "catalog/namespace.h"
 #include "catalog/pg_class.h"
+#include "catalog/pg_proc.h"
 #include "catalog/pg_authid_d.h"
 #include "catalog/pg_database_d.h"
 #include "catalog/pg_type_d.h"
 #include "catalog/storage.h"
 #include "commands/defrem.h"
+#include "commands/extension.h"
 #include "executor/executor.h"
 #include "executor/spi.h"
 #include "executor/tuptable.h"
@@ -41,6 +44,7 @@
 #include "miscadmin.h"
 #include "nodes/parsenodes.h"
 #include "nodes/tidbitmap.h"
+#include "parser/parse_func.h"
 #include "parser/parse_oper.h"
 #include "port/atomics.h"
 #include "portability/instr_time.h"
@@ -94,6 +98,7 @@
 #include "ii42_am_mutation.h"
 #include "ii42_am_options.h"
 #include "ii42_am_preload.h"
+#include "ii42_am_query.h"
 #include "ii42_am_resident_fold.h"
 #include "ii42_am_reclamation.h"
 #include "ii42_am_scheduler.h"
@@ -101,6 +106,7 @@
 #include "ii42_am_test_support.h"
 #include "ii42_page_query.h"
 #include "ii42_p2_runtime.h"
+#include "ii42_planner.h"
 #include "ii42_posting_heat.h"
 #include "ii42_semantic.h"
 #include "ii42_semantic_accelerator_builder.h"
@@ -141,6 +147,8 @@
 #ifndef II42_PACKAGED_MODEL_PATH
 #define II42_PACKAGED_MODEL_PATH ""
 #endif
+
+void _PG_fini(void);
 #define II42_STORAGE_FLAG_HAS_NONOCCURRENCE UINT16_C(0x0001)
 #define II42_STORAGE_FLAG_HAS_VOCAB UINT16_C(0x0002)
 #define II42_STORAGE_FLAG_HAS_EMPTY_TOKEN UINT16_C(0x0004)
@@ -191,6 +199,7 @@ ii42_test_filtered_forward_route_options[] = {
     {"auto", II42_FILTERED_FORWARD_ROUTE_AUTO, false},
     {"direct", II42_FILTERED_FORWARD_ROUTE_DIRECT, false},
     {"transpose", II42_FILTERED_FORWARD_ROUTE_TRANSPOSE, false},
+    {"hybrid", II42_FILTERED_FORWARD_ROUTE_HYBRID, false},
     {"bound", II42_FILTERED_FORWARD_ROUTE_BOUND, false},
     {NULL, 0, false}
 };
@@ -849,6 +858,43 @@ static void ii42_am_read_tid_filter(
     ArrayType *tids_array,
     uint64 **tid_keys_out,
     size_t *tid_count_out
+);
+static void ii42_am_remap_field_aware_semantic_query(
+    const ii42_am_semantic_builder *contract,
+    const int *field_indexes,
+    const float *field_weights,
+    size_t num_fields,
+    uint32_t **query_ids_inout,
+    float **query_weights_inout,
+    size_t *query_len_inout
+);
+static void ii42_am_prepare_page_native_search_state(
+    Relation indexRelation,
+    Relation heapRelation,
+    Oid expected_source_type,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    const char *const *query_tokens,
+    size_t query_len,
+    bool numeric_source,
+    size_t requested_k,
+    ii42_search_state *state_out,
+    ii42_am_page_native_search_trace *trace_out
+);
+static void ii42_am_semantic_query_trace_reset(void);
+static void ii42_am_semantic_query_trace_finish(
+    bool structured_prefix_complete,
+    const ii42_filter_scope_trace *scope_trace,
+    bool sql_filter_residual,
+    bool filter_probe_attempted,
+    bool filter_probe_complete,
+    uint64 filter_probe_rows,
+    uint64 allowed_documents,
+    uint64 memory_bytes,
+    const ii42_am_page_native_search_trace *prefix_trace,
+    uint32 prefix_attempts,
+    const ii42_page_query_stats *route_query,
+    const ii42_page_query_stats *query
 );
 Datum ii42_runtime_cache_clear(PG_FUNCTION_ARGS);
 Datum ii42_index_runtime_state(PG_FUNCTION_ARGS);
@@ -4889,7 +4935,8 @@ ii42_am_init_gucs(void)
             "Selects a filtered forward route for same-root physical tests.",
             "The default auto mode preserves product routing. Direct and "
             "transpose bypass ranked-prefix probing and force one forward "
-            "layout when that layout is available.",
+            "layout when that layout is available. Hybrid partitions "
+            "forward chunks between both exact layouts.",
             &ii42_test_filtered_forward_route,
             II42_FILTERED_FORWARD_ROUTE_AUTO,
             ii42_test_filtered_forward_route_options,
@@ -5009,6 +5056,48 @@ ii42_am_init_gucs(void)
             0.30,
             0.01,
             0.95,
+            PGC_USERSET,
+            GUC_NOT_IN_SAMPLE,
+            NULL,
+            NULL,
+            NULL
+        );
+        DefineCustomIntVariable(
+            "ii42.test_semantic_accelerator_forward_document_shift",
+            "Overrides accelerator forward chunk granularity for A/B.",
+            "Zero preserves the production size-based chooser. A positive "
+            "value forces documents_per_chunk to 2^shift when republishing "
+            "a disposable semantic accelerator.",
+            &ii42_test_semantic_accelerator_forward_document_shift,
+            0,
+            0,
+            II42_AM_ACCELERATOR_MAX_DOCUMENT_SHIFT,
+            PGC_USERSET,
+            GUC_NOT_IN_SAMPLE,
+            NULL,
+            NULL,
+            NULL
+        );
+        DefineCustomBoolVariable(
+            "ii42.test_semantic_accelerator_dense_subrange_reads",
+            "Reads only allowed dense payload subranges in exact A/B tests.",
+            "This hidden hook keeps the current forward format and scoring "
+            "authority while skipping unneeded scale and dense-code ranges.",
+            &ii42_test_semantic_accelerator_dense_subrange_reads,
+            false,
+            PGC_USERSET,
+            GUC_NOT_IN_SAMPLE,
+            NULL,
+            NULL,
+            NULL
+        );
+        DefineCustomBoolVariable(
+            "ii42.test_semantic_accelerator_sparse_block_oracle",
+            "Measures exact term-local sparse block skipping potential.",
+            "This hidden hook records bytes and ranges for 64-document "
+            "term-local sparse slices without changing query results.",
+            &ii42_test_semantic_accelerator_sparse_block_oracle,
+            false,
             PGC_USERSET,
             GUC_NOT_IN_SAMPLE,
             NULL,
@@ -5404,6 +5493,7 @@ _PG_init(void)
 {
     ii42_am_init_gucs();
     ii42_init_reloptions();
+    ii42_planner_init();
     if (process_shared_preload_libraries_in_progress)
     {
         BackgroundWorker worker;
@@ -5468,6 +5558,12 @@ _PG_init(void)
         RegisterSubXactCallback(ii42_am_subxact_callback, NULL);
         ii42_am_subxact_callback_registered = true;
     }
+}
+
+void
+_PG_fini(void)
+{
+    ii42_planner_fini();
 }
 
 static void
@@ -10935,6 +11031,7 @@ ii42_am_convergent_generation_readiness_datum(
     bool accelerator_format_current;
     bool accelerator_policy_current;
     bool accelerator_forward_complete;
+    ii42_status accelerator_summary_status = II42_OK;
     const char *requested_mode;
     const char *physical_mode;
     const char *primary_role;
@@ -11066,35 +11163,41 @@ ii42_am_convergent_generation_readiness_datum(
         accelerator_forward_complete = false;
         if (accelerator_present)
         {
-            ii42_segment_pages_load_semantic_accelerator_summary(
-                indexRelation,
-                &root,
-                &manifest,
-                &accelerator_summary
-            );
-            accelerator_policy_current =
-                ii42_semantic_accelerator_directory_summary_is_current(
+            accelerator_summary_status =
+                ii42_segment_pages_try_load_semantic_accelerator_summary(
+                    indexRelation,
+                    &root,
+                    &manifest,
                     &accelerator_summary
                 );
-            accelerator_format_current =
-                ii42_semantic_accelerator_directory_summary_format_is_current(
-                    &accelerator_summary
+            if (accelerator_summary_status == II42_OK)
+            {
+                accelerator_policy_current =
+                    ii42_semantic_accelerator_directory_summary_is_current(
+                        &accelerator_summary
+                    );
+                accelerator_format_current =
+                    ii42_semantic_accelerator_directory_summary_format_is_current(
+                        &accelerator_summary
+                    );
+                accelerator_forward_complete =
+                    ii42_semantic_accelerator_directory_summary_has_complete_forward(
+                        &accelerator_summary
+                    );
+                ii42_am_read_scope_readiness(
+                    indexRelation,
+                    &accelerator_summary.scope_object,
+                    accelerator_summary.source_authority_checksum,
+                    ii42_semantic_accelerator_directory_summary_has_scope(
+                        &accelerator_summary
+                    ),
+                    &accelerator_scope
                 );
-            accelerator_forward_complete =
-                ii42_semantic_accelerator_directory_summary_has_complete_forward(
-                    &accelerator_summary
-                );
-            ii42_am_read_scope_readiness(
-                indexRelation,
-                &accelerator_summary.scope_object,
-                accelerator_summary.source_authority_checksum,
-                ii42_semantic_accelerator_directory_summary_has_scope(
-                    &accelerator_summary
-                ),
-                &accelerator_scope
-            );
+            }
         }
-        if (accelerator_present && !accelerator_format_current)
+        if (accelerator_present &&
+            (accelerator_summary_status != II42_OK ||
+             !accelerator_format_current))
         {
             accelerator_state = "stale_format";
         }
@@ -40620,6 +40723,7 @@ ii42_am_semantic_accelerator_current(
     ii42_segment_query_context context;
     ii42_segment_object_ref scope_ref;
     ii42_scope_header scope_header;
+    ii42_status status;
     bool has_scope_columns;
     bool current = false;
 
@@ -40637,13 +40741,13 @@ ii42_am_semantic_accelerator_current(
     ii42_segment_query_context_init(&context);
     PG_TRY();
     {
-        ii42_segment_pages_load_semantic_accelerator_summary(
+        status = ii42_segment_pages_try_load_semantic_accelerator_summary(
             index_relation,
             root,
             manifest,
             &summary
         );
-        current =
+        current = status == II42_OK &&
             ii42_semantic_accelerator_directory_summary_is_current(
                 &summary
             );
@@ -40657,6 +40761,12 @@ ii42_am_semantic_accelerator_current(
             );
             current =
                 ii42_semantic_accelerator_directory_is_current(&directory);
+            if (current &&
+                ii42_test_semantic_accelerator_forward_document_shift > 0)
+            {
+                current = directory.forward_document_shift == (uint32)
+                    ii42_test_semantic_accelerator_forward_document_shift;
+            }
         }
         if (current && has_scope_columns)
         {
@@ -40740,6 +40850,16 @@ ii42_am_try_publish_converged_accelerator(
             &build_root,
             &source_manifest
         );
+        status = ii42_segment_pages_query_authority_format_status(
+            index_relation,
+            &build_root,
+            &source_manifest
+        );
+        if (status != II42_OK)
+        {
+            *reason_out = "accelerator_source_reindex_required";
+            goto accelerator_done;
+        }
         accelerator_current = ii42_am_semantic_accelerator_current(
             index_relation,
             &build_root,
@@ -41611,6 +41731,7 @@ ii42_am_convergent_accelerator_due(
 )
 {
     ii42_segment_manifest manifest;
+    ii42_status status;
     bool due = false;
 
     if (index_relation == NULL || root == NULL ||
@@ -41629,7 +41750,12 @@ ii42_am_convergent_accelerator_due(
             root,
             &manifest
         );
-        due =
+        status = ii42_segment_pages_query_authority_format_status(
+            index_relation,
+            root,
+            &manifest
+        );
+        due = status == II42_OK &&
             (manifest.flags & II42_SEGMENT_MANIFEST_FLAG_SAE) != 0 &&
             manifest.document_slot_count > 0 &&
             !ii42_am_semantic_accelerator_current(
@@ -42148,6 +42274,12 @@ ii42_am_try_auto_preload_index_oid(Oid index_oid)
     {
         indexRelation = index_open(index_oid, NoLock);
         ii42_am_require_index_relation(indexRelation);
+        if (RecoveryInProgress() &&
+            indexRelation->rd_rel->relpersistence ==
+                RELPERSISTENCE_UNLOGGED)
+        {
+            goto auto_preload_done;
+        }
         if (!ii42_am_try_read_current_meta(indexRelation, &meta))
         {
             goto auto_preload_done;
@@ -42288,6 +42420,8 @@ ii42_am_auto_preload_due_indexes(void)
                 "AND am.amname = 'ii42' "
                 "AND i.indisvalid "
                 "AND i.indisready "
+                "AND (NOT pg_catalog.pg_is_in_recovery() "
+                "OR c.relpersistence <> 'u') "
                 "AND preload.priority > 0 "
                 "AND pg_catalog.pg_has_role(c.relowner, 'USAGE') "
                 "ORDER BY preload.priority DESC, "
@@ -43495,6 +43629,376 @@ ii42_am_native_semantic_query_cleanup_free(
         index_close(cleanup->index_relation, AccessShareLock);
         cleanup->index_relation = NULL;
     }
+}
+
+static Oid
+ii42_am_extension_function_oid(
+    const char *function_name,
+    int argument_count,
+    const Oid *argument_types
+)
+{
+    Oid extension_oid = get_extension_oid("ii42", false);
+    Oid schema_oid = get_extension_schema(extension_oid);
+    char *schema_name = get_namespace_name(schema_oid);
+    List *qualified_name;
+    Oid function_oid;
+
+    if (schema_name == NULL)
+    {
+        ereport(ERROR, (errmsg("could not resolve ii42 extension schema")));
+    }
+    qualified_name = list_make2(
+        makeString(schema_name),
+        makeString(pstrdup(function_name))
+    );
+    function_oid = LookupFuncName(
+        qualified_name,
+        argument_count,
+        argument_types,
+        false
+    );
+    list_free_deep(qualified_name);
+    if (getExtensionOfObject(ProcedureRelationId, function_oid) !=
+        extension_oid)
+    {
+        ereport(
+            ERROR,
+            (errmsg("resolved function is not owned by the ii42 extension"))
+        );
+    }
+    return function_oid;
+}
+
+static char *
+ii42_am_jsonb_required_string(JsonbContainer *container, const char *key)
+{
+    JsonbValue *value = ii42_am_jsonb_object_get(container, key);
+    char *result;
+
+    if (value == NULL || value->type != jbvString)
+    {
+        if (value != NULL)
+        {
+            pfree(value);
+        }
+        ereport(ERROR, (errmsg("ii42 encoded query is invalid")));
+    }
+    result = pnstrdup(value->val.string.val, value->val.string.len);
+    pfree(value);
+    return result;
+}
+
+static void
+ii42_am_read_encoded_query(
+    Jsonb *encoded,
+    uint32_t **query_ids_out,
+    float **query_weights_out,
+    size_t *query_len_out,
+    char **signature_out
+)
+{
+    JsonbContainer *atoms;
+    JsonbContainer *weights;
+    uint32 atom_count;
+    uint32 weight_count;
+    uint32_t *query_ids;
+    float *query_weights;
+
+    if (encoded == NULL || !JB_ROOT_IS_OBJECT(encoded))
+    {
+        ereport(ERROR, (errmsg("ii42 encoded query is invalid")));
+    }
+    atoms = ii42_am_jsonb_required_array(&encoded->root, "atoms");
+    weights = ii42_am_jsonb_required_array(&encoded->root, "weights");
+    atom_count = JsonContainerSize(atoms);
+    weight_count = JsonContainerSize(weights);
+    if (atom_count == 0 || atom_count != weight_count ||
+        (Size) atom_count > MaxAllocSize / sizeof(*query_ids) ||
+        (Size) atom_count > MaxAllocSize / sizeof(*query_weights))
+    {
+        ereport(ERROR, (errmsg("ii42 encoded query arrays are invalid")));
+    }
+    query_ids = palloc(sizeof(*query_ids) * (Size) atom_count);
+    query_weights = palloc(sizeof(*query_weights) * (Size) atom_count);
+    for (uint32 i = 0; i < atom_count; i++)
+    {
+        JsonbValue *atom_value = getIthJsonbValueFromContainer(atoms, i);
+        JsonbValue *weight_value = getIthJsonbValueFromContainer(weights, i);
+        int32 atom_id;
+        float weight;
+
+        if (atom_value == NULL || weight_value == NULL ||
+            atom_value->type != jbvNumeric ||
+            weight_value->type != jbvNumeric)
+        {
+            ereport(ERROR, (errmsg("ii42 encoded query arrays are invalid")));
+        }
+        atom_id = DatumGetInt32(
+            DirectFunctionCall1(
+                numeric_int4,
+                NumericGetDatum(atom_value->val.numeric)
+            )
+        );
+        weight = DatumGetFloat4(
+            DirectFunctionCall1(
+                numeric_float4,
+                NumericGetDatum(weight_value->val.numeric)
+            )
+        );
+        pfree(atom_value);
+        pfree(weight_value);
+        if (atom_id < 0 || !isfinite((double) weight))
+        {
+            ereport(ERROR, (errmsg("ii42 encoded query arrays are invalid")));
+        }
+        query_ids[i] = (uint32_t) atom_id;
+        query_weights[i] = weight;
+    }
+    *query_ids_out = query_ids;
+    *query_weights_out = query_weights;
+    *query_len_out = (size_t) atom_count;
+    *signature_out = ii42_am_jsonb_required_string(
+        &encoded->root,
+        "runtime_signature"
+    );
+}
+
+void
+ii42_am_query_text(
+    Oid index_oid,
+    text *query_text,
+    ArrayType *field_names,
+    ArrayType *field_weights,
+    const uint64 *allowed_tid_keys,
+    size_t allowed_tid_count,
+    int32 top_k,
+    MemoryContext result_context,
+    ii42_am_query_hits *hits_out
+)
+{
+    const Oid encoder_argument_types[2] = {REGCLASSOID, TEXTOID};
+    ii42_am_native_semantic_query_cleanup *cleanup;
+    ii42_am_page_native_search_trace page_trace;
+    ii42_filter_scope_trace scope_trace = {0};
+    const ii42_page_query_stats *route_query;
+    ii42_am_meta_page meta;
+    Jsonb *encoded = NULL;
+    char *expected_signature = NULL;
+    char runtime_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
+    size_t query_len = 0;
+
+    if (!OidIsValid(index_oid) || query_text == NULL || top_k <= 0 ||
+        result_context == NULL || hits_out == NULL ||
+        VARSIZE_ANY_EXHDR(query_text) == 0 ||
+        (allowed_tid_count > 0 && allowed_tid_keys == NULL))
+    {
+        ereport(ERROR, (errmsg("invalid ii42 planner query arguments")));
+    }
+    memset(hits_out, 0, sizeof(*hits_out));
+    memset(&page_trace, 0, sizeof(page_trace));
+    ii42_am_semantic_query_trace_reset();
+    cleanup = palloc0(sizeof(*cleanup));
+
+    PG_TRY();
+    {
+        Oid encoder_oid;
+        Datum encoded_value;
+
+        cleanup->index_relation = index_open(index_oid, AccessShareLock);
+        ii42_am_require_index_relation(cleanup->index_relation);
+        ii42_am_require_index_read(cleanup->index_relation);
+        ii42_am_read_meta(cleanup->index_relation, &meta);
+        ii42_am_require_convergent_segment_storage(&meta);
+        ii42_am_runtime_signature(
+            cleanup->index_relation,
+            runtime_signature
+        );
+        encoder_oid = ii42_am_extension_function_oid(
+            "ii42_encode_text_internal",
+            lengthof(encoder_argument_types),
+            encoder_argument_types
+        );
+        encoded_value = OidFunctionCall2Coll(
+            encoder_oid,
+            InvalidOid,
+            ObjectIdGetDatum(index_oid),
+            PointerGetDatum(query_text)
+        );
+
+        encoded = DatumGetJsonbP(encoded_value);
+        ii42_am_read_encoded_query(
+            encoded,
+            &cleanup->query_ids,
+            &cleanup->query_weights,
+            &query_len,
+            &expected_signature
+        );
+        if (!ii42_am_semantic_signature_valid(expected_signature) ||
+            strcmp(expected_signature, runtime_signature) != 0)
+        {
+            ereport(
+                ERROR,
+                (
+                    errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+                    errmsg("ii42 semantic query generation changed"),
+                    errhint("Encode the query again and retry.")
+                )
+            );
+        }
+        cleanup->heap_relation = table_open(
+            cleanup->index_relation->rd_index->indrelid,
+            AccessShareLock
+        );
+        if (ii42_am_field_aware_enabled(cleanup->index_relation))
+        {
+            const ii42_am_sae_lexical_mapper *mapper =
+                ii42_am_get_sae_lexical_mapper(cleanup->index_relation);
+
+            if (field_names == NULL)
+            {
+                if (field_weights != NULL)
+                {
+                    ereport(
+                        ERROR,
+                        (errmsg("field weights require field names"))
+                    );
+                }
+                ii42_am_read_all_field_specs(
+                    cleanup->index_relation,
+                    &cleanup->field_indexes,
+                    &cleanup->field_weights,
+                    &cleanup->num_fields
+                );
+            }
+            else
+            {
+                ii42_am_read_field_specs(
+                    cleanup->index_relation,
+                    field_names,
+                    field_weights,
+                    &cleanup->field_indexes,
+                    &cleanup->field_weights,
+                    &cleanup->num_fields
+                );
+            }
+            ii42_am_remap_field_aware_semantic_query(
+                &mapper->contract,
+                cleanup->field_indexes,
+                cleanup->field_weights,
+                cleanup->num_fields,
+                &cleanup->query_ids,
+                &cleanup->query_weights,
+                &query_len
+            );
+        }
+        else if (field_names != NULL || field_weights != NULL)
+        {
+            ereport(
+                ERROR,
+                (errmsg("field-aware search requires field_aware=true"))
+            );
+        }
+        if (allowed_tid_keys != NULL)
+        {
+            if (allowed_tid_count > 0)
+            {
+                ii42_am_prepare_page_native_filtered_search_state_at_root(
+                    cleanup->index_relation,
+                    cleanup->heap_relation,
+                    meta.source_type,
+                    cleanup->query_ids,
+                    cleanup->query_weights,
+                    NULL,
+                    NULL,
+                    NULL,
+                    query_len,
+                    true,
+                    (size_t) top_k,
+                    false,
+                    NULL,
+                    allowed_tid_keys,
+                    allowed_tid_count,
+                    GetActiveSnapshot(),
+                    NULL,
+                    NULL,
+                    &cleanup->state,
+                    &page_trace
+                );
+            }
+        }
+        else
+        {
+            ii42_am_prepare_page_native_search_state(
+                cleanup->index_relation,
+                cleanup->heap_relation,
+                meta.source_type,
+                cleanup->query_ids,
+                cleanup->query_weights,
+                NULL,
+                query_len,
+                true,
+                (size_t) top_k,
+                &cleanup->state,
+                &page_trace
+            );
+        }
+        hits_out->len = cleanup->state.topk.len;
+        hits_out->tids = MemoryContextAlloc(
+            result_context,
+            Max((size_t) 1, hits_out->len) * sizeof(*hits_out->tids)
+        );
+        hits_out->scores = MemoryContextAlloc(
+            result_context,
+            Max((size_t) 1, hits_out->len) * sizeof(*hits_out->scores)
+        );
+        for (size_t rank = 0; rank < hits_out->len; rank++)
+        {
+            hits_out->tids[rank] = cleanup->state.tids[rank];
+            hits_out->scores[rank] = cleanup->state.topk.scores[rank];
+        }
+        route_query = page_trace.final_attempt_query_valid
+            ? &page_trace.final_attempt_query
+            : &page_trace.query;
+        if (allowed_tid_keys != NULL)
+        {
+            uint64 allowed_tid_bytes =
+                (uint64) allowed_tid_count * sizeof(*allowed_tid_keys);
+
+            page_trace.memory_bytes = page_trace.memory_bytes >
+                UINT64_MAX - allowed_tid_bytes
+                    ? UINT64_MAX
+                    : page_trace.memory_bytes + allowed_tid_bytes;
+        }
+        ii42_am_semantic_query_trace_finish(
+            false,
+            &scope_trace,
+            false,
+            false,
+            false,
+            0,
+            allowed_tid_keys == NULL ? 0 : (uint64) allowed_tid_count,
+            page_trace.memory_bytes,
+            NULL,
+            0,
+            route_query,
+            &page_trace.query
+        );
+    }
+    PG_FINALLY();
+    {
+        ii42_am_native_semantic_query_cleanup_free(cleanup);
+        pfree(cleanup);
+        if (expected_signature != NULL)
+        {
+            pfree(expected_signature);
+        }
+        if (encoded != NULL)
+        {
+            pfree(encoded);
+        }
+    }
+    PG_END_TRY();
 }
 
 static void
@@ -45075,6 +45579,31 @@ ii42_am_page_native_stats_accumulate(
         total->accelerator_forward_bytes,
         attempt->accelerator_forward_bytes
     );
+    total->filtered_forward_sparse_oracle_full_bytes =
+        ii42_u64_saturating_add(
+            total->filtered_forward_sparse_oracle_full_bytes,
+            attempt->filtered_forward_sparse_oracle_full_bytes
+        );
+    total->filtered_forward_sparse_oracle_selected_bytes =
+        ii42_u64_saturating_add(
+            total->filtered_forward_sparse_oracle_selected_bytes,
+            attempt->filtered_forward_sparse_oracle_selected_bytes
+        );
+    total->filtered_forward_sparse_oracle_ranges =
+        ii42_u64_saturating_add(
+            total->filtered_forward_sparse_oracle_ranges,
+            attempt->filtered_forward_sparse_oracle_ranges
+        );
+    total->filtered_forward_sparse_oracle_full_pages =
+        ii42_u64_saturating_add(
+            total->filtered_forward_sparse_oracle_full_pages,
+            attempt->filtered_forward_sparse_oracle_full_pages
+        );
+    total->filtered_forward_sparse_oracle_selected_pages =
+        ii42_u64_saturating_add(
+            total->filtered_forward_sparse_oracle_selected_pages,
+            attempt->filtered_forward_sparse_oracle_selected_pages
+        );
     total->filtered_forward_direct_work = Max(
         total->filtered_forward_direct_work,
         attempt->filtered_forward_direct_work
@@ -48078,6 +48607,8 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
         "\"visibility_rank_attempts\":%u,"
         "\"query_term_count\":%u,"
         "\"query_run_count\":%u,"
+        "\"accelerator_directory_term_count\":%u,"
+        "\"accelerator_matched_term_count\":%u,"
         "\"accelerator_attempted\":%s,"
         "\"accelerator_fallback\":%s,"
         "\"accelerator_forward_chunk_reads\":\"" UINT64_FORMAT "\","
@@ -48085,6 +48616,16 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
         "\"accelerator_forward_postings_examined\":\""
             UINT64_FORMAT "\","
         "\"accelerator_forward_bytes\":\"" UINT64_FORMAT "\","
+        "\"filtered_forward_sparse_oracle_full_bytes\":\""
+            UINT64_FORMAT "\","
+        "\"filtered_forward_sparse_oracle_selected_bytes\":\""
+            UINT64_FORMAT "\","
+        "\"filtered_forward_sparse_oracle_ranges\":\""
+            UINT64_FORMAT "\","
+        "\"filtered_forward_sparse_oracle_full_pages\":\""
+            UINT64_FORMAT "\","
+        "\"filtered_forward_sparse_oracle_selected_pages\":\""
+            UINT64_FORMAT "\","
         "\"filtered_forward_direct_work\":\"" UINT64_FORMAT "\","
         "\"filtered_forward_transpose_work\":\"" UINT64_FORMAT "\","
         "\"filtered_forward_direct_estimated_bytes\":\""
@@ -48215,6 +48756,10 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
         ii42_am_last_semantic_query_trace.query.query_term_count,
         ii42_am_last_semantic_query_trace.query.query_run_count,
         ii42_am_last_semantic_query_trace.query
+            .accelerator_directory_term_count,
+        ii42_am_last_semantic_query_trace.query
+            .accelerator_matched_term_count,
+        ii42_am_last_semantic_query_trace.query
             .semantic_accelerator_attempted
                 ? "true"
                 : "false",
@@ -48229,6 +48774,16 @@ ii42_query_trace_internal(PG_FUNCTION_ARGS)
         ii42_am_last_semantic_query_trace.query
             .accelerator_forward_postings_examined,
         ii42_am_last_semantic_query_trace.query.accelerator_forward_bytes,
+        ii42_am_last_semantic_query_trace.query
+            .filtered_forward_sparse_oracle_full_bytes,
+        ii42_am_last_semantic_query_trace.query
+            .filtered_forward_sparse_oracle_selected_bytes,
+        ii42_am_last_semantic_query_trace.query
+            .filtered_forward_sparse_oracle_ranges,
+        ii42_am_last_semantic_query_trace.query
+            .filtered_forward_sparse_oracle_full_pages,
+        ii42_am_last_semantic_query_trace.query
+            .filtered_forward_sparse_oracle_selected_pages,
         ii42_am_last_semantic_query_trace.query
             .filtered_forward_direct_work,
         ii42_am_last_semantic_query_trace.query

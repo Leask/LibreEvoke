@@ -99,11 +99,18 @@ def main() -> int:
         raise RuntimeError(f'missing install script: {current_sql.name}')
     if next_sql.exists():
         raise RuntimeError('target version file already exists')
-    versioned_sql = sorted(sql_dir.glob('ii42--*.sql'))
-    if versioned_sql != [current_sql]:
+    install_sql_pattern = re.compile(
+        r'^ii42--[0-9]+\.[0-9]+\.[0-9]+\.sql$'
+    )
+    install_sql_files = sorted(
+        path
+        for path in sql_dir.glob('ii42--*.sql')
+        if install_sql_pattern.match(path.name)
+    )
+    if install_sql_files != [current_sql]:
         raise RuntimeError(
             'expected exactly one current install SQL before versioning; '
-            f'found {[path.name for path in versioned_sql]}'
+            f'found {[path.name for path in install_sql_files]}'
         )
 
     current_sql.rename(next_sql)

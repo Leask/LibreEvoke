@@ -20,6 +20,11 @@ typedef struct ii42_filter_scope_trace
     bool ilike_comparison_limit_exceeded;
 } ii42_filter_scope_trace;
 
+uint64 ii42_filter_tid_key(const ItemPointerData *tid);
+
+/* Sort canonical TID keys in place and return the duplicate-free count. */
+size_t ii42_filter_sort_unique_tid_keys(uint64 *keys, size_t key_count);
+
 /* True only when every structured predicate is a numeric range. */
 bool ii42_filter_is_range_only(Jsonb *filters);
 

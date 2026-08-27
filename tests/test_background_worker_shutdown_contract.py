@@ -50,7 +50,7 @@ def test_background_workers_defer_shutdown_outside_critical_sections() -> None:
         assert 'bgworker_die' not in worker
 
 
-def test_runtime_worker_releases_cached_onnx_sessions_before_exit() -> None:
+def test_runtime_worker_releases_onnx_sessions_only_on_clean_exit() -> None:
     semantic_source = (REPO_ROOT / 'src' / 'ii42_semantic.c').read_text(
         encoding='utf-8',
     )
@@ -64,6 +64,10 @@ def test_runtime_worker_releases_cached_onnx_sessions_before_exit() -> None:
     )
 
     assert 'ii42_ort_cache_apply_size_limit(ort, 0);' in cache_exit
+    assert 'if (ProcDiePending)' in cache_exit
+    assert cache_exit.index('if (ProcDiePending)') < cache_exit.index(
+        'ii42_ort_api()'
+    )
     assert (
         'before_shmem_exit(ii42_ort_cache_shmem_exit, 0);'
         in session_loader

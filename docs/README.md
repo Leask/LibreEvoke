@@ -6,10 +6,12 @@ contract is selected at `CREATE INDEX` time:
 - `sae = false` (default): exact BM25;
 - `sae = true`: lexical and semantic atoms in one unified posting index.
 
-Both modes use `ii42_search(...)`, `ii42_index_status(...)`, common maintenance
-functions, and `ii42_index_drop(...)`. The current implementation is
-page-native v3. SAE is eventual-only and lexical-first; shared workers complete
-semantic postings without creating a second index or mutation lifecycle.
+Both modes share `ii42_index_status(...)`, common maintenance functions, and
+`ii42_index_drop(...)`. BM25 keeps its ordinary index-scan surface. Semantic
+ranking uses one overloaded `ii42_search(...)` family for both ordinary ranked
+table SQL and explicit hit rows. The current implementation is page-native v3.
+SAE is eventual-only and lexical-first; shared workers complete semantic
+postings without creating a second index or mutation lifecycle.
 
 ## Start
 
@@ -44,6 +46,8 @@ semantic postings without creating a second index or mutation lifecycle.
 - [Index policy](index-policy.md): BM25 consistency and eventual-only SAE.
 - [Semantic query API](examples/semantic-query-api.md): how the
   unified application route dispatches.
+- [Commons natural-search handoff](commons-natural-search-handoff.md):
+  application migration syntax, supported query shapes, and acceptance gates.
 - [Multi-field search](multi-field-search.md): public composition of separate
   II-42 indexes.
 - [Hybrid search](hybrid-search.md): public composition of II-42 and external

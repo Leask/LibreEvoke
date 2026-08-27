@@ -320,32 +320,35 @@ def test_inspect_package_metadata_rejects_missing_or_changed_files(
     ]
 
 
-def test_extension_sql_artifacts_include_only_current_install(
+def test_extension_sql_artifacts_include_current_and_adjacent_upgrade(
     tmp_path: Path,
 ) -> None:
-    install = tmp_path / 'ii42--0.2.0.sql'
+    install = tmp_path / 'ii42--0.2.1.sql'
+    upgrade = tmp_path / 'ii42--0.2.0--0.2.1.sql'
     install.touch()
+    upgrade.touch()
 
     assert run_product_maturity_suite.extension_sql_artifacts(
         tmp_path,
-        '0.2.0',
-    ) == [install]
+        '0.2.1',
+    ) == [upgrade, install]
 
 
 def test_extension_sql_artifacts_reject_extra_paths(
     tmp_path: Path,
 ) -> None:
-    install = tmp_path / 'ii42--0.2.0.sql'
+    install = tmp_path / 'ii42--0.2.1.sql'
+    upgrade = tmp_path / 'ii42--0.2.0--0.2.1.sql'
     extra_a = tmp_path / 'ii42--unsupported-a.sql'
     extra_b = tmp_path / 'ii42--unsupported-b.sql'
     unrelated = tmp_path / 'other--unsupported.sql'
-    for path in (install, extra_a, extra_b, unrelated):
+    for path in (install, upgrade, extra_a, extra_b, unrelated):
         path.touch()
 
-    with pytest.raises(ValueError, match='exactly the current install SQL'):
+    with pytest.raises(ValueError, match='one adjacent catalog upgrade'):
         run_product_maturity_suite.extension_sql_artifacts(
             tmp_path,
-            '0.2.0',
+            '0.2.1',
         )
 
 

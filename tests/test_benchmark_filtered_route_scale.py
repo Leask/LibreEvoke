@@ -34,6 +34,21 @@ def test_parse_filter_rejects_invalid_specs(value: str) -> None:
         MODULE.parse_filter(value)
 
 
+def test_parse_range_filter() -> None:
+    assert MODULE.parse_range_filter('recent:publish_date:20240000') == (
+        'recent',
+        None,
+        0,
+        'publish_date',
+        20240000,
+    )
+
+
+def test_parse_range_filter_rejects_invalid_filter() -> None:
+    with pytest.raises(Exception):
+        MODULE.parse_range_filter('recent:publish-date:20240000')
+
+
 def test_compare_hits_distinguishes_identity_and_score_bits() -> None:
     reference = [(1, '3ff0000000000000'), (2, '4000000000000000')]
     same_ids = [(1, '3ff0000000000001'), (2, '4000000000000000')]
@@ -83,12 +98,14 @@ def test_routes_for_run_can_reuse_direct_after_exact_qualification() -> None:
         'auto',
         'direct',
         'transpose',
+        'hybrid',
         'bound',
     ]
     assert [route.name for route in MODULE.routes_for_run(True)] == [
         'auto',
         'direct',
         'transpose',
+        'hybrid',
         'bound',
     ]
 
@@ -107,6 +124,7 @@ def test_bound_route_is_auditable_against_one_candidate_binary() -> None:
     assert 'pg_temp.ii42_filtered_route_query' in SCRIPT_TEXT
     assert 'pg_temp.ii42_filtered_route_status' in SCRIPT_TEXT
     assert 'auto_vs_direct' in SCRIPT_TEXT
+    assert 'direct_vs_hybrid' in SCRIPT_TEXT
     assert 'direct_vs_bound' in SCRIPT_TEXT
     assert "'schema': 'ii42_filtered_route_scale_v2'" in SCRIPT_TEXT
 

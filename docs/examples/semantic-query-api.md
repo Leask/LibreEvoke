@@ -1,12 +1,28 @@
 # Semantic Query API
 
-Semantic-enabled and BM25 indexes share one application API:
+Semantic-enabled indexes support natural PostgreSQL ranking:
+
+```sql
+SELECT source.*,
+       ii42_search('docs_search_idx'::regclass, 'query text') AS score
+FROM docs AS source
+WHERE source.publish_date >= DATE '2026-01-01'
+ORDER BY score DESC
+LIMIT 20;
+```
+
+`ii42_search(...)` is a planner marker. One II42 `CustomScan` evaluates the
+ordinary relation predicate, encodes once, and ranks only the matching rows
+through the same unified root and scorer. It does not evaluate the model once
+per source row.
+
+The explicit hit API works for semantic-enabled and BM25 indexes:
 
 ```sql
 ii42_search(
     index_name regclass,
     query_text text,
-    k int4 DEFAULT 10,
+    k int4,
     weight_mask real[] DEFAULT NULL,
     lowercase boolean DEFAULT NULL,
     stopwords text[] DEFAULT NULL,
@@ -16,7 +32,7 @@ ii42_search(
 RETURNS SETOF ii42_result_hit
 ```
 
-## Dispatch
+## Explicit Hit Dispatch
 
 `ii42_search(...)` reads the stored index options:
 
@@ -26,7 +42,7 @@ RETURNS SETOF ii42_result_hit
 Semantic search rejects BM25-only overrides and `weight_mask`. The model
 checkout owns query normalization, atom identity, and score calibration.
 
-## Result
+## Explicit Hit Result
 
 `ii42_result_hit` contains `ctid`, index-local `doc_id`, and `score`.
 
@@ -64,6 +80,9 @@ cannot attach stale model output to a replaced document version.
 - Caller needs `SELECT` on the indexed table.
 - Row-level-security tables are rejected.
 - Partitioned parent indexes are not globally queryable.
+- Planner-native ranking currently accepts one base table, descending rank,
+  and a bounded `LIMIT`; unsupported joins, secondary ordering, and row locks
+  fail closed.
 - Internal semantic encoder/scorer functions remain revoked from `PUBLIC`.
 - Exact-BM25 operators and diagnostics do not dispatch to semantic scoring.
 

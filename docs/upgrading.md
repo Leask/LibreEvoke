@@ -1,10 +1,24 @@
 # Migrating BM25 Indexes
 
-II-42 ships exactly one current extension catalog. It does not ship catalog or
-index transitions between beta versions. A database running an older II-42
-package must preserve its source tables, remove dependent II-42 indexes, drop
-the old extension, install the current package, and create current indexes.
-There is no `ALTER EXTENSION ii42 UPDATE` path between beta generations.
+II-42 ships one current install catalog and, when the public SQL surface
+changes without changing the physical root, one reviewed adjacent catalog
+upgrade. Version 0.2.5 supports a catalog-only update from 0.2.4:
+
+```sql
+ALTER EXTENSION ii42 UPDATE TO '0.2.5';
+```
+
+This update installs the scalar planner-native `ii42_search(...)` overloads;
+it does not rewrite or rebuild an index. Explicit-hit calls must pass `k` so
+their arity remains distinct from scalar ranked SQL.
+Package files must be installed on the primary and every physical standby
+before the command runs on the primary. PostgreSQL WAL carries the catalog
+change to standbys.
+
+A database older than the explicitly shipped adjacent upgrade must preserve
+its source tables, remove dependent II42 indexes, drop the old extension,
+install the current package, and create current indexes. II42 does not retain a
+chain of experimental beta catalog transitions.
 
 The runtime accepts only the current semantic accelerator directory and
 forward-row formats. It does not retain readers for retired pre-scope or
@@ -23,7 +37,7 @@ runtime APIs or reinterpret an intermediate semantic payload.
 The current SAE target is eventual-only; a BM25-to-SAE conversion must replace
 any explicitly stored BM25 realtime/manual policy together with `sae=true`.
 
-## Replace An Older II-42 Beta Catalog
+## Replace An Unsupported Older II-42 Beta Catalog
 
 Do not reconstruct current indexes from a handwritten list. Generate a
 versioned plan from the live catalog before stopping traffic:
@@ -116,14 +130,14 @@ the transaction starts and again only after `REINDEX` commits.
 Validate a real application query before restoring traffic:
 
 ```sql
-SELECT source.id, hit.score
-FROM ii42_search(
-    'docs_search_idx'::regclass,
-    'migration verification query',
-    20
-) AS hit
-JOIN docs AS source ON source.ctid = hit.ctid
-ORDER BY hit.score DESC, source.id;
+SELECT source.id,
+       ii42_search(
+           'docs_search_idx'::regclass,
+           'migration verification query'
+       ) AS score
+FROM docs AS source
+ORDER BY score DESC
+LIMIT 20;
 ```
 
 To return the relation to exact BM25, reset model-only options, set
@@ -153,7 +167,9 @@ extension. Use a side-by-side index migration:
    `CREATE INDEX CONCURRENTLY` on a populated writable table.
 4. Validate `ii42_ext.ii42_index_status(...)`, representative result
    identities, and scores.
-5. Switch application queries to `ii42_ext.ii42_search(...)`, or put
+5. Switch semantic table queries to the scalar
+   `ii42_ext.ii42_search(index, query [, fields, weights])` overload. Use a
+   `k`-bearing overload only where explicit hit rows are required, or put
    `ii42_ext` before the application schema in a controlled `search_path`.
 6. Drop the old index and extension only after validation and dependency
    checks pass.
@@ -170,6 +186,13 @@ PostgreSQL extensions are installed per database. Package files and model
 checkouts must be identical on every primary and physical standby, while WAL
 carries relation changes. Restart nodes after replacing a binary loaded
 through `shared_preload_libraries`.
+
+Never copy a new `ii42.so` over a file that a running postmaster has mapped.
+Either stop PostgreSQL before installation, or write the new binary to a
+temporary file in the same directory and atomically rename it into place before
+restarting PostgreSQL. A non-atomic in-place copy can expose a truncated mapped
+object and crash active or standby processes. The package must still be
+fingerprinted and installed identically on every node.
 
 Before creating or querying `sae=true` indexes, every primary and standby must
 load `ii42` through `shared_preload_libraries` and configure a positive

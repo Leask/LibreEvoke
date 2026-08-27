@@ -1,7 +1,9 @@
 # API Reference
 
-II-42 has one application retrieval API and one index lifecycle. The index
-options select exact BM25 or semantic-enabled unified posting internally.
+II-42 has one index lifecycle and one overloaded `ii42_search(...)` product
+family. Scalar overloads compose semantic ranking with ordinary table SQL;
+overloads with an explicit `k` return hit rows. Index options select exact BM25
+or semantic-enabled unified posting internally.
 
 ## Application API
 
@@ -33,13 +35,48 @@ linked-L0 state fall back to the exact SQL predicate resolver.
 See [Getting Started](getting-started.md) for executable examples of every
 supported product shape.
 
-### Search
+### Planner-Native Semantic Search
+
+```sql
+ii42_search(index_name regclass, query_text text) RETURNS real
+
+ii42_search(
+    index_name regclass,
+    query_text text,
+    field_names text[],
+    field_weights real[]
+) RETURNS real
+```
+
+The two- and four-argument scalar `ii42_search(...)` overloads are planner
+markers, not row-local scoring functions. They must appear as the only
+descending sort key over one base table with a bounded `LIMIT`. PostgreSQL
+evaluates ordinary `WHERE` predicates under the statement snapshot and gives
+their visible TIDs to one II42 `CustomScan`; the scan then computes exact subset
+top-k through the existing unified scorer.
+
+```sql
+SELECT source.*,
+       ii42_search('docs_search_idx'::regclass, 'graph retrieval') AS score
+FROM docs AS source
+WHERE source.publish_date >= DATE '2026-01-01'
+  AND source.categories && ARRAY['cs.LG']
+ORDER BY score DESC
+LIMIT 20;
+```
+
+The current path rejects joins, row-dependent marker arguments, ascending or
+secondary ordering, unbounded ranking, row locking, `WITH TIES`, RLS, and
+partitioned-parent global ranking. The marker fails closed if PostgreSQL cannot
+use the II42 custom executor.
+
+### Explicit Hit Search
 
 ```sql
 ii42_search(
     index_name regclass,
     query_text text,
-    k int4 DEFAULT 10,
+    k int4,
     weight_mask real[] DEFAULT NULL,
     lowercase boolean DEFAULT NULL,
     stopwords text[] DEFAULT NULL,
@@ -56,8 +93,8 @@ ii42_search(
     index_name regclass,
     query_text text,
     field_names text[],
-    field_weights real[] DEFAULT NULL,
-    k int4 DEFAULT 10
+    field_weights real[],
+    k int4
 )
 RETURNS SETOF ii42_result_hit
 ```
@@ -98,7 +135,8 @@ ii42_search(
 )
 ```
 
-The JSON overload is the application API. Filters are ANDed by column. Each
+The JSON overload is the compatibility API for callers that cannot yet express
+their predicate as planner-native table SQL. Filters are ANDed by column. Each
 column specifies exactly one operation: `eq`, `in`, `overlap`, `ilike`,
 `ilike_any`, or `range`; range accepts `gt`, `gte`, `lt`, and `lte` bounds.
 `ilike` accepts one PostgreSQL pattern and `ilike_any` accepts an OR-list of
@@ -250,7 +288,8 @@ BM25 indexes support PostgreSQL operator integration:
 
 `@@` is a boolean predicate, not a ranking API. `<=>` has index ranking
 semantics only when PostgreSQL chooses an actual `ii42` index scan. Application
-code that needs explicit hits and scores should use `ii42_search(...)`.
+code that needs an explicit hit set can use `ii42_search(...)`; semantic table
+queries should prefer `ii42_search(...)`.
 
 These operators are BM25 surfaces. They do not dispatch to semantic scoring.
 
@@ -280,9 +319,9 @@ families are granted to `PUBLIC`; each II-42 source still enforces source-table
 
 Composition is a product layer above single-index retrieval. It does not alter
 an index's unified posting layout, mutation lifecycle, maintenance policy, or
-native scorer. Use `ii42_search(...)` when one index is sufficient; use fusion
-or hybrid APIs only when the product intentionally combines independent
-indexes or retrieval engines.
+native scorer. Use planner-native SQL or `ii42_search(...)` when one index is
+sufficient; use fusion or hybrid APIs only when the product intentionally
+combines independent indexes or retrieval engines.
 
 ## Runtime And Residency Diagnostics
 

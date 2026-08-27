@@ -145,9 +145,14 @@ normalization still applies.
 
 ## Current Query Surface
 
-The application API for multicolumn fusion indexes is:
+The explicit-hit API for multicolumn fusion indexes is:
 
 - `ii42_search(...)`
+
+An SAE-enabled multicolumn index also supports planner-native
+`ORDER BY ii42_search(...) DESC LIMIT k`. BM25 fusion indexes retain the explicit
+hit route because the existing ordinary BM25 ordering operators are
+single-column surfaces.
 
 Example application query:
 
