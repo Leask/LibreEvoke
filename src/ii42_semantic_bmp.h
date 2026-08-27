@@ -419,6 +419,21 @@ size_t ii42_semantic_bmp_impact_width(
     ii42_semantic_impact_precision impact_precision
 );
 
+ii42_status ii42_semantic_impact_encode(
+    uint8_t *bytes,
+    size_t size,
+    ii42_semantic_impact_precision impact_precision,
+    float impact,
+    float *quantized_out
+);
+
+ii42_status ii42_semantic_impact_decode(
+    const uint8_t *bytes,
+    size_t size,
+    ii42_semantic_impact_precision impact_precision,
+    float *impact_out
+);
+
 ii42_status ii42_semantic_bmp_packed_index_validate(
     const ii42_semantic_bmp_packed_index *index
 );

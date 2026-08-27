@@ -6,13 +6,14 @@
 #include <stdint.h>
 
 #include "ii42_core.h"
+#include "ii42_semantic_bmp.h"
 
 /* Research codec only. It is not registered as a segment root object. */
 #define II42_SEMANTIC_IMPACT_FRONTIER_BLOCK_SHIFT UINT16_C(6)
 #define II42_SEMANTIC_IMPACT_FRONTIER_BLOCK_SIZE UINT32_C(64)
 #define II42_SEMANTIC_IMPACT_FRONTIER_TERMS_PER_SHARD UINT32_C(64)
 #define II42_SEMANTIC_IMPACT_FRONTIER_HEADER_SIZE 64U
-#define II42_SEMANTIC_IMPACT_FRONTIER_POSTING_SIZE 5U
+#define II42_SEMANTIC_IMPACT_FRONTIER_LOCAL_DOCUMENT_SIZE 1U
 
 typedef struct ii42_semantic_impact_frontier_summary
 {
@@ -25,6 +26,7 @@ typedef struct ii42_semantic_impact_frontier_summary
     uint32_t document_count;
     uint32_t vocab_size;
     uint16_t block_shift;
+    ii42_semantic_impact_precision impact_precision;
 } ii42_semantic_impact_frontier_summary;
 
 typedef struct ii42_semantic_impact_frontier_cursor
@@ -34,6 +36,8 @@ typedef struct ii42_semantic_impact_frontier_cursor
     size_t offset;
     uint32_t block_count;
     uint32_t previous_block_id;
+    uint8_t posting_width;
+    ii42_semantic_impact_precision impact_precision;
     bool has_previous;
 } ii42_semantic_impact_frontier_cursor;
 
@@ -42,6 +46,8 @@ typedef struct ii42_semantic_impact_frontier_block
     uint32_t block_id;
     uint32_t posting_count;
     const uint8_t *postings;
+    uint8_t posting_width;
+    ii42_semantic_impact_precision impact_precision;
 } ii42_semantic_impact_frontier_block;
 
 ii42_status ii42_semantic_impact_frontier_round_up(
@@ -51,7 +57,8 @@ ii42_status ii42_semantic_impact_frontier_round_up(
 
 size_t ii42_semantic_impact_frontier_block_size(
     uint32_t block_delta,
-    uint32_t posting_count
+    uint32_t posting_count,
+    ii42_semantic_impact_precision impact_precision
 );
 
 ii42_status ii42_semantic_impact_frontier_encode_block(
@@ -61,6 +68,7 @@ ii42_status ii42_semantic_impact_frontier_encode_block(
     const uint8_t *local_documents,
     const double *impacts,
     uint32_t posting_count,
+    ii42_semantic_impact_precision impact_precision,
     size_t *size_out
 );
 
@@ -70,6 +78,7 @@ ii42_status ii42_semantic_impact_frontier_shard_serialize(
     uint32_t vocab_size,
     uint32_t first_term,
     uint32_t term_count,
+    ii42_semantic_impact_precision impact_precision,
     const uint64_t *payload_offsets,
     const uint8_t *payload,
     size_t payload_size,
@@ -98,7 +107,8 @@ ii42_status ii42_semantic_impact_frontier_cursor_init(
     ii42_semantic_impact_frontier_cursor *cursor,
     const uint8_t *bytes,
     size_t size,
-    uint32_t block_count
+    uint32_t block_count,
+    ii42_semantic_impact_precision impact_precision
 );
 
 ii42_status ii42_semantic_impact_frontier_cursor_next(

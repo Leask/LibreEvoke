@@ -3752,6 +3752,7 @@ test_semantic_impact_frontier_roundtrip(void)
         first_documents,
         first_impacts,
         3,
+        II42_SEMANTIC_IMPACT_PRECISION_F32,
         &encoded_size
     ));
     payload_size += encoded_size;
@@ -3762,6 +3763,7 @@ test_semantic_impact_frontier_roundtrip(void)
         second_documents,
         second_impacts,
         2,
+        II42_SEMANTIC_IMPACT_PRECISION_F32,
         &encoded_size
     ));
     payload_size += encoded_size;
@@ -3774,6 +3776,7 @@ test_semantic_impact_frontier_roundtrip(void)
         100,
         64,
         2,
+        II42_SEMANTIC_IMPACT_PRECISION_F32,
         offsets,
         payload,
         payload_size,
@@ -3788,6 +3791,9 @@ test_semantic_impact_frontier_roundtrip(void)
         &summary
     ));
     ASSERT_TRUE(summary.block_shift == 6);
+    ASSERT_TRUE(
+        summary.impact_precision == II42_SEMANTIC_IMPACT_PRECISION_F32
+    );
     ASSERT_TRUE(summary.document_count == 2048);
     ASSERT_TRUE(ii42_semantic_impact_frontier_header_deserialize(
         bytes,
@@ -3835,7 +3841,8 @@ test_semantic_impact_frontier_roundtrip(void)
         &cursor,
         bytes + term_offset,
         term_size,
-        8
+        8,
+        summary.impact_precision
     ));
     ASSERT_STATUS_OK(ii42_semantic_impact_frontier_cursor_next(
         &cursor,
@@ -3879,7 +3886,8 @@ test_semantic_impact_frontier_roundtrip(void)
         &cursor,
         mutated,
         term_size,
-        8
+        8,
+        summary.impact_precision
     ));
     ASSERT_TRUE(ii42_semantic_impact_frontier_cursor_next(
         &cursor,
@@ -3888,12 +3896,17 @@ test_semantic_impact_frontier_roundtrip(void)
     ) == II42_ERR_FORMAT);
 
     memcpy(mutated, bytes + term_offset, term_size);
-    mutated[ii42_semantic_impact_frontier_block_size(1, 3)] = 0;
+    mutated[ii42_semantic_impact_frontier_block_size(
+        1,
+        3,
+        summary.impact_precision
+    )] = 0;
     ASSERT_STATUS_OK(ii42_semantic_impact_frontier_cursor_init(
         &cursor,
         mutated,
         term_size,
-        8
+        8,
+        summary.impact_precision
     ));
     ASSERT_STATUS_OK(ii42_semantic_impact_frontier_cursor_next(
         &cursor,
@@ -3910,7 +3923,8 @@ test_semantic_impact_frontier_roundtrip(void)
         &cursor,
         bytes + term_offset,
         term_size - 1U,
-        8
+        8,
+        summary.impact_precision
     ));
     ASSERT_STATUS_OK(ii42_semantic_impact_frontier_cursor_next(
         &cursor,
@@ -3936,6 +3950,7 @@ test_semantic_impact_frontier_roundtrip(void)
             duplicate_documents,
             ordered_impacts,
             2,
+            II42_SEMANTIC_IMPACT_PRECISION_F32,
             &encoded_size
         ) == II42_ERR_INVALID);
         ASSERT_TRUE(ii42_semantic_impact_frontier_encode_block(
@@ -3945,6 +3960,7 @@ test_semantic_impact_frontier_roundtrip(void)
             second_documents,
             unordered_impacts,
             2,
+            II42_SEMANTIC_IMPACT_PRECISION_F32,
             &encoded_size
         ) == II42_ERR_INVALID);
         ASSERT_TRUE(ii42_semantic_impact_frontier_encode_block(
@@ -3954,12 +3970,152 @@ test_semantic_impact_frontier_roundtrip(void)
             out_of_range_documents,
             ordered_impacts,
             1,
+            II42_SEMANTIC_IMPACT_PRECISION_F32,
             &encoded_size
         ) == II42_ERR_INVALID);
     }
 
     free(mutated);
     free(bytes);
+}
+
+static void
+test_semantic_impact_frontier_precision_profiles(void)
+{
+    const ii42_semantic_impact_precision precisions[] = {
+        II42_SEMANTIC_IMPACT_PRECISION_F32,
+        II42_SEMANTIC_IMPACT_PRECISION_FP16,
+        II42_SEMANTIC_IMPACT_PRECISION_U8
+    };
+    const uint8_t documents[] = {3, 9, 1};
+    const double impacts[] = {1.503, 1.249, 0.501};
+
+    for (size_t precision_index = 0;
+         precision_index < sizeof(precisions) / sizeof(precisions[0]);
+         precision_index++)
+    {
+        ii42_semantic_impact_precision precision =
+            precisions[precision_index];
+        uint64_t offsets[2] = {0};
+        uint8_t payload[64] = {0};
+        uint8_t replay[64] = {0};
+        uint8_t *bytes = NULL;
+        ii42_semantic_impact_frontier_summary summary;
+        ii42_semantic_impact_frontier_cursor cursor;
+        ii42_semantic_impact_frontier_block block;
+        double replay_impacts[3] = {0};
+        size_t payload_size = 0;
+        size_t replay_size = 0;
+        size_t object_size = 0;
+        size_t term_offset = 0;
+        size_t term_size = 0;
+        bool has_block = false;
+
+        ASSERT_STATUS_OK(ii42_semantic_impact_frontier_encode_block(
+            payload,
+            sizeof(payload),
+            2,
+            documents,
+            impacts,
+            3,
+            precision,
+            &payload_size
+        ));
+        offsets[1] = payload_size;
+        ASSERT_STATUS_OK(ii42_semantic_impact_frontier_shard_serialize(
+            UINT64_C(0x1234),
+            512,
+            64,
+            0,
+            1,
+            precision,
+            offsets,
+            payload,
+            payload_size,
+            &bytes,
+            &object_size
+        ));
+        ASSERT_STATUS_OK(ii42_semantic_impact_frontier_header_deserialize(
+            bytes,
+            II42_SEMANTIC_IMPACT_FRONTIER_HEADER_SIZE,
+            object_size,
+            UINT64_C(0x1234),
+            &summary
+        ));
+        ASSERT_TRUE(summary.impact_precision == precision);
+        ASSERT_STATUS_OK(ii42_semantic_impact_frontier_term_slice(
+            &summary,
+            bytes + summary.offsets_offset,
+            2U * sizeof(uint64_t),
+            0,
+            &term_offset,
+            &term_size
+        ));
+        ASSERT_STATUS_OK(ii42_semantic_impact_frontier_cursor_init(
+            &cursor,
+            bytes + term_offset,
+            term_size,
+            8,
+            summary.impact_precision
+        ));
+        ASSERT_STATUS_OK(ii42_semantic_impact_frontier_cursor_next(
+            &cursor,
+            &block,
+            &has_block
+        ));
+        ASSERT_TRUE(has_block && block.block_id == 2);
+        ASSERT_TRUE(block.posting_count == 3);
+        ASSERT_TRUE(
+            block.posting_width == 1U +
+                ii42_semantic_bmp_impact_width(precision)
+        );
+        for (uint32_t posting_index = 0; posting_index < 3; posting_index++)
+        {
+            uint8_t local_document = 0;
+            float impact = 0.0f;
+
+            ASSERT_STATUS_OK(ii42_semantic_impact_frontier_block_posting(
+                &block,
+                posting_index,
+                &local_document,
+                &impact
+            ));
+            ASSERT_TRUE(local_document == documents[posting_index]);
+            ASSERT_TRUE(impact > 0.0f);
+            replay_impacts[posting_index] = impact;
+        }
+        ASSERT_STATUS_OK(ii42_semantic_impact_frontier_encode_block(
+            replay,
+            sizeof(replay),
+            2,
+            documents,
+            replay_impacts,
+            3,
+            precision,
+            &replay_size
+        ));
+        ASSERT_TRUE(replay_size == payload_size);
+        ASSERT_TRUE(memcmp(replay, payload, payload_size) == 0);
+        free(bytes);
+    }
+
+    {
+        const uint8_t document = 1;
+        const double negative_impact = -0.5;
+        uint8_t bytes[8] = {0};
+        size_t size = 0;
+
+        ASSERT_TRUE(ii42_semantic_impact_frontier_encode_block(
+            bytes,
+            sizeof(bytes),
+            0,
+            &document,
+            &negative_impact,
+            1,
+            II42_SEMANTIC_IMPACT_PRECISION_U8,
+            &size
+        ) == II42_ERR_INVALID);
+    }
 }
 
 static void
@@ -19541,6 +19697,7 @@ main(void)
     test_semantic_forward_chunk_roundtrip();
     test_semantic_forward_bound_roundtrip();
     test_semantic_impact_frontier_roundtrip();
+    test_semantic_impact_frontier_precision_profiles();
     test_semantic_forward_adaptive_dense_lane();
     test_segment_manifest_published_closure();
     test_segment_query_contract_roundtrip();

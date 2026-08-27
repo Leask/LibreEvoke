@@ -5,6 +5,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+static uint16_t ii42_semantic_bmp_read_u16(const uint8_t *bytes);
+static float ii42_semantic_bmp_read_float(const uint8_t *bytes);
+static void ii42_semantic_bmp_write_u16(uint8_t *bytes, uint16_t value);
+static void ii42_semantic_bmp_write_float(uint8_t *bytes, float value);
+
 #define II42_SEMANTIC_BMP_MAGIC UINT32_C(0x504D4232)
 #define II42_SEMANTIC_BMP_VERSION \
     ((uint16_t) II42_SEMANTIC_BMP_FORMAT_VERSION)
@@ -247,6 +252,116 @@ static float
 ii42_semantic_bmp_u8_decode(uint8_t code)
 {
     return (float) code * (2.0f / 255.0f);
+}
+
+ii42_status
+ii42_semantic_impact_encode(
+    uint8_t *bytes,
+    size_t size,
+    ii42_semantic_impact_precision impact_precision,
+    float impact,
+    float *quantized_out
+)
+{
+    size_t impact_width = ii42_semantic_bmp_impact_width(
+        impact_precision
+    );
+    float quantized;
+
+    if (bytes == NULL || impact_width == 0 || size < impact_width ||
+        !isfinite(impact) || impact == 0.0f)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (impact_precision == II42_SEMANTIC_IMPACT_PRECISION_F32)
+    {
+        ii42_semantic_bmp_write_float(bytes, impact);
+        quantized = impact;
+    }
+    else if (impact_precision == II42_SEMANTIC_IMPACT_PRECISION_FP16)
+    {
+        bool valid;
+        uint16_t half = ii42_semantic_bmp_float_to_half(impact, &valid);
+
+        if (!valid)
+        {
+            return II42_ERR_RANGE;
+        }
+        if ((half & UINT16_C(0x7fff)) == 0)
+        {
+            half = (half & UINT16_C(0x8000)) | UINT16_C(1);
+        }
+        ii42_semantic_bmp_write_u16(bytes, half);
+        quantized = ii42_semantic_bmp_half_to_float(half);
+    }
+    else
+    {
+        uint8_t code = ii42_semantic_bmp_u8_code(impact);
+
+        if (code == 0)
+        {
+            return II42_ERR_RANGE;
+        }
+        bytes[0] = code;
+        quantized = ii42_semantic_bmp_u8_decode(code);
+    }
+    if (!isfinite(quantized) || quantized == 0.0f)
+    {
+        return II42_ERR_FORMAT;
+    }
+    if (quantized_out != NULL)
+    {
+        *quantized_out = quantized;
+    }
+    return II42_OK;
+}
+
+ii42_status
+ii42_semantic_impact_decode(
+    const uint8_t *bytes,
+    size_t size,
+    ii42_semantic_impact_precision impact_precision,
+    float *impact_out
+)
+{
+    size_t impact_width = ii42_semantic_bmp_impact_width(
+        impact_precision
+    );
+    float impact;
+
+    if (bytes == NULL || impact_out == NULL || impact_width == 0 ||
+        size < impact_width)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (impact_precision == II42_SEMANTIC_IMPACT_PRECISION_F32)
+    {
+        impact = ii42_semantic_bmp_read_float(bytes);
+    }
+    else if (impact_precision == II42_SEMANTIC_IMPACT_PRECISION_FP16)
+    {
+        uint16_t half = ii42_semantic_bmp_read_u16(bytes);
+
+        if ((half & UINT16_C(0x7fff)) == 0)
+        {
+            return II42_ERR_FORMAT;
+        }
+        impact = ii42_semantic_bmp_half_to_float(half);
+    }
+    else
+    {
+        if (bytes[0] == 0)
+        {
+            return II42_ERR_FORMAT;
+        }
+        impact = ii42_semantic_bmp_u8_decode(bytes[0]);
+    }
+    if (!isfinite(impact) || impact == 0.0f)
+    {
+        return II42_ERR_FORMAT;
+    }
+    *impact_out = impact;
+    return II42_OK;
 }
 
 static int
@@ -2301,42 +2416,24 @@ ii42_semantic_bmp_packed_impact_decode(
     float *impact_out
 )
 {
-    size_t impact_width = ii42_semantic_bmp_impact_width(
-        impact_precision
-    );
-
-    if (bytes == NULL || impact_out == NULL || impact_width == 0 ||
-        size < impact_width || !isfinite(term_min_impact) ||
+    if (bytes == NULL || impact_out == NULL ||
+        !isfinite(term_min_impact) ||
         !isfinite(term_max_impact) || term_min_impact > term_max_impact ||
         (term_min_impact == 0.0f && term_max_impact == 0.0f))
     {
         return II42_ERR_INVALID;
     }
-    if (impact_precision == II42_SEMANTIC_IMPACT_PRECISION_F32)
+    if (impact_precision == II42_SEMANTIC_IMPACT_PRECISION_U8 &&
+        term_min_impact <= 0.0f)
     {
-        *impact_out = ii42_semantic_bmp_read_float(bytes);
+        return II42_ERR_FORMAT;
     }
-    else if (impact_precision == II42_SEMANTIC_IMPACT_PRECISION_FP16)
-    {
-        uint16_t half = ii42_semantic_bmp_read_u16(bytes);
-
-        if ((half & UINT16_C(0x7fff)) == 0)
-        {
-            return II42_ERR_FORMAT;
-        }
-        *impact_out = ii42_semantic_bmp_half_to_float(half);
-    }
-    else
-    {
-        if (bytes[0] == 0 || term_min_impact <= 0.0f)
-        {
-            return II42_ERR_FORMAT;
-        }
-        *impact_out = ii42_semantic_bmp_u8_decode(bytes[0]);
-    }
-    return isfinite(*impact_out) && *impact_out != 0.0f
-        ? II42_OK
-        : II42_ERR_FORMAT;
+    return ii42_semantic_impact_decode(
+        bytes,
+        size,
+        impact_precision,
+        impact_out
+    );
 }
 
 ii42_status
@@ -3167,6 +3264,7 @@ ii42_semantic_bmp_packed_apply_precision(
 )
 {
     uint64_t impact_cursor = 0;
+    ii42_status status;
 
     if (index == NULL ||
         ii42_semantic_bmp_impact_width(impact_precision) == 0)
@@ -3201,47 +3299,19 @@ ii42_semantic_bmp_packed_apply_precision(
              posting_index++)
         {
             uint64_t position = impact_cursor + posting_index;
+            uint8_t encoded[sizeof(uint32_t)];
             float impact;
 
-            if (impact_precision == II42_SEMANTIC_IMPACT_PRECISION_FP16)
+            status = ii42_semantic_impact_encode(
+                encoded,
+                sizeof(encoded),
+                impact_precision,
+                index->impacts[position],
+                &impact
+            );
+            if (status != II42_OK)
             {
-                bool valid;
-                uint16_t half = ii42_semantic_bmp_float_to_half(
-                    index->impacts[position],
-                    &valid
-                );
-
-                if (!valid)
-                {
-                    return II42_ERR_RANGE;
-                }
-                if ((half & UINT16_C(0x7fff)) == 0)
-                {
-                    half = (half & UINT16_C(0x8000)) | UINT16_C(1);
-                }
-                impact = ii42_semantic_bmp_half_to_float(half);
-            }
-            else
-            {
-                uint8_t code;
-
-                if (source_minimum <= 0.0f)
-                {
-                    return II42_ERR_RANGE;
-                }
-                code = ii42_semantic_bmp_u8_code(
-                    index->impacts[position]
-                );
-
-                if (code == 0)
-                {
-                    return II42_ERR_FORMAT;
-                }
-                impact = ii42_semantic_bmp_u8_decode(code);
-            }
-            if (!isfinite(impact) || impact == 0.0f)
-            {
-                return II42_ERR_FORMAT;
+                return status;
             }
             index->impacts[position] = impact;
             if (posting_index == 0 || impact < term_minimum)
@@ -4769,79 +4839,30 @@ ii42_semantic_bmp_packed_serialize_into(
             index->doc_delta_bytes
         );
     }
-    if (index->impact_precision == II42_SEMANTIC_IMPACT_PRECISION_F32)
     {
+        size_t impact_width = ii42_semantic_bmp_impact_width(
+            index->impact_precision
+        );
+
         for (uint64_t posting_index = 0;
              posting_index < index->posting_count;
              posting_index++)
         {
-            ii42_semantic_bmp_write_float(
+            float quantized;
+            ii42_status status = ii42_semantic_impact_encode(
                 bytes + layout.impacts_offset +
-                    (size_t) posting_index * sizeof(uint32_t),
-                index->impacts[posting_index]
-            );
-        }
-    }
-    else if (
-        index->impact_precision == II42_SEMANTIC_IMPACT_PRECISION_FP16
-    )
-    {
-        for (uint64_t posting_index = 0;
-             posting_index < index->posting_count;
-             posting_index++)
-        {
-            bool valid;
-            uint16_t half = ii42_semantic_bmp_float_to_half(
+                    (size_t) posting_index * impact_width,
+                impact_width,
+                index->impact_precision,
                 index->impacts[posting_index],
-                &valid
+                &quantized
             );
 
-            if (!valid || (half & UINT16_C(0x7fff)) == 0)
+            if (status != II42_OK ||
+                quantized != index->impacts[posting_index])
             {
-                return II42_ERR_FORMAT;
+                return status == II42_OK ? II42_ERR_FORMAT : status;
             }
-            ii42_semantic_bmp_write_u16(
-                bytes + layout.impacts_offset +
-                    (size_t) posting_index * sizeof(uint16_t),
-                half
-            );
-        }
-    }
-    else
-    {
-        uint64_t posting_cursor = 0;
-
-        for (uint32_t term_index = 0;
-             term_index < index->term_count;
-             term_index++)
-        {
-            const ii42_semantic_bmp_packed_term *term =
-                &index->terms[term_index];
-
-            for (uint32_t posting_index = 0;
-                 posting_index < term->posting_count;
-                 posting_index++)
-            {
-                uint8_t code;
-
-                if (term->min_impact <= 0.0f)
-                {
-                    return II42_ERR_RANGE;
-                }
-                code = ii42_semantic_bmp_u8_code(
-                    index->impacts[posting_cursor]
-                );
-                if (code == 0)
-                {
-                    return II42_ERR_FORMAT;
-                }
-                bytes[layout.impacts_offset + posting_cursor] = code;
-                posting_cursor++;
-            }
-        }
-        if (posting_cursor != index->posting_count)
-        {
-            return II42_ERR_FORMAT;
         }
     }
     ii42_semantic_bmp_write_u64(
@@ -5247,76 +5268,26 @@ ii42_semantic_bmp_packed_deserialize(
             index.doc_delta_bytes
         );
     }
-    if (impact_precision == II42_SEMANTIC_IMPACT_PRECISION_F32)
     {
+        size_t impact_width = ii42_semantic_bmp_impact_width(
+            impact_precision
+        );
+
         for (uint64_t posting_index = 0;
              posting_index < index.posting_count;
              posting_index++)
         {
-            index.impacts[posting_index] = ii42_semantic_bmp_read_float(
+            status = ii42_semantic_impact_decode(
                 bytes + layout.impacts_offset +
-                    (size_t) posting_index * sizeof(uint32_t)
+                    (size_t) posting_index * impact_width,
+                impact_width,
+                impact_precision,
+                &index.impacts[posting_index]
             );
-        }
-    }
-    else if (impact_precision == II42_SEMANTIC_IMPACT_PRECISION_FP16)
-    {
-        for (uint64_t posting_index = 0;
-             posting_index < index.posting_count;
-             posting_index++)
-        {
-            uint16_t half = ii42_semantic_bmp_read_u16(
-                bytes + layout.impacts_offset +
-                    (size_t) posting_index * sizeof(uint16_t)
-            );
-
-            if ((half & UINT16_C(0x7fff)) == 0)
+            if (status != II42_OK)
             {
-                status = II42_ERR_FORMAT;
                 goto cleanup;
             }
-            index.impacts[posting_index] =
-                ii42_semantic_bmp_half_to_float(half);
-            if (!isfinite(index.impacts[posting_index]) ||
-                index.impacts[posting_index] == 0.0f)
-            {
-                status = II42_ERR_FORMAT;
-                goto cleanup;
-            }
-        }
-    }
-    else
-    {
-        uint64_t posting_cursor = 0;
-
-        for (uint32_t term_index = 0;
-             term_index < index.term_count;
-             term_index++)
-        {
-            const ii42_semantic_bmp_packed_term *term =
-                &index.terms[term_index];
-
-            for (uint32_t posting_index = 0;
-                 posting_index < term->posting_count;
-                 posting_index++)
-            {
-                uint8_t code = bytes[layout.impacts_offset +
-                    posting_cursor];
-
-                if (code == 0 || term->min_impact <= 0.0f)
-                {
-                    status = II42_ERR_FORMAT;
-                    goto cleanup;
-                }
-                index.impacts[posting_cursor] =
-                    ii42_semantic_bmp_u8_decode(code);
-                posting_cursor++;
-            }
-        }
-        if (posting_cursor != index.posting_count)
-        {
-            status = II42_ERR_FORMAT;
-            goto cleanup;
         }
     }
     status = ii42_semantic_bmp_packed_index_validate(&index);

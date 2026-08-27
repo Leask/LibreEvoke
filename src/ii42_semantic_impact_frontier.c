@@ -6,7 +6,7 @@
 #include <string.h>
 
 #define II42_SEMANTIC_IMPACT_FRONTIER_MAGIC UINT32_C(0x31464953)
-#define II42_SEMANTIC_IMPACT_FRONTIER_VERSION UINT16_C(1)
+#define II42_SEMANTIC_IMPACT_FRONTIER_VERSION UINT16_C(2)
 #define II42_SEMANTIC_IMPACT_FRONTIER_CHECKSUM_OFFSET 56U
 
 static void
@@ -34,15 +34,6 @@ ii42_semantic_impact_frontier_write_u64(uint8_t *bytes, uint64_t value)
     }
 }
 
-static void
-ii42_semantic_impact_frontier_write_f32(uint8_t *bytes, float value)
-{
-    uint32_t bits;
-
-    memcpy(&bits, &value, sizeof(bits));
-    ii42_semantic_impact_frontier_write_u32(bytes, bits);
-}
-
 static uint16_t
 ii42_semantic_impact_frontier_read_u16(const uint8_t *bytes)
 {
@@ -68,16 +59,6 @@ ii42_semantic_impact_frontier_read_u64(const uint8_t *bytes)
     {
         value |= (uint64_t) bytes[index] << (index * 8);
     }
-    return value;
-}
-
-static float
-ii42_semantic_impact_frontier_read_f32(const uint8_t *bytes)
-{
-    uint32_t bits = ii42_semantic_impact_frontier_read_u32(bytes);
-    float value;
-
-    memcpy(&value, &bits, sizeof(value));
     return value;
 }
 
@@ -202,19 +183,21 @@ ii42_semantic_impact_frontier_round_up(
 size_t
 ii42_semantic_impact_frontier_block_size(
     uint32_t block_delta,
-    uint32_t posting_count
+    uint32_t posting_count,
+    ii42_semantic_impact_precision impact_precision
 )
 {
+    size_t impact_width = ii42_semantic_bmp_impact_width(impact_precision);
     size_t posting_bytes;
     size_t header_bytes;
 
-    if (posting_count == 0 ||
+    if (impact_width == 0 || posting_count == 0 ||
         posting_count > II42_SEMANTIC_IMPACT_FRONTIER_BLOCK_SIZE)
     {
         return 0;
     }
     posting_bytes = (size_t) posting_count *
-        II42_SEMANTIC_IMPACT_FRONTIER_POSTING_SIZE;
+        (II42_SEMANTIC_IMPACT_FRONTIER_LOCAL_DOCUMENT_SIZE + impact_width);
     header_bytes = ii42_semantic_impact_frontier_varint_size(block_delta) +
         ii42_semantic_impact_frontier_varint_size(posting_count);
     if (posting_bytes > SIZE_MAX - header_bytes)
@@ -232,12 +215,16 @@ ii42_semantic_impact_frontier_encode_block(
     const uint8_t *local_documents,
     const double *impacts,
     uint32_t posting_count,
+    ii42_semantic_impact_precision impact_precision,
     size_t *size_out
 )
 {
     bool seen[II42_SEMANTIC_IMPACT_FRONTIER_BLOCK_SIZE] = {false};
     size_t required;
     size_t offset;
+    size_t impact_width = ii42_semantic_bmp_impact_width(impact_precision);
+    size_t posting_width =
+        II42_SEMANTIC_IMPACT_FRONTIER_LOCAL_DOCUMENT_SIZE + impact_width;
     float previous = INFINITY;
 
     if (bytes == NULL || local_documents == NULL || impacts == NULL ||
@@ -247,7 +234,8 @@ ii42_semantic_impact_frontier_encode_block(
     }
     required = ii42_semantic_impact_frontier_block_size(
         block_delta,
-        posting_count
+        posting_count,
+        impact_precision
     );
     if (required == 0)
     {
@@ -281,15 +269,26 @@ ii42_semantic_impact_frontier_encode_block(
         {
             return status;
         }
-        if (impact > previous)
+        status = ii42_semantic_impact_encode(
+            bytes + offset +
+                II42_SEMANTIC_IMPACT_FRONTIER_LOCAL_DOCUMENT_SIZE,
+            impact_width,
+            impact_precision,
+            impact,
+            &impact
+        );
+        if (status != II42_OK)
+        {
+            return status;
+        }
+        if (impact <= 0.0f || impact > previous)
         {
             return II42_ERR_INVALID;
         }
         seen[local_document] = true;
         bytes[offset] = local_document;
-        ii42_semantic_impact_frontier_write_f32(bytes + offset + 1U, impact);
         previous = impact;
-        offset += II42_SEMANTIC_IMPACT_FRONTIER_POSTING_SIZE;
+        offset += posting_width;
     }
     *size_out = offset;
     return II42_OK;
@@ -302,6 +301,7 @@ ii42_semantic_impact_frontier_shard_serialize(
     uint32_t vocab_size,
     uint32_t first_term,
     uint32_t term_count,
+    ii42_semantic_impact_precision impact_precision,
     const uint64_t *payload_offsets,
     const uint8_t *payload,
     size_t payload_size,
@@ -317,6 +317,7 @@ ii42_semantic_impact_frontier_shard_serialize(
         vocab_size == 0 || term_count == 0 ||
         term_count > II42_SEMANTIC_IMPACT_FRONTIER_TERMS_PER_SHARD ||
         first_term >= vocab_size || term_count > vocab_size - first_term ||
+        ii42_semantic_bmp_impact_width(impact_precision) == 0 ||
         payload_offsets == NULL ||
         (payload_size > 0 && payload == NULL) ||
         bytes_out == NULL || size_out == NULL)
@@ -365,6 +366,10 @@ ii42_semantic_impact_frontier_shard_serialize(
     ii42_semantic_impact_frontier_write_u16(
         bytes + 8,
         II42_SEMANTIC_IMPACT_FRONTIER_BLOCK_SHIFT
+    );
+    ii42_semantic_impact_frontier_write_u16(
+        bytes + 10,
+        (uint16_t) impact_precision
     );
     ii42_semantic_impact_frontier_write_u32(bytes + 12, first_term);
     ii42_semantic_impact_frontier_write_u32(bytes + 16, term_count);
@@ -430,7 +435,10 @@ ii42_semantic_impact_frontier_header_deserialize(
             II42_SEMANTIC_IMPACT_FRONTIER_HEADER_SIZE ||
         ii42_semantic_impact_frontier_read_u16(bytes + 8) !=
             II42_SEMANTIC_IMPACT_FRONTIER_BLOCK_SHIFT ||
-        ii42_semantic_impact_frontier_read_u16(bytes + 10) != 0 ||
+        ii42_semantic_bmp_impact_width(
+            (ii42_semantic_impact_precision)
+                ii42_semantic_impact_frontier_read_u16(bytes + 10)
+        ) == 0 ||
         ii42_semantic_impact_frontier_read_u32(bytes + 28) != 0 ||
         ii42_semantic_impact_frontier_read_u64(bytes + 40) != object_size ||
         ii42_semantic_impact_frontier_read_u64(bytes + 56) !=
@@ -444,6 +452,8 @@ ii42_semantic_impact_frontier_header_deserialize(
     memset(&summary, 0, sizeof(summary));
     summary.block_shift =
         ii42_semantic_impact_frontier_read_u16(bytes + 8);
+    summary.impact_precision = (ii42_semantic_impact_precision)
+        ii42_semantic_impact_frontier_read_u16(bytes + 10);
     summary.first_term =
         ii42_semantic_impact_frontier_read_u32(bytes + 12);
     summary.term_count =
@@ -532,10 +542,14 @@ ii42_semantic_impact_frontier_cursor_init(
     ii42_semantic_impact_frontier_cursor *cursor,
     const uint8_t *bytes,
     size_t size,
-    uint32_t block_count
+    uint32_t block_count,
+    ii42_semantic_impact_precision impact_precision
 )
 {
-    if (cursor == NULL || (size > 0 && bytes == NULL) || block_count == 0)
+    size_t impact_width = ii42_semantic_bmp_impact_width(impact_precision);
+
+    if (cursor == NULL || (size > 0 && bytes == NULL) || block_count == 0 ||
+        impact_width == 0 || impact_width >= UINT8_MAX)
     {
         return II42_ERR_INVALID;
     }
@@ -543,6 +557,9 @@ ii42_semantic_impact_frontier_cursor_init(
     cursor->bytes = bytes;
     cursor->size = size;
     cursor->block_count = block_count;
+    cursor->posting_width = (uint8_t)
+        (II42_SEMANTIC_IMPACT_FRONTIER_LOCAL_DOCUMENT_SIZE + impact_width);
+    cursor->impact_precision = impact_precision;
     return II42_OK;
 }
 
@@ -608,7 +625,7 @@ ii42_semantic_impact_frontier_cursor_next(
         return II42_ERR_FORMAT;
     }
     posting_bytes = (size_t) posting_count *
-        II42_SEMANTIC_IMPACT_FRONTIER_POSTING_SIZE;
+        cursor->posting_width;
     if (posting_bytes > cursor->size - offset)
     {
         return II42_ERR_FORMAT;
@@ -616,12 +633,19 @@ ii42_semantic_impact_frontier_cursor_next(
     for (uint32_t index = 0; index < posting_count; index++)
     {
         const uint8_t *posting = cursor->bytes + offset +
-            (size_t) index * II42_SEMANTIC_IMPACT_FRONTIER_POSTING_SIZE;
+            (size_t) index * cursor->posting_width;
         uint8_t local_document = posting[0];
-        float impact = ii42_semantic_impact_frontier_read_f32(posting + 1U);
+        float impact;
+        ii42_status status = ii42_semantic_impact_decode(
+            posting + II42_SEMANTIC_IMPACT_FRONTIER_LOCAL_DOCUMENT_SIZE,
+            cursor->posting_width -
+                II42_SEMANTIC_IMPACT_FRONTIER_LOCAL_DOCUMENT_SIZE,
+            cursor->impact_precision,
+            &impact
+        );
 
         if (local_document >= II42_SEMANTIC_IMPACT_FRONTIER_BLOCK_SIZE ||
-            seen[local_document] || !isfinite(impact) || impact <= 0.0f ||
+            seen[local_document] || status != II42_OK || impact <= 0.0f ||
             impact > previous)
         {
             return II42_ERR_FORMAT;
@@ -632,6 +656,8 @@ ii42_semantic_impact_frontier_cursor_next(
     block_out->block_id = block_id;
     block_out->posting_count = posting_count;
     block_out->postings = cursor->bytes + offset;
+    block_out->posting_width = cursor->posting_width;
+    block_out->impact_precision = cursor->impact_precision;
     cursor->offset = offset + posting_bytes;
     cursor->previous_block_id = block_id;
     cursor->has_previous = true;
@@ -651,13 +677,20 @@ ii42_semantic_impact_frontier_block_posting(
 
     if (block == NULL || block->postings == NULL ||
         local_document_out == NULL || impact_out == NULL ||
-        posting_index >= block->posting_count)
+        posting_index >= block->posting_count ||
+        block->posting_width <=
+            II42_SEMANTIC_IMPACT_FRONTIER_LOCAL_DOCUMENT_SIZE)
     {
         return II42_ERR_INVALID;
     }
     posting = block->postings +
-        (size_t) posting_index * II42_SEMANTIC_IMPACT_FRONTIER_POSTING_SIZE;
+        (size_t) posting_index * block->posting_width;
     *local_document_out = posting[0];
-    *impact_out = ii42_semantic_impact_frontier_read_f32(posting + 1U);
-    return II42_OK;
+    return ii42_semantic_impact_decode(
+        posting + II42_SEMANTIC_IMPACT_FRONTIER_LOCAL_DOCUMENT_SIZE,
+        block->posting_width -
+            II42_SEMANTIC_IMPACT_FRONTIER_LOCAL_DOCUMENT_SIZE,
+        block->impact_precision,
+        impact_out
+    );
 }
