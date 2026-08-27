@@ -33,6 +33,7 @@ typedef struct ii42_am_options
     bool field_aware;
     int text_stopwords;
     int runtime_precision;
+    double semantic_alpha_mass;
     int model;
     int model_path;
     int atom_space;
@@ -418,6 +419,11 @@ static const relopt_parse_elt ii42_relopt_elems[] = {
         offsetof(ii42_am_options, runtime_precision)
     },
     {
+        "semantic_alpha_mass",
+        RELOPT_TYPE_REAL,
+        offsetof(ii42_am_options, semantic_alpha_mass)
+    },
+    {
         "model",
         RELOPT_TYPE_STRING,
         offsetof(ii42_am_options, model)
@@ -467,6 +473,7 @@ ii42_am_validate_policy_reloptions(
     List *reloption_defs;
     static const char *sae_option_names[] = {
         "runtime_precision",
+        "semantic_alpha_mass",
         "model",
         "model_path",
         "atom_space",
@@ -726,6 +733,15 @@ ii42_init_reloptions(void)
         NULL,
         AccessExclusiveLock
     );
+    add_real_reloption(
+        ii42_relopt_kind,
+        "semantic_alpha_mass",
+        "Fraction of positive semantic impact mass retained per field",
+        1.0,
+        0.01,
+        1.0,
+        AccessExclusiveLock
+    );
     add_string_reloption(
         ii42_relopt_kind,
         "text_stopwords",
@@ -921,6 +937,32 @@ ii42_am_get_runtime_precision(Relation index_relation)
     }
 
     return options->runtime_precision;
+}
+
+double
+ii42_am_semantic_alpha_mass(Relation index_relation)
+{
+    ii42_am_options *options;
+
+    options = (ii42_am_options *) index_relation->rd_options;
+    if (options == NULL)
+    {
+        return 1.0;
+    }
+    if (!isfinite(options->semantic_alpha_mass) ||
+        options->semantic_alpha_mass < 0.01 ||
+        options->semantic_alpha_mass > 1.0)
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+                errmsg("semantic_alpha_mass is outside the supported range"),
+                errhint("Set semantic_alpha_mass between 0.01 and 1.0.")
+            )
+        );
+    }
+    return options->semantic_alpha_mass;
 }
 
 int

@@ -3653,6 +3653,7 @@ DECLARE
     consistency text;
     runtime_precision text := 'fp16';
     runtime_precision_source text := 'default';
+    semantic_alpha_mass double precision := 1.0;
     runtime_signature text;
 BEGIN
     SELECT access.amname, relation.reloptions, owner.rolsuper
@@ -3697,6 +3698,10 @@ BEGIN
         WHEN option_map ? 'runtime_precision' THEN 'index'
         ELSE 'default'
     END;
+    semantic_alpha_mass := COALESCE(
+        NULLIF(option_map->>'semantic_alpha_mass', '')::double precision,
+        1.0
+    );
     IF runtime_precision NOT IN ('fp16', 'fp32') THEN
         semantic_configuration_error := format(
             'unsupported runtime_precision: %s',
@@ -3816,6 +3821,11 @@ BEGIN
         'model_path_source', model_path_source,
         'runtime_precision', runtime_precision,
         'runtime_precision_source', runtime_precision_source,
+        'semantic_alpha_mass', semantic_alpha_mass,
+        'semantic_accuracy_profile', CASE
+            WHEN semantic_alpha_mass = 1.0 THEN 'exact'
+            ELSE 'approximate'
+        END,
         'semantic_configuration_error', semantic_configuration_error,
         'model_runtime_error', import_plan->>'runtime_error',
         'runtime_signature', runtime_signature,
@@ -4030,7 +4040,7 @@ BEGIN
     IF generation_signature IS NOT NULL
         AND generation_signature IS DISTINCT FROM runtime_signature THEN
         RAISE EXCEPTION
-            'ii42 index generation does not match the configured model'
+            'ii42 index generation does not match the configured index contract'
             USING DETAIL = format(
                 'generation signature %s, runtime signature %s',
                 COALESCE(NULLIF(generation_signature, ''), '<missing>'),
@@ -4038,8 +4048,8 @@ BEGIN
             ),
             HINT =
                 'REINDEX the ii42 index after changing model_path, '
-                || 'runtime_precision, the default model checkout, or any '
-                || 'model artifact.';
+                || 'runtime_precision, semantic_alpha_mass, the default '
+                || 'model checkout, or any model artifact.';
     END IF;
 
     IF runtime = 'onnxruntime' THEN
@@ -4250,7 +4260,7 @@ BEGIN
     IF generation_signature IS NOT NULL
         AND generation_signature IS DISTINCT FROM runtime_signature THEN
         RAISE EXCEPTION
-            'ii42 index generation does not match the configured model'
+            'ii42 index generation does not match the configured index contract'
             USING DETAIL = format(
                 'generation signature %s, runtime signature %s',
                 COALESCE(NULLIF(generation_signature, ''), '<missing>'),
@@ -4258,8 +4268,8 @@ BEGIN
             ),
             HINT =
                 'REINDEX the ii42 index after changing model_path, '
-                || 'runtime_precision, the default model checkout, or any '
-                || 'model artifact.';
+                || 'runtime_precision, semantic_alpha_mass, the default '
+                || 'model checkout, or any model artifact.';
     END IF;
 
     IF runtime <> 'onnxruntime' THEN

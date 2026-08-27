@@ -57,6 +57,22 @@ SAE is eventual-only; omitting `consistency` selects `eventual`. Explicit
 `realtime` and `manual` are rejected. The initial build encodes the complete
 MVCC snapshot, validates the relation closure, and publishes one checked root.
 
+The exact default retains all semantic mass admitted by the model checkout.
+For latency- or storage-sensitive deployments, `semantic_alpha_mass = 0.50`
+selects the qualified approximate fast profile:
+
+```sql
+CREATE INDEX docs_search_fast_idx
+ON docs USING ii42 (body)
+WITH (sae = true, semantic_alpha_mass = 0.50);
+```
+
+This profile preserves lexical postings but retains only the shortest
+descending semantic-impact prefix reaching half of each field's positive
+semantic mass. It can change ranking and recall, so validate it against the
+target corpus. The option belongs to the physical generation; changing it
+requires `REINDEX`.
+
 To encode several homogeneous text-like columns as one document, list them in
 index order:
 

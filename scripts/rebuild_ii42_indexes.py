@@ -73,6 +73,7 @@ SEMANTIC_KEEP_KEYS = {
     'text_stem_english',
     'text_fold_diacritics',
     'field_aware',
+    'semantic_alpha_mass',
     'model',
     'model_path',
     'atom_space',

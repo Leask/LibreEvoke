@@ -61,6 +61,12 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument('--model-path', type=Path, required=True)
+    parser.add_argument(
+        '--semantic-alpha-mass',
+        type=float,
+        default=1.0,
+        help='Per-index semantic alpha-mass lifecycle profile.',
+    )
     parser.add_argument('--output', type=Path)
     return parser.parse_args()
 
@@ -1730,6 +1736,7 @@ def assert_pending_lexical_status(status: dict[str, Any]) -> None:
 def setup(
     connection: psycopg.Connection[Any],
     model_path: Path,
+    semantic_alpha_mass: float,
 ) -> None:
     with connection.cursor() as cursor:
         cursor.execute('CREATE EXTENSION ii42')
@@ -1786,6 +1793,7 @@ def setup(
             'INCLUDE (id, categories, source_name, published_on) WITH ('
             'sae = true, '
             'auto_preload = 100, '
+            f'semantic_alpha_mass = {semantic_alpha_mass}, '
             f'model_path = {sql_literal(str(model_path))}'
             ')'
         )
@@ -1955,6 +1963,7 @@ def run_consistency_contract_audit(
 def run_multicolumn_sae_contract_audit(
     connection: psycopg.Connection[Any],
     model_path: Path,
+    semantic_alpha_mass: float,
 ) -> dict[str, Any]:
     with connection.cursor() as cursor:
         cursor.execute(
@@ -1980,6 +1989,7 @@ def run_multicolumn_sae_contract_audit(
             'CREATE INDEX docs_idx ON convergent_multicol.docs '
             'USING ii42 (title, body) WITH ('
             'sae = true, '
+            f'semantic_alpha_mass = {semantic_alpha_mass}, '
             f'model_path = {sql_literal(str(model_path))}'
             ')'
         )
@@ -2025,6 +2035,7 @@ def run_multicolumn_sae_contract_audit(
             'WITH ('
             'sae = true, '
             'field_aware = true, '
+            f'semantic_alpha_mass = {semantic_alpha_mass}, '
             f'model_path = {sql_literal(str(model_path))}'
             ')'
         )
@@ -2523,6 +2534,89 @@ def run_multicolumn_sae_contract_audit(
     }
 
 
+def run_semantic_alpha_contract_audit(
+    connection: psycopg.Connection[Any],
+    model_path: Path,
+    semantic_alpha_mass: float,
+) -> dict[str, Any]:
+    alternate_alpha = 0.75 if semantic_alpha_mass != 0.75 else 0.50
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'CREATE INDEX docs_alpha_contract_idx '
+            'ON convergent_sae.docs USING ii42 (body) WITH ('
+            'sae = true, '
+            f'semantic_alpha_mass = {semantic_alpha_mass}, '
+            f'model_path = {sql_literal(str(model_path))}'
+            ')'
+        )
+    initial_status = fetch_status(
+        connection,
+        'convergent_sae.docs_alpha_contract_idx',
+    )
+    if not initial_status['query_ready']:
+        raise AssertionError(
+            f'alpha contract index is not query-ready: {initial_status}'
+        )
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'ALTER INDEX convergent_sae.docs_alpha_contract_idx SET '
+            f'(semantic_alpha_mass = {alternate_alpha})'
+        )
+    altered_status = fetch_status(
+        connection,
+        'convergent_sae.docs_alpha_contract_idx',
+    )
+    if altered_status['query_ready']:
+        raise AssertionError(
+            'changed semantic alpha mass accepted the prior generation'
+        )
+
+    query_error = None
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT count(*) FROM ii42_search("
+                "'convergent_sae.docs_alpha_contract_idx'::regclass, "
+                "'database search', 2)"
+            )
+    except psycopg.Error as error:
+        query_error = str(error)
+    if query_error is None or 'does not match' not in query_error:
+        raise AssertionError(
+            f'alpha contract mismatch did not fail closed: {query_error}'
+        )
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'REINDEX INDEX convergent_sae.docs_alpha_contract_idx'
+        )
+    rebuilt_status = fetch_status(
+        connection,
+        'convergent_sae.docs_alpha_contract_idx',
+    )
+    if not (
+        rebuilt_status['query_ready']
+        and rebuilt_status['options']['semantic_alpha_mass']
+        == alternate_alpha
+    ):
+        raise AssertionError(
+            f'alpha contract did not recover after REINDEX: {rebuilt_status}'
+        )
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'DROP INDEX convergent_sae.docs_alpha_contract_idx'
+        )
+    return {
+        'initial_status': initial_status,
+        'altered_status': altered_status,
+        'query_error': query_error,
+        'rebuilt_status': rebuilt_status,
+    }
+
+
 def run_same_transaction_audit(
     connection: psycopg.Connection[Any],
 ) -> dict[str, Any]:
@@ -2728,6 +2822,8 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
     )
     model_path = args.model_path.expanduser().resolve()
     manifest = load_manifest(model_path)
+    if not 0.01 <= args.semantic_alpha_mass <= 1.0:
+        raise ValueError('semantic alpha mass must be between 0.01 and 1.0')
     extension_libraries = [
         extension_libdir / name for name in ('ii42.so', 'ii42.dylib')
     ]
@@ -2776,7 +2872,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         start_cluster(pg_ctl, data_dir, log_path)
         started = True
         connection = connect(socket_dir, port)
-        setup(connection, model_path)
+        setup(connection, model_path, args.semantic_alpha_mass)
 
         (
             initial_touch,
@@ -3384,10 +3480,18 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         multicolumn_contract = run_multicolumn_sae_contract_audit(
             connection,
             model_path,
+            args.semantic_alpha_mass,
         )
         gates[
             'multicolumn_sae_supports_fused_and_field_aware_modes'
         ] = True
+
+        alpha_contract = run_semantic_alpha_contract_audit(
+            connection,
+            model_path,
+            args.semantic_alpha_mass,
+        )
+        gates['semantic_alpha_mass_is_generation_bound'] = True
 
         pre_reindex_hits = fetch_hits(
             connection,
@@ -4448,6 +4552,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             ),
             'consistency_contract': consistency_contract,
             'multicolumn_contract': multicolumn_contract,
+            'semantic_alpha_contract': alpha_contract,
             'structured_query_trace': structured_query_trace,
             'reindex_maintenance': reindex_maintenance,
             'reindexed_status': reindexed_status,
@@ -4565,6 +4670,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         'model_path': str(model_path),
         'model_id': manifest['model_id'],
         'runtime_abi': manifest['runtime_abi'],
+        'semantic_alpha_mass': args.semantic_alpha_mass,
         'gates': gates,
         'passed_gates': sum(gates.values()),
         'total_gates': len(gates),
