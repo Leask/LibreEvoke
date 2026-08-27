@@ -2,8 +2,9 @@
 
 II-42 validation is layered so a scorer unit test cannot hide an invalid
 PostgreSQL lifecycle. Product acceptance uses the installed or explicitly
-staged extension, one page-native index path, and the public
-`ii42_search(...)` route.
+staged extension, one page-native index path, the public explicit-hit
+explicit-hit `ii42_search(..., k, ...)` route, and planner-native scalar
+`ii42_search(...)` SQL.
 
 ## Fast Checks
 
@@ -22,8 +23,8 @@ git diff --check
 `pytest` owns deterministic Python units for packaging, native evaluation,
 release provenance, and maturity-runner composition. It does not claim
 PostgreSQL lifecycle coverage. The inventory gate enforces one
-search/status/maintenance/drop lifecycle, eventual-only SAE, current
-page-native documentation, and absence of split storage or application APIs.
+rank/search/status/maintenance/drop lifecycle, eventual-only SAE, current
+page-native documentation, and absence of split storage authorities.
 
 All `scripts/test_*.py` entrypoints belong to the canonical product maturity
 suite. Focused invocation is supported for diagnosis, but standalone smoke

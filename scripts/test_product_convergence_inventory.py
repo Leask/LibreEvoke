@@ -22,6 +22,14 @@ if VERSION_MATCH is None:
     raise RuntimeError('ii42.control has no default_version')
 CURRENT_VERSION = VERSION_MATCH.group(1)
 CURRENT_SQL_PATH = REPO_ROOT / f'sql/ii42--{CURRENT_VERSION}.sql'
+CURRENT_VERSION_PARTS = tuple(
+    int(part) for part in CURRENT_VERSION.split('.')
+)
+SUPPORTED_UPGRADE_SQL_PATH = REPO_ROOT / 'sql' / (
+    'ii42--'
+    f'{CURRENT_VERSION_PARTS[0]}.{CURRENT_VERSION_PARTS[1]}.'
+    f'{CURRENT_VERSION_PARTS[2] - 1}--{CURRENT_VERSION}.sql'
+)
 MAKEFILE_PATH = REPO_ROOT / 'Makefile'
 CMAKE_PATH = REPO_ROOT / 'CMakeLists.txt'
 DOCKERFILE_PATH = (
@@ -559,7 +567,7 @@ def check_sql_contract(errors: list[str]) -> None:
 
     for name in REQUIRED_PRODUCT_FUNCTIONS:
         count = function_definition_count(sql, name)
-        expected_count = 6 if name == 'ii42_search' else 1
+        expected_count = 8 if name == 'ii42_search' else 1
         if count != expected_count:
             errors.append(
                 f'{CURRENT_SQL_PATH.name}: expected {expected_count} '
@@ -789,6 +797,7 @@ def check_install_contract(errors: list[str]) -> None:
     required_makefile_contract = (
         'II42_EXTENSION_VERSION := $(shell sed -n',
         'sql/ii42--$(II42_EXTENSION_VERSION).sql',
+        f'sql/{SUPPORTED_UPGRADE_SQL_PATH.name}',
         'II42_ENABLE_ONNXRUNTIME ?= 1',
         'II42_ENABLE_ONNXRUNTIME must be 0 or 1',
         'II42_CLEAN_ONLY_GOALS := clean clean-ii42-runtime-server',
@@ -796,8 +805,8 @@ def check_install_contract(errors: list[str]) -> None:
     )
     if not all(item in makefile for item in required_makefile_contract):
         errors.append(
-            f'{MAKEFILE_PATH.name}: current-only install SQL contract is '
-            'incomplete'
+            f'{MAKEFILE_PATH.name}: current install and adjacent upgrade SQL '
+            'contract is incomplete'
         )
     if 'II42_ENABLE_ONNXRUNTIME ?= auto' in makefile:
         errors.append(
@@ -818,10 +827,14 @@ def check_install_contract(errors: list[str]) -> None:
         errors.append(
             f'sql/: missing current install SQL {CURRENT_SQL_PATH.name}'
         )
-    expected_sql = {CURRENT_SQL_PATH.name}
+    expected_sql = {
+        CURRENT_SQL_PATH.name,
+        SUPPORTED_UPGRADE_SQL_PATH.name,
+    }
     if versioned_sql != expected_sql:
         errors.append(
-            'sql/: expected only the current install SQL; found '
+            'sql/: expected the current install SQL and one adjacent '
+            'catalog upgrade; found '
             f'{sorted(versioned_sql)}'
         )
 
@@ -2943,7 +2956,7 @@ def check_c_contract(errors: list[str]) -> None:
             'changed from 4'
         )
     saturating_u64_functions = (
-        ('ii42_u64_saturating_add', 85, 3, 1, 4),
+        ('ii42_u64_saturating_add', 90, 3, 1, 4),
         ('ii42_u64_saturating_mul', 14, 6, 0, 0),
     )
     for function, am_callers, build_callers, meta_callers, scheduler_callers in (

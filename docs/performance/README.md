@@ -14,6 +14,11 @@ release qualification. Current lifecycle and package gates are defined in
 from these different hardware, version, and workload surfaces into one
 like-for-like performance claim.
 
+The current planner-native Commons query qualification is documented in the
+[Shadow II42 0.2.5 report](reports/csg-beta-natural-search-shadow-2026-08-26.md).
+It is an API/exactness/no-regression gate on one deployment, not a replacement
+for the frozen cross-engine matrix below.
+
 The current project reference is the latest PG18 `15 x 5` BEIR matrix:
 
 - upstream Python `bm25s`

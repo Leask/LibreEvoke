@@ -2,6 +2,8 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+CONTROL_SOURCE = (ROOT / 'ii42.control').read_text(encoding='utf-8')
+VERSION = CONTROL_SOURCE.split("default_version = '", 1)[1].split("'", 1)[0]
 AM_SOURCE = (ROOT / 'src' / 'ii42_am.c').read_text(encoding='utf-8')
 OPTIONS_SOURCE = (ROOT / 'src' / 'ii42_am_options.c').read_text(
     encoding='utf-8',
@@ -15,7 +17,7 @@ SEGMENTS_SOURCE = (ROOT / 'src' / 'ii42_segments.c').read_text(
 BMP_HEADER = (ROOT / 'src' / 'ii42_semantic_bmp.h').read_text(
     encoding='utf-8',
 )
-SQL_SOURCE = (ROOT / 'sql' / 'ii42--0.2.4.sql').read_text(
+SQL_SOURCE = (ROOT / 'sql' / f'ii42--{VERSION}.sql').read_text(
     encoding='utf-8',
 )
 REBUILD_SOURCE = (ROOT / 'scripts' / 'rebuild_ii42_indexes.py').read_text(

@@ -92,6 +92,120 @@ micro-tuning.
   lifecycle. Do not create another artifact authority, retain index-sized
   backend state, or reopen route-threshold tuning.
 
+## Active Plan: CSG-BETA-PLANNER-NATIVE-1
+
+Status: engineering implementation and isolated local/Elm qualification
+completed on 2026-08-26. Shadow remained frozen. Promotion on a full Commons
+root is a separate rollout gate, not evidence missing from the implementation.
+
+### Objective And Architecture
+
+Restore natural PostgreSQL ranked SQL without adding another root, index,
+publication artifact, worker, or reclamation lifecycle:
+
+1. BM25-only indexes keep the existing ordinary ordered `IndexScan`.
+2. All SAE ranking, including single-column, multicolumn field-aware, and
+   filtered top-k, uses one planner-visible `CustomPath`/`CustomScan` over the
+   existing II42 root and scorer.
+
+The product query shape is:
+
+```sql
+SELECT d.*
+FROM documents AS d
+WHERE d.publish_date >= DATE '2024-01-01'
+  AND d.categories && ARRAY['cs.LG']
+ORDER BY ii42_search(
+    'documents_search_idx'::regclass,
+    'graph neural networks'
+) DESC
+LIMIT 20;
+```
+
+PostgreSQL evaluates the ordinary relation predicate as a child plan that
+projects only visible TIDs. The custom executor encodes once, normalizes that
+membership, and invokes the same exact page-native filtered scorer. Structured
+JSON remains a compatibility route, not the primary SQL interface.
+
+An ordinary semantic `IndexScan` was tested and rejected: PostgreSQL also
+evaluates its ordering expression in the scan projection, which would require
+row re-encoding or unsafe backend score state. BM25 remains safe because its
+ordering operator has a real row-local scalar definition.
+
+### Invariants
+
+- One root, COW/L0 frontier, accelerator publication, worker scheduler, WAL
+  authority, retirement path, and reclamation lifecycle.
+- One query encoding per scan; no candidate-row model invocation.
+- Statement-snapshot predicate membership, visibility, and heap fetches.
+- Exact subset top-k, stable score/tie ordering, and fail-closed unsupported
+  plans.
+- No application-side post-filtering and no serialized SQL predicate strings.
+- No BM25 route, result, hot latency, lifecycle, or storage regression.
+- No deployment, restart, rebuild, or configuration change on Shadow.
+
+### Completed Local Evidence
+
+- [x] Prove and reject the unsafe ordinary semantic `IndexScan` design.
+- [x] Implement scalar `ii42_search` markers that fail closed unless
+  the II42 custom executor owns the query.
+- [x] Implement single-column and field-aware execution with explicit weights,
+  prepared parameters, generic plans, aliases, and `LIMIT` handling.
+- [x] Push ordinary PostgreSQL relation predicates through a cheapest child
+  plan that projects only `ctid`; do not parse or serialize SQL.
+- [x] Preserve relation/index dependencies, permissions, statement snapshots,
+  `ctid`, `tableoid`, rescan, cleanup, and child executor ownership.
+- [x] Reject unsupported joins, row-dependent queries, secondary sort keys,
+  ascending order, unbounded queries, row locking, `WITH TIES`, RLS, and
+  non-SAE indexes rather than changing semantics.
+- [x] Add `EXPLAIN` route identity and actual allowed/hit counters.
+- [x] Pass staged PG18 runtime, app-role, field-aware, CRUD/eventual lifecycle,
+  and exact function-oracle checks on the milestone model.
+- [x] Pass a 4,096-document selectivity ladder. Allowed rows and scorer work
+  moved together at 4, 49, 496, 2,096, and 4,096 documents; natural SQL p50
+  remained about 23.9--30.1 ms and every TID/order/`real` score matched the
+  current function route.
+- [x] Pass the complete local static and staged candidate gates: PG18 build,
+  CMake unit tests, `438 passed, 1 skipped` Python contracts, convergence
+  inventory, schema regression, 71/71 unified lifecycle, 64-client mixed
+  planner/function concurrency, cancellation recovery, restart, and
+  `git diff --check`.
+- [x] Preserve the BM25-only route. The unchanged 20,000-document benchmark
+  retained ordinary index execution with roughly 25.5--29.6 ms hot p50 across
+  scalar and field-aware cases.
+- [x] Pass an isolated Elm staged smoke using the current ORT 1.29 runtime,
+  including natural SQL, exact function-oracle parity, field-aware execution,
+  64-client mixed concurrency, cancellation recovery, and lifecycle cleanup.
+- [x] Pass the Elm 20,000-document selectivity ladder. At 20, 200, 2,000,
+  10,000, and 20,000 allowed rows, natural SQL p50 was approximately 77.6,
+  75.2, 80.0, 99.5, and 123.4 ms. Scored blocks increased with membership
+  from 20 to 1,250, and all result TIDs and score bytes matched the explicit
+  `ii42_search` oracle.
+- [x] Quantify query-local membership memory. The front-end canonical TID set
+  uses 8 bytes per allowed row. End-to-end trace memory on Elm increased from
+  about 0.79 MiB at 20 allowed rows to 1.21 MiB at 20,000, an incremental
+  slope of about 21 bytes per allowed row including scorer bitmap and scratch.
+
+### Rollout Gates
+
+- [x] Publish natural SQL, field-aware, prepared-query, fail-closed shape, and
+  JSON-compatibility documentation.
+- [ ] Before production promotion, run the same matrix on one full Commons
+  root and measure broad-filter concurrency RSS. The current exact child plan
+  materializes membership in query-local memory; extrapolating the measured
+  incremental slope to a nearly unfiltered 7.8-million-row predicate is about
+  160 MiB per active query and therefore requires an explicit concurrency
+  gate. This is bounded statement memory, not a leak.
+- [ ] Validate cold and warm p50/p95 against the current full-root explicit
+  function route before changing application defaults. Do not deploy this
+  branch to Shadow until that rollout gate is deliberately opened.
+
+The implementation phase is complete because local and Elm matrices are exact,
+physical scorer work decreases with selective filters, BM25 behavior is
+unchanged, and no lifecycle split was introduced. Full-root promotion remains
+closed until its RSS and latency gates pass. Stop rather than add a second
+index/filter authority if either rollout gate fails.
+
 ## Closed Plan: CSG-BETA-COMMONS-QUERY-1
 
 Status: stopped without completion on 2026-08-26 by product decision.
@@ -154,11 +268,12 @@ its own.
   32 GiB process-family RSS ceiling, verify the candidate is present, valid,
   and ready, and pass the tracked five-query runtime-migration fixture. The
   same-input C oracle remains the exact streaming-writer authority.
-- [x] Shadow is installed from the exact qualified ORT 1.29 package and its
-  existing 0.2.4 product catalog remains coherent with the unchanged SQL
-  contract. Every declared product root uses the current writer, scope v6 where
-  scope exists, accelerator policy 7, and a ready accelerator under one current
-  generation.
+- [ ] Shadow is installed from the exact qualified ORT 1.29 0.2.5 package and
+  its 0.2.4 catalog is upgraded through the sole adjacent catalog migration.
+  The migration adds planner-native scalar search markers without changing any
+  root.
+  Every declared product root must remain on the current writer, scope v6 where
+  scope exists, accelerator policy 7, and one current generation.
 - [ ] `CQ-4`, `CQ-5`, and `CQ-7` pass on those stable Shadow roots: cold,
   first-admitted, warm, preload, restart, planner/statistics, unfiltered,
   selective-filter, broad-filter, cancellation, concurrency, exact
@@ -3130,12 +3245,12 @@ intermediate index-format compatibility or unpublished candidate artifacts.
 
 The Commons matrix contract is now version 10 and makes the product catalog,
 C-module authority, and target PostgreSQL runtime identity explicit. The
-current-only install SQL publishes `ii42_catalog_v1` through an
-extension-owned internal function; the matrix and destructive rebuild runner
-must observe that exact value. Matching `extversion` values are insufficient
-because beta packages intentionally do not provide in-place catalog upgrades.
-This catalog marker prevents a newer binary or install SQL file from being
-mistaken for an already-updated database catalog.
+current install SQL publishes `ii42_catalog_v1` through an extension-owned
+internal function; the matrix and destructive rebuild runner must observe that
+exact value. Matching `extversion` values are insufficient because II42 ships
+at most one reviewed adjacent catalog-only upgrade and does not preserve a
+chain of beta migrations. This catalog marker prevents a newer binary or
+install SQL file from being mistaken for an already-updated database catalog.
 
 The same contract makes both the product
 catalog's C-module authority and the target PostgreSQL runtime identity

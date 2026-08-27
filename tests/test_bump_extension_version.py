@@ -60,7 +60,7 @@ def test_bump_renames_the_only_install_sql(
     )
 
 
-def test_bump_rejects_multiple_versioned_sql_files(
+def test_bump_ignores_reviewed_upgrade_sql(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -74,6 +74,39 @@ def test_bump_rejects_multiple_versioned_sql_files(
     )
     (sql_dir / 'ii42--0.1.9--0.2.0.sql').write_text(
         '-- retired upgrade\n',
+        encoding='utf-8',
+    )
+    monkeypatch.setattr(bump_extension_version, 'repo_root', lambda: tmp_path)
+    monkeypatch.setattr(
+        sys,
+        'argv',
+        [
+            'bump_extension_version.py',
+            '--version',
+            '0.2.1',
+            '--rename-current-sql',
+        ],
+    )
+
+    assert bump_extension_version.main() == 0
+    assert (sql_dir / 'ii42--0.2.1.sql').exists()
+    assert (sql_dir / 'ii42--0.1.9--0.2.0.sql').exists()
+
+
+def test_bump_rejects_multiple_install_sql_files(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    control = tmp_path / 'ii42.control'
+    sql_dir = tmp_path / 'sql'
+    sql_dir.mkdir()
+    control.write_text("default_version = '0.2.0'\n", encoding='utf-8')
+    (sql_dir / 'ii42--0.2.0.sql').write_text(
+        '-- current install\n',
+        encoding='utf-8',
+    )
+    (sql_dir / 'ii42--0.1.9.sql').write_text(
+        '-- stale install\n',
         encoding='utf-8',
     )
     monkeypatch.setattr(bump_extension_version, 'repo_root', lambda: tmp_path)

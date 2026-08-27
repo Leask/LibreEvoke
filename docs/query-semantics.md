@@ -2,15 +2,15 @@
 
 ## Canonical Retrieval
 
-Applications search every II-42 index through:
+For an SAE-enabled index, canonical retrieval is ordinary table SQL:
 
 ```sql
-SELECT *
-FROM ii42_search(
-    'docs_body_idx'::regclass,
-    'query text',
-    20
-);
+SELECT d.*,
+       ii42_search('docs_body_idx'::regclass, 'query text') AS score
+FROM docs AS d
+WHERE d.publish_date >= DATE '2026-01-01'
+ORDER BY score DESC
+LIMIT 20;
 ```
 
 The stored `sae` option selects exact BM25 or unified lexical/semantic scoring.
@@ -18,8 +18,14 @@ Applications do not select a scorer. Semantic-enabled mutation is
 eventual-only, but queries always use the current checked page-native root and
 snapshot-visible linked L0.
 
-`ii42_search(...)` returns `ctid`, index-local `doc_id`, and `score`. Join by
-`ctid` inside the same statement:
+The two- and four-argument scalar `ii42_search(...)` overloads are planner
+markers. They are never evaluated once per row. One II42 `CustomScan` evaluates
+ordinary PostgreSQL predicates under the statement snapshot, encodes the query
+once, and returns subset top-k from the same root and scorer used by the
+explicit-hit overloads.
+
+The explicit hit API returns `ctid`, index-local `doc_id`, and `score`. Join by
+`ctid` inside the same statement when that API is required:
 
 ```sql
 SELECT d.id, d.body, hit.score
@@ -101,8 +107,10 @@ materialize the first statement's results.
 
 ## Ordering And Ties
 
-`ii42_search(...)` returns the index top-k. When joining or presenting results,
-add an explicit deterministic secondary key:
+Explicit-hit `ii42_search(..., k, ...)` returns the index top-k and permits an
+application-side secondary key. Planner-native scalar `ii42_search(...)`
+currently accepts only its score as the sort key; a second key fails closed
+rather than changing top-k semantics.
 
 ```sql
 ORDER BY hit.score DESC, source.id
@@ -143,9 +151,10 @@ index's page-native scorer or lifecycle.
 - field-aware search varies whole-field weights inside one BM25 or SAE index;
 - fusion/hybrid APIs combine already retrieved candidate rows.
 
-Application code should use `ii42_search(...)` for one index. Use fusion or
-hybrid composition only when the application deliberately combines multiple
-II-42 indexes or an II-42 source with another retrieval engine.
+Application code should prefer planner-native SQL for one semantic index and
+use `ii42_search(...)` when it explicitly needs hit rows. Use fusion or hybrid
+composition only when the application deliberately combines multiple II-42
+indexes or an II-42 source with another retrieval engine.
 
 ## Weight Masks
 
@@ -158,29 +167,28 @@ Semantic-enabled search does not accept `weight_mask`.
 
 ## Filtering
 
-SAE-enabled indexes support predicate-defined structured filtered top-k. Pass a
-JSON predicate to the same `ii42_search(...)` product entry point:
+SAE-enabled indexes support predicate-defined filtered top-k through ordinary
+PostgreSQL predicates:
 
 ```sql
-SELECT source.id, source.body, hit.score
-FROM ii42_search(
-    'docs_body_idx'::regclass,
-    'graph retrieval',
-    jsonb_build_object(
-        'publish_date', jsonb_build_object(
-            'range', jsonb_build_object('gte', '2026-01-01')
-        ),
-        'categories', jsonb_build_object(
-            'overlap', jsonb_build_array('cs.LG')
-        )
-    ),
-    20
-) AS hit
-JOIN docs AS source ON source.ctid = hit.ctid
-ORDER BY hit.score DESC, source.id;
+SELECT source.id,
+       source.body,
+       ii42_search('docs_body_idx'::regclass, 'graph retrieval') AS score
+FROM docs AS source
+WHERE source.publish_date >= DATE '2026-01-01'
+  AND source.categories && ARRAY['cs.LG']
+ORDER BY score DESC
+LIMIT 20;
 ```
 
-Supported operations are:
+PostgreSQL owns predicate parsing, permissions, types, MVCC, and metadata-index
+selection. II42 consumes only the visible TID set. This is subset top-k, not
+global top-k followed by SQL filtering.
+
+### Structured Filter Compatibility
+
+The structured JSON `ii42_search(...)` overload remains available for existing
+callers and explicit hit workflows. Its supported operations are:
 
 | Operation | JSON shape | Typical use |
 | --- | --- | --- |

@@ -29,6 +29,11 @@ TRACE_COUNTERS = (
     'accelerator_forward_bytes',
     'accelerator_forward_postings_examined',
     'accelerator_forward_row_reads',
+    'filtered_forward_sparse_oracle_full_bytes',
+    'filtered_forward_sparse_oracle_selected_bytes',
+    'filtered_forward_sparse_oracle_ranges',
+    'filtered_forward_sparse_oracle_full_pages',
+    'filtered_forward_sparse_oracle_selected_pages',
     'filtered_forward_direct_work',
     'filtered_forward_transpose_work',
     'filtered_forward_direct_estimated_bytes',
@@ -90,6 +95,8 @@ class FilterSpec(NamedTuple):
     name: str
     modulus: int | None
     remainder: int = 0
+    range_column: str | None = None
+    range_lower: int | None = None
 
 
 class Route(NamedTuple):
@@ -104,6 +111,7 @@ ROUTES = (
     Route('auto', False, False, 'auto'),
     Route('direct', False, False, 'direct'),
     Route('transpose', False, False, 'transpose'),
+    Route('hybrid', False, False, 'hybrid'),
     Route('bound', False, False, 'bound'),
 )
 
@@ -128,6 +136,29 @@ def parse_filter(value: str) -> FilterSpec:
     if not name or modulus <= 0 or not 0 <= remainder < modulus:
         raise argparse.ArgumentTypeError('invalid filter name or modulus')
     return FilterSpec(name, modulus, remainder)
+
+
+def parse_range_filter(value: str) -> FilterSpec:
+    parts = value.split(':')
+    if len(parts) != 3:
+        raise argparse.ArgumentTypeError(
+            'range filter must be NAME:COLUMN:LOWER_BOUND'
+        )
+    name, column, raw_lower = (part.strip() for part in parts)
+    valid_column = (
+        bool(column)
+        and column[0].isalpha()
+        and column.replace('_', '').isalnum()
+    )
+    if not name or not valid_column:
+        raise argparse.ArgumentTypeError('invalid range filter name or column')
+    try:
+        lower = int(raw_lower)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(
+            'range filter lower bound must be an integer'
+        ) from error
+    return FilterSpec(name, None, 0, column, lower)
 
 
 def parse_args() -> argparse.Namespace:
@@ -156,6 +187,13 @@ def parse_args() -> argparse.Namespace:
         action='append',
         dest='filters',
         type=parse_filter,
+    )
+    parser.add_argument(
+        '--range-filter',
+        action='append',
+        dest='range_filters',
+        type=parse_range_filter,
+        help='Contiguous integer filter NAME:COLUMN:LOWER_BOUND.',
     )
     parser.add_argument('--k', type=int, default=50)
     parser.add_argument('--warmups', type=int, default=1)
@@ -289,6 +327,17 @@ def build_filters(
     )
 
     for spec in specs:
+        if spec.range_column is not None:
+            cursor.execute(
+                sql.SQL(
+                    'INSERT INTO pg_temp.ii42_filtered_route_sets '
+                    'SELECT %s, array_agg(ctid ORDER BY ctid), count(*) '
+                    'FROM {} WHERE {} >= %s RETURNING allowed_count'
+                ).format(relation, sql.Identifier(spec.range_column)),
+                (spec.name, spec.range_lower),
+            )
+            result[spec.name] = int(cursor.fetchone()[0])
+            continue
         if spec.modulus is None:
             cursor.execute(
                 sql.SQL(
@@ -585,12 +634,14 @@ def main() -> int:
     args = parse_args()
     if args.k <= 0 or args.repetitions <= 0 or args.warmups < 0:
         raise SystemExit('k and repetitions must be positive; warmups nonnegative')
-    filters = args.filters or [
-        FilterSpec('p006', 161),
-        FilterSpec('p100', 10),
-        FilterSpec('p500', 2),
-        FilterSpec('unfiltered', None),
-    ]
+    filters = (args.filters or []) + (args.range_filters or [])
+    if not filters:
+        filters = [
+            FilterSpec('p006', 161),
+            FilterSpec('p100', 10),
+            FilterSpec('p500', 2),
+            FilterSpec('unfiltered', None),
+        ]
     queries = args.queries or list(DEFAULT_QUERIES)
     if args.query_vector_table is not None and len(queries) != 1:
         raise SystemExit(
@@ -737,6 +788,10 @@ def main() -> int:
                         'direct_vs_transpose': compare_hits(
                             final_hits['direct'],
                             final_hits['transpose'],
+                        ),
+                        'direct_vs_hybrid': compare_hits(
+                            final_hits['direct'],
+                            final_hits['hybrid'],
                         ),
                         'direct_vs_bound': compare_hits(
                             final_hits['direct'],

@@ -11,8 +11,10 @@
 
 #define II42_AM_ACCELERATOR_SORT_MEMORY_MAX_KB \
     (UINT64_C(1024) * 1024)
+#define II42_AM_ACCELERATOR_MAX_DOCUMENT_SHIFT 12U
 
 extern double ii42_test_semantic_accelerator_posting_mass;
+extern int ii42_test_semantic_accelerator_forward_document_shift;
 
 /*
  * Derive an accelerator from one fully converged exact root. This never runs

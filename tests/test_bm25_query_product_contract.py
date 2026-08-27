@@ -713,7 +713,15 @@ def test_filtered_query_only_attaches_worker_published_tid_directory() -> None:
     preload = (ROOT / 'src' / 'ii42_am_preload.c').read_text()
     segments = (ROOT / 'src' / 'ii42_segments.c').read_text()
     pages = (ROOT / 'src' / 'ii42_segment_pages.c').read_text()
-    filtered = source.split(
+    filtered_function = source.split(
+        '\nstatic void\n'
+        'ii42_am_prepare_page_native_filtered_search_state_at_root(',
+        1,
+    )[1].split(
+        '\nstatic void\nii42_am_prepare_page_native_filtered_search_state(',
+        1,
+    )[0]
+    filtered = filtered_function.split(
         'if (allowed_tid_keys != NULL)',
         1,
     )[1].split('cleanup->tid_filter.keys =', 1)[0]
@@ -831,14 +839,10 @@ def test_filtered_forward_layouts_have_same_root_diagnostic_controls() -> None:
     assert 'II42_FILTERED_FORWARD_ROUTE_AUTO' in header
     assert 'II42_FILTERED_FORWARD_ROUTE_DIRECT' in header
     assert 'II42_FILTERED_FORWARD_ROUTE_TRANSPOSE' in header
+    assert 'II42_FILTERED_FORWARD_ROUTE_HYBRID' in header
     assert 'II42_FILTERED_FORWARD_ROUTE_BOUND' in header
     assert 'ii42.test_filtered_forward_route' in am
     assert 'DefineCustomEnumVariable(' in am
-    assert (
-        'ii42_test_filtered_forward_route ==\n'
-        '                II42_FILTERED_FORWARD_ROUTE_AUTO'
-        in query
-    )
     assert (
         'ii42_test_filtered_forward_route ==\n'
         '            II42_FILTERED_FORWARD_ROUTE_DIRECT'
@@ -1348,3 +1352,5 @@ def test_query_trace_exposes_zero_completion_cost() -> None:
     assert '\\"zero_score_cow_objects_loaded\\"' in trace
     assert '\\"zero_score_cow_records_examined\\"' in trace
     assert '\\"zero_score_heap_peak\\"' in trace
+    assert '\\"accelerator_directory_term_count\\"' in trace
+    assert '\\"accelerator_matched_term_count\\"' in trace

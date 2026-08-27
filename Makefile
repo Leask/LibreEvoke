@@ -117,6 +117,7 @@ OBJS = \
     src/ii42_filter.o \
     src/ii42_pg.o \
     src/ii42_pg_common.o \
+    src/ii42_planner.o \
     src/ii42_semantic.o \
     src/ii42_semantic_accelerator.o \
     src/ii42_semantic_accelerator_builder.o \
@@ -176,7 +177,8 @@ src/ii42_term_cow.o: \
 II42_EXTENSION_VERSION := $(shell sed -n \
     "s/^default_version = '\(.*\)'$$/\1/p" ii42.control)
 DATA = \
-    sql/ii42--$(II42_EXTENSION_VERSION).sql
+    sql/ii42--$(II42_EXTENSION_VERSION).sql \
+    sql/ii42--0.2.4--0.2.5.sql
 REGRESS = ii42_integration
 
 II42_RUNTIME_SERVER := build/ii42-runtime-server

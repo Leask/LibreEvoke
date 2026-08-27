@@ -2666,6 +2666,16 @@ ii42_ort_cache_shmem_exit(int code, Datum arg)
 
     (void) code;
     (void) arg;
+    if (ProcDiePending)
+    {
+        /*
+         * ORT teardown is not signal-safe. A runtime worker exits as a
+         * whole process, so the kernel reclaims its cache after SIGTERM.
+         * Calling ReleaseSession/ReleaseEnv here has caused postmaster stop
+         * to become crash recovery instead of a clean restart.
+         */
+        return;
+    }
     if (ii42_ort_session_cache.entry_count == 0)
     {
         return;

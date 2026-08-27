@@ -111,7 +111,7 @@ ii42_filter_is_range_only(Jsonb *filters)
     return predicate_count == JB_ROOT_COUNT(filters);
 }
 
-static uint64
+uint64
 ii42_filter_tid_key(const ItemPointerData *tid)
 {
     return ((uint64) ItemPointerGetBlockNumber(tid) << 16) |
@@ -133,6 +133,35 @@ ii42_filter_compare_tid_keys(const void *left, const void *right)
         return 1;
     }
     return 0;
+}
+
+size_t
+ii42_filter_sort_unique_tid_keys(uint64 *keys, size_t key_count)
+{
+    size_t retained = 0;
+
+    if (key_count > 0 && keys == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 TID set")));
+    }
+    if (key_count == 0)
+    {
+        return 0;
+    }
+    qsort(
+        keys,
+        key_count,
+        sizeof(*keys),
+        ii42_filter_compare_tid_keys
+    );
+    for (size_t index = 0; index < key_count; index++)
+    {
+        if (retained == 0 || keys[index] != keys[retained - 1])
+        {
+            keys[retained++] = keys[index];
+        }
+    }
+    return retained;
 }
 
 typedef struct ii42_filter_tid_candidate_ref

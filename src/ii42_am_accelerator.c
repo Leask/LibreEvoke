@@ -31,7 +31,6 @@
 #include "ii42_semantic_accelerator_builder.h"
 #include "ii42_semantic_forward_bound.h"
 
-#define II42_AM_ACCELERATOR_MAX_DOCUMENT_SHIFT 12U
 #define II42_AM_ACCELERATOR_FORWARD_TARGET_BYTES \
     (UINT64_C(8) * 1024 * 1024)
 #define II42_AM_ACCELERATOR_FORWARD_HEADER_BYTES 64U
@@ -42,6 +41,7 @@
 #define II42_AM_ACCELERATOR_RANDOM_SEED 1142U
 
 double ii42_test_semantic_accelerator_posting_mass = 0.30;
+int ii42_test_semantic_accelerator_forward_document_shift = 0;
 
 typedef struct ii42_am_accelerator_forward_entry
 {
@@ -412,6 +412,8 @@ ii42_am_accelerator_choose_document_shift(
     ii42_am_accelerator_source *source
 )
 {
+    uint32 minimum_shift = 1;
+    uint32 maximum_shift = II42_AM_ACCELERATOR_MAX_DOCUMENT_SHIFT;
     uint32 shift;
 
     if (source == NULL || source->document_count == 0 ||
@@ -419,8 +421,14 @@ ii42_am_accelerator_choose_document_shift(
     {
         return II42_ERR_INVALID;
     }
-    for (shift = II42_AM_ACCELERATOR_MAX_DOCUMENT_SHIFT;
-         shift > 0;
+    if (ii42_test_semantic_accelerator_forward_document_shift > 0)
+    {
+        minimum_shift = (uint32)
+            ii42_test_semantic_accelerator_forward_document_shift;
+        maximum_shift = minimum_shift;
+    }
+    for (shift = maximum_shift;
+         shift >= minimum_shift;
          shift--)
     {
         uint32 documents_per_chunk = UINT32_C(1) << shift;

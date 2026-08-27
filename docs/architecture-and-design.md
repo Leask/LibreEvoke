@@ -184,7 +184,8 @@ state in an application backend.
 
 The product surface is intentionally narrow:
 
-- `ii42_search(...)` for application retrieval;
+- scalar `ii42_search(...)` for planner-native semantic table retrieval and
+  `ii42_search(..., k, ...)` for explicit hit retrieval;
 - `ii42_index_options(...)` and `ii42_index_status(...)` for configuration and
   readiness;
 - `ii42_index_maintain(...)`, `ii42_index_try_maintain(...)`, and

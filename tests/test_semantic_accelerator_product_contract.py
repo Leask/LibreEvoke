@@ -152,7 +152,7 @@ def test_filtered_accelerator_prefers_transposed_forward_route() -> None:
     assert 'bounded candidate view' not in filtered
 
 
-def test_broad_filter_prefix_uses_same_root_physical_cost_admission() -> None:
+def test_filtered_forward_uses_exact_subset_routes_without_prefix() -> None:
     query_start = PAGE_QUERY.index(
         'ii42_page_query_try_semantic_accelerator('
     )
@@ -163,40 +163,17 @@ def test_broad_filter_prefix_uses_same_root_physical_cost_admission() -> None:
     active_documents = filtered.index(
         'maximum_forward_document_count = Max('
     )
-    prefix = filtered.index(
-        'ii42_page_query_filter_prefix_work_is_lower('
-    )
     forward = filtered.index(
         'ii42_page_query_score_filtered_forward_transposed('
     )
 
-    assert directory < active_documents < prefix < forward
-    assert 'II42_PAGE_QUERY_FILTER_PREFIX_MAX_K' in PAGE_QUERY
-    assert 'II42_PAGE_QUERY_FILTER_PREFIX_SAMPLE_K' in PAGE_QUERY
-    assert 'II42_PAGE_QUERY_FILTER_PREFIX_EXPECTED_MATCH_FACTOR' in PAGE_QUERY
-    assert 'II42_PAGE_QUERY_FILTER_PREFIX_RESCUE_WORK_RATIO' not in PAGE_QUERY
-    assert 'if (expected > II42_PAGE_QUERY_FILTER_PREFIX_MAX_K)' in PAGE_QUERY
-    assert 'duplicating physical work on large roots' in PAGE_QUERY
-    assert 'ii42_semantic_accelerator_candidate_multiplier' in PAGE_QUERY
-    assert 'prefix_work < forward_work' in PAGE_QUERY
-    assert 'ii42_page_query_document_allowed(' in filtered[prefix:forward]
-    assert 'if (retained == k)' in filtered[prefix:forward]
-    assert (
-        'ii42_page_query_filter_prefix_sample_supports_expansion('
-        in filtered[prefix:forward]
-    )
-    assert 'prefix_k = final_probe_k' in filtered[prefix:forward]
-    assert 'first_probe_k = Min(first_probe_k, final_probe_k);' in PAGE_QUERY
-    assert 'if (first_probe_k > k)' in PAGE_QUERY
-    assert 'rescue_probe' not in PAGE_QUERY
-    assert 'filter->ranked_prefix_already_attempted' in PAGE_QUERY
-    assert 'ii42_page_query_record_prefix_probe(' in filtered[prefix:forward]
-    assert 'stats->ranked_prefix_query_path = true;' in filtered[
-        prefix:forward
-    ]
-    assert 'ii42_topk_result_free(&prefix_result)' in filtered[
-        prefix:forward
-    ]
+    assert directory < active_documents < forward
+    assert 'ii42_page_query_score_filtered_forward_bounded(' in filtered
+    assert 'ii42_page_query_score_filtered_forward_transposed(' in filtered
+    assert 'ii42_page_query_score_filtered_forward(' in filtered
+    assert 'ii42_page_query_filter_prefix_' not in PAGE_QUERY
+    assert 'ii42_page_query_record_prefix_probe(' not in PAGE_QUERY
+    assert 'if (retained == k)' not in filtered[:forward]
 
 
 def test_filtered_forward_locality_reuses_allowed_bitmap_scan() -> None:
@@ -238,32 +215,36 @@ def test_filtered_forward_locality_reuses_allowed_bitmap_scan() -> None:
         assert f'\\"{field}\\"' in am
 
 
-def test_ranked_prefix_filters_before_forward_row_scoring() -> None:
+def test_filtered_transpose_only_offers_allowed_documents() -> None:
     score_start = PAGE_QUERY.index(
-        'ii42_page_query_score_forward_document(',
+        'ii42_page_query_score_filtered_forward_transposed(',
     )
     score_end = PAGE_QUERY.index(
-        'ii42_page_query_accelerator_result_contains(',
+        '\nstatic ii42_status\nii42_page_query_score_filtered_forward(',
         score_start,
     )
     scorer = PAGE_QUERY[score_start:score_end]
-    direct_row = scorer.index(
-        'if (score_context->direct_rows)',
-    )
-    candidate_filter = scorer.index(
-        'if (score_context->candidate_filter != NULL &&',
-    )
 
-    assert candidate_filter < direct_row
-    assert 'ii42_page_query_document_allowed(' in scorer[
-        candidate_filter:direct_row
-    ]
-    assert '*score_out = 0.0f;' in scorer[candidate_filter:direct_row]
-    assert 'resources->score_context.candidate_filter = candidate_filter;' in (
-        PAGE_QUERY
+    allowed_check = scorer.index(
+        'filter->allowed_document_bitmap[document >> 3]'
     )
-    assert 'NULL,\n                        filter,\n                        query_ids,' in (
-        PAGE_QUERY
+    topk_offer = scorer.index('ii42_topk_accumulator_offer(', allowed_check)
+
+    assert allowed_check < topk_offer
+    assert 'documents_scored++;' in scorer[allowed_check:topk_offer]
+
+    transposed_start = SEGMENT_PAGES.index(
+        'ii42_segment_pages_score_semantic_accelerator_forward_transposed('
+    )
+    transposed_end = SEGMENT_PAGES.index(
+        '\nstatic ii42_status\n'
+        'ii42_segment_pages_accumulate_forward_costs(',
+        transposed_start,
+    )
+    transposed = SEGMENT_PAGES[transposed_start:transposed_end]
+
+    assert 'scores_out[document] = (float) reader->scores[document];' in (
+        transposed
     )
 
 
@@ -300,7 +281,7 @@ def test_filtered_forward_planner_accounts_for_transpose_lane_work() -> None:
         'ii42_page_query_prefer_direct_forward_rows('
     )
     planner_end = PAGE_QUERY.index(
-        '\nstatic uint64\nii42_page_query_counter_delta',
+        '\nstatic uint64\nii42_page_query_estimate_direct_forward_work',
         planner_start,
     )
     planner = PAGE_QUERY[planner_start:planner_end]
@@ -490,6 +471,47 @@ def test_stale_accelerator_is_republished_before_preload() -> None:
     prewarm = worker.index('ii42_am_prewarm_unified_generation(', due)
 
     assert due < maintenance_hint < prewarm
+
+
+def test_stale_derived_accelerator_does_not_block_exact_query_or_republish(
+) -> None:
+    current_start = AM.index('\nii42_am_semantic_accelerator_current(')
+    current_end = AM.index(
+        '\nstatic ii42_am_accelerator_maintenance_outcome',
+        current_start,
+    )
+    current = AM[current_start:current_end]
+    context_start = SEGMENT_PAGES.index(
+        '\nii42_segment_pages_load_query_context('
+    )
+    context_end = SEGMENT_PAGES.index(
+        '\nstatic void\nii42_segment_pages_validate_block_contract(',
+        context_start,
+    )
+    context = SEGMENT_PAGES[context_start:context_end]
+
+    assert 'ii42_segment_pages_try_load_semantic_accelerator_summary(' in (
+        current
+    )
+    assert 'current = status == II42_OK &&' in current
+    assert 'ii42_segment_pages_try_load_semantic_accelerator_summary(' in (
+        context
+    )
+    assert 'status == II42_OK &&' in context
+
+
+def test_standby_preload_skips_unlogged_indexes() -> None:
+    start = AM.index('\nii42_am_try_auto_preload_index_oid(')
+    end = AM.index('\nstatic int\nii42_am_auto_preload_due_indexes(', start)
+    worker = AM[start:end]
+    catalog = AM[end:AM.index(
+        '\nstatic int\nii42_am_maintenance_worker_due_indexes(',
+        end,
+    )]
+
+    assert 'RecoveryInProgress()' in worker
+    assert 'RELPERSISTENCE_UNLOGGED' in worker
+    assert "OR c.relpersistence <> 'u'" in catalog
 
 
 def test_scope_freshness_applies_only_to_indexes_with_scope_columns() -> None:
@@ -780,3 +802,19 @@ def test_forward_bound_publication_uses_sparse_logical_tapes() -> None:
     assert 'tuplesort_begin' not in finalize
     assert 'LogicalTapeWrite(' in ACCELERATOR_PG[flush_start:start]
     assert 'ii42_am_accelerator_write_forward_bound_file(' in finalize
+
+
+def test_optional_accelerator_rejects_obsolete_query_authority() -> None:
+    pages_header = (
+        ROOT / 'src' / 'ii42_segment_pages.h'
+    ).read_text(encoding='utf-8')
+    helper = 'ii42_segment_pages_query_authority_format_status'
+
+    assert AM.count(helper) >= 2
+    assert 'accelerator_source_reindex_required' in AM
+    assert helper in pages_header
+    assert helper in SEGMENT_PAGES
+    assert 'ii42_segment_pages_read_fold_header' in SEGMENT_PAGES
+    assert 'ii42_segment_pages_read_payload_header' in SEGMENT_PAGES
+    assert 'term_record.neutral_fold_coverage' in SEGMENT_PAGES
+    assert 'term_record.neutral_minor_fold_coverage' in SEGMENT_PAGES
