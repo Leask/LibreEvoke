@@ -365,6 +365,7 @@ def test_configure_postgres_records_runtime_thread_cap(tmp_path) -> None:
             onnxruntime_intra_op_threads=4,
             maintenance_timer_interval_ms=1_000,
             accelerator_candidate_alpha_mass=0.5,
+            accelerator_retained_term_mass=0.6,
             runtime_accelerators_json=(
                 '[{"url":"http://127.0.0.1:8042",'
                 '"weight":2,"max_batch_size":4}]'
@@ -380,6 +381,10 @@ def test_configure_postgres_records_runtime_thread_cap(tmp_path) -> None:
     assert 'ii42.maintenance_timer_interval_ms = 1000' in text
     assert (
         'ii42.test_semantic_accelerator_candidate_alpha_mass = 0.5'
+        in text
+    )
+    assert (
+        'ii42.test_semantic_accelerator_retained_term_mass = 0.6'
         in text
     )
     assert (

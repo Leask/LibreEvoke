@@ -14,6 +14,7 @@
 
 extern double ii42_test_semantic_accelerator_posting_mass;
 extern double ii42_test_semantic_accelerator_candidate_alpha_mass;
+extern double ii42_test_semantic_accelerator_retained_term_mass;
 
 /*
  * Derive an accelerator from one fully converged exact root. This never runs

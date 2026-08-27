@@ -45,6 +45,7 @@
 
 double ii42_test_semantic_accelerator_posting_mass = 0.30;
 double ii42_test_semantic_accelerator_candidate_alpha_mass = 1.0;
+double ii42_test_semantic_accelerator_retained_term_mass = 1.0;
 
 typedef struct ii42_am_accelerator_forward_entry
 {
@@ -320,6 +321,81 @@ ii42_am_accelerator_compare_retained_document(
     return a->document_id < b->document_id
         ? -1
         : a->document_id > b->document_id ? 1 : 0;
+}
+
+static int
+ii42_am_accelerator_compare_retained_impact(
+    const void *left,
+    const void *right
+)
+{
+    const ii42_am_accelerator_retained_document *a = left;
+    const ii42_am_accelerator_retained_document *b = right;
+
+    if (a->impact != b->impact)
+    {
+        return a->impact > b->impact ? -1 : 1;
+    }
+    return a->document_id < b->document_id
+        ? -1
+        : a->document_id > b->document_id ? 1 : 0;
+}
+
+static ii42_status
+ii42_am_accelerator_prune_retained_term_mass(
+    ii42_am_accelerator_retained_document *documents,
+    uint32 *count
+)
+{
+    double total = 0.0;
+    double cumulative = 0.0;
+    double target;
+    uint32 keep = 0;
+
+    if (documents == NULL || count == NULL ||
+        !isfinite(ii42_test_semantic_accelerator_retained_term_mass) ||
+        ii42_test_semantic_accelerator_retained_term_mass <= 0.0 ||
+        ii42_test_semantic_accelerator_retained_term_mass > 1.0)
+    {
+        return II42_ERR_INVALID;
+    }
+    if (*count <= 1U ||
+        ii42_test_semantic_accelerator_retained_term_mass >= 1.0)
+    {
+        return II42_OK;
+    }
+    qsort(
+        documents,
+        *count,
+        sizeof(*documents),
+        ii42_am_accelerator_compare_retained_impact
+    );
+    for (uint32 item = 0; item < *count; item++)
+    {
+        if (!isfinite(documents[item].impact) ||
+            documents[item].impact <= 0.0f)
+        {
+            return II42_ERR_RANGE;
+        }
+        total += documents[item].impact;
+    }
+    if (!isfinite(total) || total <= 0.0)
+    {
+        return II42_ERR_RANGE;
+    }
+    target = total *
+        ii42_test_semantic_accelerator_retained_term_mass;
+    while (keep < *count && cumulative < target)
+    {
+        cumulative += documents[keep].impact;
+        keep++;
+    }
+    if (keep == 0)
+    {
+        return II42_ERR_RANGE;
+    }
+    *count = keep;
+    return II42_OK;
 }
 
 static int
@@ -1156,6 +1232,24 @@ ii42_am_accelerator_finalize_forward(
     }
     for (uint32 selected = 0; selected < source->selected_count; selected++)
     {
+        if (source->selected_terms[selected] < source->index_lexical_dims)
+        {
+            continue;
+        }
+        status = ii42_am_accelerator_prune_retained_term_mass(
+            &retained_documents[
+                (size_t) selected *
+                II42_SEMANTIC_ACCELERATOR_RETAINED_DOCUMENT_CAP
+            ],
+            &retained_counts[selected]
+        );
+        if (status != II42_OK)
+        {
+            goto cleanup;
+        }
+    }
+    for (uint32 selected = 0; selected < source->selected_count; selected++)
+    {
         if (UINT64_MAX - source->selected_offsets[selected] <
             retained_counts[selected])
         {
@@ -1532,7 +1626,8 @@ ii42_am_accelerator_source_build_query_context(
     source->visible_document_count =
         (uint32) context->manifest.visible_document_count;
     source->vocab_size = context->manifest.vocab_size;
-    if (ii42_test_semantic_accelerator_candidate_alpha_mass < 1.0)
+    if (ii42_test_semantic_accelerator_candidate_alpha_mass < 1.0 ||
+        ii42_test_semantic_accelerator_retained_term_mass < 1.0)
     {
         const char *model_path = ii42_am_resolve_model_path(index_relation);
         uint32 lexical_dims;

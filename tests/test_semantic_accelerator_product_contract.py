@@ -530,9 +530,50 @@ def test_unqualified_lossy_routes_remain_disabled_by_default() -> None:
         in ACCELERATOR_PG
     )
     assert (
+        'double ii42_test_semantic_accelerator_retained_term_mass = 1.0;'
+        in ACCELERATOR_PG
+    )
+    assert (
         '"ii42.test_semantic_accelerator_candidate_alpha_mass"'
         in AM
     )
+    assert (
+        '"ii42.test_semantic_accelerator_retained_term_mass"'
+        in AM
+    )
+
+
+def test_retained_term_mass_prunes_only_derived_semantic_candidates() -> None:
+    helper_start = ACCELERATOR_PG.index(
+        '\nii42_am_accelerator_prune_retained_term_mass('
+    )
+    helper_end = ACCELERATOR_PG.index(
+        '\nstatic int\nii42_am_accelerator_compare_candidate_occurrence(',
+        helper_start,
+    )
+    helper = ACCELERATOR_PG[helper_start:helper_end]
+    finalize_start = ACCELERATOR_PG.index(
+        '\nii42_am_accelerator_finalize_forward('
+    )
+    finalize_end = ACCELERATOR_PG.index(
+        '\nstatic ii42_status\nii42_am_accelerator_source_build_query_context(',
+        finalize_start,
+    )
+    finalize = ACCELERATOR_PG[finalize_start:finalize_end]
+
+    assert 'ii42_am_accelerator_compare_retained_impact' in helper
+    assert '*count = keep;' in helper
+    assert 'source->selected_terms[selected] <' in finalize
+    assert 'source->index_lexical_dims' in finalize
+    prune = finalize.index(
+        'ii42_am_accelerator_prune_retained_term_mass('
+    )
+    offsets = finalize.index(
+        'source->selected_offsets[selected + 1U] ='
+    )
+    assert prune < offsets
+    assert 'forward_bytes' not in helper
+    assert 'forward_bound' not in helper
 
 
 def test_candidate_alpha_mass_preserves_exact_score_authority() -> None:

@@ -156,6 +156,15 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        '--accelerator-retained-term-mass',
+        type=float,
+        default=1.0,
+        help=(
+            'Hidden startup-fixed A/B hook. Retain this fraction of each '
+            'selected semantic term top-impact accelerator list.'
+        ),
+    )
+    parser.add_argument(
         '--accelerator-bound-residual-candidates',
         action='store_true',
         help=(
@@ -1068,6 +1077,10 @@ def configure_postgres(data_dir: Path, args: argparse.Namespace) -> None:
             'ii42.test_semantic_accelerator_candidate_alpha_mass = '
             f'{args.accelerator_candidate_alpha_mass}\n'
         )
+        handle.write(
+            'ii42.test_semantic_accelerator_retained_term_mass = '
+            f'{args.accelerator_retained_term_mass}\n'
+        )
         if args.runtime_accelerators_json is not None:
             runtime_accelerators = args.runtime_accelerators_json.replace(
                 "'", "''"
@@ -1652,6 +1665,10 @@ def main() -> int:
         raise ValueError(
             '--accelerator-candidate-alpha-mass must be between 0.01 and 1'
         )
+    if not 0.01 <= args.accelerator_retained_term_mass <= 1.0:
+        raise ValueError(
+            '--accelerator-retained-term-mass must be between 0.01 and 1'
+        )
     if args.query_jsonl is not None:
         args.query_jsonl = args.query_jsonl.expanduser().resolve()
         if not args.query_jsonl.is_file():
@@ -1699,6 +1716,9 @@ def main() -> int:
         ),
         'accelerator_candidate_alpha_mass': (
             args.accelerator_candidate_alpha_mass
+        ),
+        'accelerator_retained_term_mass': (
+            args.accelerator_retained_term_mass
         ),
         'extension_libdir': (
             str(args.extension_libdir)

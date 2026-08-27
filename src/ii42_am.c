@@ -5033,6 +5033,22 @@ ii42_am_init_gucs(void)
             NULL
         );
         DefineCustomRealVariable(
+            "ii42.test_semantic_accelerator_retained_term_mass",
+            "Sets retained semantic term mass for accelerator A/B.",
+            "Values below 1 shorten each selected semantic term's top-impact "
+            "document list after the existing retained-document cap. The "
+            "packed root and exact forward scoring remain unchanged.",
+            &ii42_test_semantic_accelerator_retained_term_mass,
+            1.0,
+            0.01,
+            1.0,
+            PGC_POSTMASTER,
+            GUC_NOT_IN_SAMPLE,
+            NULL,
+            NULL,
+            NULL
+        );
+        DefineCustomRealVariable(
             "ii42.test_query_max_df_ratio",
             "Sets a hidden semantic document-frequency limit.",
             "This A/B hook prunes semantic-only query atoms whose stable-"
