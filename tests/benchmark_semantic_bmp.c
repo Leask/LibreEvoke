@@ -512,6 +512,7 @@ packed_block_hybrid_size(const ii42_semantic_bmp_packed_index *index)
         II42_SEMANTIC_BMP_PACKED_SUPER_REF_SIZE;
     bytes += (uint64_t) index->ref_count *
         II42_SEMANTIC_BMP_PACKED_REF_SIZE;
+    bytes += index->block_membership_bytes;
     bytes += index->doc_delta_bytes;
     bytes += index->posting_count * sizeof(uint32_t);
     return bytes;
@@ -618,6 +619,8 @@ main(int argc, char **argv)
     size_t packed_serialized_size = 0;
     ii42_status status = II42_OK;
     bool exact = false;
+    bool clustered_distribution = false;
+    bool signed_distribution = false;
 
     if (argc > 1)
     {
@@ -639,12 +642,22 @@ main(int argc, char **argv)
     {
         distribution = argv[5];
         if (strcmp(distribution, "uniform") != 0 &&
-            strcmp(distribution, "clustered") != 0)
+            strcmp(distribution, "clustered") != 0 &&
+            strcmp(distribution, "signed_uniform") != 0 &&
+            strcmp(distribution, "signed_clustered") != 0)
         {
-            fprintf(stderr, "distribution must be uniform or clustered\n");
+            fprintf(
+                stderr,
+                "distribution must be uniform, clustered, "
+                "signed_uniform, or signed_clustered\n"
+            );
             return EXIT_FAILURE;
         }
     }
+    clustered_distribution = strcmp(distribution, "clustered") == 0 ||
+        strcmp(distribution, "signed_clustered") == 0;
+    signed_distribution = strcmp(distribution, "signed_uniform") == 0 ||
+        strcmp(distribution, "signed_clustered") == 0;
     if (argc > 6)
     {
         query_term_count = parse_u32(argv[6], "query term count");
@@ -728,7 +741,7 @@ main(int argc, char **argv)
                 term_id,
                 (uint32_t) local_count
             );
-            if (strcmp(distribution, "clustered") == 0)
+            if (clustered_distribution)
             {
                 values[posting_index].impact = document_id <
                     (document_count / UINT32_C(100) > 0
@@ -736,6 +749,12 @@ main(int argc, char **argv)
                         : UINT32_C(1))
                     ? values[posting_index].impact + 1.0f
                     : values[posting_index].impact * 0.001f;
+            }
+            if (signed_distribution &&
+                ((term_id + (uint32_t) local_count) & UINT32_C(1)) != 0)
+            {
+                values[posting_index].impact =
+                    -values[posting_index].impact;
             }
             local_count++;
         }
@@ -750,6 +769,11 @@ main(int argc, char **argv)
             query_weights[term_id] =
                 0.25f +
                 (float) ((term_id * UINT32_C(37)) % 101) / 100.0f;
+            if (signed_distribution &&
+                (term_id & UINT32_C(1)) != 0)
+            {
+                query_weights[term_id] = -query_weights[term_id];
+            }
             query_posting_count += local_count;
         }
         if (local_count < postings_per_term)
