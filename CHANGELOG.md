@@ -5,6 +5,20 @@ the extension version from `ii42.control` as its release version.
 
 ## [Unreleased]
 
+- Added planner-native semantic ranking through scalar `ii42_search(...)`
+  markers and one PostgreSQL `CustomScan`. Applications can use ordinary SQL
+  predicates while II42 computes top-k inside the visible filtered subset.
+- Added same-root scope postings for declared `INCLUDE` metadata and retained
+  an exact PostgreSQL resolver while linked L0 makes published scope metadata
+  stale. No side index or second maintenance lifecycle is introduced.
+- Made block64 the sole current semantic posting authority and added immutable
+  per-index `f32`, `fp16`, and `u8` impact formats. Added
+  `semantic_alpha_mass`; `1.0` remains the exact default and `0.50` is an
+  explicit approximate fast profile.
+- Pinned release runtimes to ONNX Runtime 1.29/API 29 and made retired semantic
+  roots fail closed. Release packages install one current II42 catalog and no
+  beta-to-beta upgrade scripts; unsupported roots must be rebuilt by the
+  current writer.
 - Converged the product surface on one `ii42_search(...)` entrypoint and one
   relation-owned lifecycle for BM25-only and `sae = true` indexes.
 - Removed retired research runtime, corpus-publisher, split model/SAE APIs, and

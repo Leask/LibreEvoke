@@ -11,36 +11,35 @@ the existing unified root and scorer.
 This is a query-surface change only. It does not create another index, worker,
 publication artifact, or lifecycle.
 
-## Qualified Shadow State
+## Release And Rollout Boundary
 
-The 2026-08-26 Shadow qualification used the immutable PostgreSQL 18 package
-whose `ii42.so` SHA-256 is
-`2962ab00227737dcaeead42dffd7642d07fec51aa221b16c085b93bc9dec6eae`.
-Both the primary and physical standby run II42 0.2.5, expose no public
-`ii42_rank` function, and retain all 14 existing II42 roots without a rebuild.
-The primary and standby root relfilenodes are identical and WAL replay lag was
-zero at the final gate.
+This handoff defines the Commons SQL contract. It is not a live-cluster status
+page and does not authorize a package merely because `extversion` is `0.2.5`.
+Before enabling natural search, each primary and physical standby must have:
 
-Natural filtered top-k matched the explicit allowed-TID oracle exactly:
+- the same fingerprinted package and `ii42.so`;
+- API 29 with the package-pinned ONNX Runtime 1.29 runtime;
+- the same installed 0.2.5 catalog;
+- valid, ready, query-ready roots in the physical format accepted by that
+  package; and
+- passing natural/explicit exactness, representative filter, restart, and
+  replication smoke tests.
 
-| Corpus | Allowed rows | Natural hits | Oracle hits | TID diff | Violations |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| arXiv date + category | 28,341 | 20 | 20 | 0 | 0 |
-| PubMed date + journal | 39,614 | 20 | 20 | 0 | 0 |
+An SQL catalog update does not rewrite root bytes. A current-only package may
+therefore require an index rebuild even when the extension version remains
+0.2.5. Retired roots fail closed; do not infer root compatibility from the
+catalog version or preserve a compatibility reader to avoid the rebuild.
 
-Warm primary measurements showed that planner integration did not add a
-separate ranking penalty. Unfiltered natural and explicit-hit p50 were
-207.325/211.264 ms on arXiv and 442.112/442.545 ms on PubMed. The equivalent
-natural filtered p50 was 221.836 ms for arXiv and 784.495 ms for the broader
-PubMed journal predicate. These are qualification observations, not universal
-latency guarantees.
+The earlier package, lifecycle, exactness, and timing observations remain
+available in
+[the historical Shadow planner-native qualification report](performance/reports/csg-beta-natural-search-shadow-2026-08-26.md).
+They are regression evidence for that package and root generation, not a
+qualification of a later release candidate.
 
-The complete package, lifecycle, exactness, and timing evidence is recorded in
-[the Shadow planner-native qualification report](performance/reports/csg-beta-natural-search-shadow-2026-08-26.md).
+## Required Package
 
-## Required Version
-
-Commons must verify II42 0.2.5 or newer before enabling this syntax:
+Commons must verify the reviewed current II42 package before enabling this
+syntax:
 
 ```sql
 SELECT extversion
@@ -48,14 +47,10 @@ FROM pg_extension
 WHERE extname = 'ii42';
 ```
 
-An existing 0.2.4 catalog can be upgraded after the same 0.2.5 package is
-installed on the primary and all physical standbys:
-
-```sql
-ALTER EXTENSION ii42 UPDATE TO '0.2.5';
-```
-
-The update is catalog-only. Existing II42 roots remain unchanged.
+The version is only one gate. Verify package fingerprints, runtime identity,
+catalog identity, and current-root readiness together. II42 does not ship a
+beta-to-beta catalog upgrade path. Rebuild unsupported roots from their source
+tables with the current package before restoring traffic.
 
 ## Single-Column Query
 
@@ -160,6 +155,8 @@ Before migration, Commons should verify each production query family with:
 3. Zero predicate violations under the same statement snapshot.
 4. Existing unfiltered, selective-filter, and broad-filter latency floors.
 5. Cancellation recovery and bounded concurrent-query RSS.
+6. Current physical-root generation, package fingerprint, runtime identity,
+   and zero-lag physical-standby replay.
 
 If the custom scan is absent, do not ship a SQL fallback that calls
 the scalar `ii42_search(...)` overload row by row. Treat the query shape as

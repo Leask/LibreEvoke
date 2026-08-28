@@ -89,10 +89,11 @@ reclamation lifecycle. Block geometry is fixed rather than a reloption;
 changing only precision still invalidates the current generation until
 `REINDEX` publishes one root entirely in the selected format.
 
-The exact product default remains `f32` with alpha `1.0`. The online deployment
-profile uses `u8` block64 with alpha `1.0`; `fp16` remains available as the
-conservative intermediate format. Alpha pruning is orthogonal to precision and
-is never enabled merely because an index uses `u8`.
+The exact product default remains `f32` with alpha `1.0`. `fp16` is the
+conservative intermediate format and `u8` is an explicit storage-oriented
+profile. Alpha pruning is orthogonal to precision and is never enabled merely
+because an index uses `u8`; deployments must select and qualify alpha per
+index.
 
 `runtime_precision` is part of the semantic runtime signature. Changing it
 requires `REINDEX`, and the runtime rejects responses that do not report the

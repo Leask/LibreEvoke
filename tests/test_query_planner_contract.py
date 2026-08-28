@@ -146,22 +146,3 @@ def test_search_overloads_keep_one_unambiguous_product_name() -> None:
         ')\n'
         'RETURNS SETOF ii42_result_hit'
     ) not in sql
-
-
-def test_adjacent_upgrade_is_catalog_only() -> None:
-    upgrade = (
-        REPO_ROOT / 'sql' / 'ii42--0.2.4--0.2.5.sql'
-    ).read_text(encoding='utf-8')
-
-    assert upgrade.count('DROP FUNCTION ii42_search(') == 2
-    assert upgrade.count('CREATE FUNCTION ii42_search(') == 4
-    assert 'CREATE OR REPLACE FUNCTION ii42_search(' not in upgrade
-    assert 'COMMENT ON FUNCTION ii42_search(regclass, text)' in upgrade
-    assert (
-        'COMMENT ON FUNCTION ii42_search(regclass, text, text[], real[])'
-        in upgrade
-    )
-    assert 'CREATE ACCESS METHOD' not in upgrade
-    assert 'CREATE OPERATOR CLASS' not in upgrade
-    assert 'ALTER TABLE' not in upgrade
-    assert 'REINDEX' not in upgrade

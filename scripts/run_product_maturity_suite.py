@@ -403,18 +403,11 @@ def extension_sql_artifacts(
 ) -> list[Path]:
     install_sql = extension_dir / f'ii42--{version}.sql'
     actual_sql = sorted(extension_dir.glob('ii42--*.sql'))
-    major, minor, patch = (int(part) for part in version.split('.'))
-    upgrade_sql = extension_dir / (
-        f'ii42--{major}.{minor}.{patch - 1}--{version}.sql'
-    )
     expected_sql = [install_sql]
-    if patch > 0:
-        expected_sql.append(upgrade_sql)
-    expected_sql.sort()
     if actual_sql != expected_sql:
         raise ValueError(
-            'staged extension directory must contain the current install SQL '
-            'and exactly one adjacent catalog upgrade; expected '
+            'staged extension directory must contain exactly one current '
+            'install SQL and no II42 beta upgrade scripts; expected '
             f'{[path.name for path in expected_sql]}, found '
             f'{[path.name for path in actual_sql]}'
         )

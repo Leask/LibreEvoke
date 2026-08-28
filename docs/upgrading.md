@@ -1,225 +1,160 @@
-# Migrating BM25 Indexes
+# Migrate From `psql_bm25s`
 
-II-42 ships one current install catalog and, when the public SQL surface
-changes without changing the physical root, one reviewed adjacent catalog
-upgrade. Version 0.2.5 supports a catalog-only update from 0.2.4:
+II42 supports one historical product migration: preserve the source table and
+rebuild a `psql_bm25s` index as a current II42 index.
+
+II42 does not ship beta-to-beta `ALTER EXTENSION` scripts, retired physical
+format readers, or a chain of intermediate catalog transitions. A current
+package installs one current catalog. An unsupported II42 beta deployment must
+preserve its source tables, remove its old indexes and extension catalog, then
+create current indexes from the current package.
+
+## Migration Shape
+
+Migrate side by side so the old index remains available until the new index is
+validated:
+
+1. Keep the source table, `psql_bm25s` extension, and old index online.
+2. Install the current II42 package on the primary and every physical standby.
+3. Create II42 in a separate schema. The two extensions define some
+   same-signature operators and cannot coexist in one schema.
+4. Build a new `USING ii42` index over the same source columns.
+5. Compare representative results, CRUD behavior, and operational readiness.
+6. Switch application queries to II42.
+7. Drop `psql_bm25s` only after the rollback window closes.
+
+## Install Beside `psql_bm25s`
 
 ```sql
-ALTER EXTENSION ii42 UPDATE TO '0.2.5';
+CREATE SCHEMA ii42_ext;
+CREATE EXTENSION ii42 WITH SCHEMA ii42_ext;
 ```
 
-This update installs the scalar planner-native `ii42_search(...)` overloads;
-it does not rewrite or rebuild an index. Explicit-hit calls must pass `k` so
-their arity remains distinct from scalar ranked SQL.
-Package files must be installed on the primary and every physical standby
-before the command runs on the primary. PostgreSQL WAL carries the catalog
-change to standbys.
+The access-method name is cluster-global, so index creation still uses
+`USING ii42`:
 
-A database older than the explicitly shipped adjacent upgrade must preserve
-its source tables, remove dependent II42 indexes, drop the old extension,
-install the current package, and create current indexes. II42 does not retain a
-chain of experimental beta catalog transitions.
+```sql
+CREATE INDEX CONCURRENTLY docs_body_ii42_idx
+ON docs USING ii42 (body);
+```
 
-The runtime accepts only the current semantic accelerator directory and
-forward-row formats. It does not retain readers for retired pre-scope or
-pre-adaptive generations. Rebuild every older `sae=true` index with the new
-binary before restoring traffic; an old physical generation fails closed
-rather than silently using a compatibility path.
+For a unified lexical and semantic index, configure the shared runtime first
+and create the new index with only the mode switch:
 
-The supported compatibility boundary is narrower:
+```sql
+CREATE INDEX CONCURRENTLY docs_body_semantic_idx
+ON docs USING ii42 (body)
+WITH (sae = true);
+```
 
-- a current `sae = false` II-42 index can be rebuilt as `sae = true`;
-- an existing `psql_bm25s` deployment can keep its source table while a new
-  II-42 index is built and validated beside the old index.
+SAE is eventual-only. Foreground writes become lexically searchable first and
+shared workers complete semantic postings through the same index lifecycle.
 
-Both paths preserve source data. They do not preserve retired experimental
-runtime APIs or reinterpret an intermediate semantic payload.
-The current SAE target is eventual-only; a BM25-to-SAE conversion must replace
-any explicitly stored BM25 realtime/manual policy together with `sae=true`.
+Do not mutate the old index in place or reinterpret its relation pages. The
+new index is derived from the source table by the current writer.
 
-## Replace An Unsupported Older II-42 Beta Catalog
+## Inventory And Rebuild Tool
 
-Do not reconstruct current indexes from a handwritten list. Generate a
-versioned plan from the live catalog before stopping traffic:
+Generate a reviewed migration plan instead of reconstructing indexes from a
+handwritten list:
 
 ```bash
 python3 scripts/rebuild_ii42_indexes.py \
-    --inventory-output /secure/path/ii42-rebuild-plan.json \
+    --inventory-output /secure/path/ii42-migration-plan.json \
     --database application_database
 
 python3 scripts/rebuild_ii42_indexes.py \
-    --plan /secure/path/ii42-rebuild-plan.json \
-    --refresh-extension \
+    --plan /secure/path/ii42-migration-plan.json \
     --dry-run \
     --jobs 1
 ```
 
-Review every entry and retain the plan with deployment evidence. It records
-indexed keys, INCLUDE scope columns, partial predicates, reloptions, relation
-sizes, and source tables. The refresh preflight compares that topology with the
-live catalog and refuses to proceed if a live II42 index is missing or changed.
+The plan records source tables, indexed keys, `INCLUDE` columns, partial
+predicates, reloptions, and relation sizes. Review it and retain it with the
+deployment evidence. Execute the reviewed plan without `--dry-run` only after
+the current package and runtime are installed consistently.
 
-After quiescing workers, stopping PostgreSQL, installing one coherent current
-package, and restarting with its binary and pinned runtime, execute the same
-plan without `--dry-run`:
+## Validate Before Cutover
 
-```bash
-python3 scripts/rebuild_ii42_indexes.py \
-    --plan /secure/path/ii42-rebuild-plan.json \
-    --refresh-extension \
-    --stop-on-error \
-    --jobs 1
-```
-
-Catalog replacement is atomic: the runner explicitly drops only the inventoried
-II42 indexes, uses restrictive `DROP EXTENSION`, recreates the extension in its
-existing schema, and verifies the current catalog identity before commit. A
-stale installed SQL package, an unplanned dependent object, or an incomplete
-plan aborts and rolls the transaction back. Index builds occur after the
-catalog transition and remain restartable from the retained plan.
-
-## Convert A Current II-42 BM25 Index
-
-Install the same current II-42 package and verify the installed version on
-every database before index work:
+Check the new index through the II42 schema:
 
 ```sql
-SELECT extversion FROM pg_extension WHERE extname = 'ii42';
-```
-
-Use the same pinned ONNX Runtime and effective
-model checkout on every PostgreSQL node. The package milestone needs no
-explicit path; custom checkouts must be provisioned identically. Back up the
-database and record current status and representative results before changing
-reloptions.
-
-Reset explicitly stored BM25-only options, enable the model contract, and
-rebuild the same index relation in one transaction:
-
-```sql
-BEGIN;
-
-ALTER INDEX docs_search_idx RESET (k1, text_lowercase);
-ALTER INDEX docs_search_idx SET (
-    sae = true,
-    runtime_precision = fp16,
-    consistency = eventual
+SELECT ii42_ext.ii42_index_status(
+    'docs_body_ii42_idx'::regclass
 );
 
-REINDEX INDEX docs_search_idx;
-COMMIT;
-
-SELECT ii42_index_status('docs_search_idx'::regclass);
+SELECT source.id, hit.score
+FROM ii42_ext.ii42_search(
+    'docs_body_ii42_idx'::regclass,
+    'migration verification query',
+    20
+) AS hit
+JOIN docs AS source ON source.ctid = hit.ctid
+ORDER BY hit.score DESC, source.id;
 ```
 
-Reset every explicitly stored BM25-only scoring, tokenizer, field, and delta
-option before enabling SAE. `runtime_precision` defaults to `fp16`; set
-`runtime_precision = fp32` only when the deployment must build and query the
-index through the fp32 runtime path. Until `REINDEX` publishes a matching
-checked root, operational and status surfaces reject the unsupported physical
-format. Keeping the reloption change and rebuild in
-one transaction avoids exposing a committed `sae=true` catalog entry before the
-matching physical generation exists.
+The migration gate must cover:
 
-During the rebuild, monitor the active backend through
-`pg_stat_progress_create_index` and runtime health surfaces. Avoid calling
-size helpers such as `pg_relation_size(...)` on the actively rebuilt index;
-they may wait behind the `REINDEX` relation lock. Capture relation size before
-the transaction starts and again only after `REINDEX` commits.
+- representative result and score parity for BM25-only migration;
+- valid, ready, and query-ready current roots;
+- `INSERT`, indexed-column `UPDATE`, `DELETE`, and rollback behavior;
+- maintenance convergence, restart, and physical-standby replay;
+- package, ONNX Runtime, and model identity for `sae = true`; and
+- application queries under their actual role and `search_path`.
 
-Validate a real application query before restoring traffic:
+After cutover, remove the old index and extension only after dependency checks
+and rollback approval:
 
 ```sql
-SELECT source.id,
-       ii42_search(
-           'docs_search_idx'::regclass,
-           'migration verification query'
-       ) AS score
-FROM docs AS source
-ORDER BY score DESC
-LIMIT 20;
+DROP INDEX old_docs_body_psql_bm25s_idx;
+DROP EXTENSION psql_bm25s;
 ```
 
-To return the relation to exact BM25, reset model-only options, set
-`sae = false` plus the desired BM25 consistency policy, and `REINDEX` again.
-The mutable lifecycle and public query API do not change in either direction.
-When retiring either current index type, use the same relation-owned teardown:
+Dropping the old extension must not alter source rows or the current II42
+index.
+
+When removing a current II42 index directly, use the common lifecycle API:
 
 ```sql
-SELECT ii42_index_drop('docs_search_idx'::regclass);
+SELECT ii42_ext.ii42_index_drop(
+    'docs_body_ii42_idx'::regclass
+);
 ```
 
-## Migrate From `psql_bm25s`
+## Current-Only II42 Boundary
 
-There is no in-place catalog rename from the historical `psql_bm25s`
-extension. Use a side-by-side index migration:
+There is no supported in-place migration between experimental II42 catalogs or
+physical generations. Matching `extversion` values do not prove that a binary,
+catalog, and root belong to one package. For an unsupported II42 beta state:
 
-1. Keep the source table, old extension schema, and old index online.
-2. Install II-42 into a different schema. Both extensions define some
-   same-signature operators, so they cannot coexist in one schema:
+1. inventory the live source/index topology;
+2. retain the source tables and reviewed creation options;
+3. remove the unsupported II42 indexes and catalog;
+4. install one coherent current package; and
+5. recreate and qualify the indexes with the current writer.
 
-   ```sql
-   CREATE SCHEMA ii42_ext;
-   CREATE EXTENSION ii42 WITH SCHEMA ii42_ext;
-   ```
-
-3. Build a new `USING ii42` index, preferably with
-   `CREATE INDEX CONCURRENTLY` on a populated writable table.
-4. Validate `ii42_ext.ii42_index_status(...)`, representative result
-   identities, and scores.
-5. Switch semantic table queries to the scalar
-   `ii42_ext.ii42_search(index, query [, fields, weights])` overload. Use a
-   `k`-bearing overload only where explicit hit rows are required, or put
-   `ii42_ext` before the application schema in a controlled `search_path`.
-6. Drop the old index and extension only after validation and dependency
-   checks pass.
-
-This is the only supported historical product migration. It preserves source
-rows and allows rollback before cutover without carrying old runtime symbols,
-catalog objects, or semantic payload readers in the current extension.
-The `ii42` access method name is cluster-global, so `USING ii42` remains
-unchanged even when its SQL API is installed in `ii42_ext`.
+Retired roots fail closed. Do not add a compatibility reader, hand-written SQL
+patch, or intermediate `ALTER EXTENSION` script to avoid a rebuild.
 
 ## Deployment Boundary
 
-PostgreSQL extensions are installed per database. Package files and model
-checkouts must be identical on every primary and physical standby, while WAL
-carries relation changes. Restart nodes after replacing a binary loaded
-through `shared_preload_libraries`.
+Package files, ONNX Runtime, model checkout, and PostgreSQL major must match on
+the primary and every physical standby. WAL replicates relation and catalog
+changes; it does not install host files.
 
-Never copy a new `ii42.so` over a file that a running postmaster has mapped.
-Either stop PostgreSQL before installation, or write the new binary to a
-temporary file in the same directory and atomically rename it into place before
-restarting PostgreSQL. A non-atomic in-place copy can expose a truncated mapped
-object and crash active or standby processes. The package must still be
-fingerprinted and installed identically on every node.
+When replacing an II42 binary loaded through `shared_preload_libraries`:
 
-Before creating or querying `sae=true` indexes, every primary and standby must
-load `ii42` through `shared_preload_libraries` and configure a positive
-`ii42.shared_runtime_size`. Model sessions, tokenizers, request queues,
-and runtime health are intentionally unavailable as backend-local fallbacks.
-Postings and linked L0 remain relation-owned and queries use PostgreSQL shared
-buffers plus bounded page-native scratch.
+1. stop new maintenance admission and allow active work to drain;
+2. stop PostgreSQL;
+3. install the complete fingerprinted package atomically;
+4. restart and verify binary/runtime identity; and
+5. restore the positive maintenance-worker limit after smoke tests.
 
-Before replacing a shared-preloaded binary, stop admission of new maintenance
-workers and wait for bounded work already in progress to drain:
+Never overwrite a shared-preloaded library beneath a running postmaster.
+`sae = true` also requires a positive `ii42.shared_runtime_size`; model
+sessions and tokenizers have no backend-local fallback.
 
-```sql
-ALTER SYSTEM SET ii42.maintenance_worker_limit = 0;
-SELECT pg_reload_conf();
-
-SELECT pid, backend_type, query
-FROM pg_stat_activity
-WHERE backend_type = 'ii42 background';
-```
-
-Restart PostgreSQL only after the second query returns no rows. This avoids
-interrupting relation publication or WAL-critical maintenance. After the new
-binary and catalog are validated, restore the deployment's positive worker
-limit and reload the configuration. The zero value is an operational quiesce
-control, not a steady-state maintenance policy.
-
-Do not combine catalogs and binaries from different packages. If validation
-fails, keep traffic disabled and either rebuild the current index with corrected
-configuration or return to an independently retained old deployment before
-cutover.
+The package-bound migration smoke is documented in
+[Testing And Validation](testing-and-validation.md). Advanced current-index
+configuration belongs in [Index Parameters](index-parameters.md), not in the
+migration contract.

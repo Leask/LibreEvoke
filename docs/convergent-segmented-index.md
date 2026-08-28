@@ -144,9 +144,11 @@ whole-corpus rewrite.
   root.
   Linked L0 disables this derived fast path and uses the snapshot-exact SQL
   resolver until maintenance republishes a converged root.
-  Filtered scoring reads only the forward slice of the same semantic
-  accelerator directory and does not use the term-major resident-fold route.
-  It adds no generation, worker, or reclamation authority.
+  Filtered scoring resolves one exact allowed-document bitmap and chooses a
+  same-root forward, transposed, or exact filtered block-major view according
+  to subset shape and the requested accelerator policy. The resident fold
+  remains the unfiltered peak path; filtered execution does not create another
+  generation, worker, or reclamation authority.
 
 ## Current Beta Boundaries
 
@@ -2145,14 +2147,18 @@ a general index cache.
 
 ## Migration
 
-This is a new native storage version. Experimental intermediate formats are not
-translated.
+This is the sole native storage version. Experimental intermediate formats are
+not translated.
 
-- existing `psql_bm25s` or current II-42 indexes are upgraded by `REINDEX` or
-  explicit rebuild into the new format;
-- SQL API and reloptions remain stable;
-- operational and status surfaces reject an old physical format;
-- old upgrade-only functions and compatibility shims are not retained.
+- the only historical product migration rebuilds `psql_bm25s` source data as
+  a current II42 index beside the old index;
+- normal current-index `REINDEX` uses the same current writer and is not a
+  beta-format migration mechanism;
+- unsupported II42 beta catalogs and roots are removed and recreated from
+  source rather than upgraded in place;
+- operational and status surfaces reject old physical formats; and
+- upgrade-only functions, SQL scripts, and compatibility readers are not
+  retained.
 
 ## Performance Contract
 

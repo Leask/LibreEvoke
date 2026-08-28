@@ -60,7 +60,7 @@ def test_bump_renames_the_only_install_sql(
     )
 
 
-def test_bump_ignores_reviewed_upgrade_sql(
+def test_bump_rejects_retired_upgrade_sql(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -88,9 +88,8 @@ def test_bump_ignores_reviewed_upgrade_sql(
         ],
     )
 
-    assert bump_extension_version.main() == 0
-    assert (sql_dir / 'ii42--0.2.1.sql').exists()
-    assert (sql_dir / 'ii42--0.1.9--0.2.0.sql').exists()
+    with pytest.raises(RuntimeError, match='exactly one current install SQL'):
+        bump_extension_version.main()
 
 
 def test_bump_rejects_multiple_install_sql_files(

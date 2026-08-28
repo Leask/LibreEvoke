@@ -18,8 +18,8 @@ postings without creating a second index or mutation lifecycle.
 - [Getting started](getting-started.md): complete single-column,
   multicolumn, field-aware, BM25, and semantic examples.
 - [Main README](../README.md): installation and minimal BM25/semantic examples.
-- [Semantic index quickstart](examples/semantic-index-quickstart.md): model
-  runtime setup, index creation, search, health, maintenance, and drop.
+- [II42 quickstart](examples/semantic-index-quickstart.md): minimal BM25-only
+  and unified BM25-plus-semantic examples.
 - [Supported input types](input-types.md): scalar, token-array, and multicolumn
   choices.
 

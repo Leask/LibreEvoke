@@ -8,7 +8,46 @@ only work that remains open after the qualified convergent-index milestone.
 Historical plans and issue ledgers belong under `docs/archive/` or
 `docs/research-sae/` and are not active implementation authorities.
 
-## Release Closure
+## Active Release Candidate: v0.2.5-rc1
+
+The active current-only candidate is tag `v0.2.5-rc1`, source commit
+`cd77b2977c983761f55d3d0dccfd037e04a59104`, with API 29 and ONNX Runtime
+1.29.0. The Shadow package and both database nodes use the same candidate
+binary. The remaining work is bounded rollout qualification, not new query or
+storage research.
+
+The generic product default remains `f32` block64 with
+`semantic_alpha_mass = 1.0`. The current Commons rollout deliberately uses
+`u8` with `semantic_alpha_mass = 0.50` for all nine product roots. That is an
+explicit approximate deployment policy, not a hidden II42 default or a
+dataset-name rule in the extension.
+
+Current closure gates:
+
+- [ ] Rebuild all nine Commons roots with the current writer while preserving
+  keys, `INCLUDE` columns, predicates, field-aware options, and preload
+  priorities.
+- [ ] Verify 9/9 valid, ready, query-ready roots and the expected runtime,
+  block64, U8, and alpha contracts without a heavyweight full-root status scan.
+- [ ] Pass primary and standby natural/explicit query smoke, representative
+  arXiv and PubMed filtered queries, replication catch-up, cancellation, RSS,
+  and regression-level latency checks.
+- [ ] Rebuild or remove remaining benchmark/calibration roots separately;
+  preserve their declared purpose rather than silently applying the Commons
+  approximate profile.
+- [ ] Restore normal maintenance/preload convergence, remove temporary rollout
+  storage only after qualification, and record the final package, catalog,
+  root, runtime, and replication evidence.
+
+Do not restart a healthy rebuild, treat a completed heap scan as publication,
+or reopen speculative performance tuning during this closure. The release is
+complete only after publication, swap, catalog validation, query qualification,
+and standby replay all pass.
+
+Everything below this section is retained evidence or deferred post-beta work.
+Unchecked boxes in a historical section are not a second active plan.
+
+## Historical Release Evidence
 
 - [x] Freeze a clean candidate commit containing the bundled milestone model
   contract, package integration, and current product documentation.
@@ -92,11 +131,12 @@ micro-tuning.
   lifecycle. Do not create another artifact authority, retain index-sized
   backend state, or reopen route-threshold tuning.
 
-## Active Plan: CSG-BETA-PLANNER-NATIVE-1
+## Completed Plan: CSG-BETA-PLANNER-NATIVE-1
 
 Status: engineering implementation and isolated local/Elm qualification
-completed on 2026-08-26. Shadow remained frozen. Promotion on a full Commons
-root is a separate rollout gate, not evidence missing from the implementation.
+completed on 2026-08-26. The implementation is included in the active release
+candidate; current full-root promotion is tracked only by the rc1 closure
+gates above.
 
 ### Objective And Architecture
 
@@ -142,7 +182,8 @@ ordering operator has a real row-local scalar definition.
   plans.
 - No application-side post-filtering and no serialized SQL predicate strings.
 - No BM25 route, result, hot latency, lifecycle, or storage regression.
-- No deployment, restart, rebuild, or configuration change on Shadow.
+- The isolated implementation phase made no deployment, restart, rebuild, or
+  configuration change on Shadow.
 
 ### Completed Local Evidence
 
@@ -186,7 +227,10 @@ ordering operator has a real row-local scalar definition.
   about 0.79 MiB at 20 allowed rows to 1.21 MiB at 20,000, an incremental
   slope of about 21 bytes per allowed row including scorer bitmap and scratch.
 
-### Rollout Gates
+### Historical Rollout Gates
+
+These were the pre-rc1 promotion conditions. The active rc1 closure at the top
+of this file supersedes their environment snapshot.
 
 - [x] Publish natural SQL, field-aware, prepared-query, fail-closed shape, and
   JSON-compatibility documentation.
@@ -268,11 +312,10 @@ its own.
   32 GiB process-family RSS ceiling, verify the candidate is present, valid,
   and ready, and pass the tracked five-query runtime-migration fixture. The
   same-input C oracle remains the exact streaming-writer authority.
-- [ ] Shadow is installed from the exact qualified ORT 1.29 0.2.5 package and
-  its 0.2.4 catalog is upgraded through the sole adjacent catalog migration.
-  The migration adds planner-native scalar search markers without changing any
-  root.
-  Every declared product root must remain on the current writer, scope v6 where
+- [ ] Shadow is installed from the exact qualified ORT 1.29 0.2.5 package.
+  Its unsupported beta catalog and roots are recreated from source through the
+  reviewed current-only plan; no adjacent II42 upgrade script is retained.
+  Every declared product root must use the current writer, scope v6 where
   scope exists, accelerator policy 7, and one current generation.
 - [ ] `CQ-4`, `CQ-5`, and `CQ-7` pass on those stable Shadow roots: cold,
   first-admitted, warm, preload, restart, planner/statistics, unfiltered,
@@ -3248,9 +3291,9 @@ C-module authority, and target PostgreSQL runtime identity explicit. The
 current install SQL publishes `ii42_catalog_v1` through an extension-owned
 internal function; the matrix and destructive rebuild runner must observe that
 exact value. Matching `extversion` values are insufficient because II42 ships
-at most one reviewed adjacent catalog-only upgrade and does not preserve a
-chain of beta migrations. This catalog marker prevents a newer binary or
-install SQL file from being mistaken for an already-updated database catalog.
+one current install catalog and no beta-to-beta upgrade chain. This catalog
+marker prevents a newer binary or install SQL file from being mistaken for a
+current database catalog.
 
 The same contract makes both the product
 catalog's C-module authority and the target PostgreSQL runtime identity

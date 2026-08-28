@@ -214,11 +214,6 @@ shared_preload_libraries = 'ii42'
 ii42.shared_runtime_size = '64MB'
 ```
 
-`64MB` is the minimal semantic setup, not a residency ceiling. Deployments may
-reserve a measured GB-scale arena and set `auto_preload > 0` on selected BM25
-or SAE indexes. When a complete converged fold fits, all backends attach one
-shared exact image; larger indexes retain the page-native route.
-
 Restart PostgreSQL, then create the index:
 
 ```sql
@@ -237,26 +232,15 @@ ORDER BY score DESC
 LIMIT 10;
 ```
 
-To accelerate exact metadata filters inside the same root, declare non-scoring
-scope columns with `INCLUDE`, for example
-`INCLUDE (publish_date, categories)`. Converged SAE roots use these postings for
-scalar `eq`/`in`/`range` and array `overlap`; active mutations and other filter
-shapes retain the exact PostgreSQL predicate path.
-
-Workers use the standard `postgres` database as their connection anchor by
-default. Set `ii42.control_database` only when that database is unavailable or
-when the deployment requires a different stable, connectable database.
-
 SAE is eventual-only. A foreground write publishes lexical evidence and a
 semantic-pending document version without running model inference. Shared
 workers later add semantic atoms in bounded batches. Both states are read by
 the same page-native scorer.
 
-`model_path` on `CREATE INDEX` selects a custom checkout. The server-level
-`ii42.sae_model_path` setting can override the package default for all indexes.
-
-See the [semantic index quickstart](docs/examples/semantic-index-quickstart.md)
-and [operations guide](docs/examples/semantic-index-operations.md).
+See the [II42 quickstart](docs/examples/semantic-index-quickstart.md),
+[index parameters](docs/index-parameters.md), and
+[operations guide](docs/examples/semantic-index-operations.md) for advanced
+runtime, model, field, filter, preload, and lifecycle configuration.
 
 ## Product API
 
