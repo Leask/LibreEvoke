@@ -17,6 +17,9 @@ SEGMENTS_SOURCE = (ROOT / 'src' / 'ii42_segments.c').read_text(
 BMP_HEADER = (ROOT / 'src' / 'ii42_semantic_bmp.h').read_text(
     encoding='utf-8',
 )
+BMP_SOURCE = (ROOT / 'src' / 'ii42_semantic_bmp.c').read_text(
+    encoding='utf-8',
+)
 SQL_SOURCE = (ROOT / 'sql' / f'ii42--{VERSION}.sql').read_text(
     encoding='utf-8',
 )
@@ -60,6 +63,15 @@ def test_packed_authority_supports_all_three_precisions() -> None:
     assert 'II42_SEMANTIC_IMPACT_PRECISION_FP16 = 16' in BMP_HEADER
     assert 'II42_SEMANTIC_IMPACT_PRECISION_U8 = 8' in BMP_HEADER
     assert 'ii42_semantic_bmp_packed_impact_decode(' in BMP_HEADER
+
+
+def test_packed_decoder_uses_the_block64_impact_limit() -> None:
+    decoder = BMP_SOURCE.split(
+        'ii42_semantic_bmp_packed_impacts_decode(',
+        1,
+    )[1].split('\nii42_status\nii42_semantic_bmp_deserialize(', 1)[0]
+    assert 'II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS' in decoder
+    assert 'II42_SEMANTIC_BMP_BLOCK_SHIFT' not in decoder
 
 
 def test_precision_is_reported_rebuilt_and_lifecycle_gated() -> None:

@@ -266,6 +266,38 @@ accepted minimum-overlap and lifecycle contracts. It does not by itself prove
 full-root production latency: clean-package smoke and same-binary native
 physical-cost evidence remain deployment gates.
 
+### Medium Native 2x2 Qualification
+
+A same-binary 100K-document PubMed canary separated precision from alpha
+pruning. Each profile used the current block64 writer, identical documents,
+20 fixed queries, and five warm runs per query.
+
+| Profile | Index bytes | p50 | p95 | Mean/min O@10 | Mean/min O@100 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| f32, alpha 1.0 | 753,836,032 | 376.3 ms | 392.2 ms | 1.000 / 1.00 | 1.000 / 1.00 |
+| u8, alpha 1.0 | 721,469,440 | 379.7 ms | 396.8 ms | 0.990 / 0.90 | 0.999 / 0.99 |
+| f32, alpha 0.50 | 658,800,640 | 372.9 ms | 389.3 ms | 0.815 / 0.60 | 0.857 / 0.65 |
+| u8, alpha 0.50 | 640,647,168 | 370.4 ms | 387.7 ms | 0.815 / 0.60 | 0.857 / 0.65 |
+
+At this scale, u8 reduced index bytes by 4.29% but did not yet produce a
+measurable latency gain. It preserved the accepted O@100 contract. Alpha 0.50
+reduced bytes by 12.61% with f32 and 15.02% with u8, but failed the retrieval
+gate regardless of precision. The loss is therefore caused by support pruning,
+not quantization.
+
+The deployment decision is `u8 block64 + semantic_alpha_mass=1.0` for online
+indexes. `f32` remains the exact correctness default, `fp16` remains selectable,
+and alpha 0.50 remains an explicit corpus-specific experiment rather than an
+online default.
+
+The same canary exposed and closed one mutable-reader defect. During active L0,
+the accelerator is intentionally bypassed and the exact packed reader is used.
+That reader still validated block64 impact counts against the retired
+16-document limit, causing immediate post-CRUD queries to fail on dense blocks.
+The packed decoder now accepts at most 64 impacts while the legacy decoder
+retains its 16-impact contract. Codec tests cover f32, fp16, and u8 at 64 and
+reject 65. Existing roots need no rebuild for this reader-only correction.
+
 ## Rejected Variants
 
 - Block maxima without within-block impact order decoded almost every posting.
@@ -299,13 +331,12 @@ the same authority and cannot become a second independently versioned index.
 
 ## Product Gate
 
-The block64 writer/reader and local lifecycle portion of the original product
-gate is complete. The remaining bounded deployment gate is:
+The block64 writer/reader, local lifecycle, and medium 2x2 portions of the
+original product gate are complete. The remaining bounded deployment gate is:
 
 1. build one clean current-only package from the qualified source;
-2. run same-binary f32/fp16/u8 A/B on a small native fixture, then validate the
-   selected u8/alpha-0.50 profile on a medium root before any full-root rebuild;
-3. expand to one online canary root and record current-format publication,
+2. expand the selected u8/alpha-1.0 profile to one online canary root and record
+   current-format publication,
    query readiness, and rollback evidence before rebuilding its peers;
 4. record exact ordinals and score bits, directory bytes, decoded tails,
    resolved forward rows, physical pages and bytes, p50/p95, cancellation,

@@ -58,8 +58,21 @@ SAE is eventual-only; omitting `consistency` selects `eventual`. Explicit
 MVCC snapshot, validates the relation closure, and publishes one checked root.
 
 The exact default retains all semantic mass admitted by the model checkout.
-For latency- or storage-sensitive deployments, `semantic_alpha_mass = 0.50`
-selects the qualified approximate fast profile:
+The online deployment profile uses `u8` block64 storage while retaining all
+admitted semantic mass:
+
+```sql
+CREATE INDEX docs_search_online_idx
+ON docs USING ii42 (body)
+WITH (
+    sae = true,
+    semantic_impact_precision = 'u8',
+    semantic_alpha_mass = 1.0
+);
+```
+
+For latency- or storage-sensitive, corpus-qualified deployments,
+`semantic_alpha_mass = 0.50` selects a separate approximate fast profile:
 
 ```sql
 CREATE INDEX docs_search_fast_idx
@@ -79,9 +92,10 @@ requires `REINDEX`.
 
 The precision and alpha controls are independent approximations. Use `f32`,
 `fp16`, or `u8` for semantic posting impacts; all use the same fixed
-64-document block geometry and `f32` remains the exact default. The `u8` plus
-`0.50` combination is the aggressive online profile and must be qualified
-against the target corpus before promotion.
+64-document block geometry and `f32` remains the exact product default. The
+online deployment profile is `u8` with alpha `1.0`. Combining `u8` with `0.50`
+is an aggressive opt-in profile and must be independently qualified against
+the target corpus before promotion.
 
 To encode several homogeneous text-like columns as one document, list them in
 index order:

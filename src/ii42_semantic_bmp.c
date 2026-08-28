@@ -2453,7 +2453,7 @@ ii42_semantic_bmp_packed_impacts_decode(
     size_t required_size;
 
     if (bytes == NULL || impacts_out == NULL || impact_count == 0 ||
-        impact_count > (UINT16_C(1) << II42_SEMANTIC_BMP_BLOCK_SHIFT) ||
+        impact_count > II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS ||
         impact_width == 0 || !isfinite(term_min_impact) ||
         !isfinite(term_max_impact) || term_min_impact > term_max_impact ||
         (term_min_impact == 0.0f && term_max_impact == 0.0f) ||

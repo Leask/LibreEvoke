@@ -18477,6 +18477,53 @@ test_semantic_bmp_impact_precision_roundtrip(void)
     ASSERT_TRUE(sizes[0] - sizes[1] == 6 * sizeof(uint16_t));
     ASSERT_TRUE(sizes[1] - sizes[2] == 6 * sizeof(uint8_t));
 
+    for (size_t precision_index = 0;
+         precision_index < sizeof(precisions) / sizeof(precisions[0]);
+         precision_index++)
+    {
+        uint8_t encoded[
+            (II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS + 1U) *
+            sizeof(uint32_t)
+        ] = {0};
+        float decoded[II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS + 1U];
+        size_t impact_width = ii42_semantic_bmp_impact_width(
+            precisions[precision_index]
+        );
+
+        for (uint32_t index = 0;
+             index < II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS + 1U;
+             index++)
+        {
+            float quantized;
+
+            ASSERT_STATUS_OK(ii42_semantic_impact_encode(
+                encoded + (size_t) index * impact_width,
+                sizeof(encoded) - (size_t) index * impact_width,
+                precisions[precision_index],
+                0.25f + (float) index / 128.0f,
+                &quantized
+            ));
+        }
+        ASSERT_STATUS_OK(ii42_semantic_bmp_packed_impacts_decode(
+            encoded,
+            sizeof(encoded),
+            II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS,
+            precisions[precision_index],
+            0.25f,
+            0.75f,
+            decoded
+        ));
+        ASSERT_TRUE(ii42_semantic_bmp_packed_impacts_decode(
+            encoded,
+            sizeof(encoded),
+            II42_SEMANTIC_BMP_PACKED_BLOCK_DOCUMENTS + 1U,
+            precisions[precision_index],
+            0.25f,
+            0.75f,
+            decoded
+        ) == II42_ERR_INVALID);
+    }
+
     {
         const uint32_t signed_ids[] = {0, 1};
         const ii42_posting_value signed_values[] = {
