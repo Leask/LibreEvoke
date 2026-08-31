@@ -1,0 +1,49 @@
+[2026-04-01T01:16:34.530187+00:00] completed=0/30 counts={'staging': 4, 'not_present': 26}
+[2026-04-01T01:17:42.199095+00:00] completed=0/30 counts={'running': 4, 'not_present': 26}
+[2026-04-01T01:19:08.007227+00:00] completed arguana:psql_bm25s_ids
+[2026-04-01T01:19:41.992377+00:00] completed arguana:psql_bm25s_text
+[2026-04-01T01:20:09.004077+00:00] completed fiqa:psql_bm25s_ids
+[2026-04-01T01:20:43.124359+00:00] completed fiqa:psql_bm25s_text
+[2026-04-01T01:21:13.839315+00:00] completed nfcorpus:psql_bm25s_text
+[2026-04-01T01:21:13.839885+00:00] completed=5/30 counts={'complete': 5, 'not_present': 20, 'running': 4, 'staging': 1}
+[2026-04-01T01:22:57.504162+00:00] completed nfcorpus:psql_bm25s_ids
+[2026-04-01T01:23:29.249412+00:00] completed quora:psql_bm25s_ids
+[2026-04-01T01:23:57.616905+00:00] completed quora:psql_bm25s_text
+[2026-04-01T01:24:21.533690+00:00] completed scidocs:psql_bm25s_ids
+[2026-04-01T01:24:47.898882+00:00] completed scidocs:psql_bm25s_text
+[2026-04-01T01:25:16.352539+00:00] completed scifact:psql_bm25s_ids
+[2026-04-01T01:25:44.852098+00:00] completed scifact:psql_bm25s_text
+[2026-04-01T01:26:08.395248+00:00] completed trec-covid:psql_bm25s_ids
+[2026-04-01T01:26:36.917253+00:00] completed trec-covid:psql_bm25s_text
+[2026-04-01T01:27:00.857717+00:00] completed webis-touche2020:psql_bm25s_ids
+[2026-04-01T01:27:22.653624+00:00] completed webis-touche2020:psql_bm25s_text
+[2026-04-01T01:27:22.654107+00:00] completed=16/30 counts={'complete': 16, 'running': 12, 'not_present': 2}
+[2026-04-01T01:28:56.222647+00:00] completed dbpedia-entity:psql_bm25s_ids
+[2026-04-01T01:29:23.123713+00:00] completed dbpedia-entity:psql_bm25s_text
+[2026-04-01T01:29:53.560705+00:00] completed nq:psql_bm25s_ids
+[2026-04-01T01:30:22.455242+00:00] completed nq:psql_bm25s_text
+[2026-04-01T01:30:22.455880+00:00] completed=20/30 counts={'complete': 20, 'running': 8, 'not_present': 2}
+[2026-04-01T01:31:48.521659+00:00] completed climate-fever:psql_bm25s_ids
+[2026-04-01T01:31:58.656379+00:00] completed=21/30 counts={'complete': 21, 'running': 7, 'not_present': 2}
+[2026-04-01T01:33:24.067791+00:00] completed climate-fever:psql_bm25s_text
+[2026-04-01T01:33:32.669631+00:00] completed=22/30 counts={'complete': 22, 'not_present': 2, 'running': 6}
+[2026-04-01T01:34:42.683023+00:00] completed=22/30 counts={'complete': 22, 'not_present': 2, 'running': 6}
+[2026-04-01T01:35:55.670463+00:00] completed=22/30 counts={'complete': 22, 'running': 8}
+[2026-04-01T01:37:08.402190+00:00] completed=22/30 counts={'complete': 22, 'running': 8}
+[2026-04-01T01:38:21.243563+00:00] completed=22/30 counts={'complete': 22, 'running': 8}
+[2026-04-01T01:39:35.232012+00:00] completed=22/30 counts={'complete': 22, 'running': 8}
+[2026-04-01T01:40:48.410165+00:00] completed=22/30 counts={'complete': 22, 'running': 8}
+[2026-04-01T01:42:01.581751+00:00] completed=22/30 counts={'complete': 22, 'running': 8}
+[2026-04-01T01:43:29.670825+00:00] completed cqadupstack:psql_bm25s_ids
+[2026-04-01T01:43:56.086889+00:00] completed cqadupstack:psql_bm25s_text
+[2026-04-01T01:44:04.660620+00:00] completed=24/30 counts={'complete': 24, 'running': 6}
+[2026-04-01T01:45:14.797973+00:00] completed=24/30 counts={'complete': 24, 'running': 6}
+[2026-04-01T01:46:25.034217+00:00] completed=24/30 counts={'complete': 24, 'running': 6}
+[2026-04-01T01:47:35.250260+00:00] completed=24/30 counts={'complete': 24, 'running': 6}
+[2026-04-01T01:48:45.748147+00:00] completed=24/30 counts={'complete': 24, 'running': 6}
+[2026-04-01T01:49:55.814955+00:00] completed=24/30 counts={'complete': 24, 'running': 6}
+[2026-04-01T01:51:06.011337+00:00] completed=24/30 counts={'complete': 24, 'running': 6}
+[2026-04-01T01:52:16.284595+00:00] completed=24/30 counts={'complete': 24, 'running': 6}
+[2026-04-01T01:53:26.279059+00:00] completed=24/30 counts={'complete': 24, 'running': 6}
+[2026-04-01T01:54:37.067405+00:00] completed=24/30 counts={'complete': 24, 'running': 6}
+[2026-04-01T01:55:47.585619+00:00] completed=24/30 counts={'complete': 24, 'running': 6}
