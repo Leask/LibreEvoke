@@ -1,5 +1,9 @@
 # Hybrid Fusion Benchmark
 
+> **Owner-only diagnostic benchmark.** The measured fusion helpers are not
+> granted to `PUBLIC` and are not an application query route. Applications use
+> `ii42_search(...)`.
+
 This benchmark validates the first hybrid BM25/vector late-fusion layer on a
 local PostgreSQL 18 instance. The vector side uses synthetic vector-like
 distance candidates so the benchmark does not require `pgvector` or
@@ -45,7 +49,7 @@ Raw data:
 
 ## C Fast Path Versus SQL Reference
 
-The public fusion function now runs the normalization, duplicate handling,
+The owner-only fusion function runs the normalization, duplicate handling,
 per-row aggregation, and final ordering in C. The SQL reference implementation
 is retained for diagnostics. On the same 20,000-document synthetic benchmark,
 the C path keeps the same result ordering while avoiding the expensive SQL
@@ -85,9 +89,9 @@ top-k.
 For the API boundary and execution model behind these measurements, see
 [Hybrid Fusion Engine](../../hybrid-fusion-engine.md).
 
-The existing BM25 weighted-query path remains much faster for BM25-only
-retrieval. Applications that do not need vector candidates should keep using
-the existing BM25 helpers.
+The existing BM25 weighted-query diagnostic remains much faster for BM25-only
+comparisons. Applications use `ii42_search(...)` regardless of whether the
+index is exact BM25 or semantic-enabled unified posting.
 
 If hybrid search becomes a very high-QPS primary path with candidate pools far
 above 5000 per source, the next optimization should be a streaming/table-source

@@ -9,8 +9,8 @@ from pathlib import Path
 
 
 PATH_SPECS = (
-    ('psql_bm25s_ids', 'ids'),
-    ('psql_bm25s_text', 'text'),
+    ('ii42_ids', 'ids'),
+    ('ii42_text', 'text'),
 )
 
 
@@ -99,7 +99,7 @@ def build_query_header(path_specs: list[tuple[str, str]]) -> list[str]:
     ]
     for _path_key, label in path_specs:
         columns.extend([
-            f'Local psql_bm25s {label} QPS',
+            f'Local ii42 {label} QPS',
             f'{label} vs official',
             'gap vs official',
             f'{label} vs local upstream',
@@ -156,8 +156,8 @@ def build_build_header(path_specs: list[tuple[str, str]]) -> list[str]:
     columns = ['Dataset', 'Local upstream build ms']
     for _path_key, label in path_specs:
         columns.extend([
-            f'psql_bm25s {label} build ms',
-            f'psql_bm25s {label} bytes',
+            f'ii42 {label} build ms',
+            f'ii42 {label} bytes',
         ])
     columns.append('Wall time s')
     return columns

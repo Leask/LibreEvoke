@@ -7,11 +7,12 @@ This document consolidates the earlier `pg_bm25s` reports into one study:
 - project-level design comparison
 - same-machine PostgreSQL extension benchmark comparison
 - the later alignment work that imported the worthwhile ideas into
-  `psql_bm25s`
+  `ii42`
 
 Compared projects:
 
-- `psql_bm25s`: [Intelligent-Internet/psql_bm25s](https://github.com/Intelligent-Internet/psql_bm25s)
+- `ii42`: the source tree containing this report; its planned public
+  repository is not yet provisioned.
 - `pg_bm25s`: [Intelligent-Internet/pg_bm25s](https://github.com/Intelligent-Internet/pg_bm25s)
 - `pg_bm25s` branch: `perf/term-id-resolution`
 
@@ -19,7 +20,7 @@ Compared projects:
 
 This study is about one question:
 
-What should `psql_bm25s` learn from the separate `pg_bm25s`
+What should `ii42` learn from the separate `pg_bm25s`
 implementation, and what should it explicitly avoid adopting?
 
 The comparison is based on:
@@ -28,7 +29,7 @@ The comparison is based on:
 - SQL surface and access-method comparison
 - same-machine localhost PostgreSQL benchmark runs
 - the later implementation and benchmarking of the useful ideas inside
-  `psql_bm25s`
+  `ii42`
 
 Raw benchmark files used in the final alignment/comparison stage:
 
@@ -40,7 +41,7 @@ Raw benchmark files used in the final alignment/comparison stage:
 
 `pg_bm25s` is broader as a SQL product.
 
-`psql_bm25s` is stronger as a `bm25s`-aligned retrieval engine.
+`ii42` is stronger as a `bm25s`-aligned retrieval engine.
 
 That remained true even after a fair PostgreSQL-native comparison on the
 same localhost machine. The useful ideas from `pg_bm25s` were mostly in
@@ -50,21 +51,21 @@ the PostgreSQL integration layer:
 - operator/planner-visible ranked retrieval
 - SQL ergonomics around `@@` and `<=>`
 
-Those ideas were worth adopting and were implemented in `psql_bm25s`.
+Those ideas were worth adopting and were implemented in `ii42`.
 But the results also showed their boundary: the new SQL-native ordered
 scan path is useful, correct, and planner-visible, yet it is slower than
 the existing `rowset` retrieval path.
 
 So the final conclusion is:
 
-- keep `psql_bm25s` as the main engine architecture
+- keep `ii42` as the main engine architecture
 - treat `pg_bm25s` mainly as a source of SQL-surface and planner
   integration ideas
 - do not adopt its SPI-heavy storage and retrieval model
 
 ## High-Level Comparison
 
-| Area | `psql_bm25s` | `pg_bm25s` |
+| Area | `ii42` | `pg_bm25s` |
 | --- | --- | --- |
 | Core storage model | Serialized CSC payload stored inside the PostgreSQL index relation | Terms/postings stored in ordinary heap tables |
 | Retrieval hot path | Pure C over cached deserialized BM25 state | SPI/SQL over heap-backed auxiliary index tables |
@@ -78,7 +79,7 @@ So the final conclusion is:
 
 ### 1. Storage architecture
 
-`psql_bm25s` stores its primary search state inside the index relation:
+`ii42` stores its primary search state inside the index relation:
 
 - metadata page
 - `doc_id -> ctid` mapping
@@ -98,11 +99,11 @@ means:
 - the access method is more of a wrapper than the sole storage owner
 - SQL/SPI overhead remains structurally important
 
-For a long-term `bm25s` port, `psql_bm25s` has the better storage base.
+For a long-term `bm25s` port, `ii42` has the better storage base.
 
 ### 2. Query execution model
 
-`psql_bm25s` scores directly in C from cached deserialized index state.
+`ii42` scores directly in C from cached deserialized index state.
 Most of the earlier performance work in this repo removed:
 
 - per-query payload reload
@@ -129,7 +130,7 @@ That makes it flexible, but it also makes the hot path heavier.
 
 ### 3. Maintenance model
 
-`psql_bm25s` is intentionally conservative:
+`ii42` is intentionally conservative:
 
 - `INSERT` / `UPDATE` mark the index stale
 - stale indexes reject ranked search
@@ -157,7 +158,7 @@ This is where `pg_bm25s` is clearly ahead as a product:
 - stemming and stopwords
 - highlight/snippet support
 
-`psql_bm25s` was initially narrower and more retrieval-engine-facing.
+`ii42` was initially narrower and more retrieval-engine-facing.
 Over the later alignment work it absorbed the useful SQL-side ideas
 without changing the underlying engine design:
 
@@ -180,7 +181,7 @@ This comparison used the fair path:
 - the same localhost machine was used throughout
 - the same tokenized BEIR corpus was used
 - `pg_bm25s` was measured via `CREATE INDEX USING bm25s`
-- `psql_bm25s` used its PostgreSQL-native `rowset` search path
+- `ii42` used its PostgreSQL-native `rowset` search path
 
 Scope of the focused completed subset:
 
@@ -195,8 +196,8 @@ same-machine local upstream Python `bm25s`.
 
 | Path | At or above local upstream | Min vs local upstream | Median vs local upstream | Max vs local upstream |
 | --- | ---: | ---: | ---: | ---: |
-| `psql_bm25s ids` | `0/7` | `0.29x` | `0.48x` | `0.98x` |
-| `psql_bm25s text[]` | `0/7` | `0.37x` | `0.58x` | `0.79x` |
+| `ii42 ids` | `0/7` | `0.29x` | `0.48x` | `0.98x` |
+| `ii42 text[]` | `0/7` | `0.37x` | `0.58x` | `0.79x` |
 | `pg_bm25s` | `0/7` | `0.00x` | `0.01x` | `0.15x` |
 
 ### Index Build Summary
@@ -205,13 +206,13 @@ same-machine local upstream Python `bm25s`.
 
 | Path | Total build vs local upstream |
 | --- | ---: |
-| `psql_bm25s ids` | `0.47x` |
-| `psql_bm25s text[]` | `0.49x` |
+| `ii42 ids` | `0.47x` |
+| `ii42 text[]` | `0.49x` |
 | `pg_bm25s` | `27.11x` |
 
 ### Dataset Table
 
-| Dataset | Docs | Queries | `bm25s` local QPS | `psql_bm25s ids` QPS | `ids / local` | `psql_bm25s text[]` QPS | `text[] / local` | `pg_bm25s` QPS | `pg_bm25s / local` |
+| Dataset | Docs | Queries | `bm25s` local QPS | `ii42 ids` QPS | `ids / local` | `ii42 text[]` QPS | `text[] / local` | `pg_bm25s` QPS | `pg_bm25s / local` |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `arguana` | 8,674 | 1,406 | 1513.39 | 1115.73 | 0.74x | 602.43 | 0.40x | 19.05 | 0.01x |
 | `fiqa` | 57,638 | 648 | 1280.28 | 1102.06 | 0.86x | 794.43 | 0.62x | 7.55 | 0.01x |
@@ -225,15 +226,15 @@ same-machine local upstream Python `bm25s`.
 
 The result is not close:
 
-- `psql_bm25s ids` was consistently far faster than `pg_bm25s`
-- `psql_bm25s text[]` was also consistently far faster than `pg_bm25s`
+- `ii42 ids` was consistently far faster than `pg_bm25s`
+- `ii42 text[]` was also consistently far faster than `pg_bm25s`
 - `pg_bm25s` lagged heavily in both build and query throughput
 
 The performance implication is simple:
 
 - `pg_bm25s` has useful SQL ideas
 - but its database-native hot path is not a competitive retrieval engine
-  architecture for `psql_bm25s`
+  architecture for `ii42`
 
 ### Large-Set Note
 
@@ -264,7 +265,7 @@ not the core retrieval engine:
 2. Correct ordered-scan executor contract on PostgreSQL 17
 3. Real planner-visible SQL integration instead of function-only search
 
-Those ideas were later implemented in `psql_bm25s`.
+Those ideas were later implemented in `ii42`.
 
 ## What Was Explicitly Not Adopted
 
@@ -279,20 +280,20 @@ The following `pg_bm25s` design choices were intentionally rejected:
   workspace
 - approximate maintenance as the default semantic contract
 
-These either underperform the current `psql_bm25s` core path or solve
-problems that `psql_bm25s` already handles better in its own design.
+These either underperform the current `ii42` core path or solve
+problems that `ii42` already handles better in its own design.
 
-## What Changed In `psql_bm25s` After The Alignment
+## What Changed In `ii42` After The Alignment
 
 The alignment pass added:
 
 - native `<=>` operators for `int4[]` and `text[]`
-- ordered scans through the `psql_bm25s` access method
+- ordered scans through the `ii42` access method
 - PostgreSQL 17 ordered-scan state handling
 - regression coverage for
   `ORDER BY ... <=> ... ASC LIMIT ...`
 
-This means `psql_bm25s` now supports both:
+This means `ii42` now supports both:
 
 - high-throughput function/result APIs
 - SQL-native ranked retrieval through the planner
@@ -300,18 +301,18 @@ This means `psql_bm25s` now supports both:
 ## Post-Alignment Benchmark Result
 
 The new native ordered scan path is correct and useful for SQL
-integration, but it is not the fastest query path in `psql_bm25s`.
+integration, but it is not the fastest query path in `ii42`.
 
 ### `top_k = 1000`
 
-| Dataset | Local upstream `bm25s` QPS | `psql_bm25s` ids result QPS | `psql_bm25s` ids `<=>` QPS | ids `<=>` vs ids result | `psql_bm25s` text result QPS | `psql_bm25s` text `<=>` QPS | text `<=>` vs text result |
+| Dataset | Local upstream `bm25s` QPS | `ii42` ids result QPS | `ii42` ids `<=>` QPS | ids `<=>` vs ids result | `ii42` text result QPS | `ii42` text `<=>` QPS | text `<=>` vs text result |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `arguana` | 1507.42 | 887.57 | 73.27 | 0.08x | 1107.07 | 13.55 | 0.01x |
 | `scifact` | 3454.73 | 3104.14 | 514.53 | 0.17x | 2464.90 | 105.82 | 0.04x |
 
 ### `top_k = 10`
 
-| Dataset | Local upstream `bm25s` QPS | `psql_bm25s` ids result QPS | `psql_bm25s` ids `<=>` QPS | ids `<=>` vs ids result | `psql_bm25s` text result QPS | `psql_bm25s` text `<=>` QPS | text `<=>` vs text result |
+| Dataset | Local upstream `bm25s` QPS | `ii42` ids result QPS | `ii42` ids `<=>` QPS | ids `<=>` vs ids result | `ii42` text result QPS | `ii42` text `<=>` QPS | text `<=>` vs text result |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `scifact` | 9451.81 | 4282.78 | 3120.54 | 0.73x | 10004.81 | 2663.38 | 0.27x |
 
@@ -323,8 +324,8 @@ The alignment result was clear:
 - it is only used when queries explicitly ask for
   `ORDER BY ... <=> ... ASC LIMIT ...`
 - it does not replace or slow down
-  the `psql_bm25s_query_*` rowset APIs
-- `psql_bm25s_query_ids(...)` and `psql_bm25s_query_tokens(...)`
+  the `ii42_query_*` rowset APIs
+- `ii42_query_ids(...)` and `ii42_query_tokens(...)`
   remain the canonical exact BM25 APIs
 - the ordered AM path is slower mainly because PostgreSQL executes it as
   tuple-by-tuple index-scan output rather than the batched array return
@@ -338,23 +339,23 @@ replacement.
 After the design review, the fair localhost extension benchmark, and the
 later alignment work, the conclusion is stable:
 
-- `psql_bm25s` should remain the primary long-term foundation
+- `ii42` should remain the primary long-term foundation
 - `pg_bm25s` should be treated mainly as a reference for SQL surface,
   planner integration, and user-facing search UX
-- `psql_bm25s_query_ids(...)` and
-  `psql_bm25s_query_tokens(...)` should remain the preferred
+- `ii42_query_ids(...)` and
+  `ii42_query_tokens(...)` should remain the preferred
   high-throughput APIs
 - native `<=>` support should stay, because it makes the extension more
   usable inside ordinary SQL
 - the `pg_bm25s` storage and SPI-heavy retrieval architecture should not
-  be copied into `psql_bm25s`
+  be copied into `ii42`
 
 ## Practical Recommendation
 
 Use:
 
-- `psql_bm25s_query_ids(...)` for the fastest `int4[]` retrieval
-- `psql_bm25s_query_tokens(...)` for the fastest `text[]`
+- `ii42_query_ids(...)` for the fastest `int4[]` retrieval
+- `ii42_query_tokens(...)` for the fastest `text[]`
   retrieval
 - `ORDER BY column <=> query ASC LIMIT k` when SQL-native ranked queries
   matter more than absolute throughput

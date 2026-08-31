@@ -1,89 +1,210 @@
-# Architecture and Design
+# Architecture
 
-`psql_bm25s` is organized around four layers.
+II-42 is one PostgreSQL access method with one relation-owned lifecycle. It can
+store exact BM25 postings or a unified lexical/semantic posting space, but it
+does not split those modes into separate services, indexes, or APIs.
 
-## 1. BM25 Core
+## Product Contract
 
-Core file:
+| Concern | BM25 | `sae = true` |
+| --- | --- | --- |
+| Access method | `USING ii42` | `USING ii42` |
+| Application search | `ii42_search(...)` | `ii42_search(...)` |
+| Durable authority | Index relation | Index relation |
+| Scoring input | Lexical terms | Lexical and semantic atoms |
+| Mutation policy | Realtime, eventual, manual | Eventual-only |
+| Model runtime | Not required | Shared workers required |
+| Maintenance | Common selector and root publication | Common selector and root publication |
+| Drop | `ii42_index_drop(...)` | `ii42_index_drop(...)` |
 
-- `src/psql_bm25s_core.c`
+The stored index options select dispatch. Applications do not choose an
+internal scorer or publish model output separately.
 
-Responsibilities:
+## Physical Shape
 
-- BM25 scoring variants
-- corpus statistics
-- sparse postings and score storage
-- top-k retrieval
-- upstream-aligned ranking semantics
+The current format is page-native v3. PostgreSQL relation pages contain:
 
-This is the layer that stays closest to upstream `bm25s`.
+- a metapage with the checked root and durable counters;
+- a COW manifest that names current immutable objects;
+- a COW document/version directory for MVCC identity and retirement;
+- lexical and semantic posting extents in one atom namespace;
+- a linked L0 containing ordered committed mutations not yet folded into
+  immutable extents;
+- optional durable folds and impact-specialized read shapes.
 
-## 2. Stable Binary Storage
+One metapage switch publishes a new descendant root. The previous root remains
+valid for readers that already pinned it. WAL covers relation changes and root
+publication.
 
-Core file:
+```text
+checked metapage root
+    |
+    +-- document/version COW authority
+    +-- lexicon and atom directory
+    +-- immutable posting extents
+    +-- durable folds
+    `-- active and pending linked L0
+```
 
-- `src/psql_bm25s_storage.c`
+Logical sections may occupy many PostgreSQL pages. They are still one index
+relation, one root, and one rollback boundary.
 
-Responsibilities:
+## Unified Scoring
 
-- stable little-endian serialization
-- stored payload for the internal `psql_bm25s_index` SQL type
-- stored payload for the PostgreSQL index relation
+In semantic mode, lexical terms and model atoms share one posting namespace.
+The query encoder produces weighted atoms, and the page-native scorer adds each
+matching impact into one document accumulator before one final top-k sort.
 
-Current storage extends the earlier single-payload design with exact
-stats required for maintainable mutable workloads:
+This is not late fusion between a BM25 index and an ANN index. The model
+checkout defines atom identity, normalization, and scoring profile before the
+posting vector enters the common scorer.
 
-- per-posting term frequency
-- per-document document length
-- per-term document frequency
+Exact-BM25 rowset functions and operators remain installed for owner-run
+diagnostics and regression isolation. They reject semantic-enabled indexes and
+are not a second application route.
 
-## 3. PostgreSQL Type and Function Bindings
+## Build Lifecycle
 
-Core file:
+`CREATE INDEX` and explicit `REINDEX` are controlled whole-corpus operations:
 
-- `src/psql_bm25s_pg.c`
+1. scan one MVCC-consistent heap snapshot;
+2. tokenize BM25 input or submit bounded document batches to the shared model
+   runtime;
+3. build document, lexicon, posting, and fold objects;
+4. validate the complete physical closure;
+5. publish one checked root.
 
-Responsibilities:
+Builders use in-memory, compact, spill, or semantic-stream strategies selected
+from the input shape and configured memory budget. A failed build does not
+replace a previously readable root.
 
-- `psql_bm25s_index` I/O
-- standalone builder and top-k functions
-- SQL-visible helpers around the core storage type
+## Mutation Lifecycle
 
-## 4. PostgreSQL Access Method
+Foreground DML never rebuilds the corpus.
 
-Core file:
+### BM25
 
-- `src/psql_bm25s_am.c`
+- `realtime` appends exact lexical state that queries read immediately;
+- `eventual` reduces foreground work and converges automatically;
+- `manual` records staleness for explicit maintenance.
 
-Responsibilities:
+### Semantic-enabled
 
-- `CREATE INDEX USING psql_bm25s`
-- ordered scans through `<=>`
-- predicate scans through `@@`
-- canonical retrieval APIs over stored indexes
-- mutable-workload maintenance
-- maintenance introspection and policy recommendation
+SAE is eventual-only. Foreground `INSERT` and indexed-column `UPDATE` append:
 
-## Main Design Rules
+- exact lexical posting state;
+- document/version identity;
+- semantic-pending state.
 
-- canonical exact BM25 retrieval stays in native C
-- no SQL/SPI fallback in the hot retrieval path
-- PostgreSQL durability and physical replication are first-class
-- write-side maintenance may be more expensive if needed to protect
-  query throughput
-- storage evolution may change maintenance mechanics, but not the BM25
-  scoring contract
+No foreground document inference occurs. The row is lexical-searchable after
+commit. Shared workers later encode bounded changed-document batches and append
+semantic completion for the same document versions.
 
-## Mainline Enhancement Over Original bm25s Storage
+`DELETE` and superseded versions become immediately invisible through heap
+MVCC. `VACUUM` supplies exact dead-TID retirement so physical statistics and
+space can converge safely.
 
-Original `bm25s` is optimized for fast retrieval over a static or
-externally managed corpus. `psql_bm25s` adds the database-facing layer:
+## Maintenance Lifecycle
 
-- persisted maintenance metadata
-- transaction-aware batching
-- threshold-bounded deferred maintenance
-- exact base-plus-delta overlays
-- vacuum-driven delete tombstones
-- restart / crash / replication-safe storage inside PostgreSQL
+Each maintenance attempt selects at most one bounded action:
 
-This is the main architectural extension beyond upstream.
+1. complete semantic-pending documents;
+2. seal an eligible linked-L0 interval;
+3. compact selected extents;
+4. build or refresh a term-local fold;
+5. reclaim objects after the reader fence permits reuse.
+
+The worker captures a root and mutation frontier, builds immutable descendants
+without changing current authority, revalidates its inputs, and publishes one
+small root switch. Later commits remain in linked L0 and are not consumed by an
+older attempt.
+
+Routine maintenance is incremental. Whole-corpus derivation belongs to
+`CREATE INDEX`, `REINDEX`, or an explicit repair rebuild.
+
+## Query Lifecycle
+
+`ii42_search(...)`:
+
+1. verifies access to the indexed table and rejects unsupported RLS or
+   partitioned-parent shapes;
+2. reads the index options and selects BM25 or semantic encoding;
+3. pins the relation, snapshot, checked root, and visible linked-L0 frontier;
+4. attaches an exact-root shared resident fold when one is current and the
+   query shape is supported, otherwise opens page-native posting cursors; the
+   SAE `tid[]` overload applies statement-local membership before accumulation;
+5. accumulates exact scores and returns `(ctid, doc_id, score)` ordered by
+   rank.
+
+Queries never scan the source corpus or load a model in an application backend.
+A converged BM25 or SAE index selected for preload may expose one pointer-free
+exact-root fold in the shared arena. Every backend leases that same image. A
+mutation makes the old root ineligible immediately, so queries fall back to
+the exact page-native route until maintenance and preload publish the successor.
+Large or unmarked indexes remain page-native. These read shapes may change
+latency but not rows, scores, or order.
+
+## Process And Memory Ownership
+
+| Resource | Owner |
+| --- | --- |
+| Durable postings and roots | PostgreSQL index relation |
+| Relation page cache | PostgreSQL shared buffers / OS cache |
+| Query scratch | Calling backend, bounded by the query |
+| Model sessions and tokenizers | Shared runtime workers |
+| Runtime request queues | Postmaster-owned shared arena |
+| Exact-root markers, HOT_FOLD, and exact resident fold | Shared arena, disposable |
+
+BM25 can run without the semantic runtime. Semantic-enabled indexes require
+`shared_preload_libraries = 'ii42'` and a positive
+`ii42.shared_runtime_size`; they fail closed rather than loading model
+state in an application backend.
+
+## Correctness Boundaries
+
+- Relation pages and the checked root are authoritative. Warm markers and
+  projections are reconstructible accelerators.
+- A crash before root publication leaves the old root authoritative; a crash
+  after publication sees the complete new root.
+- Each statement keeps its pinned root and heap snapshot. Later statements see
+  the latest committed root and linked-L0 frontier; long `REPEATABLE READ`
+  transactions preserve row visibility, not a historical ranking root across
+  statements.
+- A standby replays relation pages and may prewarm them, but performs no
+  primary-side durable maintenance while in recovery.
+- Runtime/model contract mismatch fails readiness and search closed.
+- SAE subset ranking is exact when the caller supplies TIDs from the same
+  indexed relation and statement snapshot. TID membership is query scratch,
+  not another durable index or lifecycle.
+- Row-level security and globally ranked partitioned-parent search remain
+  unsupported. A caller-supplied TID set is not an RLS policy boundary, and
+  independently ranked children cannot provide one global corpus top-k.
+
+## Public Authority
+
+The product surface is intentionally narrow:
+
+- scalar `ii42_search(...)` for planner-native semantic table retrieval and
+  `ii42_search(..., k, ...)` for explicit hit retrieval;
+- `ii42_index_options(...)` and `ii42_index_status(...)` for configuration and
+  readiness;
+- `ii42_index_maintain(...)`, `ii42_index_try_maintain(...)`, and
+  `ii42_index_maintain_due(...)` for convergence;
+- `ii42_index_drop(...)` for relation-owned teardown.
+
+Detailed diagnostic functions are privileged and do not create alternate
+storage or query authority.
+
+## Further Reading
+
+- [Convergent segmented index](convergent-segmented-index.md)
+- [Index policy](index-policy.md)
+- [Maintenance lifecycle](maintenance-lifecycle.md)
+- [Shared runtime and residency](shared-runtime-and-residency.md)
+- [API reference](api-reference.md)
+- [Testing and validation](testing-and-validation.md)
+
+Research, performance, and technical-report documents are maintained as
+separate evidence surfaces. Product architecture changes only when current
+source, installed SQL, lifecycle tests, and deliberately refreshed evidence
+agree.

@@ -2,10 +2,16 @@
 
 Date: 2026-03-23
 
+> Historical benchmark. Its original follow-up scope was closed by the
+> 2026-07-27 unified-lifecycle qualification in
+> [Eventual SAE Release Readiness History](../../archive/engineering/eventual-sae-release-readiness-history.md).
+> The section below records what remained at the time; it is not the current
+> product planning queue.
+
 ## Scope
 
 This benchmark compares the maintenance variants of the same
-`psql_bm25s` build on the same local PostgreSQL instance:
+`ii42` build on the same local PostgreSQL instance:
 
 - default realtime maintenance: `consistency = 'realtime'`
 - manual refresh mode: `consistency = 'manual'`
@@ -20,7 +26,7 @@ The benchmark setup was:
 - 100 deleted documents
 - 200 measured queries
 - `top_k = 20`
-- `int4[]` / `psql_bm25s_query_ids(...)`
+- `int4[]` / `ii42_query_ids(...)`
 
 Raw output is stored in
 `auto-maintenance-2026-03-23.json`.
@@ -118,9 +124,9 @@ avoid first-read rebuilds, while keeping the canonical query path exact.
 
 Behavioral difference:
 
-- manual mode query after insert: `psql_bm25s index is stale`
-- manual mode query after update: `psql_bm25s index is stale`
-- manual mode query after delete + vacuum: `psql_bm25s index is stale`
+- manual mode query after insert: `ii42 index is stale`
+- manual mode query after update: `ii42 index is stale`
+- manual mode query after delete + vacuum: `ii42 index is stale`
 - automatic mode query after insert: succeeds immediately
 - automatic mode query after update: succeeds immediately
 - automatic mode query after delete + vacuum: succeeds immediately
@@ -186,11 +192,11 @@ The replication smoke also verifies that a standby can answer canonical
 BM25 queries exactly from replicated deferred insert, update, and delete
 states without forcing a rebuild.
 
-## Remaining Validation Gap
+## Historical Follow-Up Scope
 
-The current unresolved gap is no longer basic durability for the current
-insert/update/delete deferred slice. The remaining future work is
-broader:
+At the time of this benchmark, the unresolved gap was no longer basic
+durability for the insert/update/delete deferred slice. The proposed follow-up
+work was broader:
 
 - richer long-run write/read benchmarking under sustained churn
 - stronger consolidation policies once churn or deferred overlay size

@@ -16,7 +16,7 @@ on:
 
 env:
     FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-    PUBLIC_REPOSITORY: Intelligent-Internet/psql_bm25s
+    PUBLIC_REPOSITORY: Intelligent-Internet/ii42
     PUBLIC_BRANCH: main
 
 permissions:
@@ -27,10 +27,13 @@ jobs:
     sync-public-main:
         runs-on: ubuntu-24.04
         if: >-
-            github.event_name == 'workflow_dispatch' ||
+            vars.PUBLIC_REPO_SYNC_ENABLED == 'true' &&
             (
-              github.event.workflow_run.conclusion == 'success' &&
-              github.event.workflow_run.head_branch == 'release'
+              github.event_name == 'workflow_dispatch' ||
+              (
+                github.event.workflow_run.conclusion == 'success' &&
+                github.event.workflow_run.head_branch == 'release'
+              )
             )
 
         steps:
@@ -52,7 +55,7 @@ jobs:
                   source_short_sha="$(git rev-parse --short=12 HEAD)"
                   source_version="$(sed -n \
                     "s/^default_version = '\\(.*\\)'$/\\1/p" \
-                    psql_bm25s.control)"
+                    ii42.control)"
                   {
                       echo "sha=${source_sha}"
                       echo "short_sha=${source_short_sha}"
@@ -117,5 +120,5 @@ jobs:
                     '41898282+github-actions[bot]@users.noreply.github.com'
                   git add -A
                   git commit -m \
-                    "Sync public release from psql_bm25s-dev@${SOURCE_SHORT_SHA}"
+                    "Sync public release from ii42-dev@${SOURCE_SHORT_SHA}"
                   git push origin "HEAD:${PUBLIC_BRANCH}"

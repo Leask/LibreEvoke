@@ -1,352 +1,269 @@
-# Testing and Validation
+# Testing And Validation
 
-For source-build commands and release workflow notes, see
-[Contribution](contribution.md).
+II-42 validation is layered so a scorer unit test cannot hide an invalid
+PostgreSQL lifecycle. Product acceptance uses the installed or explicitly
+staged extension, one page-native index path, the public explicit-hit
+explicit-hit `ii42_search(..., k, ...)` route, and planner-native scalar
+`ii42_search(...)` SQL.
 
-## Core Test Layers
-
-### Unit tests
-
-```bash
-cmake -S . -B build
-cmake --build build
-ctest --test-dir build --output-on-failure
-```
-
-### PostgreSQL integration tests
+## Fast Checks
 
 ```bash
-make installcheck
+python3 -m pytest -q
+python3 scripts/test_product_convergence_inventory.py
+python3 -m compileall -q scripts tests
+
+find scripts packaging \
+    -type f -name '*.sh' -print0 \
+    | xargs -0 -n1 bash -n
+
+git diff --check
 ```
 
-## What Integration Tests Cover
+`pytest` owns deterministic Python units for packaging, native evaluation,
+release provenance, and maturity-runner composition. It does not claim
+PostgreSQL lifecycle coverage. The inventory gate enforces one
+rank/search/status/maintenance/drop lifecycle, eventual-only SAE, current
+page-native documentation, and absence of split storage authorities.
 
-- extension installation
-- `CREATE INDEX USING psql_bm25s`
-- `text[]`, `varchar[]`, `text`, `varchar`, and `int4[]` indexing
-- canonical BM25 search APIs
-- raw-query retrieval
-- `@@` predicate behavior
-- `<=>` ordered scans
-- table-index diagnostics through supported SQL helpers
-- automatic maintenance
-- manual stale mode
-- maintenance-state introspection
-- maintenance-policy introspection
-- maintenance-policy recommendation
-- shared generation cache diagnostics and invalidation checks
+All `scripts/test_*.py` entrypoints belong to the canonical product maturity
+suite. Focused invocation is supported for diagnosis, but standalone smoke
+wrappers are not a second acceptance surface. `scripts/benchmark_*.py` and the
+native qrels tools produce performance or quality evidence; they are not
+correctness gates unless the maturity runner invokes them explicitly.
 
-## Mutable-Maintenance Smoke Tests
+## Build And Core Tests
 
-Dedicated scripts in the main repository cover:
+```bash
+make PG_CONFIG=/opt/homebrew/opt/postgresql@18/bin/pg_config -j4
+ctest --test-dir build_tmp --output-on-failure
+```
 
-- restart
-- crash recovery
-- local physical replication
-- concurrent maintenance stability smoke
-- query-first eventual clean-but-stale tail convergence smoke
-- query-first eventual staged-maintenance cancellation smoke
-- query-first eventual self-triggered background maintenance smoke
-- payload-health corruption and repair smoke
-- non-public extension schema wrapper smoke
-- broader concurrent stress
-- broader family soak
+Run PostgreSQL regressions in an isolated temporary cluster so a resident
+preloaded library cannot mask the candidate build:
 
-The concrete smoke scripts live in `scripts/` in the main repository.
-They cover restart, crash recovery, local physical replication,
-concurrent maintenance stability, query-first eventual clean-but-stale tail
-convergence, staged-maintenance cancellation, payload-health corruption repair,
-broader concurrent stress, non-public extension-schema wrapper resolution, and
-family soak behavior.
+```bash
+python3 scripts/test_extension_regression_temp_pg.py \
+    --pg-bin /opt/homebrew/opt/postgresql@18/bin
+```
 
-Focused extension schema smoke:
+`make installcheck` remains appropriate for a fresh CI cluster.
+
+## Unified Lifecycle
+
+```bash
+python3 scripts/test_unified_index_lifecycle_smoke.py \
+    --model-path /path/to/model-checkout \
+    --mixed-soak-cycles 10 \
+    --concurrent-crud-cycles 8 \
+    --concurrent-readers 4 \
+    --concurrent-writers 2 \
+    --soak-queries 100 \
+    --output /tmp/ii42-unified-lifecycle.json
+```
+
+To bind the run to staged source, provide both `--extension-libdir` and
+`--extension-control-dir`. The harness rejects a partial binding and records
+the resolved package roots.
+
+The lifecycle gate must prove:
+
+1. BM25 and `sae = true` publish one checked relation root and use
+   `ii42_search(...)`.
+2. Lexical and semantic atoms occupy one posting namespace; no second index,
+   registry, or application-managed payload exists.
+3. SAE is eventual-only: foreground DML publishes lexical evidence and pending
+   identity with zero document inference; shared workers complete semantics.
+4. Commit, abort, savepoint, two-phase commit, old snapshots, HOT/non-HOT
+   updates, delete, and TID reuse obey heap MVCC. Structured filters must keep
+   metadata membership exact across same-transaction changes and concurrent
+   `REPEATABLE READ` snapshots.
+5. Maintenance consumes bounded linked-L0 intervals and never rescans or
+   re-encodes unchanged or already completed semantic source rows. Sealing,
+   compaction, fold, specialization, and reclamation reuse persisted postings.
+6. `VACUUM (INDEX_CLEANUP ON)` supplies immediate exact dead-TID retirement
+   and reader-safe reclamation. `INDEX_CLEANUP AUTO` may defer physical
+   convergence without changing MVCC-visible query correctness.
+7. Concurrent reader, writer, maintenance, fold, and root publication cannot
+   expose mixed-root results.
+8. Cold restart, immediate crash, `REINDEX`, and physical replay preserve
+   readiness and exact ranking.
+9. Shared workers own model sessions; backends retain no index-sized semantic
+   state.
+10. A failed build or model-contract mismatch preserves the previous readable
+    root and fails closed.
+11. `ii42_index_status(...)` exposes readiness, semantic debt, convergence,
+    and blockers without a relation-sized or model-sized walk.
+    `ii42_index_audit(...)` separately validates COW closure, reachability,
+    reclaim markers, derived accelerator objects, and model SHA-256 identities.
+12. `ii42_index_drop(...)` removes the complete index lifecycle without an
+    external cleanup step.
+
+Any failed invariant is a product failure, not a known-warning baseline.
+
+## Focused Mutation And Concurrency Gates
+
+```bash
+python3 scripts/test_transactional_delta_lifecycle.py \
+    --model-path /path/to/model-checkout
+
+python3 scripts/test_same_index_writer_concurrency_temp_pg.py \
+    --model-path /path/to/model-checkout
+
+python3 scripts/test_eventual_semantic_maintenance_fairness.py \
+    --model-path /path/to/model-checkout
+```
+
+These isolate transaction callbacks, writer serialization, semantic
+completion fairness, restart reconciliation, query admission while a writer is
+open, and bounded storage under sustained CRUD. The staged same-index writer
+gate owns both writer and public-query admission coverage so those contracts
+cannot drift across separate database fixtures. The gates must compare result
+identities, order, and scores with the independent oracle rather than merely
+checking that SQL completed.
+
+## Page-Native Exactness And Memory
+
+```bash
+python3 scripts/test_unified_index_lifecycle_smoke.py \
+    --model-path /path/to/model-checkout \
+    --output /tmp/ii42-page-native-lifecycle.json
+
+python3 scripts/test_backend_memory_ownership.py \
+    --output /tmp/ii42-backend-memory.json
+
+python3 scripts/test_convergent_segment_read_smoke.py
+python3 scripts/test_convergent_vacuum_frontier_smoke.py
+```
+
+Acceptance requires:
+
+- exact result rows/order and documented float tolerance;
+- checked-root plus snapshot-visible linked-L0 parity;
+- exactness before and after seal, compaction, fold, `VACUUM`, and restart;
+- bounded query-specific L0 projection and no corpus scan;
+- no foreground document inference;
+- bounded backend private memory and worker-owned model sessions;
+- storage plateau for a fixed live set after reader-safe reclamation.
+
+The backend-memory gate uses allocator-zone and private-writable ownership from
+`vmmap` on macOS. On Linux it uses PSS from `smaps_rollup` as an observational
+resident metric and counts only writable private mappings from `smaps` for the
+hard ownership gate. Linux does not expose the macOS allocator-zone split, so
+that unavailable metric remains explicit rather than being reported as zero.
+
+Cache clear, eviction, and cold warmup may change latency only. Disposable
+residency is never correctness evidence.
+
+## Shared Runtime And Preload
+
+```bash
+python3 scripts/test_shared_preload_lifecycle_closure.py \
+    --bindir /opt/homebrew/opt/postgresql@18/bin
+
+python3 scripts/test_shared_preload_auto_preload.py \
+    --bindir /opt/homebrew/opt/postgresql@18/bin
+
+python3 scripts/test_runtime_service_required_smoke.py
+python3 scripts/test_runtime_service_privilege_smoke.py
+python3 scripts/test_runtime_service_restart_smoke.py
+```
+
+These gates require semantic operation to fail closed without the shared
+runtime, enforce privilege boundaries, validate worker restart/liveness, warm
+relation pages through PostgreSQL shared buffers, and retain only bounded
+markers or derived residency in the II-42 arena.
+
+## Schema And Package Boundaries
 
 ```bash
 python3 scripts/test_extension_schema_smoke.py \
-    --psql /opt/homebrew/opt/postgresql@18/bin/psql
+    --pg-bin /opt/homebrew/opt/postgresql@18/bin
+
+python3 scripts/run_product_maturity_suite.py \
+    --package-root /path/to/staged/package \
+    --source-package-root /path/to/psql_bm25s-package \
+    --model-path /path/to/model-checkout \
+    --skip-benchmark \
+    --output /tmp/ii42-product-maturity.json
 ```
 
-This script verifies fresh install and `0.2.0` to current-version upgrade when the
-extension is created in a non-`public` schema. It also verifies that
-`ALTER EXTENSION ... SET SCHEMA` is rejected, because SQL helper functions
-capture the extension schema for safe wrapper resolution.
+The package suite verifies the extension binary, control file, install SQL,
+bundled runtime, licenses, and `BUILD-INFO.txt` before database tests. A staged
+package must remain byte-identical throughout qualification. Restart,
+independent golden, low-memory maintenance, backend RSS, semantic fairness,
+shared-preload, and replication gates run by default. Use
+`--skip-restart-smoke` only for focused diagnosis, never for release
+qualification.
 
-Hybrid search coverage is part of the main regression test. It uses
-synthetic vector-like candidates so the test suite does not require
-`pgvector` or VectorChord:
-
-- RRF fusion
-- score fusion with `minmax`, `zscore`, `rank`, and `inverse_distance`
-- mixed BM25-like and vector-distance-like candidates
-- BM25 adapter output from `psql_bm25s_query(...)`
-
-The schema smoke test also calls the hybrid fusion API from a non-`public`
-extension schema, including the `0.2.0` to current-version upgrade path.
-
-Shared generation diagnostics are covered by the main integration regression.
-The regression checks that small indexes stay off the shared-cache descriptor
-path, that `cache_epoch` advances after explicit refresh, and that
-maintenance/REINDEX paths produce a new observable generation key.
-
-The cache deployment model and connection-pool benchmark requirements are
-documented in [Shared Generation Cache](shared-generation-cache.md). Runtime
-memory sizing, workspace retention, and active warmup guidance are documented
-in [Connection Memory and Index Prewarming](connection-memory.md).
-
-Focused generation cache lifecycle smoke:
+The only historical product migration gate is source-table migration from a
+self-consistent `psql_bm25s` package:
 
 ```bash
-python3 scripts/test_generation_cache_smoke.py \
-    --psql /opt/homebrew/opt/postgresql@18/bin/psql \
-    --dbname contrib_regression
+python3 scripts/test_psql_bm25s_source_migration_smoke.py \
+    --source-package-root /path/to/psql_bm25s-package \
+    --extension-libdir /path/to/ii42-stage/pkglibdir \
+    --extension-control-dir /path/to/ii42-stage/sharedir \
+    --output /tmp/ii42-source-migration.json
 ```
 
-This script verifies that operational cache clear removes corrupt descriptor
-files, interrupted descriptor temp files, stale lock files, and failure
-markers. It also uses independent psql backends to verify that maintenance
-publishes a new observable generation key and that the new generation is
-searchable.
+It keeps both products queryable during side-by-side validation, exercises
+CRUD, and removes the old extension only after result and dependency checks.
+Intermediate II-42 experiment catalogs are not a compatibility target.
 
-Focused shared-preload generation cache smoke:
+## Restart And Replication
+
+`scripts/test_replication_lifecycle_smoke.py` must run BM25 and semantic-enabled
+indexes through create, CRUD, maintenance, `VACUUM`, restart, `REINDEX`, replay,
+promotion readiness, and drop. Primary and standby must agree on checked-root
+contract, document count, readiness, and representative ordered results.
+
+Logical replication copies source rows rather than index relations and is
+validated by independently building the subscriber index.
+
+## Performance Qualification
+
+Performance work is a separate evidence gate. It must measure the same
+installed page-native product path used by applications and keep these surfaces
+separate:
+
+- BM25 query throughput and tail latency;
+- semantic query encoding plus posting traversal;
+- build and `REINDEX` encoding throughput;
+- eventual completion latency under sustained writes;
+- batch versus single-text atom/weight parity;
+- worker/session RSS, backend private memory, and storage plateau;
+- cold versus warm relation-page behavior.
+
+Query encoding remains single-text. Only build and maintenance document work
+may batch. Do not copy historical measurements into product claims; publish
+new numbers only with a reproducible workload, package fingerprint, hardware,
+provider, raw artifacts, and current dataset.
+
+See [Performance Evidence](performance/README.md).
+
+## Native Quality Evaluation
+
+Quality evaluation must query relation-owned indexes through
+`ii42_search(...)` and join TIDs back to the corpus table:
 
 ```bash
-python3 scripts/test_shared_preload_generation_cache.py \
-    --bindir /opt/homebrew/opt/postgresql@18/bin
+python3 scripts/evaluate_ii42_native_qrels.py \
+    --dsn 'host=/path/to/socket port=55432 dbname=postgres' \
+    --dataset scifact \
+    --schema bench \
+    --table docs \
+    --id-column id \
+    --index bm25=bench.docs_body_idx \
+    --index semantic=bench.docs_semantic_idx \
+    --queries-jsonl /path/to/queries.jsonl \
+    --qrels-json /path/to/qrels.json \
+    --k 1000 \
+    --output-json /tmp/scifact-native-qrels.json
 ```
 
-This script starts a temporary PostgreSQL cluster with
-`shared_preload_libraries = 'psql_bm25s'`, configures
-`psql_bm25s.shared_generation_cache_size`, creates a BM25 index, prewarms it,
-queries it from independent `psql` backends, and verifies that the main
-shared-memory arena has one ready resident generation.
+The evaluator rejects invalid or non-query-ready indexes. A sampled candidate
+surface is a canary, not a substitute for the official full corpus.
 
-Focused shared-preload automatic preload smoke:
-
-```bash
-python3 scripts/test_shared_preload_auto_preload.py \
-    --bindir /opt/homebrew/opt/postgresql@18/bin
-```
-
-This script verifies the `auto_preload` reloption validation, priority order,
-background preload through the shared-preload worker, and the no-op behavior for
-unmarked indexes.
-
-Focused shared-preload standby smoke:
-
-```bash
-python3 scripts/test_shared_preload_standby_auto_preload.py \
-    --bindir /opt/homebrew/opt/postgresql@18/bin
-```
-
-This script starts a temporary primary/standby pair, verifies that the standby
-auto-preloads a marked index without performing maintenance, then rebuilds the
-index on the primary and verifies that the standby reloads the replicated
-current generation.
-
-Focused generation cache connection-churn benchmark:
-
-```bash
-python3 scripts/benchmark_generation_cache_churn.py \
-    --dataset webis-touche2020 \
-    --max-cases 50 \
-    --connections 4 \
-    --parallelism 4 \
-    --cases-per-connection 1
-```
-
-This benchmark prepares a large enough index to use the DSM generation cache,
-clears volatile cache state, then launches fresh PostgreSQL backends against
-the same index. The expected DSM V2 behavior is single-flight publish,
-serialized attach, and a valid descriptor after the run.
-
-Focused query-first eventual maintenance smoke:
-
-```bash
-python3 scripts/test_query_first_eventual_tail_smoke.py \
-    --psql /opt/homebrew/opt/postgresql@18/bin/psql \
-    --dbname contrib_regression
-```
-
-This script verifies that query-first eventual maintenance can tolerate
-concurrent tail inserts by publishing a complete clean-but-stale generation,
-then retrying maintenance to converge the index to a clean state with the
-inserted documents searchable.
-
-Focused cancellation smoke:
-
-```bash
-python3 scripts/test_query_first_eventual_cancel_smoke.py \
-    --psql /opt/homebrew/opt/postgresql@18/bin/psql \
-    --dbname contrib_regression
-```
-
-This script terminates a backend during the long staged-build phase, before the
-final publish. It verifies the old base index remains readable with retryable
-debt, then reruns maintenance to converge the index.
-
-Focused self-triggered background maintenance smoke:
-
-```bash
-python3 scripts/test_query_first_eventual_background_smoke.py \
-    --psql /opt/homebrew/opt/postgresql@18/bin/psql \
-    --dbname contrib_regression
-```
-
-This script verifies that committed pending debt can wake a dynamic background
-worker and converge without an explicit pg_cron call.
-
-Focused payload-health corruption smoke:
-
-```bash
-python3 scripts/test_payload_health_corruption_smoke.py \
-    --bindir /opt/homebrew/opt/postgresql@18/bin
-```
-
-This script truncates a temporary index relation after build, verifies cheap
-payload-health diagnostics report `corrupt/rebuild_required`, verifies query
-fails fast instead of cold-loading a bad payload, then verifies maintenance can
-rebuild a new generation from the heap.
-
-Focused compact maintenance builder smoke:
-
-```bash
-python3 scripts/test_compact_maintenance_builder.py \
-    --bindir /opt/homebrew/opt/postgresql@18/bin \
-    --builder compact
-```
-
-This script starts a temporary shared-preload cluster, creates an eventual
-`text[]` index, sets a rebuild memory budget that rejects the standard builder
-under the `60%` headroom rule but admits the compact builder under the `75%`
-headroom rule, runs due-index maintenance, and verifies the result reports
-`builder=compact` with the new row searchable after publish.
-
-Focused spill maintenance builder smoke:
-
-```bash
-python3 scripts/test_compact_maintenance_builder.py \
-    --bindir /opt/homebrew/opt/postgresql@18/bin \
-    --builder spill
-```
-
-This runs the same online maintenance path with a tighter memory budget that
-rejects standard and compact builders under their headroom rules but admits the
-spill builder. It verifies `builder=spill` and confirms the streamed
-segmented generation is searchable.
-
-Focused segmented generation storage bloat smoke:
-
-```bash
-python3 scripts/test_segmented_generation_storage_bloat.py \
-    --bindir /opt/homebrew/opt/postgresql@18/bin
-```
-
-This script starts a temporary shared-preload cluster, repeatedly writes new
-rows, runs online maintenance, preloads the active generation, and verifies the
-index remains searchable while relation size stays bounded by active generation
-size instead of growing by one full retired generation per rebuild.
-
-Focused shared-preload generation rollout smoke:
-
-```bash
-python3 scripts/test_shared_preload_generation_rollout.py \
-    --bindir /opt/homebrew/opt/postgresql@18/bin
-```
-
-This script starts a temporary shared-preload cluster, pins the current resident
-generation with open cursors, warms multiple long-lived idle connections,
-publishes a new online-maintained generation, and verifies the new generation
-becomes resident while the old generation stays usable until each cursor
-releases its ref. It also checks warmed idle connections and former holder
-connections can query the new generation after rollout, then confirms the
-obsolete shared entry is reclaimed after all cursors close.
-
-## Benchmark Validation
-
-Benchmark tooling is also part of validation because maintenance policy
-is benchmark-backed.
-
-Important benchmark harnesses also live in `scripts/` in the main
-repository. They cover automatic maintenance, churn benchmarks, policy
-sweeps, policy matrices, long-run profiles, and production-shaped trace
-profiles.
-
-For query-first eventual backfill behavior, use:
-
-```bash
-PSQL_BM25S_BENCH_DSN='dbname=postgres user=leask' \
-python3 scripts/benchmark_query_first_eventual_backfill.py \
-    --output /tmp/psql_bm25s_eventual_backfill.json
-```
-
-This benchmark compares eager exact maintenance with query-first eventual
-maintenance while a non-indexed text column is backfilled and concurrent
-queries hit the indexed title-token column.
-
-Recent query-first eventual background-maintenance validation:
-
-- [`performance/reports/query-first-eventual-background-maintenance.md`](performance/reports/query-first-eventual-background-maintenance.md)
-
-## Filtered Ranked SQL Validation Gate
-
-For SQL-surface changes that affect filtered/ranked query composition,
-validation should include all of the following:
-
-- unit tests and `make installcheck`
-- at least one integration case for:
-  - `@@` plus `<=>`
-  - `@@@` plus `<=>`
-  - `psql_bm25s_ranked_query(...)`
-- `EXPLAIN (FORMAT JSON)` inspection through:
-  - `psql_bm25s_fast_path_plan(...)`
-  - or `psql_bm25s_fast_path_explain(...)`
-
-The goal is not just functional correctness. The goal is to confirm
-that the intended SQL shape still uses a `psql_bm25s` index-aware plan
-instead of silently degrading into a broader executor path.
-
-If a new helper only wraps an existing exact surface, the benchmark gate
-can stay narrow. At minimum it should cover:
-
-- one canonical `rowset` case
-- one combined filter/rank SQL case
-
-If a new helper changes how filtered/ranked SQL is composed, it should
-also be checked against a representative benchmark slice before the
-surface is treated as stable.
-
-## Field-Aware Helper Validation Slice
-
-The structured field-aware helpers have one focused benchmark slice:
-
-- [`../scripts/benchmark_sql_field_helpers.py`](../scripts/benchmark_sql_field_helpers.py)
-
-It validates:
-
-- result equivalence against explicit `psql_bm25s_fusion(...)`
-- latency overhead for:
-  - `psql_bm25s_fusion_query_weighted(...)`
-  - `psql_bm25s_fusion_query_fields(...)`
-  - `psql_bm25s_fusion_query(...)`
-
-Current benchmark summary:
-
-- all helper variants matched the explicit baseline exactly
-- all variants stayed sub-millisecond on the focused synthetic slice
-
-Report and raw data:
-
-- [`performance/reports/sql-field-helpers-benchmark.md`](performance/reports/sql-field-helpers-benchmark.md)
-- [`performance/data/diagnostics/sql-field-helpers-2026-03-26.json`](performance/data/diagnostics/sql-field-helpers-2026-03-26.json)
-
-## Practical Rule
-
-For code changes:
-
-- run unit and integration tests
-
-For maintenance-path changes:
-
-- run unit and integration tests
-- run the dedicated smoke scripts
-- rerun the relevant benchmark slice
+See [Contribution](contribution.md), [Architecture](architecture-and-design.md),
+and [Semantic Index Operations](examples/semantic-index-operations.md).

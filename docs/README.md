@@ -1,0 +1,89 @@
+# II-42 Documentation
+
+II-42 exposes one PostgreSQL access method and one product lifecycle. The index
+contract is selected at `CREATE INDEX` time:
+
+- `sae = false` (default): exact BM25;
+- `sae = true`: lexical and semantic atoms in one unified posting index.
+
+Both modes share `ii42_index_status(...)`, common maintenance functions, and
+`ii42_index_drop(...)`. BM25 keeps its ordinary index-scan surface. Semantic
+ranking uses one overloaded `ii42_search(...)` family for both ordinary ranked
+table SQL and explicit hit rows. The current implementation is page-native v3.
+SAE is eventual-only and lexical-first; shared workers complete semantic
+postings without creating a second index or mutation lifecycle.
+
+## Start
+
+- [Getting started](getting-started.md): complete single-column,
+  multicolumn, field-aware, BM25, and semantic examples.
+- [Main README](../README.md): installation and minimal BM25/semantic examples.
+- [II42 quickstart](examples/semantic-index-quickstart.md): minimal BM25-only
+  and unified BM25-plus-semantic examples.
+- [Supported input types](input-types.md): scalar, token-array, and multicolumn
+  choices.
+
+## Understand
+
+- [Architecture](architecture-and-design.md): product boundaries, storage,
+  query, mutation, maintenance, and process ownership.
+- [Convergent segmented index](convergent-segmented-index.md): current product
+  design for incremental mutation, bounded convergence, exact query, semantic
+  completion, and reclamation.
+- [Query semantics](query-semantics.md): ranking, operators, result identity,
+  and filtering boundaries.
+- [Field-aware indexes](field-aware-indexes.md): one-index multicolumn field
+  identity and weighting.
+- [Multicolumn indexes](multicolumn-fusion-indexes.md): supported combined
+  column shapes.
+
+## Use
+
+- [API reference](api-reference.md): authoritative public, owner, and
+  diagnostic SQL surfaces.
+- [Function index](functions.md): compact function lookup.
+- [Index parameters](index-parameters.md): reloptions and server settings.
+- [Index policy](index-policy.md): BM25 consistency and eventual-only SAE.
+- [Semantic query API](examples/semantic-query-api.md): how the
+  unified application route dispatches.
+- [Commons natural-search handoff](commons-natural-search-handoff.md):
+  application migration syntax, supported query shapes, and acceptance gates.
+- [Multi-field search](multi-field-search.md): public composition of separate
+  II-42 indexes.
+- [Hybrid search](hybrid-search.md): public composition of II-42 and external
+  vector candidates.
+- [Hybrid fusion engine](hybrid-fusion-engine.md): normalization, fusion, and
+  execution contract.
+
+## Operate
+
+- [Semantic index operations](examples/semantic-index-operations.md): CRUD,
+  completion, health, rebuild, backup, restart, and replication.
+- [Shared runtime and residency](shared-runtime-and-residency.md): model-session,
+  shared-memory, backend-memory, and warmup ownership.
+- [Maintenance lifecycle](maintenance-lifecycle.md): linked
+  L0, COW publication, compaction, fold, and reclamation.
+- [Connection memory](connection-memory.md): build, query, worker, and backend
+  memory controls.
+- [Migration](upgrading.md): `psql_bm25s` to II-42 and BM25 to semantic mode.
+
+## Develop
+
+- [Contribution](contribution.md): build, test, and release workflow.
+- [Testing and validation](testing-and-validation.md): qualification layers and
+  exactness boundaries.
+- [Product roadmap](product-roadmap.md): the single active release-closure and
+  post-beta engineering plan.
+
+## Evidence Archives
+
+- [SAE research archive](research-sae/README.md)
+- [Performance archive](performance/README.md)
+- [Technical report](technical-report.md)
+- [Project narrative](blog.md)
+- [Convergent index development record](archive/engineering/convergent-segmented-index-development-record.md):
+  archived implementation programme and acceptance history.
+
+These are evidence surfaces, not substitutes for the current API and
+operations documents. Performance and technical conclusions remain frozen
+until a new experiment design and current datasets are deliberately validated.

@@ -1,7 +1,13 @@
-# Building `psql_bm25s` with an Engineering Harness
+# Building `ii42` with an Engineering Harness
+
+> **Frozen project narrative.** This article records an earlier BM25-focused
+> phase and its dated performance evidence. Its APIs, architecture language,
+> and benchmark claims are not the current product contract. Start with the
+> [documentation map](README.md), [architecture](architecture-and-design.md),
+> and [testing contract](testing-and-validation.md).
 
 This is not the formal technical report. It is the project story:
-why `psql_bm25s` exists, how it evolved, and how we used an AI coding
+why `ii42` exists, how it evolved, and how we used an AI coding
 agent together with a performance-first engineering loop to push it
 into a shape that is actually useful for AI knowledge bases and RAG
 systems.
@@ -35,7 +41,7 @@ scoring formula:
 - it has to support mutable data without turning every change into a
   rebuild event
 
-That was the real origin of `psql_bm25s`: not "let's reimplement BM25
+That was the real origin of `ii42`: not "let's reimplement BM25
 for fun," but "let's build a lexical retrieval plugin that behaves like
 a real PostgreSQL component for AI workloads."
 
@@ -63,7 +69,7 @@ That is the key distinction behind the project:
 
 - `bm25s` gave us the algorithmic shape
 - PostgreSQL gave us the systems constraints
-- `psql_bm25s` is the result of reconciling both
+- `ii42` is the result of reconciling both
 
 The formal write-up of that foundation is in
 [Section 2 of the technical report](technical-report.md#2-algorithmic-foundation-from-bm25s).
@@ -82,8 +88,8 @@ That design pressure produced the mainline shape of the extension:
 
 - a PostgreSQL-native access method
 - canonical exact retrieval APIs such as
-  `psql_bm25s_query_ids(...)` and
-  `psql_bm25s_query_tokens(...)`
+  `ii42_query_ids(...)` and
+  `ii42_query_tokens(...)`
 - SQL convenience surfaces for developer ergonomics
 - mutable index maintenance that does not collapse under row churn
 - crash recovery and physical replication compatibility
@@ -128,7 +134,7 @@ keep BM25 exact, keep field structure visible, and let PostgreSQL return
 one ordered lexical candidate set.
 
 Hybrid retrieval is about combining different retrieval types inside the
-database. In that model, `psql_bm25s` owns the lexical candidate path and
+database. In that model, `ii42` owns the lexical candidate path and
 the candidate-fusion layer, while a vector extension such as pgvector or
 VectorChord owns dense-vector indexing. PostgreSQL can then build BM25
 candidates, vector candidates, and ordinary filtered candidate sets in
@@ -276,8 +282,8 @@ The current public cross-engine reference is the PG18 `15 x 5` BEIR
 matrix:
 
 - upstream Python `bm25s`
-- `psql_bm25s ids`
-- `psql_bm25s text[]`
+- `ii42 ids`
+- `ii42 text[]`
 - ParadeDB `pg_search`
 - TensorChord `vchord_bm25`
 
@@ -296,10 +302,10 @@ And the build-time view is:
 
 At the time of writing, the published PG18 matrix shows:
 
-- `psql_bm25s ids` median throughput at `3.97x` upstream `bm25s`
-- `psql_bm25s text[]` median throughput at `3.93x` upstream `bm25s`
-- `psql_bm25s ids` total build time at `0.31x` upstream
-- `psql_bm25s text[]` total build time at `0.52x` upstream
+- `ii42 ids` median throughput at `3.97x` upstream `bm25s`
+- `ii42 text[]` median throughput at `3.93x` upstream `bm25s`
+- `ii42 ids` total build time at `0.31x` upstream
+- `ii42 text[]` total build time at `0.52x` upstream
 
 That is the public result. But the more interesting internal result was
 how we got there.
@@ -314,7 +320,7 @@ then refreshed the cloud matrix. The closeout showed two things:
 The analysis notes include both:
 
 - the local `main` vs optimization-branch results
-- the later cloud rerun that refreshed the published `psql_bm25s`
+- the later cloud rerun that refreshed the published `ii42`
   cells
 
 This is exactly the kind of material that an engineering harness makes
@@ -378,7 +384,7 @@ If you want the benchmark and raw-data trail:
 
 And if you want the short version of this whole post, it is this:
 
-`psql_bm25s` was not built by chasing a single benchmark trick. It was
+`ii42` was not built by chasing a single benchmark trick. It was
 built by combining a clear database-native retrieval goal, a strong
 algorithmic foundation from `bm25s`, and an engineering harness that
 made AI-assisted iteration measurable, rejectable, and therefore useful.

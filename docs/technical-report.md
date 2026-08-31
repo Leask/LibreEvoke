@@ -1,10 +1,22 @@
-# psql_bm25s Technical Report
+# ii42 Technical Report
 
 Date: 2026-05-07
 
+This report is frozen evidence. It is not the current product contract or a
+current semantic-performance claim. A revised report requires a deliberately
+rerun experiment matrix and current raw artifacts.
+
+Scope note (2026-07-26): this report is the lexical BM25 foundation and
+mutable-index design record. The current product additionally supports
+`sae = true` as one relation-owned unified posting index. For the current
+single API and lifecycle contract, read
+[Architecture and Design](architecture-and-design.md),
+[API Reference](api-reference.md), and the
+[semantic index quickstart](examples/semantic-index-quickstart.md).
+
 ## Abstract
 
-`psql_bm25s` is a PostgreSQL extension for exact BM25-family lexical
+`ii42` is a PostgreSQL extension for exact BM25-family lexical
 retrieval. The project is inspired by the `bm25s` technical report and
 its central observation: much of BM25 retrieval cost can be moved from
 query time to index time by eagerly computing per-term document
@@ -14,7 +26,7 @@ database-native setting with native PostgreSQL index storage, SQL
 query surfaces, crash recovery, physical replication, and maintenance
 mechanisms for mutable workloads. This draft describes the algorithmic
 foundation inherited from `bm25s`, the PostgreSQL-specific design
-choices in `psql_bm25s`, and the main architectural enhancement over
+choices in `ii42`, and the main architectural enhancement over
 the original static-corpus model: a more maintainable storage and
 maintenance design for frequent `INSERT`, `UPDATE`, and `DELETE`. It
 also describes the mainline fusion surfaces used by production search
@@ -41,7 +53,7 @@ report:
 - SQL users need explicit query surfaces and operational controls
 - row churn must be handled without collapsing read performance
 
-`psql_bm25s` is designed around those database constraints while
+`ii42` is designed around those database constraints while
 keeping the BM25 scoring model aligned with the `bm25s` family.
 
 ## 2. Algorithmic Foundation from BM25S
@@ -93,9 +105,17 @@ exact top-k set.
 These two ideas are central to the present project:
 
 - sparse storage remains the core representation
-- exact top-k remains the default contract
+- the packed root remains the exact score authority and fail-closed fallback
+- a current policy-3 compact accelerator is the default bounded query path
 - the retrieval hot path is still designed around sparse access rather
   than SQL/SPI execution
+
+The bounded default is a derived view of the same root, not a second index or
+score authority. Mutation debt, a stale or unsupported artifact, an active L0,
+or failed memory admission automatically returns execution to packed exact
+scoring. The current Shadow ArXiv qualification measures mean/minimum O@100 of
+`0.9826/0.92` on the fixed cross-domain surface and `0.9834/0.92` on TREC 50;
+the packed route remains the qualification oracle and automatic safety path.
 
 ### 2.3 Variant support and non-occurrence adjustments
 
@@ -106,7 +126,7 @@ non-occurrence baseline. That observation matters because it means the
 project can preserve exact variant semantics without giving up sparse
 retrieval.
 
-`psql_bm25s` keeps this alignment for the supported variants:
+`ii42` keeps this alignment for the supported variants:
 
 - `robertson`
 - `lucene`
@@ -307,7 +327,7 @@ of those $k$ heap elements produces the exact ranked result.
 
 ## 3. Project Scope and Design Goals
 
-The goal of `psql_bm25s` is not to reproduce the original Python API.
+The goal of `ii42` is not to reproduce the original Python API.
 The goal is to preserve the retrieval contract while embedding it into
 PostgreSQL as a first-class index access method.
 
@@ -332,8 +352,8 @@ The implementation is organized as four layers.
 
 Files:
 
-- `src/psql_bm25s_core.c`
-- `src/psql_bm25s_core.h`
+- `src/ii42_core.c`
+- `src/ii42_core.h`
 
 Responsibilities:
 
@@ -350,12 +370,12 @@ This is the layer that stays closest to the `bm25s` retrieval model.
 
 Files:
 
-- `src/psql_bm25s_storage.c`
+- `src/ii42_storage.c`
 
 Responsibilities:
 
 - portable little-endian serialization
-- storage for the internal `psql_bm25s_index` SQL type
+- storage for the internal `ii42_index` SQL type
 - storage for payloads inside PostgreSQL index relations
 
 The mainline design extends the earlier single-payload model with the
@@ -373,7 +393,7 @@ database-friendly.
 
 Files:
 
-- `src/psql_bm25s_pg.c`
+- `src/ii42_pg.c`
 
 Responsibilities:
 
@@ -409,11 +429,11 @@ when the application already owns tokenization or token-ID assignment.
 
 Files:
 
-- `src/psql_bm25s_am.c`
+- `src/ii42_am.c`
 
 Responsibilities:
 
-- `CREATE INDEX USING psql_bm25s`
+- `CREATE INDEX USING ii42`
 - canonical exact retrieval over stored indexes
 - ordered scans through `<=>`
 - predicate scans through `@@`
@@ -442,7 +462,7 @@ before the fused token stream is appended to the shared BM25 build path.
 
 ### 5.1 Native index relation
 
-Unlike an offline matrix stored outside the database, `psql_bm25s`
+Unlike an offline matrix stored outside the database, `ii42`
 stores its state inside a PostgreSQL index relation. This makes the
 index participate in ordinary PostgreSQL durability mechanisms:
 
@@ -458,8 +478,8 @@ database index.
 
 The extension defines two canonical exact retrieval surfaces:
 
-- `psql_bm25s_query_ids(...)`
-- `psql_bm25s_query_tokens(...)`
+- `ii42_query_ids(...)`
+- `ii42_query_tokens(...)`
 
 These functions are the clearest definition of the exact BM25 contract
 in this project and are the primary performance path. Other SQL
@@ -507,37 +527,40 @@ the index text options, and the resulting token stream enters the same
 BM25 build path as a single-column document. This is a storage and
 query-surface convenience; it does not change the BM25 scoring formula.
 
-The second pattern is explicit score fusion across separate indexes.
-Functions such as `psql_bm25s_fusion_query(...)` and
-`psql_bm25s_fusion_query_fields(...)` let an application retrieve
-field-specific candidates from independent BM25 indexes, apply
-query-time weights, and return one ranked result set. This keeps
-field weighting visible in SQL and preserves the canonical retrieval
-contract inside each participating index.
+The second pattern is public score fusion across separate indexes. Functions
+such as `ii42_fusion_query(...)` and `ii42_fusion_query_fields(...)` let
+applications, regression suites, and benchmark harnesses
+retrieve field-specific candidates from independent BM25 indexes,
+apply query-time weights, and return one ranked result set. This is a
+composition layer above independently maintained indexes; one-index queries
+still use `ii42_search(...)`.
 
-For `field_aware = true` multicolumn indexes, one BM25 payload preserves
-field-scoped internal terms and can be queried with query-time field
-weights. This is still a PostgreSQL-native BM25 index, not a separate
-BM25F engine and not multiple hidden sub-indexes.
+For `field_aware = true` multicolumn indexes, one posting payload preserves
+field-scoped lexical terms and, in SAE mode, field-scoped semantic atoms.
+Applications query all indexed fields with equal weight or use the public
+`ii42_search(...)` overload for explicit whole-field weights. Each weight
+scales the field's combined BM25 and SAE evidence in one native accumulator.
+Semantic admission applies the configured budget ratio per field before the
+retained atoms are merged, so fields do not compete for budget before their
+query-time weights are known.
+This is still one PostgreSQL-native index, not a separate BM25F engine and not
+multiple hidden sub-indexes.
 
-These lexical fusion surfaces also make BM25 usable in hybrid
-BM25/vector retrieval systems. `psql_bm25s` does not implement dense
+The public hybrid fusion surfaces also keep historical BM25/vector comparisons
+reproducible. `ii42` does not implement dense
 vector indexing; that role belongs to pgvector, VectorChord, or another
-vector access method. The extension's contribution is that BM25
-retrieval returns ordinary SQL-visible candidate rows and scores. A
-single SQL statement can therefore combine:
+vector access method. A product SQL statement can therefore combine:
 
 - relational filters
-- BM25 candidates from `psql_bm25s`
+- BM25 candidates from `ii42`
 - semantic candidates from a vector index
 - SQL-side normalization, gating, or weighted score fusion
-- a final ordered candidate set for application-level or AI reranking
+- a final ordered candidate set for comparison or AI reranking
 
-This is especially important for AI and RAG workloads. Vector search
-often supplies semantic recall, while BM25 supplies exact lexical and
-field-aware evidence. Keeping both signals composable in SQL lets the
-database perform candidate construction before later model-based
-reranking.
+This remains useful for controlled AI and RAG comparisons, but it is
+not the semantic-enabled product route. An SAE-enabled index compiles
+lexical and model evidence into one relation-owned unified posting
+generation, which applications query through `ii42_search(...)`.
 
 The detailed user-facing behavior is documented in
 [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md),
@@ -554,8 +577,8 @@ but adds database-specific fixed costs:
 - MVCC visibility checks
 - tuple materialization for SQL return values
 
-Those costs are intentionally kept outside the ranking core. The
-canonical `rowset` APIs therefore still follow the same
+Those costs are intentionally kept outside the ranking core. The exact
+owner-only `rowset` diagnostics therefore still follow the same
 algorithmic structure as the standalone core:
 
 $$
@@ -652,37 +675,34 @@ The index metapage tracks maintenance state such as:
 This metadata lets the index expose its state through SQL and survive
 restart or replication with the rest of the relation.
 
-### 6.4 Threshold-bounded deferred maintenance
+### 6.4 Frontier-bounded deferred maintenance
 
 The mainline index can run in either the manual consistency policy or
-automatic maintenance policies. In automatic policies, maintenance can
-be bounded by reloptions such as:
-
-- `auto_rebuild_threshold`
-- `auto_rebuild_delta_bytes`
-- `auto_rebuild_churn_ratio`
-
-The key idea is to defer some maintenance work when the pending state
-is still small enough to preserve exact reads through a bounded overlay.
+automatic maintenance policies. Automatic v3 maintenance is bounded by fixed
+active and pending linked-L0 frontiers. Exact reads combine immutable extents
+with the snapshot-visible frontier; maintenance timing never hides committed
+lexical state.
 
 For stale-tolerant knowledge-base workloads, the same maintenance model can be
 configured with an opt-in query-first eventual policy:
 
 - `consistency = 'eventual'`
-- `auto_rebuild_threshold`
-- `auto_rebuild_delta_bytes`
-- `query_overlay_max_records`
-- `query_overlay_max_bytes`
 
 This policy keeps foreground queries from triggering unbounded rebuild work.
-Queries use record- and byte-bounded overlays when cheap and otherwise return
-base-index results until automatic or explicit maintenance converges the index.
-The overlay limits are query budgets only; background rebuild pressure is
-controlled by the rebuild threshold and optional delta-byte threshold so large
-resident indexes do not rebuild just because a small tail exceeded the inline
-query budget.
+Queries read immutable extents and the snapshot-visible linked L0 as one exact
+surface. Work hints, periodic reconciliation, and one bounded action per worker
+round control convergence without a foreground cache heuristic.
 
-The recommended automatic deployment path loads `psql_bm25s` through
+Semantic-enabled eventual indexes specialize this contract without introducing
+a side index. A writer appends exact lexical postings plus a durable
+semantic-pending mutation identity and performs no document-model inference.
+Search may be lexical-first briefly. The ordinary maintenance worker completes
+semantic postings in bounded batches, attaches each completion only to its
+exact tuple/version mutation, and then performs larger generation compaction.
+Base, pending lexical records, semantic completions, and tombstones remain one
+logical unified query surface throughout progressive convergence.
+
+The recommended automatic deployment path loads `ii42` through
 `shared_preload_libraries`. In that mode, a timer-based generic catch-up
 supervisor wakes bounded workers, each worker maintains at most one due
 index, and advisory locks prevent duplicate work on the same index.
@@ -722,12 +742,12 @@ for every small mutation.
 
 The extension exposes maintenance state and policy helpers, including:
 
-- `psql_bm25s_index_details(regclass)`
-- `psql_bm25s_index_policy_recommend(regclass, profile text)`
-- `psql_bm25s_index_refresh(regclass)`
-- `psql_bm25s_index_maintain(regclass)`
-- `psql_bm25s_index_try_maintain(regclass)`
-- `psql_bm25s_index_maintain_due(max_indexes integer DEFAULT 1)`
+- `ii42_index_details(regclass)`
+- `ii42_index_policy_recommend(regclass, profile text)`
+- `ii42_index_refresh(regclass)`
+- `ii42_index_maintain(regclass)`
+- `ii42_index_try_maintain(regclass)`
+- `ii42_index_maintain_due(max_indexes integer DEFAULT 1)`
 
 This is an explicitly database-oriented addition. The intent is to make
 index maintenance observable and tunable rather than hidden.
@@ -856,24 +876,22 @@ cost and should be stated explicitly. This is exactly why the design
 bounds deferred maintenance by policy. Exact overlays are correct, but
 they must remain bounded to stay operationally useful.
 
-#### 6.8.3 Consolidation policy as a bound
+The current page-native product path no longer executes this
+full-corpus overlay. The compacted base carries atom-oriented metadata and the
+relation-owned linked L0 carries lexical-pending, semantic-completion, and
+retirement records. Queries pin one checked root, traverse immutable posting
+cursors, and project only matching snapshot-visible L0 records without
+enumerating all base documents or building a complete delta image. The
+full-overlay implementation is retained only as a differential test oracle.
 
-The reloptions
+#### 6.8.3 Physical frontiers as the bound
 
-- `auto_rebuild_threshold`
-- `auto_rebuild_delta_bytes`
-- `auto_rebuild_churn_ratio`
-
-do not change BM25 semantics. They only bound how much deferred state
-the system is willing to absorb before consolidating. One way to read
-them mathematically is:
-
-- tuple threshold bounds $N_{\Delta}$
-- byte threshold bounds serialized deferred payload size
-- churn ratio bounds deferred state relative to the base size
-
-So the policy layer converts a potentially unbounded maintenance
-problem into a bounded optimization problem.
+V3 does not expose a rebuild threshold. Fixed page and record ceilings bound
+each active and pending linked-L0 frontier. Maintenance rotates a nonempty
+active frontier, seals the transaction-safe pending frontier, and performs at
+most one structural or semantic action per selected worker round. This turns a
+potentially unbounded maintenance problem into a bounded state machine without
+making correctness depend on operator tuning.
 
 ### 6.9 Storage overhead of exact-stats support
 
@@ -954,8 +972,8 @@ The current cross-engine benchmark authority is the refreshed PG18
 `15 x 5` BEIR matrix published on `2026-04-02`. It compares:
 
 - upstream Python `bm25s`
-- `psql_bm25s ids`
-- `psql_bm25s text[]`
+- `ii42 ids`
+- `ii42 text[]`
 - ParadeDB `pg_search`
 - TensorChord `vchord_bm25`
 
@@ -968,14 +986,14 @@ Run shape:
 - local uploaded dataset cache
 - `top_k = 1000`
 - base matrix: `2026-03-31` full `15 x 5`, one dataset-engine task per VM
-- refresh matrix: `2026-04-02` `psql_bm25s ids/text[]` rerun on the same
+- refresh matrix: `2026-04-02` `ii42 ids/text[]` rerun on the same
   GCP PG18 shape
 
 The public matrix is intentionally anchored to the pretokenized input
 paths:
 
-- `psql_bm25s ids` uses `int4[]`
-- `psql_bm25s text[]` uses `text[]`
+- `ii42 ids` uses `int4[]`
+- `ii42 text[]` uses `text[]`
 
 Scalar `text` and `varchar` source-column support is part of the
 extension design, but it is not the basis of the current cross-engine
@@ -989,7 +1007,7 @@ in:
 
 The refreshed matrix keeps `45/75` upstream / `pg_search` /
 `vchord_bm25` cells from the stable `2026-03-31` PG18 run and replaces
-`30/75` `psql_bm25s` cells with the `2026-04-02` rerun. All `75/75`
+`30/75` `ii42` cells with the `2026-04-02` rerun. All `75/75`
 dataset-engine cells matched exactly on:
 
 - `stats`
@@ -1006,7 +1024,7 @@ default reference.
 
 Current query-throughput matrix, with dataset size and QPS:
 
-| Dataset | Docs | Queries | upstream `bm25s` QPS | `psql_bm25s ids` QPS | `psql_bm25s text[]` QPS | `pg_search` QPS | `vchord_bm25` QPS |
+| Dataset | Docs | Queries | upstream `bm25s` QPS | `ii42 ids` QPS | `ii42 text[]` QPS | `pg_search` QPS | `vchord_bm25` QPS |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `arguana` | 8,674 | 1,406 | 1158.34 | 1402.63 | 1112.01 | 115.94 | 78.77 |
 | `climate-fever` | 5,416,593 | 1,535 | 3.04 | 57.78 | 50.75 | 2.84 | 5.25 |
@@ -1030,14 +1048,14 @@ Scale-versus-throughput view:
 
 Summary readout:
 
-- `psql_bm25s ids` beat upstream on `12/15` datasets and had the
+- `ii42 ids` beat upstream on `12/15` datasets and had the
   strongest median query-throughput ratio at `3.97x`.
-- `psql_bm25s text[]` also beat upstream on `11/15` datasets, with a
+- `ii42 text[]` also beat upstream on `11/15` datasets, with a
   `3.93x` median ratio and a higher build cost than `ids`.
 - `pg_search` beat upstream on `3/15` datasets and had the weakest
   suite median at `0.17x`.
 - `vchord_bm25` beat upstream on `7/15` datasets and materially
-  outperformed `pg_search`, but still trailed both `psql_bm25s` paths
+  outperformed `pg_search`, but still trailed both `ii42` paths
   on median throughput.
 
 Index construction should be read alongside query throughput, because
@@ -1047,7 +1065,7 @@ time only; it excludes query execution and orchestration overhead.
 
 Current build-time matrix:
 
-| Dataset | Docs | Queries | upstream `bm25s` build | `psql_bm25s ids` build | `psql_bm25s text[]` build | `pg_search` build | `vchord_bm25` build |
+| Dataset | Docs | Queries | upstream `bm25s` build | `ii42 ids` build | `ii42 text[]` build | `pg_search` build | `vchord_bm25` build |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `nfcorpus` | 3,633 | 3,237 | 167ms | 82ms | 113ms | 254ms | 326ms |
 | `scifact` | 5,183 | 1,109 | 224ms | 99ms | 150ms | 326ms | 449ms |
@@ -1071,9 +1089,9 @@ Scale-versus-build-time view:
 
 Build-side readout:
 
-- `psql_bm25s ids` was faster than upstream on `15/15` datasets and had
+- `ii42 ids` was faster than upstream on `15/15` datasets and had
   the strongest build-side median ratio at `0.34x` of upstream.
-- `psql_bm25s text[]` was also faster than upstream on `15/15`
+- `ii42 text[]` was also faster than upstream on `15/15`
   datasets, with a `0.56x` median build ratio.
 - `pg_search` beat upstream on `12/15` datasets and remained
   competitive on build time, even though it lagged badly on query
@@ -1085,8 +1103,8 @@ Build-side readout:
 Total build-time summary:
 
 - upstream Python `bm25s`: `848046.35 ms`
-- `psql_bm25s ids`: `262955.79 ms`
-- `psql_bm25s text[]`: `443975.35 ms`
+- `ii42 ids`: `262955.79 ms`
+- `ii42 text[]`: `443975.35 ms`
 - `pg_search`: `356944.25 ms`
 - `vchord_bm25`: `739014.63 ms`
 
@@ -1101,8 +1119,8 @@ query count can be smaller than the full query count shown in the QPS
 table.
 
 The local machine had all five comparison engines available for this
-relevance run: upstream Python `bm25s`, `psql_bm25s ids`,
-`psql_bm25s text[]`, `pg_search`, and `vchord_bm25`.
+relevance run: upstream Python `bm25s`, `ii42 ids`,
+`ii42 text[]`, `pg_search`, and `vchord_bm25`.
 
 The primary chart is an absolute-score heatmap rather than a
 dataset-scale line chart. Each cell is the metric value for one engine
@@ -1119,7 +1137,7 @@ Quality readout:
 - All five engines sit in a close relevance band on this BM25 quality
   matrix. Average `NDCG@10` ranges from `0.3976` to `0.4019` across
   the compared engines.
-- `psql_bm25s ids` and `psql_bm25s text[]` remain quality-neutral exact
+- `ii42 ids` and `ii42 text[]` remain quality-neutral exact
   PostgreSQL paths in this run. Their largest absolute metric
   difference from the Python reference implementation is below
   `0.0030`, while their engineering cost profile is covered by the QPS,
@@ -1138,11 +1156,11 @@ The present design still has boundaries.
 - Canonical exact retrieval is strongest on the explicit `rowset`
   APIs. SQL convenience layers are broader but not always equally cheap.
 - `<=>` only matches the exact BM25 ordering when PostgreSQL is
-  executing a real `psql_bm25s` index scan.
+  executing a real `ii42` index scan.
 - Post-delete cleanup still follows PostgreSQL's heap lifecycle, but
   exact corpus-statistics convergence is handled by automatic or
   explicit index maintenance. Operators should keep autovacuum and the
-  `psql_bm25s` maintenance worker path healthy rather than treating
+  `ii42` maintenance worker path healthy rather than treating
   manual `VACUUM` as the synchronization primitive.
 - The current text processing stack is practical and configurable, but
   it is not intended to replace a full external search-text ecosystem.
@@ -1154,7 +1172,7 @@ The present design still has boundaries.
 
 ## 10. Conclusion
 
-`psql_bm25s` should be understood as a PostgreSQL-native extension that
+`ii42` should be understood as a PostgreSQL-native extension that
 inherits the most important retrieval insight from `bm25s` and then
 extends it for database reality.
 
@@ -1167,7 +1185,7 @@ The main project-specific contribution is:
 - turning that retrieval model into a durable, replicated,
   SQL-addressable, and more maintainable PostgreSQL index
 
-In that sense, `psql_bm25s` is not merely a wrapper around `bm25s`.
+In that sense, `ii42` is not merely a wrapper around `bm25s`.
 It is a database-oriented system design that preserves the BM25
 contract while adding the storage, maintenance, and operational
 properties that a PostgreSQL extension must have.
@@ -1201,7 +1219,7 @@ retrieval composition.
   <https://arxiv.org/abs/2407.03618>
 - BM25S codebase:
   <https://github.com/xhluca/bm25s>
-- `psql_bm25s` project repository:
-  <https://github.com/Intelligent-Internet/psql_bm25s>
-- `psql_bm25s` performance benchmark reference:
-  <https://github.com/Intelligent-Internet/psql_bm25s/tree/main/docs/performance>
+- `ii42` source repository: this development tree; the planned public
+  repository is not yet provisioned.
+- `ii42` performance benchmark reference:
+  [Performance and Benchmarks](performance/README.md)

@@ -1,14 +1,14 @@
 # Multi-Column Fusion Indexes
 
-This page describes the current multicolumn `psql_bm25s` index feature.
+This page describes the current multicolumn `ii42` index feature.
 
-The goal is to support one BM25 index over several homogeneous
-text-like columns without turning the feature into a hidden tax on the
-existing single-column hot path.
+The goal is to support one index over several homogeneous text-like columns
+without turning the feature into a hidden tax on the existing single-column
+hot path. The fused-document shape is available for BM25 and `sae = true`.
 
 ## What This Feature Is
 
-A multicolumn fusion index lets one `psql_bm25s` index treat multiple
+A multicolumn fusion index lets one `ii42` index treat multiple
 `text[]`, `varchar[]`, `text`, or `varchar` columns as one BM25
 document.
 
@@ -22,7 +22,7 @@ CREATE TABLE docs (
 );
 
 CREATE INDEX docs_fused_bm25_idx
-    ON docs USING psql_bm25s (title_tokens, body_tokens);
+    ON docs USING ii42 (title_tokens, body_tokens);
 ```
 
 In the current implementation:
@@ -42,6 +42,36 @@ In the current implementation:
 This means the feature behaves like a single BM25 document assembled
 from multiple tokenized sources.
 
+## Semantic-Enabled Fusion
+
+Use the same column list with `sae = true`:
+
+```sql
+CREATE TABLE docs_text (
+    id bigint PRIMARY KEY,
+    title text,
+    body text
+);
+
+CREATE INDEX docs_text_semantic_idx
+    ON docs_text USING ii42 (title, body)
+    WITH (sae = true);
+```
+
+This remains one relation-owned unified posting index. Lexical processing
+fuses columns in definition order. The semantic compiler receives one model
+input: scalar text columns are joined in definition order, while token arrays
+are joined into one token stream. `NULL` columns are skipped.
+
+Applications search with the same `ii42_search(...)` call used by a
+single-column SAE index. SAE is eventual-only, and foreground writes remain
+lexical-first while shared workers complete the changed document version.
+
+By default, semantic-enabled multicolumn indexes do not preserve lexical field
+identity. Add `field_aware = true` to place each field's lexical and semantic
+atoms in separate namespaces while retaining one native scorer and lifecycle.
+Public `ii42_search(...)` supports equal or explicit whole-field weights.
+
 ## What This Feature Is Not
 
 The default multicolumn index is not a full field-aware BM25F design.
@@ -53,11 +83,11 @@ It does not keep separate:
 - per-field explain output
 - per-field query masks inside one index
 
-If you need per-field weighting or per-field retrieval semantics, use
-the stable multi-index fusion helpers documented in
-[Multi-Field Search](multi-field-search.md), or use the single-index
-field-aware mode enabled by `field_aware = true` and documented in
-[Field-Aware Indexes](field-aware-indexes.md).
+If you need field identity inside one index, use
+the single-index field-aware mode enabled by `field_aware = true` and
+documented in [Field-Aware Indexes](field-aware-indexes.md). To combine
+independent indexes with custom weights, use the public composition APIs in
+[Multi-Field Search](multi-field-search.md).
 
 ## Field-Aware Index
 
@@ -66,19 +96,32 @@ index can preserve field identity inside one BM25 payload:
 
 ```sql
 CREATE INDEX docs_field_bm25_idx
-    ON docs USING psql_bm25s (title_tokens, body_tokens)
+    ON docs USING ii42 (title_tokens, body_tokens)
     WITH (field_aware = true);
 ```
 
-This mode stores field-scoped internal tokens and can be queried with
-query-time field weights:
+The same shape supports the unified semantic index:
+
+```sql
+CREATE INDEX docs_field_semantic_idx
+    ON docs_text USING ii42 (title, body)
+    WITH (sae = true, field_aware = true);
+```
+
+Its lexical and semantic namespaces remain field-scoped. The shared runtime
+batch-encodes nonempty fields and publishes one completion for each changed
+document version.
+
+This mode stores field-scoped internal tokens. Applications query it through
+`ii42_search(...)`, which uses equal field weights by default. Applications
+can select a subset and set whole-field weights with its public overload:
 
 ```sql
 SELECT d.id, h.score
-FROM psql_bm25s_field_aware_query_tokens(
-    'docs_field_bm25_idx'::regclass,
-    ARRAY['bird'],
-    ARRAY['title_tokens', 'body_tokens'],
+FROM ii42_search(
+    'docs_field_semantic_idx'::regclass,
+    'bird migration',
+    ARRAY['title', 'body'],
     ARRAY[3.0, 1.0]::real[],
     10
 ) AS h
@@ -86,15 +129,15 @@ JOIN docs AS d ON d.ctid = h.ctid
 ORDER BY h.score DESC, d.id;
 ```
 
-For scalar text columns, `psql_bm25s_field_aware_query(...)`
-tokenizes the query text with the index text options before the
-field-aware search.
+The score is `sum(weight * (field_BM25 + field_SAE))`. Owner-only
+`ii42_field_aware_query(...)` and `ii42_field_aware_query_tokens(...)` remain
+exact-BM25 diagnostic surfaces.
 
-Generic text retrieval APIs search all indexed fields with equal weight
-on `field_aware = true` indexes for token and simple raw term queries.
-Use the field-aware APIs above when the query needs a field subset or
-custom per-field weights. Complex raw-query semantics such as phrases
-and boolean filters remain available on non-field-aware fused indexes.
+`ii42_search(...)` searches all indexed fields with equal weight on
+`field_aware = true` indexes for token and simple raw term queries. Its public
+field-aware overload can select a field subset or custom per-field weights.
+Complex raw-query semantics such as phrases and boolean filters remain
+available on non-field-aware fused indexes.
 
 This is one BM25 payload with field-scoped terms, not BM25F and not
 multiple internal sub-indexes. Combined document length
@@ -102,31 +145,35 @@ normalization still applies.
 
 ## Current Query Surface
 
-Recommended APIs for multicolumn fusion indexes:
+The explicit-hit API for multicolumn fusion indexes is:
 
-- `psql_bm25s_query_tokens(...)`
-- `psql_bm25s_query(...)`
-- prepared-query helpers built on the same regclass retrieval path
+- `ii42_search(...)`
 
-Example token query:
+An SAE-enabled multicolumn index also supports planner-native
+`ORDER BY ii42_search(...) DESC LIMIT k`. BM25 fusion indexes retain the explicit
+hit route because the existing ordinary BM25 ordering operators are
+single-column surfaces.
+
+Example application query:
 
 ```sql
 SELECT d.id, h.score
-FROM psql_bm25s_query_tokens(
+FROM ii42_search(
     'docs_fused_bm25_idx'::regclass,
-    ARRAY['cat', 'bird'],
-    10,
-    NULL
+    'cat bird',
+    10
 ) AS h
 JOIN docs AS d ON d.ctid = h.ctid
 ORDER BY h.score DESC, d.id;
 ```
 
-Example raw query:
+Owner-only exact diagnostics may additionally use `ii42_query_tokens(...)`,
+`ii42_query(...)`, and prepared-query helpers built on the same regclass
+retrieval path. For example:
 
 ```sql
 SELECT d.id, h.score
-FROM psql_bm25s_query(
+FROM ii42_query(
     'docs_fused_bm25_idx'::regclass,
     'cat AND bird',
     10,
@@ -156,22 +203,20 @@ Reason:
 
 So the practical rule is:
 
-- use direct regclass retrieval APIs for multicolumn fusion indexes
+- use `ii42_search(...)` for multicolumn fusion indexes
 - use operator scans on single-column indexes
-- on `field_aware = true` multicolumn indexes, generic direct APIs
-  search all fields with equal weight for token and simple raw term
-  queries
-- use `psql_bm25s_field_aware_query_tokens(...)` or
-  `psql_bm25s_field_aware_query(...)` when a `field_aware = true`
-  query needs custom field weights or a field subset
+- on `field_aware = true` multicolumn indexes, `ii42_search(...)` searches all
+  fields with equal weight for token and simple raw term queries
+- use the public field-aware `ii42_search(...)` overload for custom whole-field
+  weights or a field subset
 
 ## Build And Refresh Semantics
 
 The fused token stream is materialized during:
 
 - initial index build
-- auto-maintain delta recording
-- index refresh / reindex
+- foreground mutation into the relation-owned linked L0
+- explicit `REINDEX`
 
 That keeps the storage format aligned with the existing single-column
 core design. The current implementation does not introduce a second
@@ -226,14 +271,15 @@ Do not use the default fused-document multicolumn index when:
 - you need field-isolated phrase semantics
 - you want SQL operator scans over the same index
 
-For the exact reference model, keep separate single-column indexes and
-use:
+To compose separate single-column indexes, use the public product APIs:
 
-- `psql_bm25s_fusion_query_weighted(...)`
-- `psql_bm25s_fusion_query_fields(...)`
-- `psql_bm25s_fusion_query(...)`
+- `ii42_fusion_query_weighted(...)`
+- `ii42_fusion_query_fields(...)`
+- `ii42_fusion_query(...)`
 
-If one index object is more important than BM25F-style field
-normalization, use `field_aware = true` and the field-aware
-helpers instead. See [Multi-Field Search](multi-field-search.md) and
+For the lowest-overhead route, use one multicolumn index and
+`ii42_search(...)`. If field identity is more important than BM25F-style field
+normalization, use `field_aware = true`; the public field-aware overload can
+select fields and apply custom whole-field weights.
+See [Multi-Field Search](multi-field-search.md) and
 [Field-Aware Indexes](field-aware-indexes.md).

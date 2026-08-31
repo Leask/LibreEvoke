@@ -1,0 +1,238 @@
+# Maintenance Lifecycle
+
+Every II-42 index has one relation-owned search and mutation authority. BM25
+and semantic-enabled indexes share the same page-native root, linked L0,
+maintenance selector, COW publication, and reclamation rules.
+
+## Durable Invariants
+
+- One checked metapage selects one COW manifest root.
+- Immutable extents, folds, document versions, and linked L0 are relation pages
+  covered by WAL.
+- Lexical and semantic postings share one atom namespace and publication
+  boundary.
+- Query backends read the checked root and snapshot-visible L0 through
+  PostgreSQL shared buffers.
+- Warm markers and HOT_FOLD are disposable acceleration, never authority.
+- Routine maintenance is bounded and never scans the complete source corpus.
+- Only `CREATE INDEX`, explicit `REINDEX`, or an explicit repair rebuild
+  derives all live rows.
+
+Unsafe or incompatible work retries or fails closed. It never publishes a
+partial root or falls back to another storage layout.
+
+## Foreground Mutation
+
+Committed automatic-policy changes append ordered records to linked L0 under
+the same root authority.
+
+For BM25, records carry exact lexical change state required by the selected
+consistency policy. For semantic-enabled indexes, a new version carries exact
+lexical state and semantic-pending identity. Foreground DML performs no model
+inference.
+
+Transaction abort, savepoint rollback, and prepared-transaction rollback leave
+no visible mutation. Commit makes the new version visible under PostgreSQL
+MVCC. Later maintenance consumes each eligible record exactly once.
+
+## Semantic Completion
+
+Shared workers select bounded semantic-pending document versions, encode their
+source text, and append matching completion records. Before append and before
+root publication, the worker revalidates:
+
+- the current document/version identity;
+- the captured root and linked-L0 frontier;
+- the model checkout and runtime-contract signature;
+- retirement or supersession state.
+
+Stale model output is discarded and retried; it cannot attach to a reused
+document slot. Repeated row-local failures enter bounded quarantine while the
+row remains lexical-searchable and status remains non-converged.
+
+## Bounded Maintenance Selector
+
+One maintenance attempt chooses at most one action:
+
+1. satisfy query-visibility obligations;
+2. complete one eligible semantic batch;
+3. seal one eligible linked-L0 interval;
+4. compact one bounded extent set;
+5. build or advance one term-local fold;
+6. reclaim retired objects after reader fencing.
+
+The selector applies urgent state and database-local fairness without creating
+separate per-feature schedulers. Worker hints accelerate discovery; periodic
+catalog reconciliation guarantees eventual rediscovery after restart or lost
+hints.
+
+## COW Publication
+
+Maintenance captures a root and eligible frontier, builds immutable descendants
+outside current authority, validates their complete closure, and publishes one
+small WAL-logged metapage switch.
+
+- A crash before the switch leaves the old root authoritative.
+- A crash after the switch exposes the complete descendant.
+- Readers that pinned the old root keep it until query completion.
+- Commits after the captured frontier stay in linked L0 for a later attempt.
+- A changed root or busy non-blocking fence turns the action into retryable
+  work, not mixed-root publication.
+
+## Compaction And Fold
+
+Sealing turns a complete L0 interval into immutable posting extents. Compaction
+merges selected extents under fixed input bounds. Term-local fold produces an
+exact contiguous read shape for hot or structurally expensive terms.
+
+Folds are derived from durable posting state. A valid fold and its uncovered
+tail return exactly the same scores as the fragmented representation. Losing a
+fold changes read cost only; it does not require repair.
+
+The optional HOT_FOLD projection is a volatile residency of the durable fold.
+It follows the same exactness rule.
+
+## `VACUUM` And Reclamation
+
+Heap MVCC hides superseded and deleted rows immediately. PostgreSQL `VACUUM`
+later supplies exact dead-TID decisions to the access method. II-42 records
+logical retirement in the same document COW and posting lifecycle.
+
+PostgreSQL may skip an index access method during `VACUUM` when
+`INDEX_CLEANUP AUTO` decides cleanup is not yet worthwhile. Query visibility
+remains correct through heap MVCC, but exact retirement statistics and physical
+page reuse then wait for a later cleanup pass. Operations and qualification
+that require immediate retirement convergence must use
+`VACUUM (INDEX_CLEANUP ON)`; routine autovacuum may remain adaptive.
+
+Logical retirement and physical page reuse are separate:
+
+- a retired document stops contributing to current search/statistics after the
+  retirement publication;
+- old pages remain protected while any reader can still reference them;
+- reuse requires a non-blocking reader fence and exact root revalidation;
+- if the fence is busy, maintenance defers reuse or allocates append-only pages.
+
+Reclamation becomes due when either 16 retired ranges accumulate or their
+combined size reaches 8,192 blocks (64 MiB at the standard block size). One
+maintenance action returns at most 8,192 blocks to the FSM. This bounds the
+short reader-fence interval while a large accelerator replacement converges
+over repeated actions instead of monopolizing shared buffers. Pure reclamation
+successors inherit a still-current accelerator by authority checksum, so page
+reuse cannot force queries back to the exact full-posting route. A small final
+manifest range remains below both thresholds.
+
+Because pure reclamation changes only page ownership, not the reachable
+posting or document-length authority, publication rekeys root-independent
+shared entries such as document lengths, validation state, hot folds, and the
+warm marker while the reader fence is held. The pointer-free resident fold
+embeds the exact root identity, so it is retired and rebuilt for the successor
+generation by the normal auto-preload path rather than being relabelled.
+Ordinary mutation, compaction, and accelerator publication still invalidate
+obsolete preload generations. Large indexes therefore avoid a second
+document-length cold load after every bounded reclaim action without allowing
+diagnostics and query-side root validation to disagree.
+
+No query or maintenance path allocates a corpus-sized deleted-row bitmap.
+
+## Build And Repair
+
+Explicit `CREATE INDEX` and `REINDEX` are controlled whole-corpus operations.
+They select a standard, compact, spill, or semantic-stream builder according to
+input shape and memory admission. Temporary-file-backed builders keep large
+posting streams bounded.
+
+Automatic maintenance does not enter this ladder for ordinary convergence. If
+an automatic rebuild-like action exceeds
+`ii42.maintenance_rebuild_memory_budget`, it preserves the readable root and
+reports a blocker instead of forcing host swap.
+
+The semantic query accelerator is disposable derived data, not another
+mutation lifecycle. A worker may publish it only after lexical and semantic
+segments have converged and L0 is empty. Publication reads existing completed
+postings and never reruns the encoder. The worker estimates document metadata,
+vocabulary selection, largest-term, bounded tuplesort, and publication
+workspace before streaming the sealed root. It reads one term at a time and
+spills the document transpose to PostgreSQL temporary files, so total corpus
+posting bytes are not resident. If the estimate exceeds the same maintenance
+budget it reports `accelerator_memory_budget` or
+`accelerator_scope_memory_budget`, leaves the exact root queryable, and relies on
+normal periodic reconciliation rather than an immediate retry loop. Any root
+mutation clears the accelerator reference atomically. Later convergence may
+derive a replacement for the new root.
+
+The accelerator directory records a builder-policy identity and its retained-
+document bound. Current policy 7 uses directory v10, signed-int8
+forward/transpose format v6, and same-root scope v6 metadata when scope columns
+are declared. It keeps at most 64 seed documents per selected term. The default
+query path uses a `0.7` cluster heap factor, `64x` candidate headroom, bounded
+residual candidates, and cross-term residual accumulation before direct-row
+scoring.
+This is a bounded candidate surface, not a copy of each source posting list.
+A missing or older identity is reported as `stale_policy`, is excluded from
+approximate execution, and is replaced by the same worker path.
+The old directory and children enter the normal manifest retirement inventory
+after replacement. If a fragmented legacy artifact
+cannot fit in that bounded inventory, publication briefly takes the existing
+reader fence and transfers its old page ranges through the normal FSM handoff.
+Small and current artifacts stay on the ordinary lock-light path. Initial
+`CREATE INDEX` and `REINDEX` publish only the exact root; they do not retain
+corpus-sized build sources to construct this disposable artifact
+synchronously.
+
+Cross-term accumulation uses a dense float workspace and is admitted only
+inside the 64 MiB query working-set bound (about 16.8 million document slots).
+Larger roots or allocation failure automatically use the exact packed scorer.
+The bounded summary, graph, sketch, DF-pruning, and semantic-error-budget
+variants remain diagnostics because their row-level loss has not passed the
+product gate; they are not silently stacked into the default route.
+
+## Restart And Replication
+
+WAL carries relation pages and root publication. Restart rebuilds disposable
+worker and residency state from the checked root.
+
+Physical standbys query replayed page-native roots and may prewarm relation
+pages. They do not perform primary-side durable maintenance while in recovery.
+Promotion resumes normal maintenance from the replayed root and linked L0.
+
+Logical replication copies table rows, not index relations. Build the II-42
+index independently on the subscriber.
+
+## Operator Surface
+
+```sql
+SELECT ii42_index_status('docs_search_idx'::regclass);
+SELECT * FROM ii42_index_details('docs_search_idx'::regclass);
+SELECT ii42_index_try_maintain('docs_search_idx'::regclass);
+SELECT ii42_index_maintain('docs_search_idx'::regclass);
+SELECT * FROM ii42_index_maintain_due(2);
+SELECT ii42_index_drop('docs_search_idx'::regclass);
+```
+
+Use `try_maintain` for unattended work and `maintain` when waiting is allowed.
+The built-in worker already handles automatic policies; an external scheduler
+is optional.
+
+`ii42_index_status(...)` is safe for routine readiness polling and does not walk
+the full relation. Storage qualification uses the extension-owner-only
+`ii42_index_generation_audit_internal(...)` explicitly; its cost is
+proportional to index size and it should not be placed in dashboards or health
+checks.
+
+## Qualification
+
+Release gates cover:
+
+- exact rows, scores, and order against an independent page-native oracle;
+- commit, abort, savepoint, two-phase commit, old snapshot, and TID reuse;
+- semantic completion, quarantine, retry, and supersession;
+- crash/cancel before and after root publication;
+- concurrent reader, writer, maintenance, `VACUUM`, and DDL activity;
+- page retirement, reader fencing, reuse, and fixed-live-set storage plateau;
+- restart, physical replication, standby prewarm, and promotion;
+- bounded backend memory and worker-owned model sessions;
+- BM25 exactness and performance with semantic mode disabled.
+
+See [Index Policy](index-policy.md), [Shared Runtime And Residency](shared-runtime-and-residency.md),
+and [Testing And Validation](testing-and-validation.md).

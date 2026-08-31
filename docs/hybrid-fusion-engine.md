@@ -1,5 +1,9 @@
 # Hybrid Fusion Engine
 
+The public hybrid fusion engine is a composition layer above independent
+retrieval sources. Applications use `ii42_search(...)` for each II-42 source
+and use this engine only when they intentionally combine sources.
+
 The hybrid fusion engine is the implementation layer behind
 [Hybrid Vector/BM25 Search](hybrid-search.md). It lets PostgreSQL combine
 lexical BM25 candidates, vector candidates, and other ranked candidate sources
@@ -8,25 +12,25 @@ into one weighted top-k result set.
 The feature is intentionally a late-fusion layer. Each retrieval source keeps
 its own best access path:
 
-- `psql_bm25s` indexes produce BM25 candidates.
+- `ii42` indexes produce BM25 candidates.
 - Vector extensions such as `pgvector` or VectorChord produce vector
   candidates.
 - Ordinary SQL can produce any additional ranked candidate source.
 
-`psql_bm25s` only owns the final candidate normalization, weighting,
+`ii42` only owns the final candidate normalization, weighting,
 de-duplication, fusion, and ordering step.
 
 ## What Is Complete
 
-The current implementation includes the pieces needed for production-style
-hybrid ranking experiments inside PostgreSQL:
+The current implementation includes the pieces needed for hybrid ranking
+inside PostgreSQL:
 
-- A generic candidate type, `psql_bm25s_result_hybrid_candidate`.
-- A generic hit type, `psql_bm25s_result_hybrid_hit`.
+- A generic candidate type, `ii42_result_hybrid_candidate`.
+- A generic hit type, `ii42_result_hybrid_hit`.
 - BM25 candidate constructors and a direct BM25 index adapter.
 - Vector candidate constructors that accept ordinary SQL distances.
 - A public C-backed fusion function,
-  `psql_bm25s_hybrid_fuse_candidates(...)`.
+  `ii42_hybrid_fuse_candidates(...)`.
 - Reciprocal-rank fusion through `fusion => 'rrf'`.
 - Weighted score fusion through `fusion => 'score'`.
 - Explicit normalizers: `identity`, `negative_distance`,
@@ -34,8 +38,8 @@ hybrid ranking experiments inside PostgreSQL:
 - Per-result debug arrays for source names, raw values, normalized scores,
   weighted scores, and source ranks.
 - Regression coverage that does not require a vector extension.
-- A non-`public` schema smoke test, including the `0.2.0` to current-version
-  upgrade path.
+- A non-`public` schema smoke test for fresh installation and schema-safe
+  helper resolution.
 - A local benchmark that compares the C fast path with the SQL reference.
 
 The core extension has no hard dependency on `pgvector`, VectorChord, or any
@@ -44,11 +48,11 @@ just SQL that emits hybrid candidates.
 
 ## Execution Model
 
-The public fusion function accepts an array of candidate rows:
+The fusion function accepts an array of candidate rows:
 
 ```sql
-psql_bm25s_hybrid_fuse_candidates(
-    candidates psql_bm25s_result_hybrid_candidate[],
+ii42_hybrid_fuse_candidates(
+    candidates ii42_result_hybrid_candidate[],
     k integer,
     fusion text DEFAULT 'rrf',
     rrf_k real DEFAULT 60,
@@ -118,14 +122,14 @@ Degenerate cases are explicit:
 - Zero-variance `zscore` sources normalize to `0.0`.
 - NULL, NaN, and infinite raw values are ignored.
 
-## Recommended Query Shape
+## Product Query Shape
 
 For RAG-style search with SQL filters, keep retrieval source ownership clear:
 
 ```sql
 WITH title_candidates AS (
     SELECT c
-    FROM psql_bm25s_hybrid_bm25_candidates(
+    FROM ii42_hybrid_bm25_candidates(
         'title',
         'docs_title_bm25_idx'::regclass,
         'how to use a computer',
@@ -134,7 +138,7 @@ WITH title_candidates AS (
     ) AS c
 ),
 vector_candidates AS (
-    SELECT psql_bm25s_hybrid_vector_candidate(
+    SELECT ii42_hybrid_vector_candidate(
         'embedding',
         d.ctid,
         (d.embedding <-> '[0.1,0.2,0.3]'::vector)::real,
@@ -152,7 +156,7 @@ vector_candidates AS (
 ),
 hybrid_hits AS (
     SELECT *
-    FROM psql_bm25s_hybrid_fuse_candidates(
+    FROM ii42_hybrid_fuse_candidates(
         ARRAY(
             SELECT c FROM title_candidates
             UNION ALL
@@ -190,12 +194,12 @@ avoids building one large composite array before fusion.
 See [Hybrid Fusion Benchmark](performance/reports/hybrid-fusion-benchmark.md)
 for measured results.
 
-## Operational Guidance
+## Usage Guidance
 
-Use the public C-backed function in application queries:
+Applications may use the C-backed function directly:
 
 ```sql
-psql_bm25s_hybrid_fuse_candidates(...)
+ii42_hybrid_fuse_candidates(...)
 ```
 
 Recommended defaults:
@@ -204,7 +208,7 @@ Recommended defaults:
 - Start with weights that express source importance, not raw score scale.
 - Use `score` only after selecting and benchmarking a normalizer.
 - Keep vector retrieval in the vector extension's own indexed SQL path.
-- Keep BM25 retrieval in `psql_bm25s` candidate helpers.
+- Keep BM25 retrieval in `ii42` candidate helpers.
 - Use the debug arrays to inspect why a document won.
 
 ## Validation
@@ -218,7 +222,7 @@ Current validation covers:
 - BM25 adapter output
 - C fast path versus SQL reference comparison
 - schema-qualified extension usage
-- upgrade from `0.2.0` to the current extension version
+- fresh installation in both `public` and non-`public` schemas
 - local C-versus-SQL benchmark results
 
 See also:
