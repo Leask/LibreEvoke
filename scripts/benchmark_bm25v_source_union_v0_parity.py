@@ -102,6 +102,16 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        '--fixture-root',
+        type=Path,
+        default=None,
+        help=(
+            'Use an existing fixture export root instead of exporting from '
+            'the PostgreSQL full store. The directory must contain '
+            'beir-<dataset>-snowflake-256/{docs,queries}.jsonl.'
+        ),
+    )
+    parser.add_argument(
         '--admin-dsn',
         default='dbname=postgres',
         help='Admin DSN passed to benchmark_bm25v_postgres_segment.py.',
@@ -316,6 +326,14 @@ def artifact_dir_for_args(args: argparse.Namespace) -> Path:
 
 
 def export_fixture(args: argparse.Namespace, work_root: Path) -> Path:
+    if args.fixture_root is not None:
+        fixture_root = args.fixture_root
+        if not fixture_root.is_absolute():
+            fixture_root = REPO_ROOT / fixture_root
+        if not fixture_root.exists():
+            raise FileNotFoundError(f'fixture root does not exist: {fixture_root}')
+        return fixture_root
+
     export_root = work_root / 'fixtures'
     command = [
         sys.executable,
@@ -1038,6 +1056,7 @@ def run_parameters(args: argparse.Namespace) -> dict[str, Any]:
         'full_vector_rerank': not args.no_full_vector_rerank,
         'rq_affine': not args.no_rq_affine,
         'affine_quant_bits': args.affine_quant_bits,
+        'fixture_root': str(args.fixture_root) if args.fixture_root else None,
     }
 
 

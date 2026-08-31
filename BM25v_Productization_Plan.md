@@ -727,6 +727,9 @@ Validation rule:
 - local table-builder smoke after lifecycle/API changes;
 - storage safety smokes after generation-layout or publish changes;
 - q100 wrapper parity before q300 when query execution changes;
+- q300 parity on a development machine must run one dataset at a time through
+  `scripts/run_bm25v_q300_safe.sh`; do not restart multi-shard tmux runs on
+  an interactive workstation;
 - BM25 main 10-run regression after any C/SQL/AM change.
 
 Do not restart broad Deep Fusion, frontier, fixed-window scheduler, or ANN
