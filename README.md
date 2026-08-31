@@ -16,8 +16,8 @@ Both modes use the same index and lifecycle APIs. BM25 keeps its ordinary
 PostgreSQL operator/index-scan surface. Semantic applications use one
 `ii42_search(...)` family: two- and four-argument scalar overloads mark natural
 ranked SQL, while overloads with an explicit `k` return hit rows. Both modes use
-`ii42_index_status(...)`, the `ii42_index_maintain*` functions, and
-`ii42_index_drop(...)`.
+`ii42_index_status(...)` and the `ii42_index_maintain*` functions. Index removal
+follows the ordinary PostgreSQL lifecycle.
 
 ## Product Shape
 
@@ -255,7 +255,6 @@ runtime, model, field, filter, preload, and lifecycle configuration.
 | Maintain | `ii42_index_maintain(index)` |
 | Non-blocking maintain | `ii42_index_try_maintain(index)` |
 | Maintain due indexes | `ii42_index_maintain_due(max_indexes)` |
-| Drop | `ii42_index_drop(index)` |
 | Compose II-42 indexes | `ii42_fusion_query(...)` |
 | Compose II-42 and vector candidates | `ii42_hybrid_fuse_candidates(...)` |
 
@@ -283,7 +282,7 @@ Use:
 ```sql
 SELECT ii42_index_status('docs_body_idx'::regclass);
 SELECT ii42_index_maintain('docs_body_idx'::regclass);
-SELECT ii42_index_drop('docs_body_idx'::regclass);
+DROP INDEX docs_body_idx;
 ```
 
 ## Current Boundaries

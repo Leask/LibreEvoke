@@ -6419,7 +6419,6 @@ def check_product_docs(errors: list[str]) -> None:
     required = (
         'ii42_search',
         'ii42_index_status',
-        'ii42_index_drop',
     )
     for relative in PRODUCT_DOCS:
         path = REPO_ROOT / relative
