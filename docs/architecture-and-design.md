@@ -9,7 +9,7 @@ does not split those modes into separate services, indexes, or APIs.
 | Concern | BM25 | `sae = true` |
 | --- | --- | --- |
 | Access method | `USING ii42` | `USING ii42` |
-| Application search | `ii42_search(...)` | `ii42_search(...)` |
+| Application search | `ii42_query(...)` | `ii42_query(...)` |
 | Durable authority | Index relation | Index relation |
 | Scoring input | Lexical terms | Lexical and semantic atoms |
 | Mutation policy | Realtime, eventual, manual | Eventual-only |
@@ -124,7 +124,7 @@ Routine maintenance is incremental. Whole-corpus derivation belongs to
 
 ## Query Lifecycle
 
-`ii42_search(...)`:
+`ii42_query(...)`:
 
 1. verifies access to the indexed table and rejects unsupported RLS or
    partitioned-parent shapes;
@@ -184,8 +184,8 @@ state in an application backend.
 
 The product surface is intentionally narrow:
 
-- scalar `ii42_search(...)` for planner-native semantic table retrieval and
-  `ii42_search(..., k, ...)` for explicit hit retrieval;
+- scalar `ii42_query(...)` for planner-native semantic table retrieval and
+  `ii42_query(..., k, ...)` for explicit hit retrieval;
 - `ii42_index_options(...)` and `ii42_index_status(...)` for configuration and
   readiness;
 - `ii42_index_maintain(...)`, `ii42_index_try_maintain(...)`, and

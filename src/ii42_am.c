@@ -501,18 +501,18 @@ typedef struct ii42_am_payload
 
 typedef struct ii42_am_search_state_owner ii42_am_search_state_owner;
 
-typedef struct ii42_search_state
+typedef struct ii42_query_state
 {
     ItemPointerData *tids;
     ii42_topk_result topk;
     size_t pos;
     ii42_am_search_state_owner *cleanup_owner;
-} ii42_search_state;
+} ii42_query_state;
 
 struct ii42_am_search_state_owner
 {
     MemoryContextCallback callback;
-    ii42_search_state *state;
+    ii42_query_state *state;
 };
 
 typedef struct ii42_am_vocab_item
@@ -615,7 +615,7 @@ typedef enum ii42_am_search_workspace_kind
 typedef struct ii42_am_search_prepare_cleanup
 {
     ii42_am_cache_entry *entry;
-    ii42_search_state *state;
+    ii42_query_state *state;
     ii42_topk_result ranked;
     ii42_am_visibility_ctx visibility;
     void *native[II42_AM_SEARCH_NATIVE_SLOTS];
@@ -767,7 +767,7 @@ struct ii42_am_scan_opaque
     bool heap_relation_owned;
     ii42_am_visibility_ctx visibility;
     ii42_topk_result ranked;
-    ii42_search_state page_native_state;
+    ii42_query_state page_native_state;
     ii42_segment_read_root page_native_root;
     ii42_query verify_query;
     uint32_t *deferred_candidate_ids;
@@ -878,7 +878,7 @@ static void ii42_am_prepare_page_native_search_state(
     size_t query_len,
     bool numeric_source,
     size_t requested_k,
-    ii42_search_state *state_out,
+    ii42_query_state *state_out,
     ii42_am_page_native_search_trace *trace_out
 );
 static void ii42_am_semantic_query_trace_reset(void);
@@ -989,7 +989,7 @@ static void ii42_am_prepare_page_native_search_state_at_root(
     Snapshot visibility_snapshot,
     const ii42_segment_read_root *fixed_root,
     ii42_segment_read_root *used_root_out,
-    ii42_search_state *state_out,
+    ii42_query_state *state_out,
     ii42_am_page_native_search_trace *trace_out
 );
 static void ii42_am_require_bounded_bm25_snapshot(
@@ -1015,7 +1015,7 @@ static void ii42_am_prepare_page_native_filtered_search_state_at_root(
     Snapshot visibility_snapshot,
     const ii42_segment_read_root *fixed_root,
     ii42_segment_read_root *used_root_out,
-    ii42_search_state *state_out,
+    ii42_query_state *state_out,
     ii42_am_page_native_search_trace *trace_out
 );
 static bool ii42_am_try_shared_hot_fold_search(
@@ -1026,7 +1026,7 @@ static bool ii42_am_try_shared_hot_fold_search(
     uint32 term_id,
     size_t requested_k,
     Snapshot visibility_snapshot,
-    ii42_search_state *state_out,
+    ii42_query_state *state_out,
     ii42_am_page_native_search_trace *trace_out
 );
 static bool ii42_am_try_shared_resident_fold_search(
@@ -1042,7 +1042,7 @@ static bool ii42_am_try_shared_resident_fold_search(
     bool numeric_source,
     size_t requested_k,
     Snapshot visibility_snapshot,
-    ii42_search_state *state_out,
+    ii42_query_state *state_out,
     ii42_am_page_native_search_trace *trace_out
 );
 static bool ii42_am_rebuild_document_tie_break_order(
@@ -1075,7 +1075,7 @@ static void ii42_am_prepare_page_native_verified_query_search_state(
     const ii42_query *query,
     size_t requested_k,
     Snapshot snapshot,
-    ii42_search_state *state_out,
+    ii42_query_state *state_out,
     ii42_am_page_native_search_trace *trace_out
 );
 static void ii42_am_init_ranked_from_doc_ids(
@@ -1117,7 +1117,7 @@ static void ii42_am_prepare_phrase_query_search_state(
     const ii42_am_query_plan *plan,
     ArrayType *weight_mask_array,
     size_t requested_k,
-    ii42_search_state *state_out
+    ii42_query_state *state_out
 );
 static void ii42_am_prepare_verified_query_search_state(
     ii42_am_cache_entry *entry,
@@ -1128,7 +1128,7 @@ static void ii42_am_prepare_verified_query_search_state(
     size_t query_len,
     ArrayType *weight_mask_array,
     size_t requested_k,
-    ii42_search_state *state_out
+    ii42_query_state *state_out
 );
 static void ii42_am_prepare_verified_query_search_state_with_candidates(
     ii42_am_cache_entry *entry,
@@ -1141,7 +1141,7 @@ static void ii42_am_prepare_verified_query_search_state_with_candidates(
     size_t query_len,
     ArrayType *weight_mask_array,
     size_t requested_k,
-    ii42_search_state *state_out
+    ii42_query_state *state_out
 );
 static void ii42_am_prepare_tokens_search_state(
     ii42_am_cache_entry *entry,
@@ -1152,7 +1152,7 @@ static void ii42_am_prepare_tokens_search_state(
     ArrayType *weight_mask,
     size_t requested_k,
     bool observe_posting_heat,
-    ii42_search_state *state_out
+    ii42_query_state *state_out
 );
 static void ii42_am_prepare_field_tokens_search_state(
     ii42_am_cache_entry *entry,
@@ -1165,7 +1165,7 @@ static void ii42_am_prepare_field_tokens_search_state(
     size_t num_fields,
     ArrayType *weight_mask,
     size_t requested_k,
-    ii42_search_state *state_out
+    ii42_query_state *state_out
 );
 static void ii42_am_prepare_raw_query_search_state_with_options(
     ii42_am_cache_entry *entry,
@@ -1176,7 +1176,7 @@ static void ii42_am_prepare_raw_query_search_state_with_options(
     ArrayType *weight_mask,
     size_t requested_k,
     bool observe_posting_heat,
-    ii42_search_state *state_out
+    ii42_query_state *state_out
 );
 static void ii42_am_init_ranked_storage(
     size_t candidate_len,
@@ -1910,7 +1910,7 @@ ii42_am_cache_shmem_exit(int code, Datum arg)
 }
 
 static void
-ii42_am_search_state_reset(ii42_search_state *state)
+ii42_am_search_state_reset(ii42_query_state *state)
 {
     if (state == NULL)
     {
@@ -1942,7 +1942,7 @@ ii42_am_search_state_context_reset(void *arg)
 static void
 ii42_am_search_state_register_cleanup(
     MemoryContext context,
-    ii42_search_state *state
+    ii42_query_state *state
 )
 {
     ii42_am_search_state_owner *owner;
@@ -1956,7 +1956,7 @@ ii42_am_search_state_register_cleanup(
 }
 
 static void
-ii42_am_search_state_finish(ii42_search_state *state)
+ii42_am_search_state_finish(ii42_query_state *state)
 {
     ii42_am_search_state_owner *owner;
 
@@ -19566,7 +19566,7 @@ ii42_am_require_exact_bm25_index_at_meta(
                 "The index stores one unified posting payload, not a duplicate "
                 "exact-BM25 payload."
             ),
-            errhint("Use ii42_search(index_name, query_text, k).")
+            errhint("Use ii42_query(index_name, query_text, k).")
         )
     );
 }
@@ -24758,7 +24758,7 @@ ii42_am_collect_visible_hits(
     const ii42_topk_result *ranked,
     size_t requested_k,
     ii42_am_visibility_ctx *visibility,
-    ii42_search_state *state_out
+    ii42_query_state *state_out
 )
 {
     size_t i;
@@ -24902,7 +24902,7 @@ ii42_am_cache_ensure_candidate_workspace(
 static void
 ii42_am_init_search_result(
     size_t requested_k,
-    ii42_search_state *state_out
+    ii42_query_state *state_out
 )
 {
     memset(state_out, 0, sizeof(*state_out));
@@ -24923,7 +24923,7 @@ ii42_am_init_search_result(
 
 static void
 ii42_am_append_search_hit(
-    ii42_search_state *state,
+    ii42_query_state *state,
     size_t pos,
     const ItemPointerData *tid,
     uint32_t doc_id,
@@ -24964,7 +24964,7 @@ ii42_am_append_visible_ranked_hits(
     const ii42_topk_result *ranked,
     size_t wanted_k,
     ii42_am_visibility_ctx *visibility,
-    ii42_search_state *state_out
+    ii42_query_state *state_out
 )
 {
     size_t visible = 0;
@@ -25667,7 +25667,7 @@ ii42_am_append_visible_zero_score_hits(
     ii42_am_cache_entry *entry,
     size_t wanted_k,
     ii42_am_visibility_ctx *visibility,
-    ii42_search_state *state_out
+    ii42_query_state *state_out
 )
 {
     const uint64 *tie_break_keys =
@@ -26167,7 +26167,7 @@ ii42_am_prepare_search_state_unsigned_sparse(
     size_t query_len,
     const float *weight_mask,
     size_t requested_k,
-    ii42_search_state *state_out
+    ii42_query_state *state_out
 )
 {
     ii42_am_search_prepare_cleanup *cleanup;
@@ -26544,9 +26544,8 @@ ii42_am_scan_init(IndexScanDesc scan, ii42_am_scan_opaque *opaque)
             (
                 errmsg("ii42 operator scans do not support multicolumn fusion indexes"),
                 errhint(
-                    "Use direct regclass retrieval helpers; for field_aware "
-                    "indexes use ii42_field_aware_query_tokens() or "
-                    "ii42_field_aware_query()."
+                    "Use ii42_query() with explicit field names for "
+                    "field-aware weighted retrieval."
                 )
             )
         );
@@ -27138,7 +27137,7 @@ ii42_am_prepare_segment_blockmax_search_state(
     size_t query_len,
     size_t requested_k,
     bool observe_posting_heat,
-    ii42_search_state *state_out
+    ii42_query_state *state_out
 )
 {
     ii42_am_search_prepare_cleanup *cleanup;
@@ -27342,7 +27341,7 @@ ii42_am_prepare_search_state(
     ArrayType *weight_mask_array,
     size_t requested_k,
     bool observe_posting_heat,
-    ii42_search_state *state_out
+    ii42_query_state *state_out
 )
 {
     ii42_am_search_prepare_cleanup *cleanup;
@@ -27506,7 +27505,7 @@ ii42_am_prepare_search_state(
 
 typedef struct ii42_am_delta_merge_cleanup
 {
-    ii42_search_state state;
+    ii42_query_state state;
     ii42_am_tombstone_view tombstones;
 } ii42_am_delta_merge_cleanup;
 
@@ -27522,7 +27521,7 @@ ii42_am_prepare_field_tokens_search_state(
     size_t num_fields,
     ArrayType *weight_mask_array,
     size_t requested_k,
-    ii42_search_state *state_out
+    ii42_query_state *state_out
 )
 {
     ii42_am_search_prepare_cleanup *cleanup;
@@ -27734,7 +27733,7 @@ ii42_am_prepare_tokens_search_state(
     ArrayType *weight_mask,
     size_t requested_k,
     bool observe_posting_heat,
-    ii42_search_state *state_out
+    ii42_query_state *state_out
 )
 {
     uint32_t *query_ids = NULL;
@@ -29590,7 +29589,7 @@ ii42_am_prepare_filtered_query_search_state(
     const ii42_am_query_plan *plan,
     ArrayType *weight_mask_array,
     size_t requested_k,
-    ii42_search_state *state_out
+    ii42_query_state *state_out
 )
 {
     ii42_am_search_prepare_cleanup *cleanup;
@@ -29731,7 +29730,7 @@ typedef struct ii42_am_raw_query_cleanup
     char **query_tokens;
     uint32_t *query_ids;
     uint32_t *candidate_ids;
-    ii42_search_state *state;
+    ii42_query_state *state;
 } ii42_am_raw_query_cleanup;
 
 static void
@@ -29769,7 +29768,7 @@ ii42_am_prepare_raw_query_search_state_with_options(
     ArrayType *weight_mask,
     size_t requested_k,
     bool observe_posting_heat,
-    ii42_search_state *state_out
+    ii42_query_state *state_out
 )
 {
     ii42_am_raw_query_cleanup *cleanup;
@@ -29810,8 +29809,8 @@ ii42_am_prepare_raw_query_search_state_with_options(
                         "field-aware generic raw queries support simple terms only"
                     ),
                     errhint(
-                        "Use ii42_field_aware_query_tokens() with explicit "
-                        "tokens for field-aware weighted retrieval."
+                        "Use ii42_query() with explicit field names for "
+                        "field-aware weighted retrieval."
                     )
                 )
             );
@@ -30563,7 +30562,7 @@ typedef struct ii42_am_verified_hits_cleanup
     char **stopwords;
     size_t stopword_len;
     ii42_doc_tokens doc;
-    ii42_search_state *state;
+    ii42_query_state *state;
 } ii42_am_verified_hits_cleanup;
 
 static void
@@ -30603,7 +30602,7 @@ ii42_am_collect_verified_hits(
     const ii42_query *query,
     const ii42_topk_result *ranked,
     size_t requested_k,
-    ii42_search_state *state_out
+    ii42_query_state *state_out
 )
 {
     ii42_am_verified_hits_cleanup *cleanup;
@@ -30723,7 +30722,7 @@ ii42_am_prepare_verified_query_search_state_with_candidates(
     size_t query_len,
     ArrayType *weight_mask_array,
     size_t requested_k,
-    ii42_search_state *state_out
+    ii42_query_state *state_out
 )
 {
     ii42_am_search_prepare_cleanup *cleanup;
@@ -30868,7 +30867,7 @@ ii42_am_prepare_verified_query_search_state(
     size_t query_len,
     ArrayType *weight_mask_array,
     size_t requested_k,
-    ii42_search_state *state_out
+    ii42_query_state *state_out
 )
 {
     uint32_t *candidate_ids = NULL;
@@ -30966,7 +30965,7 @@ ii42_am_prepare_phrase_query_search_state(
     const ii42_am_query_plan *plan,
     ArrayType *weight_mask_array,
     size_t requested_k,
-    ii42_search_state *state_out
+    ii42_query_state *state_out
 )
 {
     uint32_t *candidate_ids = NULL;
@@ -32983,7 +32982,7 @@ ii42_am_collect_page_native_positive_tokens(
 typedef struct ii42_am_page_native_verified_cleanup
 {
     ii42_segment_query_context context;
-    ii42_search_state ranked;
+    ii42_query_state ranked;
     TupleTableSlot *slot;
     char **query_tokens;
     uint32_t *query_ids;
@@ -32994,7 +32993,7 @@ typedef struct ii42_am_page_native_verified_cleanup
     size_t stopword_len;
     ii42_doc_tokens doc;
     bool context_initialized;
-    ii42_search_state *result;
+    ii42_query_state *result;
 } ii42_am_page_native_verified_cleanup;
 
 static void
@@ -33054,9 +33053,9 @@ ii42_am_collect_page_native_verified_hits(
     Snapshot snapshot,
     TupleTableSlot *slot,
     ii42_doc_tokens *doc,
-    const ii42_search_state *ranked,
+    const ii42_query_state *ranked,
     size_t requested_k,
-    ii42_search_state *result
+    ii42_query_state *result
 )
 {
     AttrNumber attnums[INDEX_MAX_KEYS];
@@ -33118,7 +33117,7 @@ ii42_am_prepare_page_native_verified_query_search_state(
     const ii42_query *query,
     size_t requested_k,
     Snapshot snapshot,
-    ii42_search_state *state_out,
+    ii42_query_state *state_out,
     ii42_am_page_native_search_trace *trace_out
 )
 {
@@ -34068,7 +34067,7 @@ ii42_am_scan_expand_page_native_progressive(
     while (opaque->page_native_requested_k < opaque->page_native_rank_max)
     {
         ii42_am_page_native_search_trace page_trace;
-        ii42_search_state expanded;
+        ii42_query_state expanded;
         size_t next_k;
         size_t query_len;
         size_t prefix;
@@ -44023,7 +44022,7 @@ typedef struct ii42_am_direct_search_cleanup
     Relation index_relation;
     Relation heap_relation;
     ii42_am_cache_entry *entry;
-    ii42_search_state *state;
+    ii42_query_state *state;
     uint32_t *query_ids;
     char **query_tokens;
     size_t query_token_len;
@@ -44044,7 +44043,7 @@ typedef struct ii42_am_native_semantic_query_cleanup
 {
     Relation index_relation;
     Relation heap_relation;
-    ii42_search_state state;
+    ii42_query_state state;
     uint32_t *query_ids;
     float *query_weights;
     int *field_indexes;
@@ -46892,7 +46891,7 @@ ii42_am_try_shared_resident_fold_search(
     bool numeric_source,
     size_t requested_k,
     Snapshot visibility_snapshot,
-    ii42_search_state *state_out,
+    ii42_query_state *state_out,
     ii42_am_page_native_search_trace *trace_out
 )
 {
@@ -47127,7 +47126,7 @@ ii42_am_try_shared_hot_fold_search(
     uint32 term_id,
     size_t requested_k,
     Snapshot visibility_snapshot,
-    ii42_search_state *state_out,
+    ii42_query_state *state_out,
     ii42_am_page_native_search_trace *trace_out
 )
 {
@@ -47262,7 +47261,7 @@ ii42_am_prepare_page_native_filtered_search_state_at_root(
     Snapshot visibility_snapshot,
     const ii42_segment_read_root *fixed_root,
     ii42_segment_read_root *used_root_out,
-    ii42_search_state *state_out,
+    ii42_query_state *state_out,
     ii42_am_page_native_search_trace *trace_out
 )
 {
@@ -47983,7 +47982,7 @@ ii42_am_prepare_page_native_search_state_at_root(
     Snapshot visibility_snapshot,
     const ii42_segment_read_root *fixed_root,
     ii42_segment_read_root *used_root_out,
-    ii42_search_state *state_out,
+    ii42_query_state *state_out,
     ii42_am_page_native_search_trace *trace_out
 )
 {
@@ -48022,7 +48021,7 @@ ii42_am_prepare_page_native_search_state(
     size_t query_len,
     bool numeric_source,
     size_t requested_k,
-    ii42_search_state *state_out,
+    ii42_query_state *state_out,
     ii42_am_page_native_search_trace *trace_out
 )
 {
@@ -48346,7 +48345,7 @@ ii42_am_try_structured_filter_prefix(
     Jsonb *filters,
     size_t requested_k,
     ii42_segment_read_root *root_inout,
-    ii42_search_state *state_out,
+    ii42_query_state *state_out,
     ii42_am_page_native_search_trace *trace_out,
     uint32 *attempt_count_out
 )
@@ -48386,7 +48385,7 @@ ii42_am_try_structured_filter_prefix(
     );
     for (size_t probe_k = first_probe_k;;)
     {
-        ii42_search_state probe_state = {0};
+        ii42_query_state probe_state = {0};
         ii42_am_page_native_search_trace probe_trace;
         ii42_segment_read_root probe_root;
         bool *matches;
@@ -49471,7 +49470,7 @@ Datum
 ii42_field_aware_query_tokens(PG_FUNCTION_ARGS)
 {
     FuncCallContext *funcctx;
-    ii42_search_state *state;
+    ii42_query_state *state;
 
     if (SRF_IS_FIRSTCALL())
     {
@@ -49625,12 +49624,12 @@ ii42_field_aware_query_tokens(PG_FUNCTION_ARGS)
     SRF_RETURN_DONE(funcctx);
 }
 
-PG_FUNCTION_INFO_V1(ii42_search_ids);
+PG_FUNCTION_INFO_V1(ii42_query_ids);
 Datum
-ii42_search_ids(PG_FUNCTION_ARGS)
+ii42_query_ids(PG_FUNCTION_ARGS)
 {
     FuncCallContext *funcctx;
-    ii42_search_state *state;
+    ii42_query_state *state;
 
     if (SRF_IS_FIRSTCALL())
     {
@@ -49777,12 +49776,12 @@ ii42_search_ids(PG_FUNCTION_ARGS)
     SRF_RETURN_DONE(funcctx);
 }
 
-PG_FUNCTION_INFO_V1(ii42_search_tokens);
+PG_FUNCTION_INFO_V1(ii42_query_tokens);
 Datum
-ii42_search_tokens(PG_FUNCTION_ARGS)
+ii42_query_tokens(PG_FUNCTION_ARGS)
 {
     FuncCallContext *funcctx;
-    ii42_search_state *state;
+    ii42_query_state *state;
 
     if (SRF_IS_FIRSTCALL())
     {
@@ -49978,12 +49977,12 @@ ii42_search_tokens(PG_FUNCTION_ARGS)
     SRF_RETURN_DONE(funcctx);
 }
 
-PG_FUNCTION_INFO_V1(ii42_search_query_cfg);
+PG_FUNCTION_INFO_V1(ii42_query_bm25_internal);
 Datum
-ii42_search_query_cfg(PG_FUNCTION_ARGS)
+ii42_query_bm25_internal(PG_FUNCTION_ARGS)
 {
     FuncCallContext *funcctx;
-    ii42_search_state *state;
+    ii42_query_state *state;
 
     if (SRF_IS_FIRSTCALL())
     {
@@ -50152,7 +50151,7 @@ ii42_search_query_cfg(PG_FUNCTION_ARGS)
                                 "simple terms only"
                             ),
                             errhint(
-                                "Use ii42_search() with explicit field "
+                                "Use ii42_query() with explicit field "
                                 "names for field-aware weighted retrieval."
                             )
                         )

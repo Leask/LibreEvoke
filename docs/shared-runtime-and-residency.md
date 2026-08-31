@@ -129,7 +129,7 @@ therefore does not let one backend queue a long tail of slow local CPU batches
 ahead of faster remote results.
 
 If preload, arena, model checkout, provider, or runtime contract is invalid,
-`ii42_index_status(...)` reports a blocker and `ii42_search(...)` fails closed.
+`ii42_index_status(...)` reports a blocker and `ii42_query(...)` fails closed.
 The product never falls back to backend-local inference or BM25-only scoring.
 
 The packaged P2 checkout does not pin a runtime provider. CPU export

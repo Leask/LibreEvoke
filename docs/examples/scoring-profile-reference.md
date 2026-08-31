@@ -24,7 +24,7 @@ checkout contract.
 ```sql
 SELECT ii42_index_options('docs_search_idx'::regclass);
 SELECT ii42_index_status('docs_search_idx'::regclass);
-SELECT * FROM ii42_search('docs_search_idx'::regclass, 'query', 20);
+SELECT * FROM ii42_query('docs_search_idx'::regclass, 'query', 20);
 DROP INDEX docs_search_idx;
 ```
 

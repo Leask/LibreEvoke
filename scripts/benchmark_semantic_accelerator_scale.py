@@ -293,7 +293,7 @@ def fetch_hits(
     cursor.execute(
         """
         SELECT hit.ctid::text, hit.score::float8
-        FROM ii42_search(%s::regclass, %s, %s) AS hit
+        FROM ii42_query(%s::regclass, %s, %s) AS hit
         ORDER BY hit.score DESC, hit.ctid
         """,
         (index_name, text, k),

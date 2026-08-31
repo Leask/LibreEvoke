@@ -376,7 +376,7 @@ def query_sql(query: str = 'cuda graph neural network optimization') -> str:
     return f'''
     WITH hits AS MATERIALIZED (
         SELECT *
-        FROM ii42_search(
+        FROM ii42_query(
             'medium.docs_body_idx'::regclass,
             '{escaped_query}',
             20

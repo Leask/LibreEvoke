@@ -36,7 +36,7 @@ CROSS JOIN (
         ('new'::text, 1, :'candidate_index'::regclass),
         ('new'::text, 2, :'candidate_index'::regclass)
 ) AS variants(root, replay, index_name)
-CROSS JOIN LATERAL ii42_search(
+CROSS JOIN LATERAL ii42_query(
     variants.index_name,
     queries.query,
     100

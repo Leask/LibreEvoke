@@ -55,7 +55,7 @@ is only useful
 when the final order can be inspected and tuned.
 
 `ii42_hybrid_fuse_candidates(...)` uses a C fast path for normalization,
-de-duplication, grouping, and final ordering. Use `ii42_search(...)` for each
+de-duplication, grouping, and final ordering. Use `ii42_query(...)` for each
 II-42 source and hybrid fusion only when independent retrieval engines are
 intentionally combined.
 

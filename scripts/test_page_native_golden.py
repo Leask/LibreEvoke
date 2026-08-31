@@ -197,7 +197,7 @@ def collect_semantic_surfaces(
         for query in queries:
             cursor.execute(
                 'SELECT source.id, hit.score::float8 '
-                'FROM ii42_search('
+                'FROM ii42_query('
                 "'parity.semantic_docs_idx'::regclass, %s, 3) AS hit "
                 'JOIN parity.semantic_docs AS source '
                 'ON source.ctid = hit.ctid '

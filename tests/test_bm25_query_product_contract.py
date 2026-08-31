@@ -110,7 +110,7 @@ def test_public_bm25_searches_prefer_shared_fold_then_page_native() -> None:
 def test_field_aware_diagnostic_uses_common_query_dispatcher() -> None:
     field_aware = function_body(
         'ii42_field_aware_query_tokens',
-        'ii42_search_ids',
+        'ii42_query_ids',
     )
 
     assert 'ii42_am_build_field_query(' in field_aware

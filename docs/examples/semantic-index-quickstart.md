@@ -40,7 +40,7 @@ ON docs USING ii42 (body)
 WITH (sae = true);
 
 SELECT source.id, source.body, hit.score
-FROM ii42_search(
+FROM ii42_query(
     'docs_semantic_idx'::regclass,
     'database search',
     10

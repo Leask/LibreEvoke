@@ -2,7 +2,7 @@
 
 II-42 reloptions are set on `CREATE INDEX ... WITH (...)` or `ALTER INDEX`.
 Changing an option that affects physical postings requires `REINDEX` before
-`ii42_search(...)` becomes query-ready again.
+`ii42_query(...)` becomes query-ready again.
 
 ## Index Type
 

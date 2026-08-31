@@ -261,7 +261,7 @@ def query_once(
                     AS hit(ctid, doc_id, score, rank_position)
                 ORDER BY hit.rank_position
                 """
-            ).format(sql.Identifier(schema, 'ii42_search')),
+            ).format(sql.Identifier(schema, 'ii42_query')),
             (index_name, query_text, k),
         )
         hits = [(int(row[0]), str(row[1])) for row in cursor.fetchall()]

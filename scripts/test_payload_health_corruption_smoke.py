@@ -324,7 +324,7 @@ def run_smoke(
         port,
         '''
         SELECT count(*)
-        FROM public.ii42_search(
+        FROM public.ii42_query(
             'docs_bm25_idx'::regclass,
             'health',
             10
@@ -371,7 +371,7 @@ def run_smoke(
         port,
         '''
         SELECT count(*)
-        FROM public.ii42_search(
+        FROM public.ii42_query(
             'docs_bm25_idx'::regclass,
             'health',
             10

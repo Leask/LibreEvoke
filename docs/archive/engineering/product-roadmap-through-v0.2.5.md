@@ -160,7 +160,7 @@ SELECT d.*
 FROM documents AS d
 WHERE d.publish_date >= DATE '2024-01-01'
   AND d.categories && ARRAY['cs.LG']
-ORDER BY ii42_search(
+ORDER BY ii42_query(
     'documents_search_idx'::regclass,
     'graph neural networks'
 ) DESC
@@ -193,7 +193,7 @@ ordering operator has a real row-local scalar definition.
 ### Completed Local Evidence
 
 - [x] Prove and reject the unsafe ordinary semantic `IndexScan` design.
-- [x] Implement scalar `ii42_search` markers that fail closed unless
+- [x] Implement scalar `ii42_query` markers that fail closed unless
   the II42 custom executor owns the query.
 - [x] Implement single-column and field-aware execution with explicit weights,
   prepared parameters, generic plans, aliases, and `LIMIT` handling.
@@ -226,7 +226,7 @@ ordering operator has a real row-local scalar definition.
   10,000, and 20,000 allowed rows, natural SQL p50 was approximately 77.6,
   75.2, 80.0, 99.5, and 123.4 ms. Scored blocks increased with membership
   from 20 to 1,250, and all result TIDs and score bytes matched the explicit
-  `ii42_search` oracle.
+  `ii42_query` oracle.
 - [x] Quantify query-local membership memory. The front-end canonical TID set
   uses 8 bytes per allowed row. End-to-end trace memory on Elm increased from
   about 0.79 MiB at 20 allowed rows to 1.21 MiB at 20,000, an incremental

@@ -140,7 +140,7 @@ def new_hits(conn: psycopg.Connection[Any], query: str) -> list[Hit]:
     rows = conn.execute(
         '''
         SELECT docs.id, hit.score
-        FROM ii42_ext.ii42_search(
+        FROM ii42_ext.ii42_query(
             'docs_new_idx'::regclass,
             %s,
             100

@@ -6,7 +6,7 @@ For an SAE-enabled index, canonical retrieval is ordinary table SQL:
 
 ```sql
 SELECT d.*,
-       ii42_search('docs_body_idx'::regclass, 'query text') AS score
+       ii42_query('docs_body_idx'::regclass, 'query text') AS score
 FROM docs AS d
 WHERE d.publish_date >= DATE '2026-01-01'
 ORDER BY score DESC
@@ -18,7 +18,7 @@ Applications do not select a scorer. Semantic-enabled mutation is
 eventual-only, but queries always use the current checked page-native root and
 snapshot-visible linked L0.
 
-The two- and four-argument scalar `ii42_search(...)` overloads are planner
+The two- and four-argument scalar `ii42_query(...)` overloads are planner
 markers. They are never evaluated once per row. One II42 `CustomScan` evaluates
 ordinary PostgreSQL predicates under the statement snapshot, encodes the query
 once, and returns subset top-k from the same root and scorer used by the
@@ -29,7 +29,7 @@ The explicit hit API returns `ctid`, index-local `doc_id`, and `score`. Join by
 
 ```sql
 SELECT d.id, d.body, hit.score
-FROM ii42_search('docs_body_idx'::regclass, 'query text', 20) AS hit
+FROM ii42_query('docs_body_idx'::regclass, 'query text', 20) AS hit
 JOIN docs AS d ON d.ctid = hit.ctid
 ORDER BY hit.score DESC, d.id;
 ```
@@ -47,8 +47,7 @@ not silently differ from indexing policy.
 The extension-owner exact support functions are:
 
 - `ii42_query_ids(...)` for `int4[]`;
-- `ii42_query_tokens(...)` for text token arrays;
-- `ii42_query(...)` for raw text.
+- `ii42_query_tokens(...)` for text token arrays.
 
 They are revoked from `PUBLIC`, reject semantic-enabled indexes, and exist for
 regression/benchmark isolation rather than application routing.
@@ -60,7 +59,7 @@ checkout. Lexical and semantic postings contribute to one score accumulator
 and one top-k result. There is no ANN query or post-retrieval fusion stage.
 
 On `field_aware = true` indexes, lexical and semantic atoms are namespaced per
-field. The ordinary `ii42_search(index, query, k)` overload searches every
+field. The ordinary `ii42_query(index, query, k)` overload searches every
 field with weight `1.0`; the field-aware overload selects fields and computes
 `sum(field_weight * (field_BM25 + field_SAE))`. Both forms traverse the same
 physical posting index and use the same accumulator.
@@ -107,8 +106,8 @@ materialize the first statement's results.
 
 ## Ordering And Ties
 
-Explicit-hit `ii42_search(..., k, ...)` returns the index top-k and permits an
-application-side secondary key. Planner-native scalar `ii42_search(...)`
+Explicit-hit `ii42_query(..., k, ...)` returns the index top-k and permits an
+application-side secondary key. Planner-native scalar `ii42_query(...)`
 currently accepts only its score as the sort key; a second key fails closed
 rather than changing top-k semantics.
 
@@ -141,7 +140,7 @@ These operators are BM25-specific and do not dispatch to semantic scoring.
 ## Prepared Diagnostics And Product Composition
 
 Prepared-query and ranked-query helpers are owner-only diagnostics. The public
-`ii42_search(...)` overload provides custom field weighting inside one
+`ii42_query(...)` overload provides custom field weighting inside one
 field-aware index. Fusion and hybrid helpers are public composition APIs above
 one or more independently queried indexes. Neither category changes a source
 index's page-native scorer or lifecycle.
@@ -152,7 +151,7 @@ index's page-native scorer or lifecycle.
 - fusion/hybrid APIs combine already retrieved candidate rows.
 
 Application code should prefer planner-native SQL for one semantic index and
-use `ii42_search(...)` when it explicitly needs hit rows. Use fusion or hybrid
+use `ii42_query(...)` when it explicitly needs hit rows. Use fusion or hybrid
 composition only when the application deliberately combines multiple II-42
 indexes or an II-42 source with another retrieval engine.
 
@@ -173,7 +172,7 @@ PostgreSQL predicates:
 ```sql
 SELECT source.id,
        source.body,
-       ii42_search('docs_body_idx'::regclass, 'graph retrieval') AS score
+       ii42_query('docs_body_idx'::regclass, 'graph retrieval') AS score
 FROM docs AS source
 WHERE source.publish_date >= DATE '2026-01-01'
   AND source.categories && ARRAY['cs.LG']
@@ -185,10 +184,10 @@ PostgreSQL owns predicate parsing, permissions, types, MVCC, and metadata-index
 selection. II42 consumes only the visible TID set. This is subset top-k, not
 global top-k followed by SQL filtering.
 
-### Structured Filter Compatibility
+### Structured Predicate API
 
-The structured JSON `ii42_search(...)` overload remains available for existing
-callers and explicit hit workflows. Its supported operations are:
+The structured JSON `ii42_query(...)` overload provides explicit subset top-k
+workflows. Its supported operations are:
 
 | Operation | JSON shape | Typical use |
 | --- | --- | --- |

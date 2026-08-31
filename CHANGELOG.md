@@ -1,76 +1,162 @@
 # Changelog
 
-All notable user-visible changes to II-42 are recorded here. The project uses
-the extension version from `ii42.control` as its release version.
+This changelog records the public prerelease product lineage, not every
+internal research milestone or intermediate II-42 tag.
 
-## [Unreleased]
+The product has two prerelease generations:
 
-- Added planner-native semantic ranking through scalar `ii42_search(...)`
-  markers and one PostgreSQL `CustomScan`. Applications can use ordinary SQL
-  predicates while II42 computes top-k inside the visible filtered subset.
-- Added same-root scope postings for declared `INCLUDE` metadata and retained
-  an exact PostgreSQL resolver while linked L0 makes published scope metadata
-  stale. No side index or second maintenance lifecycle is introduced.
-- Made block64 the sole current semantic posting authority and added immutable
-  per-index `f32`, `fp16`, and `u8` impact formats. Added
-  `semantic_alpha_mass`; `1.0` remains the exact default and `0.50` is an
-  explicit approximate fast profile.
-- Pinned release runtimes to ONNX Runtime 1.29/API 29 and made retired semantic
-  roots fail closed. Release packages install one current II42 catalog and no
-  beta-to-beta upgrade scripts; unsupported roots must be rebuilt by the
-  current writer.
-- Converged the product surface on one `ii42_search(...)` entrypoint and one
-  relation-owned lifecycle for BM25-only and `sae = true` indexes.
-- Made PostgreSQL `DROP INDEX` the sole teardown authority and removed the
-  redundant `ii42_index_drop(regclass)` and SQL-text fast-path planning
-  wrappers.
-- Reorganized current, archived, and research documentation and added explicit
-  conduct and support policies for the public repository.
-- Removed retired research runtime, corpus-publisher, split model/SAE APIs, and
-  intermediate experimental catalog paths from the current installation.
-- Retired historical catalog and semantic-payload upgrade paths. A current
-  BM25-only II-42 index moves to `sae = true` through reloptions and an atomic
-  `REINDEX`; an external `psql_bm25s` deployment migrates side by side.
-- Established one manifest-owned, page-native convergent segmented index.
-  Committed lexical changes enter linked L0
-  immediately; workers perform bounded seal, selective compaction, term-local
-  fold, semantic completion, and reader-safe reclamation without scanning or
-  re-encoding unchanged corpus rows.
-- Added COW term, document, exact-lexicon, and ordered-prefix directories.
-  Root publication rewrites only changed paths, and prefix expansion uses
-  a bounded ordered range seek instead of scanning the vocabulary.
-- Required the shared runtime and a positive shared runtime/residency arena for
-  `sae = true`. Runtime workers own tokenizers and bounded ONNX sessions;
-  application backends retain only query-bounded scratch and score durable
-  relation pages directly.
-- Made eventual SAE writes lexical-first: foreground transactions append an
-  exact lexical-pending record without model inference, and bounded background
-  maintenance appends semantic completion or quarantine state to the same
-  relation-owned linked L0 before sealing or compaction.
-- Serialized linked-L0 admission with the per-index append fence. Under
-  concurrent writers, accepted debt can cross a configured limit by at most
-  one bounded mutation batch; later writers fail closed until maintenance
-  restores headroom.
-- Added exact major/minor posting folds, bounded raw tails, impact
-  specialization, and workload warming. Folds preserve exact scores while
-  reducing fragmented hot-path fanout after bounded maintenance.
-- Added bounded batch document encoding for build, `REINDEX`, and background
-  completion while keeping application query encoding single-text.
-- Expanded package-bound qualification for schema placement, source-table
-  migration, CRUD, two-phase commit, `VACUUM`, restart/crash recovery,
-  physical replication, concurrent DDL, runtime ownership, storage plateau,
-  and backend-memory stability.
+1. `psql_bm25s` `v0.4.11` is the first public prerelease baseline.
+2. II-42 `0.2.5` is the second public prerelease candidate.
 
-## [0.2.0] - 2026-07-23
+The version number was reset when the extension, access method, package,
+library, SQL namespace, and configuration namespace changed from
+`psql_bm25s` to `ii42`. Intermediate II-42 tags belong to the development of
+the second generation; they are not separate product baselines in this file.
 
-- Added model-backed indexes with deterministic full-text windows.
-- Added one unified mutation delta carrying lexical and semantic postings,
-  with one tombstone, compaction, and generation lifecycle.
-- Established the current-only extension catalog. Historical II-42 catalogs
-  require a source-relation rebuild; `psql_bm25s` migrates side by side.
-- Added package provenance and pinned ONNX Runtime 1.26 release artifacts.
-- Hardened model drift, artifact corruption, RLS, partition-parent, privilege,
-  rollback, and concurrent-rebuild behavior.
+## [II-42 0.2.5] - Unreleased
 
-[Unreleased]: https://github.com/Intelligent-Internet/ii42/compare/v0.2.0...HEAD
-[0.2.0]: https://github.com/Intelligent-Internet/ii42/releases/tag/v0.2.0
+Status: second public prerelease candidate. `ii42.control` declares `0.2.5`.
+The `v0.2.5-rc1` tag is an earlier candidate snapshot; subsequent release
+cleanup remains unreleased until a new tag is published.
+
+Comparison baseline: [`psql_bm25s` `v0.4.11`], released on 2026-05-11.
+This section describes user-visible differences from that baseline.
+
+### Preserved From `psql_bm25s`
+
+- Kept a PostgreSQL-native index access method with ordinary
+  `CREATE INDEX`, `REINDEX`, `VACUUM`, and `DROP INDEX` lifecycle behavior.
+- Kept exact, corpus-statistics-based BM25 as the default index mode. The
+  default scoring profile remains Lucene-style BM25 and IDF with `k1 = 1.5`
+  and `b = 0.75`.
+- Kept the `robertson`, `lucene`, `atire`, `bm25l`, and `bm25+` BM25/IDF
+  families and the existing text-normalization controls.
+- Kept single-column `int4[]`, `text[]`, `varchar[]`, `text`, and `varchar`
+  inputs, plus homogeneous multicolumn text fusion and opt-in
+  `field_aware = true` retrieval.
+- Kept owner-only exact token-ID and token-stream query paths, now named
+  `ii42_query_ids(...)` and `ii42_query_tokens(...)`, as BM25 regression and
+  benchmark anchors.
+- Kept the BM25 `@@` and `<=>` operator surfaces for supported index shapes,
+  with II-42 types and operator classes replacing the old prefixed objects.
+- Kept transactional `INSERT`, indexed-column `UPDATE`, `DELETE`, rollback,
+  crash recovery, and PostgreSQL physical-replication requirements.
+- Kept `realtime`, `eventual`, and `manual` BM25 consistency policies and
+  explicit maintenance entrypoints.
+
+### Changed
+
+- Renamed the product and every installation boundary from `psql_bm25s` to
+  `ii42`: extension, access method, shared library, SQL types and functions,
+  operator classes, package names, and GUCs. II-42 does not install aliases in
+  the old namespace.
+- Made the overloaded `ii42_query(...)` family the recommended application
+  retrieval surface. Explicit-`k` overloads return hit rows; scalar overloads
+  support planner-native ranked SQL. Owner-only exact BM25 diagnostic
+  functions remain available for regression and benchmark isolation.
+- Replaced the serialized eager sparse generation and bounded delta/full
+  rebuild maintenance model with one checked, page-native relation root.
+  Committed changes enter a linked L0, and bounded workers seal, compact,
+  fold, complete semantic rows, and reclaim retired pages.
+- Replaced generation-cache-specific controls with one shared runtime and
+  residency arena. BM25 can use an exact resident fold or page-native
+  execution; semantic indexes require a positive shared runtime.
+- Made one relation-owned lifecycle authoritative for both BM25-only and
+  semantic-enabled indexes. Routine maintenance no longer needs to rescan or
+  re-encode unchanged source rows.
+- Made current physical roots fail closed when their catalog, storage format,
+  runtime contract, or model identity is unsupported. Source rows, rather
+  than compatibility readers, are the rebuild authority.
+
+### Added
+
+- Added optional unified lexical and semantic posting with `sae = true`.
+  Lexical terms and model-produced semantic atoms share one relation, posting
+  namespace, scorer, mutation log, compaction path, and reclamation lifecycle.
+- Added eventual semantic completion. Foreground writes become lexically
+  searchable first; shared workers append semantic completion or quarantine
+  state to the same linked L0.
+- Added planner-native filtered semantic top-k through scalar
+  `ii42_query(...)` markers and a PostgreSQL `CustomScan`. Ordinary SQL
+  predicates define the visible subset before II-42 ranks it.
+- Added explicit filtered-hit overloads and same-root scope postings for
+  declared `INCLUDE` metadata. Unsupported predicates and unsealed linked-L0
+  state use the exact PostgreSQL predicate resolver.
+- Added immutable semantic posting profiles: `f32`, `fp16`, and `u8` impact
+  precision plus `semantic_alpha_mass`. The exact product default is `f32`
+  with alpha `1.0`; lower-precision or lower-alpha profiles are explicit
+  approximate choices.
+- Added a shared ONNX Runtime 1.29/API 29 execution contract, bounded local
+  runtime workers, optional compatible remote accelerators, batch document
+  encoding, and model/runtime identity validation.
+- Added bounded readiness and inspection surfaces through
+  `ii42_index_options(...)`, `ii42_index_status(...)`, and
+  `ii42_index_details(...)`, with `ii42_index_audit(...)` reserved for a full
+  integrity walk.
+- Added package-bound qualification for schema placement, source-table
+  migration, BM25 and semantic CRUD, two-phase commit, `VACUUM`, restart and
+  crash recovery, physical replication, concurrent DDL, runtime ownership,
+  storage convergence, cancellation, and backend-memory stability.
+
+### Removed From The Public Surface
+
+- Removed the installed `psql_bm25s_*` namespace from the II-42 package. An
+  old `psql_bm25s` installation may remain online separately during migration,
+  but II-42 does not provide cross-name aliases.
+- Removed the old SQL-text fast-path advice, plan, and explain wrappers.
+  PostgreSQL planning and the native II-42 scan paths own route selection.
+- Removed the old public `filter_query`, `query_prepared`, and
+  `ranked_query` convenience layers. Their supported use cases are covered by
+  `ii42_query(...)`, ordinary SQL predicates, or owner-only exact BM25
+  diagnostics.
+- Replaced `generation_cache_clear`, `generation_cache_state`, and
+  `generation_cache_preload` with the current runtime-state, cache-clear, and
+  index-preload surfaces.
+- Removed readers and upgrade shims for old `psql_bm25s` relation pages and
+  experimental II-42 physical generations.
+
+### Migration Boundary
+
+- There is no in-place `ALTER EXTENSION` or relation-page conversion from
+  `psql_bm25s` to II-42. The extension identities and physical formats differ.
+- Preserve the source table and build a new `USING ii42` index. Keep the old
+  index online until result parity, CRUD, readiness, restart, and replication
+  checks pass and the rollback window closes.
+- Install the two extensions in separate schemas while they coexist because
+  some same-signature operators cannot share one schema.
+- Preserve indexed keys, `INCLUDE` columns, partial predicates, text/scoring
+  options, field-aware settings, and maintenance policy when generating the
+  reviewed rebuild plan.
+- See [Migrate From `psql_bm25s`](docs/upgrading.md) for the supported
+  side-by-side procedure and validation gates.
+
+### Performance Claim Boundary
+
+- This release does not claim that every query is faster than
+  `psql_bm25s` `v0.4.11`. Index-size, build-throughput, exact-BM25 latency,
+  semantic latency, and application/API latency are separate measurements.
+- The frozen exact-BM25 BEIR matrix remains historical comparison evidence.
+  Current release claims must use the same corpus, query shape, PostgreSQL
+  major, cache state, binary/catalog, and result-correctness contract.
+- `sae = false` remains the default, so semantic runtime and posting options
+  do not silently alter a BM25-only index.
+
+## [`psql_bm25s` 0.4.11] - 2026-05-11
+
+Status: first public prerelease baseline for this product lineage.
+
+The baseline shipped a PostgreSQL-native exact BM25 access method with five
+input types, multicolumn and field-aware retrieval, SQL operators, canonical
+token-ID and token-stream APIs, scalar-text helpers, mutable-index maintenance,
+shared generation caching, crash recovery, and physical-replication support.
+It did not include model-backed semantic postings or the II-42 page-native
+unified lifecycle.
+
+The upstream `v0.4.11` release is the authoritative baseline. The generated
+`0.4.10 -> 0.4.11` SQL upgrade stated that the SQL surface was unchanged; the
+tagged package is the source-package baseline used by the II-42 migration
+smoke.
+
+[II-42 0.2.5]: https://github.com/Intelligent-Internet/II-42-dev
+[`psql_bm25s` 0.4.11]: https://github.com/Intelligent-Internet/psql_bm25s/releases/tag/v0.4.11
+[`psql_bm25s` `v0.4.11`]: https://github.com/Intelligent-Internet/psql_bm25s/releases/tag/v0.4.11

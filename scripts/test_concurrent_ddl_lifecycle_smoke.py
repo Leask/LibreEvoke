@@ -109,7 +109,7 @@ def search_ids(
         cursor.execute(
             '''
             SELECT source.id
-            FROM ii42_search(%s::regclass, %s, 20) AS hit
+            FROM ii42_query(%s::regclass, %s, 20) AS hit
             JOIN ddl_lifecycle.docs AS source ON source.ctid = hit.ctid
             ORDER BY hit.score DESC, source.id
             ''',
@@ -390,7 +390,7 @@ def main() -> int:
                 cursor.execute(
                     '''
                     SELECT source.id
-                    FROM ii42_search(
+                    FROM ii42_query(
                         'ddl_lifecycle.concurrent_docs_idx'::regclass,
                         'rare concurrent writer visibility token',
                         20

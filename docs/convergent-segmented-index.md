@@ -133,8 +133,8 @@ whole-corpus rewrite.
 - BM25 and semantic-enabled indexes expose the same status and maintenance
   APIs, and both use PostgreSQL `DROP INDEX`. BM25 retains its ordinary
   index-scan surface; semantic ranking is planner-visible through scalar
-  `ii42_search(...)` overloads and also has an explicit
-  `ii42_search(..., k, ...)` hit API.
+  `ii42_query(...)` overloads and also has an explicit
+  `ii42_query(..., k, ...)` hit API.
 - SAE predicate-defined top-k accepts ordinary PostgreSQL predicates through
   one `CustomScan`. Structured JSON predicates and statement-local heap TIDs
   remain compatibility inputs to the same page-native scorer. A root-scoped
@@ -153,7 +153,7 @@ whole-corpus rewrite.
 
 ## Current Beta Boundaries
 
-The first beta deliberately keeps the following limits:
+The current release deliberately keeps the following limits:
 
 - semantic-enabled mutation is eventual-only; pure BM25 retains realtime,
   eventual, and manual policies;

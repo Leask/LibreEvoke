@@ -32,7 +32,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
             'Evaluate current relation-owned ii42 indexes exclusively '
-            'through ii42_search.'
+            'through ii42_query.'
         ),
     )
     parser.add_argument('--dsn', default=DEFAULT_DSN)
@@ -301,7 +301,7 @@ def query_index(
 ) -> tuple[list[str], list[float], float]:
     statement = sql.SQL("""
         SELECT source.{}, hit.score
-        FROM {}.ii42_search(%s::regclass, %s, %s) AS hit
+        FROM {}.ii42_query(%s::regclass, %s, %s) AS hit
         JOIN {}.{} AS source ON source.ctid = hit.ctid
         ORDER BY hit.score DESC, source.{}
         LIMIT %s
@@ -502,7 +502,7 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
         },
         'methods': methods,
         'qrels_query_count': len(qrels),
-        'route': 'ii42_search',
+        'route': 'ii42_query',
         'schema': args.schema,
         'server': {
             'database': str(server_row[0]),

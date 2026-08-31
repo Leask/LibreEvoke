@@ -148,7 +148,7 @@ ii42_is_rank_marker(FuncExpr *function)
 
     function_name = get_func_name(function->funcid);
     matches = function_name != NULL &&
-        strcmp(function_name, "ii42_search") == 0;
+        strcmp(function_name, "ii42_query") == 0;
     if (function_name != NULL)
     {
         pfree(function_name);
@@ -1167,19 +1167,19 @@ ii42_explain_custom_scan(
     }
 }
 
-PG_FUNCTION_INFO_V1(ii42_search_marker);
+PG_FUNCTION_INFO_V1(ii42_query_marker);
 Datum
-ii42_search_marker(PG_FUNCTION_ARGS)
+ii42_query_marker(PG_FUNCTION_ARGS)
 {
     ereport(
         ERROR,
         (
             errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
             errmsg(
-                "scalar ii42_search requires the planner-native II42 path"
+                "scalar ii42_query requires the planner-native II42 path"
             ),
             errhint(
-                "Use a k-bearing ii42_search overload for explicit hits, "
+                "Use a k-bearing ii42_query overload for explicit hits, "
                 "or use a supported natural SQL query shape."
             )
         )

@@ -246,7 +246,7 @@ The size is intentionally disqualifying evidence for the dual format: this
 medium corpus already demonstrates that appending a full forward BMP copy to
 the legacy exact stream is not a product storage answer.
 
-Six public `ii42_search(...)` queries were compared with BMP routing enabled
+Six public `ii42_query(...)` queries were compared with BMP routing enabled
 and with the legacy exact scorer forced. The guarded and legacy top-100 rows
 were identical for every query. All six queries contained only 0.3-0.6 million
 semantic postings, so the production route now rejects BMP before allocating
@@ -505,7 +505,7 @@ slots. Its top-k matched the complete snapshot oracle. Both routes consumed the
 same v7 packed stream.
 
 Ten representative FIQA-style queries were each run three times through the
-public `ii42_search(...)` entrypoint after restart. The warm end-to-end
+public `ii42_query(...)` entrypoint after restart. The warm end-to-end
 distribution was:
 
 | Samples | p50 | p95 | Minimum | Maximum |

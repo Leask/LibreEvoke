@@ -794,7 +794,7 @@ def query_hits(
         cursor.execute(
             """
             SELECT source.id, hit.score::float8
-            FROM ii42_search(
+            FROM ii42_query(
                 'p2_mutable.docs_idx'::regclass,
                 %s,
                 20
@@ -823,7 +823,7 @@ def query_trace(
         cursor.execute(
             """
             SELECT to_jsonb(hit)
-            FROM ii42_search_semantic_internal(
+            FROM ii42_query_semantic_internal(
                 'p2_mutable.docs_idx'::regclass,
                 %s,
                 20
@@ -950,7 +950,7 @@ def semantic_mvcc_query_rows(
         cursor.execute(
             """
             SELECT source.id, hit.ctid::text, hit.score::float8
-            FROM ii42_search(
+            FROM ii42_query(
                 'p2_semantic_mvcc.docs_idx'::regclass,
                 'database semantic retrieval',
                 20
@@ -1270,7 +1270,7 @@ def eventual_query_hits(
         cursor.execute(
             """
             SELECT source.id
-            FROM ii42_search(
+            FROM ii42_query(
                 'p2_eventual.docs_idx'::regclass,
                 %s,
                 20
@@ -1308,7 +1308,7 @@ def eventual_deferred_query_rows(
             cursor.execute(
                 """
                 SELECT source.id, hit.score::float8
-                FROM ii42_search(
+                FROM ii42_query(
                     'p2_eventual.deferred_idx'::regclass,
                     %s,
                     20
@@ -1502,7 +1502,7 @@ def bm25_query_hits(
         cursor.execute(
             """
             SELECT source.id
-            FROM ii42_search(
+            FROM ii42_query(
                 'p2_bm25.docs_idx'::regclass,
                 %s,
                 20
@@ -1751,7 +1751,7 @@ def run_temporary_relation_policy_audit(
         cursor.execute(
             """
             SELECT count(*)
-            FROM ii42_search(
+            FROM ii42_query(
                 'ii42_temp_bm25_idx'::regclass,
                 'lexical sentinel',
                 10
@@ -1912,7 +1912,7 @@ def bm25_fold_query_hits(
         cursor.execute(
             """
             SELECT source.id
-            FROM ii42_search(
+            FROM ii42_query(
                 'p2_bm25_fold.docs_idx'::regclass,
                 %s,
                 20
@@ -2560,7 +2560,7 @@ def run_page_native_partial_batch_audit(
                 """
                 SELECT EXISTS (
                     SELECT 1
-                    FROM ii42_search(
+                    FROM ii42_query(
                         'p2_page_native_batch.docs_idx'::regclass,
                         'page native wal marker 16',
                         20
@@ -2762,7 +2762,7 @@ def run_bulk_dml_batch_audit(
             cursor.execute(
                 """
                 SELECT source.id
-                FROM ii42_search(
+                FROM ii42_query(
                     'p2_batch.docs_idx'::regclass,
                     'copy batch semantic marker 63',
                     20
@@ -3356,7 +3356,7 @@ def delta_trace_query_rows(
         cursor.execute(
             """
             SELECT source.id, hit.score::float8
-            FROM ii42_search(
+            FROM ii42_query(
                 'p2_delta_trace.docs_idx'::regclass,
                 %s,
                 100
@@ -3390,7 +3390,7 @@ def tid_reuse_query_rows(
             cursor.execute(
                 """
                 SELECT source.id, hit.score::float8
-                FROM ii42_search(
+                FROM ii42_query(
                     'p2_tid_reuse.docs_idx'::regclass,
                     %s,
                     100
@@ -4160,7 +4160,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 )
                 reader_status = cursor.fetchone()[0]
                 cursor.execute(
-                    "SELECT count(*) FROM ii42_search("
+                    "SELECT count(*) FROM ii42_query("
                     "'p2_mutable.docs_idx'::regclass, %s, 5)",
                     (QUERY,),
                 )
@@ -4197,7 +4197,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 cursor.execute(
                     """
                     SELECT hit.ctid::text
-                    FROM ii42_search(
+                    FROM ii42_query(
                         'p2_mutable.docs_idx'::regclass,
                         'rare zebra quantum flux capacitor semantic retrieval',
                         20
@@ -5412,7 +5412,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 try:
                     with connection.cursor() as cursor:
                         cursor.execute(
-                            "SELECT * FROM ii42_search("
+                            "SELECT * FROM ii42_query("
                             "'p2_bm25.contract_idx'::regclass, %s, 20)",
                             (QUERY,),
                         )
@@ -5442,7 +5442,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 cursor.execute(
                     """
                     SELECT source.id
-                    FROM ii42_search(
+                    FROM ii42_query(
                         'p2_bm25.contract_idx'::regclass,
                         %s,
                         20

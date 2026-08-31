@@ -127,8 +127,8 @@ def normalize_result(
     build_times: dict[str, dict[str, float]],
 ) -> dict[str, Any]:
     raw = json.loads(path.read_text(encoding='utf-8'))
-    if raw.get('route') != 'ii42_search':
-        raise ValueError(f'{path}: result does not use ii42_search')
+    if raw.get('route') != 'ii42_query':
+        raise ValueError(f'{path}: result does not use ii42_query')
     dataset = str(raw.get('dataset', ''))
     if not dataset:
         raise ValueError(f'{path}: missing dataset')
@@ -210,7 +210,7 @@ def build_matrix(
             'p2_minus_bm25': macro_delta,
         },
         'model_id': model_ids.pop(),
-        'route': 'ii42_search',
+        'route': 'ii42_query',
         'surface': 'ii42_native_qrels_matrix_v1',
     }
 

@@ -8,7 +8,7 @@ contract is selected at `CREATE INDEX` time:
 
 Both modes share `ii42_index_status(...)` and common maintenance functions.
 PostgreSQL `DROP INDEX` owns teardown for both modes. BM25 keeps its ordinary
-index-scan surface. Semantic ranking uses one overloaded `ii42_search(...)`
+index-scan surface. Semantic ranking uses one overloaded `ii42_query(...)`
 family for both ordinary ranked table SQL and explicit hit rows. The current
 implementation is page-native v3.
 SAE is eventual-only and lexical-first; shared workers complete semantic
@@ -70,7 +70,7 @@ postings without creating a second index or mutation lifecycle.
 
 ## Develop
 
-- [Contribution](contribution.md): build, test, and release workflow.
+- [Contributing](../CONTRIBUTING.md): build, test, and release workflow.
 - [Testing and validation](testing-and-validation.md): qualification layers and
   exactness boundaries.
 - [Product roadmap](product-roadmap.md): current release state and deferred

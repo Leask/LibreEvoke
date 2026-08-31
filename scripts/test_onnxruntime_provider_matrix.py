@@ -161,7 +161,7 @@ def run_provider_case(
                 'provider matrix iteration {iteration}'
             )::text;
             SELECT count(*)
-            FROM ii42_search(
+            FROM ii42_query(
                 'docs_body_idx'::regclass,
                 'alpha cuda provider matrix {iteration}',
                 3

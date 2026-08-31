@@ -275,7 +275,7 @@ def wrapper_smoke_sql(version_sql: str) -> str:
         END IF;
 
         function_oid := to_regprocedure(
-            'ext.ii42_search('
+            'ext.ii42_query('
             || 'regclass,text,integer,real[],boolean,text[],boolean,boolean'
             || ')'
         );
@@ -285,7 +285,7 @@ def wrapper_smoke_sql(version_sql: str) -> str:
             WHERE oid = function_oid
         ) THEN
             RAISE EXCEPTION
-                'ii42_search must be the SECURITY DEFINER product boundary';
+                'ii42_query must be the SECURITY DEFINER product boundary';
         END IF;
         SELECT EXISTS (
             SELECT 1
@@ -302,7 +302,7 @@ def wrapper_smoke_sql(version_sql: str) -> str:
         FROM pg_proc AS procedure
         WHERE procedure.oid = function_oid;
         IF NOT public_can_execute THEN
-            RAISE EXCEPTION 'PUBLIC cannot execute ii42_search';
+            RAISE EXCEPTION 'PUBLIC cannot execute ii42_query';
         END IF;
 
         FOREACH function_signature IN ARRAY ARRAY[
@@ -311,12 +311,15 @@ def wrapper_smoke_sql(version_sql: str) -> str:
             'ext.ii42_index_semantic_query_native_internal('
                 || 'regclass,integer[],real[],text[],real[],integer,text,'
                 || 'integer[],tid[],jsonb)',
-            'ext.ii42_search_semantic_internal('
+            'ext.ii42_query_semantic_internal('
                 || 'regclass,text,integer,text[],real[],integer[],tid[],'
                 || 'jsonb)',
-            'ext.ii42_search_internal('
+            'ext.ii42_query_internal('
                 || 'regclass,text,text[],real[],integer,real[],boolean,'
-                || 'text[],boolean,boolean,integer[],tid[],jsonb)'
+                || 'text[],boolean,boolean,integer[],tid[],jsonb)',
+            'ext.ii42_query_bm25_internal('
+                || 'regclass,text,integer,real[],boolean,text[],boolean,'
+                || 'boolean)'
         ]
         LOOP
             function_oid := to_regprocedure(function_signature);
@@ -360,7 +363,6 @@ def wrapper_smoke_sql(version_sql: str) -> str:
               'ii42_query_tokens',
               'ii42_field_aware_query_tokens',
               'ii42_field_aware_query',
-              'ii42_query',
               'ii42_prepared_query',
               'ii42_order_tokens',
               'ii42_op_match_prepared_query',
@@ -447,7 +449,7 @@ def wrapper_smoke_sql(version_sql: str) -> str:
               'ii42_result_hybrid_hit'
           ])
           AND procedure.proname <> ALL (ARRAY[
-              'ii42_search',
+              'ii42_query',
               'ii42_fusion',
               'ii42_fusion_query',
               'ii42_fusion_query_fields',
@@ -479,13 +481,13 @@ def wrapper_smoke_sql(version_sql: str) -> str:
     GRANT SELECT ON public.docs TO ii42_schema_app;
     SET ROLE ii42_schema_app;
     SELECT count(*)
-    FROM ext.ii42_search(
+    FROM ext.ii42_query(
         'public.docs_body_idx'::regclass,
         'alpha',
         2
     );
     SELECT count(*)
-    FROM ext.ii42_search(
+    FROM ext.ii42_query(
         'public.docs_fields_idx'::regclass,
         'alpha',
         ARRAY['body', 'summary']::text[],
@@ -547,7 +549,7 @@ def wrapper_smoke_sql(version_sql: str) -> str:
     ) r;
 
     SELECT count(*)
-    FROM ext.ii42_search(
+    FROM ext.ii42_query(
         'public.docs_body_idx'::regclass,
         'alpha',
         2

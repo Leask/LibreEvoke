@@ -49,7 +49,7 @@ def old_result(path: Path, dataset: str, p2_value: float) -> Path:
             },
         },
         'query_count': 2,
-        'route': 'ii42_search',
+        'route': 'ii42_query',
     })
 
 
@@ -79,7 +79,7 @@ def new_result(path: Path, dataset: str, model: str) -> Path:
         'document_count': 20,
         'methods': methods,
         'qrels_query_count': 3,
-        'route': 'ii42_search',
+        'route': 'ii42_query',
     })
 
 

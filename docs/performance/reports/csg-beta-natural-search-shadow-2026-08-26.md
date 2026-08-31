@@ -2,7 +2,7 @@
 
 Date: 2026-08-26
 
-Status: qualified for the II42 0.2.5 natural `ii42_search` API on the Shadow
+Status: qualified for the II42 0.2.5 natural `ii42_query` API on the Shadow
 primary and physical standby. This closes the API migration and same-root
 deployment gate. It does not reopen broad performance tuning.
 
@@ -10,15 +10,15 @@ deployment gate. It does not reopen broad performance tuning.
 
 II42 now uses one public overloaded name for both query styles:
 
-- `ii42_search(index, query [, fields, weights]) RETURNS real` is the scalar
+- `ii42_query(index, query [, fields, weights]) RETURNS real` is the scalar
   marker used in `ORDER BY ... DESC LIMIT k`.
-- `ii42_search(index, query, k, ...) RETURNS SETOF ii42_result_hit` remains the
+- `ii42_query(index, query, k, ...) RETURNS SETOF ii42_result_hit` remains the
   explicit-hit API.
 
-There is no public `ii42_rank` function. The owner-only internal
-`ii42_ranked_query` helper remains revoked from `PUBLIC`. Supported natural SQL
-is planned as `Custom Scan (II42 Search)` so PostgreSQL predicates and MVCC
-visibility become inputs to the existing unified scorer.
+There is no separate public rank function, and the former internal ranked-query
+helper is absent from the current catalog. Supported natural SQL is planned as
+`Custom Scan (II42 Search)` so PostgreSQL predicates and MVCC visibility become
+inputs to the existing unified scorer.
 
 ## Immutable Package
 
@@ -107,7 +107,7 @@ by PostgreSQL restarts. Both final postmasters then passed the gates above.
 ## Release Boundary
 
 Commons should migrate supported query families to ordinary SQL predicates and
-scalar `ii42_search(...)`, while retaining explicit-hit calls only where the
+scalar `ii42_query(...)`, while retaining explicit-hit calls only where the
 application deliberately needs a hit set. Unsupported query shapes fail closed
 instead of executing the scalar marker once per row. No root rebuild, new
 artifact, second worker lifecycle, or index-format compatibility layer was

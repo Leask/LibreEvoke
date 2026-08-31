@@ -4,14 +4,14 @@ Semantic-enabled indexes support natural PostgreSQL ranking:
 
 ```sql
 SELECT source.*,
-       ii42_search('docs_search_idx'::regclass, 'query text') AS score
+       ii42_query('docs_search_idx'::regclass, 'query text') AS score
 FROM docs AS source
 WHERE source.publish_date >= DATE '2026-01-01'
 ORDER BY score DESC
 LIMIT 20;
 ```
 
-`ii42_search(...)` is a planner marker. One II42 `CustomScan` evaluates the
+`ii42_query(...)` is a planner marker. One II42 `CustomScan` evaluates the
 ordinary relation predicate, encodes once, and ranks only the matching rows
 through the same unified root and scorer. It does not evaluate the model once
 per source row.
@@ -19,7 +19,7 @@ per source row.
 The explicit hit API works for semantic-enabled and BM25 indexes:
 
 ```sql
-ii42_search(
+ii42_query(
     index_name regclass,
     query_text text,
     k int4,
@@ -34,7 +34,7 @@ RETURNS SETOF ii42_result_hit
 
 ## Explicit Hit Dispatch
 
-`ii42_search(...)` reads the stored index options:
+`ii42_query(...)` reads the stored index options:
 
 - `sae = false`: exact BM25 path;
 - `sae = true`: shared query encoder plus one unified page-native scorer.
@@ -48,7 +48,7 @@ checkout owns query normalization, atom identity, and score calibration.
 
 ```sql
 SELECT source.id, hit.score
-FROM ii42_search('docs_search_idx'::regclass, 'query text', 20) AS hit
+FROM ii42_query('docs_search_idx'::regclass, 'query text', 20) AS hit
 JOIN docs AS source ON source.ctid = hit.ctid
 ORDER BY hit.score DESC, source.id;
 ```

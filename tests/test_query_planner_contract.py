@@ -20,7 +20,6 @@ def test_top_k_query_functions_use_bounded_row_estimates() -> None:
         'ii42_query_tokens',
         'ii42_field_aware_query_tokens',
         'ii42_field_aware_query',
-        'ii42_query',
     )
 
     for function_name in function_names:
@@ -31,7 +30,7 @@ def test_top_k_query_functions_use_bounded_row_estimates() -> None:
         assert 'ROWS 100' in sql[start:end]
 
     search_start = sql.index(
-        'CREATE FUNCTION ii42_search(\n'
+        'CREATE FUNCTION ii42_query(\n'
         '    index_name regclass,\n'
         '    query_text text,\n'
         '    k int4,'
@@ -46,11 +45,11 @@ def test_planner_native_probe_is_isolated_and_fail_closed() -> None:
         encoding='utf-8'
     )
 
-    assert 'CREATE FUNCTION ii42_search(index_name regclass' in sql
-    assert 'COMMENT ON FUNCTION ii42_search(regclass, text, text[], real[])' in sql
+    assert 'CREATE FUNCTION ii42_query(index_name regclass' in sql
+    assert 'COMMENT ON FUNCTION ii42_query(regclass, text, text[], real[])' in sql
     assert 'LANGUAGE C VOLATILE STRICT PARALLEL UNSAFE' in sql
-    assert 'PG_FUNCTION_INFO_V1(ii42_search_marker)' in planner
-    assert 'strcmp(function_name, "ii42_search") == 0' in planner
+    assert 'PG_FUNCTION_INFO_V1(ii42_query_marker)' in planner
+    assert 'strcmp(function_name, "ii42_query") == 0' in planner
     assert 'function->funcresulttype != FLOAT4OID' in planner
     assert 'create_upper_paths_hook = ii42_create_upper_paths' in planner
     assert 'ii42_previous_upper_paths_hook(' in planner
@@ -107,7 +106,7 @@ def test_search_overloads_keep_one_unambiguous_product_name() -> None:
     sql = current_sql()
 
     assert (
-        'CREATE FUNCTION ii42_search(index_name regclass, query_text text)\n'
+        'CREATE FUNCTION ii42_query(index_name regclass, query_text text)\n'
         'RETURNS real'
     ) in sql
     assert (
@@ -115,7 +114,7 @@ def test_search_overloads_keep_one_unambiguous_product_name() -> None:
         '    field_weights real[]\n'
         ')\n'
         'RETURNS real\n'
-        "AS 'MODULE_PATHNAME', 'ii42_search_marker'"
+        "AS 'MODULE_PATHNAME', 'ii42_query_marker'"
     ) in sql
     assert (
         '    query_text text,\n'
@@ -130,14 +129,14 @@ def test_search_overloads_keep_one_unambiguous_product_name() -> None:
         'RETURNS SETOF ii42_result_hit'
     ) in sql
     assert (
-        'CREATE FUNCTION ii42_search(\n'
+        'CREATE FUNCTION ii42_query(\n'
         '    index_name regclass,\n'
         '    query_text text,\n'
         '    k int4 DEFAULT 10,\n'
         '    weight_mask'
     ) not in sql
     assert (
-        'CREATE FUNCTION ii42_search(\n'
+        'CREATE FUNCTION ii42_query(\n'
         '    index_name regclass,\n'
         '    query_text text,\n'
         '    field_names text[],\n'

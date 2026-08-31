@@ -7,7 +7,7 @@
 
 The second shape preserves field identity inside one physical index without
 building one index per field. Applications query it through
-`ii42_search(...)` with equal or explicit field weights. It supports exact
+`ii42_query(...)` with equal or explicit field weights. It supports exact
 BM25 and semantic-enabled unified postings through the same public API.
 
 ## When To Use This
@@ -89,7 +89,7 @@ Applications use the same product entrypoint as every other index:
 
 ```sql
 SELECT d.id, h.score
-FROM ii42_search(
+FROM ii42_query(
     'docs_field_bm25_idx'::regclass,
     'bird migration',
     10
@@ -105,7 +105,7 @@ field-aware overload:
 
 ```sql
 SELECT d.id, h.score
-FROM ii42_search(
+FROM ii42_query(
     'docs_text_field_semantic_idx'::regclass,
     'bird migration',
     ARRAY['title', 'body'],

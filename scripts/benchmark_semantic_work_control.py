@@ -192,7 +192,7 @@ def call_public_search(
     cursor.execute(
         """
         SELECT count(*), sum(score)
-        FROM ii42_search(%s::regclass, %s, %s)
+        FROM ii42_query(%s::regclass, %s, %s)
         """,
         (index_name, query_text, k),
     )

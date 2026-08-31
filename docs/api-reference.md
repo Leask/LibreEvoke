@@ -1,6 +1,6 @@
 # API Reference
 
-II-42 has one index lifecycle and one overloaded `ii42_search(...)` product
+II-42 has one index lifecycle and one overloaded `ii42_query(...)` product
 family. Scalar overloads compose semantic ranking with ordinary table SQL;
 overloads with an explicit `k` return hit rows. Index options select exact BM25
 or semantic-enabled unified posting internally.
@@ -38,9 +38,9 @@ See [Getting Started](getting-started.md) for the canonical first-use flow and
 ### Planner-Native Semantic Search
 
 ```sql
-ii42_search(index_name regclass, query_text text) RETURNS real
+ii42_query(index_name regclass, query_text text) RETURNS real
 
-ii42_search(
+ii42_query(
     index_name regclass,
     query_text text,
     field_names text[],
@@ -48,7 +48,7 @@ ii42_search(
 ) RETURNS real
 ```
 
-The two- and four-argument scalar `ii42_search(...)` overloads are planner
+The two- and four-argument scalar `ii42_query(...)` overloads are planner
 markers, not row-local scoring functions. They must appear as the only
 descending sort key over one base table with a bounded `LIMIT`. PostgreSQL
 evaluates ordinary `WHERE` predicates under the statement snapshot and gives
@@ -57,7 +57,7 @@ top-k through the existing unified scorer.
 
 ```sql
 SELECT source.*,
-       ii42_search('docs_search_idx'::regclass, 'graph retrieval') AS score
+       ii42_query('docs_search_idx'::regclass, 'graph retrieval') AS score
 FROM docs AS source
 WHERE source.publish_date >= DATE '2026-01-01'
   AND source.categories && ARRAY['cs.LG']
@@ -73,7 +73,7 @@ use the II42 custom executor.
 ### Explicit Hit Search
 
 ```sql
-ii42_search(
+ii42_query(
     index_name regclass,
     query_text text,
     k int4,
@@ -89,7 +89,7 @@ RETURNS SETOF ii42_result_hit
 Field-aware indexes also expose an overload through the same product name:
 
 ```sql
-ii42_search(
+ii42_query(
     index_name regclass,
     query_text text,
     field_names text[],
@@ -102,14 +102,14 @@ RETURNS SETOF ii42_result_hit
 SAE-enabled indexes expose predicate-defined subset-ranking overloads:
 
 ```sql
-ii42_search(
+ii42_query(
     index_name regclass,
     query_text text,
     filters jsonb,
     k int4 DEFAULT 10
 )
 
-ii42_search(
+ii42_query(
     index_name regclass,
     query_text text,
     field_names text[],
@@ -118,14 +118,14 @@ ii42_search(
     k int4 DEFAULT 10
 )
 
-ii42_search(
+ii42_query(
     index_name regclass,
     query_text text,
     allowed_tids tid[],
     k int4 DEFAULT 10
 )
 
-ii42_search(
+ii42_query(
     index_name regclass,
     query_text text,
     field_names text[],
@@ -137,8 +137,8 @@ ii42_search(
 
 Each predicate-defined overload returns `SETOF ii42_result_hit`.
 
-The JSON overload is the compatibility API for callers that cannot yet express
-their predicate as planner-native table SQL. Filters are ANDed by column. Each
+The JSON overload is the explicit structured-predicate API. Filters are ANDed
+by column. Each
 column specifies exactly one operation: `eq`, `in`, `overlap`, `ilike`,
 `ilike_any`, or `range`; range accepts `gt`, `gte`, `lt`, and `lte` bounds.
 `ilike` accepts one PostgreSQL pattern and `ilike_any` accepts an OR-list of
@@ -160,9 +160,8 @@ the same statement and do not persist them across table rewrites. Null and
 empty sets return no rows. By default filter metadata remains PostgreSQL-owned.
 An SAE index can opt frequently used exact dimensions into its existing root
 with `INCLUDE`; this adds no generation, worker, compaction, or fold lifecycle.
-The first beta reserves predicate-defined filtered top-k for SAE-enabled
-unified indexes; pure BM25 continues to use PostgreSQL's ordinary predicate
-path.
+Predicate-defined filtered top-k is reserved for SAE-enabled unified indexes;
+pure BM25 continues to use PostgreSQL's ordinary predicate path.
 
 The default overload searches all fields with weight `1.0`. The field-aware
 overload searches the selected unique fields and applies each weight to the
@@ -181,7 +180,7 @@ Example:
 
 ```sql
 SELECT source.id, source.body, hit.score
-FROM ii42_search(
+FROM ii42_query(
     'docs_body_idx'::regclass,
     'postgres index maintenance',
     20
@@ -196,13 +195,13 @@ normalization belongs to the model checkout. Field weights remain valid on a
 semantic-enabled field-aware index because they scale complete field-local
 lexical and semantic evidence after model encoding.
 
-`weight_mask` is retained for exact BM25 compatibility, but it is inherently a
-document-slot-sized operation. It is therefore admitted only when the physical
-index and all other active fallback snapshots fit the finite positive
+`weight_mask` is an exact-BM25 diagnostic surface and is inherently a
+document-slot-sized operation. It is therefore admitted only when the
+physical index and all other active fallback snapshots fit the finite positive
 per-backend `ii42.workspace_cache_bytes` budget. Ordinary queries should omit
 it and use the shared resident-fold/page-native route.
 
-The caller needs `SELECT` on the indexed table. `ii42_search(...)` rejects
+The caller needs `SELECT` on the indexed table. `ii42_query(...)` rejects
 row-level-security tables and partitioned parent indexes. An explicit TID set
 provides predicate-defined subset ranking, but it is not an RLS policy boundary
 and cannot combine independently ranked child corpora into one global top-k.
@@ -308,8 +307,8 @@ BM25 indexes support PostgreSQL operator integration:
 
 `@@` is a boolean predicate, not a ranking API. `<=>` has index ranking
 semantics only when PostgreSQL chooses an actual `ii42` index scan. Application
-code that needs an explicit hit set can use `ii42_search(...)`; semantic table
-queries should prefer `ii42_search(...)`.
+code that needs an explicit hit set can use `ii42_query(...)`; semantic table
+queries should prefer `ii42_query(...)`.
 
 These operators are BM25 surfaces. They do not dispatch to semantic scoring.
 
@@ -320,7 +319,6 @@ and implementation diagnostics:
 
 - `ii42_query_ids(...)`;
 - `ii42_query_tokens(...)`;
-- `ii42_query(...)`;
 - `ii42_prepared_query(...)`, `ii42_order_tokens(...)`, and local match/score
   helpers;
 - single-index token-level field-weight helpers.
@@ -337,11 +335,11 @@ The `ii42_fusion_*` family combines top-k results from multiple independently
 maintained `ii42` indexes. The `ii42_hybrid_*` family combines II-42 candidates
 with externally retrieved candidates such as vector-index distances. These
 families are granted to `PUBLIC`; each II-42 source still enforces source-table
-`SELECT` through `ii42_search(...)`.
+`SELECT` through `ii42_query(...)`.
 
 Composition is a product layer above single-index retrieval. It does not alter
 an index's unified posting layout, mutation lifecycle, maintenance policy, or
-native scorer. Use planner-native SQL or `ii42_search(...)` when one index is
+native scorer. Use planner-native SQL or `ii42_query(...)` when one index is
 sufficient; use fusion or hybrid APIs only when the product intentionally
 combines independent indexes or retrieval engines.
 
@@ -381,7 +379,7 @@ residency may change cold latency but cannot change results.
 
 | Surface | Intended caller |
 | --- | --- |
-| `ii42_search` | Application role with source-table `SELECT`. |
+| `ii42_query` | Application role with source-table `SELECT`. |
 | `ii42_fusion_*`, `ii42_hybrid_*` | Application role; source queries retain their own authorization. |
 | Options/status/details | Role allowed to inspect the source relation. |
 | Per-index maintenance | Index owner. |

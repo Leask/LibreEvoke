@@ -2,7 +2,7 @@
 
 II42 0.2.5 changes the preferred Commons semantic-query syntax. Applications
 should express metadata predicates as ordinary PostgreSQL `WHERE` clauses and
-use the two- or four-argument scalar `ii42_search(...)` overload as the
+use the two- or four-argument scalar `ii42_query(...)` overload as the
 descending search marker. PostgreSQL owns SQL types, permissions, MVCC,
 metadata indexes, and predicate evaluation. One II42 `CustomScan` encodes the
 query once and computes exact top-k inside the visible predicate subset through
@@ -57,7 +57,7 @@ tables with the current package before restoring traffic.
 ```sql
 SELECT d.id,
        d.title,
-       ii42_search(
+       ii42_query(
            'documents_body_ii42_idx'::regclass,
            $1
        ) AS score
@@ -78,7 +78,7 @@ Field-aware indexes pass scoring columns and weights explicitly:
 ```sql
 SELECT d.id,
        d.title,
-       ii42_search(
+       ii42_query(
            'documents_title_abstract_ii42_idx'::regclass,
            $1,
            ARRAY['title', 'abstract']::text[],
@@ -107,7 +107,7 @@ Use ordinary typed predicates for the existing Commons query families:
 | Chunks | `document_id = $n` before ranking within one document |
 
 Do not serialize SQL predicates into JSON for the planner-native path. Do not
-materialize `tid[]` in Commons. The `ii42_search(..., jsonb, k)` overload
+materialize `tid[]` in Commons. The `ii42_query(..., jsonb, k)` overload
 remains an explicit-hit API for callers that intentionally construct a
 structured filter, not the preferred Commons integration.
 
@@ -121,7 +121,7 @@ bounded ranked subquery:
 SELECT ranked.*
 FROM (
     SELECT d.id,
-           ii42_search('documents_body_ii42_idx'::regclass, $1) AS score
+           ii42_query('documents_body_ii42_idx'::regclass, $1) AS score
     FROM documents AS d
     WHERE d.document_id = $2
     ORDER BY score DESC
@@ -136,11 +136,11 @@ Planner-native ranking currently requires:
 
 - one unpartitioned base relation;
 - one eligible SAE-enabled II42 index on that relation;
-- one descending `ii42_search(...)` sort key;
+- one descending `ii42_query(...)` sort key;
 - a finite `LIMIT`;
 - no join inside the ranked scan, row lock, RLS, or secondary sort key.
 
-Unsupported shapes fail closed rather than evaluating `ii42_search(...)` once
+Unsupported shapes fail closed rather than evaluating `ii42_query(...)` once
 per row or silently changing ranking semantics. Compose joins around the
 bounded ranked subquery. Query partition children independently when global
 ranking across partitions is required.
@@ -151,7 +151,7 @@ Before migration, Commons should verify each production query family with:
 
 1. `EXPLAIN (ANALYZE, BUFFERS)` showing `Custom Scan (II42 Search)`.
 2. Exact TID equality against the equivalent explicit-hit
-   `ii42_search(..., k)` or filtered overload oracle.
+   `ii42_query(..., k)` or filtered overload oracle.
 3. Zero predicate violations under the same statement snapshot.
 4. Existing unfiltered, selective-filter, and broad-filter latency floors.
 5. Cancellation recovery and bounded concurrent-query RSS.
@@ -159,6 +159,6 @@ Before migration, Commons should verify each production query family with:
    and zero-lag physical-standby replay.
 
 If the custom scan is absent, do not ship a SQL fallback that calls
-the scalar `ii42_search(...)` overload row by row. Treat the query shape as
+the scalar `ii42_query(...)` overload row by row. Treat the query shape as
 unsupported and keep the existing explicit-hit route until II42 adds a
 reviewed planner path.

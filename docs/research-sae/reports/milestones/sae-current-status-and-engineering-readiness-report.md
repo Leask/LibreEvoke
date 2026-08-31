@@ -11,7 +11,7 @@ relation-owned lifecycle:
 text
   -> optional shared model encoder
   -> one lexical or unified sparse posting generation
-  -> ii42_search(...)
+  -> ii42_query(...)
 ```
 
 `sae = false` stores an exact BM25 index. `sae = true` stores one merged
@@ -38,7 +38,7 @@ ON docs USING ii42 (body)
 WITH (sae = true);
 
 SELECT *
-FROM ii42_search(
+FROM ii42_query(
     'docs_search_idx'::regclass,
     'postgresql sparse search',
     20
@@ -46,7 +46,7 @@ FROM ii42_search(
 
 SELECT ii42_index_status('docs_search_idx'::regclass);
 SELECT ii42_index_maintain('docs_search_idx'::regclass);
-SELECT ii42_index_drop('docs_search_idx'::regclass);
+DROP INDEX docs_search_idx;
 ```
 
 The named relation decides whether search is BM25-only or model-backed.

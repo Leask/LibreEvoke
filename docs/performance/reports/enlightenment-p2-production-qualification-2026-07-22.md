@@ -45,7 +45,7 @@ The qualification uses only the public, converged PostgreSQL path:
 CREATE INDEX ... USING ii42(column) WITH (sae = false);
 CREATE INDEX ... USING ii42(column) WITH (sae = true);
 
-SELECT * FROM ii42_search(index_name, query_text, result_limit);
+SELECT * FROM ii42_query(index_name, query_text, result_limit);
 SELECT ii42_index_status(index_name);
 SELECT ii42_index_maintain(index_name);
 ```
@@ -350,7 +350,7 @@ One deliberately isolated cost experiment reduced only
 query/document ONNX compilers, tokenizer, lexical vocabulary, calibration
 arrays, atom space, max-atoms limits, and scoring logic remained byte
 identical. Both indexes used the same complete 5,183-document SciFact table,
-300 qrels-bearing queries, `k = 1000`, and native `ii42_search`.
+300 qrels-bearing queries, `k = 1000`, and native `ii42_query`.
 
 | Method | NDCG@10 | MAP@100 | Recall@100 | MRR@20 | CUB | p50 ms | p95 ms | Index bytes |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -487,7 +487,7 @@ build, storage, and query costs remained substantially higher.
 | Full-text deterministic windows with no silent 512-token truncation | Full-text audit and ABI-v2 lifecycle; explicit input safety bound | passed |
 | Short-text output parity | ABI-v2 short-text parity gate | passed |
 | Exact optimization before lossy work | Accepted arXiv exact A/B preserved all 1,200 rows and exceeded the 20% p50/p95 gate | passed |
-| Native relevance qualification | Four complete held-out qrels rows through `ii42_search`, all with positive five-metric deltas over BM25 | passed |
+| Native relevance qualification | Four complete held-out qrels rows through `ii42_query`, all with positive five-metric deltas over BM25 | passed |
 | Lossy work isolated behind strict Pareto gates | Budget-0.75 changed one semantic variable, failed quality/storage/latency gates, and was rejected | closed by stop rule |
 | RLS and partition behavior is globally correct or fail-closed | Unsupported unsafe shapes reject indexing/search rather than approximate policy-visible ranking | passed |
 | Historical public API and staged deployment | Unified SQL API, the then-tested 0.1.2 to 0.2.0 transition, 18/18 package maturity, rollback, restore, and live postflight | passed for that candidate only |
@@ -529,7 +529,7 @@ qualification tmux session remained.
 
 ### Native held-out relevance gates
 
-The NFCorpus-calibrated ABI-v2 candidate was evaluated through `ii42_search`
+The NFCorpus-calibrated ABI-v2 candidate was evaluated through `ii42_query`
 on the official 5,183-document SciFact corpus with all 300 qrels-bearing test
 queries. No SciFact-specific model or dataset-specific tuning was used.
 
@@ -576,7 +576,7 @@ qualification host.
 The fourth row uses the complete official 171,331-document TREC-COVID corpus
 and all 50 qrels-bearing queries. The strict evaluator verified the document
 and query counts, relation-owned payloads, atomic valid generations, frozen
-model identity, and native `ii42_search` route before accepting the result.
+model identity, and native `ii42_query` route before accepting the result.
 MAP@100 uses the standard cutoff denominator
 `min(relevant_document_count, 100)`.
 

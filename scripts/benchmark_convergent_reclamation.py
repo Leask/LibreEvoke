@@ -268,7 +268,7 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                 )
                 with connection.cursor() as cursor:
                     cursor.execute(
-                        'SELECT count(*) FROM ii42_search('
+                        'SELECT count(*) FROM ii42_query('
                         '%s::regclass, %s, 10)',
                         (index_name, 'v000000001'),
                     )

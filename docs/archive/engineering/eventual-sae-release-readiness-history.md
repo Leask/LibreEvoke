@@ -38,7 +38,7 @@ BM25-only and model-backed indexes.
    - update every tracked reference and script default;
    - reject new root-level experiment artifacts in the static product gate.
 2. **Public contract**
-   - keep `CREATE INDEX ... USING ii42`, `ii42_search(...)`,
+   - keep `CREATE INDEX ... USING ii42`, `ii42_query(...)`,
      `ii42_index_status(...)`, common maintenance, and drop as the documented
      product surface;
    - keep owner-only diagnostics explicit and absent from ordinary examples;
@@ -401,7 +401,7 @@ Churn, nine evictions,
 The current page-native path projects snapshot-visible linked-L0 records into
 bounded query scratch. It does not build or retain a complete transaction-local
 semantic index image. The focused `REPEATABLE READ` gate performs 100 unchanged
-`ii42_search(...)` calls, verifies stable rows and checked-root identity, then
+`ii42_query(...)` calls, verifies stable rows and checked-root identity, then
 adds another row and proves immediate L0 visibility. It records backend memory
 and RSS after warmup, rejects growth beyond the fixed gate, and proves rollback
 leaves no pending mutation or decoded-cache context.

@@ -909,7 +909,7 @@ ii42_filter_build_query(
                 errmsg("ii42 filters must be a non-empty JSON object"),
                 errhint(
                     "Use {\"column\": {\"eq\": value}} or call "
-                    "ii42_search without filters."
+                    "ii42_query without filters."
                 )
             )
         );

@@ -337,7 +337,7 @@ def privilege_sql(model_path: Path) -> str:
     DO $$
     BEGIN
         PERFORM *
-        FROM ii42_search(
+        FROM ii42_query(
             'docs_body_idx'::regclass,
             'query without source table access',
             3
@@ -408,7 +408,7 @@ def privilege_sql(model_path: Path) -> str:
             '[]'::jsonb
         )
         INTO normal_rows
-        FROM ii42_search(
+        FROM ii42_query(
             'docs_body_idx'::regclass,
             'application role oracle isolation',
             3
@@ -430,7 +430,7 @@ def privilege_sql(model_path: Path) -> str:
             '[]'::jsonb
         )
         INTO oracle_requested_rows
-        FROM ii42_search(
+        FROM ii42_query(
             'docs_body_idx'::regclass,
             'application role oracle isolation',
             3
@@ -475,39 +475,41 @@ def privilege_sql(model_path: Path) -> str:
             'ii42_index_semantic_query_native_internal('
                 || 'regclass,integer[],real[],text[],real[],integer,text,'
                 || 'integer[],tid[],jsonb)',
-            'ii42_search_semantic_internal('
+            'ii42_query_semantic_internal('
                 || 'regclass,text,integer,text[],real[],integer[],tid[],'
                 || 'jsonb)',
-            'ii42_search_internal('
+            'ii42_query_internal('
                 || 'regclass,text,text[],real[],integer,real[],boolean,'
                 || 'text[],boolean,boolean,integer[],tid[],jsonb)',
-            'ii42_query(regclass,text,integer,real[],boolean,text[],boolean,boolean)',
+            'ii42_query_bm25_internal('
+                || 'regclass,text,integer,real[],boolean,text[],boolean,'
+                || 'boolean)',
             'ii42_query_ids(regclass,integer[],integer,real[])',
             'ii42_prepared_query(regclass,text,boolean,text[],boolean,boolean)'
         ];
     BEGIN
         IF NOT has_function_privilege(
             current_user,
-            'ii42_search(regclass,text,integer,real[],boolean,text[],boolean,boolean)',
+            'ii42_query(regclass,text,integer,real[],boolean,text[],boolean,boolean)',
             'EXECUTE'
         ) THEN
-            RAISE EXCEPTION 'application role cannot execute ii42_search';
+            RAISE EXCEPTION 'application role cannot execute ii42_query';
         END IF;
         IF NOT has_function_privilege(
             current_user,
-            'ii42_search(regclass,text,text[],real[],integer)',
+            'ii42_query(regclass,text,text[],real[],integer)',
             'EXECUTE'
         ) THEN
             RAISE EXCEPTION
-                'application role cannot execute weighted ii42_search';
+                'application role cannot execute weighted ii42_query';
         END IF;
         IF NOT has_function_privilege(
             current_user,
-            'ii42_search(regclass,text,jsonb,integer)',
+            'ii42_query(regclass,text,jsonb,integer)',
             'EXECUTE'
         ) THEN
             RAISE EXCEPTION
-                'application role cannot execute filtered ii42_search';
+                'application role cannot execute filtered ii42_query';
         END IF;
         FOREACH function_signature IN ARRAY restricted_functions
         LOOP
@@ -543,7 +545,6 @@ def privilege_sql(model_path: Path) -> str:
               'ii42_query_tokens',
               'ii42_field_aware_query_tokens',
               'ii42_field_aware_query',
-              'ii42_query',
               'ii42_prepared_query',
               'ii42_order_tokens',
               'ii42_op_match_prepared_query',
@@ -583,7 +584,7 @@ def privilege_sql(model_path: Path) -> str:
               'ii42_result_hybrid_hit'
           ])
           AND procedure.proname <> ALL (ARRAY[
-              'ii42_search',
+              'ii42_query',
               'ii42_fusion',
               'ii42_fusion_query',
               'ii42_fusion_query_fields',
@@ -695,7 +696,7 @@ def privilege_sql(model_path: Path) -> str:
 
         SELECT count(*)
         INTO hit_count
-        FROM ii42_search(
+        FROM ii42_query(
             'docs_body_idx'::regclass,
             'ordinary product query uses runtime worker',
             3
@@ -708,7 +709,7 @@ def privilege_sql(model_path: Path) -> str:
 
         SELECT count(*)
         INTO filtered_hit_count
-        FROM ii42_search(
+        FROM ii42_query(
             'docs_body_idx'::regclass,
             'ordinary product query uses runtime worker',
             '{{"id":{{"eq":1}}}}'::jsonb,
@@ -803,7 +804,7 @@ def privilege_sql(model_path: Path) -> str:
     DO $$
     BEGIN
         PERFORM *
-        FROM ii42_search(
+        FROM ii42_query(
             'rls_bm25_docs_idx'::regclass,
             'hidden omega sentinel',
             10
@@ -820,7 +821,7 @@ def privilege_sql(model_path: Path) -> str:
     DO $$
     BEGIN
         PERFORM *
-        FROM ii42_query(
+        FROM ii42_query_bm25_internal(
             'rls_bm25_docs_idx'::regclass,
             'hidden omega sentinel',
             10
@@ -835,7 +836,7 @@ def privilege_sql(model_path: Path) -> str:
     DO $$
     BEGIN
         PERFORM *
-        FROM ii42_search(
+        FROM ii42_query(
             'rls_model_docs_idx'::regclass,
             'hidden omega sentinel',
             10
@@ -974,7 +975,7 @@ def privilege_sql(model_path: Path) -> str:
     BEGIN
         SELECT count(*)
         INTO hit_count
-        FROM ii42_search(
+        FROM ii42_query(
             'app_owned.docs_bm25_idx'::regclass,
             'alpha',
             2

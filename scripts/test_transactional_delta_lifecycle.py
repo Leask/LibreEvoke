@@ -187,7 +187,7 @@ def query_ids(
             sql.SQL(
                 """
                 SELECT source.id
-                FROM ii42_search(
+                FROM ii42_query(
                     {}::regclass,
                     %s,
                     20

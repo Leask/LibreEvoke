@@ -27,10 +27,10 @@ at index creation is the only route selector.
 | Operation | BM25S | BM25S + semantic postings |
 | --- | --- | --- |
 | Create | `CREATE INDEX ... USING ii42 ...` | `CREATE INDEX ... USING ii42 ... WITH (sae=true)` |
-| Search | `ii42_search(...)` | `ii42_search(...)` |
+| Search | `ii42_query(...)` | `ii42_query(...)` |
 | Status | `ii42_index_status(...)` | `ii42_index_status(...)` |
 | Maintain | `ii42_index_maintain*` | `ii42_index_maintain*` |
-| Drop | `DROP INDEX` or `ii42_index_drop(...)` | `DROP INDEX` or `ii42_index_drop(...)` |
+| Drop | `DROP INDEX` | `DROP INDEX` |
 
 `sae=false` is the default. For `sae=true`, the deployment default comes from
 `ii42.sae_model_path`; `model_path` is an optional per-index override. Model
@@ -38,9 +38,10 @@ identity, atom space, output decoding, and scoring profile are read from the
 checkout contract. Applications do not choose an internal scorer at query
 time.
 
-`ii42_query*` remains an exact-BM25 engine and diagnostic surface. It is not a
-second application route. Direct ONNX and evidence-atom functions are
-privileged diagnostics and are revoked from `PUBLIC`.
+Owner-only `ii42_query_ids(...)` and `ii42_query_tokens(...)` remain exact-BM25
+diagnostic surfaces. They are not a second application route. Direct ONNX and
+evidence-atom functions are privileged diagnostics and are revoked from
+`PUBLIC`.
 
 ## Physical Architecture
 
@@ -93,7 +94,7 @@ create a second publication or ownership system.
 
 ### Query
 
-`ii42_search(index, query, k, ...)` reads the stored index contract and
+`ii42_query(index, query, k, ...)` reads the stored index contract and
 dispatches automatically. BM25-only indexes execute exact lexical retrieval.
 Semantic-enabled indexes encode query text through the shared runtime and
 score the unified lexical and semantic posting generation. Source rows are
@@ -121,10 +122,9 @@ writes remain searchable.
 
 ### Drop
 
-PostgreSQL owns teardown. Plain `DROP INDEX`, `DROP INDEX CONCURRENTLY`, and the
-JSON-returning `ii42_index_drop(...)` helper all remove the same relation and
-therefore all lexical, semantic, identity, and delta pages. No sidecar cleanup
-is required.
+PostgreSQL owns teardown. Plain `DROP INDEX` and `DROP INDEX CONCURRENTLY`
+remove the relation and therefore all lexical, semantic, identity, and delta
+pages. No sidecar cleanup is required.
 
 ## Runtime And Packaging
 

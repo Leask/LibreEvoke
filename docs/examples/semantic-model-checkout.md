@@ -65,7 +65,7 @@ server-local, install an identical checkout on every primary and standby.
 ```sql
 SELECT ii42_index_options('docs_search_idx'::regclass);
 SELECT ii42_index_status('docs_search_idx'::regclass);
-SELECT * FROM ii42_search('docs_search_idx'::regclass, 'query text', 20);
+SELECT * FROM ii42_query('docs_search_idx'::regclass, 'query text', 20);
 ```
 
 Status performs the deep server-local artifact audit after enforcing the

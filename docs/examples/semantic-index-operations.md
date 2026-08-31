@@ -9,7 +9,7 @@ maintenance authority.
 | Operation | Interface |
 | --- | --- |
 | Build | `CREATE INDEX ... USING ii42 ... WITH (sae = true)` |
-| Query | `ii42_search(...)` |
+| Query | `ii42_query(...)` |
 | Inspect | `ii42_index_options(...)`, `ii42_index_status(...)` |
 | Maintain | `ii42_index_maintain(...)` |
 | Schedule | `ii42_index_maintain_due(...)` |
@@ -120,7 +120,7 @@ Serve queries only when `query_ready` is true. Diagnose:
 - active posting and document counts;
 - maintenance failures and the reported blocker.
 
-Applications still query only through `ii42_search(...)`. Runtime queue and
+Applications still query only through `ii42_query(...)`. Runtime queue and
 worker telemetry are privileged operational diagnostics, not a second API.
 
 If workers are unavailable, committed changes remain lexical-visible and
@@ -150,7 +150,7 @@ arena. Runtime workers own tokenizer and ONNX sessions; query backends keep
 only bounded request and scoring scratch.
 
 Server-local model paths require trusted deployment ownership. Grant
-applications table access and `ii42_search(...)`; do not grant internal runtime
+applications table access and `ii42_query(...)`; do not grant internal runtime
 or payload helpers.
 
 ## Teardown

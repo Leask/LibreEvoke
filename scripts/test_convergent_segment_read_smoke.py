@@ -644,7 +644,7 @@ def fetch_search(
     with connection.cursor() as cursor:
         cursor.execute(
             'SELECT doc_id, score::float8 '
-            'FROM ii42_search(%s::regclass, %s, 100)',
+            'FROM ii42_query(%s::regclass, %s, 100)',
             (index_name, query),
         )
         return [(int(row[0]), float(row[1])) for row in cursor.fetchall()]
@@ -2858,7 +2858,7 @@ def exercise_vacuum_retirement_statistics(
         with connection.cursor() as cursor:
             cursor.execute(
                 'SELECT d.id, h.score::float8 '
-                'FROM ii42_search(%s::regclass, %s, 100) h '
+                'FROM ii42_query(%s::regclass, %s, 100) h '
                 f'JOIN {table_name} d ON d.ctid = h.ctid '
                 'ORDER BY h.score DESC, d.id',
                 (index_name, query),

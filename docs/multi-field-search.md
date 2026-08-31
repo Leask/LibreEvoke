@@ -39,7 +39,7 @@ That means:
 
 - there is no hidden cross-field scoring engine
 - field names are metadata, not implicit scoring signals
-- public `ii42_search(...)` remains each source's retrieval foundation
+- public `ii42_query(...)` remains each source's retrieval foundation
 - one single-index fusion mode is a different feature with different
   semantics; see [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md)
 
@@ -78,7 +78,7 @@ WITH fused AS (
     FROM ii42_fusion(
         ARRAY(
             SELECT h
-            FROM ii42_search(
+            FROM ii42_query(
                 'docs_title_bm25_idx'::regclass,
                 'cancer therapy',
                 20
@@ -87,7 +87,7 @@ WITH fused AS (
         3.0,
         ARRAY(
             SELECT h
-            FROM ii42_search(
+            FROM ii42_query(
                 'docs_abstract_bm25_idx'::regclass,
                 'cancer therapy',
                 20
@@ -283,4 +283,4 @@ The important design boundaries are:
   extension's API
 
 This is an application composition layer built on top of public
-`ii42_search(...)`, not a second search engine inside the extension.
+`ii42_query(...)`, not a second search engine inside the extension.

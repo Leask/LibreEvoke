@@ -1,20 +1,33 @@
 # II-42
 
-II-42 is a PostgreSQL-native inverted-index access method for exact BM25 and
-model-assisted sparse retrieval.
+**The fastest PostgreSQL BM25 engine, now with SAE semantic postings in the
+same index.**
+
+II-42 leads the measured PostgreSQL BM25 engines in the project's published,
+like-for-like PostgreSQL 18 BEIR comparison. Its default path is an exact,
+high-throughput, PostgreSQL-native BM25 access method. See the
+[PG18 15 x 5 benchmark](docs/performance/README.md) for the measured engines,
+datasets, query shapes, and reproducibility boundary behind this claim.
+
+On top of that BM25 foundation, II-42 innovatively fuses SAE semantic postings
+with lexical evidence inside one page-native PostgreSQL index. For AI-era RAG,
+this provides a more convenient, precise, and integrated retrieval solution:
+exact lexical ranking and semantic recall through one SQL interface, one
+transactional relation, and one maintenance and replication lifecycle.
 
 <img width="1500" height="600" alt="commons-banner-github" src="docs/banner.png" />
 
 One `USING ii42` index can run in either of two modes:
 
-- **BM25** is the default. It provides exact corpus-statistics-based ranking.
-- **Unified semantic posting** is enabled with `sae = true`. A model emits
-  semantic atoms that share one posting space, scorer, relation, and lifecycle
-  with lexical evidence.
+- **Exact BM25** is the default and the performance foundation. It provides
+  corpus-statistics-based lexical ranking without model inference.
+- **BM25 + SAE** is enabled with `sae = true`. A model emits semantic atoms
+  that share one posting space, scorer, relation, and lifecycle with lexical
+  evidence.
 
 Both modes use the same index and lifecycle APIs. BM25 keeps its ordinary
-PostgreSQL operator/index-scan surface. Semantic applications use one
-`ii42_search(...)` family: two- and four-argument scalar overloads mark natural
+PostgreSQL operator/index-scan surface. RAG and semantic applications use one
+`ii42_query(...)` family: two- and four-argument scalar overloads mark natural
 ranked SQL, while overloads with an explicit `k` return hit rows. Both modes use
 `ii42_index_status(...)` and the `ii42_index_maintain*` functions. Index removal
 follows the ordinary PostgreSQL lifecycle.
@@ -36,7 +49,7 @@ CREATE INDEX ... USING ii42
 one relation-owned page-native index
     |
     v
-ii42_search(...): natural SQL or explicit hit rows
+ii42_query(...): natural SQL or explicit hit rows
 ```
 
 The current storage path is page-native v3:
@@ -77,8 +90,8 @@ Project support, contribution, conduct, and security policies are defined in
   folding for raw-text BM25 indexes.
 - Planner-visible natural SQL for semantic ranking, including ordinary
   PostgreSQL predicates and field-aware weights.
-- One explicit `ii42_search(...)` hit API for BM25, semantic, diagnostics, and
-  compatibility.
+- One explicit `ii42_query(...)` hit API for BM25, semantic, filtered, and
+  field-aware retrieval.
 - Transactional `INSERT`, `UPDATE`, and `DELETE` with MVCC-correct reads.
 - WAL durability, restart/crash recovery, `VACUUM`, `REINDEX`, and physical
   replication support.
@@ -133,14 +146,10 @@ will own II-42 indexes:
 CREATE EXTENSION ii42;
 ```
 
-To install SQL objects outside `public`, choose the schema at creation time:
-
-```sql
-CREATE SCHEMA search_ext;
-CREATE EXTENSION ii42 WITH SCHEMA search_ext;
-```
-
-The extension is intentionally not relocatable after creation.
+This ordinary installation is sufficient. A separate extension schema is
+optional and is mainly useful for custom schema placement or a side-by-side
+[`psql_bm25s` migration](docs/upgrading.md). II-42 is intentionally not
+relocatable after creation.
 
 ### Docker
 
@@ -170,7 +179,7 @@ Source builds require ONNX Runtime by default so a query-serving installation
 cannot silently omit SAE inference. A lexical-only diagnostic build must opt
 out explicitly with `II42_ENABLE_ONNXRUNTIME=0`; do not install that build on a
 PostgreSQL server that serves `sae = true` indexes. See
-[Contribution](docs/contribution.md) for build and validation details.
+[Contributing](CONTRIBUTING.md) for build and validation details.
 Source installs do not download a model implicitly; install a checkout at the
 compiled shared-data path or configure an override before using SAE.
 
@@ -197,7 +206,7 @@ INSERT INTO docs (id, title, body) VALUES
 CREATE INDEX docs_body_idx ON docs USING ii42 (body);
 
 SELECT d.id, d.title, hit.score
-FROM ii42_search(
+FROM ii42_query(
     'docs_body_idx'::regclass,
     'apple fruit',
     10
@@ -227,7 +236,7 @@ WITH (sae = true);
 
 SELECT d.id,
        d.title,
-       ii42_search(
+       ii42_query(
            'docs_semantic_idx'::regclass,
            'database search architecture'
        ) AS score
@@ -251,8 +260,8 @@ runtime, model, field, filter, preload, and lifecycle configuration.
 | Task | API |
 | --- | --- |
 | Create | `CREATE INDEX ... USING ii42` |
-| Natural semantic search | `ORDER BY ii42_search(index, query, ...) DESC LIMIT k` |
-| Explicit hit search | `ii42_search(index, query, k, ...)` |
+| Natural semantic search | `ORDER BY ii42_query(index, query, ...) DESC LIMIT k` |
+| Explicit hit search | `ii42_query(index, query, k, ...)` |
 | Options | `ii42_index_options(index)` |
 | Status | `ii42_index_status(index)` |
 | Details | `ii42_index_details(index)` |
@@ -263,7 +272,7 @@ runtime, model, field, filter, preload, and lifecycle configuration.
 | Compose II-42 and vector candidates | `ii42_hybrid_fuse_candidates(...)` |
 
 Exact-BM25 rowset functions, token-level diagnostic helpers, and runtime
-diagnostics remain owner surfaces. Prefer ordinary SQL plus `ii42_search(...)`
+diagnostics remain owner surfaces. Prefer ordinary SQL plus `ii42_query(...)`
 for one semantic index when its supported query shape applies. Fusion and
 hybrid APIs compose independently retrieved sources without changing any
 source index.
@@ -294,13 +303,13 @@ DROP INDEX docs_body_idx;
 - The planner-native semantic path accepts one base table, ordinary `WHERE`
   predicates, descending rank, and a bounded `LIMIT`. Joins, RLS, row locking,
   secondary ordering, and partitioned-parent global ranking fail closed.
-- `ii42_search(...)` retains structured
-  `eq`/`in`/`overlap`/`ilike`/`ilike_any`/`range` predicates as a compatibility
-  route. Statement-local `tid[]` remains a low-level exact-set route.
+- `ii42_query(...)` supports structured
+  `eq`/`in`/`overlap`/`ilike`/`ilike_any`/`range` predicates for explicit
+  subset top-k. Statement-local `tid[]` remains a low-level exact-set route.
 - A partitioned parent does not provide one globally ranked corpus. Query child
   indexes independently or use one unpartitioned search relation.
 - Parallel heap build, parallel AM scan, and parallel VACUUM discovery are not
-  implemented in the first beta.
+  implemented in the current release.
 - Physical standbys need the same extension binary, ONNX Runtime, and model
   checkout. Logical replication copies table rows, not index relations.
 
@@ -318,7 +327,7 @@ DROP INDEX docs_body_idx;
 - [Maintenance lifecycle](docs/maintenance-lifecycle.md)
 - [Migration](docs/upgrading.md)
 - [Testing](docs/testing-and-validation.md)
-- [Contribution](docs/contribution.md)
+- [Contributing](CONTRIBUTING.md)
 
 Research reports, performance reports, and the technical report are preserved
 as evidence archives. Their conclusions are not refreshed in this documentation

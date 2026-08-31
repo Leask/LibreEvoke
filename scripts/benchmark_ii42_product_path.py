@@ -486,7 +486,7 @@ def fetch_accelerator_hits(
     cur.execute(
         """
         SELECT source.id, hit.score::float8
-        FROM ii42_search(
+        FROM ii42_query(
             'bench.docs_body_semantic_idx'::regclass,
             %s,
             %s
@@ -1114,7 +1114,7 @@ def setup_bm25(
 
     body_sql = """
         SELECT d.id, h.score
-        FROM ii42_search(
+        FROM ii42_query(
             'bench.docs_body_ii42_idx'::regclass,
             %s,
             20
@@ -1253,7 +1253,7 @@ def setup_semantic(
 
     unified_query_sql = """
         SELECT source.id, hit.score
-        FROM ii42_search(
+        FROM ii42_query(
             'bench.docs_body_semantic_idx'::regclass,
             %s,
             20
@@ -1294,7 +1294,7 @@ def setup_semantic(
         """
         SELECT candidate_docs, candidate_postings,
                rerank_doc_terms, memory_bytes
-        FROM ii42_search_semantic_internal(
+        FROM ii42_query_semantic_internal(
             'bench.docs_body_semantic_idx'::regclass,
             %s,
             20
@@ -1319,7 +1319,7 @@ def run_concurrent_semantic_queries(
 ) -> list[dict[str, Any]]:
     sql_text = """
         SELECT count(*)
-        FROM ii42_search(
+        FROM ii42_query(
             'bench.docs_body_semantic_idx'::regclass,
             %s,
             20

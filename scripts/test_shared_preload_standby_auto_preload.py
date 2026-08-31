@@ -213,7 +213,7 @@ def query_ids(conn: psycopg.Connection[Any], query: str) -> list[int]:
     rows = conn.execute(
         '''
         SELECT docs.id
-        FROM ii42_search('docs_bm25_idx'::regclass, %s, 20) AS hit
+        FROM ii42_query('docs_bm25_idx'::regclass, %s, 20) AS hit
         JOIN docs ON docs.ctid = hit.ctid
         ORDER BY hit.score DESC, docs.id
         ''',

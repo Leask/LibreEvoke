@@ -254,7 +254,7 @@ UNSUPPORTED_SAE_INDEX_SQL_RE = re.compile(
 )
 
 REQUIRED_PRODUCT_FUNCTIONS = (
-    'ii42_search',
+    'ii42_query',
     'ii42_index_options',
     'ii42_index_status',
     'ii42_index_maintain',
@@ -266,7 +266,10 @@ RESTRICTED_QUERY_SIGNATURES = (
     'ii42_query_tokens(regclass,text[],int4,real[])',
     'ii42_field_aware_query_tokens(regclass,text[],text[],real[],int4)',
     'ii42_field_aware_query(regclass,text,text[],real[],int4)',
-    'ii42_query(regclass,text,int4,real[],boolean,text[],boolean,boolean)',
+    (
+        'ii42_query_bm25_internal('
+        'regclass,text,int4,real[],boolean,text[],boolean,boolean)'
+    ),
     'ii42_prepared_query(regclass,text,boolean,text[],boolean,boolean)',
     'ii42_order_tokens(ii42_result_prepared_query)',
     'ii42_order_tokens(regclass,text,boolean,text[],boolean,boolean)',
@@ -562,7 +565,7 @@ def check_sql_contract(errors: list[str]) -> None:
 
     for name in REQUIRED_PRODUCT_FUNCTIONS:
         count = function_definition_count(sql, name)
-        expected_count = 8 if name == 'ii42_search' else 1
+        expected_count = 8 if name == 'ii42_query' else 1
         if count != expected_count:
             errors.append(
                 f'{CURRENT_SQL_PATH.name}: expected {expected_count} '
@@ -570,6 +573,7 @@ def check_sql_contract(errors: list[str]) -> None:
             )
 
     removed_sql_apis = (
+        'ii42_search',
         'ii42_index_drop',
         'ii42_fast_path_advice',
         'ii42_fast_path_plan',
@@ -629,8 +633,8 @@ def check_sql_contract(errors: list[str]) -> None:
         'REVOKE EXECUTE ON FUNCTION ii42_encode_document_batch_internal(',
         'REVOKE EXECUTE ON FUNCTION '
         'ii42_index_semantic_query_native_internal(',
-        'REVOKE EXECUTE ON FUNCTION ii42_search_semantic_internal(',
-        'REVOKE EXECUTE ON FUNCTION ii42_search_internal(',
+        'REVOKE EXECUTE ON FUNCTION ii42_query_semantic_internal(',
+        'REVOKE EXECUTE ON FUNCTION ii42_query_internal(',
         'FROM ii42_index_semantic_query_native_internal(',
         'field_names text[]',
         'field_weights real[]',
@@ -665,10 +669,10 @@ def check_sql_contract(errors: list[str]) -> None:
         )
 
     semantic_dispatch_start = sql.find(
-        'CREATE FUNCTION ii42_search_semantic_internal('
+        'CREATE FUNCTION ii42_query_semantic_internal('
     )
     semantic_dispatch_end = sql.find(
-        'COMMENT ON FUNCTION ii42_search_semantic_internal(',
+        'COMMENT ON FUNCTION ii42_query_semantic_internal(',
         semantic_dispatch_start,
     )
     if semantic_dispatch_start < 0 or semantic_dispatch_end < 0:
@@ -773,9 +777,9 @@ def check_sql_contract(errors: list[str]) -> None:
         'ii42_index_options_internal',
         'ii42_index_options',
     )
-    search_block = function_block(
+    query_block = function_block(
         sql,
-        'ii42_search',
+        'ii42_query',
         'ii42_prepared_query',
     )
     maintain_block = function_block(
@@ -783,11 +787,11 @@ def check_sql_contract(errors: list[str]) -> None:
         'ii42_index_maintain_due',
         'ii42_op_score_ids',
     )
-    if not search_block:
-        errors.append(f'{CURRENT_SQL_PATH.name}: missing ii42_search')
-    elif 'SECURITY DEFINER' not in search_block:
+    if not query_block:
+        errors.append(f'{CURRENT_SQL_PATH.name}: missing ii42_query')
+    elif 'SECURITY DEFINER' not in query_block:
         errors.append(
-            f'{CURRENT_SQL_PATH.name}: ii42_search cannot reach revoked '
+            f'{CURRENT_SQL_PATH.name}: ii42_query cannot reach revoked '
             'internal helpers safely'
         )
     for block_name, block in (
@@ -6450,7 +6454,7 @@ def check_privilege_smoke(errors: list[str]) -> None:
 
 def check_product_docs(errors: list[str]) -> None:
     required = (
-        'ii42_search',
+        'ii42_query',
         'ii42_index_status',
     )
     for relative in PRODUCT_DOCS:
@@ -6459,6 +6463,8 @@ def check_product_docs(errors: list[str]) -> None:
             errors.append(f'{relative}: missing product documentation')
             continue
         text = path.read_text(encoding='utf-8')
+        if 'ii42_search' in text:
+            errors.append(f'{relative}: documents retired ii42_search API')
         for needle in required:
             if needle not in text:
                 errors.append(f'{relative}: missing {needle}')

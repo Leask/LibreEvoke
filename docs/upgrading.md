@@ -84,7 +84,7 @@ SELECT ii42_ext.ii42_index_status(
 );
 
 SELECT source.id, hit.score
-FROM ii42_ext.ii42_search(
+FROM ii42_ext.ii42_query(
     'docs_body_ii42_idx'::regclass,
     'migration verification query',
     20
@@ -133,7 +133,19 @@ catalog, and root belong to one package. For an unsupported II42 beta state:
 5. recreate and qualify the indexes with the current writer.
 
 Retired roots fail closed. Do not add a compatibility reader, hand-written SQL
-patch, or intermediate `ALTER EXTENSION` script to avoid a rebuild.
+patch, or intermediate `ALTER EXTENSION` script as a general way to avoid a
+rebuild.
+
+A deployment-specific catalog convergence is narrower than a supported
+upgrade path. It is admissible only when release evidence proves that the
+installed binary, access method, storage format, and current roots are already
+the target release, and the only difference is an exact SQL function mapping.
+Apply that mapping transactionally after installing the coherent package with
+PostgreSQL stopped, then prove unchanged index relfilenodes, identical query
+results, current catalog identity, and primary/standby health. This exception
+does not authorize compatibility aliases, physical-format reinterpretation,
+or a reusable beta migration script. If any of those invariants cannot be
+proved, preserve the source tables and rebuild.
 
 ## Deployment Boundary
 

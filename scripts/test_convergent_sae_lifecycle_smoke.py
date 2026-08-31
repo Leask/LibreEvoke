@@ -389,7 +389,7 @@ def fetch_hits(
             cursor.execute(
                 """
                 SELECT source.id, hit.score::float8
-                FROM ii42_search(
+                FROM ii42_query(
                     'convergent_sae.docs_idx'::regclass,
                     %s,
                     %s
@@ -532,7 +532,7 @@ def fetch_filtered_hits(
                 )
                 SELECT source.id, hit.score::float8
                 FROM allowed
-                CROSS JOIN LATERAL ii42_search(
+                CROSS JOIN LATERAL ii42_query(
                     'convergent_sae.docs_idx'::regclass,
                     %s,
                     allowed.tids,
@@ -568,7 +568,7 @@ def fetch_tid_filtered_hits(
         cursor.execute(
             """
             SELECT source.id, hit.score::float8
-            FROM ii42_search(
+            FROM ii42_query(
                 'convergent_sae.docs_idx'::regclass,
                 %s,
                 %s::tid[],
@@ -610,7 +610,7 @@ def fetch_structured_filtered_hits(
             cursor.execute(
                 """
                 SELECT source.id, hit.score::float8
-                FROM ii42_search(
+                FROM ii42_query(
                     'convergent_sae.docs_idx'::regclass,
                     %s,
                     %s::jsonb,
@@ -1857,7 +1857,7 @@ def run_owner_bm25_diagnostic_contract_audit(
             if (
                 error.sqlstate != '0A000'
                 or 'exact BM25 access is unavailable' not in message
-                or 'Use ii42_search' not in message
+                or 'Use ii42_query' not in message
             ):
                 raise AssertionError(
                     f'unexpected {case_name} SAE diagnostic error: '
@@ -2014,7 +2014,7 @@ def run_multicolumn_sae_contract_audit(
         cursor.execute(
             """
             SELECT source.id, hit.score::float8
-            FROM ii42_search(
+            FROM ii42_query(
                 'convergent_multicol.docs_idx'::regclass,
                 'database maintenance',
                 10
@@ -2061,7 +2061,7 @@ def run_multicolumn_sae_contract_audit(
         cursor.execute(
             """
             SELECT source.id, hit.score::float8
-            FROM ii42_search(
+            FROM ii42_query(
                 'convergent_multicol.docs_field_idx'::regclass,
                 'database maintenance',
                 10
@@ -2088,7 +2088,7 @@ def run_multicolumn_sae_contract_audit(
             cursor.execute(
                 """
                 SELECT source.id, hit.score::float8
-                FROM ii42_search(
+                FROM ii42_query(
                     'convergent_multicol.docs_field_idx'::regclass,
                     'database maintenance',
                     %s::text[],
@@ -2124,7 +2124,7 @@ def run_multicolumn_sae_contract_audit(
             )
             SELECT source.id, hit.score::float8
             FROM allowed
-            CROSS JOIN LATERAL ii42_search(
+            CROSS JOIN LATERAL ii42_query(
                 'convergent_multicol.docs_field_idx'::regclass,
                 'database maintenance',
                 ARRAY['title', 'body']::text[],
@@ -2156,7 +2156,7 @@ def run_multicolumn_sae_contract_audit(
         cursor.execute(
             """
             SELECT source.id, hit.score::float8
-            FROM ii42_search(
+            FROM ii42_query(
                 'convergent_multicol.docs_field_idx'::regclass,
                 'database maintenance',
                 ARRAY['title', 'body']::text[],
@@ -2207,7 +2207,7 @@ def run_multicolumn_sae_contract_audit(
                 cursor.execute(
                     """
                     SELECT *
-                    FROM ii42_search(
+                    FROM ii42_query(
                         'convergent_multicol.docs_field_idx'::regclass,
                         'database maintenance',
                         %s::text[],
@@ -2232,7 +2232,7 @@ def run_multicolumn_sae_contract_audit(
         cursor.execute(
             """
             SELECT source.id, hit.score::float8
-            FROM ii42_search(
+            FROM ii42_query(
                 'convergent_multicol.docs_field_idx'::regclass,
                 'database maintenance',
                 10
@@ -2254,7 +2254,7 @@ def run_multicolumn_sae_contract_audit(
         cursor.execute(
             """
             SELECT source.id, hit.score::float8
-            FROM ii42_search(
+            FROM ii42_query(
                 'convergent_multicol.docs_field_idx'::regclass,
                 'transaction visibility',
                 10
@@ -2277,7 +2277,7 @@ def run_multicolumn_sae_contract_audit(
         cursor.execute(
             """
             SELECT source.id, hit.score::float8
-            FROM ii42_search(
+            FROM ii42_query(
                 'convergent_multicol.docs_field_idx'::regclass,
                 'transaction visibility',
                 ARRAY['title', 'body']::text[],
@@ -2302,7 +2302,7 @@ def run_multicolumn_sae_contract_audit(
         cursor.execute(
             """
             SELECT source.id, hit.score::float8
-            FROM ii42_search(
+            FROM ii42_query(
                 'convergent_multicol.docs_field_idx'::regclass,
                 'transaction visibility',
                 ARRAY['body']::text[],
@@ -2327,7 +2327,7 @@ def run_multicolumn_sae_contract_audit(
         cursor.execute(
             """
             SELECT source.id, hit.score::float8
-            FROM ii42_search(
+            FROM ii42_query(
                 'convergent_multicol.docs_field_idx'::regclass,
                 'transaction visibility',
                 ARRAY['title', 'body']::text[],
@@ -2348,7 +2348,7 @@ def run_multicolumn_sae_contract_audit(
             cursor.execute(
                 """
                 SELECT source.id, hit.score::float8
-                FROM ii42_search(
+                FROM ii42_query(
                     'convergent_multicol.docs_field_idx'::regclass,
                     'transaction visibility',
                     ARRAY[%s]::text[],
@@ -2377,7 +2377,7 @@ def run_multicolumn_sae_contract_audit(
         cursor.execute(
             """
             SELECT source.id, hit.score::float8
-            FROM ii42_search(
+            FROM ii42_query(
                 'convergent_multicol.docs_field_idx'::regclass,
                 'transaction visibility',
                 ARRAY['title', 'body']::text[],
@@ -2398,7 +2398,7 @@ def run_multicolumn_sae_contract_audit(
             cursor.execute(
                 """
                 SELECT source.id, hit.score::float8
-                FROM ii42_search(
+                FROM ii42_query(
                     'convergent_multicol.docs_field_idx'::regclass,
                     'transaction visibility',
                     ARRAY[%s]::text[],
@@ -2419,7 +2419,7 @@ def run_multicolumn_sae_contract_audit(
         cursor.execute(
             """
             SELECT source.id, hit.score::float8
-            FROM ii42_search(
+            FROM ii42_query(
                 'convergent_multicol.docs_field_idx'::regclass,
                 'transaction visibility',
                 ARRAY['title', 'body']::text[],
@@ -2440,7 +2440,7 @@ def run_multicolumn_sae_contract_audit(
             cursor.execute(
                 """
                 SELECT source.id, hit.score::float8
-                FROM ii42_search(
+                FROM ii42_query(
                     'convergent_multicol.docs_field_idx'::regclass,
                     'transaction visibility',
                     ARRAY[%s]::text[],
@@ -2463,7 +2463,7 @@ def run_multicolumn_sae_contract_audit(
         cursor.execute(
             """
             SELECT source.id, hit.score::float8
-            FROM ii42_search(
+            FROM ii42_query(
                 'convergent_multicol.docs_field_idx'::regclass,
                 'transaction visibility',
                 10
@@ -2594,7 +2594,7 @@ def run_semantic_alpha_contract_audit(
     try:
         with connection.cursor() as cursor:
             cursor.execute(
-                "SELECT count(*) FROM ii42_search("
+                "SELECT count(*) FROM ii42_query("
                 "'convergent_sae.docs_alpha_contract_idx'::regclass, "
                 "'database search', 2)"
             )
@@ -2688,7 +2688,7 @@ def run_semantic_impact_precision_contract_audit(
     try:
         with connection.cursor() as cursor:
             cursor.execute(
-                "SELECT count(*) FROM ii42_search("
+                "SELECT count(*) FROM ii42_query("
                 "'convergent_sae.docs_precision_contract_idx'::regclass, "
                 "'database search', 2)"
             )
@@ -3566,7 +3566,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 cursor.execute(
                     """
                     SELECT *
-                    FROM ii42_search(
+                    FROM ii42_query(
                         'convergent_sae.docs_idx'::regclass,
                         %s,
                         NULL::jsonb,

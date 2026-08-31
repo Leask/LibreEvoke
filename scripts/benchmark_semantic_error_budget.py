@@ -161,7 +161,7 @@ def search(
     statement = sql.SQL(
         """
         SELECT document.doc_id::text, hit.score::double precision
-        FROM ii42_search(%s::regclass, %s, %s) AS hit
+        FROM ii42_query(%s::regclass, %s, %s) AS hit
         JOIN {}.{} AS document ON document.ctid = hit.ctid
         ORDER BY hit.score DESC, hit.doc_id
         """

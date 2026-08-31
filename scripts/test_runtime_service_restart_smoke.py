@@ -200,7 +200,7 @@ def product_query_rows(
         cur.execute(
             """
             SELECT doc_id
-            FROM ii42_search(
+            FROM ii42_query(
                 'docs_body_idx'::regclass,
                 'alpha semantic optimization runtime restart',
                 3

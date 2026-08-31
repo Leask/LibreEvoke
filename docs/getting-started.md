@@ -14,14 +14,10 @@ architecture. Then create the extension in the application database:
 CREATE EXTENSION IF NOT EXISTS ii42;
 ```
 
-To install SQL objects outside `public`, select the schema at creation time:
-
-```sql
-CREATE SCHEMA search_ext;
-CREATE EXTENSION ii42 WITH SCHEMA search_ext;
-```
-
-II-42 is intentionally not relocatable after creation.
+No separate schema is required for ordinary use. Custom schema placement is
+optional; it is required only for specific deployment layouts such as the
+side-by-side [`psql_bm25s` migration](upgrading.md). II-42 is intentionally
+not relocatable after creation.
 
 ## 2. Create A Table And BM25 Index
 
@@ -51,7 +47,7 @@ semantic mode:
 
 ```sql
 SELECT source.id, source.title, hit.score
-FROM ii42_search(
+FROM ii42_query(
     'docs_body_idx'::regclass,
     'reliable database search',
     10
@@ -98,7 +94,7 @@ descending score:
 ```sql
 SELECT source.id,
        source.title,
-       ii42_search(
+       ii42_query(
            'docs_semantic_idx'::regclass,
            'semantic retrieval'
        ) AS score
@@ -165,8 +161,8 @@ DROP INDEX docs_body_idx;
 | --- | --- |
 | SAE reports that the shared runtime is unavailable | Configure `shared_preload_libraries`, a positive shared runtime size, and restart PostgreSQL. Verify the configured control database is connectable. |
 | Model or artifact mismatch | Poll `ii42_index_status(...)`, then run `ii42_index_audit(...)` explicitly. `REINDEX` if the immutable model contract changed. |
-| A joined query returns fewer than `k` rows | A SQL filter applied after explicit hit generation did not participate in ranking. For semantic indexes, put the predicate on the base table and use planner-native `ORDER BY ii42_search(...) DESC LIMIT k`. |
-| Search is rejected on an RLS table or partitioned parent | Those shapes cannot provide a safe globally exact `ii42_search(...)` result in the current release. |
+| A joined query returns fewer than `k` rows | A SQL filter applied after explicit hit generation did not participate in ranking. For semantic indexes, put the predicate on the base table and use planner-native `ORDER BY ii42_query(...) DESC LIMIT k`. |
+| Search is rejected on an RLS table or partitioned parent | Those shapes cannot provide a safe globally exact `ii42_query(...)` result in the current release. |
 
 ## Next Reading
 

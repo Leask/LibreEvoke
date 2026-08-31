@@ -21,16 +21,6 @@ COPY (
         'ii42_hits',
         'ii42_match_query_tokens',
         'ii42_query_hits',
-        'ii42_search_ids',
-        'ii42_search_ids_result',
-        'ii42_search_prepared_query',
-        'ii42_search_prepared_query_result',
-        'ii42_search_query',
-        'ii42_search_query_result',
-        'ii42_search_query_result_cfg',
-        'ii42_search_result',
-        'ii42_search_tokens',
-        'ii42_search_tokens_result',
         'ii42_score_query_tokens'
       )
 ) TO STDOUT;
@@ -708,7 +698,7 @@ CREATE INDEX docs_text_scalar_params_bm25_idx
     WITH (k1 = 8.0, b = 1.0, delta = 1000.0);
 COPY (
     SELECT count(*) > 0
-    FROM public.ii42_search(
+    FROM public.ii42_query(
         'bm25_it.docs_text_scalar_params_bm25_idx'::regclass,
         'cat',
         10
@@ -798,7 +788,7 @@ COPY (
 t
 COPY (
     SELECT array_agg(id ORDER BY id)
-    FROM public.ii42_search(
+    FROM public.ii42_query(
         'bm25_it.docs_text_pipeline_bm25_idx'::regclass,
         'the running',
         10
@@ -1368,8 +1358,21 @@ SELECT bm25_it.search_query(
     NULL
 );
 ERROR:  field-aware generic raw queries support simple terms only
-HINT:  Use ii42_search() with explicit field names for field-aware weighted retrieval.
-CONTEXT:  SQL function "search_query" statement 1
+HINT:  Use ii42_query() with explicit field names for field-aware weighted retrieval.
+CONTEXT:  SQL statement "SELECT *
+    FROM ii42_query_bm25_internal(
+        index_name,
+        query_text,
+        k,
+        weight_mask,
+        lowercase,
+        stopwords,
+        stem_english,
+        fold_diacritics
+    )"
+PL/pgSQL function ii42_query_internal(regclass,text,text[],real[],integer,real[],boolean,text[],boolean,boolean,integer[],tid[],jsonb) line 185 at RETURN QUERY
+SQL function "ii42_query" statement 1
+SQL function "search_query" statement 1
 CREATE TABLE docs_tokens_multi_field_delta (
     id int primary key,
     title_tokens text[],
@@ -3228,7 +3231,7 @@ COPY (
 ) TO STDOUT;
 partitioned_parent_not_supported	false	2
 SELECT count(*)
-FROM public.ii42_search(
+FROM public.ii42_query(
     'bm25_it.docs_partitioned_bm25_idx'::regclass,
     'partition',
     10
@@ -3236,11 +3239,11 @@ FROM public.ii42_search(
 ERROR:  ii42 partitioned parent index bm25_it.docs_partitioned_bm25_idx is not queryable
 DETAIL:  Child indexes have independent corpus statistics, document ordinals, and physical TID spaces.
 HINT:  Use one unpartitioned search table for globally ranked results. Child indexes remain independently queryable.
-CONTEXT:  PL/pgSQL function ii42_search_internal(regclass,text,text[],real[],integer,real[],boolean,text[],boolean,boolean,integer[],tid[],jsonb) line 73 at RAISE
-SQL function "ii42_search" statement 1
+CONTEXT:  PL/pgSQL function ii42_query_internal(regclass,text,text[],real[],integer,real[],boolean,text[],boolean,boolean,integer[],tid[],jsonb) line 73 at RAISE
+SQL function "ii42_query" statement 1
 COPY (
     SELECT count(*)
-    FROM public.ii42_search(
+    FROM public.ii42_query(
         'bm25_it.docs_partitioned_p0_body_idx'::regclass,
         'partition',
         10
@@ -3777,7 +3780,7 @@ COPY (
         'bm25_it.docs_ids_auto_threshold_update_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_threshold_update_bm25_idx,integer[],3,196608,24,f,realtime,1,1,1,2,240)
+(docs_ids_auto_threshold_update_bm25_idx,integer[],4,139264,17,f,realtime,1,1,0,1,128)
 SELECT d.id, round(h.score::numeric, 6)::text AS score
 FROM public.ii42_query_ids(
     'bm25_it.docs_ids_auto_threshold_update_bm25_idx'::regclass,
@@ -3789,8 +3792,8 @@ JOIN bm25_it.docs_ids_auto_threshold_update d ON d.ctid = h.ctid
 ORDER BY h.score DESC, d.id;
  id |  score   
 ----+----------
-  1 | 3.788590
-  3 | 2.010860
+  1 | 3.833350
+  3 | 1.838130
 (2 rows)
 
 COPY (
@@ -3798,7 +3801,7 @@ COPY (
         'bm25_it.docs_ids_auto_threshold_update_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_threshold_update_bm25_idx,integer[],3,196608,24,f,realtime,1,1,1,2,240)
+(docs_ids_auto_threshold_update_bm25_idx,integer[],4,139264,17,f,realtime,1,1,0,1,128)
 CREATE TABLE docs_ids_auto_threshold_bytes (
     id int primary key,
     token_ids int4[] not null

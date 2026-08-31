@@ -390,7 +390,7 @@ def semantic_filtered_hits(
     rows = conn.execute(
         '''
         SELECT docs.id, hit.score
-        FROM ii42_search(
+        FROM ii42_query(
             'docs_semantic_idx'::regclass,
             %s,
             jsonb_build_object(
@@ -417,7 +417,7 @@ def text_hits(
     statement = sql.SQL(
         '''
         SELECT docs.id, hit.score
-        FROM ii42_search(
+        FROM ii42_query(
             {index_name}::regclass,
             %s,
             100

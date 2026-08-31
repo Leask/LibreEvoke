@@ -3,8 +3,8 @@
 II-42 validation is layered so a scorer unit test cannot hide an invalid
 PostgreSQL lifecycle. Product acceptance uses the installed or explicitly
 staged extension, one page-native index path, the public explicit-hit
-explicit-hit `ii42_search(..., k, ...)` route, and planner-native scalar
-`ii42_search(...)` SQL.
+explicit-hit `ii42_query(..., k, ...)` route, and planner-native scalar
+`ii42_query(...)` SQL.
 
 ## Fast Checks
 
@@ -69,7 +69,7 @@ the resolved package roots.
 The lifecycle gate must prove:
 
 1. BM25 and `sae = true` publish one checked relation root and use
-   `ii42_search(...)`.
+   `ii42_query(...)`.
 2. Lexical and semantic atoms occupy one posting namespace; no second index,
    registry, or application-managed payload exists.
 3. SAE is eventual-only: foreground DML publishes lexical evidence and pending
@@ -245,7 +245,7 @@ See [Performance Evidence](performance/README.md).
 ## Native Quality Evaluation
 
 Quality evaluation must query relation-owned indexes through
-`ii42_search(...)` and join TIDs back to the corpus table:
+`ii42_query(...)` and join TIDs back to the corpus table:
 
 ```bash
 python3 scripts/evaluate_ii42_native_qrels.py \
@@ -265,5 +265,5 @@ python3 scripts/evaluate_ii42_native_qrels.py \
 The evaluator rejects invalid or non-query-ready indexes. A sampled candidate
 surface is a canary, not a substitute for the official full corpus.
 
-See [Contribution](contribution.md), [Architecture](architecture-and-design.md),
+See [Contributing](../CONTRIBUTING.md), [Architecture](architecture-and-design.md),
 and [Semantic Index Operations](examples/semantic-index-operations.md).

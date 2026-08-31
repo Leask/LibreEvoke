@@ -675,7 +675,7 @@ def run_accelerator_local_failover_backpressure_probe(
                 cursor.execute(
                     """
                     SELECT count(*)
-                    FROM ii42_search(
+                    FROM ii42_query(
                         'accelerator_backpressure_docs_idx'::regclass,
                         'bounded recovery sentinel 42',
                         5
@@ -921,7 +921,7 @@ def run_accelerator_dispatcher_probe(dsn: str, base_url: str) -> None:
                 cursor.execute(
                     """
                     SELECT count(*)
-                    FROM ii42_search(
+                    FROM ii42_query(
                         'accelerator_docs_body_idx'::regclass,
                         'accelerator dispatcher document 42',
                         5
@@ -1031,7 +1031,7 @@ def run_accelerator_resilience_probe(dsn: str, base_url: str) -> None:
                 cursor.execute(
                     """
                     SELECT count(*)
-                    FROM ii42_search(
+                    FROM ii42_query(
                         'accelerator_failover_docs_body_idx'::regclass,
                         'accelerator failover document 42',
                         5
@@ -1084,7 +1084,7 @@ def run_accelerator_resilience_probe(dsn: str, base_url: str) -> None:
                 cursor.execute(
                     """
                     SELECT count(*)
-                    FROM ii42_search(
+                    FROM ii42_query(
                         'accelerator_rejoin_docs_body_idx'::regclass,
                         'accelerator rejoin document 42',
                         5
@@ -1366,7 +1366,7 @@ def runtime_service_sql(
 
         SELECT count(*), array_agg(docs.id ORDER BY docs.id)
         INTO hit_count, hit_ids
-        FROM ii42_search(
+        FROM ii42_query(
             'docs_body_idx'::regclass,
             'alpha semantic optimization',
             3
@@ -1390,7 +1390,7 @@ def runtime_service_sql(
             EXPLAIN (FORMAT JSON, COSTS false, VERBOSE true)
             SELECT id
             FROM docs
-            ORDER BY ii42_search(
+            ORDER BY ii42_query(
                 'docs_body_idx'::regclass,
                 'alpha semantic optimization'
             ) DESC
@@ -1405,7 +1405,7 @@ def runtime_service_sql(
         END IF;
         SELECT array_agg(docs.id ORDER BY hit.rank)
         INTO function_ordered_ids
-        FROM ii42_search(
+        FROM ii42_query(
             'docs_body_idx'::regclass,
             'alpha semantic optimization',
             3
@@ -1416,7 +1416,7 @@ def runtime_service_sql(
         FROM (
             SELECT id
             FROM docs
-            ORDER BY ii42_search(
+            ORDER BY ii42_query(
                 'docs_body_idx'::regclass,
                 'alpha semantic optimization'
             ) DESC
@@ -1430,7 +1430,7 @@ def runtime_service_sql(
         END IF;
         SELECT array_agg(hit.score ORDER BY hit.rank)
         INTO function_ordered_scores
-        FROM ii42_search(
+        FROM ii42_query(
             'docs_body_idx'::regclass,
             'alpha semantic optimization',
             3
@@ -1438,12 +1438,12 @@ def runtime_service_sql(
         SELECT array_agg(ranked.score ORDER BY ranked.score DESC)
         INTO planner_ordered_scores
         FROM (
-            SELECT ii42_search(
+            SELECT ii42_query(
                        'docs_body_idx'::regclass,
                        'alpha semantic optimization'
                    ) AS score
             FROM docs
-            ORDER BY ii42_search(
+            ORDER BY ii42_query(
                 'docs_body_idx'::regclass,
                 'alpha semantic optimization'
             ) DESC
@@ -1460,7 +1460,7 @@ def runtime_service_sql(
             FROM (
                 SELECT aliased_docs.id
                 FROM docs AS aliased_docs
-                ORDER BY ii42_search(
+                ORDER BY ii42_query(
                     'docs_body_idx'::regclass,
                     'alpha semantic optimization'
                 ) DESC
@@ -1474,7 +1474,7 @@ def runtime_service_sql(
             FROM (
                 SELECT ctid, tableoid
                 FROM docs
-                ORDER BY ii42_search(
+                ORDER BY ii42_query(
                     'docs_body_idx'::regclass,
                     'alpha semantic optimization'
                 ) DESC
@@ -1492,7 +1492,7 @@ def runtime_service_sql(
             EXPLAIN (FORMAT JSON, COSTS false)
             SELECT id
             FROM docs
-            ORDER BY ii42_search(
+            ORDER BY ii42_query(
                 'docs_bm25_idx'::regclass,
                 'alpha semantic optimization'
             ) DESC
@@ -1517,7 +1517,7 @@ def runtime_service_sql(
         $ddl$;
         SELECT array_agg(docs.id ORDER BY hit.rank)
         INTO field_function_ordered_ids
-        FROM ii42_search(
+        FROM ii42_query(
             'docs_field_idx'::regclass,
             'alpha semantic optimization',
             3
@@ -1528,7 +1528,7 @@ def runtime_service_sql(
         FROM (
             SELECT id
             FROM docs
-            ORDER BY ii42_search(
+            ORDER BY ii42_query(
                 'docs_field_idx'::regclass,
                 'alpha semantic optimization'
             ) DESC
@@ -1543,7 +1543,7 @@ def runtime_service_sql(
         END IF;
         SELECT array_agg(docs.id ORDER BY hit.rank)
         INTO field_function_ordered_ids
-        FROM ii42_search(
+        FROM ii42_query(
             'docs_field_idx'::regclass,
             'alpha semantic optimization',
             ARRAY['id', 'body']::text[],
@@ -1556,7 +1556,7 @@ def runtime_service_sql(
         FROM (
             SELECT id
             FROM docs
-            ORDER BY ii42_search(
+            ORDER BY ii42_query(
                 'docs_field_idx'::regclass,
                 'alpha semantic optimization',
                 ARRAY['id', 'body']::text[],
@@ -1577,7 +1577,7 @@ def runtime_service_sql(
             EXPLAIN (FORMAT JSON, COSTS false)
             SELECT id
             FROM docs
-            ORDER BY ii42_search(
+            ORDER BY ii42_query(
                 'docs_body_idx'::regclass,
                 'alpha semantic optimization'
             ) ASC
@@ -1592,7 +1592,7 @@ def runtime_service_sql(
             EXPLAIN (FORMAT JSON, COSTS false)
             SELECT id
             FROM docs
-            ORDER BY ii42_search(
+            ORDER BY ii42_query(
                 'docs_body_idx'::regclass,
                 'alpha semantic optimization'
             ) DESC,
@@ -1609,7 +1609,7 @@ def runtime_service_sql(
             SELECT docs.id
             FROM docs
             JOIN allowed_docs AS allowed ON allowed.id = docs.id
-            ORDER BY ii42_search(
+            ORDER BY ii42_query(
                 'docs_body_idx'::regclass,
                 'alpha semantic optimization'
             ) DESC
@@ -1624,7 +1624,7 @@ def runtime_service_sql(
             EXPLAIN (FORMAT JSON, COSTS false)
             SELECT id
             FROM docs
-            ORDER BY ii42_search(
+            ORDER BY ii42_query(
                 'docs_body_idx'::regclass,
                 body
             ) DESC
@@ -1639,7 +1639,7 @@ def runtime_service_sql(
             EXPLAIN (FORMAT JSON, COSTS false)
             SELECT id
             FROM docs
-            ORDER BY ii42_search(
+            ORDER BY ii42_query(
                 'docs_body_idx'::regclass,
                 'alpha semantic optimization'
             ) DESC
@@ -1654,7 +1654,7 @@ def runtime_service_sql(
             EXPLAIN (FORMAT JSON, COSTS false)
             SELECT id
             FROM docs
-            ORDER BY ii42_search(
+            ORDER BY ii42_query(
                 'docs_body_idx'::regclass,
                 'alpha semantic optimization'
             ) DESC
@@ -1670,7 +1670,7 @@ def runtime_service_sql(
             EXPLAIN (FORMAT JSON, COSTS false)
             SELECT id
             FROM docs
-            ORDER BY ii42_search(
+            ORDER BY ii42_query(
                 'docs_body_idx'::regclass,
                 'alpha semantic optimization'
             ) DESC
@@ -1685,7 +1685,7 @@ def runtime_service_sql(
             SELECT id
             FROM docs
             WHERE id = 'doc-a'
-            ORDER BY ii42_search(
+            ORDER BY ii42_query(
                 'docs_body_idx'::regclass,
                 'alpha semantic optimization'
             ) DESC
@@ -1706,7 +1706,7 @@ def runtime_service_sql(
         END IF;
         SELECT array_agg(docs.id ORDER BY hit.rank)
         INTO filtered_function_ordered_ids
-        FROM ii42_search(
+        FROM ii42_query(
             'docs_body_idx'::regclass,
             'alpha semantic optimization',
             ARRAY(
@@ -1724,7 +1724,7 @@ def runtime_service_sql(
             SELECT id
             FROM docs
             WHERE category = 'keep'
-            ORDER BY ii42_search(
+            ORDER BY ii42_query(
                 'docs_body_idx'::regclass,
                 'alpha semantic optimization'
             ) DESC
@@ -1736,7 +1736,7 @@ def runtime_service_sql(
             SELECT id
             FROM docs
             WHERE category = 'keep'
-            ORDER BY ii42_search(
+            ORDER BY ii42_query(
                 'docs_body_idx'::regclass,
                 'alpha semantic optimization'
             ) DESC
@@ -1759,7 +1759,7 @@ def runtime_service_sql(
             SELECT id
             FROM docs
             WHERE category = 'missing'
-            ORDER BY ii42_search(
+            ORDER BY ii42_query(
                 'docs_body_idx'::regclass,
                 'alpha semantic optimization'
             ) DESC
@@ -1775,7 +1775,7 @@ def runtime_service_sql(
             PREPARE ii42_planner_parameter_probe(text, bigint) AS
             SELECT id
             FROM docs
-            ORDER BY ii42_search(
+            ORDER BY ii42_query(
                 'docs_body_idx'::regclass,
                 $1
             ) DESC
@@ -1809,7 +1809,7 @@ def runtime_service_sql(
             SELECT id
             FROM docs
             WHERE category = $2
-            ORDER BY ii42_search(
+            ORDER BY ii42_query(
                 'docs_body_idx'::regclass,
                 $1
             ) DESC
@@ -1912,7 +1912,7 @@ def run_concurrent_runtime_queries(socket_dir: Path, port: int) -> None:
                         FROM (
                             SELECT id
                             FROM docs
-                            ORDER BY ii42_search(
+                            ORDER BY ii42_query(
                                 'docs_body_idx'::regclass,
                                 %s
                             ) DESC
@@ -1925,7 +1925,7 @@ def run_concurrent_runtime_queries(socket_dir: Path, port: int) -> None:
                     cur.execute(
                         """
                         SELECT count(*)
-                        FROM ii42_search(
+                        FROM ii42_query(
                             'docs_body_idx'::regclass,
                             %s,
                             3
@@ -2034,7 +2034,7 @@ def run_planner_native_cancellation_probe(
                     """
                     SELECT id
                     FROM docs
-                    ORDER BY ii42_search(
+                    ORDER BY ii42_query(
                         'docs_body_idx'::regclass,
                         'planner native cancellation sentinel'
                     ) DESC
@@ -2069,7 +2069,7 @@ def run_planner_native_cancellation_probe(
                 FROM (
                     SELECT id
                     FROM docs
-                    ORDER BY ii42_search(
+                    ORDER BY ii42_query(
                         'docs_body_idx'::regclass,
                         'planner native post-cancellation sentinel'
                     ) DESC
@@ -3017,7 +3017,7 @@ def run_single_build_pipeline_probe(
                     cursor.execute(
                         """
                         SELECT source.id, hit.score::float8
-                        FROM ii42_search(%s::regclass, %s, 25) AS hit
+                        FROM ii42_query(%s::regclass, %s, 25) AS hit
                         JOIN runtime_pipeline_docs AS source
                             ON source.ctid = hit.ctid
                         ORDER BY hit.score DESC, source.id
@@ -3508,7 +3508,7 @@ def run_low_memory_semantic_completion_probe(
                 cursor.execute(
                     """
                     SELECT count(*)
-                    FROM ii42_search(
+                    FROM ii42_query(
                         'semantic_spill_docs_idx'::regclass,
                         'semantic spill batch group 31',
                         10
@@ -3578,7 +3578,7 @@ def run_low_memory_semantic_completion_probe(
                 cursor.execute(
                     """
                     SELECT count(*)
-                    FROM ii42_search(
+                    FROM ii42_query(
                         'semantic_spill_docs_idx'::regclass,
                         'semantic spill batch rebuilt',
                         100
@@ -4102,7 +4102,7 @@ def run_maintenance_lock_contention_probe(
             worker_cur.execute(
                 """
                 SELECT source.id
-                FROM ii42_search(
+                FROM ii42_query(
                     'docs_body_idx'::regclass,
                     'lock protected semantic lifecycle',
                     4
@@ -4328,7 +4328,7 @@ def run_semantic_generation_reuse_probe(
                 cursor.execute(
                     """
                     SELECT docs.id
-                    FROM ii42_search(
+                    FROM ii42_query(
                         'semantic_reuse_docs_idx'::regclass,
                         %s,
                         100
@@ -4346,7 +4346,7 @@ def run_semantic_generation_reuse_probe(
                     """
                     SELECT id
                     FROM semantic_reuse_docs
-                    ORDER BY ii42_search(
+                    ORDER BY ii42_query(
                         'semantic_reuse_docs_idx'::regclass,
                         %s
                     ) DESC
@@ -4725,7 +4725,7 @@ def run_planner_native_scale_probe(
     limit = 20
     natural_sql = '''
         SELECT id,
-               ii42_search(
+               ii42_query(
                    'planner_scale_docs_idx'::regclass,
                    %s,
                    ARRAY['title', 'body']::text[],
@@ -4738,7 +4738,7 @@ def run_planner_native_scale_probe(
     '''
     oracle_sql = '''
         SELECT source.id, hit.score
-        FROM ii42_search(
+        FROM ii42_query(
             'planner_scale_docs_idx'::regclass,
             %s,
             ARRAY['title', 'body']::text[],
@@ -4819,7 +4819,7 @@ def run_planner_native_scale_probe(
                 SELECT id
                 FROM planner_scale_docs
                 WHERE bucket < 500
-                ORDER BY ii42_search(
+                ORDER BY ii42_query(
                     'planner_scale_docs_idx'::regclass,
                     %s,
                     ARRAY['title', 'body']::text[],
@@ -4910,7 +4910,7 @@ def run_planner_native_scale_probe(
                     SELECT id
                     FROM planner_scale_docs
                     WHERE bucket < %s
-                    ORDER BY ii42_search(
+                    ORDER BY ii42_query(
                         'planner_scale_docs_idx'::regclass,
                         %s,
                         ARRAY['title', 'body']::text[],
@@ -4983,7 +4983,7 @@ def run_app_role_product_query(
         """
         SET ROLE ii42_app_user;
         SELECT count(*)
-        FROM ii42_search(
+        FROM ii42_query(
             'docs_body_idx'::regclass,
             'alpha semantic optimization ordinary app role query',
             3
@@ -4992,7 +4992,7 @@ def run_app_role_product_query(
         FROM (
             SELECT id
             FROM docs
-            ORDER BY ii42_search(
+            ORDER BY ii42_query(
                 'docs_body_idx'::regclass,
                 'alpha semantic optimization ordinary app role query'
             ) DESC

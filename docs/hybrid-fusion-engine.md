@@ -1,7 +1,7 @@
 # Hybrid Fusion Engine
 
 The public hybrid fusion engine is a composition layer above independent
-retrieval sources. Applications use `ii42_search(...)` for each II-42 source
+retrieval sources. Applications use `ii42_query(...)` for each II-42 source
 and use this engine only when they intentionally combine sources.
 
 The hybrid fusion engine is the implementation layer behind

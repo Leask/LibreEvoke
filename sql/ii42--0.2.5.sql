@@ -41,36 +41,36 @@ CREATE TYPE ii42_result_hit AS (
     score real
 );
 
-CREATE FUNCTION ii42_search(index_name regclass, query_text text)
+CREATE FUNCTION ii42_query(index_name regclass, query_text text)
 RETURNS real
-AS 'MODULE_PATHNAME', 'ii42_search_marker'
+AS 'MODULE_PATHNAME', 'ii42_query_marker'
 LANGUAGE C VOLATILE STRICT PARALLEL UNSAFE
 COST 1000000;
 
-COMMENT ON FUNCTION ii42_search(regclass, text) IS
+COMMENT ON FUNCTION ii42_query(regclass, text) IS
 $ii42_comment$
 Two-argument planner marker for natural II42 ranked SQL. It fails closed unless
 a planner-native II42 CustomScan owns execution; it never performs row-local
-scoring or falls back to a different ranking definition. Explicit-hit search
-uses an overload with a required k argument.
+scoring or falls back to a different ranking definition. Explicit-hit queries
+use an overload with a required k argument.
 $ii42_comment$;
 
-CREATE FUNCTION ii42_search(
+CREATE FUNCTION ii42_query(
     index_name regclass,
     query_text text,
     field_names text[],
     field_weights real[]
 )
 RETURNS real
-AS 'MODULE_PATHNAME', 'ii42_search_marker'
+AS 'MODULE_PATHNAME', 'ii42_query_marker'
 LANGUAGE C VOLATILE PARALLEL UNSAFE
 COST 1000000;
 
-COMMENT ON FUNCTION ii42_search(regclass, text, text[], real[]) IS
+COMMENT ON FUNCTION ii42_query(regclass, text, text[], real[]) IS
 $ii42_comment$
 Four-argument planner marker for field-aware natural II42 ranked SQL. The
 custom executor evaluates field expressions once per scan and uses the same
-unified index root. Explicit-hit field search also requires k.
+unified index root. Explicit-hit field queries also require k.
 $ii42_comment$;
 
 CREATE TYPE ii42_result_prepared_query AS (
@@ -531,7 +531,7 @@ CREATE FUNCTION ii42_query_ids(
     weight_mask real[] DEFAULT NULL
 )
 RETURNS SETOF ii42_result_hit
-AS 'MODULE_PATHNAME', 'ii42_search_ids'
+AS 'MODULE_PATHNAME', 'ii42_query_ids'
 LANGUAGE C STABLE PARALLEL SAFE
 ROWS 100;
 
@@ -542,7 +542,7 @@ CREATE FUNCTION ii42_query_tokens(
     weight_mask real[] DEFAULT NULL
 )
 RETURNS SETOF ii42_result_hit
-AS 'MODULE_PATHNAME', 'ii42_search_tokens'
+AS 'MODULE_PATHNAME', 'ii42_query_tokens'
 LANGUAGE C STABLE PARALLEL SAFE
 ROWS 100;
 
@@ -580,7 +580,7 @@ AS $$
     )
 $$;
 
-CREATE FUNCTION ii42_query(
+CREATE FUNCTION ii42_query_bm25_internal(
     index_name regclass,
     query_text text,
     k int4 DEFAULT 10,
@@ -591,11 +591,11 @@ CREATE FUNCTION ii42_query(
     fold_diacritics boolean DEFAULT NULL
 )
 RETURNS SETOF ii42_result_hit
-AS 'MODULE_PATHNAME', 'ii42_search_query_cfg'
+AS 'MODULE_PATHNAME', 'ii42_query_bm25_internal'
 LANGUAGE C STABLE PARALLEL SAFE
 ROWS 100;
 
-CREATE FUNCTION ii42_search_internal(
+CREATE FUNCTION ii42_query_internal(
     index_name regclass,
     query_text text,
     field_names text[],
@@ -723,7 +723,7 @@ BEGIN
         OR fold_diacritics IS NOT NULL
     ) THEN
         RAISE EXCEPTION
-            'field-aware ii42_search does not accept query overrides'
+            'field-aware ii42_query does not accept query overrides'
             USING HINT =
                 'Configure text normalization on the index; field weights '
                 || 'apply to the complete lexical and semantic field score.';
@@ -736,7 +736,7 @@ BEGIN
             OR stem_english IS NOT NULL
             OR fold_diacritics IS NOT NULL THEN
             RAISE EXCEPTION
-                'sae-enabled ii42_search does not accept BM25 query overrides'
+                'sae-enabled ii42_query does not accept BM25 query overrides'
                 USING HINT =
                     'Configure normalization and weighting in the model '
                     || 'manifest and index scoring profile.';
@@ -761,7 +761,7 @@ BEGIN
             model_hit.ctid,
             model_hit.doc_ord AS doc_id,
             model_hit.score::real
-        FROM ii42_search_semantic_internal(
+        FROM ii42_query_semantic_internal(
             index_name,
             query_text,
             k,
@@ -800,7 +800,7 @@ BEGIN
 
     RETURN QUERY
     SELECT *
-    FROM ii42_query(
+    FROM ii42_query_bm25_internal(
         index_name,
         query_text,
         k,
@@ -813,7 +813,7 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION ii42_search(
+CREATE FUNCTION ii42_query(
     index_name regclass,
     query_text text,
     k int4,
@@ -829,7 +829,7 @@ ROWS 100
 SET search_path FROM CURRENT
 AS $$
     SELECT *
-    FROM ii42_search_internal(
+    FROM ii42_query_internal(
         $1,
         $2,
         NULL,
@@ -846,7 +846,7 @@ AS $$
     )
 $$;
 
-CREATE FUNCTION ii42_search(
+CREATE FUNCTION ii42_query(
     index_name regclass,
     query_text text,
     field_names text[],
@@ -859,7 +859,7 @@ ROWS 100
 SET search_path FROM CURRENT
 AS $$
     SELECT *
-    FROM ii42_search_internal(
+    FROM ii42_query_internal(
         $1,
         $2,
         $3,
@@ -876,7 +876,7 @@ AS $$
     )
 $$;
 
-CREATE FUNCTION ii42_search(
+CREATE FUNCTION ii42_query(
     index_name regclass,
     query_text text,
     allowed_tids tid[],
@@ -888,7 +888,7 @@ ROWS 100
 SET search_path FROM CURRENT
 AS $$
     SELECT *
-    FROM ii42_search_internal(
+    FROM ii42_query_internal(
         $1,
         $2,
         NULL,
@@ -908,7 +908,7 @@ AS $$
     )
 $$;
 
-CREATE FUNCTION ii42_search(
+CREATE FUNCTION ii42_query(
     index_name regclass,
     query_text text,
     field_names text[],
@@ -922,7 +922,7 @@ ROWS 100
 SET search_path FROM CURRENT
 AS $$
     SELECT *
-    FROM ii42_search_internal(
+    FROM ii42_query_internal(
         $1,
         $2,
         $3,
@@ -942,7 +942,7 @@ AS $$
     )
 $$;
 
-CREATE FUNCTION ii42_search(
+CREATE FUNCTION ii42_query(
     index_name regclass,
     query_text text,
     filters jsonb,
@@ -954,7 +954,7 @@ ROWS 100
 SET search_path FROM CURRENT
 AS $$
     SELECT *
-    FROM ii42_search_internal(
+    FROM ii42_query_internal(
         $1,
         $2,
         NULL,
@@ -971,7 +971,7 @@ AS $$
     )
 $$;
 
-CREATE FUNCTION ii42_search(
+CREATE FUNCTION ii42_query(
     index_name regclass,
     query_text text,
     field_names text[],
@@ -985,7 +985,7 @@ ROWS 100
 SET search_path FROM CURRENT
 AS $$
     SELECT *
-    FROM ii42_search_internal(
+    FROM ii42_query_internal(
         $1,
         $2,
         $3,
@@ -1002,7 +1002,7 @@ AS $$
     )
 $$;
 
-COMMENT ON FUNCTION ii42_search(
+COMMENT ON FUNCTION ii42_query(
     regclass,
     text,
     int4,
@@ -1021,7 +1021,7 @@ profile; BM25-only query overrides are rejected instead of ignored. SAE
 options never implicitly change an index type: sae=true is required.
 $ii42_comment$;
 
-COMMENT ON FUNCTION ii42_search(
+COMMENT ON FUNCTION ii42_query(
     regclass,
     text,
     jsonb,
@@ -1035,7 +1035,7 @@ snapshot; II42 then ranks only matching TIDs. No filter data, generation, or
 worker lifecycle is created inside II42.
 $ii42_comment$;
 
-COMMENT ON FUNCTION ii42_search(
+COMMENT ON FUNCTION ii42_query(
     regclass,
     text,
     text[],
@@ -1049,7 +1049,7 @@ Field weights apply to the complete lexical and semantic field contribution;
 the structured predicate defines the ranking universe before top-k selection.
 $ii42_comment$;
 
-COMMENT ON FUNCTION ii42_search(
+COMMENT ON FUNCTION ii42_query(
     regclass,
     text,
     tid[],
@@ -1063,7 +1063,7 @@ statement and snapshot;
 do not persist heap TIDs across table rewrites, VACUUM FULL, or CLUSTER.
 $ii42_comment$;
 
-COMMENT ON FUNCTION ii42_search(
+COMMENT ON FUNCTION ii42_query(
     regclass,
     text,
     text[],
@@ -1077,7 +1077,7 @@ the supplied heap TIDs. Field weights apply to the complete lexical and
 semantic contribution before predicate-defined subset top-k selection.
 $ii42_comment$;
 
-COMMENT ON FUNCTION ii42_search(
+COMMENT ON FUNCTION ii42_query(
     regclass,
     text,
     text[],
@@ -1458,7 +1458,7 @@ AS $$
             h.doc_id,
             h.score::float8 * q.weight AS score
         FROM queries q
-        CROSS JOIN LATERAL ii42_search(
+        CROSS JOIN LATERAL ii42_query(
             (q.prepared_query).index_name,
             (q.prepared_query).query_text,
             COALESCE($3, $2),
@@ -1632,7 +1632,7 @@ AS $$
         $4,
         $6
     )
-    FROM ii42_search(
+    FROM ii42_query(
         $2,
         $3,
         GREATEST(COALESCE($5, 100), 0),
@@ -3465,7 +3465,7 @@ LANGUAGE C VOLATILE PARALLEL UNSAFE;
 COMMENT ON FUNCTION ii42_query_trace_internal() IS
 'Return bounded backend-local telemetry for the most recent semantic query in this session.';
 
-CREATE FUNCTION ii42_search_semantic_internal(
+CREATE FUNCTION ii42_query_semantic_internal(
     index_name regclass,
     query_text text,
     k int4 DEFAULT 20,
@@ -3558,7 +3558,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION ii42_search_semantic_internal(
+COMMENT ON FUNCTION ii42_query_semantic_internal(
     regclass,
     text,
     int4,
@@ -3569,7 +3569,7 @@ COMMENT ON FUNCTION ii42_search_semantic_internal(
     jsonb
 ) IS
 $ii42_comment$
-Internal model-backed executor for ii42_search. Encoding, unified posting payload,
+Internal model-backed executor for ii42_query. Encoding, unified posting payload,
 document ordinals, and physical TIDs all come from the active ii42 index
 generation. The checked page-native root is the sole scorer authority. Joining
 the source relation by ctid filters rows deleted since the last eventual rebuild
@@ -3940,7 +3940,7 @@ REVOKE EXECUTE ON FUNCTION ii42_field_aware_query_tokens(
 REVOKE EXECUTE ON FUNCTION ii42_field_aware_query(
     regclass, text, text[], real[], int4
 ) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_query(
+REVOKE EXECUTE ON FUNCTION ii42_query_bm25_internal(
     regclass, text, int4, real[], boolean, text[], boolean, boolean
 ) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_prepared_query(
@@ -4078,10 +4078,10 @@ REVOKE EXECUTE ON FUNCTION ii42_index_semantic_query_native_internal(
 ) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_catalog_contract_internal() FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION ii42_query_trace_internal() FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_search_semantic_internal(
+REVOKE EXECUTE ON FUNCTION ii42_query_semantic_internal(
     regclass, text, int4, text[], real[], int4[], tid[], jsonb
 ) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION ii42_search_internal(
+REVOKE EXECUTE ON FUNCTION ii42_query_internal(
     regclass, text, text[], real[], int4, real[], boolean, text[],
     boolean, boolean, int4[], tid[], jsonb
 ) FROM PUBLIC;

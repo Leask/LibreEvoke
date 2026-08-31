@@ -205,7 +205,7 @@ def model_search_ids(
         cursor.execute(
             """
             SELECT docs.id
-            FROM ii42_search(
+            FROM ii42_query(
                 'model_docs_body_idx'::regclass,
                 %s,
                 100
@@ -226,7 +226,7 @@ def lexical_search_ids(
         cursor.execute(
             """
             SELECT docs.id
-            FROM ii42_search(
+            FROM ii42_query(
                 'docs_body_idx'::regclass,
                 %s,
                 100
@@ -591,7 +591,7 @@ def exercise_vacuum_maintenance_authority(
                 cursor.execute(
                     """
                     SELECT docs.id
-                    FROM ii42_search(
+                    FROM ii42_query(
                         'authority_docs_body_idx'::regclass,
                         'boundary',
                         100
@@ -662,7 +662,7 @@ def exercise_shared_retirement_sequence_guard(
             cursor.execute(
                 f"""
                 SELECT docs.id
-                FROM ii42_search(
+                FROM ii42_query(
                     '{index_name}'::regclass,
                     'shared retirement sentinel',
                     100
@@ -784,7 +784,7 @@ def exercise_retired_page_reader_fence(
             cursor.execute(
                 f"""
                 SELECT docs.id
-                FROM ii42_search(
+                FROM ii42_query(
                     '{index_name}'::regclass,
                     'reader fence stable',
                     100
@@ -1796,7 +1796,7 @@ def search_ids(
         cursor.execute(
             """
             SELECT docs.id
-            FROM ii42_search('docs_body_idx'::regclass, %s, 10) AS hit
+            FROM ii42_query('docs_body_idx'::regclass, %s, 10) AS hit
             JOIN docs ON docs.ctid = hit.ctid
             ORDER BY docs.id
             """,

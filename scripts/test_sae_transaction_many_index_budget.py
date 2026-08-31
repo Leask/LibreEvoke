@@ -180,7 +180,7 @@ def query_ids(
         cursor.execute(
             f"""
             SELECT source.id
-            FROM ii42_search(
+            FROM ii42_query(
                 %s::regclass,
                 %s,
                 10

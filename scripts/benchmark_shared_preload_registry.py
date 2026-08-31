@@ -111,7 +111,7 @@ def query_rows(
         cursor.execute(
             f"""
             SELECT source.id, hit.score::float8
-            FROM ii42_search(%s::regclass, %s, 10) AS hit
+            FROM ii42_query(%s::regclass, %s, 10) AS hit
             JOIN {SCHEMA}.docs AS source
               ON source.ctid = hit.ctid
             ORDER BY hit.score DESC, source.id

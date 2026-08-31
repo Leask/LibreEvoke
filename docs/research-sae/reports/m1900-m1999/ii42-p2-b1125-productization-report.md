@@ -127,7 +127,7 @@ It performs, in order:
 The runtime status path loads compact `tokenizer_config.json`, not the full
 tokenizer graph. Product evaluation uses
 `ii42_model_query_text_with_ids(...)`; normal serving remains available through
-the stable `ii42_search(...)` text entrypoint. The detailed model function is
+the stable `ii42_query(...)` text entrypoint. The detailed model function is
 retained for compatibility and evaluation diagnostics.
 
 M1916 research source tables are intentionally `UNLOGGED`; they are build

@@ -182,7 +182,7 @@ def assert_term_visible(
 ) -> None:
     with connection.cursor() as cursor:
         cursor.execute(
-            'SELECT count(*) FROM ii42_search(%s::regclass, %s, 10)',
+            'SELECT count(*) FROM ii42_query(%s::regclass, %s, 10)',
             (index_name, term),
         )
         row = cursor.fetchone()

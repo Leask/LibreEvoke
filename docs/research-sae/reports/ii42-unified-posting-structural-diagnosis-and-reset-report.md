@@ -262,7 +262,7 @@ expensive terms.
 
 The sole-authority v3 rebuild makes this concern measurable in the product
 engine rather than only in an offline simulator. On the complete 57,638-document
-FiQA corpus, 30 warm public `ii42_search(...)` calls ranged from 48.191 ms to
+FiQA corpus, 30 warm public `ii42_query(...)` calls ranged from 48.191 ms to
 492.260 ms. Fast queries decoded 66,932-207,239 postings and scored 746-6,337
 documents. Slow queries decoded 379,087-691,470 postings and scored
 52,698-56,854 documents. Query encoding remained about 34-38 ms; exact

@@ -80,7 +80,7 @@ full liveness window.
 ## Contract Handoff
 
 Query encoding returns the runtime-contract signature used for inference.
-`ii42_search(...)` opens only a root with the same signature. If the checkout
+`ii42_query(...)` opens only a root with the same signature. If the checkout
 or root changes between encoding and scoring, the query fails closed and must
 restart. Query atoms from one contract are never scored against another.
 
@@ -92,7 +92,7 @@ ON docs USING ii42 (body)
 WITH (sae = true);
 
 SELECT ii42_index_status('docs_search_idx'::regclass);
-SELECT * FROM ii42_search('docs_search_idx'::regclass, 'query', 20);
+SELECT * FROM ii42_query('docs_search_idx'::regclass, 'query', 20);
 DROP INDEX docs_search_idx;
 ```
 

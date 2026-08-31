@@ -10,7 +10,7 @@ policy, or performance thresholds. The review is limited to correctness,
 lifecycle closure, failure safety, resource ownership, and product boundaries.
 
 The product still has one relation-owned root, one mutation lifecycle, one
-maintenance authority, and one public `ii42_search(...)` entry point. SAE
+maintenance authority, and one public `ii42_query(...)` entry point. SAE
 remains lexical-first and eventual-only. Shared workers own model sessions;
 backends do not retain index-sized semantic state.
 

@@ -533,12 +533,12 @@ applications, regression suites, and benchmark harnesses
 retrieve field-specific candidates from independent BM25 indexes,
 apply query-time weights, and return one ranked result set. This is a
 composition layer above independently maintained indexes; one-index queries
-still use `ii42_search(...)`.
+still use `ii42_query(...)`.
 
 For `field_aware = true` multicolumn indexes, one posting payload preserves
 field-scoped lexical terms and, in SAE mode, field-scoped semantic atoms.
 Applications query all indexed fields with equal weight or use the public
-`ii42_search(...)` overload for explicit whole-field weights. Each weight
+`ii42_query(...)` overload for explicit whole-field weights. Each weight
 scales the field's combined BM25 and SAE evidence in one native accumulator.
 Semantic admission applies the configured budget ratio per field before the
 retained atoms are merged, so fields do not compete for budget before their
@@ -560,7 +560,7 @@ vector access method. A product SQL statement can therefore combine:
 This remains useful for controlled AI and RAG comparisons, but it is
 not the semantic-enabled product route. An SAE-enabled index compiles
 lexical and model evidence into one relation-owned unified posting
-generation, which applications query through `ii42_search(...)`.
+generation, which applications query through `ii42_query(...)`.
 
 The detailed user-facing behavior is documented in
 [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md),

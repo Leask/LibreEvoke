@@ -454,7 +454,7 @@ def field_search(
     if filters is not None:
         arguments.append(json_literal(filters))
     arguments.append(str(k))
-    return f'ii42_search({", ".join(arguments)})'
+    return f'ii42_query({", ".join(arguments)})'
 
 
 def field_search_allowed(
@@ -468,7 +468,7 @@ def field_search_allowed(
     field_sql = 'ARRAY[' + ','.join(sql_literal(item) for item in fields) + ']'
     weight_sql = 'ARRAY[' + ','.join(str(item) for item in weights) + ']'
     return (
-        'ii42_search('
+        'ii42_query('
         f'{regclass_literal(index_name)}, {sql_literal(query_text)}, '
         f'{field_sql}::text[], {weight_sql}::real[], '
         f'{allowed_tids_sql}, {k})'
@@ -485,7 +485,7 @@ def single_search(
     if filters is not None:
         arguments.append(json_literal(filters))
     arguments.append(str(k))
-    return f'ii42_search({", ".join(arguments)})'
+    return f'ii42_query({", ".join(arguments)})'
 
 
 def single_search_allowed(
@@ -495,7 +495,7 @@ def single_search_allowed(
     k: int = 50,
 ) -> str:
     return (
-        'ii42_search('
+        'ii42_query('
         f'{regclass_literal(index_name)}, {sql_literal(query_text)}, '
         f'{allowed_tids_sql}, {k})'
     )
@@ -580,7 +580,7 @@ def chunk_scope_case(
     hits AS MATERIALIZED (
         SELECT hit.*
         FROM started CROSS JOIN sample
-        CROSS JOIN LATERAL ii42_search(
+        CROSS JOIN LATERAL ii42_query(
             {regclass_literal(index_name)},
             {sql_literal(DEFAULT_QUERY)},
             jsonb_build_object(

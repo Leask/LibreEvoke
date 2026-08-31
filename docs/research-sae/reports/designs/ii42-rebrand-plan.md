@@ -51,7 +51,7 @@ WITH (
 
 ```sql
 SELECT *
-FROM ii42_search(
+FROM ii42_query(
     'documents_search_idx'::regclass,
     'CUDA graph neural network optimization',
     20
@@ -239,7 +239,7 @@ should present string query as the default path.
 - Query:
   - SQL-native `ORDER BY`
   - field-aware helper
-  - string-first `ii42_search`
+  - string-first `ii42_query`
   - debug atom query if still exposed
 - Maintenance:
   - eventual consistency build

@@ -180,7 +180,7 @@ def runtime_required_sql(model_path: Path) -> str:
     BEGIN
         SELECT count(*)
         INTO hit_count
-        FROM ii42_search(
+        FROM ii42_query(
             'docs_body_idx'::regclass,
             'semantic gpu',
             3
@@ -236,7 +236,7 @@ def arena_required_sql(model_path: Path) -> str:
     WITH (sae = false);
 
     SELECT count(*)
-    FROM ii42_search(
+    FROM ii42_query(
         'docs_body_idx'::regclass,
         'semantic gpu',
         3
@@ -273,7 +273,7 @@ def runtime_enabled_sql(model_path: Path) -> str:
     BEGIN
         SELECT count(*)
         INTO hit_count
-        FROM ii42_search(
+        FROM ii42_query(
             'docs_body_idx'::regclass,
             'runtime ownership semantic gpu sentinel 256',
             10

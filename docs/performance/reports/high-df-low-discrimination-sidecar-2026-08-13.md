@@ -342,7 +342,7 @@ inference or a root rebuild. The native A/B results are:
 | TREC 50, v4 int8 m64 | 136.51 | 153.34 | 160.17 | 0.9834 | 0.92 |
 
 After promoting the route and restarting Shadow with the installed product
-binary, the same fixed workloads were repeated through `ii42_search` with no
+binary, the same fixed workloads were repeated through `ii42_query` with no
 accelerator tuning GUCs. This checks the actual session defaults rather than a
 manually reconstructed preset:
 

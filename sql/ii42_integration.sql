@@ -23,16 +23,6 @@ COPY (
         'ii42_hits',
         'ii42_match_query_tokens',
         'ii42_query_hits',
-        'ii42_search_ids',
-        'ii42_search_ids_result',
-        'ii42_search_prepared_query',
-        'ii42_search_prepared_query_result',
-        'ii42_search_query',
-        'ii42_search_query_result',
-        'ii42_search_query_result_cfg',
-        'ii42_search_result',
-        'ii42_search_tokens',
-        'ii42_search_tokens_result',
         'ii42_score_query_tokens'
       )
 ) TO STDOUT;
@@ -708,7 +698,7 @@ CREATE INDEX docs_text_scalar_params_bm25_idx
 
 COPY (
     SELECT count(*) > 0
-    FROM public.ii42_search(
+    FROM public.ii42_query(
         'bm25_it.docs_text_scalar_params_bm25_idx'::regclass,
         'cat',
         10
@@ -799,7 +789,7 @@ COPY (
 
 COPY (
     SELECT array_agg(id ORDER BY id)
-    FROM public.ii42_search(
+    FROM public.ii42_query(
         'bm25_it.docs_text_pipeline_bm25_idx'::regclass,
         'the running',
         10
@@ -2989,7 +2979,7 @@ COPY (
 ) TO STDOUT;
 
 SELECT count(*)
-FROM public.ii42_search(
+FROM public.ii42_query(
     'bm25_it.docs_partitioned_bm25_idx'::regclass,
     'partition',
     10
@@ -2997,7 +2987,7 @@ FROM public.ii42_search(
 
 COPY (
     SELECT count(*)
-    FROM public.ii42_search(
+    FROM public.ii42_query(
         'bm25_it.docs_partitioned_p0_body_idx'::regclass,
         'partition',
         10
