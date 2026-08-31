@@ -1,0 +1,114 @@
+2026-08-22 13:33:06.972 EDT [5143] LOG:  starting PostgreSQL 18.6 (Homebrew) on aarch64-apple-darwin25.6.0, compiled by Apple clang version 21.0.0 (clang-2100.1.1.101), 64-bit
+2026-08-22 13:33:06.972 EDT [5143] LOG:  listening on Unix socket "/tmp/ii42-v3-read-5cc196iu/s/.s.PGSQL.62509"
+2026-08-22 13:33:06.981 EDT [5150] LOG:  database system was shut down at 2026-08-22 13:33:06 EDT
+2026-08-22 13:33:06.983 EDT [5143] LOG:  database system is ready to accept connections
+2026-08-22 13:33:22.431 EDT [5143] LOG:  received immediate shutdown request
+2026-08-22 13:33:22.437 EDT [5143] LOG:  database system is shut down
+2026-08-22 13:33:22.606 EDT [5613] LOG:  starting PostgreSQL 18.6 (Homebrew) on aarch64-apple-darwin25.6.0, compiled by Apple clang version 21.0.0 (clang-2100.1.1.101), 64-bit
+2026-08-22 13:33:22.606 EDT [5613] LOG:  listening on Unix socket "/tmp/ii42-v3-read-5cc196iu/s/.s.PGSQL.62509"
+2026-08-22 13:33:22.616 EDT [5625] LOG:  database system was interrupted; last known up at 2026-08-22 13:33:06 EDT
+2026-08-22 13:33:22.666 EDT [5625] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-08-22 13:33:22.668 EDT [5625] LOG:  redo starts at 0/178D040
+2026-08-22 13:33:22.700 EDT [5625] LOG:  invalid record length at 0/26CE880: expected at least 24, got 0
+2026-08-22 13:33:22.700 EDT [5625] LOG:  redo done at 0/26CE7E8 system usage: CPU: user: 0.00 s, system: 0.01 s, elapsed: 0.03 s
+2026-08-22 13:33:22.701 EDT [5622] LOG:  checkpoint starting: end-of-recovery immediate wait
+2026-08-22 13:33:22.729 EDT [5622] LOG:  checkpoint complete: wrote 1737 buffers (10.6%), wrote 3 SLRU buffers; 0 WAL file(s) added, 0 removed, 1 recycled; write=0.015 s, sync=0.013 s, total=0.028 s; sync files=215, longest=0.001 s, average=0.001 s; distance=15622 kB, estimate=15622 kB; lsn=0/26CE880, redo lsn=0/26CE880
+2026-08-22 13:33:22.731 EDT [5613] LOG:  database system is ready to accept connections
+2026-08-22 13:33:22.865 EDT [5673] ERROR:  ii42 segment generation does not match the configured index options
+2026-08-22 13:33:22.865 EDT [5673] HINT:  REINDEX the ii42 index after changing scoring, tokenization, field, or index-type options.
+2026-08-22 13:33:22.865 EDT [5673] CONTEXT:  SQL statement "SELECT *
+	    FROM ii42_query(
+	        index_name,
+	        query_text,
+	        k,
+	        weight_mask,
+	        lowercase,
+	        stopwords,
+	        stem_english,
+	        fold_diacritics
+	    )"
+	PL/pgSQL function ii42_search_internal(regclass,text,text[],real[],integer,real[],boolean,text[],boolean,boolean,integer[],tid[],jsonb) line 185 at RETURN QUERY
+	SQL function "ii42_search" statement 1
+2026-08-22 13:33:22.865 EDT [5673] STATEMENT:  SELECT doc_id, score::float8 FROM ii42_search($1::regclass, $2, 100)
+2026-08-22 13:33:22.897 EDT [5613] LOG:  received fast shutdown request
+2026-08-22 13:33:22.897 EDT [5613] LOG:  aborting any active transactions
+2026-08-22 13:33:22.897 EDT [5666] FATAL:  terminating background worker "ii42 background supervisor" due to administrator command
+2026-08-22 13:33:22.897 EDT [5665] FATAL:  terminating background worker "ii42 runtime service" due to administrator command
+2026-08-22 13:33:22.897 EDT [5664] FATAL:  terminating background worker "ii42 runtime service" due to administrator command
+2026-08-22 13:33:22.898 EDT [5613] LOG:  background worker "logical replication launcher" (PID 5667) exited with exit code 1
+2026-08-22 13:33:22.898 EDT [5613] LOG:  background worker "ii42 background supervisor" (PID 5666) exited with exit code 1
+2026-08-22 13:33:22.899 EDT [5613] LOG:  background worker "ii42 runtime service" (PID 5665) exited with exit code 1
+2026-08-22 13:33:22.899 EDT [5613] LOG:  background worker "ii42 runtime service" (PID 5664) exited with exit code 1
+2026-08-22 13:33:22.899 EDT [5622] LOG:  shutting down
+2026-08-22 13:33:22.899 EDT [5622] LOG:  checkpoint starting: shutdown immediate
+2026-08-22 13:33:22.904 EDT [5622] LOG:  checkpoint complete: wrote 159 buffers (1.0%), wrote 1 SLRU buffers; 0 WAL file(s) added, 0 removed, 0 recycled; write=0.002 s, sync=0.003 s, total=0.006 s; sync files=43, longest=0.001 s, average=0.001 s; distance=1023 kB, estimate=14162 kB; lsn=0/27CE528, redo lsn=0/27CE528
+2026-08-22 13:33:22.911 EDT [5613] LOG:  database system is shut down
+2026-08-22 13:33:23.072 EDT [5703] LOG:  starting PostgreSQL 18.6 (Homebrew) on aarch64-apple-darwin25.6.0, compiled by Apple clang version 21.0.0 (clang-2100.1.1.101), 64-bit
+2026-08-22 13:33:23.073 EDT [5703] LOG:  listening on Unix socket "/tmp/ii42-v3-read-5cc196iu/s/.s.PGSQL.62509"
+2026-08-22 13:33:23.082 EDT [5709] LOG:  database system was shut down at 2026-08-22 13:33:22 EDT
+2026-08-22 13:33:23.084 EDT [5703] LOG:  database system is ready to accept connections
+2026-08-22 13:33:23.202 EDT [5703] LOG:  received fast shutdown request
+2026-08-22 13:33:23.202 EDT [5703] LOG:  aborting any active transactions
+2026-08-22 13:33:23.202 EDT [5714] FATAL:  terminating background worker "ii42 background supervisor" due to administrator command
+2026-08-22 13:33:23.202 EDT [5712] FATAL:  terminating background worker "ii42 runtime service" due to administrator command
+2026-08-22 13:33:23.202 EDT [5713] FATAL:  terminating background worker "ii42 runtime service" due to administrator command
+2026-08-22 13:33:23.204 EDT [5703] LOG:  background worker "logical replication launcher" (PID 5715) exited with exit code 1
+2026-08-22 13:33:23.204 EDT [5703] LOG:  background worker "ii42 background supervisor" (PID 5714) exited with exit code 1
+2026-08-22 13:33:23.204 EDT [5703] LOG:  background worker "ii42 runtime service" (PID 5713) exited with exit code 1
+2026-08-22 13:33:23.204 EDT [5703] LOG:  background worker "ii42 runtime service" (PID 5712) exited with exit code 1
+2026-08-22 13:33:23.204 EDT [5707] LOG:  shutting down
+2026-08-22 13:33:23.204 EDT [5707] LOG:  checkpoint starting: shutdown immediate
+2026-08-22 13:33:23.208 EDT [5707] LOG:  checkpoint complete: wrote 111 buffers (0.7%), wrote 3 SLRU buffers; 0 WAL file(s) added, 0 removed, 0 recycled; write=0.002 s, sync=0.002 s, total=0.004 s; sync files=37, longest=0.001 s, average=0.001 s; distance=811 kB, estimate=811 kB; lsn=0/28993F0, redo lsn=0/28993F0
+2026-08-22 13:33:23.214 EDT [5703] LOG:  database system is shut down
+2026-08-22 13:33:23.380 EDT [5724] LOG:  starting PostgreSQL 18.6 (Homebrew) on aarch64-apple-darwin25.6.0, compiled by Apple clang version 21.0.0 (clang-2100.1.1.101), 64-bit
+2026-08-22 13:33:23.380 EDT [5724] LOG:  listening on Unix socket "/tmp/ii42-v3-read-5cc196iu/s/.s.PGSQL.62509"
+2026-08-22 13:33:23.389 EDT [5731] LOG:  database system was shut down at 2026-08-22 13:33:23 EDT
+2026-08-22 13:33:23.390 EDT [5724] LOG:  database system is ready to accept connections
+2026-08-22 13:33:23.518 EDT [5724] LOG:  received fast shutdown request
+2026-08-22 13:33:23.518 EDT [5724] LOG:  aborting any active transactions
+2026-08-22 13:33:23.518 EDT [5736] FATAL:  terminating background worker "ii42 background supervisor" due to administrator command
+2026-08-22 13:33:23.518 EDT [5734] FATAL:  terminating background worker "ii42 runtime service" due to administrator command
+2026-08-22 13:33:23.518 EDT [5735] FATAL:  terminating background worker "ii42 runtime service" due to administrator command
+2026-08-22 13:33:23.520 EDT [5724] LOG:  background worker "logical replication launcher" (PID 5737) exited with exit code 1
+2026-08-22 13:33:23.520 EDT [5724] LOG:  background worker "ii42 background supervisor" (PID 5736) exited with exit code 1
+2026-08-22 13:33:23.520 EDT [5724] LOG:  background worker "ii42 runtime service" (PID 5734) exited with exit code 1
+2026-08-22 13:33:23.520 EDT [5724] LOG:  background worker "ii42 runtime service" (PID 5735) exited with exit code 1
+2026-08-22 13:33:23.520 EDT [5729] LOG:  shutting down
+2026-08-22 13:33:23.520 EDT [5729] LOG:  checkpoint starting: shutdown immediate
+2026-08-22 13:33:23.522 EDT [5729] LOG:  checkpoint complete: wrote 63 buffers (0.4%), wrote 3 SLRU buffers; 0 WAL file(s) added, 0 removed, 0 recycled; write=0.001 s, sync=0.001 s, total=0.003 s; sync files=8, longest=0.001 s, average=0.001 s; distance=482 kB, estimate=482 kB; lsn=0/2911DF8, redo lsn=0/2911DF8
+2026-08-22 13:33:23.528 EDT [5724] LOG:  database system is shut down
+2026-08-22 13:33:23.699 EDT [5753] LOG:  starting PostgreSQL 18.6 (Homebrew) on aarch64-apple-darwin25.6.0, compiled by Apple clang version 21.0.0 (clang-2100.1.1.101), 64-bit
+2026-08-22 13:33:23.700 EDT [5753] LOG:  listening on Unix socket "/tmp/ii42-v3-read-5cc196iu/s/.s.PGSQL.62509"
+2026-08-22 13:33:23.709 EDT [5759] LOG:  database system was shut down at 2026-08-22 13:33:23 EDT
+2026-08-22 13:33:23.711 EDT [5753] LOG:  database system is ready to accept connections
+2026-08-22 13:33:23.823 EDT [5753] LOG:  received fast shutdown request
+2026-08-22 13:33:23.823 EDT [5753] LOG:  aborting any active transactions
+2026-08-22 13:33:23.823 EDT [5763] FATAL:  terminating background worker "ii42 runtime service" due to administrator command
+2026-08-22 13:33:23.823 EDT [5764] FATAL:  terminating background worker "ii42 background supervisor" due to administrator command
+2026-08-22 13:33:23.823 EDT [5762] FATAL:  terminating background worker "ii42 runtime service" due to administrator command
+2026-08-22 13:33:23.824 EDT [5753] LOG:  background worker "logical replication launcher" (PID 5765) exited with exit code 1
+2026-08-22 13:33:23.825 EDT [5753] LOG:  background worker "ii42 runtime service" (PID 5762) exited with exit code 1
+2026-08-22 13:33:23.825 EDT [5753] LOG:  background worker "ii42 background supervisor" (PID 5764) exited with exit code 1
+2026-08-22 13:33:23.825 EDT [5753] LOG:  background worker "ii42 runtime service" (PID 5763) exited with exit code 1
+2026-08-22 13:33:23.825 EDT [5757] LOG:  shutting down
+2026-08-22 13:33:23.825 EDT [5757] LOG:  checkpoint starting: shutdown immediate
+2026-08-22 13:33:23.828 EDT [5757] LOG:  checkpoint complete: wrote 159 buffers (1.0%), wrote 3 SLRU buffers; 0 WAL file(s) added, 0 removed, 0 recycled; write=0.002 s, sync=0.001 s, total=0.003 s; sync files=8, longest=0.001 s, average=0.001 s; distance=786 kB, estimate=786 kB; lsn=0/29D68F0, redo lsn=0/29D68F0
+2026-08-22 13:33:23.835 EDT [5753] LOG:  database system is shut down
+2026-08-22 13:33:23.996 EDT [5774] LOG:  starting PostgreSQL 18.6 (Homebrew) on aarch64-apple-darwin25.6.0, compiled by Apple clang version 21.0.0 (clang-2100.1.1.101), 64-bit
+2026-08-22 13:33:23.997 EDT [5774] LOG:  listening on Unix socket "/tmp/ii42-v3-read-5cc196iu/s/.s.PGSQL.62509"
+2026-08-22 13:33:24.006 EDT [5782] LOG:  database system was shut down at 2026-08-22 13:33:23 EDT
+2026-08-22 13:33:24.008 EDT [5774] LOG:  database system is ready to accept connections
+
+Traceback (most recent call last):
+  File "/Users/leask/Documents/II/psql_bm25s_sae/scripts/test_convergent_segment_read_smoke.py", line 7635, in <module>
+    main()
+    ~~~~^^
+  File "/Users/leask/Documents/II/psql_bm25s_sae/scripts/test_convergent_segment_read_smoke.py", line 7624, in main
+    report = run_smoke(args)
+  File "/Users/leask/Documents/II/psql_bm25s_sae/scripts/test_convergent_segment_read_smoke.py", line 7418, in run_smoke
+    extent_evidence = exercise_extent_pressure(connection)
+  File "/Users/leask/Documents/II/psql_bm25s_sae/scripts/test_convergent_segment_read_smoke.py", line 2087, in exercise_extent_pressure
+    raise AssertionError(
+    ...<3 lines>...
+    )
+AssertionError: extent-pressure convergence failed: {'all_rows_searchable': True, 'extent_compaction_exercised': False, 'active_debt_bounded': True, 'pending_drained': True, 'fanout_bounded': True}, status={'blocker': 'none', 'details': {'docs': 7, 'pages': 15152, 'stale': False, 'rebuilds': 1, 'index_name': 'parity.extent_v3_idx', 'consistency': 'realtime', 'delta_bytes': 0, 'index_bytes': 124125184, 'source_type': 'integer[]', 'delta_records': 0, 'pending_writes': 0, 'pending_deletes': 0}, 'options': {'model': None, 'lifecycle': 'postgresql_index', 'atom_space': None, 'index_name': 'parity.extent_v3_idx', 'index_type': 'bm25', 'model_path': None, 'consistency': 'realtime', 'field_aware': False, 'sae_enabled': False, 'sae_explicit': True, 'access_method': 'ii42', 'payload_owner': 'index_relation', 'scoring_profile': None, 'sae_route_source': 'explicit', 'model_path_source': 'none', 'runtime_precision': 'fp16', 'runtime_signature': 'dcc7bb2485b7763c0a2f47a9ca700df1', 'model_runtime_error': None, 'runtime_precision_source': 'default', 'semantic_configuration_error': None, 'semantic_configuration_ready': False}, 'generation': {'docs': 7, 'delta': {'bytes': 0, 'pages': 0, 'active': {'bytes': 0, 'pages': 0, 'records': 0, 'segment_id': 2061}, 'pending': {'bytes': 0, 'pages': 0, 'records': 0, 'segment_id': 0}, 'records': 0, 'upserts': 0, 'retirements': 0, 'start_block': 0, 'semantic_completion': {'enabled': False, 'pending': 0, 'converged': True, 'telemetry': {'retired': 0, 'retries': 0, 'attempts': 0, 'failures': 0, 'observed': False, 'available': True, 'completed': 0, 'last_error': None, 'last_duration_ms': 0.0, 'last_error_age_ms': None, 'last_batch_retired': 0, 'last_attempt_age_ms': None, 'last_batch_completed': 0, 'last_rows_per_second': 0.0, 'last_completed_age_ms': None, 'frontier_scanned_bytes': 0, 'frontier_reconstructions': 0, 'frontier_scanned_records': 0, 'frontier_xid_lock_windows': 0, 'last_frontier_reconstructed': False, 'last_frontier_scanned_bytes': 0, 'last_frontier_scanned_records': 0, 'last_frontier_xid_lock_windows': 0}, 'actionable': False, 'pending_exact': True, 'sealed_pending': 0, 'unsealed_upserts': 0}}, 'valid': True, 'atomic': True, 'health': 'ok', 'layout': {'matches': True, 'storage': 'convergent_segments', 'physical': 'bm25', 'requested': 'bm25'}, 'posting': {'role': 'none', 'bytes': 0, 'pages': 0, 'valid': False, 'active': False, 'reason': 'absent', 'present': False, 'signature': '', 'start_block': 0, 'record_count': 0}, 'primary': {'role': 'bm25', 'bytes': 118669312, 'pages': 0, 'storage': 'convergent_segments', 'identity': 'segment_versions', 'tid_bytes': 0, 'fragmented': True, 'start_block': 0, 'payload_bytes': 118669312, 'segment_count': 5, 'manifest_pages': 1, 'physical_blocks': 15152, 'reachable_blocks': 14486, 'reachable_ranges': 16, 'observed_references': 12216, 'retired_hint_blocks': 666, 'retired_hint_ranges': 15, 'manifest_start_block': 15151, 'recyclable_marker_blocks': 0, 'interior_unreachable_blocks': 666, 'trailing_unpublished_blocks': 0, 'published_block_high_watermark': 15152}, 'rebuilds': 1, 'docs_scope': 'sealed_generation', 'generation': 2063, 'cache_epoch': 1, 'sealed_docs': 7, 'generation_id': '24600/1/2063', 'health_reason': 'ok', 'workload_fold': {'blocks': 0, 'entries': 0, 'extents': 0, 'term_id': 0, 'postings': 0, 'candidate': False, 'root_heat': 0, 'query_heat': 0, 'blocks_scored': 0, 'blocks_skipped': 0, 'shared_flushes': 0, 'postings_scored': 0, 'shared_evictions': 0, 'total_query_heat': 0, 'blocks_considered': 0, 'telemetry_available': True, 'hot_cache_republish_ready': False, 'shared_query_observations': 0, 'impact_specialization_ready': False}, 'diagnostics_scope': 'deep_audit', 'contract_signature': 'dcc7bb2485b7763c0a2f47a9ca700df1', 'diagnostics_complete': True, 'semantic_accelerator': {'bytes': '0', 'state': 'absent', 'present': False, 'eligible': False, 'term_count': 0, 'scope_current': True, 'scope_present': False, 'scope_version': 0, 'forward_complete': False, 'tid_lookup_bytes': 0, 'builder_policy_id': 0, 'source_manifest_id': '0', 'tid_lookup_present': False, 'forward_chunk_count': 0, 'retained_document_cap': 0, 'forward_document_shift': 0}, 'retirement_statistics': 'vacuum_convergent', 'runtime_contract_matches': True, 'document_slot_high_watermark': 7, 'reusable_document_slot_cursor': 0}, 'index_name': 'parity.extent_v3_idx', 'index_type': 'bm25', 'api_version': 'ii42_index_v1', 'index_ready': True, 'index_valid': True, 'query_ready': True, 'sae_enabled': False, 'status_error': None, 'runtime_signature': 'dcc7bb2485b7763c0a2f47a9ca700df1', 'model_artifacts_valid': None, 'model_artifact_validation': 'not_applicable', 'runtime_signature_matches': True}, compactions=[], maintenance_tail=['ii42_maintenance_result(maintained=true, reason=pending_l0_sealed, mode=segment_seal, compaction_required=false, reused_blocks=0)', 'ii42_maintenance_result(maintained=false, reason=no_pending, mode=convergent_segment)', 'ii42_maintenance_result(maintained=true, reason=active_l0_rotated, mode=segment_rotation)', 'ii42_maintenance_result(maintained=true, reason=pending_l0_sealed, mode=segment_seal, compaction_required=false, reused_blocks=0)', 'ii42_maintenance_result(maintained=false, reason=no_pending, mode=convergent_segment)', 'ii42_maintenance_result(maintained=true, reason=active_l0_rotated, mode=segment_rotation)', 'ii42_maintenance_result(maintained=true, reason=pending_l0_sealed, mode=segment_seal, compaction_required=false, reused_blocks=0)', 'ii42_maintenance_result(maintained=false, reason=no_pending, mode=convergent_segment)']
