@@ -669,12 +669,16 @@ ii42_lexicon_cow_object_free(ii42_lexicon_cow_object *object)
     }
     if (object->ref.kind == II42_LEXICON_COW_OBJECT_BUCKET)
     {
-        for (uint32_t index = 0;
-             index < object->value.bucket.entry_count;
-             index++)
+        if (object->value.bucket.owned_bytes == NULL)
         {
-            free(object->value.bucket.entries[index].bytes);
+            for (uint32_t index = 0;
+                 index < object->value.bucket.entry_count;
+                 index++)
+            {
+                free(object->value.bucket.entries[index].bytes);
+            }
         }
+        free(object->value.bucket.owned_bytes);
         free(object->value.bucket.entries);
     }
     memset(object, 0, sizeof(*object));
@@ -1276,6 +1280,63 @@ ii42_lexicon_cow_node_find_child(
     return NULL;
 }
 
+static const ii42_lexicon_cow_entry *
+ii42_lexicon_cow_bucket_find_entry(
+    const ii42_lexicon_cow_bucket *bucket,
+    const uint8_t *bytes,
+    uint32_t bytes_len,
+    uint64_t hash
+)
+{
+    uint32_t left = 0;
+    uint32_t right = bucket->entry_count;
+
+    while (left < right)
+    {
+        uint32_t middle = left + (right - left) / 2;
+        const ii42_lexicon_cow_entry *entry = &bucket->entries[middle];
+        int order;
+
+        if (entry->hash < hash)
+        {
+            order = -1;
+        }
+        else if (entry->hash > hash)
+        {
+            order = 1;
+        }
+        else
+        {
+            order = ii42_lexicon_cow_compare_bytes(
+                entry->bytes,
+                entry->bytes_len,
+                bytes,
+                bytes_len
+            );
+        }
+        if (order < 0)
+        {
+            left = middle + 1;
+        }
+        else
+        {
+            right = middle;
+        }
+    }
+    if (left < bucket->entry_count)
+    {
+        const ii42_lexicon_cow_entry *entry = &bucket->entries[left];
+
+        if (entry->hash == hash && entry->bytes_len == bytes_len &&
+            (bytes_len == 0 ||
+             memcmp(entry->bytes, bytes, bytes_len) == 0))
+        {
+            return entry;
+        }
+    }
+    return NULL;
+}
+
 static ii42_lexicon_cow_child *
 ii42_lexicon_cow_node_find_child_mutable(
     ii42_lexicon_cow_node *node,
@@ -1328,25 +1389,23 @@ ii42_lexicon_cow_lookup_prehashed_at(
         if (object->ref.kind == II42_LEXICON_COW_OBJECT_BUCKET)
         {
             const ii42_lexicon_cow_bucket *bucket = &object->value.bucket;
+            const ii42_lexicon_cow_entry *entry;
 
             if (bucket->depth != expected_level ||
                 bucket->prefix != expected_prefix)
             {
                 return II42_ERR_FORMAT;
             }
-            for (uint32_t index = 0; index < bucket->entry_count; index++)
+            entry = ii42_lexicon_cow_bucket_find_entry(
+                bucket,
+                bytes,
+                bytes_len,
+                hash
+            );
+            if (entry != NULL)
             {
-                const ii42_lexicon_cow_entry *entry =
-                    &bucket->entries[index];
-
-                if (entry->hash == hash && entry->bytes_len == bytes_len &&
-                    (bytes_len == 0 ||
-                     memcmp(entry->bytes, bytes, bytes_len) == 0))
-                {
-                    *term_id_out = entry->term_id;
-                    *found_out = true;
-                    return II42_OK;
-                }
+                *term_id_out = entry->term_id;
+                *found_out = true;
             }
             return II42_OK;
         }
@@ -2182,11 +2241,28 @@ ii42_lexicon_cow_object_deserialize(
     else if (kind == II42_LEXICON_COW_OBJECT_BUCKET)
     {
         size_t offset = II42_LEXICON_COW_HEADER_SIZE;
+        size_t entry_headers_size;
+        size_t owned_bytes_size;
+        size_t owned_bytes_offset = 0;
 
         if (term_count != count || count == 0)
         {
             return II42_ERR_FORMAT;
         }
+        if ((size_t) count >
+                (SIZE_MAX - II42_LEXICON_COW_HEADER_SIZE) /
+                    II42_LEXICON_COW_ENTRY_HEADER_SIZE)
+        {
+            return II42_ERR_RANGE;
+        }
+        entry_headers_size =
+            (size_t) count * II42_LEXICON_COW_ENTRY_HEADER_SIZE;
+        if (size < II42_LEXICON_COW_HEADER_SIZE + entry_headers_size)
+        {
+            return II42_ERR_FORMAT;
+        }
+        owned_bytes_size = size - II42_LEXICON_COW_HEADER_SIZE -
+            entry_headers_size;
         object.value.bucket.depth = level;
         object.value.bucket.prefix = prefix;
         object.value.bucket.entry_count = count;
@@ -2197,6 +2273,15 @@ ii42_lexicon_cow_object_deserialize(
         if (object.value.bucket.entries == NULL)
         {
             return II42_ERR_NOMEM;
+        }
+        if (owned_bytes_size > 0)
+        {
+            object.value.bucket.owned_bytes = malloc(owned_bytes_size);
+            if (object.value.bucket.owned_bytes == NULL)
+            {
+                ii42_lexicon_cow_object_free(&object);
+                return II42_ERR_NOMEM;
+            }
         }
         for (uint32_t index = 0; index < count; index++)
         {
@@ -2220,17 +2305,21 @@ ii42_lexicon_cow_object_deserialize(
             }
             if (entry->bytes_len > 0)
             {
-                entry->bytes = malloc(entry->bytes_len);
-                if (entry->bytes == NULL)
+                if (owned_bytes_offset > owned_bytes_size ||
+                    entry->bytes_len >
+                    owned_bytes_size - owned_bytes_offset)
                 {
                     ii42_lexicon_cow_object_free(&object);
-                    return II42_ERR_NOMEM;
+                    return II42_ERR_FORMAT;
                 }
+                entry->bytes = object.value.bucket.owned_bytes +
+                    owned_bytes_offset;
                 memcpy(entry->bytes, bytes + offset, entry->bytes_len);
+                owned_bytes_offset += entry->bytes_len;
                 offset += entry->bytes_len;
             }
         }
-        if (offset != size)
+        if (offset != size || owned_bytes_offset != owned_bytes_size)
         {
             ii42_lexicon_cow_object_free(&object);
             return II42_ERR_FORMAT;
@@ -2495,6 +2584,7 @@ ii42_lexicon_cow_lookup_external(
         {
             const ii42_lexicon_cow_bucket *bucket =
                 &object->value.bucket;
+            const ii42_lexicon_cow_entry *entry;
 
             if (bucket->depth != expected_level ||
                 bucket->prefix != expected_prefix)
@@ -2502,23 +2592,16 @@ ii42_lexicon_cow_lookup_external(
                 ii42_lexicon_cow_object_free(&loaded);
                 return II42_ERR_FORMAT;
             }
-            for (uint32_t index = 0;
-                 index < bucket->entry_count;
-                 index++)
+            entry = ii42_lexicon_cow_bucket_find_entry(
+                bucket,
+                bytes,
+                (uint32_t) bytes_len,
+                hash
+            );
+            if (entry != NULL)
             {
-                const ii42_lexicon_cow_entry *entry =
-                    &bucket->entries[index];
-
-                if (entry->hash == hash &&
-                    entry->bytes_len == bytes_len &&
-                    (bytes_len == 0 ||
-                     memcmp(entry->bytes, bytes, bytes_len) == 0))
-                {
-                    *term_id_out = entry->term_id;
-                    *found_out = true;
-                    ii42_lexicon_cow_object_free(&loaded);
-                    return II42_OK;
-                }
+                *term_id_out = entry->term_id;
+                *found_out = true;
             }
             ii42_lexicon_cow_object_free(&loaded);
             return II42_OK;
@@ -2550,6 +2633,331 @@ ii42_lexicon_cow_lookup_external(
             expected_level++;
             ii42_lexicon_cow_object_free(&loaded);
         }
+    }
+    return II42_ERR_FORMAT;
+}
+
+typedef struct ii42_lexicon_cow_serialized_probe
+{
+    ii42_lexicon_cow_object_kind kind;
+    bool child_found;
+    bool term_found;
+    uint32_t term_id;
+    ii42_lexicon_cow_ref child;
+} ii42_lexicon_cow_serialized_probe;
+
+static ii42_status
+ii42_lexicon_cow_probe_serialized_object(
+    const ii42_lexicon_cow_ref *ref,
+    const uint8_t *object_bytes,
+    size_t object_size,
+    uint16_t expected_level,
+    uint64_t expected_prefix,
+    uint64_t hash,
+    const uint8_t *key_bytes,
+    uint32_t key_bytes_len,
+    ii42_lexicon_cow_serialized_probe *probe_out
+)
+{
+    ii42_lexicon_cow_serialized_probe probe = {0};
+    ii42_lexicon_cow_object_kind kind;
+    uint16_t level;
+    uint32_t count;
+    uint32_t term_count;
+    uint64_t prefix;
+
+    if (ref == NULL || object_bytes == NULL || probe_out == NULL ||
+        object_size < II42_LEXICON_COW_HEADER_SIZE ||
+        ii42_lexicon_cow_read_u32(object_bytes + 0) !=
+            II42_LEXICON_COW_MAGIC ||
+        ii42_lexicon_cow_read_u16(object_bytes + 4) !=
+            II42_LEXICON_COW_VERSION ||
+        ii42_lexicon_cow_read_u16(object_bytes + 6) !=
+            II42_LEXICON_COW_HEADER_SIZE ||
+        ii42_lexicon_cow_read_u32(object_bytes + 12) != 0 ||
+        ii42_lexicon_cow_read_u64(object_bytes + 16) !=
+            ref->object_id ||
+        ii42_lexicon_cow_read_u64(object_bytes + 24) !=
+            ref->owner_manifest_id ||
+        ii42_lexicon_cow_read_u64(object_bytes + 32) != object_size ||
+        ref->object_bytes != object_size ||
+        ii42_lexicon_cow_read_u64(object_bytes + 40) != ref->checksum ||
+        ii42_lexicon_cow_checksum(object_bytes, object_size) !=
+            ref->checksum ||
+        ii42_segment_blob_checksum(object_bytes, object_size) !=
+            ref->blob_checksum)
+    {
+        return II42_ERR_FORMAT;
+    }
+    kind = (ii42_lexicon_cow_object_kind)
+        ii42_lexicon_cow_read_u16(object_bytes + 8);
+    level = ii42_lexicon_cow_read_u16(object_bytes + 10);
+    prefix = ii42_lexicon_cow_read_u64(object_bytes + 48);
+    count = ii42_lexicon_cow_read_u32(object_bytes + 56);
+    term_count = ii42_lexicon_cow_read_u32(object_bytes + 60);
+    if (kind != ref->kind || level != expected_level ||
+        prefix != expected_prefix ||
+        prefix != (prefix & ii42_lexicon_cow_prefix_mask(level)))
+    {
+        return II42_ERR_FORMAT;
+    }
+    probe.kind = kind;
+
+    if (kind == II42_LEXICON_COW_OBJECT_NODE)
+    {
+        uint16_t wanted_slot;
+        uint16_t previous_slot = 0;
+        uint64_t child_term_count = 0;
+
+        if (level >= II42_LEXICON_COW_RADIX_LEVELS || count == 0 ||
+            count > II42_LEXICON_COW_RADIX_FANOUT || term_count == 0 ||
+            object_size != II42_LEXICON_COW_HEADER_SIZE +
+                (size_t) count * II42_LEXICON_COW_CHILD_SIZE)
+        {
+            return II42_ERR_FORMAT;
+        }
+        wanted_slot = ii42_lexicon_cow_hash_slot(hash, level);
+        for (uint32_t index = 0; index < count; index++)
+        {
+            const uint8_t *child_bytes = object_bytes +
+                II42_LEXICON_COW_HEADER_SIZE +
+                (size_t) index * II42_LEXICON_COW_CHILD_SIZE;
+            ii42_lexicon_cow_ref child;
+            uint16_t slot = ii42_lexicon_cow_read_u16(child_bytes + 0);
+            uint16_t reserved =
+                ii42_lexicon_cow_read_u16(child_bytes + 2);
+            uint32_t child_terms =
+                ii42_lexicon_cow_read_u32(child_bytes + 4);
+
+            ii42_lexicon_cow_decode_ref(child_bytes + 8, &child);
+            if (slot >= II42_LEXICON_COW_RADIX_FANOUT || reserved != 0 ||
+                child_terms == 0 || !ii42_lexicon_cow_ref_valid(&child) ||
+                (index > 0 && previous_slot >= slot))
+            {
+                return II42_ERR_FORMAT;
+            }
+            previous_slot = slot;
+            child_term_count += child_terms;
+            if (slot == wanted_slot)
+            {
+                probe.child = child;
+                probe.child_found = true;
+            }
+        }
+        if (child_term_count != term_count)
+        {
+            return II42_ERR_FORMAT;
+        }
+    }
+    else if (kind == II42_LEXICON_COW_OBJECT_BUCKET)
+    {
+        size_t offset = II42_LEXICON_COW_HEADER_SIZE;
+        const uint8_t *previous_bytes = NULL;
+        uint32_t previous_bytes_len = 0;
+        uint64_t previous_hash = 0;
+        uint64_t mask = ii42_lexicon_cow_prefix_mask(level);
+
+        if (count == 0 || term_count != count ||
+            count > (object_size - II42_LEXICON_COW_HEADER_SIZE) /
+                II42_LEXICON_COW_ENTRY_HEADER_SIZE)
+        {
+            return II42_ERR_FORMAT;
+        }
+        for (uint32_t index = 0; index < count; index++)
+        {
+            uint64_t entry_hash;
+            uint32_t entry_term_id;
+            uint32_t entry_bytes_len;
+            const uint8_t *entry_bytes;
+            int order = -1;
+
+            if (object_size - offset <
+                II42_LEXICON_COW_ENTRY_HEADER_SIZE)
+            {
+                return II42_ERR_FORMAT;
+            }
+            entry_hash = ii42_lexicon_cow_read_u64(
+                object_bytes + offset
+            );
+            entry_term_id = ii42_lexicon_cow_read_u32(
+                object_bytes + offset + 8
+            );
+            entry_bytes_len = ii42_lexicon_cow_read_u32(
+                object_bytes + offset + 12
+            );
+            offset += II42_LEXICON_COW_ENTRY_HEADER_SIZE;
+            if (entry_bytes_len > object_size - offset ||
+                (entry_hash & mask) != prefix)
+            {
+                return II42_ERR_FORMAT;
+            }
+            entry_bytes = object_bytes + offset;
+            if (index > 0)
+            {
+                order = previous_hash < entry_hash
+                    ? -1
+                    : previous_hash > entry_hash
+                        ? 1
+                        : ii42_lexicon_cow_compare_bytes(
+                            previous_bytes,
+                            previous_bytes_len,
+                            entry_bytes,
+                            entry_bytes_len
+                        );
+                if (order >= 0)
+                {
+                    return II42_ERR_FORMAT;
+                }
+            }
+            if (entry_hash == hash && entry_bytes_len == key_bytes_len &&
+                (entry_bytes_len == 0 ||
+                 memcmp(entry_bytes, key_bytes, entry_bytes_len) == 0))
+            {
+                probe.term_id = entry_term_id;
+                probe.term_found = true;
+            }
+            previous_hash = entry_hash;
+            previous_bytes = entry_bytes;
+            previous_bytes_len = entry_bytes_len;
+            offset += entry_bytes_len;
+        }
+        if (offset != object_size)
+        {
+            return II42_ERR_FORMAT;
+        }
+    }
+    else
+    {
+        return II42_ERR_FORMAT;
+    }
+    *probe_out = probe;
+    return II42_OK;
+}
+
+ii42_status
+ii42_lexicon_cow_lookup_serialized_external(
+    const ii42_lexicon_cow_object *root_object,
+    uint64_t hash_seed,
+    const uint8_t *bytes,
+    size_t bytes_len,
+    ii42_lexicon_cow_serialized_loader loader,
+    ii42_lexicon_cow_serialized_releaser releaser,
+    void *loader_context,
+    uint32_t *term_id_out,
+    bool *found_out
+)
+{
+    ii42_lexicon_cow_ref current;
+    uint64_t hash;
+    uint64_t expected_prefix = 0;
+    uint16_t expected_level = 0;
+
+    if (root_object == NULL || loader == NULL || releaser == NULL ||
+        term_id_out == NULL || found_out == NULL ||
+        bytes_len > UINT32_MAX || (bytes_len > 0 && bytes == NULL) ||
+        !ii42_lexicon_cow_ref_valid(&root_object->ref) ||
+        ii42_lexicon_cow_ref_is_unbound(&root_object->ref) ||
+        ii42_lexicon_cow_object_shape_validate(root_object, true) !=
+            II42_OK)
+    {
+        return II42_ERR_INVALID;
+    }
+    *term_id_out = 0;
+    *found_out = false;
+    hash = ii42_lexicon_cow_hash(bytes, bytes_len, hash_seed);
+
+    if (root_object->ref.kind == II42_LEXICON_COW_OBJECT_BUCKET)
+    {
+        const ii42_lexicon_cow_entry *entry =
+            ii42_lexicon_cow_bucket_find_entry(
+                &root_object->value.bucket,
+                bytes,
+                (uint32_t) bytes_len,
+                hash
+            );
+
+        if (entry != NULL)
+        {
+            *term_id_out = entry->term_id;
+            *found_out = true;
+        }
+        return II42_OK;
+    }
+    else
+    {
+        const ii42_lexicon_cow_node *node = &root_object->value.node;
+        uint16_t slot = ii42_lexicon_cow_hash_slot(hash, 0);
+        const ii42_lexicon_cow_child *child;
+
+        if (node->level != 0 || node->prefix != 0)
+        {
+            return II42_ERR_FORMAT;
+        }
+        child = ii42_lexicon_cow_node_find_child(node, slot);
+        if (child == NULL)
+        {
+            return II42_OK;
+        }
+        current = child->ref;
+        expected_prefix = slot;
+        expected_level = 1;
+    }
+
+    for (uint16_t hop = 0;
+         hop <= II42_LEXICON_COW_RADIX_LEVELS;
+         hop++)
+    {
+        ii42_lexicon_cow_serialized_probe probe = {0};
+        uint8_t *object_bytes = NULL;
+        size_t object_size = 0;
+        ii42_status status;
+
+        status = loader(
+            loader_context,
+            &current,
+            &object_bytes,
+            &object_size
+        );
+        if (status != II42_OK)
+        {
+            return status;
+        }
+        status = ii42_lexicon_cow_probe_serialized_object(
+            &current,
+            object_bytes,
+            object_size,
+            expected_level,
+            expected_prefix,
+            hash,
+            bytes,
+            (uint32_t) bytes_len,
+            &probe
+        );
+        releaser(loader_context, object_bytes);
+        if (status != II42_OK)
+        {
+            return status;
+        }
+        if (probe.kind == II42_LEXICON_COW_OBJECT_BUCKET)
+        {
+            if (probe.term_found)
+            {
+                *term_id_out = probe.term_id;
+                *found_out = true;
+            }
+            return II42_OK;
+        }
+        if (!probe.child_found)
+        {
+            return II42_OK;
+        }
+        current = probe.child;
+        expected_prefix |= (uint64_t) ii42_lexicon_cow_hash_slot(
+            hash,
+            expected_level
+        ) << ((uint32_t) expected_level *
+              II42_LEXICON_COW_RADIX_BITS);
+        expected_level++;
     }
     return II42_ERR_FORMAT;
 }

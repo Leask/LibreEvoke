@@ -2767,6 +2767,57 @@ ii42_segment_pages_load_lexicon_cow_object(
 }
 
 static ii42_status
+ii42_segment_pages_load_serialized_lexicon_cow_object(
+    void *context,
+    const ii42_lexicon_cow_ref *ref,
+    uint8_t **bytes_out,
+    size_t *size_out
+)
+{
+    ii42_lexicon_cow_page_loader_context *loader = context;
+    ii42_segment_object_ref storage_ref;
+    Size size = 0;
+    ii42_status status;
+
+    if (loader == NULL || loader->index_relation == NULL || ref == NULL ||
+        bytes_out == NULL || size_out == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    *bytes_out = NULL;
+    *size_out = 0;
+    status = ii42_lexicon_cow_ref_as_segment_object_ref(
+        ref,
+        &storage_ref
+    );
+    if (status != II42_OK ||
+        storage_ref.owner_manifest_id > loader->max_owner_manifest_id ||
+        ii42_segment_object_ref_validate(
+            &storage_ref,
+            loader->published_block_high_watermark) != II42_OK)
+    {
+        return status == II42_OK ? II42_ERR_FORMAT : status;
+    }
+    *bytes_out = ii42_segment_pages_read(
+        loader->index_relation,
+        &storage_ref,
+        &size
+    );
+    *size_out = size;
+    return II42_OK;
+}
+
+static void
+ii42_segment_pages_release_serialized_lexicon_cow_object(
+    void *context,
+    uint8_t *bytes
+)
+{
+    (void) context;
+    pfree(bytes);
+}
+
+static ii42_status
 ii42_segment_pages_open_lexicon_cow(
     Relation index_relation,
     const ii42_segment_object_ref *root_ref,
@@ -3624,12 +3675,13 @@ ii42_segment_pages_lookup_lexicon(
     );
     if (status == II42_OK)
     {
-        status = ii42_lexicon_cow_lookup_external(
-            &loader.root_object.ref,
+        status = ii42_lexicon_cow_lookup_serialized_external(
+            &loader.root_object,
             manifest->lexicon_hash_seed,
             bytes,
             bytes_len,
-            ii42_segment_pages_load_lexicon_cow_object,
+            ii42_segment_pages_load_serialized_lexicon_cow_object,
+            ii42_segment_pages_release_serialized_lexicon_cow_object,
             &loader,
             term_id_out,
             &found

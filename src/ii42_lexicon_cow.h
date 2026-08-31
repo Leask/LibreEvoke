@@ -11,7 +11,8 @@
 #define II42_LEXICON_COW_RADIX_BITS UINT32_C(6)
 #define II42_LEXICON_COW_RADIX_FANOUT UINT32_C(64)
 #define II42_LEXICON_COW_RADIX_LEVELS UINT32_C(11)
-#define II42_LEXICON_COW_BUCKET_TARGET_BYTES UINT32_C(4096)
+/* Keep compact buckets within two payload pages on standard 8 KiB builds. */
+#define II42_LEXICON_COW_BUCKET_TARGET_BYTES UINT32_C(16000)
 
 typedef enum ii42_lexicon_cow_object_kind
 {
@@ -74,6 +75,8 @@ typedef struct ii42_lexicon_cow_bucket
     uint32_t entry_count;
     uint64_t prefix;
     ii42_lexicon_cow_entry *entries;
+    /* Deserialized buckets own token bytes in one allocation. */
+    uint8_t *owned_bytes;
 } ii42_lexicon_cow_bucket;
 
 typedef struct ii42_lexicon_cow_object
@@ -115,6 +118,18 @@ typedef ii42_status (*ii42_lexicon_cow_object_loader)(
     void *context,
     const ii42_lexicon_cow_ref *ref,
     ii42_lexicon_cow_object *object_out
+);
+
+typedef ii42_status (*ii42_lexicon_cow_serialized_loader)(
+    void *context,
+    const ii42_lexicon_cow_ref *ref,
+    uint8_t **bytes_out,
+    size_t *size_out
+);
+
+typedef void (*ii42_lexicon_cow_serialized_releaser)(
+    void *context,
+    uint8_t *bytes
 );
 
 typedef ii42_status (*ii42_lexicon_cow_object_visitor)(
@@ -183,6 +198,22 @@ ii42_status ii42_lexicon_cow_lookup_external(
     const uint8_t *bytes,
     size_t bytes_len,
     ii42_lexicon_cow_object_loader loader,
+    void *loader_context,
+    uint32_t *term_id_out,
+    bool *found_out
+);
+
+/*
+ * Resolve one key directly from checked serialized objects. This avoids
+ * allocating and copying a complete bucket on the query hot path.
+ */
+ii42_status ii42_lexicon_cow_lookup_serialized_external(
+    const ii42_lexicon_cow_object *root_object,
+    uint64_t hash_seed,
+    const uint8_t *bytes,
+    size_t bytes_len,
+    ii42_lexicon_cow_serialized_loader loader,
+    ii42_lexicon_cow_serialized_releaser releaser,
     void *loader_context,
     uint32_t *term_id_out,
     bool *found_out

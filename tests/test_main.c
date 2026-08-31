@@ -16723,6 +16723,66 @@ load_lexicon_cow_test_object(
     return II42_ERR_FORMAT;
 }
 
+static ii42_status
+load_serialized_lexicon_cow_test_object(
+    void *context,
+    const ii42_lexicon_cow_ref *ref,
+    uint8_t **bytes_out,
+    size_t *size_out
+)
+{
+    lexicon_cow_test_store *store = context;
+
+    if (store == NULL || ref == NULL || bytes_out == NULL ||
+        size_out == NULL)
+    {
+        return II42_ERR_INVALID;
+    }
+    *bytes_out = NULL;
+    *size_out = 0;
+    store->load_count++;
+    for (size_t index = 0; index < store->object_count; index++)
+    {
+        const lexicon_cow_test_object *stored = &store->objects[index];
+        uint8_t *bytes;
+
+        if (stored->ref.owner_manifest_id != ref->owner_manifest_id ||
+            stored->ref.object_id != ref->object_id)
+        {
+            continue;
+        }
+        if (!lexicon_cow_test_ref_equal(&stored->ref, ref))
+        {
+            return II42_ERR_FORMAT;
+        }
+        bytes = malloc(stored->size);
+        if (bytes == NULL)
+        {
+            return II42_ERR_NOMEM;
+        }
+        memcpy(bytes, stored->bytes, stored->size);
+        if (store->corrupt_owner_manifest_id == ref->owner_manifest_id &&
+            store->corrupt_object_id == ref->object_id)
+        {
+            bytes[stored->size - 1] ^= UINT8_C(1);
+        }
+        *bytes_out = bytes;
+        *size_out = stored->size;
+        return II42_OK;
+    }
+    return II42_ERR_FORMAT;
+}
+
+static void
+release_serialized_lexicon_cow_test_object(
+    void *context,
+    uint8_t *bytes
+)
+{
+    (void) context;
+    free(bytes);
+}
+
 static void
 store_lexicon_cow_test_tree(
     lexicon_cow_test_store *store,
@@ -16852,6 +16912,7 @@ test_lexicon_cow_restart_and_external_patch(void)
     ii42_lexicon_cow_key added_keys[added_count];
     ii42_lexicon_cow_tree tree;
     ii42_lexicon_cow_tree patch;
+    ii42_lexicon_cow_object serialized_root = {0};
     ii42_lexicon_cow_ref old_root;
     ii42_lexicon_cow_ref next_root;
     ii42_lexicon_cow_ref bad_root;
@@ -16895,6 +16956,11 @@ test_lexicon_cow_restart_and_external_patch(void)
         load_lexicon_cow_test_object,
         &store
     ));
+    ASSERT_STATUS_OK(load_lexicon_cow_test_object(
+        &store,
+        &old_root,
+        &serialized_root
+    ));
     for (uint32_t index = 0; index < base_count; index += 97)
     {
         uint32_t term_id = UINT32_MAX;
@@ -16911,7 +16977,22 @@ test_lexicon_cow_restart_and_external_patch(void)
             &found
         ));
         ASSERT_TRUE(found && term_id == index);
+        term_id = UINT32_MAX;
+        found = false;
+        ASSERT_STATUS_OK(ii42_lexicon_cow_lookup_serialized_external(
+            &serialized_root,
+            UINT64_C(0x9182),
+            base_keys[index].bytes,
+            base_keys[index].bytes_len,
+            load_serialized_lexicon_cow_test_object,
+            release_serialized_lexicon_cow_test_object,
+            &store,
+            &term_id,
+            &found
+        ));
+        ASSERT_TRUE(found && term_id == index);
     }
+    ii42_lexicon_cow_object_free(&serialized_root);
     for (uint32_t index = 0; index < added_count; index++)
     {
         int length = snprintf(
@@ -16959,6 +17040,12 @@ test_lexicon_cow_restart_and_external_patch(void)
     store_lexicon_cow_test_tree(&store, &patch, &next_block);
     next_root = patch.root;
     ii42_lexicon_cow_tree_free(&patch);
+
+    ASSERT_STATUS_OK(load_lexicon_cow_test_object(
+        &store,
+        &next_root,
+        &serialized_root
+    ));
 
     ASSERT_STATUS_OK(ii42_lexicon_cow_validate_external(
         &old_root,
@@ -17009,6 +17096,20 @@ test_lexicon_cow_restart_and_external_patch(void)
             &found
         ));
         ASSERT_TRUE(found && term_id == base_count + index);
+        term_id = UINT32_MAX;
+        found = false;
+        ASSERT_STATUS_OK(ii42_lexicon_cow_lookup_serialized_external(
+            &serialized_root,
+            UINT64_C(0x9182),
+            added_keys[index].bytes,
+            added_keys[index].bytes_len,
+            load_serialized_lexicon_cow_test_object,
+            release_serialized_lexicon_cow_test_object,
+            &store,
+            &term_id,
+            &found
+        ));
+        ASSERT_TRUE(found && term_id == base_count + index);
         ASSERT_STATUS_OK(ii42_lexicon_cow_lookup_external(
             &old_root,
             UINT64_C(0x9182),
@@ -17021,6 +17122,7 @@ test_lexicon_cow_restart_and_external_patch(void)
         ));
         ASSERT_TRUE(!found);
     }
+    ii42_lexicon_cow_object_free(&serialized_root);
     store.corrupt_owner_manifest_id = next_root.owner_manifest_id;
     store.corrupt_object_id = next_root.object_id;
     ASSERT_TRUE(ii42_lexicon_cow_scan_external(
@@ -17324,6 +17426,68 @@ test_lexicon_cow_large_vocabulary_update_is_bounded(void)
         &tree,
         &tree.root,
         base_count + 2
+    ));
+
+    ii42_lexicon_cow_tree_free(&tree);
+    free(terms);
+    free(keys);
+}
+
+static void
+test_lexicon_cow_compact_sealed_geometry(void)
+{
+    const uint32_t term_count = 26500;
+    const size_t term_width = 24;
+    ii42_lexicon_cow_key *keys = NULL;
+    char *terms = NULL;
+    ii42_lexicon_cow_tree tree;
+    uint64_t total_pages = 0;
+
+    keys = calloc(term_count, sizeof(*keys));
+    terms = calloc(term_count, term_width);
+    ASSERT_TRUE(keys != NULL && terms != NULL);
+    for (uint32_t index = 0; index < term_count; index++)
+    {
+        char *term = terms + (size_t) index * term_width;
+        int length = snprintf(term, term_width, "term-%08u", index);
+
+        ASSERT_TRUE(length > 0 && (size_t) length < term_width);
+        keys[index].bytes = (const uint8_t *) term;
+        keys[index].bytes_len = (uint32_t) length;
+        keys[index].term_id = index;
+    }
+    ii42_lexicon_cow_tree_init(&tree);
+    ASSERT_STATUS_OK(ii42_lexicon_cow_tree_build(
+        keys,
+        term_count,
+        UINT64_C(0x51a1),
+        61,
+        &tree
+    ));
+    ASSERT_TRUE(tree.root.kind == II42_LEXICON_COW_OBJECT_NODE);
+    ASSERT_TRUE(
+        tree.object_count <= II42_LEXICON_COW_RADIX_FANOUT + 1
+    );
+    for (size_t index = 0; index < tree.object_count; index++)
+    {
+        const ii42_lexicon_cow_object *object = &tree.objects[index];
+        uint32_t page_count = 0;
+
+        ASSERT_STATUS_OK(ii42_segment_page_count_required(
+            object->ref.object_bytes,
+            8192,
+            &page_count
+        ));
+        ASSERT_TRUE(page_count <= 2);
+        total_pages += page_count;
+    }
+    ASSERT_TRUE(
+        total_pages <= 1 + II42_LEXICON_COW_RADIX_FANOUT * 2
+    );
+    ASSERT_STATUS_OK(ii42_lexicon_cow_tree_validate_at(
+        &tree,
+        &tree.root,
+        term_count
     ));
 
     ii42_lexicon_cow_tree_free(&tree);
@@ -19782,6 +19946,7 @@ main(void)
     test_lexicon_cow_restart_and_external_patch();
     test_lexicon_cow_incremental_suffix();
     test_lexicon_cow_large_vocabulary_update_is_bounded();
+    test_lexicon_cow_compact_sealed_geometry();
     test_prefix_cow_range_seek_and_external_patch();
     test_prefix_cow_parent_split_rebalances();
     test_document_cow_record_identity_equality();
