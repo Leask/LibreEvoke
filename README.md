@@ -3,6 +3,8 @@
 **The fastest PostgreSQL BM25 engine, now with SAE semantic postings in the
 same index.**
 
+<img width="1500" height="600" alt="commons-banner-github" src="docs/banner.png" />
+
 II-42 leads the measured PostgreSQL BM25 engines in the project's published,
 like-for-like PostgreSQL 18 BEIR comparison. Its default path is an exact,
 high-throughput, PostgreSQL-native BM25 access method. See the
@@ -14,8 +16,6 @@ with lexical evidence inside one page-native PostgreSQL index. For AI-era RAG,
 this provides a more convenient, precise, and integrated retrieval solution:
 exact lexical ranking and semantic recall through one SQL interface, one
 transactional relation, and one maintenance and replication lifecycle.
-
-<img width="1500" height="600" alt="commons-banner-github" src="docs/banner.png" />
 
 One `USING ii42` index can run in either of two modes:
 
