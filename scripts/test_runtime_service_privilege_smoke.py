@@ -545,9 +545,6 @@ def privilege_sql(model_path: Path) -> str:
               'ii42_field_aware_query',
               'ii42_query',
               'ii42_prepared_query',
-              'ii42_ranked_query',
-              'ii42_query_prepared',
-              'ii42_filter_query',
               'ii42_order_tokens',
               'ii42_op_match_prepared_query',
               'ii42_op_match_prepared_query_scalar',
@@ -795,7 +792,7 @@ def privilege_sql(model_path: Path) -> str:
 
     DO $$
     BEGIN
-        PERFORM ii42_index_drop('docs_body_idx'::regclass);
+        EXECUTE 'DROP INDEX public.docs_body_idx';
         RAISE EXCEPTION
             'non-owner application role unexpectedly dropped index';
     EXCEPTION WHEN insufficient_privilege THEN
@@ -973,7 +970,6 @@ def privilege_sql(model_path: Path) -> str:
 
     DO $$
     DECLARE
-        drop_status jsonb;
         hit_count int;
     BEGIN
         SELECT count(*)
@@ -987,15 +983,10 @@ def privilege_sql(model_path: Path) -> str:
             RAISE EXCEPTION
                 'ordinary index owner could not search owned BM25 index';
         END IF;
-        SELECT ii42_index_drop(
-            'app_owned.docs_bm25_idx'::regclass
-        )
-        INTO drop_status;
-        IF drop_status->>'index_dropped' <> 'true'
-            OR to_regclass('app_owned.docs_bm25_idx') IS NOT NULL THEN
+        EXECUTE 'DROP INDEX app_owned.docs_bm25_idx';
+        IF to_regclass('app_owned.docs_bm25_idx') IS NOT NULL THEN
             RAISE EXCEPTION
-                'ordinary index owner could not drop owned BM25 index: %',
-                drop_status;
+                'ordinary index owner could not drop owned BM25 index';
         END IF;
     END;
     $$;

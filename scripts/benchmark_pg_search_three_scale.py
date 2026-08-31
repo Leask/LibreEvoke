@@ -7,6 +7,7 @@ import gc
 import getpass
 import json
 import os
+import tempfile
 import time
 import traceback
 from pathlib import Path
@@ -38,10 +39,7 @@ DEFAULT_DB_PREFIX = 'ii42_extcmp_'
 
 
 def default_work_root() -> Path:
-    preferred = Path('/Volumes/Betty/Tmp/ii42_extcmp_20260326')
-    if preferred.parent.exists():
-        return preferred
-    return Path('/tmp/ii42_extcmp_20260326')
+    return Path(tempfile.gettempdir()) / 'ii42_extcmp'
 
 
 def benchmark_admin_dsn() -> str:

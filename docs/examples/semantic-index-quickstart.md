@@ -1,12 +1,8 @@
-# II-42 Quickstart
+# Semantic Index Quickstart
 
-II-42 has one access method and two simple index modes:
-
-- BM25-only is the default;
-- `sae = true` adds semantic postings to BM25 in the same index.
-
-Both modes use the same table, `ii42_search(...)` API, CRUD lifecycle, and
-maintenance system.
+Start with [Getting Started](../getting-started.md) for the default BM25 path.
+This focused example adds semantic postings to BM25 in the same relation-owned
+index with `sae = true`.
 
 ## 1. Create A Table
 
@@ -24,25 +20,7 @@ INSERT INTO docs VALUES
     (3, 'cooking pasta with tomato sauce');
 ```
 
-## 2. BM25-Only
-
-No index options are required:
-
-```sql
-CREATE INDEX docs_bm25_idx
-ON docs USING ii42 (body);
-
-SELECT source.id, source.body, hit.score
-FROM ii42_search(
-    'docs_bm25_idx'::regclass,
-    'database search',
-    10
-) AS hit
-JOIN docs AS source ON source.ctid = hit.ctid
-ORDER BY hit.score DESC, source.id;
-```
-
-## 3. BM25 Plus Semantic Postings
+## 2. Enable Semantic Runtime
 
 Release packages include the default model checkout. Before starting
 PostgreSQL, enable the shared runtime:
@@ -51,6 +29,8 @@ PostgreSQL, enable the shared runtime:
 shared_preload_libraries = 'ii42'
 ii42.shared_runtime_size = '64MB'
 ```
+
+## 3. Create And Query The Index
 
 Restart PostgreSQL, then create the unified index:
 
@@ -81,10 +61,10 @@ SELECT ii42_index_status('docs_semantic_idx'::regclass);
 
 Require `query_ready = true` before serving traffic.
 
-Remove either index through the same lifecycle API:
+Remove the index through the ordinary PostgreSQL lifecycle:
 
 ```sql
-SELECT ii42_index_drop('docs_semantic_idx'::regclass);
+DROP INDEX docs_semantic_idx;
 ```
 
 ## Next Steps
@@ -92,8 +72,10 @@ SELECT ii42_index_drop('docs_semantic_idx'::regclass);
 - [Index Parameters](../index-parameters.md) explains runtime precision,
   posting precision, alpha profiles, model overrides, preload, memory, and
   other advanced index configuration.
-- [Getting Started](../getting-started.md) covers multicolumn and field-aware
-  indexes.
+- [Getting Started](../getting-started.md) covers the canonical first-use
+  lifecycle.
+- [Multicolumn Indexes](../multicolumn-fusion-indexes.md) and
+  [Field-Aware Indexes](../field-aware-indexes.md) cover advanced index shapes.
 - [Semantic Index Operations](semantic-index-operations.md) covers CRUD,
   eventual completion, maintenance, rebuild, replication, and teardown.
 - [Query Semantics](../query-semantics.md) covers natural ranked SQL,

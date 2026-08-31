@@ -9,6 +9,9 @@ evidence remain useful but which no longer accept work items.
 - [Convergent Segmented Index Development Record](convergent-segmented-index-development-record.md)
   preserves the implementation programme, issue history, and beta acceptance
   evidence for the current storage architecture.
+- [Product Roadmap Through v0.2.5](product-roadmap-through-v0.2.5.md)
+  preserves the detailed release, qualification, and deferred-work ledger that
+  existed before the current roadmap was reduced to active work only.
 
 The current product authority is the
 [Convergent Segmented Index](../../convergent-segmented-index.md). Archived

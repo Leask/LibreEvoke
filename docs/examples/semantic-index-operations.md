@@ -14,7 +14,7 @@ maintenance authority.
 | Maintain | `ii42_index_maintain(...)` |
 | Schedule | `ii42_index_maintain_due(...)` |
 | Rebuild | PostgreSQL `REINDEX` |
-| Remove | `ii42_index_drop(...)` or PostgreSQL `DROP INDEX` |
+| Remove | PostgreSQL `DROP INDEX` |
 
 Applications do not create, publish, or query semantic state separately.
 Per-index control functions enforce PostgreSQL ownership. The global scheduler
@@ -156,7 +156,7 @@ or payload helpers.
 ## Teardown
 
 ```sql
-SELECT ii42_index_drop('docs_search_idx'::regclass);
+DROP INDEX docs_search_idx;
 ```
 
 The relation owns the complete durable lifecycle, so no separate cleanup job

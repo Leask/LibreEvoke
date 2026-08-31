@@ -1925,15 +1925,9 @@ def main() -> None:
         }
 
         with psycopg.connect(primary_dsn) as conn:
-            conn.execute(
-                "SELECT ii42_index_drop('docs_bm25_idx'::regclass)",
-            )
-            conn.execute(
-                "SELECT ii42_index_drop('docs_semantic_idx'::regclass)",
-            )
-            conn.execute(
-                "SELECT ii42_index_drop('docs_convert_idx'::regclass)",
-            )
+            conn.execute('DROP INDEX docs_bm25_idx')
+            conn.execute('DROP INDEX docs_semantic_idx')
+            conn.execute('DROP INDEX docs_convert_idx')
             conn.commit()
         drop_replay_started = time.monotonic()
 

@@ -15,7 +15,7 @@ does not split those modes into separate services, indexes, or APIs.
 | Mutation policy | Realtime, eventual, manual | Eventual-only |
 | Model runtime | Not required | Shared workers required |
 | Maintenance | Common selector and root publication | Common selector and root publication |
-| Drop | `ii42_index_drop(...)` | `ii42_index_drop(...)` |
+| Drop | PostgreSQL `DROP INDEX` | PostgreSQL `DROP INDEX` |
 
 The stored index options select dispatch. Applications do not choose an
 internal scorer or publish model output separately.
@@ -190,7 +190,7 @@ The product surface is intentionally narrow:
   readiness;
 - `ii42_index_maintain(...)`, `ii42_index_try_maintain(...)`, and
   `ii42_index_maintain_due(...)` for convergence;
-- `ii42_index_drop(...)` for relation-owned teardown.
+- PostgreSQL `DROP INDEX` for relation-owned teardown.
 
 Detailed diagnostic functions are privileged and do not create alternate
 storage or query authority.

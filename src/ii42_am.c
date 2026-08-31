@@ -898,6 +898,7 @@ static void ii42_am_semantic_query_trace_finish(
 );
 Datum ii42_runtime_cache_clear(PG_FUNCTION_ARGS);
 Datum ii42_index_runtime_state(PG_FUNCTION_ARGS);
+Datum ii42_index_runtime_state_json(PG_FUNCTION_ARGS);
 Datum ii42_index_try_maintenance_lock(PG_FUNCTION_ARGS);
 Datum ii42_index_maintenance_unlock(PG_FUNCTION_ARGS);
 Datum ii42_index_maintenance_lock_held(PG_FUNCTION_ARGS);
@@ -35049,9 +35050,11 @@ ii42_runtime_cache_clear(PG_FUNCTION_ARGS)
     PG_RETURN_INT32(cleared);
 }
 
-PG_FUNCTION_INFO_V1(ii42_index_runtime_state);
-Datum
-ii42_index_runtime_state(PG_FUNCTION_ARGS)
+static Datum
+ii42_index_runtime_state_internal(
+    FunctionCallInfo fcinfo,
+    bool structured
+)
 {
     Oid index_oid = PG_GETARG_OID(0);
     Relation indexRelation;
@@ -35136,6 +35139,8 @@ ii42_index_runtime_state(PG_FUNCTION_ARGS)
     ii42_am_scheduler_status scheduler_status;
     ii42_am_convergent_mutation_debt debt = {0};
     ii42_am_rebuild_workload workload;
+    StringInfoData json;
+    Jsonb *json_result;
 
     ii42_init_reloptions();
     state_now = GetCurrentTimestamp();
@@ -35176,6 +35181,119 @@ ii42_index_runtime_state(PG_FUNCTION_ARGS)
             indexRelation->rd_locator.dbOid,
             indexRelation->rd_locator.relNumber
         );
+        if (structured)
+        {
+            initStringInfo(&json);
+            appendStringInfoString(&json, "{\"raw_state\":");
+            escape_json(&json, state);
+            appendStringInfo(
+                &json,
+                ",\"cache_epoch\":%llu,\"sae_enabled\":%s,"
+                "\"generation\":{\"storage\":"
+                "\"convergent_segments\",\"payload_health\":",
+                (unsigned long long) meta.cache_epoch,
+                sae_enabled ? "true" : "false"
+            );
+            escape_json(&json, health.status);
+            appendStringInfoString(
+                &json,
+                ",\"payload_health_reason\":"
+            );
+            escape_json(&json, health.reason);
+            appendStringInfo(
+                &json,
+                ",\"payload_expected_bytes\":%llu,"
+                "\"payload_capacity_bytes\":%llu,"
+                "\"rebuild_required\":true,"
+                "\"rebuild_admitted\":null,"
+                "\"rebuild_builder\":null,"
+                "\"relation_blocks\":%u,\"docs\":%u,"
+                "\"auto_preload_priority\":null,\"locator\":"
+                "\"%u/%u/%u\"},"
+                "\"shared_preload\":{"
+                "\"configured_mb\":null,\"available\":null,"
+                "\"arena_size\":null,\"used\":null,"
+                "\"free_bytes\":null,\"candidate_bytes\":null,"
+                "\"registry\":{\"entry_capacity\":null,"
+                "\"hash_capacity\":null,\"test_fill\":null},"
+                "\"candidate_fits_empty\":null,"
+                "\"has_free_slot\":null,"
+                "\"has_reusable_slot\":null,"
+                "\"has_evictable_relation\":null,"
+                "\"admission_state\":null,\"entries\":null,"
+                "\"ready_entries\":null,"
+                "\"obsolete_entries\":null,"
+                "\"reusable_entries\":null,"
+                "\"reusable_bytes\":null,"
+                "\"resident_fold_bytes\":null,"
+                "\"refcounted_entries\":null,"
+                "\"unified_warm_entries\":null,"
+                "\"hot_fold_entries\":null,"
+                "\"resident_fold_entries\":null,"
+                "\"document_length_entries\":null,"
+                "\"document_tid_lookup_entries\":null,"
+                "\"validated_page_entries\":null,"
+                "\"hot_fold_current\":null,"
+                "\"hot_fold_loading\":null,"
+                "\"resident_fold_current\":null,"
+                "\"resident_fold_loading\":null,"
+                "\"resident\":null,\"loading\":null,"
+                "\"query_warm_marker_valid\":null,"
+                "\"query_metadata_warm\":null,"
+                "\"query_warm_pages\":null,"
+                "\"relation_entry_evictions\":null,"
+                "\"relation_entry_eviction_bytes\":null,"
+                "\"access_clock\":null},"
+                "\"maintenance\":{"
+                "\"active_background_workers\":null,"
+                "\"active_preload_workers\":null,"
+                "\"active_index_maintenance_workers\":null,"
+                "\"pending_maintenance_worker_launches\":null,"
+                "\"maintenance_cycle_age_ms\":null,"
+                "\"work_hint_sequence\":null,"
+                "\"work_hint_overflows\":null,"
+                "\"work_hints_consumed\":null,"
+                "\"pending_maintenance_hint_entries\":null,"
+                "\"pending_preload_hint_entries\":null,"
+                "\"maintenance_reconcile_age_ms\":null,"
+                "\"preload_reconcile_age_ms\":null,"
+                "\"maintenance_reconcile_requested\":null,"
+                "\"preload_reconcile_requested\":null,"
+                "\"maintenance_reconcile_running\":null,"
+                "\"preload_reconcile_running\":null,"
+                "\"maintenance_reconcile_count\":null,"
+                "\"maintenance_reconcile_last_rows\":null,"
+                "\"maintenance_reconcile_last_duration_us\":null,"
+                "\"maintenance_reconcile_max_duration_us\":null,"
+                "\"maintenance_last_served_index_oid\":null,"
+                "\"maintenance_service_count\":null,"
+                "\"preload_reconcile_count\":null,"
+                "\"preload_reconcile_last_rows\":null,"
+                "\"preload_reconcile_last_duration_us\":null,"
+                "\"preload_reconcile_max_duration_us\":null},"
+                "\"debt\":{\"pending_writes\":null,"
+                "\"pending_deletes\":null,\"pending_total\":null,"
+                "\"delta_records\":null,\"delta_bytes\":null,"
+                "\"counter_only\":null}}",
+                (unsigned long long) health.expected_bytes,
+                (unsigned long long) health.capacity_bytes,
+                ii42_am_relation_nblocks(indexRelation),
+                meta.num_docs,
+                indexRelation->rd_locator.spcOid,
+                indexRelation->rd_locator.dbOid,
+                indexRelation->rd_locator.relNumber
+            );
+            json_result = DatumGetJsonbP(
+                DirectFunctionCall1(
+                    jsonb_in,
+                    CStringGetDatum(json.data)
+                )
+            );
+            pfree(json.data);
+            pfree(state);
+            index_close(indexRelation, AccessShareLock);
+            PG_RETURN_JSONB_P(json_result);
+        }
         result = cstring_to_text(state);
         pfree(state);
         index_close(indexRelation, AccessShareLock);
@@ -35539,11 +35657,225 @@ ii42_index_runtime_state(PG_FUNCTION_ARGS)
         indexRelation->rd_locator.dbOid,
         indexRelation->rd_locator.relNumber
     );
+    if (structured)
+    {
+        initStringInfo(&json);
+        appendStringInfoString(&json, "{\"raw_state\":");
+        escape_json(&json, state);
+        appendStringInfo(
+            &json,
+            ",\"cache_epoch\":%llu,\"sae_enabled\":%s,"
+            "\"generation\":{\"storage\":"
+            "\"convergent_segments\",\"payload_health\":",
+            (unsigned long long) meta.cache_epoch,
+            sae_enabled ? "true" : "false"
+        );
+        escape_json(&json, health.status);
+        appendStringInfoString(&json, ",\"payload_health_reason\":");
+        escape_json(&json, health.reason);
+        appendStringInfo(
+            &json,
+            ",\"payload_expected_bytes\":%llu,"
+            "\"payload_capacity_bytes\":%llu,"
+            "\"rebuild_required\":%s,"
+            "\"rebuild_admitted\":%s,\"rebuild_builder\":",
+            (unsigned long long) health.expected_bytes,
+            (unsigned long long) health.capacity_bytes,
+            health.rebuild_required ? "true" : "false",
+            rebuild_admitted ? "true" : "false"
+        );
+        escape_json(
+            &json,
+            ii42_am_rebuild_builder_name(admitted_builder)
+        );
+        appendStringInfo(
+            &json,
+            ",\"relation_blocks\":%u,\"docs\":%u,"
+            "\"auto_preload_priority\":%d,\"locator\":"
+            "\"%u/%u/%u\"},\"shared_preload\":{"
+            "\"configured_mb\":%d,\"available\":%s,"
+            "\"arena_size\":%zu,\"used\":%zu,"
+            "\"free_bytes\":%zu,\"candidate_bytes\":%zu,"
+            "\"registry\":{\"entry_capacity\":%u,"
+            "\"hash_capacity\":%u,\"test_fill\":%d},",
+            ii42_am_relation_nblocks(indexRelation),
+            meta.num_docs,
+            auto_preload_priority,
+            indexRelation->rd_locator.spcOid,
+            indexRelation->rd_locator.dbOid,
+            indexRelation->rd_locator.relNumber,
+            ii42_am_preload_configured_mb(),
+            shared_preload_available ? "true" : "false",
+            (size_t) shared_preload_arena_size,
+            (size_t) shared_preload_used,
+            (size_t) shared_preload_free_bytes,
+            (size_t) shared_preload_candidate_bytes,
+            shared_preload_entry_capacity,
+            shared_preload_hash_capacity,
+            ii42_am_preload_test_registry_fill()
+        );
+        appendStringInfo(
+            &json,
+            "\"candidate_fits_empty\":%s,"
+            "\"has_free_slot\":%s,\"has_reusable_slot\":%s,"
+            "\"has_evictable_relation\":%s,"
+            "\"admission_state\":",
+            shared_preload_candidate_fits_empty ? "true" : "false",
+            shared_preload_has_free_slot ? "true" : "false",
+            shared_preload_has_reusable_slot ? "true" : "false",
+            shared_preload_has_evictable_relation ? "true" : "false"
+        );
+        escape_json(&json, shared_preload_admission_state);
+        appendStringInfo(
+            &json,
+            ",\"entries\":%d,\"ready_entries\":%d,"
+            "\"obsolete_entries\":%d,\"reusable_entries\":%d,"
+            "\"reusable_bytes\":%zu,"
+            "\"resident_fold_bytes\":%zu,"
+            "\"refcounted_entries\":%d,"
+            "\"unified_warm_entries\":%d,"
+            "\"hot_fold_entries\":%d,"
+            "\"resident_fold_entries\":%d,"
+            "\"document_length_entries\":%d,"
+            "\"document_tid_lookup_entries\":%d,"
+            "\"validated_page_entries\":%d,",
+            shared_preload_entries,
+            shared_preload_ready_entries,
+            shared_preload_obsolete_entries,
+            shared_preload_reusable_entries,
+            (size_t) shared_preload_reusable_bytes,
+            (size_t) shared_preload_resident_fold_bytes,
+            shared_preload_refcounted_entries,
+            shared_preload_unified_warm_entries,
+            shared_preload_hot_fold_entries,
+            shared_preload_resident_fold_entries,
+            shared_preload_document_length_entries,
+            shared_preload_document_tid_lookup_entries,
+            shared_preload_validated_page_entries
+        );
+        appendStringInfo(
+            &json,
+            "\"hot_fold_current\":%s,\"hot_fold_loading\":%s,"
+            "\"resident_fold_current\":%s,"
+            "\"resident_fold_loading\":%s,\"resident\":%s,"
+            "\"loading\":%s,\"query_warm_marker_valid\":%s,"
+            "\"query_metadata_warm\":%s,"
+            "\"query_warm_pages\":%llu,"
+            "\"relation_entry_evictions\":%llu,"
+            "\"relation_entry_eviction_bytes\":%llu,"
+            "\"access_clock\":%llu},\"maintenance\":{",
+            shared_hot_fold_current ? "true" : "false",
+            shared_hot_fold_loading ? "true" : "false",
+            shared_resident_fold_current ? "true" : "false",
+            shared_resident_fold_loading ? "true" : "false",
+            shared_preload_resident ? "true" : "false",
+            shared_preload_loading ? "true" : "false",
+            shared_query_warm_marker_valid ? "true" : "false",
+            shared_query_metadata_warm ? "true" : "false",
+            (unsigned long long) shared_query_warm_pages,
+            (unsigned long long) relation_entry_evictions,
+            (unsigned long long) relation_entry_eviction_bytes,
+            (unsigned long long) shared_preload_access_clock
+        );
+        appendStringInfo(
+            &json,
+            "\"active_background_workers\":%u,"
+            "\"active_preload_workers\":%u,"
+            "\"active_index_maintenance_workers\":%u,"
+            "\"pending_maintenance_worker_launches\":%u,"
+            "\"maintenance_cycle_age_ms\":%lld,"
+            "\"work_hint_sequence\":%llu,"
+            "\"work_hint_overflows\":%llu,"
+            "\"work_hints_consumed\":%llu,"
+            "\"pending_maintenance_hint_entries\":%u,"
+            "\"pending_preload_hint_entries\":%u,"
+            "\"maintenance_reconcile_age_ms\":%lld,"
+            "\"preload_reconcile_age_ms\":%lld,",
+            active_background_workers,
+            active_preload_workers,
+            active_index_maintenance_workers,
+            pending_maintenance_worker_launches,
+            (long long) maintenance_cycle_age_ms,
+            (unsigned long long) work_hint_sequence,
+            (unsigned long long) work_hint_overflows,
+            (unsigned long long) work_hints_consumed,
+            pending_maintenance_hint_entries,
+            pending_preload_hint_entries,
+            (long long) maintenance_reconcile_age_ms,
+            (long long) preload_reconcile_age_ms
+        );
+        appendStringInfo(
+            &json,
+            "\"maintenance_reconcile_requested\":%s,"
+            "\"preload_reconcile_requested\":%s,"
+            "\"maintenance_reconcile_running\":%s,"
+            "\"preload_reconcile_running\":%s,"
+            "\"maintenance_reconcile_count\":%llu,"
+            "\"maintenance_reconcile_last_rows\":%llu,"
+            "\"maintenance_reconcile_last_duration_us\":%llu,"
+            "\"maintenance_reconcile_max_duration_us\":%llu,"
+            "\"maintenance_last_served_index_oid\":%u,"
+            "\"maintenance_service_count\":%llu,"
+            "\"preload_reconcile_count\":%llu,"
+            "\"preload_reconcile_last_rows\":%llu,"
+            "\"preload_reconcile_last_duration_us\":%llu,"
+            "\"preload_reconcile_max_duration_us\":%llu},",
+            maintenance_reconcile_requested ? "true" : "false",
+            preload_reconcile_requested ? "true" : "false",
+            maintenance_reconcile_running ? "true" : "false",
+            preload_reconcile_running ? "true" : "false",
+            (unsigned long long) maintenance_reconcile_count,
+            (unsigned long long) maintenance_reconcile_last_rows,
+            (unsigned long long) maintenance_reconcile_last_duration_us,
+            (unsigned long long) maintenance_reconcile_max_duration_us,
+            maintenance_last_served_index_oid,
+            (unsigned long long) maintenance_service_count,
+            (unsigned long long) preload_reconcile_count,
+            (unsigned long long) preload_reconcile_last_rows,
+            (unsigned long long) preload_reconcile_last_duration_us,
+            (unsigned long long) preload_reconcile_max_duration_us
+        );
+        appendStringInfo(
+            &json,
+            "\"debt\":{\"pending_writes\":%u,"
+            "\"pending_deletes\":%u,\"pending_total\":%llu,"
+            "\"delta_records\":%u,\"delta_bytes\":%llu,"
+            "\"counter_only\":%s}}",
+            debt.upserts,
+            debt.retirements,
+            (unsigned long long) debt.upserts + debt.retirements,
+            debt.records,
+            (unsigned long long) debt.bytes,
+            debt.upserts + debt.retirements > 0 && debt.records == 0
+                ? "true" : "false"
+        );
+        json_result = DatumGetJsonbP(
+            DirectFunctionCall1(jsonb_in, CStringGetDatum(json.data))
+        );
+        pfree(json.data);
+        pfree(state);
+        index_close(indexRelation, AccessShareLock);
+        PG_RETURN_JSONB_P(json_result);
+    }
     result = cstring_to_text(state);
     pfree(state);
     index_close(indexRelation, AccessShareLock);
 
-PG_RETURN_TEXT_P(result);
+    PG_RETURN_TEXT_P(result);
+}
+
+PG_FUNCTION_INFO_V1(ii42_index_runtime_state);
+Datum
+ii42_index_runtime_state(PG_FUNCTION_ARGS)
+{
+    return ii42_index_runtime_state_internal(fcinfo, false);
+}
+
+PG_FUNCTION_INFO_V1(ii42_index_runtime_state_json);
+Datum
+ii42_index_runtime_state_json(PG_FUNCTION_ARGS)
+{
+    return ii42_index_runtime_state_internal(fcinfo, true);
 }
 
 PG_FUNCTION_INFO_V1(ii42_index_shared_preload_resident);

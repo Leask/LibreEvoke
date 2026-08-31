@@ -75,5 +75,5 @@ Changing any contract-bound artifact requires a new digest-valid checkout and
 `REINDEX`. Atomic replacement at the same path cannot reuse an incompatible
 worker session because session identity includes the checkout signature.
 
-Remove the index with `ii42_index_drop(...)`; the checkout remains deployment
+Remove the index with PostgreSQL `DROP INDEX`; the checkout remains deployment
 configuration and is not owned by the index relation.

@@ -7,16 +7,16 @@ import os
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 
-DEFAULT_CACHED_DATASETS_DIR = Path(
-    '/Volumes/Betty/Tmp/ii42_dataset_cache/beir_official'
+DEFAULT_TEMP_ROOT = Path(tempfile.gettempdir())
+DEFAULT_CACHED_DATASETS_DIR = (
+    DEFAULT_TEMP_ROOT / 'ii42_dataset_cache/beir_official'
 )
-DEFAULT_OUTPUT_ROOT = Path(
-    '/Volumes/Betty/Tmp/tantivy_followup_local/iterations'
-)
+DEFAULT_OUTPUT_ROOT = DEFAULT_TEMP_ROOT / 'ii42_perf_iterations'
 DEFAULT_PG_CONFIG = Path(
     os.environ.get(
         'PG_CONFIG',

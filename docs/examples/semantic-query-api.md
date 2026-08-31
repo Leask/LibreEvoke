@@ -86,7 +86,7 @@ cannot attach stale model output to a replaced document version.
 - Internal semantic encoder/scorer functions remain revoked from `PUBLIC`.
 - Exact-BM25 operators and diagnostics do not dispatch to semantic scoring.
 
-The common teardown function is `ii42_index_drop(...)`.
+Teardown uses PostgreSQL `DROP INDEX`; all II-42 payloads are relation-owned.
 
 See [API Reference](../api-reference.md) and
 [Query Semantics](../query-semantics.md).

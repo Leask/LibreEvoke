@@ -113,12 +113,11 @@ DROP EXTENSION psql_bm25s;
 Dropping the old extension must not alter source rows or the current II42
 index.
 
-When removing a current II42 index directly, use the common lifecycle API:
+When removing a current II42 index directly, use the ordinary PostgreSQL
+lifecycle:
 
 ```sql
-SELECT ii42_ext.ii42_index_drop(
-    'docs_body_ii42_idx'::regclass
-);
+DROP INDEX docs_body_ii42_idx;
 ```
 
 ## Current-Only II42 Boundary

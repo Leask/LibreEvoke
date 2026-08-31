@@ -259,7 +259,6 @@ REQUIRED_PRODUCT_FUNCTIONS = (
     'ii42_index_status',
     'ii42_index_maintain',
     'ii42_index_maintain_due',
-    'ii42_index_drop',
 )
 
 RESTRICTED_QUERY_SIGNATURES = (
@@ -269,15 +268,7 @@ RESTRICTED_QUERY_SIGNATURES = (
     'ii42_field_aware_query(regclass,text,text[],real[],int4)',
     'ii42_query(regclass,text,int4,real[],boolean,text[],boolean,boolean)',
     'ii42_prepared_query(regclass,text,boolean,text[],boolean,boolean)',
-    'ii42_ranked_query(ii42_result_prepared_query,int4,real[])',
-    (
-        'ii42_ranked_query('
-        'regclass,text,int4,real[],boolean,text[],boolean,boolean)'
-    ),
-    'ii42_query_prepared(ii42_result_prepared_query,int4,real[])',
-    'ii42_filter_query(ii42_result_ranked_query)',
     'ii42_order_tokens(ii42_result_prepared_query)',
-    'ii42_order_tokens(ii42_result_ranked_query)',
     'ii42_order_tokens(regclass,text,boolean,text[],boolean,boolean)',
     (
         'ii42_op_match_prepared_query('
@@ -361,7 +352,6 @@ PUBLIC_COMPOSITION_SIGNATURES = (
         'text[],regclass[],text,real[],boolean,text[],boolean,boolean)'
     ),
     'ii42_fusion(ii42_result_hit[],real,ii42_result_hit[],real,int4)',
-    'ii42_fusion(ii42_result_hit[],int4)',
     (
         'ii42_fusion_query('
         'text[],regclass[],text,real[],int4,int4,real[],boolean,text[],'
@@ -484,6 +474,19 @@ CURRENT_CONTRACT_DOCS = PRODUCT_DOCS + (
     'SECURITY.md',
     'docs/performance/README.md',
 )
+OPEN_SOURCE_ROOT_FILES = (
+    'CODE_OF_CONDUCT.md',
+    'CONTRIBUTING.md',
+    'LICENSE',
+    'SECURITY.md',
+    'SUPPORT.md',
+)
+MAINTAINER_LOCAL_PATHS = (
+    '/Users/leask',
+    '/Volumes/Betty',
+    '/home/huoju',
+    'spark-1:',
+)
 HISTORICAL_QUALIFICATION_PATH = (
     REPO_ROOT
     / 'docs/performance/reports/'
@@ -566,6 +569,32 @@ def check_sql_contract(errors: list[str]) -> None:
                 f'{name} definitions, found {count}'
             )
 
+    removed_sql_apis = (
+        'ii42_index_drop',
+        'ii42_fast_path_advice',
+        'ii42_fast_path_plan',
+        'ii42_fast_path_explain',
+        'ii42_ranked_query',
+        'ii42_query_prepared',
+        'ii42_filter_query',
+        'ii42_result_ranked_query',
+    )
+    for name in removed_sql_apis:
+        if name in sql:
+            errors.append(
+                f'{CURRENT_SQL_PATH.name}: removed SQL API remains: {name}'
+            )
+
+    single_input_fusion = re.compile(
+        r'CREATE\s+FUNCTION\s+ii42_fusion\s*\(\s*'
+        r'hits\s+ii42_result_hit\[\]',
+        re.IGNORECASE,
+    )
+    if single_input_fusion.search(sql):
+        errors.append(
+            f'{CURRENT_SQL_PATH.name}: single-input fusion wrapper remains'
+        )
+
     required = (
         'Unified sparse posting access method for exact BM25 and '
         'model-backed search',
@@ -579,9 +608,6 @@ def check_sql_contract(errors: list[str]) -> None:
         "'lifecycle', 'postgresql_index'",
         "WHEN sae_enabled THEN 'semantic'",
         "ELSE 'bm25'",
-        "'mutable_delta'",
-        "'tombstones'",
-        "WHEN relation_kind = 'I' THEN '[]'::jsonb",
         'REVOKE EXECUTE ON FUNCTION ii42_runtime_service_query_atoms(',
         'REVOKE EXECUTE ON FUNCTION '
         'ii42_runtime_service_atoms_batch_internal(',
@@ -714,7 +740,7 @@ def check_sql_contract(errors: list[str]) -> None:
     status_block = function_block(
         sql,
         'ii42_index_status',
-        'ii42_index_drop',
+        'ii42_index_audit',
     )
     if not status_block:
         errors.append(f'{CURRENT_SQL_PATH.name}: missing ii42_index_status')
@@ -1045,6 +1071,12 @@ def check_active_scripts(errors: list[str]) -> None:
                 errors.append(
                     f'{path.relative_to(REPO_ROOT)}: references retired '
                     f'local source root {source_root}'
+                )
+        for local_path in MAINTAINER_LOCAL_PATHS:
+            if local_path in text:
+                errors.append(
+                    f'{path.relative_to(REPO_ROOT)}: embeds maintainer-local '
+                    f'path {local_path}'
                 )
     for path in MODEL_MANIFEST_ENTRYPOINTS:
         text = path.read_text(encoding='utf-8')
@@ -5429,8 +5461,8 @@ def check_lifecycle_smoke(errors: list[str]) -> None:
         'consistency = realtime',
         'consistency = eventual',
         'ii42_index_maintain(',
-        'ii42_index_drop(',
-        'drop_reports_complete_relation_payloads',
+        'DROP INDEX p2_mutable.docs_idx',
+        'drop_removes_relation_and_preserves_source',
         'unified_generation_ready',
         "generation.get('atomic') is True",
         "generation.get('contract_signature')",
@@ -5686,7 +5718,7 @@ def check_storage_layout_boundary(errors: list[str]) -> None:
             ),
         ),
         (
-            '\nDatum\nii42_index_runtime_state(',
+            '\nii42_index_runtime_state_internal(',
             '\nPG_FUNCTION_INFO_V1(ii42_index_shared_preload_resident);',
             (
                 'ii42_am_convergent_mutation_debt_read(',
@@ -6106,15 +6138,17 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
         'COMMENT ON FUNCTION ii42_index_runtime_state_json(regclass)',
         maxsplit=1,
     )[0]
-    if 'WITH state AS MATERIALIZED (' not in state_json_sql:
+    if "AS 'MODULE_PATHNAME', 'ii42_index_runtime_state_json'" not in (
+        state_json_sql
+    ):
         errors.append(
-            f'{CURRENT_SQL_PATH.name}: runtime state JSON does not '
-            'materialize one raw-state snapshot'
+            f'{CURRENT_SQL_PATH.name}: runtime state JSON is not bound '
+            'directly to the C snapshot collector'
         )
-    if 'ii42_index_details(index_name)' in state_json_sql:
+    if 'regexp_match' in state_json_sql:
         errors.append(
-            f'{CURRENT_SQL_PATH.name}: runtime state JSON retains an '
-            'unused second details authority'
+            f'{CURRENT_SQL_PATH.name}: runtime state JSON still parses '
+            'diagnostic text with regular expressions'
         )
 
     design = CONVERGENT_DESIGN_PATH.read_text(encoding='utf-8')
@@ -6236,20 +6270,19 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
                 f'remains: {needle!r}'
             )
 
-    current_sql = CURRENT_SQL_PATH.read_text(encoding='utf-8')
     for needle in (
-        "'storage'",
-        "'relation_blocks'",
-        "'unified_warm_entries'",
-        "'hot_fold_entries'",
-        "'document_length_entries'",
-        "'document_tid_lookup_entries'",
-        "'hot_fold_current'",
-        "'hot_fold_loading'",
+        'storage',
+        'relation_blocks',
+        'unified_warm_entries',
+        'hot_fold_entries',
+        'document_length_entries',
+        'document_tid_lookup_entries',
+        'hot_fold_current',
+        'hot_fold_loading',
     ):
-        if needle not in current_sql:
+        if f'\\"{needle}\\"' not in am_source:
             errors.append(
-                f'{CURRENT_SQL_PATH.name}: page-native status field '
+                f'{AM_SOURCE_PATH.name}: page-native status field '
                 f'is missing: {needle!r}'
             )
 
@@ -6449,20 +6482,26 @@ def check_product_docs(errors: list[str]) -> None:
                 errors.append(
                     f'{relative}: documents retired product GUC {guc}'
                 )
+        for local_path in MAINTAINER_LOCAL_PATHS:
+            if local_path in text:
+                errors.append(
+                    f'{relative}: embeds maintainer-local reference '
+                    f'{local_path}'
+                )
 
     getting_started_path = REPO_ROOT / 'docs/getting-started.md'
     if getting_started_path.is_file():
         getting_started = getting_started_path.read_text(encoding='utf-8')
         onboarding_contracts = (
             ('USING ii42 (body)', 'single-column index example'),
-            ('USING ii42 (title, body)', 'multicolumn index example'),
-            ('field_aware = true', 'field-aware example'),
             ('sae = true', 'semantic index example'),
             ('eventual-only', 'semantic consistency boundary'),
             ('ii42_index_status', 'readiness example'),
             ('ii42_index_try_maintain', 'maintenance example'),
             ('REINDEX INDEX', 'rebuild example'),
-            ('ii42_index_drop', 'drop example'),
+            ('DROP INDEX', 'native drop example'),
+            ('multicolumn-fusion-indexes.md', 'multicolumn guide link'),
+            ('field-aware-indexes.md', 'field-aware guide link'),
         )
         for needle, description in onboarding_contracts:
             if needle not in getting_started:
@@ -6470,6 +6509,19 @@ def check_product_docs(errors: list[str]) -> None:
                     'docs/getting-started.md: missing '
                     f'{description}: {needle!r}'
                 )
+        if 'ii42_index_drop' in getting_started:
+            errors.append(
+                'docs/getting-started.md: removed drop wrapper remains'
+            )
+
+    for relative in PRODUCT_DOCS:
+        path = REPO_ROOT / relative
+        if path.is_file() and 'ii42_index_drop' in path.read_text(
+            encoding='utf-8'
+        ):
+            errors.append(
+                f'{relative}: removed drop wrapper remains documented'
+            )
 
     for relative in set(CURRENT_CONTRACT_DOCS + PAGE_NATIVE_V3_DOCS):
         path = REPO_ROOT / relative
@@ -6807,6 +6859,25 @@ def check_engineering_plan_authority(errors: list[str]) -> None:
             f'{sorted(map(str, expected))}, found {sorted(map(str, active))}'
         )
 
+    roadmap_path = REPO_ROOT / 'docs/product-roadmap.md'
+    if roadmap_path.is_file():
+        roadmap = roadmap_path.read_text(encoding='utf-8')
+        for contract in (
+            'current engineering planning authority',
+            'completed the bounded current-only qualification',
+            'ii42-v0.2.5-current-only-three-environment-rollout-2026-08-30.md',
+        ):
+            if contract not in roadmap:
+                errors.append(
+                    'docs/product-roadmap.md: missing current planning '
+                    f'contract {contract!r}'
+                )
+        if 'Active Release Candidate: v0.2.5-rc1' in roadmap:
+            errors.append(
+                'docs/product-roadmap.md: retains completed rollout as an '
+                'active release-candidate gate'
+            )
+
 
 def repository_inventory_paths() -> tuple[Path, ...]:
     result = subprocess.run(
@@ -6838,6 +6909,10 @@ def repository_inventory_paths() -> tuple[Path, ...]:
 
 
 def check_repository_layout(errors: list[str]) -> None:
+    for relative in OPEN_SOURCE_ROOT_FILES:
+        if not (REPO_ROOT / relative).is_file():
+            errors.append(f'{relative}: missing open-source project policy')
+
     for path in (
         RESEARCH_SAE_README_PATH,
         RESEARCH_ARTIFACT_README_PATH,

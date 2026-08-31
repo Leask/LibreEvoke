@@ -7,6 +7,7 @@ import json
 import os
 import re
 import statistics
+import tempfile
 import time
 from collections import Counter
 from dataclasses import dataclass
@@ -16,8 +17,8 @@ from typing import Any, Callable
 import psycopg
 from psycopg import conninfo, sql
 
-DEFAULT_DATASETS_DIR = Path(
-    '/Volumes/Betty/Tmp/ii42_dataset_cache/beir_official'
+DEFAULT_DATASETS_DIR = (
+    Path(tempfile.gettempdir()) / 'ii42_dataset_cache/beir_official'
 )
 TOKEN_RE = re.compile(r'[A-Za-z0-9]+')
 STOPWORDS = frozenset({

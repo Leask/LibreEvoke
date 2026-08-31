@@ -130,10 +130,11 @@ whole-corpus rewrite.
 - Relation pages and PostgreSQL shared buffers own corpus data. Model sessions
   and runtime queues are shared-worker state; application backends retain only
   bounded query or transaction scratch.
-- BM25 and semantic-enabled indexes expose the same status, maintenance, and
-  drop APIs. BM25 retains its ordinary index-scan surface; semantic ranking is
-  planner-visible through scalar `ii42_search(...)` overloads and also has an
-  explicit `ii42_search(..., k, ...)` hit API.
+- BM25 and semantic-enabled indexes expose the same status and maintenance
+  APIs, and both use PostgreSQL `DROP INDEX`. BM25 retains its ordinary
+  index-scan surface; semantic ranking is planner-visible through scalar
+  `ii42_search(...)` overloads and also has an explicit
+  `ii42_search(..., k, ...)` hit API.
 - SAE predicate-defined top-k accepts ordinary PostgreSQL predicates through
   one `CustomScan`. Structured JSON predicates and statement-local heap TIDs
   remain compatibility inputs to the same page-native scorer. A root-scoped

@@ -255,7 +255,7 @@ def test_unified_warm_marker_reports_query_metadata_readiness() -> None:
         'ii42_am_prewarm_convergent_generation_pages',
     )
     runtime = function_body(
-        'ii42_index_runtime_state',
+        'ii42_index_runtime_state_internal',
         'ii42_index_shared_preload_resident',
     )
 
@@ -278,9 +278,10 @@ def test_unified_warm_marker_reports_query_metadata_readiness() -> None:
     assert 'shared_query_warm_marker_valid=%s' in runtime
     assert 'shared_query_metadata_warm=%s' in runtime
     assert 'shared_query_warm_pages=%llu' in runtime
-    assert "'query_warm_marker_valid'" in INSTALL_SQL
-    assert "'query_metadata_warm'" in INSTALL_SQL
-    assert "'query_warm_pages'" in INSTALL_SQL
+    assert '\\"query_warm_marker_valid\\"' in runtime
+    assert '\\"query_metadata_warm\\"' in runtime
+    assert '\\"query_warm_pages\\"' in runtime
+    assert "'ii42_index_runtime_state_json'" in INSTALL_SQL
 
 
 def test_manual_preload_retries_an_incomplete_warm_marker() -> None:
@@ -516,10 +517,7 @@ def test_readiness_status_does_not_hash_model_artifacts() -> None:
         status_start,
     )
     status = INSTALL_SQL[status_start:status_end]
-    audit_end = INSTALL_SQL.index(
-        'CREATE FUNCTION ii42_index_drop(index_name regclass)',
-        status_end,
-    )
+    audit_end = INSTALL_SQL.index('-- Keep direct runtime', status_end)
     audit = INSTALL_SQL[status_end:audit_end]
 
     assert 'ii42_index_checkout_validate_internal' not in status

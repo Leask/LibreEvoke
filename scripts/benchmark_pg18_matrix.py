@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import gc
 import os
+import tempfile
 import time
 import traceback
 from pathlib import Path
@@ -30,10 +31,11 @@ from benchmark_beir_official import (
 
 
 DEFAULT_DB_PREFIX = 'ii42_pg18_matrix_'
-DEFAULT_DATASETS_DIR = Path('/Volumes/Betty/Tmp/ii42_dataset_cache/beir_official')
-DEFAULT_OUTPUT = Path(
-    '/Volumes/Betty/Tmp/ii42_pg18_matrix/results/smoke.json'
+DEFAULT_TEMP_ROOT = Path(tempfile.gettempdir())
+DEFAULT_DATASETS_DIR = (
+    DEFAULT_TEMP_ROOT / 'ii42_dataset_cache/beir_official'
 )
+DEFAULT_OUTPUT = DEFAULT_TEMP_ROOT / 'ii42_pg18_matrix/results/smoke.json'
 OFFICIAL_ORDER = [
     'arguana',
     'climate-fever',

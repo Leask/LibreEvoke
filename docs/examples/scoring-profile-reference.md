@@ -25,7 +25,7 @@ checkout contract.
 SELECT ii42_index_options('docs_search_idx'::regclass);
 SELECT ii42_index_status('docs_search_idx'::regclass);
 SELECT * FROM ii42_search('docs_search_idx'::regclass, 'query', 20);
-SELECT ii42_index_drop('docs_search_idx'::regclass);
+DROP INDEX docs_search_idx;
 ```
 
 Changing a profile requires a model checkout update followed by `REINDEX`; it

@@ -4066,7 +4066,8 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 and mismatch_status.get('blocker')
                     == 'runtime_generation_mismatch'
                 and mismatch_status.get('runtime_signature_matches') is False
-                and 'does not match the configured model' in mismatch_error
+                and 'does not match the configured index contract'
+                    in mismatch_error
             )
             with connection.cursor() as cursor:
                 cursor.execute(
@@ -5071,14 +5072,8 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 )
             )
             with connection.cursor() as cursor:
-                cursor.execute(
-                    "SELECT ii42_index_drop("
-                    "'p2_eventual.deferred_idx'::regclass)"
-                )
-                cursor.execute(
-                    "SELECT ii42_index_drop("
-                    "'p2_eventual.docs_idx'::regclass)"
-                )
+                cursor.execute('DROP INDEX p2_eventual.deferred_idx')
+                cursor.execute('DROP INDEX p2_eventual.docs_idx')
 
             delta_trace = timed(
                 metrics,
@@ -5095,10 +5090,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 delta_trace['passed']
             )
             with connection.cursor() as cursor:
-                cursor.execute(
-                    "SELECT ii42_index_drop("
-                    "'p2_delta_trace.docs_idx'::regclass)"
-                )
+                cursor.execute('DROP INDEX p2_delta_trace.docs_idx')
 
             tid_reuse_audit = timed(
                 metrics,
@@ -5115,10 +5107,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 tid_reuse_audit['passed']
             )
             with connection.cursor() as cursor:
-                cursor.execute(
-                    "SELECT ii42_index_drop("
-                    "'p2_tid_reuse.docs_idx'::regclass)"
-                )
+                cursor.execute('DROP INDEX p2_tid_reuse.docs_idx')
 
             setup_bm25(connection)
             bm25_fold_audit = timed(
@@ -5505,10 +5494,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 and contract_hits[0] == 'contract-target'
             )
             with connection.cursor() as cursor:
-                cursor.execute(
-                    "SELECT ii42_index_drop("
-                    "'p2_bm25.contract_idx'::regclass)"
-                )
+                cursor.execute('DROP INDEX p2_bm25.contract_idx')
 
             with connection.cursor() as cursor:
                 cursor.execute(
@@ -5788,46 +5774,35 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             )
 
             with connection.cursor() as cursor:
-                cursor.execute(
-                    "SELECT ii42_index_drop("
-                    "'p2_bm25_fold.docs_idx'::regclass)"
-                )
-                cursor.execute(
-                    "SELECT ii42_index_drop("
-                    "'p2_bm25.docs_idx'::regclass)"
-                )
-                bm25_drop_result = cursor.fetchone()[0]
-                cursor.execute(
-                    "SELECT ii42_index_drop("
-                    "'p2_mutable.docs_idx'::regclass)"
-                )
-                drop_result = cursor.fetchone()[0]
+                cursor.execute('DROP INDEX p2_bm25_fold.docs_idx')
+                cursor.execute('DROP INDEX p2_bm25.docs_idx')
+                cursor.execute('DROP INDEX p2_mutable.docs_idx')
                 cursor.execute(
                     """
-                    SELECT to_regclass('p2_mutable.docs_idx'),
+                    SELECT to_regclass('p2_bm25_fold.docs_idx'),
+                           to_regclass('p2_bm25.docs_idx'),
+                           to_regclass('p2_mutable.docs_idx'),
                            count(*)
                     FROM p2_mutable.docs
                     """
                 )
-                dropped_index, source_rows = cursor.fetchone()
-            evidence['bm25_drop_result'] = bm25_drop_result
-            evidence['drop_result'] = drop_result
+                (
+                    dropped_fold_index,
+                    dropped_bm25_index,
+                    dropped_semantic_index,
+                    source_rows,
+                ) = cursor.fetchone()
+            evidence['dropped_indexes'] = {
+                'bm25_fold': dropped_fold_index,
+                'bm25': dropped_bm25_index,
+                'semantic': dropped_semantic_index,
+            }
             evidence['relations_after_drop'] = relation_names(connection)
-            gates['drop_removes_complete_index_only'] = (
-                dropped_index is None
+            gates['drop_removes_relation_and_preserves_source'] = (
+                dropped_fold_index is None
+                and dropped_bm25_index is None
+                and dropped_semantic_index is None
                 and int(source_rows) == 4
-                and bool(drop_result['index_dropped'])
-            )
-            gates['drop_reports_complete_relation_payloads'] = (
-                bm25_drop_result['payloads_dropped']
-                == ['bm25', 'mutable_delta', 'tombstones']
-                and drop_result['payloads_dropped']
-                == [
-                    'identity_map',
-                    'unified_posting',
-                    'mutable_delta',
-                    'tombstones',
-                ]
             )
         except Exception:
             if log_path.exists():

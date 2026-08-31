@@ -60,6 +60,10 @@ The detailed storage, mutation, convergence, reclamation, and performance
 contract is defined in the
 [Convergent Segmented Index design](docs/convergent-segmented-index.md).
 
+Project support, contribution, conduct, and security policies are defined in
+[SUPPORT.md](SUPPORT.md), [CONTRIBUTING.md](CONTRIBUTING.md),
+[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), and [SECURITY.md](SECURITY.md).
+
 ## Capabilities
 
 - PostgreSQL 17 and 18 extension packages; PostgreSQL 18 is the primary

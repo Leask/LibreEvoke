@@ -332,7 +332,8 @@ SELECT ii42_runtime_cache_clear();
 
 Interpret the runtime-state fields as root health, linked-L0 debt, runtime
 capacity, worker state, and disposable residency. They do not describe a
-second storage or lifecycle authority.
+second storage or lifecycle authority. The JSON function is emitted directly
+from the same C snapshot as the text form; it does not reparse diagnostic text.
 
 `ii42_runtime_cache_clear()` clears bounded backend workspace, root
 markers, optional projections, and volatile runtime registry state. It does not

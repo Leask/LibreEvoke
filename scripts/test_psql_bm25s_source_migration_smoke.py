@@ -510,10 +510,7 @@ def main() -> None:
             assert_hits_match(old_before, new_before)
             assert_source_rows(conn, base_rows)
 
-            conn.execute(
-                "SELECT ii42_ext.ii42_index_drop("
-                "'docs_new_idx'::regclass)"
-            )
+            conn.execute('DROP INDEX docs_new_idx')
             if (
                 relation_exists(conn, 'docs_new_idx')
                 or old_hits(conn, query) != old_before

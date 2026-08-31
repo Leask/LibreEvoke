@@ -170,51 +170,6 @@ AS $$
     ))
 $$;
 
-CREATE FUNCTION bm25_it.search_prepared_query(
-    prepared_query public.ii42_result_prepared_query,
-    k int4 DEFAULT 10,
-    weight_mask real[] DEFAULT NULL
-)
-RETURNS TABLE(doc_ids int4[], scores real[])
-LANGUAGE SQL STABLE PARALLEL SAFE
-AS $$
-    SELECT *
-    FROM bm25_it.hit_arrays(ARRAY(
-        SELECT h
-        FROM public.ii42_query_prepared($1, $2, $3) AS h
-    ))
-$$;
-
-CREATE FUNCTION bm25_it.search(
-    prepared_query public.ii42_result_prepared_query,
-    k int4 DEFAULT 10,
-    weight_mask real[] DEFAULT NULL
-)
-RETURNS TABLE(doc_ids int4[], scores real[])
-LANGUAGE SQL STABLE PARALLEL SAFE
-AS $$
-    SELECT *
-    FROM bm25_it.hit_arrays(ARRAY(
-        SELECT h
-        FROM public.ii42_query_prepared($1, $2, $3) AS h
-    ))
-$$;
-
-CREATE FUNCTION bm25_it.search(ranked_query public.ii42_result_ranked_query)
-RETURNS TABLE(doc_ids int4[], scores real[])
-LANGUAGE SQL STABLE PARALLEL SAFE
-AS $$
-    SELECT *
-    FROM bm25_it.hit_arrays(ARRAY(
-        SELECT h
-        FROM public.ii42_query_prepared(
-            ($1).prepared_query,
-            ($1).k,
-            ($1).weight_mask
-        ) AS h
-    ))
-$$;
-
 CREATE FUNCTION bm25_it.search(
     index_name regclass,
     query_text text,
@@ -231,10 +186,15 @@ AS $$
     SELECT *
     FROM bm25_it.hit_arrays(ARRAY(
         SELECT h
-        FROM public.ii42_query_prepared(
-            public.ii42_prepared_query($1, $2, $5, $6, $7, $8),
+        FROM public.ii42_query(
+            $1,
+            $2,
             $3,
-            $4
+            $4,
+            $5,
+            $6,
+            $7,
+            $8
         ) AS h
     ))
 $$;
@@ -398,55 +358,7 @@ COPY (
         ) ~ 'tier=postgres_buffer_cache'
 ) TO STDOUT;
 
-COPY (
-    WITH advice AS (
-        SELECT public.ii42_fast_path_advice(
-            'bm25_it.docs_tokens_bm25_idx'::regclass
-        ) AS advice
-    )
-    SELECT
-        advice->>'access_method',
-        advice->>'doc_type',
-        advice->>'supports_plain_match',
-        advice->>'supports_prepared_match',
-        advice->>'supports_ordering',
-        advice->>'supports_filtered_ranked',
-        advice->>'canonical_api',
-        advice->>'recommended_filter',
-        advice->>'recommended_order'
-    FROM advice
-) TO STDOUT;
 
-SET enable_seqscan = off;
-COPY (
-    WITH plan_info AS (
-        SELECT public.ii42_fast_path_explain(
-            'bm25_it.docs_tokens_bm25_idx'::regclass,
-            $q$
-                SELECT id
-                FROM bm25_it.docs_tokens
-                WHERE tokens @@@ public.ii42_prepared_query(
-                    'bm25_it.docs_tokens_bm25_idx'::regclass,
-                    'bird cat missing'
-                )
-                ORDER BY tokens <=> public.ii42_order_tokens(
-                    'bm25_it.docs_tokens_bm25_idx'::regclass,
-                    'bird cat missing'
-                ) ASC
-                LIMIT 3
-            $q$
-        ) AS plan_info
-    )
-    SELECT
-        plan_info->>'used_ii42_index',
-        plan_info->>'used_index_scan',
-        plan_info->>'used_bitmap_index_scan',
-        plan_info->>'used_ordered_index_scan',
-        plan_info->>'uses_prepared_match',
-        plan_info->>'uses_ordering_operator'
-    FROM plan_info
-) TO STDOUT;
-RESET enable_seqscan;
 
 COPY (
     SELECT public.ii42_index_details(
@@ -511,21 +423,6 @@ COPY (
     )
 ) TO STDOUT;
 
-COPY (
-    WITH advice AS (
-        SELECT public.ii42_fast_path_advice(
-            'bm25_it.docs_tokens_varchar_bm25_idx'::regclass
-        ) AS advice
-    )
-    SELECT
-        advice->>'access_method',
-        advice->>'doc_type',
-        advice->>'supports_plain_match',
-        advice->>'supports_prepared_match',
-        advice->>'supports_ordering',
-        advice->>'supports_filtered_ranked'
-    FROM advice
-) TO STDOUT;
 
 COPY (
     SELECT doc_ids, scores
@@ -594,24 +491,6 @@ COPY (
     )
 ) TO STDOUT;
 
-COPY (
-    WITH advice AS (
-        SELECT public.ii42_fast_path_advice(
-            'bm25_it.docs_text_scalar_bm25_idx'::regclass
-        ) AS advice
-    )
-    SELECT
-        advice->>'access_method',
-        advice->>'doc_type',
-        advice->>'supports_plain_match',
-        advice->>'supports_prepared_match',
-        advice->>'supports_ordering',
-        advice->>'supports_filtered_ranked',
-        advice->>'canonical_api',
-        COALESCE(advice->>'recommended_filter', '<null>'),
-        COALESCE(advice->>'recommended_order', '<null>')
-    FROM advice
-) TO STDOUT;
 
 COPY (
     SELECT id
@@ -688,43 +567,6 @@ COPY (
     LIMIT 1
 ) TO STDOUT;
 
-SET enable_seqscan = off;
-COPY (
-    WITH plan_info AS (
-        SELECT public.ii42_fast_path_explain(
-            'bm25_it.docs_text_scalar_bm25_idx'::regclass,
-            $q$
-                SELECT id
-                FROM bm25_it.docs_text_scalar
-                WHERE content @@@ public.ii42_prepared_query(
-                    'bm25_it.docs_text_scalar_bm25_idx'::regclass,
-                    'cafe bird',
-                    true,
-                    NULL,
-                    false,
-                    true
-                )
-                ORDER BY content <=> public.ii42_order_tokens(
-                    'bm25_it.docs_text_scalar_bm25_idx'::regclass,
-                    'cafe bird',
-                    true,
-                    NULL,
-                    false,
-                    true
-                ) ASC
-                LIMIT 2
-            $q$
-        ) AS plan_info
-    )
-    SELECT
-        plan_info->>'used_ii42_index',
-        plan_info->>'used_index_scan',
-        plan_info->>'used_bitmap_index_scan',
-        plan_info->>'used_ordered_index_scan',
-        plan_info->>'uses_prepared_match',
-        plan_info->>'uses_ordering_operator'
-    FROM plan_info
-) TO STDOUT;
 
 COPY (
     SELECT NOT EXISTS (
@@ -990,24 +832,6 @@ COPY (
     )
 ) TO STDOUT;
 
-COPY (
-    WITH advice AS (
-        SELECT public.ii42_fast_path_advice(
-            'bm25_it.docs_varchar_scalar_bm25_idx'::regclass
-        ) AS advice
-    )
-    SELECT
-        advice->>'access_method',
-        advice->>'doc_type',
-        advice->>'supports_plain_match',
-        advice->>'supports_prepared_match',
-        advice->>'supports_ordering',
-        advice->>'supports_filtered_ranked',
-        advice->>'canonical_api',
-        COALESCE(advice->>'recommended_filter', '<null>'),
-        COALESCE(advice->>'recommended_order', '<null>')
-    FROM advice
-) TO STDOUT;
 
 COPY (
     SELECT id
@@ -1239,37 +1063,7 @@ COPY (
     ) s
 ) TO STDOUT;
 
-COPY (
-    SELECT id, score
-    FROM public.ii42_query_prepared(
-        public.ii42_prepared_query(
-            'bm25_it.docs_tokens_bm25_idx'::regclass,
-            'CAT and BIRD',
-            true,
-            ARRAY['and']::text[]
-        ),
-        3,
-        NULL
-    ) h
-    JOIN bm25_it.docs_tokens d ON d.ctid = h.ctid
-    ORDER BY score DESC, id
-) TO STDOUT;
 
-COPY (
-    SELECT id, score
-    FROM public.ii42_query_prepared(
-        public.ii42_prepared_query(
-            'bm25_it.docs_tokens_bm25_idx'::regclass,
-            'CAT and BIRD',
-            true,
-            ARRAY['and']::text[]
-        ),
-        3,
-        NULL
-    ) h
-    JOIN bm25_it.docs_tokens d ON d.ctid = h.ctid
-    ORDER BY score DESC, id
-) TO STDOUT;
 
 COPY (
     SELECT public.ii42_prepared_query(
@@ -1293,108 +1087,6 @@ COPY (
         )
     )::text
 ) TO STDOUT;
-
-COPY (
-    SELECT
-        (q).prepared_query IS NULL,
-        (q).order_tokens::text,
-        (q).k::text,
-        COALESCE((q).weight_mask::text, 'NULL')
-    FROM (
-        SELECT public.ii42_ranked_query(
-            'bm25_it.docs_tokens_bm25_idx'::regclass,
-            'CAT and BIRD',
-            3,
-            NULL,
-            true,
-            ARRAY['and']::text[]
-        ) AS q
-    ) s
-) TO STDOUT;
-
-COPY (
-    WITH rq AS (
-        SELECT public.ii42_ranked_query(
-            'bm25_it.docs_tokens_bm25_idx'::regclass,
-            'CAT and BIRD',
-            3,
-            NULL,
-            true,
-            ARRAY['and']::text[]
-        ) AS query
-    )
-    SELECT id, score
-    FROM rq
-    CROSS JOIN LATERAL public.ii42_query_prepared(
-        (rq.query).prepared_query,
-        (rq.query).k,
-        (rq.query).weight_mask
-    ) h
-    JOIN bm25_it.docs_tokens d ON d.ctid = h.ctid
-    ORDER BY score DESC, id
-) TO STDOUT;
-
-COPY (
-    SELECT public.ii42_order_tokens(
-        public.ii42_ranked_query(
-            'bm25_it.docs_tokens_bm25_idx'::regclass,
-            'bird cat missing'
-        )
-    )::text
-) TO STDOUT;
-
-COPY (
-    SELECT id, score
-    FROM public.ii42_query_prepared(
-        public.ii42_prepared_query(
-            'bm25_it.docs_tokens_bm25_idx'::regclass,
-            'CAT and BIRD',
-            true,
-            ARRAY['and']::text[]
-        ),
-        3,
-        NULL
-    ) h
-    JOIN bm25_it.docs_tokens d ON d.ctid = h.ctid
-    ORDER BY score DESC, id
-) TO STDOUT;
-
-COPY (
-    SELECT id, score
-    FROM public.ii42_query_prepared(
-        public.ii42_prepared_query(
-            'bm25_it.docs_tokens_bm25_idx'::regclass,
-            'CAT and BIRD',
-            true,
-            ARRAY['and']::text[],
-            false,
-            false
-        ),
-        3,
-        NULL
-    ) h
-    JOIN bm25_it.docs_tokens d ON d.ctid = h.ctid
-    ORDER BY score DESC, id
-) TO STDOUT;
-
-COPY (
-    SELECT
-        (r).doc_ids::text,
-        (r).scores::text
-    FROM (
-        SELECT bm25_it.search_prepared_query(
-            public.ii42_prepared_query(
-                'bm25_it.docs_tokens_bm25_idx'::regclass,
-                'CAT and BIRD',
-                true,
-                ARRAY['and']::text[]
-            ),
-            3,
-            NULL
-        ) AS r
-    ) s
-) TO STDOUT;
-
 COPY (
     WITH qs AS (
         SELECT public.ii42_fusion_weighted_queries(
@@ -1590,12 +1282,6 @@ SELECT bm25_it.search_query(
     3,
     NULL
 );
-COPY (
-    SELECT
-    public.ii42_fast_path_advice(
-        'bm25_it.docs_tokens_multi_field_bm25_idx'::regclass
-    )->>'canonical_api'
-) TO STDOUT;
 
 CREATE TABLE docs_tokens_multi_field_delta (
     id int primary key,
@@ -2223,21 +1909,6 @@ COPY (
     ) s
 ) TO STDOUT;
 
-COPY (
-    WITH advice AS (
-        SELECT public.ii42_fast_path_advice(
-            'bm25_it.docs_text_multi_scalar_fused_bm25_idx'::regclass
-        ) AS advice
-    )
-    SELECT
-        advice->>'doc_type',
-        advice->>'supports_plain_match',
-        advice->>'supports_prepared_match',
-        advice->>'supports_ordering',
-        advice->>'supports_filtered_ranked',
-        advice->>'canonical_api'
-    FROM advice
-) TO STDOUT;
 
 COPY (
     SELECT d.id, round(h.score::numeric, 6)::text
@@ -2427,42 +2098,6 @@ COPY (
         (r).doc_ids::text,
         (r).scores::text
     FROM (
-        SELECT bm25_it.search(
-            public.ii42_prepared_query(
-                'bm25_it.docs_tokens_bm25_idx'::regclass,
-                'CAT and BIRD',
-                true,
-                ARRAY['and']::text[]
-            ),
-            3,
-            NULL
-        ) AS r
-    ) s
-) TO STDOUT;
-
-COPY (
-    SELECT
-        (r).doc_ids::text,
-        (r).scores::text
-    FROM (
-        SELECT bm25_it.search(
-            public.ii42_ranked_query(
-                'bm25_it.docs_tokens_bm25_idx'::regclass,
-                'CAT and BIRD',
-                3,
-                NULL,
-                true,
-                ARRAY['and']::text[]
-            )
-        ) AS r
-    ) s
-) TO STDOUT;
-
-COPY (
-    SELECT
-        (r).doc_ids::text,
-        (r).scores::text
-    FROM (
         SELECT bm25_it.hit_arrays(ARRAY(
             SELECT h
             FROM public.ii42_fusion(
@@ -2508,21 +2143,6 @@ COPY (
     ) s
 ) TO STDOUT;
 
-COPY (
-    SELECT id, score
-    FROM public.ii42_query_prepared(
-        public.ii42_prepared_query(
-            'bm25_it.docs_tokens_bm25_idx'::regclass,
-            'CAT and BIRD',
-            true,
-            ARRAY['and']::text[]
-        ),
-        3,
-        NULL
-    ) h
-    JOIN bm25_it.docs_tokens d ON d.ctid = h.ctid
-    ORDER BY score DESC, id
-) TO STDOUT;
 
 COPY (
     SELECT id
@@ -2564,21 +2184,6 @@ COPY (
     ORDER BY id
 ) TO STDOUT;
 
-COPY (
-    SELECT id, score
-    FROM public.ii42_query_prepared(
-        public.ii42_prepared_query(
-            'bm25_it.docs_tokens_bm25_idx'::regclass,
-            'CAT and BIRD',
-            true,
-            ARRAY['and']::text[]
-        ),
-        3,
-        NULL
-    ) h
-    JOIN bm25_it.docs_tokens d ON d.ctid = h.ctid
-    ORDER BY score DESC, id
-) TO STDOUT;
 
 COPY (
     SELECT id, public.ii42_score_query(
@@ -3326,48 +2931,7 @@ COPY (
     )
 ) TO STDOUT;
 
-COPY (
-    WITH advice AS (
-        SELECT public.ii42_fast_path_advice(
-            'bm25_it.docs_ids_auto_bm25_idx'::regclass
-        ) AS advice
-    )
-    SELECT
-        advice->>'access_method',
-        advice->>'doc_type',
-        advice->>'supports_plain_match',
-        advice->>'supports_prepared_match',
-        advice->>'supports_ordering',
-        advice->>'supports_filtered_ranked',
-        advice->>'canonical_api',
-        COALESCE(advice->>'recommended_filter', '<null>'),
-        advice->>'recommended_order'
-    FROM advice
-) TO STDOUT;
 
-SET enable_seqscan = off;
-COPY (
-    WITH explain_info AS (
-        SELECT public.ii42_fast_path_explain(
-            'bm25_it.docs_ids_auto_bm25_idx'::regclass,
-            $q$
-                SELECT id
-                FROM bm25_it.docs_ids_auto
-                ORDER BY token_ids <=> ARRAY[0,2] ASC
-                LIMIT 3
-            $q$
-        ) AS explain_info
-    )
-    SELECT
-        explain_info->>'used_ii42_index',
-        explain_info->>'used_index_scan',
-        explain_info->>'used_bitmap_index_scan',
-        explain_info->>'used_ordered_index_scan',
-        explain_info->>'uses_plain_match',
-        explain_info->>'uses_ordering_operator'
-    FROM explain_info
-) TO STDOUT;
-RESET enable_seqscan;
 
 COPY (
     SELECT public.ii42_index_details(
@@ -3440,11 +3004,7 @@ COPY (
     )
 ) TO STDOUT;
 
-COPY (
-    SELECT public.ii42_index_drop(
-        'bm25_it.docs_partitioned_bm25_idx'::regclass
-    )->>'index_dropped'
-) TO STDOUT;
+DROP INDEX bm25_it.docs_partitioned_bm25_idx;
 
 COPY (
     SELECT

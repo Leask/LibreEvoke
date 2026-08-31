@@ -21,6 +21,11 @@ the extension version from `ii42.control` as its release version.
   current writer.
 - Converged the product surface on one `ii42_search(...)` entrypoint and one
   relation-owned lifecycle for BM25-only and `sae = true` indexes.
+- Made PostgreSQL `DROP INDEX` the sole teardown authority and removed the
+  redundant `ii42_index_drop(regclass)` and SQL-text fast-path planning
+  wrappers.
+- Reorganized current, archived, and research documentation and added explicit
+  conduct and support policies for the public repository.
 - Removed retired research runtime, corpus-publisher, split model/SAE APIs, and
   intermediate experimental catalog paths from the current installation.
 - Retired historical catalog and semantic-payload upgrade paths. A current

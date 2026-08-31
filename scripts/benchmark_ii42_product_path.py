@@ -23,7 +23,9 @@ from ii42_test_support import extension_control_root
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PG_BIN = Path('/opt/homebrew/opt/postgresql@18/bin')
-DEFAULT_OUTPUT = Path('/Volumes/Betty/Tmp/ii42_product_path_benchmark.json')
+DEFAULT_OUTPUT = (
+    Path(tempfile.gettempdir()) / 'ii42_product_path_benchmark.json'
+)
 DEFAULT_QUERIES = [
     'CUDA graph neural network optimization',
     'policy climate graph retrieval',
@@ -121,7 +123,11 @@ def parse_args() -> argparse.Namespace:
         description='Benchmark II-42 BM25 and semantic-enabled index paths.',
     )
     parser.add_argument('--pg-bin', type=Path, default=DEFAULT_PG_BIN)
-    parser.add_argument('--work-dir', type=Path, default=Path('/Volumes/Betty/Tmp'))
+    parser.add_argument(
+        '--work-dir',
+        type=Path,
+        default=Path(tempfile.gettempdir()),
+    )
     parser.add_argument('--output', type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument('--port', type=int, default=55452)
     parser.add_argument('--docs', type=int, default=10_000)

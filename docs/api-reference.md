@@ -32,8 +32,8 @@ exact scalar `eq`/`in`/`range` and array `overlap` predicates can resolve
 through same-root scope postings. Unsupported predicate shapes and any
 linked-L0 state fall back to the exact SQL predicate resolver.
 
-See [Getting Started](getting-started.md) for executable examples of every
-supported product shape.
+See [Getting Started](getting-started.md) for the canonical first-use flow and
+[Supported Input Types](input-types.md) for every supported index shape.
 
 ### Planner-Native Semantic Search
 
@@ -135,6 +135,8 @@ ii42_search(
 )
 ```
 
+Each predicate-defined overload returns `SETOF ii42_result_hit`.
+
 The JSON overload is the compatibility API for callers that cannot yet express
 their predicate as planner-native table SQL. Filters are ANDed by column. Each
 column specifies exactly one operation: `eq`, `in`, `overlap`, `ilike`,
@@ -211,7 +213,20 @@ and cannot combine independently ranked child corpora into one global top-k.
 ii42_index_options(index_name regclass) RETURNS jsonb
 ii42_index_status(index_name regclass) RETURNS jsonb
 ii42_index_audit(index_name regclass) RETURNS jsonb
-ii42_index_details(index_name regclass) RETURNS SETOF record
+ii42_index_details(index_name regclass) RETURNS TABLE (
+    index_name regclass,
+    source_type text,
+    docs int8,
+    index_bytes int8,
+    pages int8,
+    stale bool,
+    consistency text,
+    rebuilds int8,
+    pending_writes int8,
+    pending_deletes int8,
+    delta_records int8,
+    delta_bytes int8
+)
 ```
 
 - `ii42_index_options(...)` reports effective type, source shape, reloptions,
@@ -265,11 +280,12 @@ page-native v3 root and linked L0.
 ### Drop
 
 ```sql
-ii42_index_drop(index_name regclass) RETURNS jsonb
+DROP INDEX index_name;
 ```
 
-This is the common teardown operation for both modes. It removes the PostgreSQL
-index relation through one lifecycle; there is no semantic side object to drop.
+PostgreSQL relation lifecycle is authoritative for both modes. All II-42
+payloads are owned by the index relation, so there is no semantic side object
+or external cleanup step.
 
 ## Text Utilities
 
@@ -305,13 +321,15 @@ and implementation diagnostics:
 - `ii42_query_ids(...)`;
 - `ii42_query_tokens(...)`;
 - `ii42_query(...)`;
-- `ii42_prepared_query(...)` and `ii42_query_prepared(...)`;
-- `ii42_ranked_query(...)`, `ii42_order_tokens(...)`, and local match/score
+- `ii42_prepared_query(...)`, `ii42_order_tokens(...)`, and local match/score
   helpers;
 - single-index token-level field-weight helpers.
 
-These functions are revoked from `PUBLIC` and reject `sae = true` indexes. They
-must not become an alternate application API.
+These functions are revoked from `PUBLIC`. Exact BM25 rowset and scoring
+helpers reject `sae = true` indexes. None may become an alternate application
+API.
+Use PostgreSQL `EXPLAIN (FORMAT JSON)` directly when validating planner paths.
+II-42 does not wrap or execute caller-supplied SQL text.
 
 ## Public Composition APIs
 
@@ -344,6 +362,8 @@ optional HOT_FOLD and exact-root resident-fold state, bounded workspace, and
 shared runtime state. They do not expose posting storage or a second mutation
 authority. `ii42_index_runtime_state_json(...)` reports
 `resident_fold_current`, `resident_fold_entries`, and `resident_fold_bytes`.
+The text and JSON forms use the same C snapshot collector; JSON diagnostics do
+not parse the human-readable state string.
 
 `ii42_index_preload(...)` first attempts to publish one pointer-free exact-root
 fold when the index is converged and the complete image fits
@@ -364,7 +384,8 @@ residency may change cold latency but cannot change results.
 | `ii42_search` | Application role with source-table `SELECT`. |
 | `ii42_fusion_*`, `ii42_hybrid_*` | Application role; source queries retain their own authorization. |
 | Options/status/details | Role allowed to inspect the source relation. |
-| Per-index maintenance/drop | Index owner. |
+| Per-index maintenance | Index owner. |
+| PostgreSQL `DROP INDEX` | Index owner under the normal PostgreSQL lifecycle. |
 | `ii42_index_maintain_due` | Trusted maintenance role. |
 | Text utilities | Application role. |
 | Exact BM25, model, and runtime internals | Extension owner/diagnostics. |

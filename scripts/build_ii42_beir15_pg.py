@@ -11,9 +11,11 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -61,11 +63,8 @@ EXPECTED_DOCS: dict[str, int] = {
 }
 
 
-DEFAULT_REMOTE_ROOT = (
-    'spark-1:/home/huoju/leask/runs/'
-    'ii42-m310b-official-roots-v1'
-)
-DEFAULT_STAGING = Path('/Volumes/Betty/Tmp/ii42-beir15-pg-staging')
+DEFAULT_REMOTE_ROOT = os.environ.get('II42_BEIR15_SOURCE', '')
+DEFAULT_STAGING = Path(tempfile.gettempdir()) / 'ii42-beir15-pg-staging'
 DEFAULT_SCHEMA = 'ii42_beir15'
 DEFAULT_DSN = 'dbname=postgres'
 EMBEDDING_DIM = 1024
@@ -744,6 +743,10 @@ def main(argv: list[str]) -> int:
         allow_custom=args.allow_custom_datasets,
     )
     if args.action == 'sync':
+        if not args.source:
+            raise SystemExit(
+                'sync requires --source or II42_BEIR15_SOURCE'
+            )
         for dataset in datasets:
             sync_dataset(args.source, args.staging, dataset)
         return 0

@@ -220,7 +220,7 @@ outstanding requests and a 32-document request cap, while actual routing still
 shifts to whichever lane has recently finished compatible batches fastest:
 
 ```conf
-ii42.runtime_accelerators = '[{"url":"http://spark-1:18042","weight":4,"max_batch_size":32},{"url":"http://spark-2:18042","weight":4,"max_batch_size":32}]'
+ii42.runtime_accelerators = '[{"url":"http://runtime-1.example.internal:18042","weight":4,"max_batch_size":32},{"url":"http://runtime-2.example.internal:18042","weight":4,"max_batch_size":32}]'
 ```
 
 `build/ii42-runtime-server` is the direct external runtime service. It loads
@@ -307,7 +307,7 @@ runtime worker can own its own model session; application backends cannot.
 ```sql
 SELECT ii42_index_options('docs_semantic_idx'::regclass);
 SELECT ii42_index_status('docs_semantic_idx'::regclass);
-SELECT ii42_index_drop('docs_semantic_idx'::regclass);
+DROP INDEX docs_semantic_idx;
 ```
 
 Use `ii42_index_status(...)` after reloption, checkout, binary, or runtime

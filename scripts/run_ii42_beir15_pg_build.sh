@@ -2,8 +2,13 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-LOG_ROOT="${II42_BEIR15_PG_LOG_ROOT:-/Volumes/Betty/Tmp/ii42-beir15-pg-build/logs}"
+LOG_ROOT="${II42_BEIR15_PG_LOG_ROOT:-${TMPDIR:-/tmp}/ii42-beir15-pg-build/logs}"
 mkdir -p "$LOG_ROOT"
+
+if [[ -z "${II42_BEIR15_SOURCE:-}" ]]; then
+    echo 'II42_BEIR15_SOURCE must name the rsync source root' >&2
+    exit 2
+fi
 
 DATASETS=(
     nfcorpus

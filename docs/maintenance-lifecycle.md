@@ -207,7 +207,7 @@ SELECT * FROM ii42_index_details('docs_search_idx'::regclass);
 SELECT ii42_index_try_maintain('docs_search_idx'::regclass);
 SELECT ii42_index_maintain('docs_search_idx'::regclass);
 SELECT * FROM ii42_index_maintain_due(2);
-SELECT ii42_index_drop('docs_search_idx'::regclass);
+DROP INDEX docs_search_idx;
 ```
 
 Use `try_maintain` for unattended work and `maintain` when waiting is allowed.

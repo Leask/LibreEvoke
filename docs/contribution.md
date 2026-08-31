@@ -4,9 +4,10 @@ This page collects contributor-facing build, testing, and release notes. The
 README stays focused on project capabilities, quick installation, and user
 entry points.
 
-Before contributing, review the repository
-[security policy](../SECURITY.md). Suspected vulnerabilities must use private
-security reporting rather than a public issue.
+Before contributing, review the [Code of Conduct](../CODE_OF_CONDUCT.md),
+[support policy](../SUPPORT.md), and [security policy](../SECURITY.md).
+Suspected vulnerabilities must use private security reporting rather than a
+public issue.
 
 ## Build From Source
 
@@ -62,6 +63,8 @@ capture the extension schema for safe wrapper resolution.
 The main local validation entry points are:
 
 ```bash
+cmake -S . -B build_tmp -DCMAKE_BUILD_TYPE=Release
+cmake --build build_tmp
 ctest --test-dir build_tmp --output-on-failure
 make installcheck
 ```

@@ -6,20 +6,21 @@ contract is selected at `CREATE INDEX` time:
 - `sae = false` (default): exact BM25;
 - `sae = true`: lexical and semantic atoms in one unified posting index.
 
-Both modes share `ii42_index_status(...)`, common maintenance functions, and
-`ii42_index_drop(...)`. BM25 keeps its ordinary index-scan surface. Semantic
-ranking uses one overloaded `ii42_search(...)` family for both ordinary ranked
-table SQL and explicit hit rows. The current implementation is page-native v3.
+Both modes share `ii42_index_status(...)` and common maintenance functions.
+PostgreSQL `DROP INDEX` owns teardown for both modes. BM25 keeps its ordinary
+index-scan surface. Semantic ranking uses one overloaded `ii42_search(...)`
+family for both ordinary ranked table SQL and explicit hit rows. The current
+implementation is page-native v3.
 SAE is eventual-only and lexical-first; shared workers complete semantic
 postings without creating a second index or mutation lifecycle.
 
 ## Start
 
-- [Getting started](getting-started.md): complete single-column,
-  multicolumn, field-aware, BM25, and semantic examples.
+- [Getting started](getting-started.md): canonical first BM25 index, search,
+  optional semantic step, readiness, rebuild, and teardown.
 - [Main README](../README.md): installation and minimal BM25/semantic examples.
-- [II42 quickstart](examples/semantic-index-quickstart.md): minimal BM25-only
-  and unified BM25-plus-semantic examples.
+- [Semantic quickstart](examples/semantic-index-quickstart.md): focused
+  unified BM25-plus-semantic setup after the basic BM25 flow.
 - [Supported input types](input-types.md): scalar, token-array, and multicolumn
   choices.
 
@@ -72,17 +73,17 @@ postings without creating a second index or mutation lifecycle.
 - [Contribution](contribution.md): build, test, and release workflow.
 - [Testing and validation](testing-and-validation.md): qualification layers and
   exactness boundaries.
-- [Product roadmap](product-roadmap.md): the single active release-closure and
-  post-beta engineering plan.
+- [Product roadmap](product-roadmap.md): current release state and deferred
+  post-beta work.
 
 ## Evidence Archives
 
 - [SAE research archive](research-sae/README.md)
 - [Performance archive](performance/README.md)
+- [Competitive analyses](analysis/README.md)
+- [Closed engineering plans](archive/engineering/README.md)
 - [Technical report](technical-report.md)
 - [Project narrative](blog.md)
-- [Convergent index development record](archive/engineering/convergent-segmented-index-development-record.md):
-  archived implementation programme and acceptance history.
 
 These are evidence surfaces, not substitutes for the current API and
 operations documents. Performance and technical conclusions remain frozen

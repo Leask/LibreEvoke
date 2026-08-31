@@ -186,9 +186,9 @@ SELECT ii42_index_runtime_state_json(
 );
 ```
 
-The two retained `generation_cache` diagnostics report current runtime,
-root-marker, workspace, and residency state. They do not describe a second
-index lifecycle.
+The text and JSON diagnostics report current runtime, root-marker, workspace,
+and residency state from one C snapshot collector. They do not describe a
+second index lifecycle.
 
 For controlled cold-start testing, a privileged operator may call:
 

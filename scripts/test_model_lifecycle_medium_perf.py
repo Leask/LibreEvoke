@@ -946,8 +946,7 @@ def main() -> None:
                 psql_bin,
                 socket_dir,
                 args.port,
-                "SELECT ii42_index_drop("
-                "'medium.docs_body_idx'::regclass);",
+                'DROP INDEX medium.docs_body_idx;',
             )
             if psql(
                 psql_bin,
@@ -955,7 +954,7 @@ def main() -> None:
                 args.port,
                 "SELECT to_regclass('medium.docs_body_idx') IS NULL;",
             ) != 't':
-                raise AssertionError('ii42_index_drop left the index relation')
+                raise AssertionError('DROP INDEX left the index relation')
 
             metrics['first_query'] = first_query_result
             metrics['second_query'] = second_query_result

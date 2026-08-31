@@ -184,6 +184,37 @@ def wrapper_smoke_sql(version_sql: str) -> str:
         WITH (field_aware = true);
 
     DO $$
+    DECLARE
+        runtime_state jsonb;
+    BEGIN
+        runtime_state := ext.ii42_index_runtime_state_json(
+            'public.docs_body_idx'::regclass
+        );
+        IF jsonb_typeof(runtime_state) <> 'object'
+            OR NOT (runtime_state ?& ARRAY[
+                'raw_state',
+                'cache_epoch',
+                'sae_enabled',
+                'generation',
+                'shared_preload',
+                'maintenance',
+                'debt'
+            ])
+            OR runtime_state->'generation'->>'storage'
+                <> 'convergent_segments'
+            OR (runtime_state->'generation'->>'docs')::integer <> 3
+            OR NOT ((runtime_state->'shared_preload') ? 'registry')
+            OR NOT ((runtime_state->'debt') ? 'counter_only')
+            OR runtime_state->>'raw_state'
+                NOT LIKE 'ii42_index_runtime_state(%'
+        THEN
+            RAISE EXCEPTION
+                'runtime state JSON contract mismatch: %', runtime_state;
+        END IF;
+    END;
+    $$;
+
+    DO $$
     BEGIN
         IF EXISTS (
             SELECT 1
@@ -214,7 +245,35 @@ def wrapper_smoke_sql(version_sql: str) -> str:
         function_oid oid;
         function_signature text;
         public_can_execute boolean;
+        removed_signature text;
     BEGIN
+        FOREACH removed_signature IN ARRAY ARRAY[
+            'ext.ii42_index_drop(regclass)',
+            'ext.ii42_fast_path_advice(regclass)',
+            'ext.ii42_fast_path_plan(regclass,jsonb)',
+            'ext.ii42_fast_path_explain(regclass,text)',
+            'ext.ii42_ranked_query('
+                || 'ext.ii42_result_prepared_query,integer,real[])',
+            'ext.ii42_ranked_query('
+                || 'regclass,text,integer,real[],boolean,text[],boolean,'
+                || 'boolean)',
+            'ext.ii42_query_prepared('
+                || 'ext.ii42_result_prepared_query,integer,real[])',
+            'ext.ii42_filter_query(ext.ii42_result_ranked_query)',
+            'ext.ii42_order_tokens(ext.ii42_result_ranked_query)',
+            'ext.ii42_fusion(ext.ii42_result_hit[],integer)'
+        ]
+        LOOP
+            IF to_regprocedure(removed_signature) IS NOT NULL THEN
+                RAISE EXCEPTION
+                    'removed SQL API is installed: %', removed_signature;
+            END IF;
+        END LOOP;
+        IF to_regtype('ext.ii42_result_ranked_query') IS NOT NULL THEN
+            RAISE EXCEPTION
+                'removed ii42_result_ranked_query type is installed';
+        END IF;
+
         function_oid := to_regprocedure(
             'ext.ii42_search('
             || 'regclass,text,integer,real[],boolean,text[],boolean,boolean'
@@ -303,9 +362,6 @@ def wrapper_smoke_sql(version_sql: str) -> str:
               'ii42_field_aware_query',
               'ii42_query',
               'ii42_prepared_query',
-              'ii42_ranked_query',
-              'ii42_query_prepared',
-              'ii42_filter_query',
               'ii42_order_tokens',
               'ii42_op_match_prepared_query',
               'ii42_op_match_prepared_query_scalar',
@@ -472,13 +528,6 @@ def wrapper_smoke_sql(version_sql: str) -> str:
     SET search_path = pg_catalog;
 
     SELECT count(*)
-    FROM ext.ii42_ranked_query(
-        'public.docs_body_idx'::regclass,
-        'alpha',
-        2
-    ) q;
-
-    SELECT count(*)
     FROM ext.ii42_fusion_query_weighted(
         ARRAY[
             ext.ii42_fusion_weighted_query(
@@ -539,43 +588,12 @@ def wrapper_smoke_sql(version_sql: str) -> str:
     FROM public.docs
     WHERE tokens OPERATOR(ext.@@) 'alpha';
 
-    SET search_path = public, pg_catalog;
+    DROP INDEX public.docs_tokens_idx;
 
     DO $$
-    DECLARE
-        explain_result jsonb;
     BEGIN
-        explain_result := ext.ii42_fast_path_explain(
-            'public.docs_body_idx'::regclass,
-            $q$SELECT *
-              FROM docs
-              WHERE body OPERATOR(ext.@@@)
-                    ext.ii42_prepared_query(
-                        'public.docs_body_idx'::regclass,
-                        'alpha'
-                    )$q$
-        );
-        IF NOT explain_result ? 'used_ii42_index' THEN
-            RAISE EXCEPTION
-                'ii42_fast_path_explain returned unexpected JSON: %',
-                explain_result;
-        END IF;
-    END;
-    $$;
-
-    DO $$
-    DECLARE
-        drop_result jsonb;
-    BEGIN
-        drop_result := ext.ii42_index_drop(
-            'public.docs_tokens_idx'::regclass
-        );
-        IF drop_result->'payloads_dropped' IS DISTINCT FROM
-                '["bm25", "mutable_delta", "tombstones"]'::jsonb
-            OR to_regclass('public.docs_tokens_idx') IS NOT NULL THEN
-            RAISE EXCEPTION
-                'ii42_index_drop returned incomplete payload metadata: %',
-                drop_result;
+        IF to_regclass('public.docs_tokens_idx') IS NOT NULL THEN
+            RAISE EXCEPTION 'DROP INDEX left the index relation';
         END IF;
     END;
     $$;

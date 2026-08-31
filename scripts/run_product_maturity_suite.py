@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -16,7 +17,9 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PG_BIN = Path('/opt/homebrew/opt/postgresql@18/bin')
-DEFAULT_OUTPUT = Path('/Volumes/Betty/Tmp/ii42_product_maturity_suite.json')
+DEFAULT_OUTPUT = (
+    Path(tempfile.gettempdir()) / 'ii42_product_maturity_suite.json'
+)
 PINNED_ONNXRUNTIME_VERSION = (
     REPO_ROOT / 'packaging/onnxruntime.version'
 ).read_text(encoding='utf-8').strip()

@@ -96,8 +96,8 @@ The lifecycle gate must prove:
     and blockers without a relation-sized or model-sized walk.
     `ii42_index_audit(...)` separately validates COW closure, reachability,
     reclaim markers, derived accelerator objects, and model SHA-256 identities.
-12. `ii42_index_drop(...)` removes the complete index lifecycle without an
-    external cleanup step.
+12. PostgreSQL `DROP INDEX` removes the complete relation-owned index lifecycle
+    without an external cleanup step.
 
 Any failed invariant is a product failure, not a known-warning baseline.
 

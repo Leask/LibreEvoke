@@ -434,7 +434,8 @@ missing semantic runtime, model/artifact mismatch, unsupported source shapes,
 RLS, or partitioned-parent use. It never falls back from semantic scoring to a
 different BM25-only route.
 
-`ii42_index_drop(...)` removes the same index authority queried above.
+PostgreSQL `DROP INDEX` removes the same relation-owned index authority queried
+above, including every II-42 payload.
 
 See [API Reference](api-reference.md), [Index Policy](index-policy.md), and
 [Semantic Query API](examples/semantic-query-api.md).

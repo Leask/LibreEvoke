@@ -147,8 +147,8 @@ Semantic indexes require shared preload for model execution regardless of
 - `REINDEX` is the explicit whole-corpus rebuild for changed physical options,
   model contract, repair, or operator-requested compaction.
 - routine maintenance never silently expands into a corpus scan;
-- `ii42_index_drop(...)` removes either BM25 or semantic-enabled index through
-  the same PostgreSQL lifecycle.
+- PostgreSQL `DROP INDEX` removes either BM25 or semantic-enabled index and all
+  relation-owned payloads through the ordinary lifecycle.
 
 ## Operational Defaults
 
