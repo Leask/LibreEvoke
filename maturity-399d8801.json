@@ -1,0 +1,751 @@
+{
+  "api_version": "ii42_index_v1",
+  "benchmark_output": null,
+  "elapsed_ms": 697.065,
+  "failed_step": "staged package binding preflight",
+  "output": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/maturity-399d8801.json",
+  "package_binding": {
+    "postflight": {
+      "artifacts": [
+        {
+          "error": "staged and installed identities differ",
+          "installed": {
+            "kind": "file",
+            "sha256": "ecb921d7511d85c93bf374f34193098a3f3622bb4e826db2fefb897aaf5481ec"
+          },
+          "installed_path": "/opt/homebrew/lib/postgresql@18/ii42.dylib",
+          "matched": false,
+          "name": "ii42.dylib",
+          "staged": {
+            "kind": "file",
+            "sha256": "cdd13068401c5acbd2fc85a833d391710e9c42d6bc9f184ae221c67f12ad498c"
+          },
+          "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/lib/postgresql@18/ii42.dylib"
+        },
+        {
+          "installed": {
+            "kind": "file",
+            "sha256": "ca157ce9a4c1f597137975635928998264ea22fa5d9fa05d2119010eda7ab99b"
+          },
+          "installed_path": "/opt/homebrew/share/postgresql@18/extension/ii42.control",
+          "matched": true,
+          "name": "ii42.control",
+          "staged": {
+            "kind": "file",
+            "sha256": "ca157ce9a4c1f597137975635928998264ea22fa5d9fa05d2119010eda7ab99b"
+          },
+          "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/extension/ii42.control"
+        },
+        {
+          "error": "staged and installed identities differ",
+          "installed": {
+            "kind": "file",
+            "sha256": "fa6d2a4c639b88485f8cf91c12aaf6a160d01ee819e5b55b3604c324f6b2c8b5"
+          },
+          "installed_path": "/opt/homebrew/share/postgresql@18/extension/ii42--0.2.4.sql",
+          "matched": false,
+          "name": "ii42--0.2.4.sql",
+          "staged": {
+            "kind": "file",
+            "sha256": "3af61761e7f7d63189fbd83cd53c867662ef37d352a910a0898bd6ad6e94304b"
+          },
+          "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/extension/ii42--0.2.4.sql"
+        },
+        {
+          "installed": {
+            "kind": "file",
+            "sha256": "30afadcfc3c704f7671f8430d6252956651c1972373901d2be629da2e6a4d8ee"
+          },
+          "installed_path": "/opt/homebrew/lib/postgresql@18/libonnxruntime.1.26.0.dylib",
+          "matched": true,
+          "name": "libonnxruntime.1.26.0.dylib",
+          "staged": {
+            "kind": "file",
+            "sha256": "30afadcfc3c704f7671f8430d6252956651c1972373901d2be629da2e6a4d8ee"
+          },
+          "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/lib/postgresql@18/libonnxruntime.1.26.0.dylib"
+        },
+        {
+          "installed": {
+            "kind": "symlink",
+            "target": "libonnxruntime.1.26.0.dylib"
+          },
+          "installed_path": "/opt/homebrew/lib/postgresql@18/libonnxruntime.1.dylib",
+          "matched": true,
+          "name": "libonnxruntime.1.dylib",
+          "staged": {
+            "kind": "symlink",
+            "target": "libonnxruntime.1.26.0.dylib"
+          },
+          "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/lib/postgresql@18/libonnxruntime.1.dylib"
+        }
+      ],
+      "build_info": {
+        "Architecture": "arm64",
+        "Built at": "2026-08-22T17:12:38Z",
+        "Git commit": "399d8801b6e79f3115ba839382215bd90e0fe70a",
+        "Git tree": "clean",
+        "Milestone model": "ii42_p2_p22_nfcorpus_v2_smoke",
+        "Milestone model location": "/opt/homebrew/share/postgresql@18/ii42/models/default",
+        "Milestone model manifest SHA-256": "419e3521eff91bdca149d7014dc71a5cd9538d6904854849056f4f327dd30364",
+        "ONNX Runtime": "1.26.0",
+        "ONNX Runtime linkage": "bundled in PostgreSQL pkglibdir",
+        "Operating system": "darwin",
+        "Package": "ii42-v0.2.4-darwin-arm64-pg18",
+        "PostgreSQL major": "18",
+        "PostgreSQL pkglibdir": "/opt/homebrew/lib/postgresql@18",
+        "PostgreSQL sharedir": "/opt/homebrew/share/postgresql@18",
+        "PostgreSQL version": "PostgreSQL 18.6 (Homebrew)",
+        "Version": "0.2.4",
+        "pg_config": "/opt/homebrew/opt/postgresql@18/bin/pg_config"
+      },
+      "build_info_sha256": "2701d87faa8ad22976adca443ae22b596fb76193f45f1191c05237b935e99eec",
+      "errors": [
+        "package binding mismatch: ii42.dylib",
+        "package binding mismatch: ii42--0.2.4.sql"
+      ],
+      "extension_version": "0.2.4",
+      "fingerprint": "5ce5dd0fdc87d8763a6b3a3b07e16c6c15dd0887e8679916393becd9fddeff1d",
+      "metadata_artifacts": [
+        {
+          "expected_identity": {
+            "kind": "file",
+            "sha256": "dcb01693188871626ac09b35f68bc0468fd88fa568774553bfb23d3faa01ad49"
+          },
+          "identity": {
+            "kind": "file",
+            "sha256": "dcb01693188871626ac09b35f68bc0468fd88fa568774553bfb23d3faa01ad49"
+          },
+          "name": "README.md",
+          "path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/README.md"
+        },
+        {
+          "expected_identity": {
+            "kind": "file",
+            "sha256": "5e1a7d78769f704050cf9122a95cbaa754a7f342f91f92d972545b2e43a2ea30"
+          },
+          "identity": {
+            "kind": "file",
+            "sha256": "5e1a7d78769f704050cf9122a95cbaa754a7f342f91f92d972545b2e43a2ea30"
+          },
+          "name": "II42-LICENSE",
+          "path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/LICENSES/II42-LICENSE"
+        },
+        {
+          "identity": {
+            "kind": "file",
+            "sha256": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c"
+          },
+          "name": "ONNXRUNTIME-LICENSE",
+          "path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/LICENSES/ONNXRUNTIME-LICENSE"
+        }
+      ],
+      "model_binding": {
+        "artifacts": [
+          {
+            "expected_sha256": "419e3521eff91bdca149d7014dc71a5cd9538d6904854849056f4f327dd30364",
+            "installed": {
+              "kind": "file",
+              "sha256": "419e3521eff91bdca149d7014dc71a5cd9538d6904854849056f4f327dd30364"
+            },
+            "installed_path": "/opt/homebrew/share/postgresql@18/ii42/models/default/manifest.json",
+            "matched": true,
+            "name": "manifest.json",
+            "staged": {
+              "kind": "file",
+              "sha256": "419e3521eff91bdca149d7014dc71a5cd9538d6904854849056f4f327dd30364"
+            },
+            "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/ii42/models/default/manifest.json"
+          },
+          {
+            "expected_sha256": "0935e32c1be670aeafc9364401ac33e6d9a8f538bf7df00c97c32033954ffa04",
+            "installed": {
+              "kind": "file",
+              "sha256": "0935e32c1be670aeafc9364401ac33e6d9a8f538bf7df00c97c32033954ffa04"
+            },
+            "installed_path": "/opt/homebrew/share/postgresql@18/ii42/models/default/sae/atom_space.json",
+            "matched": true,
+            "name": "sae/atom_space.json",
+            "staged": {
+              "kind": "file",
+              "sha256": "0935e32c1be670aeafc9364401ac33e6d9a8f538bf7df00c97c32033954ffa04"
+            },
+            "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/ii42/models/default/sae/atom_space.json"
+          },
+          {
+            "expected_sha256": "9e04d78c9cb14a73dbda4dba66d0e14ce0840d76ff6ab2ff6bdee8e4671cb79f",
+            "installed": {
+              "kind": "file",
+              "sha256": "9e04d78c9cb14a73dbda4dba66d0e14ce0840d76ff6ab2ff6bdee8e4671cb79f"
+            },
+            "installed_path": "/opt/homebrew/share/postgresql@18/ii42/models/default/encoder/semantic_document_compiler.onnx",
+            "matched": true,
+            "name": "encoder/semantic_document_compiler.onnx",
+            "staged": {
+              "kind": "file",
+              "sha256": "9e04d78c9cb14a73dbda4dba66d0e14ce0840d76ff6ab2ff6bdee8e4671cb79f"
+            },
+            "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/ii42/models/default/encoder/semantic_document_compiler.onnx"
+          },
+          {
+            "expected_sha256": "3f2239c6b5eafb3b21eade201d2cac23fa6912fac417befcce9c15aa932fec9c",
+            "installed": {
+              "kind": "file",
+              "sha256": "3f2239c6b5eafb3b21eade201d2cac23fa6912fac417befcce9c15aa932fec9c"
+            },
+            "installed_path": "/opt/homebrew/share/postgresql@18/ii42/models/default/lexical/vocabulary.json",
+            "matched": true,
+            "name": "lexical/vocabulary.json",
+            "staged": {
+              "kind": "file",
+              "sha256": "3f2239c6b5eafb3b21eade201d2cac23fa6912fac417befcce9c15aa932fec9c"
+            },
+            "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/ii42/models/default/lexical/vocabulary.json"
+          },
+          {
+            "expected_sha256": "435dc02e56ad72044fda8ac94575eef0a2a09e36d5b326e0dbebdf92f1e6e42c",
+            "installed": {
+              "kind": "file",
+              "sha256": "435dc02e56ad72044fda8ac94575eef0a2a09e36d5b326e0dbebdf92f1e6e42c"
+            },
+            "installed_path": "/opt/homebrew/share/postgresql@18/ii42/models/default/provenance/p2_contract.json",
+            "matched": true,
+            "name": "provenance/p2_contract.json",
+            "staged": {
+              "kind": "file",
+              "sha256": "435dc02e56ad72044fda8ac94575eef0a2a09e36d5b326e0dbebdf92f1e6e42c"
+            },
+            "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/ii42/models/default/provenance/p2_contract.json"
+          },
+          {
+            "expected_sha256": "0a5f21a54cdf36740eeceac5a78397098a71c486ab3ec3097b44738a5e5ccd33",
+            "installed": {
+              "kind": "file",
+              "sha256": "0a5f21a54cdf36740eeceac5a78397098a71c486ab3ec3097b44738a5e5ccd33"
+            },
+            "installed_path": "/opt/homebrew/share/postgresql@18/ii42/models/default/calibration/query_calibration_rms.f32",
+            "matched": true,
+            "name": "calibration/query_calibration_rms.f32",
+            "staged": {
+              "kind": "file",
+              "sha256": "0a5f21a54cdf36740eeceac5a78397098a71c486ab3ec3097b44738a5e5ccd33"
+            },
+            "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/ii42/models/default/calibration/query_calibration_rms.f32"
+          },
+          {
+            "expected_sha256": "342a973bef0a995e7a7cacc21b97a54fbfbe89f32c428e51fffa20be970c5622",
+            "installed": {
+              "kind": "file",
+              "sha256": "342a973bef0a995e7a7cacc21b97a54fbfbe89f32c428e51fffa20be970c5622"
+            },
+            "installed_path": "/opt/homebrew/share/postgresql@18/ii42/models/default/calibration/query_calibration_stats.npz",
+            "matched": true,
+            "name": "calibration/query_calibration_stats.npz",
+            "staged": {
+              "kind": "file",
+              "sha256": "342a973bef0a995e7a7cacc21b97a54fbfbe89f32c428e51fffa20be970c5622"
+            },
+            "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/ii42/models/default/calibration/query_calibration_stats.npz"
+          },
+          {
+            "expected_sha256": "d93d38d1e9d34e26a08b9b87ccf4013a2d7357002c09e797abbe4aea7349f9b3",
+            "installed": {
+              "kind": "file",
+              "sha256": "d93d38d1e9d34e26a08b9b87ccf4013a2d7357002c09e797abbe4aea7349f9b3"
+            },
+            "installed_path": "/opt/homebrew/share/postgresql@18/ii42/models/default/encoder/semantic_query_compiler.onnx",
+            "matched": true,
+            "name": "encoder/semantic_query_compiler.onnx",
+            "staged": {
+              "kind": "file",
+              "sha256": "d93d38d1e9d34e26a08b9b87ccf4013a2d7357002c09e797abbe4aea7349f9b3"
+            },
+            "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/ii42/models/default/encoder/semantic_query_compiler.onnx"
+          },
+          {
+            "expected_sha256": "d765be8b428f623a772f3a94104c4aa58948a96aac2d60aa8acd3064e5cfbad6",
+            "installed": {
+              "kind": "file",
+              "sha256": "d765be8b428f623a772f3a94104c4aa58948a96aac2d60aa8acd3064e5cfbad6"
+            },
+            "installed_path": "/opt/homebrew/share/postgresql@18/ii42/models/default/calibration/scoring_profile.json",
+            "matched": true,
+            "name": "calibration/scoring_profile.json",
+            "staged": {
+              "kind": "file",
+              "sha256": "d765be8b428f623a772f3a94104c4aa58948a96aac2d60aa8acd3064e5cfbad6"
+            },
+            "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/ii42/models/default/calibration/scoring_profile.json"
+          },
+          {
+            "expected_sha256": "fbb34a7b5d86d283eda50f827f747959d27500a61454e9e56debe35827b2dfec",
+            "installed": {
+              "kind": "file",
+              "sha256": "fbb34a7b5d86d283eda50f827f747959d27500a61454e9e56debe35827b2dfec"
+            },
+            "installed_path": "/opt/homebrew/share/postgresql@18/ii42/models/default/encoder/semantic_runtime.json",
+            "matched": true,
+            "name": "encoder/semantic_runtime.json",
+            "staged": {
+              "kind": "file",
+              "sha256": "fbb34a7b5d86d283eda50f827f747959d27500a61454e9e56debe35827b2dfec"
+            },
+            "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/ii42/models/default/encoder/semantic_runtime.json"
+          },
+          {
+            "expected_sha256": "33465117406b9007673e8ba283f7f1383d9b5094df947481af60eec94ed7d7bd",
+            "installed": {
+              "kind": "file",
+              "sha256": "33465117406b9007673e8ba283f7f1383d9b5094df947481af60eec94ed7d7bd"
+            },
+            "installed_path": "/opt/homebrew/share/postgresql@18/ii42/models/default/encoder/tokenizer.json",
+            "matched": true,
+            "name": "encoder/tokenizer.json",
+            "staged": {
+              "kind": "file",
+              "sha256": "33465117406b9007673e8ba283f7f1383d9b5094df947481af60eec94ed7d7bd"
+            },
+            "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/ii42/models/default/encoder/tokenizer.json"
+          },
+          {
+            "expected_sha256": "37d6615d67cc6d6ca861957eafd9edee2bcec5c5b3301c4acb629bde1925f2cb",
+            "installed": {
+              "kind": "file",
+              "sha256": "37d6615d67cc6d6ca861957eafd9edee2bcec5c5b3301c4acb629bde1925f2cb"
+            },
+            "installed_path": "/opt/homebrew/share/postgresql@18/ii42/models/default/encoder/tokenizer_config.json",
+            "matched": true,
+            "name": "encoder/tokenizer_config.json",
+            "staged": {
+              "kind": "file",
+              "sha256": "37d6615d67cc6d6ca861957eafd9edee2bcec5c5b3301c4acb629bde1925f2cb"
+            },
+            "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/ii42/models/default/encoder/tokenizer_config.json"
+          },
+          {
+            "expected_sha256": "fe36cab26d4f4421ed725e10a2e9ddb7f799449c603a96e7f29b5a3c82a95862",
+            "installed": {
+              "kind": "file",
+              "sha256": "fe36cab26d4f4421ed725e10a2e9ddb7f799449c603a96e7f29b5a3c82a95862"
+            },
+            "installed_path": "/opt/homebrew/share/postgresql@18/ii42/models/default/encoder/merges.txt",
+            "matched": true,
+            "name": "encoder/merges.txt",
+            "staged": {
+              "kind": "file",
+              "sha256": "fe36cab26d4f4421ed725e10a2e9ddb7f799449c603a96e7f29b5a3c82a95862"
+            },
+            "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/ii42/models/default/encoder/merges.txt"
+          },
+          {
+            "expected_sha256": "ed19656ea1707df69134c4af35c8ceda2cc9860bf2c3495026153a133670ab5e",
+            "installed": {
+              "kind": "file",
+              "sha256": "ed19656ea1707df69134c4af35c8ceda2cc9860bf2c3495026153a133670ab5e"
+            },
+            "installed_path": "/opt/homebrew/share/postgresql@18/ii42/models/default/encoder/vocab.json",
+            "matched": true,
+            "name": "encoder/vocab.json",
+            "staged": {
+              "kind": "file",
+              "sha256": "ed19656ea1707df69134c4af35c8ceda2cc9860bf2c3495026153a133670ab5e"
+            },
+            "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/ii42/models/default/encoder/vocab.json"
+          }
+        ],
+        "errors": [],
+        "installed_model": "/opt/homebrew/share/postgresql@18/ii42/models/default",
+        "manifest_sha256": "419e3521eff91bdca149d7014dc71a5cd9538d6904854849056f4f327dd30364",
+        "model_id": "ii42_p2_p22_nfcorpus_v2_smoke",
+        "passed": true,
+        "staged_model": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/ii42/models/default"
+      },
+      "package_root": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18",
+      "passed": false,
+      "pg_bin": "/opt/homebrew/Cellar/postgresql@18/18.6/bin",
+      "pg_config": {
+        "pkglibdir": "/opt/homebrew/lib/postgresql@18",
+        "sharedir": "/opt/homebrew/share/postgresql@18",
+        "version": "PostgreSQL 18.6 (Homebrew)"
+      },
+      "source_identity": {
+        "commit": "399d8801b6e79f3115ba839382215bd90e0fe70a",
+        "tree": "clean"
+      }
+    },
+    "preflight": {
+      "artifacts": [
+        {
+          "error": "staged and installed identities differ",
+          "installed": {
+            "kind": "file",
+            "sha256": "ecb921d7511d85c93bf374f34193098a3f3622bb4e826db2fefb897aaf5481ec"
+          },
+          "installed_path": "/opt/homebrew/lib/postgresql@18/ii42.dylib",
+          "matched": false,
+          "name": "ii42.dylib",
+          "staged": {
+            "kind": "file",
+            "sha256": "cdd13068401c5acbd2fc85a833d391710e9c42d6bc9f184ae221c67f12ad498c"
+          },
+          "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/lib/postgresql@18/ii42.dylib"
+        },
+        {
+          "installed": {
+            "kind": "file",
+            "sha256": "ca157ce9a4c1f597137975635928998264ea22fa5d9fa05d2119010eda7ab99b"
+          },
+          "installed_path": "/opt/homebrew/share/postgresql@18/extension/ii42.control",
+          "matched": true,
+          "name": "ii42.control",
+          "staged": {
+            "kind": "file",
+            "sha256": "ca157ce9a4c1f597137975635928998264ea22fa5d9fa05d2119010eda7ab99b"
+          },
+          "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/extension/ii42.control"
+        },
+        {
+          "error": "staged and installed identities differ",
+          "installed": {
+            "kind": "file",
+            "sha256": "fa6d2a4c639b88485f8cf91c12aaf6a160d01ee819e5b55b3604c324f6b2c8b5"
+          },
+          "installed_path": "/opt/homebrew/share/postgresql@18/extension/ii42--0.2.4.sql",
+          "matched": false,
+          "name": "ii42--0.2.4.sql",
+          "staged": {
+            "kind": "file",
+            "sha256": "3af61761e7f7d63189fbd83cd53c867662ef37d352a910a0898bd6ad6e94304b"
+          },
+          "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/extension/ii42--0.2.4.sql"
+        },
+        {
+          "installed": {
+            "kind": "file",
+            "sha256": "30afadcfc3c704f7671f8430d6252956651c1972373901d2be629da2e6a4d8ee"
+          },
+          "installed_path": "/opt/homebrew/lib/postgresql@18/libonnxruntime.1.26.0.dylib",
+          "matched": true,
+          "name": "libonnxruntime.1.26.0.dylib",
+          "staged": {
+            "kind": "file",
+            "sha256": "30afadcfc3c704f7671f8430d6252956651c1972373901d2be629da2e6a4d8ee"
+          },
+          "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/lib/postgresql@18/libonnxruntime.1.26.0.dylib"
+        },
+        {
+          "installed": {
+            "kind": "symlink",
+            "target": "libonnxruntime.1.26.0.dylib"
+          },
+          "installed_path": "/opt/homebrew/lib/postgresql@18/libonnxruntime.1.dylib",
+          "matched": true,
+          "name": "libonnxruntime.1.dylib",
+          "staged": {
+            "kind": "symlink",
+            "target": "libonnxruntime.1.26.0.dylib"
+          },
+          "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/lib/postgresql@18/libonnxruntime.1.dylib"
+        }
+      ],
+      "build_info": {
+        "Architecture": "arm64",
+        "Built at": "2026-08-22T17:12:38Z",
+        "Git commit": "399d8801b6e79f3115ba839382215bd90e0fe70a",
+        "Git tree": "clean",
+        "Milestone model": "ii42_p2_p22_nfcorpus_v2_smoke",
+        "Milestone model location": "/opt/homebrew/share/postgresql@18/ii42/models/default",
+        "Milestone model manifest SHA-256": "419e3521eff91bdca149d7014dc71a5cd9538d6904854849056f4f327dd30364",
+        "ONNX Runtime": "1.26.0",
+        "ONNX Runtime linkage": "bundled in PostgreSQL pkglibdir",
+        "Operating system": "darwin",
+        "Package": "ii42-v0.2.4-darwin-arm64-pg18",
+        "PostgreSQL major": "18",
+        "PostgreSQL pkglibdir": "/opt/homebrew/lib/postgresql@18",
+        "PostgreSQL sharedir": "/opt/homebrew/share/postgresql@18",
+        "PostgreSQL version": "PostgreSQL 18.6 (Homebrew)",
+        "Version": "0.2.4",
+        "pg_config": "/opt/homebrew/opt/postgresql@18/bin/pg_config"
+      },
+      "build_info_sha256": "2701d87faa8ad22976adca443ae22b596fb76193f45f1191c05237b935e99eec",
+      "errors": [
+        "package binding mismatch: ii42.dylib",
+        "package binding mismatch: ii42--0.2.4.sql"
+      ],
+      "extension_version": "0.2.4",
+      "fingerprint": "5ce5dd0fdc87d8763a6b3a3b07e16c6c15dd0887e8679916393becd9fddeff1d",
+      "metadata_artifacts": [
+        {
+          "expected_identity": {
+            "kind": "file",
+            "sha256": "dcb01693188871626ac09b35f68bc0468fd88fa568774553bfb23d3faa01ad49"
+          },
+          "identity": {
+            "kind": "file",
+            "sha256": "dcb01693188871626ac09b35f68bc0468fd88fa568774553bfb23d3faa01ad49"
+          },
+          "name": "README.md",
+          "path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/README.md"
+        },
+        {
+          "expected_identity": {
+            "kind": "file",
+            "sha256": "5e1a7d78769f704050cf9122a95cbaa754a7f342f91f92d972545b2e43a2ea30"
+          },
+          "identity": {
+            "kind": "file",
+            "sha256": "5e1a7d78769f704050cf9122a95cbaa754a7f342f91f92d972545b2e43a2ea30"
+          },
+          "name": "II42-LICENSE",
+          "path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/LICENSES/II42-LICENSE"
+        },
+        {
+          "identity": {
+            "kind": "file",
+            "sha256": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c"
+          },
+          "name": "ONNXRUNTIME-LICENSE",
+          "path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/LICENSES/ONNXRUNTIME-LICENSE"
+        }
+      ],
+      "model_binding": {
+        "artifacts": [
+          {
+            "expected_sha256": "419e3521eff91bdca149d7014dc71a5cd9538d6904854849056f4f327dd30364",
+            "installed": {
+              "kind": "file",
+              "sha256": "419e3521eff91bdca149d7014dc71a5cd9538d6904854849056f4f327dd30364"
+            },
+            "installed_path": "/opt/homebrew/share/postgresql@18/ii42/models/default/manifest.json",
+            "matched": true,
+            "name": "manifest.json",
+            "staged": {
+              "kind": "file",
+              "sha256": "419e3521eff91bdca149d7014dc71a5cd9538d6904854849056f4f327dd30364"
+            },
+            "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/ii42/models/default/manifest.json"
+          },
+          {
+            "expected_sha256": "0935e32c1be670aeafc9364401ac33e6d9a8f538bf7df00c97c32033954ffa04",
+            "installed": {
+              "kind": "file",
+              "sha256": "0935e32c1be670aeafc9364401ac33e6d9a8f538bf7df00c97c32033954ffa04"
+            },
+            "installed_path": "/opt/homebrew/share/postgresql@18/ii42/models/default/sae/atom_space.json",
+            "matched": true,
+            "name": "sae/atom_space.json",
+            "staged": {
+              "kind": "file",
+              "sha256": "0935e32c1be670aeafc9364401ac33e6d9a8f538bf7df00c97c32033954ffa04"
+            },
+            "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/ii42/models/default/sae/atom_space.json"
+          },
+          {
+            "expected_sha256": "9e04d78c9cb14a73dbda4dba66d0e14ce0840d76ff6ab2ff6bdee8e4671cb79f",
+            "installed": {
+              "kind": "file",
+              "sha256": "9e04d78c9cb14a73dbda4dba66d0e14ce0840d76ff6ab2ff6bdee8e4671cb79f"
+            },
+            "installed_path": "/opt/homebrew/share/postgresql@18/ii42/models/default/encoder/semantic_document_compiler.onnx",
+            "matched": true,
+            "name": "encoder/semantic_document_compiler.onnx",
+            "staged": {
+              "kind": "file",
+              "sha256": "9e04d78c9cb14a73dbda4dba66d0e14ce0840d76ff6ab2ff6bdee8e4671cb79f"
+            },
+            "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/ii42/models/default/encoder/semantic_document_compiler.onnx"
+          },
+          {
+            "expected_sha256": "3f2239c6b5eafb3b21eade201d2cac23fa6912fac417befcce9c15aa932fec9c",
+            "installed": {
+              "kind": "file",
+              "sha256": "3f2239c6b5eafb3b21eade201d2cac23fa6912fac417befcce9c15aa932fec9c"
+            },
+            "installed_path": "/opt/homebrew/share/postgresql@18/ii42/models/default/lexical/vocabulary.json",
+            "matched": true,
+            "name": "lexical/vocabulary.json",
+            "staged": {
+              "kind": "file",
+              "sha256": "3f2239c6b5eafb3b21eade201d2cac23fa6912fac417befcce9c15aa932fec9c"
+            },
+            "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/ii42/models/default/lexical/vocabulary.json"
+          },
+          {
+            "expected_sha256": "435dc02e56ad72044fda8ac94575eef0a2a09e36d5b326e0dbebdf92f1e6e42c",
+            "installed": {
+              "kind": "file",
+              "sha256": "435dc02e56ad72044fda8ac94575eef0a2a09e36d5b326e0dbebdf92f1e6e42c"
+            },
+            "installed_path": "/opt/homebrew/share/postgresql@18/ii42/models/default/provenance/p2_contract.json",
+            "matched": true,
+            "name": "provenance/p2_contract.json",
+            "staged": {
+              "kind": "file",
+              "sha256": "435dc02e56ad72044fda8ac94575eef0a2a09e36d5b326e0dbebdf92f1e6e42c"
+            },
+            "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/ii42/models/default/provenance/p2_contract.json"
+          },
+          {
+            "expected_sha256": "0a5f21a54cdf36740eeceac5a78397098a71c486ab3ec3097b44738a5e5ccd33",
+            "installed": {
+              "kind": "file",
+              "sha256": "0a5f21a54cdf36740eeceac5a78397098a71c486ab3ec3097b44738a5e5ccd33"
+            },
+            "installed_path": "/opt/homebrew/share/postgresql@18/ii42/models/default/calibration/query_calibration_rms.f32",
+            "matched": true,
+            "name": "calibration/query_calibration_rms.f32",
+            "staged": {
+              "kind": "file",
+              "sha256": "0a5f21a54cdf36740eeceac5a78397098a71c486ab3ec3097b44738a5e5ccd33"
+            },
+            "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/ii42/models/default/calibration/query_calibration_rms.f32"
+          },
+          {
+            "expected_sha256": "342a973bef0a995e7a7cacc21b97a54fbfbe89f32c428e51fffa20be970c5622",
+            "installed": {
+              "kind": "file",
+              "sha256": "342a973bef0a995e7a7cacc21b97a54fbfbe89f32c428e51fffa20be970c5622"
+            },
+            "installed_path": "/opt/homebrew/share/postgresql@18/ii42/models/default/calibration/query_calibration_stats.npz",
+            "matched": true,
+            "name": "calibration/query_calibration_stats.npz",
+            "staged": {
+              "kind": "file",
+              "sha256": "342a973bef0a995e7a7cacc21b97a54fbfbe89f32c428e51fffa20be970c5622"
+            },
+            "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/ii42/models/default/calibration/query_calibration_stats.npz"
+          },
+          {
+            "expected_sha256": "d93d38d1e9d34e26a08b9b87ccf4013a2d7357002c09e797abbe4aea7349f9b3",
+            "installed": {
+              "kind": "file",
+              "sha256": "d93d38d1e9d34e26a08b9b87ccf4013a2d7357002c09e797abbe4aea7349f9b3"
+            },
+            "installed_path": "/opt/homebrew/share/postgresql@18/ii42/models/default/encoder/semantic_query_compiler.onnx",
+            "matched": true,
+            "name": "encoder/semantic_query_compiler.onnx",
+            "staged": {
+              "kind": "file",
+              "sha256": "d93d38d1e9d34e26a08b9b87ccf4013a2d7357002c09e797abbe4aea7349f9b3"
+            },
+            "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/ii42/models/default/encoder/semantic_query_compiler.onnx"
+          },
+          {
+            "expected_sha256": "d765be8b428f623a772f3a94104c4aa58948a96aac2d60aa8acd3064e5cfbad6",
+            "installed": {
+              "kind": "file",
+              "sha256": "d765be8b428f623a772f3a94104c4aa58948a96aac2d60aa8acd3064e5cfbad6"
+            },
+            "installed_path": "/opt/homebrew/share/postgresql@18/ii42/models/default/calibration/scoring_profile.json",
+            "matched": true,
+            "name": "calibration/scoring_profile.json",
+            "staged": {
+              "kind": "file",
+              "sha256": "d765be8b428f623a772f3a94104c4aa58948a96aac2d60aa8acd3064e5cfbad6"
+            },
+            "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/ii42/models/default/calibration/scoring_profile.json"
+          },
+          {
+            "expected_sha256": "fbb34a7b5d86d283eda50f827f747959d27500a61454e9e56debe35827b2dfec",
+            "installed": {
+              "kind": "file",
+              "sha256": "fbb34a7b5d86d283eda50f827f747959d27500a61454e9e56debe35827b2dfec"
+            },
+            "installed_path": "/opt/homebrew/share/postgresql@18/ii42/models/default/encoder/semantic_runtime.json",
+            "matched": true,
+            "name": "encoder/semantic_runtime.json",
+            "staged": {
+              "kind": "file",
+              "sha256": "fbb34a7b5d86d283eda50f827f747959d27500a61454e9e56debe35827b2dfec"
+            },
+            "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/ii42/models/default/encoder/semantic_runtime.json"
+          },
+          {
+            "expected_sha256": "33465117406b9007673e8ba283f7f1383d9b5094df947481af60eec94ed7d7bd",
+            "installed": {
+              "kind": "file",
+              "sha256": "33465117406b9007673e8ba283f7f1383d9b5094df947481af60eec94ed7d7bd"
+            },
+            "installed_path": "/opt/homebrew/share/postgresql@18/ii42/models/default/encoder/tokenizer.json",
+            "matched": true,
+            "name": "encoder/tokenizer.json",
+            "staged": {
+              "kind": "file",
+              "sha256": "33465117406b9007673e8ba283f7f1383d9b5094df947481af60eec94ed7d7bd"
+            },
+            "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/ii42/models/default/encoder/tokenizer.json"
+          },
+          {
+            "expected_sha256": "37d6615d67cc6d6ca861957eafd9edee2bcec5c5b3301c4acb629bde1925f2cb",
+            "installed": {
+              "kind": "file",
+              "sha256": "37d6615d67cc6d6ca861957eafd9edee2bcec5c5b3301c4acb629bde1925f2cb"
+            },
+            "installed_path": "/opt/homebrew/share/postgresql@18/ii42/models/default/encoder/tokenizer_config.json",
+            "matched": true,
+            "name": "encoder/tokenizer_config.json",
+            "staged": {
+              "kind": "file",
+              "sha256": "37d6615d67cc6d6ca861957eafd9edee2bcec5c5b3301c4acb629bde1925f2cb"
+            },
+            "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/ii42/models/default/encoder/tokenizer_config.json"
+          },
+          {
+            "expected_sha256": "fe36cab26d4f4421ed725e10a2e9ddb7f799449c603a96e7f29b5a3c82a95862",
+            "installed": {
+              "kind": "file",
+              "sha256": "fe36cab26d4f4421ed725e10a2e9ddb7f799449c603a96e7f29b5a3c82a95862"
+            },
+            "installed_path": "/opt/homebrew/share/postgresql@18/ii42/models/default/encoder/merges.txt",
+            "matched": true,
+            "name": "encoder/merges.txt",
+            "staged": {
+              "kind": "file",
+              "sha256": "fe36cab26d4f4421ed725e10a2e9ddb7f799449c603a96e7f29b5a3c82a95862"
+            },
+            "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/ii42/models/default/encoder/merges.txt"
+          },
+          {
+            "expected_sha256": "ed19656ea1707df69134c4af35c8ceda2cc9860bf2c3495026153a133670ab5e",
+            "installed": {
+              "kind": "file",
+              "sha256": "ed19656ea1707df69134c4af35c8ceda2cc9860bf2c3495026153a133670ab5e"
+            },
+            "installed_path": "/opt/homebrew/share/postgresql@18/ii42/models/default/encoder/vocab.json",
+            "matched": true,
+            "name": "encoder/vocab.json",
+            "staged": {
+              "kind": "file",
+              "sha256": "ed19656ea1707df69134c4af35c8ceda2cc9860bf2c3495026153a133670ab5e"
+            },
+            "staged_path": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/ii42/models/default/encoder/vocab.json"
+          }
+        ],
+        "errors": [],
+        "installed_model": "/opt/homebrew/share/postgresql@18/ii42/models/default",
+        "manifest_sha256": "419e3521eff91bdca149d7014dc71a5cd9538d6904854849056f4f327dd30364",
+        "model_id": "ii42_p2_p22_nfcorpus_v2_smoke",
+        "passed": true,
+        "staged_model": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18/opt/homebrew/share/postgresql@18/ii42/models/default"
+      },
+      "package_root": "/Volumes/Betty/Tmp/ii42-cq7-release-399d8801/dist/ii42-v0.2.4-darwin-arm64-pg18",
+      "passed": false,
+      "pg_bin": "/opt/homebrew/Cellar/postgresql@18/18.6/bin",
+      "pg_config": {
+        "pkglibdir": "/opt/homebrew/lib/postgresql@18",
+        "sharedir": "/opt/homebrew/share/postgresql@18",
+        "version": "PostgreSQL 18.6 (Homebrew)"
+      },
+      "source_identity": {
+        "commit": "399d8801b6e79f3115ba839382215bd90e0fe70a",
+        "tree": "clean"
+      }
+    },
+    "stable": true
+  },
+  "passed": false,
+  "pg_bin": "/opt/homebrew/Cellar/postgresql@18/18.6/bin",
+  "source_package_root": "/Volumes/Betty/Tmp/ii42-release-convergence-efc941c2/source-stage",
+  "steps": [],
+  "suite": "ii42_product_maturity"
+}

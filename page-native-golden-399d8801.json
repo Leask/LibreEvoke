@@ -1,0 +1,14 @@
+{
+  "fixture": "tests/fixtures/page_native_golden.json",
+  "manifest_sha256": "419e3521eff91bdca149d7014dc71a5cd9538d6904854849056f4f327dd30364",
+  "passed": true,
+  "runtime_signature": "30b3296dacd2c0d2a4db403cc7eb5836",
+  "schema_version": 1,
+  "surfaces": {
+    "initial": 7,
+    "linked_l0": 7,
+    "mvcc": 4,
+    "predicate": 6,
+    "semantic": 5
+  }
+}
