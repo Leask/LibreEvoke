@@ -60,7 +60,9 @@ This section describes user-visible differences from that baseline.
   fold, complete semantic rows, and reclaim retired pages.
 - Replaced generation-cache-specific controls with one shared runtime and
   residency arena. BM25 can use an exact resident fold or page-native
-  execution; semantic indexes require a positive shared runtime.
+  execution; semantic indexes require a positive shared runtime. Shared
+  resident-fold admission uses the global arena and priority policy rather
+  than the separate per-index relation-page warming budget.
 - Made one relation-owned lifecycle authoritative for both BM25-only and
   semantic-enabled indexes. Routine maintenance no longer needs to rescan or
   re-encode unchanged source rows.
@@ -88,11 +90,14 @@ This section describes user-visible differences from that baseline.
   approximate choices.
 - Added a shared ONNX Runtime 1.29/API 29 execution contract, bounded local
   runtime workers, optional compatible remote accelerators, batch document
-  encoding, and model/runtime identity validation.
+  encoding, and model/runtime identity validation. Build and background
+  semantic-completion batches use the same bounded remote-capable pipeline;
+  the local fallback retains a reserved foreground query lane.
 - Added bounded readiness and inspection surfaces through
   `ii42_index_options(...)`, `ii42_index_status(...)`, and
   `ii42_index_details(...)`, with `ii42_index_audit(...)` reserved for a full
-  integrity walk.
+  integrity walk. Semantic status distinguishes correctness readiness from
+  fast-path and requested-prewarm qualification.
 - Added package-bound qualification for schema placement, source-table
   migration, BM25 and semantic CRUD, two-phase commit, `VACUUM`, restart and
   crash recovery, physical replication, concurrent DDL, runtime ownership,

@@ -10184,11 +10184,12 @@ ii42_runtime_service_enqueue(
 }
 
 static void
-ii42_runtime_service_append_local_chunk_results(
+ii42_runtime_service_append_document_chunk_results(
     StringInfo merged,
     const char *result_json,
     const char *expected_checkout_signature,
     const char *expected_runtime_precision,
+    uint32 expected_result_count,
     bool *first_result
 )
 {
@@ -10203,14 +10204,14 @@ ii42_runtime_service_append_local_chunk_results(
         expected_checkout_signature == NULL ||
         expected_runtime_precision == NULL || first_result == NULL)
     {
-        ereport(ERROR, (errmsg("ii42 local fallback merge is invalid")));
+        ereport(ERROR, (errmsg("ii42 document runtime merge is invalid")));
     }
     result = DatumGetJsonbP(
         DirectFunctionCall1(jsonb_in, CStringGetDatum(result_json))
     );
     if (!JB_ROOT_IS_OBJECT(result))
     {
-        ereport(ERROR, (errmsg("ii42 local runtime response is invalid")));
+        ereport(ERROR, (errmsg("ii42 document runtime response is invalid")));
     }
     checkout_signature = ii42_runtime_jsonb_object_get(
         &result->root,
@@ -10222,7 +10223,7 @@ ii42_runtime_service_append_local_chunk_results(
     {
         ereport(
             ERROR,
-            (errmsg("ii42 local runtime checkout changed during fallback"))
+            (errmsg("ii42 document runtime checkout changed during encoding"))
         );
     }
     pfree(checkout_signature);
@@ -10236,7 +10237,7 @@ ii42_runtime_service_append_local_chunk_results(
     {
         ereport(
             ERROR,
-            (errmsg("ii42 local runtime precision changed during fallback"))
+            (errmsg("ii42 document runtime precision changed during encoding"))
         );
     }
     pfree(runtime_precision);
@@ -10244,10 +10245,24 @@ ii42_runtime_service_append_local_chunk_results(
     if (results_value == NULL || results_value->type != jbvBinary ||
         !JsonContainerIsArray(results_value->val.binary.data))
     {
-        ereport(ERROR, (errmsg("ii42 local runtime response is invalid")));
+        ereport(ERROR, (errmsg("ii42 document runtime response is invalid")));
     }
     results = results_value->val.binary.data;
     result_count = JsonContainerSize(results);
+    if (result_count != expected_result_count)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("ii42 document runtime result count is invalid"),
+                errdetail(
+                    "expected_count=%u result_count=%u",
+                    expected_result_count,
+                    result_count
+                )
+            )
+        );
+    }
     for (uint32 i = 0; i < result_count; i++)
     {
         JsonbValue *item = getIthJsonbValueFromContainer(results, i);
@@ -10256,7 +10271,10 @@ ii42_runtime_service_append_local_chunk_results(
 
         if (item == NULL)
         {
-            ereport(ERROR, (errmsg("ii42 local runtime response is invalid")));
+            ereport(
+                ERROR,
+                (errmsg("ii42 document runtime response is invalid"))
+            );
         }
         item_jsonb = JsonbValueToJsonb(item);
         item_json = DatumGetCString(
@@ -10274,6 +10292,133 @@ ii42_runtime_service_append_local_chunk_results(
     }
     pfree(results_value);
     pfree(result);
+}
+
+static char *
+ii42_runtime_service_wait_document_pipeline(
+    const char *model_path,
+    const char *runtime_precision,
+    const char *const *texts,
+    uint32 batch_count
+)
+{
+    Ii42RuntimeRequestHandle
+        handles[II42_RUNTIME_SERVICE_MAX_PENDING_DOCUMENT_REQUESTS] = {0};
+    uint32 expected_counts[
+        II42_RUNTIME_SERVICE_MAX_PENDING_DOCUMENT_REQUESTS
+    ] = {0};
+    char normalized_precision[II42_RUNTIME_SERVICE_PRECISION_MAX_BYTES];
+    StringInfoData merged;
+    char *checkout_signature;
+    uint32 pipeline_depth;
+    uint32 submitted_offset = 0;
+    uint32 inflight_count = 0;
+    uint32 head = 0;
+    uint32 tail = 0;
+    bool first_result = true;
+
+    if (model_path == NULL || runtime_precision == NULL || texts == NULL ||
+        batch_count == 0 ||
+        batch_count > II42_RUNTIME_SERVICE_MAX_BATCH_SIZE)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 document runtime pipeline input")));
+    }
+    ii42_runtime_precision_normalize(
+        runtime_precision,
+        normalized_precision
+    );
+    checkout_signature =
+        ii42_runtime_accelerator_checkout_signature(model_path);
+    pipeline_depth = Min(
+        ii42_runtime_effective_document_pipeline_depth(),
+        (uint32) II42_RUNTIME_SERVICE_MAX_PENDING_DOCUMENT_REQUESTS
+    );
+    pipeline_depth = Max(pipeline_depth, 1U);
+
+    initStringInfo(&merged);
+    appendStringInfoString(&merged, "{\"checkout_signature\":");
+    ii42_append_json_string(&merged, checkout_signature);
+    appendStringInfoString(&merged, ",\"runtime_precision\":");
+    ii42_append_json_string(&merged, normalized_precision);
+    appendStringInfoString(&merged, ",\"results\":[");
+
+    PG_TRY();
+    {
+        while (submitted_offset < batch_count || inflight_count > 0)
+        {
+            while (submitted_offset < batch_count &&
+                   inflight_count < pipeline_depth)
+            {
+                Ii42RuntimeRequestHandle *handle = &handles[tail];
+                uint32 submitted_count = 0;
+
+                memset(handle, 0, sizeof(*handle));
+                handle->response_slot =
+                    II42_RUNTIME_SERVICE_INVALID_RESPONSE_SLOT;
+                handle->accelerator_fd = -1;
+                ii42_runtime_service_submit_document_prefix_checkout_async(
+                    model_path,
+                    checkout_signature,
+                    normalized_precision,
+                    texts + submitted_offset,
+                    batch_count - submitted_offset,
+                    &submitted_count,
+                    handle
+                );
+                if (submitted_count == 0)
+                {
+                    if (inflight_count == 0)
+                    {
+                        CHECK_FOR_INTERRUPTS();
+                        pg_usleep(1000L);
+                    }
+                    break;
+                }
+                expected_counts[tail] = submitted_count;
+                submitted_offset += submitted_count;
+                inflight_count++;
+                tail = (tail + 1U) %
+                    II42_RUNTIME_SERVICE_MAX_PENDING_DOCUMENT_REQUESTS;
+            }
+
+            if (inflight_count > 0)
+            {
+                Ii42RuntimeRequestHandle *handle = &handles[head];
+                char *chunk_json = NULL;
+
+                chunk_json = ii42_runtime_service_wait_async(handle);
+                ii42_runtime_service_append_document_chunk_results(
+                    &merged,
+                    chunk_json,
+                    checkout_signature,
+                    normalized_precision,
+                    expected_counts[head],
+                    &first_result
+                );
+                pfree(chunk_json);
+                expected_counts[head] = 0;
+                head = (head + 1U) %
+                    II42_RUNTIME_SERVICE_MAX_PENDING_DOCUMENT_REQUESTS;
+                inflight_count--;
+            }
+        }
+    }
+    PG_CATCH();
+    {
+        for (uint32 i = 0;
+             i < II42_RUNTIME_SERVICE_MAX_PENDING_DOCUMENT_REQUESTS;
+             i++)
+        {
+            ii42_runtime_service_cancel_async(&handles[i]);
+        }
+        pfree(checkout_signature);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+
+    appendStringInfoString(&merged, "]}");
+    pfree(checkout_signature);
+    return merged.data;
 }
 
 static char *
@@ -10365,11 +10510,12 @@ ii42_runtime_service_wait_local_document_chunks(
             local_handle.local_runtime_batch_count = chunk_count;
             local_handle.local_runtime_health_active = true;
             chunk_json = ii42_runtime_service_wait_async(&local_handle);
-            ii42_runtime_service_append_local_chunk_results(
+            ii42_runtime_service_append_document_chunk_results(
                 &merged,
                 chunk_json,
                 checkout_signature,
                 runtime_precision,
+                chunk_count,
                 &first_result
             );
         }
@@ -11835,14 +11981,26 @@ ii42_runtime_service_atoms_batch(
         }
         texts[i] = text_to_cstring(DatumGetTextPP(text_datums[i]));
     }
-    result_json = ii42_runtime_service_submit(
-        model_path,
-        runtime_precision,
-        texts,
-        (uint32) text_count,
-        request_kind,
-        true
-    );
+    if (request_kind == II42_RUNTIME_REQUEST_DOCUMENT)
+    {
+        result_json = ii42_runtime_service_wait_document_pipeline(
+            model_path,
+            runtime_precision,
+            texts,
+            (uint32) text_count
+        );
+    }
+    else
+    {
+        result_json = ii42_runtime_service_submit(
+            model_path,
+            runtime_precision,
+            texts,
+            (uint32) text_count,
+            request_kind,
+            true
+        );
+    }
 
     PG_RETURN_DATUM(DirectFunctionCall1(
         jsonb_in,

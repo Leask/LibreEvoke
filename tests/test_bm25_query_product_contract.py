@@ -191,7 +191,7 @@ def test_resident_fold_materialization_has_admission_preflight() -> None:
     assert 'resident_fold_admitted' in prewarm
     assert 'II42_AM_PRELOAD_RESIDENT_FOLD' in prewarm[preflight:materialize]
     assert 'II42_AM_PRELOAD_ADMISSION_ADMISSIBLE' in prewarm
-    assert 'relation_bytes <= (uint64) ii42_prewarm_max_bytes' in prewarm
+    assert 'relation_bytes <= (uint64) ii42_prewarm_max_bytes' not in prewarm
     assert 'ii42_am_resident_fold_materialization_fits(' in prewarm
     lock = prewarm.index('ii42_am_try_resident_build_lock(')
     recheck = prewarm.index(
@@ -225,7 +225,27 @@ def test_resident_fold_materialization_budget_keeps_scratch_headroom() -> None:
 
     assert 'physical_bytes / 8' in budget
     assert 'UINT64_C(8) * 1024 * 1024 * 1024' in budget
-    assert 'relation_bytes <= scratch_bytes / 2' in budget
+    assert 'publication target is already charged' in budget
+    assert 'relation_bytes <= scratch_bytes' in budget
+
+
+def test_semantic_readiness_requires_a_current_fast_path() -> None:
+    sql = (ROOT / 'sql' / 'ii42--0.2.5.sql').read_text(encoding='utf-8')
+    start = sql.index('CREATE FUNCTION ii42_index_status(index_name regclass)')
+    end = sql.index('\nCOMMENT ON FUNCTION ii42_index_status(regclass)', start)
+    status = sql[start:end]
+
+    assert "'query_usable', query_usable" in status
+    assert "'performance_ready', performance_ready" in status
+    assert 'query_ready := query_usable;' in status
+    assert 'query_ready := performance_ready;' not in status
+    assert "'{semantic_accelerator,eligible}'" in status
+    assert "'{shared_preload,resident_fold_current}'" in status
+    assert "'{shared_preload,query_metadata_warm}'" in status
+    assert "'{generation,auto_preload_priority}'" in status
+    assert "THEN 'semantic_completion_pending'" in status
+    assert "THEN 'semantic_accelerator_not_ready'" in status
+    assert "THEN 'query_metadata_not_warm'" in status
 
 
 def test_resident_fold_fill_failure_falls_back_without_aborting() -> None:

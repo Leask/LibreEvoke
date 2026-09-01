@@ -954,8 +954,12 @@ ii42_am_resident_fold_materialization_fits(
     }
     scratch_bytes = physical_bytes - fixed_bytes - safety_headroom;
 
-    /* The decoded snapshot and publication copy coexist while publishing. */
-    return relation_bytes <= scratch_bytes / 2;
+    /*
+     * The publication target is already charged to the fixed shared arena.
+     * Keep one relation-sized private allowance for the decoded source while
+     * the global reservation performs the exact fold-size admission check.
+     */
+    return relation_bytes <= scratch_bytes;
 }
 
 ii42_am_resident_fold_publish_result

@@ -868,6 +868,18 @@ def wait_accelerator_service_count(
 
 
 def run_accelerator_dispatcher_probe(dsn: str, base_url: str) -> None:
+    def metric_successes(
+        status: dict[str, object],
+        url: str,
+    ) -> int:
+        metrics = status.get('accelerator_metrics')
+        if not isinstance(metrics, list):
+            return 0
+        for entry in metrics:
+            if isinstance(entry, dict) and entry.get('url') == url:
+                return int(entry.get('successes', 0))
+        return 0
+
     proxy, thread, proxy_url = accelerator_proxy(base_url)
     config = json.dumps(
         [{'url': proxy_url, 'weight': 16}],
@@ -914,7 +926,8 @@ def run_accelerator_dispatcher_probe(dsn: str, base_url: str) -> None:
                     USING ii42 (body)
                     WITH (
                         sae = true,
-                        consistency = eventual
+                        consistency = eventual,
+                        auto_preload = 1
                     )
                     """
                 )
@@ -932,6 +945,71 @@ def run_accelerator_dispatcher_probe(dsn: str, base_url: str) -> None:
                     raise AssertionError('accelerator index returned no hits')
                 cursor.execute('SELECT ii42_runtime_service_status()')
                 after_status = dict(cursor.fetchone()[0])
+                remote_successes_before_maintenance = metric_successes(
+                    after_status,
+                    proxy_url,
+                )
+                cursor.execute(
+                    """
+                    INSERT INTO accelerator_docs
+                    SELECT value,
+                           'accelerator maintenance document ' || value
+                    FROM pg_catalog.generate_series(97, 192) AS value
+                    """
+                )
+                cursor.execute('SELECT ii42_index_touch_maintenance()')
+
+                deadline = time.monotonic() + 30.0
+                maintenance_status: dict[str, object] = {}
+                maintenance_runtime_status: dict[str, object] = {}
+                while time.monotonic() < deadline:
+                    cursor.execute(
+                        "SELECT ii42_index_status("
+                        "'accelerator_docs_body_idx'::regclass)"
+                    )
+                    maintenance_status = dict(cursor.fetchone()[0])
+                    cursor.execute('SELECT ii42_runtime_service_status()')
+                    maintenance_runtime_status = dict(cursor.fetchone()[0])
+                    completion = maintenance_status.get('generation', {})
+                    if not isinstance(completion, dict):
+                        completion = {}
+                    semantic_completion = completion.get('delta', {})
+                    if not isinstance(semantic_completion, dict):
+                        semantic_completion = {}
+                    semantic_completion = semantic_completion.get(
+                        'semantic_completion',
+                        {},
+                    )
+                    accelerator = completion.get(
+                        'semantic_accelerator',
+                        {},
+                    )
+                    if (
+                        isinstance(semantic_completion, dict)
+                        and semantic_completion.get('converged') is True
+                        and isinstance(accelerator, dict)
+                        and accelerator.get('eligible') is True
+                        and maintenance_status.get('performance_ready') is True
+                        and metric_successes(
+                            maintenance_runtime_status,
+                            proxy_url,
+                        ) > remote_successes_before_maintenance
+                    ):
+                        break
+                    time.sleep(0.05)
+                else:
+                    raise AssertionError(
+                        'background semantic maintenance did not converge '
+                        'through the remote accelerator: '
+                        f'index={maintenance_status}, '
+                        f'runtime={maintenance_runtime_status}'
+                    )
+
+                if maintenance_status.get('performance_ready') is not True:
+                    raise AssertionError(
+                        'semantic accelerator publication did not qualify '
+                        f'the query fast path: {maintenance_status}'
+                    )
         with proxy.request_lock:
             request_count = int(proxy.request_count)
         if request_count <= 0:
@@ -2761,7 +2839,17 @@ def run_completed_response_reservation_probe(
                 cursor.execute('SELECT pg_backend_pid()')
                 backend_pids.append(int(cursor.fetchone()[0]))
 
-        for lane in range(7):
+        initial_status = runtime_status()
+        metrics = initial_status.get('accelerator_metrics')
+        local_capacity = 1
+        if isinstance(metrics, list):
+            for entry in metrics:
+                if isinstance(entry, dict) and entry.get('url') == 'local':
+                    local_capacity = max(1, int(entry.get('capacity', 1)))
+                    break
+        paused_target = min(7, local_capacity)
+
+        for lane in range(paused_target):
             future = executor.submit(
                 encode_document_batch,
                 document_connections[lane],
@@ -2812,12 +2900,12 @@ def run_completed_response_reservation_probe(
                     f'response: lane={lane}, status={status}'
                 )
 
-        eighth = executor.submit(
+        blocked = executor.submit(
             encode_document_batch,
-            document_connections[7],
-            7,
+            document_connections[paused_target],
+            paused_target,
         )
-        futures.append(eighth)
+        futures.append(blocked)
         deadline = time.monotonic() + 1.0
         status = {}
         while time.monotonic() < deadline:
@@ -2829,10 +2917,10 @@ def run_completed_response_reservation_probe(
                     'completed document responses consumed the reserved '
                     f'query slot: {status}'
                 )
-            if eighth.done():
+            if blocked.done():
                 raise AssertionError(
-                    'eighth document bypassed the completed-response '
-                    f'admission limit: {status}'
+                    'document work bypassed the completed-response lane '
+                    f'capacity: {status}'
                 )
             time.sleep(0.005)
 
@@ -2842,7 +2930,7 @@ def run_completed_response_reservation_probe(
                 'SELECT ii42_runtime_service_query_atoms(%s, %s)',
                 (
                     str(model_path),
-                    'query admitted beside seven completed document responses',
+                    'query admitted beside completed document responses',
                 ),
             )
             query_result = cursor.fetchone()[0]
@@ -2861,7 +2949,7 @@ def run_completed_response_reservation_probe(
             future.result(timeout=30)
             for future in futures
         ]
-        if document_results != [True] * 8:
+        if document_results != [True] * len(futures):
             raise AssertionError(
                 'document responses did not drain after reserved query: '
                 f'{document_results}'

@@ -3280,16 +3280,12 @@ BEGIN
                 || 'using the product query or maintenance surface.';
     END IF;
 
-    max_batch_size := LEAST(
-        512,
-        GREATEST(
-            1,
-            COALESCE(
-                NULLIF(current_setting('ii42.runtime_max_batch_size', true), '')::int4,
-                128
-            )
-        )
-    );
+    /*
+     * The C document runtime owns target-specific batching and bounded
+     * concurrency. Keep only the public call-size and transport-byte bounds
+     * here so maintenance can use all configured accelerators.
+     */
+    max_batch_size := 512;
     chunk_start := 1;
     WHILE chunk_start <= input_count LOOP
         chunk_end := chunk_start;
@@ -3585,6 +3581,7 @@ DECLARE
     options jsonb;
     details jsonb;
     generation jsonb;
+    runtime_state jsonb;
     caller_name name;
     relation_kind "char";
     access_method name;
@@ -3596,7 +3593,14 @@ DECLARE
     signature_matches boolean := true;
     index_valid boolean := false;
     index_ready boolean := false;
+    query_usable boolean := false;
     query_ready boolean := false;
+    performance_ready boolean := false;
+    performance_blocker text := 'none';
+    accelerator_ready boolean := false;
+    query_warm_requested boolean := false;
+    query_metadata_warm boolean := false;
+    resident_fold_current boolean := false;
     blocker text := 'none';
 BEGIN
     SELECT
@@ -3691,7 +3695,10 @@ BEGIN
             'index_name', index_name::text,
             'index_type', 'partitioned_ii42_unsupported',
             'sae_enabled', NULL,
+            'query_usable', false,
             'query_ready', false,
+            'performance_ready', false,
+            'performance_blocker', 'partitioned_parent_not_supported',
             'blocker', 'partitioned_parent_not_supported',
             'index_valid', index_valid,
             'index_ready', index_ready,
@@ -3763,7 +3770,7 @@ BEGIN
         AND runtime_signature = generation->>'contract_signature';
 
     IF COALESCE((options->>'sae_enabled')::boolean, false) THEN
-        query_ready := index_valid
+        query_usable := index_valid
             AND index_ready
             AND COALESCE(
                 (options->>'semantic_configuration_ready')::boolean,
@@ -3775,6 +3782,42 @@ BEGIN
                 false
             )
             AND signature_matches;
+
+        BEGIN
+            runtime_state := ii42_index_runtime_state_json(index_name);
+        EXCEPTION WHEN others THEN
+            runtime_state := jsonb_build_object('error', SQLERRM);
+        END;
+        accelerator_ready := COALESCE(
+            (generation#>>'{semantic_accelerator,eligible}')::boolean,
+            false
+        );
+        query_warm_requested := COALESCE(
+            (
+                runtime_state#>>'{generation,auto_preload_priority}'
+            )::int4,
+            0
+        ) > 0;
+        query_metadata_warm := COALESCE(
+            (
+                runtime_state#>>'{shared_preload,query_metadata_warm}'
+            )::boolean,
+            false
+        );
+        resident_fold_current := COALESCE(
+            (
+                runtime_state#>>'{shared_preload,resident_fold_current}'
+            )::boolean,
+            false
+        );
+        performance_ready := query_usable
+            AND (accelerator_ready OR resident_fold_current)
+            AND (
+                NOT query_warm_requested
+                OR resident_fold_current
+                OR query_metadata_warm
+            );
+        query_ready := query_usable;
 
         blocker := CASE
             WHEN NOT COALESCE(
@@ -3793,14 +3836,31 @@ BEGIN
                 THEN 'unified_posting_not_ready'
             WHEN NOT signature_matches
                 THEN 'runtime_generation_mismatch'
-            WHEN NOT query_ready THEN 'semantic_index_not_ready'
+            WHEN NOT query_usable THEN 'semantic_index_not_ready'
+            ELSE 'none'
+        END;
+        performance_blocker := CASE
+            WHEN NOT query_usable THEN blocker
+            WHEN NOT COALESCE(
+                (generation#>>'{delta,semantic_completion,converged}')::boolean,
+                false
+            )
+                THEN 'semantic_completion_pending'
+            WHEN NOT accelerator_ready AND NOT resident_fold_current
+                THEN 'semantic_accelerator_not_ready'
+            WHEN query_warm_requested
+                AND NOT resident_fold_current
+                AND NOT query_metadata_warm
+                THEN 'query_metadata_not_warm'
             ELSE 'none'
         END;
     ELSE
-        query_ready := index_valid
+        query_usable := index_valid
             AND index_ready
             AND COALESCE((generation->>'valid')::boolean, false)
             AND signature_matches;
+        query_ready := query_usable;
+        performance_ready := query_usable;
         blocker := CASE
             WHEN runtime_signature_error IS NOT NULL
                 THEN 'generation_contract_unavailable'
@@ -3813,6 +3873,7 @@ BEGIN
                 THEN 'runtime_generation_mismatch'
             ELSE 'none'
         END;
+        performance_blocker := blocker;
     END IF;
 
     RETURN jsonb_build_object(
@@ -3823,7 +3884,10 @@ BEGIN
             (options->>'sae_enabled')::boolean,
             false
         ),
+        'query_usable', query_usable,
         'query_ready', query_ready,
+        'performance_ready', performance_ready,
+        'performance_blocker', performance_blocker,
         'blocker', blocker,
         'index_valid', index_valid,
         'index_ready', index_ready,

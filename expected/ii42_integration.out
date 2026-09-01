@@ -3780,7 +3780,7 @@ COPY (
         'bm25_it.docs_ids_auto_threshold_update_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_threshold_update_bm25_idx,integer[],4,139264,17,f,realtime,1,1,0,1,128)
+(docs_ids_auto_threshold_update_bm25_idx,integer[],3,196608,24,f,realtime,1,1,1,2,240)
 SELECT d.id, round(h.score::numeric, 6)::text AS score
 FROM public.ii42_query_ids(
     'bm25_it.docs_ids_auto_threshold_update_bm25_idx'::regclass,
@@ -3792,8 +3792,8 @@ JOIN bm25_it.docs_ids_auto_threshold_update d ON d.ctid = h.ctid
 ORDER BY h.score DESC, d.id;
  id |  score   
 ----+----------
-  1 | 3.833350
-  3 | 1.838130
+  1 | 3.788590
+  3 | 2.010860
 (2 rows)
 
 COPY (
@@ -3801,7 +3801,7 @@ COPY (
         'bm25_it.docs_ids_auto_threshold_update_bm25_idx'::regclass
     )
 ) TO STDOUT;
-(docs_ids_auto_threshold_update_bm25_idx,integer[],4,139264,17,f,realtime,1,1,0,1,128)
+(docs_ids_auto_threshold_update_bm25_idx,integer[],3,196608,24,f,realtime,1,1,1,2,240)
 CREATE TABLE docs_ids_auto_threshold_bytes (
     id int primary key,
     token_ids int4[] not null

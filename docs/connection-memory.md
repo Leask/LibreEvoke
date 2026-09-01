@@ -124,12 +124,14 @@ the readable root and reports a blocker rather than forcing swap.
 ## Prewarming
 
 A converged index selected by `auto_preload > 0`, or explicitly preloaded, uses
-an exact-root resident fold only when its source relation fits both
-`ii42.shared_runtime_size` and the per-index `ii42.prewarm_max_bytes` work
-budget. BM25 and SAE use the same format and scorer. Larger indexes record a
+an exact-root resident fold when its source relation fits the global
+`ii42.shared_runtime_size` arena, the priority-aware arena admission policy,
+and host materialization headroom. `ii42.prewarm_max_bytes` does not cap shared
+residency; it bounds only relation-page warming work. BM25 and SAE use the same
+format and scorer. Indexes not admitted to the shared arena record a
 checked-root marker and warm relation pages through PostgreSQL shared buffers.
-They use a bounded roots-and-payload pass so startup cannot materialize an
-index-sized backend snapshot or cycle the entire shared-buffer cache.
+They use a bounded roots-and-payload pass so startup cannot cycle the entire
+shared-buffer cache.
 It may also warm an exact term-local HOT_FOLD.
 
 ```sql

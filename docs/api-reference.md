@@ -235,7 +235,16 @@ ii42_index_details(index_name regclass) RETURNS TABLE (
   The packed semantic authority always uses 64-document blocks; precision is
   selectable per index, but block geometry is not.
 - `ii42_index_status(...)` is the application readiness surface. Check
-  `query_ready` and `blocker` rather than interpreting internal counters. Its
+  `query_ready` and `blocker` rather than interpreting internal counters.
+  `query_usable` and `query_ready` mean the exact fallback remains correct.
+  For semantic indexes, `performance_ready` additionally requires either a
+  current semantic accelerator or a current exact-root resident fold. This
+  keeps the established query-readiness contract while preventing a
+  relation-sized semantic fallback from passing performance qualification.
+  `performance_blocker` identifies pending semantic completion or accelerator
+  publication. If `auto_preload > 0`, it also reports
+  `query_metadata_not_warm` until accelerator metadata is warm or an exact
+  resident fold is current. Its
   generation projection is bounded to root metadata even on relation-sized
   indexes; `diagnostics_complete=false` and null reachability/reclaim fields
   mean that no full storage walk was requested. A semantic accelerator reports

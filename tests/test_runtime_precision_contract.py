@@ -799,6 +799,37 @@ def test_sql_product_path_passes_index_precision_explicitly() -> None:
     )
 
 
+def test_document_batch_uses_accelerated_bounded_pipeline() -> None:
+    semantic_c = read_text('src/ii42_semantic.c')
+    sql = current_sql()
+    start = semantic_c.index(
+        '\nii42_runtime_service_wait_document_pipeline('
+    )
+    end = semantic_c.index(
+        '\nstatic char *\nii42_runtime_service_wait_local_document_chunks(',
+        start,
+    )
+    pipeline = semantic_c[start:end]
+    sql_start = sql.index(
+        'CREATE FUNCTION ii42_encode_document_batch_internal('
+    )
+    sql_end = sql.index(
+        '\nCOMMENT ON FUNCTION ii42_encode_document_batch_internal(',
+        sql_start,
+    )
+    batch_encoder = sql[sql_start:sql_end]
+
+    assert 'ii42_runtime_effective_document_pipeline_depth()' in pipeline
+    assert (
+        'ii42_runtime_service_submit_document_prefix_checkout_async('
+        in pipeline
+    )
+    assert 'ii42_runtime_service_wait_async(handle)' in pipeline
+    assert 'expected_counts[head]' in pipeline
+    assert 'max_batch_size := 512;' in batch_encoder
+    assert "current_setting('ii42.runtime_max_batch_size'" not in batch_encoder
+
+
 def test_runtime_queue_session_and_response_are_precision_keyed() -> None:
     semantic_c = read_text('src/ii42_semantic.c')
     header = read_text('src/ii42_runtime_service.h')
