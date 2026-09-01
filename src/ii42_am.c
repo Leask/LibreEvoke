@@ -176,6 +176,7 @@ void _PG_fini(void);
 #define II42_AM_MIN_MAINTENANCE_TIMER_INTERVAL_MS 1000
 #define II42_AM_MIN_PRELOAD_TIMER_INTERVAL_MS 1000
 #define II42_AM_DEFAULT_MAINTENANCE_WORKER_LIMIT 1
+#define II42_AM_PRELOAD_ACTIONS_PER_WORKER 256
 #define II42_AM_DEFAULT_REBUILD_MEMORY_BUDGET_MB 32768
 #define II42_AM_SEGMENT_COMPACTION_MAX_INPUT_BYTES \
     (UINT64_C(64) * 1024 * 1024)
@@ -475,7 +476,8 @@ typedef enum ii42_am_auto_preload_attempt
 {
     II42_AM_AUTO_PRELOAD_NONE = 0,
     II42_AM_AUTO_PRELOAD_DONE,
-    II42_AM_AUTO_PRELOAD_BUSY
+    II42_AM_AUTO_PRELOAD_BUSY,
+    II42_AM_AUTO_PRELOAD_DEFERRED_TO_MAINTENANCE
 } ii42_am_auto_preload_attempt;
 
 typedef struct ii42_am_semantic_atom_pair
@@ -1310,6 +1312,10 @@ static void ii42_am_require_segment_runtime_contract(
     Relation indexRelation,
     const ii42_segment_storage_snapshot *snapshot
 );
+static void ii42_am_require_segment_runtime_contract_bounded_snapshot(
+    Relation indexRelation,
+    const ii42_segment_storage_snapshot *snapshot
+);
 static void ii42_am_require_segment_manifest_runtime_contract(
     Relation indexRelation,
     const ii42_segment_manifest *manifest
@@ -1432,7 +1438,16 @@ static int ii42_am_preload_timer_interval(void);
 static bool ii42_am_try_maintenance_worker_slot(int *slot_out);
 static void ii42_am_release_maintenance_worker_slot(int slot);
 static bool ii42_am_maintenance_catalog_is_current(void);
-static int ii42_am_maintenance_worker_due_indexes(void);
+static bool ii42_am_select_auto_preload_index(
+    Oid *index_oid_out,
+    bool *busy_out
+);
+static bool ii42_am_select_maintenance_index(
+    ii42_am_maintenance_candidate *candidate_out
+);
+static int ii42_am_execute_maintenance_candidate(
+    const ii42_am_maintenance_candidate *candidate
+);
 static bool ii42_am_maintenance_result_counts(text *result);
 static bool ii42_am_maintenance_result_defers_to_reconcile(text *result);
 static void ii42_am_append_convergent_l0_upsert(
@@ -2241,7 +2256,14 @@ ii42_am_prewarm_unified_generation(
                     &root,
                     &snapshot
                 );
-                ii42_am_require_segment_runtime_contract(
+                /*
+                 * Runtime-contract hashing performs bounded SPI catalog and
+                 * manifest validation. Worker actions deliberately have no
+                 * outer snapshot, so give only this metadata check a local
+                 * snapshot. The relation-sized fold load and publication
+                 * below must remain outside any MVCC visibility horizon.
+                 */
+                ii42_am_require_segment_runtime_contract_bounded_snapshot(
                     indexRelation,
                     &snapshot
                 );
@@ -19649,6 +19671,38 @@ ii42_am_require_segment_runtime_contract(
 }
 
 static void
+ii42_am_require_segment_runtime_contract_bounded_snapshot(
+    Relation indexRelation,
+    const ii42_segment_storage_snapshot *snapshot
+)
+{
+    volatile bool pushed_snapshot = false;
+
+    PG_TRY();
+    {
+        if (!ActiveSnapshotSet())
+        {
+            PushActiveSnapshot(GetLatestSnapshot());
+            pushed_snapshot = true;
+        }
+        ii42_am_require_segment_runtime_contract(indexRelation, snapshot);
+        if (pushed_snapshot)
+        {
+            PopActiveSnapshot();
+            pushed_snapshot = false;
+        }
+    }
+    PG_FINALLY();
+    {
+        if (pushed_snapshot)
+        {
+            PopActiveSnapshot();
+        }
+    }
+    PG_END_TRY();
+}
+
+static void
 ii42_am_require_exact_bm25_index_at_meta(
     Relation indexRelation,
     const ii42_am_meta_page *meta
@@ -22995,6 +23049,15 @@ ii42_am_complete_convergent_semantic(
 
         if (cleanup->row_count > 0)
         {
+            /*
+             * The internal SQL encoder needs an outer snapshot, but model
+             * inference is bounded to one semantic-completion batch here.
+             * Keep this local so accelerator, fold, compaction, preload, and
+             * other potentially relation-sized maintenance never retain an
+             * MVCC horizon for their whole action transaction.
+             */
+            PushActiveSnapshot(GetLatestSnapshot());
+            cleanup->snapshot_pushed = true;
             ii42_am_compile_convergent_semantic_batch_isolated(
                 indexRelation,
                 cleanup->rows,
@@ -23003,6 +23066,8 @@ ii42_am_complete_convergent_semantic(
                 cleanup->manifest.vocab_size,
                 &cleanup->isolation
             );
+            PopActiveSnapshot();
+            cleanup->snapshot_pushed = false;
             /*
              * Inference can be slow enough for UPDATE/DELETE/HOT to replace
              * the source tuple. Keep model work outside any write-blocking
@@ -42943,6 +43008,8 @@ ii42_am_try_auto_preload_index_oid(Oid index_oid)
                     index_oid,
                     II42_AM_WORK_HINT_MAINTENANCE
                 );
+                attempt =
+                    II42_AM_AUTO_PRELOAD_DEFERRED_TO_MAINTENANCE;
             }
             else
             {
@@ -42977,8 +43044,8 @@ auto_preload_done:
     return attempt;
 }
 
-static int
-ii42_am_auto_preload_due_indexes(void)
+static bool
+ii42_am_select_auto_preload_index(Oid *index_oid_out, bool *busy_out)
 {
     struct ii42_am_preload_reconcile_cleanup
     {
@@ -42986,8 +43053,6 @@ ii42_am_auto_preload_due_indexes(void)
     } *cleanup;
     int ret;
     uint64 i;
-    int preloaded = 0;
-    bool busy = false;
     bool reconcile;
     volatile bool reconcile_completed = false;
     Oid *hint_oids = NULL;
@@ -42996,10 +43061,19 @@ ii42_am_auto_preload_due_indexes(void)
     volatile bool spi_connected = false;
     TimestampTz reconcile_started_at = 0;
     uint64 reconcile_rows = 0;
+    Oid selected_index_oid = InvalidOid;
+    bool busy = false;
+
+    if (index_oid_out == NULL || busy_out == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 auto-preload selection")));
+    }
+    *index_oid_out = InvalidOid;
+    *busy_out = false;
 
     if (!ii42_am_preload_cache_available())
     {
-        return 0;
+        return false;
     }
     hint_oids = ii42_am_work_hint_consume(
         II42_AM_WORK_HINT_PRELOAD,
@@ -43010,7 +43084,7 @@ ii42_am_auto_preload_due_indexes(void)
     );
     if (hint_count == 0 && !reconcile)
     {
-        return 0;
+        return false;
     }
 
     cleanup = palloc0(sizeof(*cleanup));
@@ -43108,21 +43182,21 @@ ii42_am_auto_preload_due_indexes(void)
         foreach (cell, cleanup->candidate_oids)
         {
             Oid index_oid = lfirst_oid(cell);
-            ii42_am_auto_preload_attempt attempt;
 
-            attempt = ii42_am_try_auto_preload_index_oid(index_oid);
-            if (attempt == II42_AM_AUTO_PRELOAD_DONE)
+            if (!OidIsValid(selected_index_oid))
             {
-                preloaded++;
-            }
-            if (attempt == II42_AM_AUTO_PRELOAD_BUSY)
-            {
+                if (ii42_am_try_session_maintenance_lock(index_oid))
+                {
+                    selected_index_oid = index_oid;
+                    *index_oid_out = index_oid;
+                    continue;
+                }
                 busy = true;
-                ii42_am_work_hint_mark(
-                    index_oid,
-                    II42_AM_WORK_HINT_PRELOAD
-                );
             }
+            ii42_am_work_hint_mark(
+                index_oid,
+                II42_AM_WORK_HINT_PRELOAD
+            );
         }
     }
     PG_CATCH();
@@ -43153,15 +43227,15 @@ ii42_am_auto_preload_due_indexes(void)
     }
     list_free(cleanup->candidate_oids);
     pfree(cleanup);
-    if (preloaded == 0 && busy)
-    {
-        return -1;
-    }
-    return preloaded;
+    *index_oid_out = selected_index_oid;
+    *busy_out = busy;
+    return OidIsValid(selected_index_oid);
 }
 
-static int
-ii42_am_maintenance_worker_due_indexes(void)
+static bool
+ii42_am_select_maintenance_index(
+    ii42_am_maintenance_candidate *candidate_out
+)
 {
     struct ii42_am_maintenance_reconcile_cleanup
     {
@@ -43169,7 +43243,6 @@ ii42_am_maintenance_worker_due_indexes(void)
     } *cleanup;
     int ret;
     uint64 i;
-    int maintained = 0;
     bool reconcile;
     volatile bool reconcile_completed = false;
     ii42_am_work_hint_token *hint_tokens = NULL;
@@ -43183,6 +43256,13 @@ ii42_am_maintenance_worker_due_indexes(void)
     uint64 reconcile_rows = 0;
     Oid fairness_cursor;
 
+    if (candidate_out == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 maintenance selection")));
+    }
+    memset(candidate_out, 0, sizeof(*candidate_out));
+    candidate_out->index_oid = InvalidOid;
+
     hint_tokens = ii42_am_work_hint_snapshot(
         II42_AM_WORK_HINT_MAINTENANCE,
         &hint_count
@@ -43192,7 +43272,7 @@ ii42_am_maintenance_worker_due_indexes(void)
     );
     if (hint_count == 0 && !reconcile)
     {
-        return 0;
+        return false;
     }
 
     cleanup = palloc0(sizeof(*cleanup));
@@ -43398,68 +43478,26 @@ ii42_am_maintenance_worker_due_indexes(void)
         {
             pfree(candidates);
         }
-        return 0;
+        return false;
     }
     ii42_am_note_maintenance_cycle();
 
     for (i = 0; i < candidate_len; i++)
     {
-        Oid index_oid = candidates[i].index_oid;
-        text *result;
-        bool counted;
-        bool deferred_to_reconcile;
-
-        result = ii42_am_try_maintain_index_oid(index_oid);
-        counted = ii42_am_maintenance_result_counts(result);
-        deferred_to_reconcile =
-            ii42_am_maintenance_result_defers_to_reconcile(result);
-        if (counted)
+        if (!OidIsValid(candidate_out->index_oid) &&
+            ii42_am_try_session_maintenance_lock(
+                candidates[i].index_oid
+            ))
         {
-            maintained++;
-            ii42_am_note_maintenance_service(index_oid);
-            if (candidates[i].hinted)
-            {
-                ii42_am_work_hint_clear_if_unchanged(
-                    index_oid,
-                    II42_AM_WORK_HINT_MAINTENANCE,
-                    candidates[i].hint_sequence
-                );
-            }
+            *candidate_out = candidates[i];
+            continue;
         }
-        else if (deferred_to_reconcile && candidates[i].hinted)
+        if (!candidates[i].hinted)
         {
-            /*
-             * The index remains exact and queryable. Avoid relaunching the
-             * same memory-blocked optional build from a sticky hint; normal
-             * catalog reconciliation will reconsider it later.
-             */
-            ii42_am_work_hint_clear_if_unchanged(
-                index_oid,
-                II42_AM_WORK_HINT_MAINTENANCE,
-                candidates[i].hint_sequence
+            ii42_am_work_hint_mark(
+                candidates[i].index_oid,
+                II42_AM_WORK_HINT_MAINTENANCE
             );
-        }
-        if (result != NULL)
-        {
-            pfree(result);
-        }
-        if (maintained > 0)
-        {
-            size_t remaining;
-
-            for (remaining = (size_t) i + 1;
-                 remaining < candidate_len;
-                 remaining++)
-            {
-                if (!candidates[remaining].hinted)
-                {
-                    ii42_am_work_hint_mark(
-                        candidates[remaining].index_oid,
-                        II42_AM_WORK_HINT_MAINTENANCE
-                    );
-                }
-            }
-            break;
         }
     }
 
@@ -43467,11 +43505,63 @@ ii42_am_maintenance_worker_due_indexes(void)
     {
         pfree(candidates);
     }
-    if (maintained == 0)
+    return OidIsValid(candidate_out->index_oid);
+}
+
+static int
+ii42_am_execute_maintenance_candidate(
+    const ii42_am_maintenance_candidate *candidate
+)
+{
+    text *result;
+    bool counted;
+    bool deferred_to_reconcile;
+
+    if (candidate == NULL || !OidIsValid(candidate->index_oid))
     {
         return 0;
     }
-    return maintained;
+    result = ii42_am_try_maintain_index_oid(candidate->index_oid);
+    counted = ii42_am_maintenance_result_counts(result);
+    deferred_to_reconcile =
+        ii42_am_maintenance_result_defers_to_reconcile(result);
+    if (counted)
+    {
+        ii42_am_note_maintenance_service(candidate->index_oid);
+        if (candidate->hinted)
+        {
+            ii42_am_work_hint_clear_if_unchanged(
+                candidate->index_oid,
+                II42_AM_WORK_HINT_MAINTENANCE,
+                candidate->hint_sequence
+            );
+        }
+    }
+    else if (deferred_to_reconcile && candidate->hinted)
+    {
+        /*
+         * The index remains exact and queryable. Avoid relaunching the same
+         * memory-blocked optional build from a sticky hint; normal catalog
+         * reconciliation will reconsider it later.
+         */
+        ii42_am_work_hint_clear_if_unchanged(
+            candidate->index_oid,
+            II42_AM_WORK_HINT_MAINTENANCE,
+            candidate->hint_sequence
+        );
+    }
+    else if (!candidate->hinted)
+    {
+        ii42_am_work_hint_mark(
+            candidate->index_oid,
+            II42_AM_WORK_HINT_MAINTENANCE
+        );
+    }
+    if (result != NULL)
+    {
+        pfree(result);
+    }
+    return counted ? 1 : 0;
 }
 
 static bool
@@ -43528,6 +43618,9 @@ ii42_maintenance_worker_main(Datum main_arg)
     struct ii42_am_maintenance_worker_cleanup
     {
         int worker_slot;
+        Oid reserved_index_oid;
+        bool selected_preload;
+        ii42_am_maintenance_candidate selected_maintenance;
     } *cleanup;
     ii42_am_bgworker_args args;
     volatile bool pushed_snapshot = false;
@@ -43560,10 +43653,14 @@ ii42_maintenance_worker_main(Datum main_arg)
     ii42_am_scheduler_process_initialize();
     cleanup = palloc0(sizeof(*cleanup));
     cleanup->worker_slot = -1;
+    cleanup->reserved_index_oid = InvalidOid;
+    cleanup->selected_maintenance.index_oid = InvalidOid;
 
     PG_TRY();
     {
         bool catalog_current;
+        bool preload_serviced = false;
+        int preload_actions = 0;
 
         StartTransactionCommand();
         transaction_started = true;
@@ -43591,45 +43688,133 @@ ii42_maintenance_worker_main(Datum main_arg)
             ii42_am_scheduler_process_note_started();
             counted_active = true;
             ii42_am_scheduler_process_release_worker_launch();
-            PushActiveSnapshot(GetTransactionSnapshot());
-            pushed_snapshot = true;
             ii42_init_reloptions();
-            /*
-             * Auto-preload uses the same bounded worker pool as maintenance
-             * but drains every due marked index in priority order. Per-index
-             * maintenance locks let concurrent workers skip an already claimed
-             * preload candidate and warm a different marked index instead. If
-             * all preload work is already claimed, the worker waits for the
-             * next cycle instead of starting maintenance, keeping startup
-             * warmup ahead of rebuild catch-up.
-             */
-            {
-                int preload_result;
+            CommitTransactionCommand();
+            transaction_started = false;
 
+            for (;;)
+            {
+                bool preload_busy = false;
+                bool selected_maintenance = false;
+                bool preload_deferred_to_maintenance = false;
+
+                cleanup->selected_preload = false;
+                cleanup->reserved_index_oid = InvalidOid;
+                memset(
+                    &cleanup->selected_maintenance,
+                    0,
+                    sizeof(cleanup->selected_maintenance)
+                );
+                cleanup->selected_maintenance.index_oid = InvalidOid;
+
+                /*
+                 * Discovery owns a short MVCC snapshot. A session-level
+                 * index lock reserves one selected root across the following
+                 * commit, so the potentially long action can run in a new
+                 * transaction without retaining a heap visibility horizon.
+                 */
+                StartTransactionCommand();
+                transaction_started = true;
+                PushActiveSnapshot(GetTransactionSnapshot());
+                pushed_snapshot = true;
                 ii42_am_scheduler_process_set_phase(
                     II42_AM_SCHEDULER_WORKER_PRELOAD
                 );
-                preload_result = ii42_am_auto_preload_due_indexes();
-                if (preload_result == 0 &&
-                    args.allow_maintenance &&
+                cleanup->selected_preload =
+                    ii42_am_select_auto_preload_index(
+                        &cleanup->reserved_index_oid,
+                        &preload_busy
+                    );
+                if (!cleanup->selected_preload && !preload_busy &&
+                    !preload_serviced && args.allow_maintenance &&
                     !RecoveryInProgress())
                 {
                     ii42_am_scheduler_process_set_phase(
                         II42_AM_SCHEDULER_WORKER_MAINTENANCE
                     );
-                    (void) ii42_am_maintenance_worker_due_indexes();
+                    selected_maintenance =
+                        ii42_am_select_maintenance_index(
+                            &cleanup->selected_maintenance
+                        );
+                    if (selected_maintenance)
+                    {
+                        cleanup->reserved_index_oid =
+                            cleanup->selected_maintenance.index_oid;
+                    }
                 }
+                PopActiveSnapshot();
+                pushed_snapshot = false;
+                CommitTransactionCommand();
+                transaction_started = false;
+
+                if (!cleanup->selected_preload && !selected_maintenance)
+                {
+                    break;
+                }
+
+                StartTransactionCommand();
+                transaction_started = true;
+                if (cleanup->selected_preload)
+                {
+                    ii42_am_auto_preload_attempt attempt;
+
+                    attempt = ii42_am_try_auto_preload_index_oid(
+                        cleanup->reserved_index_oid
+                    );
+                    if (attempt == II42_AM_AUTO_PRELOAD_BUSY)
+                    {
+                        ii42_am_work_hint_mark(
+                            cleanup->reserved_index_oid,
+                            II42_AM_WORK_HINT_PRELOAD
+                        );
+                    }
+                    else if (attempt ==
+                        II42_AM_AUTO_PRELOAD_DEFERRED_TO_MAINTENANCE)
+                    {
+                        ii42_am_maintenance_candidate candidate = {0};
+
+                        candidate.index_oid =
+                            cleanup->reserved_index_oid;
+                        (void) ii42_am_execute_maintenance_candidate(
+                            &candidate
+                        );
+                        preload_deferred_to_maintenance = true;
+                    }
+                }
+                else
+                {
+                    (void) ii42_am_execute_maintenance_candidate(
+                        &cleanup->selected_maintenance
+                    );
+                }
+                CommitTransactionCommand();
+                transaction_started = false;
+                ii42_am_session_maintenance_unlock(
+                    cleanup->reserved_index_oid
+                );
+                cleanup->reserved_index_oid = InvalidOid;
+
+                if (preload_deferred_to_maintenance)
+                {
+                    break;
+                }
+
+                if (cleanup->selected_preload)
+                {
+                    preload_serviced = true;
+                    preload_actions++;
+                    if (preload_actions <
+                        II42_AM_PRELOAD_ACTIONS_PER_WORKER)
+                    {
+                        continue;
+                    }
+                }
+                break;
             }
-            PopActiveSnapshot();
-            pushed_snapshot = false;
             ii42_am_scheduler_process_note_finished();
             counted_active = false;
-            ii42_am_release_maintenance_worker_slot(
-                cleanup->worker_slot
-            );
+            ii42_am_release_maintenance_worker_slot(cleanup->worker_slot);
             slot_acquired = false;
-            CommitTransactionCommand();
-            transaction_started = false;
         }
     }
     PG_CATCH();
@@ -43639,6 +43824,17 @@ ii42_maintenance_worker_main(Datum main_arg)
         if (pushed_snapshot)
         {
             PopActiveSnapshot();
+        }
+        if (transaction_started)
+        {
+            AbortCurrentTransaction();
+        }
+        if (OidIsValid(cleanup->reserved_index_oid))
+        {
+            ii42_am_session_maintenance_unlock(
+                cleanup->reserved_index_oid
+            );
+            cleanup->reserved_index_oid = InvalidOid;
         }
         if (counted_active)
         {
@@ -43651,10 +43847,6 @@ ii42_maintenance_worker_main(Datum main_arg)
             );
         }
         ii42_am_scheduler_process_release_worker_launch();
-        if (transaction_started)
-        {
-            AbortCurrentTransaction();
-        }
     }
     PG_END_TRY();
     pfree(cleanup);

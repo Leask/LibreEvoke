@@ -37,6 +37,29 @@ Current benchmark-backed presets:
 | `heavy_insert_skew` | threshold `1000`, bytes `40000` |
 | `longrun_mixed_churn` | threshold `1000`, bytes `50000`, churn ratio `0.09` |
 
+## Worker Isolation
+
+Background maintenance is independent of foreground query execution, but it
+still shares host CPU, memory bandwidth, and storage I/O. Size
+`ii42.maintenance_worker_limit` and the maintenance memory budget from measured
+headroom rather than assuming that background work has no resource cost.
+
+Each worker discovers candidates under a short catalog snapshot, reserves one
+index with a session-level maintenance lock, commits the discovery transaction,
+and executes each bounded action in a new transaction. A worker may drain a
+capped batch of proactive preload roots; ordinary maintenance still selects one
+root per service cycle. Relation-sized preload,
+semantic-accelerator publication, fold, compaction, and reclamation work does
+not retain an MVCC snapshot and therefore does not hold back database-wide
+VACUUM. Eventual semantic completion uses an MVCC snapshot only while encoding
+one bounded completion batch, then releases it before another worker action can
+be selected.
+
+The per-index maintenance lock serializes root publication without taking a
+query-blocking relation fence for the complete build. The long immutable COW
+closure is prepared first; only the final root swap is published under the
+relation fence.
+
 ## Important Caveat
 
 These are benchmark-backed local recommendations, not universal best

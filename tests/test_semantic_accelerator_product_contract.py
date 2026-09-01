@@ -463,7 +463,10 @@ def test_preload_prioritizes_current_filter_pruning_metadata() -> None:
 
 def test_stale_accelerator_is_republished_before_preload() -> None:
     start = AM.index('\nii42_am_try_auto_preload_index_oid(')
-    end = AM.index('\nstatic int\nii42_am_auto_preload_due_indexes(', start)
+    end = AM.index(
+        '\nstatic bool\nii42_am_select_auto_preload_index(',
+        start,
+    )
     worker = AM[start:end]
 
     due = worker.index('ii42_am_convergent_accelerator_due(')
@@ -471,6 +474,57 @@ def test_stale_accelerator_is_republished_before_preload() -> None:
     prewarm = worker.index('ii42_am_prewarm_unified_generation(', due)
 
     assert due < maintenance_hint < prewarm
+
+
+def test_preload_hands_stale_accelerator_to_maintenance() -> None:
+    auto_preload_start = AM.index(
+        '\nii42_am_try_auto_preload_index_oid('
+    )
+    auto_preload_end = AM.index(
+        '\nstatic bool\nii42_am_select_auto_preload_index(',
+        auto_preload_start,
+    )
+    auto_preload = AM[auto_preload_start:auto_preload_end]
+    worker_start = AM.index('\nii42_maintenance_worker_main(')
+    worker = AM[worker_start:]
+
+    handoff = 'II42_AM_AUTO_PRELOAD_DEFERRED_TO_MAINTENANCE'
+    assert handoff in auto_preload
+    assert handoff in worker
+    assert 'ii42_am_execute_maintenance_candidate(' in worker
+    assert 'if (preload_deferred_to_maintenance)' in worker
+
+
+def test_resident_preload_limits_runtime_contract_snapshot() -> None:
+    helper_start = AM.index(
+        '\nii42_am_require_segment_runtime_contract_bounded_snapshot('
+    )
+    helper_end = AM.index(
+        '\nstatic void\nii42_am_require_exact_bm25_index_at_meta(',
+        helper_start,
+    )
+    helper = AM[helper_start:helper_end]
+    preload_start = AM.index(
+        '\nii42_am_prewarm_unified_generation('
+    )
+    preload_end = AM.index(
+        '\nstatic bool\nii42_am_read_unified_warm_marker(',
+        preload_start,
+    )
+    preload = AM[preload_start:preload_end]
+
+    assert 'if (!ActiveSnapshotSet())' in helper
+    assert 'PushActiveSnapshot(GetLatestSnapshot())' in helper
+    assert helper.count('PopActiveSnapshot()') == 2
+    contract = preload.index(
+        'ii42_am_require_segment_runtime_contract_bounded_snapshot('
+    )
+    materialize = preload.index(
+        'ii42_am_rebuild_document_tie_break_order(',
+        contract,
+    )
+    publish = preload.index('ii42_am_resident_fold_publish(', materialize)
+    assert contract < materialize < publish
 
 
 def test_stale_derived_accelerator_does_not_block_exact_query_or_republish(
@@ -502,10 +556,13 @@ def test_stale_derived_accelerator_does_not_block_exact_query_or_republish(
 
 def test_standby_preload_skips_unlogged_indexes() -> None:
     start = AM.index('\nii42_am_try_auto_preload_index_oid(')
-    end = AM.index('\nstatic int\nii42_am_auto_preload_due_indexes(', start)
+    end = AM.index(
+        '\nstatic bool\nii42_am_select_auto_preload_index(',
+        start,
+    )
     worker = AM[start:end]
     catalog = AM[end:AM.index(
-        '\nstatic int\nii42_am_maintenance_worker_due_indexes(',
+        '\nstatic bool\nii42_am_select_maintenance_index(',
         end,
     )]
 
@@ -727,6 +784,35 @@ def test_scope_publication_has_exact_memory_admission() -> None:
         '"reason=accelerator_scope_memory_budget"',
     ):
         assert required in AM
+
+
+def test_accelerator_build_does_not_retain_an_mvcc_horizon() -> None:
+    accelerator = (
+        ROOT / 'src' / 'ii42_am_accelerator.c'
+    ).read_text(encoding='utf-8')
+    source_start = accelerator.index(
+        '\nii42_am_accelerator_source_build_query_context('
+    )
+    source_end = accelerator.index(
+        '\nstatic ii42_status\nii42_am_accelerator_produce_term(',
+        source_start,
+    )
+    source = accelerator[source_start:source_end]
+    scope_start = SCOPE_PG.index('\nii42_scope_build_for_index(')
+    scope = SCOPE_PG[scope_start:]
+
+    assert 'InvalidateCatalogSnapshot();' in source
+    assert (
+        '"ii42 maintenance: prepare semantic query accelerator"'
+        in source
+    )
+    assert 'InvalidateCatalogSnapshot();' in scope
+    assert 'SnapshotAny' in scope
+    assert 'GetActiveSnapshot()' not in scope
+    assert (
+        '"ii42 maintenance: prepare semantic query accelerator scope"'
+        in scope
+    )
 
 
 def test_scope_publication_releases_external_memory_on_pg_error() -> None:

@@ -13,6 +13,7 @@
 #include "miscadmin.h"
 #include "parser/parse_oper.h"
 #include "utils/array.h"
+#include "utils/backend_status.h"
 #include "utils/builtins.h"
 #include "utils/lsyscache.h"
 #include "utils/snapmgr.h"
@@ -413,6 +414,18 @@ ii42_scope_build_for_index(
         TUPLESORT_RANDOMACCESS
     );
 
+    /*
+     * Scope describes the immutable index generation, not the worker's
+     * transaction snapshot.  Release catalog state before the relation-sized
+     * pass and read each authoritative TID without registering an MVCC
+     * horizon.  Normal query execution still applies heap visibility and SQL
+     * predicate rechecks to returned rows.
+     */
+    InvalidateCatalogSnapshot();
+    pgstat_report_activity(
+        STATE_RUNNING,
+        "ii42 maintenance: prepare semantic query accelerator scope"
+    );
     heap_slot = table_slot_create(heap_relation, NULL);
     for (uint32 document = 0; document < document_count; document++)
     {
@@ -427,14 +440,13 @@ ii42_scope_build_for_index(
         if (!table_tuple_fetch_row_version(
                 heap_relation,
                 &tid,
-                GetActiveSnapshot(),
+                SnapshotAny,
                 heap_slot))
         {
             /*
-             * A converged root can briefly retain an older tuple version
-             * until retirement maintenance publishes its successor.  Scope
-             * postings describe the active snapshot, so an invisible version
-             * is omitted rather than treated as corrupt authority.
+             * A converged root can briefly retain a removed line pointer
+             * until retirement maintenance publishes its successor.  Missing
+             * storage is omitted rather than treated as corrupt authority.
              */
             continue;
         }

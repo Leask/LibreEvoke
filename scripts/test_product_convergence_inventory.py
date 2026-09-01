@@ -2763,10 +2763,10 @@ def check_c_contract(errors: list[str]) -> None:
     maintenance_authorities = {
         'ii42_am_try_maintenance_lock': 2,
         'ii42_am_lock_maintenance_xact': 1,
-        'ii42_am_try_session_maintenance_lock': 1,
+        'ii42_am_try_session_maintenance_lock': 3,
         'ii42_am_maintenance_lock_held': 1,
         'ii42_am_maintenance_unlock': 4,
-        'ii42_am_session_maintenance_unlock': 1,
+        'ii42_am_session_maintenance_unlock': 3,
         'ii42_am_lock_append': 6,
         'ii42_am_unlock_append': 8,
         'ii42_am_lock_writer_barrier_oid': 3,
@@ -4419,7 +4419,7 @@ def check_c_contract(errors: list[str]) -> None:
                 f'miss periodic-reconcile classifier {required!r}'
             )
     worker_start = source.find(
-        '\nstatic int\nii42_am_maintenance_worker_due_indexes('
+        '\nstatic int\nii42_am_execute_maintenance_candidate('
     )
     worker_end = source.find(
         '\n\nPGDLLEXPORT void\nii42_maintenance_worker_main(',
@@ -4432,7 +4432,7 @@ def check_c_contract(errors: list[str]) -> None:
     )
     for required in (
         'ii42_am_maintenance_result_defers_to_reconcile(result)',
-        'else if (deferred_to_reconcile && candidates[i].hinted)',
+        'else if (deferred_to_reconcile && candidate->hinted)',
         'ii42_am_work_hint_clear_if_unchanged(',
     ):
         if required not in worker_block:
@@ -5787,7 +5787,7 @@ def check_storage_layout_boundary(errors: list[str]) -> None:
         'ii42_am_try_auto_preload_index_oid('
     )
     preload_end = source.find(
-        '\nstatic int\nii42_am_auto_preload_due_indexes(',
+        '\nstatic bool\nii42_am_select_auto_preload_index(',
         preload_start,
     )
     if (

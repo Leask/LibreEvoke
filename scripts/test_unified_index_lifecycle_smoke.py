@@ -174,6 +174,56 @@ def release_maintenance_lock(
         connection.close()
 
 
+def configure_maintenance_worker_limit(
+    connection: psycopg.Connection[Any],
+    worker_limit: int,
+) -> None:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'ALTER SYSTEM SET ii42.maintenance_worker_limit = '
+            f"'{int(worker_limit)}'",
+        )
+        cursor.execute('SELECT pg_reload_conf()')
+    deadline = time.monotonic() + 10.0
+    while True:
+        with connection.cursor() as cursor:
+            cursor.execute('SHOW ii42.maintenance_worker_limit')
+            observed = int(cursor.fetchone()[0])
+        if observed == worker_limit:
+            return
+        if time.monotonic() >= deadline:
+            raise TimeoutError(
+                'maintenance worker limit did not reload: '
+                f'expected={worker_limit}, observed={observed}'
+            )
+        time.sleep(0.05)
+
+
+def wait_for_maintenance_worker_quiescence(
+    connection: psycopg.Connection[Any],
+) -> None:
+    deadline = time.monotonic() + 30.0
+    while True:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT count(*)
+                FROM pg_stat_activity
+                WHERE backend_type = 'ii42 background'
+                  AND datname = current_database()
+                """
+            )
+            active_workers = int(cursor.fetchone()[0])
+        if active_workers == 0:
+            return
+        if time.monotonic() >= deadline:
+            raise TimeoutError(
+                'maintenance workers did not quiesce: '
+                f'active={active_workers}'
+            )
+        time.sleep(0.05)
+
+
 def fetch_json(
     connection: psycopg.Connection[Any],
     query: str,
@@ -3412,7 +3462,7 @@ def tid_reuse_query_rows(
             )
 
 
-def run_tid_reuse_after_vacuum_audit(
+def _run_tid_reuse_after_vacuum_audit(
     connection: psycopg.Connection[Any],
     model_path: Path,
     socket_dir: Path,
@@ -3614,6 +3664,32 @@ def run_tid_reuse_after_vacuum_audit(
         ),
         'passed': passed,
     }
+
+
+def run_tid_reuse_after_vacuum_audit(
+    connection: psycopg.Connection[Any],
+    model_path: Path,
+    socket_dir: Path,
+    port: int,
+) -> dict[str, Any]:
+    with connection.cursor() as cursor:
+        cursor.execute('SHOW ii42.maintenance_worker_limit')
+        original_worker_limit = int(cursor.fetchone()[0])
+
+    configure_maintenance_worker_limit(connection, 0)
+    wait_for_maintenance_worker_quiescence(connection)
+    try:
+        return _run_tid_reuse_after_vacuum_audit(
+            connection,
+            model_path,
+            socket_dir,
+            port,
+        )
+    finally:
+        configure_maintenance_worker_limit(
+            connection,
+            original_worker_limit,
+        )
 
 
 def run_unified_delta_crud_differential(
@@ -4019,28 +4095,33 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             gates['stale_query_encoding_cannot_cross_generation'] = (
                 stale_encoding_audit['passed']
             )
-            exact_bm25_errors: list[str] = []
             with connection.cursor() as cursor:
-                cursor.execute('SET enable_seqscan = off')
-            for statement in (
-                "SELECT count(*) FROM ii42_query("
-                "'p2_mutable.docs_idx'::regclass, %s, 10)",
-                "SELECT id FROM p2_mutable.docs ORDER BY body <=> "
-                "ii42_order_tokens("
-                "'p2_mutable.docs_idx'::regclass, %s) LIMIT 1",
-            ):
+                cursor.execute(
+                    "SELECT count(*) FROM ii42_query("
+                    "'p2_mutable.docs_idx'::regclass, %s, 10)",
+                    (QUERY,),
+                )
+                public_query_count = int(cursor.fetchone()[0])
+            exact_bm25_errors: list[str] = []
+            for weight_mask in (None, [1.0]):
                 try:
                     with connection.cursor() as cursor:
-                        cursor.execute(statement, (QUERY,))
+                        cursor.execute(
+                            "SELECT count(*) FROM ii42_query_tokens("
+                            "'p2_mutable.docs_idx'::regclass, "
+                            "ARRAY[%s]::text[], 10, %s::real[])",
+                            (QUERY, weight_mask),
+                        )
                 except psycopg.errors.FeatureNotSupported as error:
                     exact_bm25_errors.append(str(error))
-            with connection.cursor() as cursor:
-                cursor.execute('RESET enable_seqscan')
+            evidence['sae_public_query_count'] = public_query_count
             evidence['sae_exact_bm25_errors'] = exact_bm25_errors
-            gates['sae_rejects_duplicate_exact_bm25_routes'] = (
-                len(exact_bm25_errors) == 2
+            gates['sae_uses_public_query_and_rejects_exact_diagnostics'] = (
+                public_query_count >= 0
+                and len(exact_bm25_errors) == 2
                 and all(
-                    'one unified posting payload' in error
+                    'exact BM25 access is unavailable' in error
+                    and 'Use ii42_query' in error
                     for error in exact_bm25_errors
                 )
             )

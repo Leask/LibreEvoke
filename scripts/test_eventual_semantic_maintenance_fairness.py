@@ -174,6 +174,38 @@ def semantic_accelerator_ready(status: dict[str, Any]) -> bool:
     )
 
 
+def active_accelerator_horizons(
+    connection: psycopg.Connection[Any],
+) -> list[dict[str, Any]]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT
+                pid,
+                backend_xid::text,
+                backend_xmin::text,
+                query
+            FROM pg_stat_activity
+            WHERE datname = current_database()
+              AND application_name = 'ii42 maintenance'
+              AND state = 'active'
+              AND query LIKE
+                  'ii42 maintenance:%semantic query accelerator%'
+            ORDER BY pid
+            """
+        )
+        rows = cursor.fetchall()
+    return [
+        {
+            'pid': int(pid),
+            'backend_xid': backend_xid,
+            'backend_xmin': backend_xmin,
+            'phase': phase,
+        }
+        for pid, backend_xid, backend_xmin, phase in rows
+    ]
+
+
 def acquire_guard(
     socket_dir: Path,
     port: int,
@@ -299,7 +331,8 @@ def setup_scenario(
                 f"""
                 CREATE TABLE {table} (
                     id bigint PRIMARY KEY,
-                    body text NOT NULL
+                    body text NOT NULL,
+                    scope bigint NOT NULL DEFAULT 0
                 );
                 INSERT INTO {table} VALUES (
                     -1,
@@ -308,6 +341,7 @@ def setup_scenario(
                 CREATE INDEX docs_{ordinal}_idx
                 ON {table}
                 USING ii42 (body)
+                INCLUDE (scope)
                 WITH (
                     sae = true,
                     model_path = {sql_literal(str(model_path))},
@@ -691,6 +725,7 @@ def run_accelerator_fairness_scenario(
     writer_result: dict[str, Any] = {}
     failures: list[str] = []
     observations: dict[str, Any] = {}
+    maintenance_horizon_samples: list[dict[str, Any]] = []
 
     configure_worker_limit(connection, SINGLE_WORKER_LIMIT)
     configure_maintenance_budget(connection, '1MB')
@@ -788,7 +823,13 @@ def run_accelerator_fairness_scenario(
             maintenance_touch = str(cursor.fetchone()[0])
         accelerator_started = time.monotonic()
         cold_status = blocked_statuses[cold_name]
-        while time.monotonic() - accelerator_started < 30.0:
+        while (
+            time.monotonic() - accelerator_started
+            < args.drain_timeout_seconds
+        ):
+            maintenance_horizon_samples.extend(
+                active_accelerator_horizons(connection)
+            )
             cold_status = fetch_status(connection, cold_name)
             if semantic_accelerator_ready(cold_status):
                 break
@@ -800,6 +841,20 @@ def run_accelerator_fairness_scenario(
         if not cold_ready:
             failures.append(
                 'lower-OID accelerator starved behind continuous ingress'
+            )
+        if not maintenance_horizon_samples:
+            failures.append(
+                'accelerator build never exposed a prepare/publish sample'
+            )
+        retained_horizons = [
+            sample for sample in maintenance_horizon_samples
+            if sample['backend_xid'] is not None
+            or sample['backend_xmin'] is not None
+        ]
+        if retained_horizons:
+            failures.append(
+                'accelerator publication retained an MVCC horizon: '
+                + json.dumps(retained_horizons, sort_keys=True)
             )
         if writer_result.get('errors'):
             failures.append(
@@ -820,6 +875,10 @@ def run_accelerator_fairness_scenario(
             'maintenance_touch': maintenance_touch,
             'cold_accelerator_ready': cold_ready,
             'cold_accelerator_seconds': round(accelerator_seconds, 3),
+            'maintenance_horizon_sample_count': len(
+                maintenance_horizon_samples
+            ),
+            'maintenance_horizon_samples': maintenance_horizon_samples,
         }
     finally:
         stop_event.set()

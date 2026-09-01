@@ -77,6 +77,12 @@ This section describes user-visible differences from that baseline.
   completion, required structural folds, and semantic-accelerator publication
   share a cursor-rotated tier, so a continuously written root cannot starve a
   converged root that still needs its requested performance path.
+- Split background discovery from execution. A worker uses a short catalog
+  snapshot to reserve one root, commits that snapshot, then performs each
+  bounded preload or maintenance action in a separate transaction. Large
+  preload, accelerator, fold, compaction, and reclamation work therefore does
+  not retain a database-wide VACUUM horizon; semantic completion holds a
+  snapshot only for its bounded encoder batch.
 - Made current physical roots fail closed when their catalog, storage format,
   runtime contract, or model identity is unsupported. Source rows, rather
   than compatibility readers, are the rebuild authority.

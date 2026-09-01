@@ -79,6 +79,15 @@ existing async build pipeline sends compatible batches to the currently best
 available lane. Configured services must prove that they hold the same checkout
 signature and runtime precision before returning atoms.
 
+Remote accelerators are throughput capacity, not a durable index or foreground
+query dependency. After bulk builds and outstanding semantic maintenance have
+converged, an operator may reload `ii42.runtime_accelerators = '[]'` and stop
+the remote services. Published accelerator objects and resident folds remain
+owned by PostgreSQL; later writes are completed by the bounded local runtime
+workers unless compatible remote services are configured again. Remove remote
+services only after checking that no build or maintenance batch is still using
+them.
+
 Service objects accept optional positive integer `weight` and `max_batch_size`
 fields. Weighting is a parallel slot-capacity hint, not a speed priority or a
 fixed dispatch ratio. A service with four runtime workers should normally use

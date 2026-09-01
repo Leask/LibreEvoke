@@ -1471,6 +1471,17 @@ ii42_am_accelerator_source_build_query_context(
         TUPLESORT_NONE
     );
 
+    /*
+     * Type and sort setup may acquire a catalog snapshot.  The remaining
+     * transpose reads only the immutable index generation, so retaining that
+     * snapshot would pin vacuum for the full accelerator build.
+     */
+    InvalidateCatalogSnapshot();
+    pgstat_report_activity(
+        STATE_RUNNING,
+        "ii42 maintenance: prepare semantic query accelerator"
+    );
+
     for (uint32 term_id = 0; term_id < source->vocab_size; term_id++)
     {
         ii42_segment_query_term_plan plan;
@@ -2345,7 +2356,7 @@ ii42_am_prepare_converged_accelerator(
     {
         pgstat_report_activity(
             STATE_RUNNING,
-            "ii42 maintenance: prepare semantic query accelerator"
+            "ii42 maintenance: inspect semantic accelerator metadata"
         );
         status = ii42_am_accelerator_source_build_query_context(
             index_relation,
@@ -2395,6 +2406,10 @@ ii42_am_prepare_converged_accelerator(
             }
             scope_heap_locked = true;
         }
+        pgstat_report_activity(
+            STATE_RUNNING,
+            "ii42 maintenance: inspect semantic scope metadata"
+        );
         status = ii42_scope_build_for_index(
             index_relation,
             source.document_tids,
@@ -2432,6 +2447,7 @@ ii42_am_prepare_converged_accelerator(
                 )
             );
         }
+        InvalidateCatalogSnapshot();
         pgstat_report_activity(
             STATE_RUNNING,
             "ii42 maintenance: publish semantic query accelerator"
