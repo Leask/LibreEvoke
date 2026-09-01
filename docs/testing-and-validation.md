@@ -171,7 +171,11 @@ Acceptance requires:
 For an accelerator-eligible index, the unified lifecycle smoke reaches
 `state=ready`, `baseline_current=true`, and `scope_current=true` before it
 accepts `no_pending`. Core semantic debt reaching zero is not by itself a
-complete derived-performance convergence result.
+complete derived-performance convergence result. Stability soak baselines are
+taken only after both axes reach that idle state. Long-snapshot checks compare
+sealed authority rather than manifest identity because accelerator publication
+and active-L0 rotation may safely advance the checked root while the old MVCC
+horizon remains protected.
 
 The backend-memory gate uses allocator-zone and private-writable ownership from
 `vmmap` on macOS. On Linux it uses PSS from `smaps_rollup` as an observational

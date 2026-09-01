@@ -624,6 +624,11 @@ def run_page_native_backend_state_audit(
                 ('local-cache-a', QUERY),
             )
         first_rows = query_hits(connection)
+        for _ in range(7):
+            if not query_rows_match(first_rows, query_hits(connection)):
+                raise AssertionError(
+                    'page-native L0 changed during baseline warmup'
+                )
         first_status = index_status(connection)
         first_memory = page_native_backend_memory_state(connection)
         first_rss_kib = backend_rss_kib(connection)
@@ -1077,6 +1082,7 @@ def run_eventual_maintenance_until_converged(
     initial_status: dict[str, Any],
     *,
     max_rounds: int = 16,
+    require_generation_change: bool = True,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     phases: list[dict[str, Any]] = []
     status = fetch_json(
@@ -1097,8 +1103,11 @@ def run_eventual_maintenance_until_converged(
             bool(completion['converged'])
             and int(status['details']['delta_records']) == 0
             and semantic_accelerator_converged(status)
-            and generation_identity(status)
-                != generation_identity(initial_status)
+            and (
+                not require_generation_change
+                or generation_identity(status)
+                    != generation_identity(initial_status)
+            )
             and phases
             and 'reason=no_pending' in phases[-1]['result']
         ):
@@ -1289,11 +1298,17 @@ def run_semantic_long_snapshot_compaction_audit(
             and semantic_mvcc_target_tid(old_rows_with_delta) == old_tid
             and semantic_mvcc_target_tid(old_rows_after) == old_tid
             and semantic_mvcc_target_tid(fresh_rows_after) == new_tid
-            # Foreground DML legitimately advances the active-L0 root. The
-            # long snapshot must prevent maintenance from publishing beyond
-            # that post-DML root until the XID horizon is released.
-            and generation_identity(horizon_status)
-                == generation_identity(pending_status)
+            # Accelerator publication and active-L0 rotation may advance the
+            # checked root without changing sealed query authority. The long
+            # snapshot must keep that authority and the pending frontier
+            # intact until its XID horizon is released.
+            and posting_records(horizon_status)
+                == posting_records(pending_status)
+            and int(horizon_status['generation']['sealed_docs'])
+                == int(pending_status['generation']['sealed_docs'])
+            and int(
+                horizon_status['generation']['delta']['pending']['records']
+            ) > 0
             and any('xid_horizon' in result for result in horizon_maintain)
             and int(horizon_status['details']['delta_records']) > 0
             and generation_identity(final_status)
@@ -5148,15 +5163,21 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 and deferred_cache_after_repreload['shared_preload']['resident']
                 is True
                 and deferred_cache_after_repreload['shared_preload'][
-                    'resident_fold_current'
+                    'query_metadata_warm'
                 ] is True
                 and deferred_cache_after_repreload['shared_preload'][
-                    'resident_fold_entries'
+                    'query_warm_marker_valid'
+                ] is True
+                and deferred_cache_after_repreload['shared_preload'][
+                    'document_tid_lookup_entries'
                 ] >= 1
                 and deferred_cache_after_repreload['shared_preload'][
-                    'resident_fold_bytes'
-                ] > 0
-                and 'tier=shared_resident_fold' in deferred_repreload_result
+                    'resident_fold_current'
+                ] is False
+                and deferred_cache_after_repreload['shared_preload'][
+                    'resident_fold_entries'
+                ] == 0
+                and 'tier=postgres_buffer_cache' in deferred_repreload_result
             )
             gates['resident_fold_matches_page_native_exact_root'] = (
                 query_rows_match(
@@ -5693,6 +5714,16 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 )
 
             if args.soak_queries > 0:
+                soak_initial = index_status(connection)
+                soak_phases, soak_status = (
+                    run_eventual_maintenance_until_converged(
+                        connection,
+                        'p2_mutable.docs_idx',
+                        soak_initial,
+                        max_rounds=32,
+                        require_generation_change=False,
+                    )
+                )
                 baseline = query_digest(query_hits(connection, update_query))
                 soak_stable = True
                 for _ in range(args.soak_queries):
@@ -5702,6 +5733,8 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                         soak_stable = False
                         break
                 evidence['soak_queries'] = args.soak_queries
+                evidence['soak_convergence_phases'] = soak_phases
+                evidence['soak_converged_status'] = soak_status
                 gates['query_soak_is_stable'] = soak_stable
 
             connection.close()
