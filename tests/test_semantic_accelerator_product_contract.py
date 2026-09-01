@@ -856,6 +856,13 @@ def test_accelerator_refresh_can_publish_across_active_ingress() -> None:
     )
     rotate = maintain.index('ii42_am_rotate_convergent_active_l0(')
     assert early < rotate
+    active_refresh = maintain[early:rotate]
+    published = active_refresh.index('if (result != NULL)')
+    requeued = active_refresh.index(
+        'ii42_am_work_hint_mark(',
+        published,
+    )
+    assert published < requeued
     assert '!ii42_am_convergent_semantic_completion_due(' in (
         maintain[:rotate]
     )

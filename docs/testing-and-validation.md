@@ -121,10 +121,14 @@ CRUD. The fairness gate includes a continuously written high-OID root and a
 lower-OID root waiting for its accelerator, so pending-L0 urgency cannot bypass
 cross-index rotation. The staged same-index writer gate owns both writer and
 public-query admission coverage so those contracts cannot drift across
-separate database fixtures. It records warm baseline, concurrent-reader, and
-post-drain query latency distributions so a correctness pass cannot hide a
-query stall. The gates must compare result identities, order, and scores with
-the independent oracle rather than merely checking that SQL completed.
+separate database fixtures. It records a single-reader warm baseline, a
+parallel-reader control, concurrent reader/worker activity, and post-drain
+query latency distributions so a correctness pass cannot hide a query stall.
+Reader waits longer than `deadlock_timeout` are also checked against
+PostgreSQL `log_lock_waits`; maintenance may compete for CPU and I/O but must
+not serialize a public query behind a heavyweight lock. The gates must compare
+result identities, order, and scores with the independent oracle rather than
+merely checking that SQL completed.
 
 Release qualification repeats the convergent lifecycle and concurrent-reader
 gate. Latency evidence must include p50, p95, and maximum values before, during,

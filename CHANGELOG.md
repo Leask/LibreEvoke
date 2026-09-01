@@ -109,7 +109,9 @@ This section describes user-visible differences from that baseline.
   shared residency as independent lifecycle progress axes. Committed rows do
   not wait for optional derived state; only semantic completion adds model
   output for the matching version; accelerator refresh performs no inference
-  and cannot gate semantic completion, L0 rotation, or sealing.
+  and cannot gate semantic completion, L0 rotation, or sealing. A successful
+  active-ingress refresh requeues the preserved L0 so automatic convergence
+  does not depend on a later catalog-reconciliation pass.
 - Made semantic query execution prefer that published accelerator over a
   disposable exact resident fold. Auto-preload now publishes compact query
   metadata before relation-sized residency and skips the fold when the

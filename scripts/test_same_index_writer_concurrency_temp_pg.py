@@ -102,6 +102,7 @@ def configure_cluster(
         handle.write('ii42.maintenance_worker_limit = 0\n')
         handle.write('log_lock_waits = on\n')
         handle.write("deadlock_timeout = '100ms'\n")
+        handle.write("log_line_prefix = '%m [%p] %a '\n")
         handle.write("listen_addresses = ''\n")
         handle.write(f"unix_socket_directories = '{socket_dir}'\n")
         handle.write(f'port = {port}\n')
@@ -2170,9 +2171,49 @@ def exercise_model_eventual_concurrency(
                 raise AssertionError('latency probe returned no rows')
         return summarize_latency_ms(latencies_ms)
 
+    def measure_parallel_query_latency(
+        *,
+        actor_count: int,
+        samples: int = 12,
+    ) -> list[dict[str, float | int]]:
+        barrier = threading.Barrier(actor_count, timeout=30.0)
+
+        def actor(actor_id: int) -> dict[str, float | int]:
+            with connect(socket_dir, port, autocommit=True) as connection:
+                configure(connection, f'ii42-control-reader-{actor_id}')
+                for _ in range(2):
+                    model_search_ids(
+                        connection,
+                        'semantic retrieval database',
+                    )
+                barrier.wait()
+                latencies_ms: list[float] = []
+                for _ in range(samples):
+                    started = time.perf_counter()
+                    rows = model_search_ids(
+                        connection,
+                        'semantic retrieval database',
+                    )
+                    latencies_ms.append(
+                        (time.perf_counter() - started) * 1000.0
+                    )
+                    if not rows:
+                        raise AssertionError(
+                            'parallel latency probe returned no rows'
+                        )
+                return summarize_latency_ms(latencies_ms)
+
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=actor_count
+        ) as executor:
+            return list(executor.map(actor, range(actor_count)))
+
     with connect(socket_dir, port, autocommit=True) as connection:
         configure(connection, 'ii42-baseline-latency')
         baseline_query_latency_ms = measure_query_latency(connection)
+    control_reader_latency_ms = measure_parallel_query_latency(
+        actor_count=readers
+    )
 
     def reader_actor(reader_id: int) -> dict[str, Any]:
         queries = 0
@@ -2494,6 +2535,7 @@ def exercise_model_eventual_concurrency(
         'cycles_per_writer': cycles,
         'actors': actors,
         'baseline_query_latency_ms': baseline_query_latency_ms,
+        'control_reader_latency_ms': control_reader_latency_ms,
         'active_reader_latency_ms': [
             result['latency_ms'] for result in reader_results
         ],
@@ -2679,6 +2721,27 @@ def main() -> None:
                             staging_cycles=args.staging_cycles,
                         )
                     )
+                    log_lines = log_path.read_text(
+                        encoding='utf-8'
+                    ).splitlines()
+                    reader_lock_waits = [
+                        line for line in log_lines
+                        if (
+                            'ii42-reader-' in line or
+                            'ii42-control-reader-' in line
+                        ) and (
+                            'still waiting for' in line or
+                            'acquired ' in line and ' after ' in line
+                        )
+                    ]
+                    evidence['model_eventual_concurrency'][
+                        'reader_lock_wait_log'
+                    ] = reader_lock_waits
+                    if reader_lock_waits:
+                        raise AssertionError(
+                            'public query waited on a PostgreSQL lock: '
+                            f'{json.dumps(reader_lock_waits)}'
+                        )
             except Exception:
                 if log_path.is_file():
                     print(

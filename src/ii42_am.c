@@ -42082,6 +42082,17 @@ ii42_am_try_maintain_index_oid(Oid index_oid)
                 );
                 if (result != NULL)
                 {
+                    /*
+                     * The published baseline deliberately preserves the
+                     * active L0. Requeue that remaining authority before the
+                     * scheduler clears the consumed hint, so rotation and
+                     * semantic completion continue without waiting for a
+                     * catalog reconciliation pass.
+                     */
+                    ii42_am_work_hint_mark(
+                        index_oid,
+                        II42_AM_WORK_HINT_MAINTENANCE
+                    );
                     goto maintenance_selected;
                 }
             }

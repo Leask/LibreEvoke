@@ -88,7 +88,9 @@ to be current. Actionable semantic completion and a pending L0 seal precede an
 accelerator refresh. When only active ingress remains, maintenance may refresh
 from a pinned snapshot before rotating that active L0. A blocked, stale, or
 lost accelerator publication then yields to rotation and sealing instead of
-ending the pass.
+ending the pass. A successful publication requeues the preserved active L0,
+so the worker continues rotation and semantic completion without waiting for
+the slower catalog-reconciliation fallback.
 
 The selector applies urgent state and database-local fairness without creating
 separate per-feature schedulers. Worker hints accelerate discovery; periodic
