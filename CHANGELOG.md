@@ -96,6 +96,11 @@ This section describes user-visible differences from that baseline.
   place only when its COW tail directory proves the exact covered-versus-tail
   classification; ambiguous or non-COW straddles still fail closed. Existing
   qualified roots therefore do not require `REINDEX` for this writer defect.
+- Allowed a replacement range that crosses a fold watermark only when every
+  affected posting is already covered and therefore omitted from the next
+  term record. Any retained tail posting that crosses the watermark still
+  fails closed. This prevents covered-only compaction from repeatedly
+  deferring to a fold with no tail while semantic completion remains pending.
 - Retuned retired-range reclamation for the compact COW lexicon. Fewer packed
   ranges now wake the existing reader-fenced, bounded reclamation path before
   a small semantic root can retain a fourth complete physical generation.

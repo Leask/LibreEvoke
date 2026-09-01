@@ -10664,8 +10664,8 @@ test_term_cow_external_replace_patch(void)
             &conflict_term_id
         )
     );
-    ASSERT_TRUE(!fold_safe);
-    ASSERT_TRUE(conflict_term_id == 17);
+    ASSERT_TRUE(fold_safe);
+    ASSERT_TRUE(conflict_term_id == UINT32_MAX);
     ASSERT_TRUE(ii42_term_cow_build_external_replace_patch(
         &prefix_fold_patch.root,
         &folded_manifest,

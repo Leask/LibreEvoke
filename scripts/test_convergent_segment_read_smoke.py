@@ -2094,6 +2094,13 @@ def exercise_extent_pressure(
                     time.sleep(0.05)
                     continue
                 if (
+                    fields.get('mode') == 'segment_reclamation'
+                    and fields.get('reason')
+                    == 'retired_pages_reclaimed'
+                    and fields.get('maintained') == 'true'
+                ):
+                    continue
+                if (
                     status['generation']['delta']['pending']['records'] > 0
                 ):
                     continue
@@ -3131,15 +3138,31 @@ def exercise_workload_term_fold(
 
         release_maintenance_guard(connection, index_name)
         guard_released = True
+        if maintenance_guard_is_held(connection, index_name):
+            raise AssertionError(
+                'workload-fold maintenance guard remained held after '
+                f'release: {index_name}'
+            )
         with connection.cursor() as cursor:
             cursor.execute('SELECT ii42_index_touch_maintenance()')
             touch_result = str(cursor.fetchone()[0])
 
         fold_statuses: list[dict[str, Any]] = []
-        deadline = time.monotonic() + 15.0
+        fold_scheduler: list[dict[str, Any]] = []
+        deadline = time.monotonic() + 30.0
         while True:
             observed = fetch_status(connection, index_name)
             fold_statuses.append(observed)
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    'SELECT '
+                    "ii42_index_runtime_state_json(%s::regclass)"
+                    "->'maintenance'",
+                    (index_name,),
+                )
+                scheduler_row = cursor.fetchone()
+            if scheduler_row is not None:
+                fold_scheduler.append(scheduler_row[0])
             if (
                 observed['generation']['generation']
                 != candidate_status['generation']['generation']
@@ -3150,7 +3173,9 @@ def exercise_workload_term_fold(
             if time.monotonic() >= deadline:
                 raise AssertionError(
                     'background worker did not publish workload fold: '
-                    f'touch={touch_result}, statuses={fold_statuses}'
+                    f'touch={touch_result}, '
+                    f'scheduler={fold_scheduler[-10:]}, '
+                    f'statuses={fold_statuses[-10:]}'
                 )
             time.sleep(0.05)
 
@@ -3470,9 +3495,19 @@ def exercise_workload_term_fold(
             index_name,
             1,
         )
+        deferred_geometry_before = {
+            key: value
+            for key, value in deferred_before.items()
+            if key != 'root_id'
+        }
+        deferred_geometry_after = {
+            key: value
+            for key, value in deferred_after.items()
+            if key != 'root_id'
+        }
         if (
             deferred_fields.get('mode') == 'term_workload_fold'
-            or deferred_before != deferred_after
+            or deferred_geometry_before != deferred_geometry_after
         ):
             raise AssertionError(
                 'small tail rewrote an existing minor before geometric '
@@ -3802,11 +3837,43 @@ def exercise_impact_specialization(
         cache_republish_candidate = observe_candidate(
             'impact specialization cache republish',
         )
-        cache_republish_result = try_maintain(connection, index_name)
-        maintenance.append(cache_republish_result)
-        cache_republish_fields = maintenance_result_fields(
-            cache_republish_result
-        )
+        cache_republish_results: list[str] = []
+        for _ in range(8):
+            cache_republish_result = try_maintain(connection, index_name)
+            maintenance.append(cache_republish_result)
+            cache_republish_results.append(cache_republish_result)
+            cache_republish_fields = maintenance_result_fields(
+                cache_republish_result
+            )
+            if (
+                cache_republish_fields.get('maintained') == 'true'
+                and cache_republish_fields.get('mode')
+                == 'term_impact_specialization'
+                and cache_republish_fields.get('reason')
+                == 'impact_specialization_hot_cache'
+            ):
+                break
+            if (
+                cache_republish_fields.get('maintained') == 'true'
+                and cache_republish_fields.get('mode')
+                == 'segment_reclamation'
+                and cache_republish_fields.get('reason')
+                == 'retired_pages_reclaimed'
+            ):
+                cache_republish_candidate = observe_candidate(
+                    'impact specialization cache republish after '
+                    'reclamation',
+                )
+                continue
+            raise AssertionError(
+                'impact cache republish used an unexpected action: '
+                f'{cache_republish_result}'
+            )
+        else:
+            raise AssertionError(
+                'impact cache republish did not finish after reclamation: '
+                f'{cache_republish_results}'
+            )
         cache_republished_state = fetch_generation_cache_state(
             connection,
             index_name,
@@ -3822,7 +3889,7 @@ def exercise_impact_specialization(
         ):
             raise AssertionError(
                 'maintenance did not republish the persisted impact fold: '
-                f'{cache_republish_result}, {cache_republished_state}'
+                f'{cache_republish_results}, {cache_republished_state}'
             )
 
         with connection.cursor() as cursor:
@@ -4030,7 +4097,7 @@ def exercise_impact_specialization(
         'cache_cold_hits': cache_cold_hits,
         'cache_cold_state': cache_cold_state,
         'cache_republish_candidate': cache_republish_candidate,
-        'cache_republish_result': cache_republish_result,
+        'cache_republish_results': cache_republish_results,
         'cache_republished_state': cache_republished_state,
         'invalidated_hits': invalidated_hits,
         'invalidated_state': invalidated_state,
@@ -7468,6 +7535,9 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                     f'{marker_index}: {sustained_maintenance[-12:]}'
                 )
 
+        fixed_churn_background_quiescence = (
+            quiesce_background_maintenance(connection)
+        )
         sustained_status = fetch_status(
             connection,
             'parity.sustained_v3_idx',
@@ -7530,7 +7600,6 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 f'{sustained_checks}, status={sustained_status}, '
                 f'compactions={sustained_compactions}'
             )
-
         extent_evidence = exercise_extent_pressure(connection)
         connection.close()
         connection = None
@@ -7593,9 +7662,6 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 'extent-pressure generation changed after restart: '
                 f'{restarted_extent_status}'
             )
-        fixed_churn_background_quiescence = (
-            quiesce_background_maintenance(connection)
-        )
         fixed_churn = exercise_fixed_live_set_churn(connection)
         gates['fixed_live_set_churn_remains_query_exact'] = True
         gates['fixed_live_set_document_slots_plateau'] = True

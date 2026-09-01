@@ -2627,7 +2627,14 @@ def run_fold_compaction_preload_audit(
                 if (
                     int(delta['active']['records']) == 0
                     and int(delta['pending']['records']) == 0
-                    and 'maintained=false' in result
+                    and int(
+                        delta['semantic_completion']['pending']
+                    )
+                    == 0
+                    and (
+                        'maintained=false' in result
+                        or structural_folds
+                    )
                 ):
                     break
             else:

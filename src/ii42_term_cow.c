@@ -2872,20 +2872,6 @@ ii42_term_cow_classify_replace_fold_relation(
          II42_TERM_COW_RECORD_FLAG_NEUTRAL_MINOR_FOLD) != 0
             ? record->neutral_minor_fold_coverage
             : record->neutral_fold_coverage;
-    if (manifest->segments[first_segment_index].min_sequence <=
-            neutral_coverage &&
-        manifest->segments[
-            first_segment_index + replaced_payload_count - 1
-        ].max_sequence > neutral_coverage)
-    {
-        /*
-         * The replacement payload has one segment descriptor. Even when
-         * this term occurs on only one side of the watermark, that
-         * descriptor would straddle the fold and make the run ambiguous.
-         */
-        *relation_out = II42_TERM_COW_REPLACE_STRADDLE;
-        return II42_OK;
-    }
     for (uint32_t payload_index = 0;
          payload_index < replaced_payload_count;
          payload_index++)
@@ -2932,6 +2918,22 @@ ii42_term_cow_classify_replace_fold_relation(
     }
     if (has_covered_run && has_tail_run)
     {
+        *relation_out = II42_TERM_COW_REPLACE_STRADDLE;
+        return II42_OK;
+    }
+    if (has_tail_run &&
+        manifest->segments[first_segment_index].min_sequence <=
+            neutral_coverage &&
+        manifest->segments[
+            first_segment_index + replaced_payload_count - 1
+        ].max_sequence > neutral_coverage)
+    {
+        /*
+         * A retained tail run cannot reference a replacement descriptor
+         * that crosses its fold watermark. Covered-only runs are omitted
+         * from the next term record, so the descriptor is irrelevant to
+         * them and compaction remains safe.
+         */
         *relation_out = II42_TERM_COW_REPLACE_STRADDLE;
         return II42_OK;
     }
