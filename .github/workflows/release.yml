@@ -78,6 +78,7 @@ jobs:
               run: |
                   ./scripts/build_release_zip.sh \
                     --version "${{ steps.version.outputs.version }}" \
+                    --onnxruntime-prefix "${RUNNER_TEMP}/onnxruntime" \
                     --pg-config /usr/lib/postgresql/${{ matrix.pg_major }}/bin/pg_config
 
             - name: Verify release zip dry run

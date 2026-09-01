@@ -40,11 +40,28 @@ make install PG_CONFIG=/path/to/pg_config
 make installcheck PG_CONFIG=/path/to/pg_config
 ```
 
-The default build is fail-closed: `pkg-config libonnxruntime` must resolve a
-usable ONNX Runtime C SDK. Set `PKG_CONFIG_PATH` when the SDK is installed in a
-non-system prefix. `II42_ENABLE_ONNXRUNTIME=0` is reserved for explicit
-lexical-only diagnostics and CI coverage; such a binary cannot serve SAE query
-encoding and must not be deployed to a query-serving PostgreSQL instance.
+The default build is fail-closed: `pkg-config libonnxruntime` must resolve the
+exact version pinned by `packaging/onnxruntime.version`, currently 1.29.0. A
+system SDK with another version is rejected rather than silently linked. Use
+the checksum-locked installer when the pinned SDK is not already available:
+
+```bash
+ort_version="$(tr -d '[:space:]' < packaging/onnxruntime.version)"
+ort_prefix="$PWD/.artifacts/onnxruntime-${ort_version}"
+./scripts/install_onnxruntime_c.sh \
+    --prefix "$ort_prefix"
+export PKG_CONFIG_PATH="$ort_prefix/lib/pkgconfig"
+```
+
+`scripts/build_release_zip.sh` is stricter: by default it installs and selects
+the checksum-locked pinned SDK under `.artifacts`, so the host's system
+`pkg-config` selection cannot determine a release artifact. For an existing or
+offline SDK, pass `--onnxruntime-prefix`; the script validates that prefix
+against the repository pin before compiling.
+
+`II42_ENABLE_ONNXRUNTIME=0` is reserved for explicit lexical-only diagnostics
+and CI coverage; such a binary cannot serve SAE query encoding and must not be
+deployed to a query-serving PostgreSQL instance.
 
 For Homebrew PostgreSQL 18 on macOS, that often looks like:
 

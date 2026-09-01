@@ -94,6 +94,20 @@ def test_release_zip_preflights_archive_tools_before_compilation() -> None:
     assert script.index('command -v shasum') < first_make
 
 
+def test_release_zip_owns_the_pinned_onnxruntime_sdk() -> None:
+    script = (
+        REPO_ROOT / 'scripts/build_release_zip.sh'
+    ).read_text(encoding='utf-8')
+
+    assert '--onnxruntime-prefix' in script
+    assert 'II42_ONNXRUNTIME_PREFIX' in script
+    assert 'packaging/onnxruntime.version' in script
+    assert 'scripts/install_onnxruntime_c.sh' in script
+    assert 'onnxruntime_pkg_config_path' in script
+    assert 'export PKG_CONFIG_PATH=' in script
+    assert 'ONNX Runtime SDK prefix: ${onnxruntime_prefix}' in script
+
+
 def test_release_zip_records_postgres_installation_identity() -> None:
     script = (
         REPO_ROOT / 'scripts/build_release_zip.sh'

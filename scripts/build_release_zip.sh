@@ -5,6 +5,8 @@ set -euo pipefail
 version=''
 pg_config=''
 model_checkout=''
+onnxruntime_prefix=''
+onnxruntime_prefix_explicit=false
 allow_dirty=false
 
 while [ "$#" -gt 0 ]; do
@@ -19,6 +21,11 @@ while [ "$#" -gt 0 ]; do
             ;;
         --model-checkout)
             model_checkout="$2"
+            shift 2
+            ;;
+        --onnxruntime-prefix)
+            onnxruntime_prefix="$2"
+            onnxruntime_prefix_explicit=true
             shift 2
             ;;
         --allow-dirty)
@@ -46,6 +53,11 @@ if [ -z "$pg_config" ] || [ ! -x "$pg_config" ]; then
     exit 1
 fi
 
+if ! command -v pkg-config >/dev/null 2>&1; then
+    echo 'pkg-config not found' >&2
+    exit 1
+fi
+
 if ! command -v zip >/dev/null 2>&1; then
     echo 'zip not found' >&2
     exit 1
@@ -57,11 +69,6 @@ elif command -v shasum >/dev/null 2>&1; then
     checksum_tool='shasum'
 else
     echo 'no sha256 checksum tool available' >&2
-    exit 1
-fi
-
-if ! pkg-config --exists libonnxruntime; then
-    echo 'release builds require the ONNX Runtime C SDK' >&2
     exit 1
 fi
 
@@ -117,14 +124,52 @@ if [ "$version" != "$control_version" ]; then
 fi
 expected_ort_version="$(tr -d '[:space:]' \
     <"${repo_root}/packaging/onnxruntime.version")"
-actual_ort_version="$(pkg-config --modversion libonnxruntime)"
-if [ "$actual_ort_version" != "$expected_ort_version" ]; then
-    echo "ONNX Runtime ${actual_ort_version} does not match pinned " \
-        "version ${expected_ort_version}" >&2
+if [ -z "$expected_ort_version" ]; then
+    echo 'packaging/onnxruntime.version is empty' >&2
     exit 1
 fi
 arch="$(uname -m)"
 os_name="$(uname -s | tr '[:upper:]' '[:lower:]')"
+if [ -z "$onnxruntime_prefix" ]; then
+    onnxruntime_prefix="${II42_ONNXRUNTIME_PREFIX:-}"
+    if [ -n "$onnxruntime_prefix" ]; then
+        onnxruntime_prefix_explicit=true
+    fi
+fi
+if [ -z "$onnxruntime_prefix" ]; then
+    onnxruntime_prefix="${repo_root}/.artifacts/onnxruntime"
+    onnxruntime_prefix+="-${expected_ort_version}-${os_name}-${arch}"
+fi
+onnxruntime_pkg_config_path="${onnxruntime_prefix}/lib/pkgconfig"
+onnxruntime_pc="${onnxruntime_pkg_config_path}/libonnxruntime.pc"
+if [ ! -f "$onnxruntime_pc" ]; then
+    if [ "$onnxruntime_prefix_explicit" = true ]; then
+        echo "ONNX Runtime SDK is missing from ${onnxruntime_prefix}" >&2
+        exit 1
+    fi
+    "${repo_root}/scripts/install_onnxruntime_c.sh" \
+        --version "$expected_ort_version" \
+        --prefix "$onnxruntime_prefix"
+fi
+onnxruntime_prefix="$(cd "$onnxruntime_prefix" && pwd)"
+onnxruntime_pkg_config_path="${onnxruntime_prefix}/lib/pkgconfig"
+existing_pkg_config_path="${PKG_CONFIG_PATH:-}"
+export PKG_CONFIG_PATH="$onnxruntime_pkg_config_path"
+if [ -n "$existing_pkg_config_path" ]; then
+    export PKG_CONFIG_PATH="${PKG_CONFIG_PATH}:${existing_pkg_config_path}"
+fi
+if ! pkg-config --exists libonnxruntime; then
+    echo "ONNX Runtime SDK is unusable: ${onnxruntime_prefix}" >&2
+    exit 1
+fi
+actual_ort_version="$(pkg-config --modversion libonnxruntime)"
+if [ "$actual_ort_version" != "$expected_ort_version" ]; then
+    printf 'ONNX Runtime SDK at %s reports %s; expected %s\n' \
+        "$onnxruntime_prefix" \
+        "$actual_ort_version" \
+        "$expected_ort_version" >&2
+    exit 1
+fi
 pg_version="$("$pg_config" --version | awk '{print $2}')"
 pg_major="${pg_version%%.*}"
 pg_version_text="$("$pg_config" --version)"
@@ -257,6 +302,7 @@ Git commit: ${git_commit}
 Git tree: ${git_tree_state}
 Built at: $(date -u +%Y-%m-%dT%H:%M:%SZ)
 ONNX Runtime: ${actual_ort_version}
+ONNX Runtime SDK prefix: ${onnxruntime_prefix}
 ONNX Runtime linkage: bundled in PostgreSQL pkglibdir
 Milestone model: ${model_id}
 Milestone model manifest SHA-256: ${model_manifest_sha256}

@@ -104,6 +104,10 @@ This section describes user-visible differences from that baseline.
   metadata before relation-sized residency and skips the fold when the
   accelerator is eligible, so restart warmup and replacement construction do
   not redirect or block foreground semantic queries.
+- Made release-zip construction own its checksum-locked ONNX Runtime SDK.
+  Direct packaging now installs and selects the repository-pinned 1.29 SDK by
+  default, records its prefix, and rejects an explicit prefix with another
+  version instead of inheriting the host's `pkg-config` selection.
 - Kept stable logical, physical source, and packed query-local posting offsets
   separate. Structural folds validate against the COW term directory while
   bounded materialized scoring reads the split lexical and semantic streams

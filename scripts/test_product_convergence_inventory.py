@@ -942,6 +942,10 @@ def check_install_contract(errors: list[str]) -> None:
         errors.append('repository lacks the project LICENSE')
     for required_release_item in (
         'runtime_stage_dir',
+        '--onnxruntime-prefix',
+        'II42_ONNXRUNTIME_PREFIX',
+        'scripts/install_onnxruntime_c.sh',
+        'onnxruntime_pkg_config_path',
         'II42-LICENSE',
         'ONNXRUNTIME-LICENSE',
         'validate_milestone_model_checkout.py',
@@ -2979,7 +2983,7 @@ def check_c_contract(errors: list[str]) -> None:
             'changed from 4'
         )
     saturating_u64_functions = (
-        ('ii42_u64_saturating_add', 90, 3, 1, 4),
+        ('ii42_u64_saturating_add', 91, 3, 1, 4),
         ('ii42_u64_saturating_mul', 14, 6, 0, 0),
     )
     for function, am_callers, build_callers, meta_callers, scheduler_callers in (
