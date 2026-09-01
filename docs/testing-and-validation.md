@@ -168,6 +168,11 @@ Acceptance requires:
 - bounded backend private memory and worker-owned model sessions;
 - storage plateau for a fixed live set after reader-safe reclamation.
 
+For an accelerator-eligible index, the unified lifecycle smoke reaches
+`state=ready`, `baseline_current=true`, and `scope_current=true` before it
+accepts `no_pending`. Core semantic debt reaching zero is not by itself a
+complete derived-performance convergence result.
+
 The backend-memory gate uses allocator-zone and private-writable ownership from
 `vmmap` on macOS. On Linux it uses PSS from `smaps_rollup` as an observational
 resident metric and counts only writable private mappings from `smaps` for the

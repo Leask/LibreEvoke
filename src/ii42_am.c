@@ -41612,6 +41612,15 @@ typedef enum ii42_am_accelerator_maintenance_outcome
 } ii42_am_accelerator_maintenance_outcome;
 
 static bool
+ii42_am_accelerator_baseline_has_visible_documents(
+    const ii42_segment_manifest *manifest
+)
+{
+    return manifest != NULL && manifest->visible_document_count > 0 &&
+        manifest->total_document_length > 0;
+}
+
+static bool
 ii42_am_accelerator_memory_admitted(
     Relation index_relation,
     const ii42_segment_read_root *root,
@@ -41821,7 +41830,9 @@ ii42_am_try_publish_accelerator_baseline(
         if ((source_manifest.flags &
              II42_SEGMENT_MANIFEST_FLAG_SAE) == 0 ||
             accelerator_current ||
-            source_manifest.document_slot_count == 0)
+            source_manifest.document_slot_count == 0 ||
+            !ii42_am_accelerator_baseline_has_visible_documents(
+                &source_manifest))
         {
             goto accelerator_done;
         }
@@ -41853,7 +41864,9 @@ ii42_am_try_publish_accelerator_baseline(
                 &build_root,
                 &context.manifest
             ) ||
-            context.manifest.document_slot_count == 0)
+            context.manifest.document_slot_count == 0 ||
+            !ii42_am_accelerator_baseline_has_visible_documents(
+                &context.manifest))
         {
             goto accelerator_done;
         }

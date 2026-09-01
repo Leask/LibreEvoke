@@ -882,6 +882,14 @@ def test_accelerator_refresh_can_publish_across_active_ingress() -> None:
         '                    indexRelation,\n'
         '                    true'
     ) in maintain[rotate:]
+    assert (
+        publish.count(
+            '!ii42_am_accelerator_baseline_has_visible_documents('
+        )
+        == 2
+    )
+    assert 'manifest->visible_document_count > 0' in AM
+    assert 'manifest->total_document_length > 0' in AM
     for checked_identity in (
         'latest_root.root_id != build_root->root_id',
         'latest_root.next_segment_id !=',

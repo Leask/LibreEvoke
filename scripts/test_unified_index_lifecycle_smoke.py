@@ -1060,12 +1060,23 @@ def semantic_completion_state(status: dict[str, Any]) -> dict[str, Any]:
     return value
 
 
+def semantic_accelerator_converged(status: dict[str, Any]) -> bool:
+    value = status['generation'].get('semantic_accelerator')
+    if not isinstance(value, dict) or not bool(value.get('eligible')):
+        return True
+    return (
+        value.get('state') == 'ready'
+        and value.get('baseline_current') is True
+        and value.get('scope_current') is True
+    )
+
+
 def run_eventual_maintenance_until_converged(
     connection: psycopg.Connection[Any],
     index_name: str,
     initial_status: dict[str, Any],
     *,
-    max_rounds: int = 8,
+    max_rounds: int = 16,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     phases: list[dict[str, Any]] = []
     status = fetch_json(
@@ -1085,6 +1096,7 @@ def run_eventual_maintenance_until_converged(
         if (
             bool(completion['converged'])
             and int(status['details']['delta_records']) == 0
+            and semantic_accelerator_converged(status)
             and generation_identity(status)
                 != generation_identity(initial_status)
             and phases
@@ -1120,7 +1132,7 @@ def run_eventual_maintenance_until_converged(
         completed_rounds += 1
 
     raise AssertionError(
-        f'{index_name} did not complete and compact after '
+        f'{index_name} did not complete core and derived convergence after '
         f'{completed_rounds} phases and {attempts} attempts: {phases}'
     )
 

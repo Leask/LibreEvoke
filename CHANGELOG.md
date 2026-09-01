@@ -111,7 +111,10 @@ This section describes user-visible differences from that baseline.
   output for the matching version; accelerator refresh performs no inference
   and cannot gate semantic completion, L0 rotation, or sealing. A successful
   active-ingress refresh requeues the preserved L0 so automatic convergence
-  does not depend on a later catalog-reconciliation pass.
+  does not depend on a later catalog-reconciliation pass. A transient empty
+  immutable baseline, such as after TID retirement while its replacement is
+  still in L0, skips accelerator construction and lets core convergence run
+  before the derived baseline is retried.
 - Made semantic query execution prefer that published accelerator over a
   disposable exact resident fold. Auto-preload now publishes compact query
   metadata before relation-sized residency and skips the fold when the
