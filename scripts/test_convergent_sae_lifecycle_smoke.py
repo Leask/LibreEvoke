@@ -38,7 +38,7 @@ RACE_REPLACEMENT_TEXT = 'semantic completion current replacement version'
 HOT_SOURCE_TEXT = 'semantic completion valid hot successor'
 CRASH_SOURCE_TEXT = 'semantic completion crash recovery source'
 SAME_TRANSACTION_TEXT = 'same transaction lexical visibility sentinel'
-RECLAIM_RETIRED_RANGE_THRESHOLD = 16
+RECLAIM_RETIRED_RANGE_THRESHOLD = 8
 RECLAIM_RETIRED_BLOCK_THRESHOLD = 8192
 
 

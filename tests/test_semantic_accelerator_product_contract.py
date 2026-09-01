@@ -680,7 +680,7 @@ def test_durable_tid_lookup_uses_the_accelerator_root_lifecycle() -> None:
 
 def test_large_single_accelerator_retirement_is_reclaimable() -> None:
     for required in (
-        '#define II42_AM_RECLAIM_RETIRED_RANGE_THRESHOLD UINT32_C(16)',
+        '#define II42_AM_RECLAIM_RETIRED_RANGE_THRESHOLD UINT32_C(8)',
         '#define II42_AM_RECLAIM_ACTION_BLOCK_BUDGET UINT32_C(8192)',
         '#define II42_AM_RECLAIM_RETIRED_BLOCK_THRESHOLD',
         'ii42_am_retired_reclamation_due(',

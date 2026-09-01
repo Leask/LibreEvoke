@@ -96,6 +96,9 @@ This section describes user-visible differences from that baseline.
   place only when its COW tail directory proves the exact covered-versus-tail
   classification; ambiguous or non-COW straddles still fail closed. Existing
   qualified roots therefore do not require `REINDEX` for this writer defect.
+- Retuned retired-range reclamation for the compact COW lexicon. Fewer packed
+  ranges now wake the existing reader-fenced, bounded reclamation path before
+  a small semantic root can retain a fourth complete physical generation.
 - Made current physical roots fail closed when their catalog, storage format,
   runtime contract, or model identity is unsupported. Source rows remain the
   rebuild authority for unsupported formats; the narrow same-format COW
