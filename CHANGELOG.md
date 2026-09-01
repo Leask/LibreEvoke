@@ -92,6 +92,13 @@ This section describes user-visible differences from that baseline.
   transaction boundaries, and non-blocking lock admission are repeated for
   every action, avoiding one-launch-per-term backlogs after large compactions
   without creating an unbounded background query competitor.
+- Kept a published semantic accelerator as an immutable baseline while linked
+  L0 and sealed successors advance. Queries reject superseded baseline rows,
+  merge bounded post-baseline posting work, and use an exact heap/TID residual
+  for changed structured-filter membership. Background maintenance builds a
+  replacement independently and changes query authority only through its
+  completed atomic publication; delta scoring may conservatively drift until
+  that replacement becomes current.
 - Kept stable logical, physical source, and packed query-local posting offsets
   separate. Structural folds validate against the COW term directory while
   bounded materialized scoring reads the split lexical and semantic streams

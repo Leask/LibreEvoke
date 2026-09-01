@@ -83,6 +83,9 @@ typedef struct ii42_page_query_stats
     uint64 accelerator_residual_summary_capacity;
     uint64 accelerator_residual_summary_counters;
     uint64 accelerator_residual_summary_replacements;
+    uint64 accelerator_baseline_sequence;
+    uint64 accelerator_baseline_document_slots;
+    uint64 accelerator_stale_candidates_rejected;
     uint64 documents_examined;
     uint64 positive_document_count;
     uint64 zero_score_documents_added;
@@ -134,6 +137,7 @@ typedef struct ii42_page_query_stats
     bool semantic_accelerator_residual_candidates_accumulated;
     bool semantic_accelerator_residual_candidates_summarized;
     bool semantic_accelerator_residual_dense_accumulation;
+    bool semantic_accelerator_delta_overlay;
     bool positive_topk_complete;
     bool topk_complete;
 } ii42_page_query_stats;

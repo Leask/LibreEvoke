@@ -2341,8 +2341,6 @@ ii42_am_prepare_converged_accelerator(
         !ii42_segment_object_ref_equal(
             &root->manifest,
             &context->root.manifest) ||
-        root->active_l0.record_count != 0 ||
-        root->pending_l0.record_count != 0 ||
         (context->manifest.flags &
          II42_SEGMENT_MANIFEST_FLAG_SAE) == 0)
     {

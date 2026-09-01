@@ -2064,8 +2064,7 @@ ii42_segment_manifest_build_identity(
     {
         return II42_ERR_INVALID;
     }
-    next_manifest->flags = old_manifest->flags &
-        ~II42_SEGMENT_MANIFEST_FLAG_SEMANTIC_ACCELERATOR;
+    next_manifest->flags = old_manifest->flags;
     next_manifest->manifest_id = build_root->next_segment_id;
     next_manifest->parent_manifest_id = old_manifest->manifest_id;
     next_manifest->max_sequence = old_manifest->max_sequence;
@@ -2093,11 +2092,16 @@ ii42_segment_manifest_build_identity(
         old_manifest->document_directory;
     next_manifest->lexicon_lookup = old_manifest->lexicon_lookup;
     next_manifest->prefix_lookup = old_manifest->prefix_lookup;
-    memset(
-        &next_manifest->semantic_accelerator_directory,
-        0,
-        sizeof(next_manifest->semantic_accelerator_directory)
-    );
+    next_manifest->semantic_accelerator_directory =
+        old_manifest->semantic_accelerator_directory;
+    if ((old_manifest->flags &
+         II42_SEGMENT_MANIFEST_FLAG_SEMANTIC_ACCELERATOR) != 0)
+    {
+        next_manifest->semantic_accelerator_max_sequence =
+            ii42_segment_manifest_semantic_accelerator_baseline_sequence(
+                old_manifest
+            );
+    }
     next_manifest->lexicon_hash_seed =
         old_manifest->lexicon_hash_seed;
     memcpy(
@@ -2295,10 +2299,25 @@ ii42_segment_manifest_semantic_accelerator_eligible(
 )
 {
     return ii42_segment_manifest_semantic_accelerator_published(
-            root,
-            manifest) &&
-        root->active_l0.record_count == 0 &&
-        root->pending_l0.record_count == 0;
+        root,
+        manifest
+    );
+}
+
+uint64_t
+ii42_segment_manifest_semantic_accelerator_baseline_sequence(
+    const ii42_segment_manifest *manifest
+)
+{
+    if (manifest == NULL ||
+        (manifest->flags &
+         II42_SEGMENT_MANIFEST_FLAG_SEMANTIC_ACCELERATOR) == 0)
+    {
+        return 0;
+    }
+    return manifest->semantic_accelerator_max_sequence != 0
+        ? manifest->semantic_accelerator_max_sequence
+        : manifest->max_sequence;
 }
 
 ii42_status
@@ -2457,8 +2476,13 @@ ii42_segment_manifest_validate(const ii42_segment_manifest *manifest)
               II42_SEGMENT_OBJECT_SEMANTIC_ACCELERATOR_DIRECTORY,
               manifest->manifest_id))) ||
         (!has_semantic_accelerator &&
-         !ii42_segment_object_ref_is_absent(
-             &manifest->semantic_accelerator_directory)))
+         (!ii42_segment_object_ref_is_absent(
+              &manifest->semantic_accelerator_directory) ||
+          manifest->semantic_accelerator_max_sequence != 0)) ||
+        (has_semantic_accelerator &&
+         manifest->semantic_accelerator_max_sequence != 0 &&
+         manifest->semantic_accelerator_max_sequence >
+             manifest->max_sequence))
     {
         return II42_ERR_FORMAT;
     }
@@ -3103,6 +3127,10 @@ ii42_segment_manifest_serialize(
         bytes + 528,
         &manifest->semantic_accelerator_directory
     );
+    ii42_write_u64_le(
+        bytes + 576,
+        manifest->semantic_accelerator_max_sequence
+    );
 
     for (i = 0; i < manifest->segment_count; i++)
     {
@@ -3354,7 +3382,9 @@ ii42_segment_manifest_deserialize(
         return II42_ERR_INVALID;
     }
     if (ii42_read_u32_le(bytes + 0) != II42_SEGMENT_MANIFEST_MAGIC ||
-        ii42_read_u16_le(bytes + 4) != II42_SEGMENT_MANIFEST_VERSION ||
+        (ii42_read_u16_le(bytes + 4) != II42_SEGMENT_MANIFEST_VERSION &&
+         ii42_read_u16_le(bytes + 4) !=
+             II42_SEGMENT_MANIFEST_LEGACY_VERSION) ||
         ii42_read_u16_le(bytes + 6) !=
             II42_SEGMENT_MANIFEST_HEADER_SIZE ||
         ii42_read_u16_le(bytes + 8) != II42_SEGMENT_DESCRIPTOR_SIZE ||
@@ -3367,7 +3397,9 @@ ii42_segment_manifest_deserialize(
         ii42_read_u32_le(bytes + 412) != 0 ||
         ii42_read_u32_le(bytes + 468) != 0 ||
         ii42_read_u32_le(bytes + 484) != 0 ||
-        ii42_read_u64_le(bytes + 576) != 0)
+        (ii42_read_u16_le(bytes + 4) ==
+             II42_SEGMENT_MANIFEST_LEGACY_VERSION &&
+         ii42_read_u64_le(bytes + 576) != 0))
     {
         return II42_ERR_FORMAT;
     }
@@ -3435,6 +3467,10 @@ ii42_segment_manifest_deserialize(
         bytes + 528,
         &manifest.semantic_accelerator_directory
     );
+    manifest.semantic_accelerator_max_sequence =
+        ii42_read_u16_le(bytes + 4) == II42_SEGMENT_MANIFEST_VERSION
+            ? ii42_read_u64_le(bytes + 576)
+            : 0;
     manifest.lexicon_hash_seed = ii42_read_u64_le(bytes + 456);
     manifest.retired_range_count = ii42_read_u32_le(bytes + 464);
     memcpy(

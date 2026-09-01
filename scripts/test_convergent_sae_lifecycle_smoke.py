@@ -4067,13 +4067,37 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         ]
         if not (
             insert_accelerator_state['present'] is True
-            and insert_accelerator_state['eligible'] is False
-            and insert_accelerator_state['state'] == 'exact_fallback_l0'
+            and insert_accelerator_state['eligible'] is True
+            and insert_accelerator_state['state'] == 'ready_baseline_delta'
+            and insert_accelerator_state['baseline_current'] is False
+            and int(insert_accelerator_state['baseline_sequence']) > 0
         ):
             raise AssertionError(
-                'semantic accelerator did not fail closed for L0: '
+                'semantic accelerator did not retain its baseline for L0: '
                 f'{insert_accelerator_state}'
             )
+        insert_overlay_hits = fetch_hits(
+            connection,
+            INITIAL_ROWS[0][1],
+        )
+        insert_overlay_trace = fetch_query_trace(connection)
+        if not (
+            insert_overlay_trace['accelerator_query_path'] is True
+            and insert_overlay_trace['accelerator_delta_overlay'] is True
+            and int(
+                insert_overlay_trace['accelerator_baseline_sequence']
+            ) == int(insert_accelerator_state['baseline_sequence'])
+            and int(
+                insert_overlay_trace[
+                    'accelerator_baseline_document_slots'
+                ]
+            ) == len(INITIAL_ROWS)
+        ):
+            raise AssertionError(
+                'semantic accelerator did not merge the linked-L0 overlay: '
+                f'{insert_overlay_trace}'
+            )
+        score_for_id(insert_overlay_hits, 4)
         insert_immediate_hits = fetch_hits(connection, INSERT_TEXT)
         insert_immediate_score = score_for_id(insert_immediate_hits, 4)
         insert_filtered_hits = fetch_structured_filtered_hits(
@@ -4098,7 +4122,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             insert_l0_fallback_probe,
             'linked-L0 exact BMP',
         )
-        gates['semantic_accelerator_mutation_invalidates_derived_path'] = True
+        gates['semantic_accelerator_mutation_uses_delta_overlay'] = True
         gates['exact_bmp_merges_linked_l0_projection'] = True
         gates['insert_is_lexically_visible_before_inference'] = True
         gates['insert_is_immediately_visible_to_structured_filters'] = True

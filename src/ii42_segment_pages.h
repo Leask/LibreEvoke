@@ -1041,6 +1041,14 @@ void ii42_segment_pages_load_query_term_plan(
     ii42_segment_query_term_plan *plan_out
 );
 
+void ii42_segment_pages_load_query_term_plan_after_sequence(
+    Relation index_relation,
+    const ii42_segment_query_context *context,
+    uint32 term_id,
+    uint64 minimum_sequence,
+    ii42_segment_query_term_plan *plan_out
+);
+
 /* Materialize one immutable term directly from its checked query plan. */
 void ii42_segment_pages_load_query_term_from_plan(
     Relation index_relation,

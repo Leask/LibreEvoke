@@ -3586,6 +3586,21 @@ ii42_filter_try_scope_bitmap(
             if (resolved)
             {
                 *document_slot_count_out = reader.header.document_count;
+                if (reader.header.document_count !=
+                        root->next_document_slot ||
+                    root->active_l0.record_count > 0 ||
+                    root->pending_l0.record_count > 0 ||
+                    ii42_segment_manifest_semantic_accelerator_baseline_sequence(
+                        &reader.context.manifest
+                    ) < reader.context.manifest.max_sequence)
+                {
+                    /*
+                     * Scope postings remain authoritative for their sealed
+                     * baseline, but linked or sealed successors require a
+                     * heap/TID residual for complete filter membership.
+                     */
+                    *fully_resolved_out = false;
+                }
             }
         }
     }

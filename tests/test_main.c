@@ -115,6 +115,25 @@ test_term_directory_checksum(const uint8_t *bytes, size_t size)
 }
 
 static uint64_t
+test_segment_manifest_checksum(const uint8_t *bytes, size_t size)
+{
+    const size_t checksum_offset = 584;
+    uint64_t checksum = UINT64_C(14695981039346656037);
+
+    for (size_t index = 0; index < size; index++)
+    {
+        uint8_t value = index >= checksum_offset &&
+            index < checksum_offset + sizeof(uint64_t)
+                ? 0
+                : bytes[index];
+
+        checksum ^= value;
+        checksum *= UINT64_C(1099511628211);
+    }
+    return checksum;
+}
+
+static uint64_t
 test_term_cow_checksum(const uint8_t *bytes, size_t size)
 {
     const size_t checksum_offset = 56;
@@ -1894,6 +1913,7 @@ test_semantic_accelerator_manifest_lifecycle(void)
 {
     ii42_segment_manifest manifest;
     ii42_segment_manifest restored;
+    ii42_segment_manifest legacy_restored;
     ii42_segment_manifest descendant;
     ii42_segment_read_root root = {0};
     uint8_t *bytes = NULL;
@@ -1903,6 +1923,7 @@ test_semantic_accelerator_manifest_lifecycle(void)
 
     initialize_test_segment_manifest(&manifest);
     ii42_segment_manifest_init(&restored);
+    ii42_segment_manifest_init(&legacy_restored);
     ii42_segment_manifest_init(&descendant);
     manifest.flags &= ~II42_SEGMENT_MANIFEST_FLAG_TERM_DIRECTORY;
     manifest.flags |= II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY;
@@ -1917,6 +1938,7 @@ test_semantic_accelerator_manifest_lifecycle(void)
         manifest.manifest_id,
         manifest.manifest_id
     );
+    manifest.semantic_accelerator_max_sequence = manifest.max_sequence;
     ASSERT_STATUS_OK(ii42_segment_manifest_validate(&manifest));
     ASSERT_STATUS_OK(ii42_segment_manifest_authority_checksum(
         &manifest,
@@ -1942,6 +1964,30 @@ test_semantic_accelerator_manifest_lifecycle(void)
     ));
     ASSERT_TRUE(before_checksum == after_checksum);
 
+    test_write_u16_le(
+        bytes + 4,
+        II42_SEGMENT_MANIFEST_LEGACY_VERSION
+    );
+    test_write_u64_le(bytes + 576, 0);
+    test_write_u64_le(bytes + 584, 0);
+    test_write_u64_le(
+        bytes + 584,
+        test_segment_manifest_checksum(bytes, size)
+    );
+    ASSERT_STATUS_OK(ii42_segment_manifest_deserialize(
+        bytes,
+        size,
+        &legacy_restored
+    ));
+    ASSERT_TRUE(
+        legacy_restored.semantic_accelerator_max_sequence == 0
+    );
+    ASSERT_TRUE(
+        ii42_segment_manifest_semantic_accelerator_baseline_sequence(
+            &legacy_restored
+        ) == legacy_restored.max_sequence
+    );
+
     root.root_id = manifest.manifest_id;
     root.next_segment_id = manifest.manifest_id + 1;
     ASSERT_STATUS_OK(ii42_segment_manifest_build_identity(
@@ -1951,11 +1997,16 @@ test_semantic_accelerator_manifest_lifecycle(void)
     ));
     ASSERT_TRUE(
         (descendant.flags &
-         II42_SEGMENT_MANIFEST_FLAG_SEMANTIC_ACCELERATOR) == 0
+         II42_SEGMENT_MANIFEST_FLAG_SEMANTIC_ACCELERATOR) != 0
     );
+    ASSERT_TRUE(ii42_segment_object_ref_equal(
+        &manifest.semantic_accelerator_directory,
+        &descendant.semantic_accelerator_directory
+    ));
     ASSERT_TRUE(
-        descendant.semantic_accelerator_directory.object_kind ==
-        II42_SEGMENT_OBJECT_INVALID
+        ii42_segment_manifest_semantic_accelerator_baseline_sequence(
+            &descendant
+        ) == manifest.max_sequence
     );
     ASSERT_TRUE(descendant.retired_range_count == 0);
     ASSERT_TRUE(descendant.retired_ranges == NULL);
@@ -1965,10 +2016,6 @@ test_semantic_accelerator_manifest_lifecycle(void)
     ));
     ASSERT_TRUE(before_checksum == after_checksum);
 
-    descendant.flags |=
-        II42_SEGMENT_MANIFEST_FLAG_SEMANTIC_ACCELERATOR;
-    descendant.semantic_accelerator_directory =
-        manifest.semantic_accelerator_directory;
     ASSERT_STATUS_OK(ii42_segment_manifest_validate(&descendant));
     descendant.semantic_accelerator_directory.owner_manifest_id =
         descendant.manifest_id + 1;
@@ -1981,19 +2028,20 @@ test_semantic_accelerator_manifest_lifecycle(void)
         &manifest
     ));
     root.active_l0.record_count = 1;
-    ASSERT_TRUE(!ii42_segment_manifest_semantic_accelerator_eligible(
+    ASSERT_TRUE(ii42_segment_manifest_semantic_accelerator_eligible(
         &root,
         &manifest
     ));
     root.active_l0.record_count = 0;
     root.pending_l0.record_count = 1;
-    ASSERT_TRUE(!ii42_segment_manifest_semantic_accelerator_eligible(
+    ASSERT_TRUE(ii42_segment_manifest_semantic_accelerator_eligible(
         &root,
         &manifest
     ));
 
     free(bytes);
     ii42_segment_manifest_free(&descendant);
+    ii42_segment_manifest_free(&legacy_restored);
     ii42_segment_manifest_free(&restored);
     ii42_segment_manifest_free(&manifest);
 }

@@ -8,7 +8,8 @@
 #include "ii42_core.h"
 #include "ii42_semantic_bmp.h"
 
-#define II42_SEGMENT_MANIFEST_VERSION UINT16_C(13)
+#define II42_SEGMENT_MANIFEST_VERSION UINT16_C(14)
+#define II42_SEGMENT_MANIFEST_LEGACY_VERSION UINT16_C(13)
 #define II42_SEGMENT_MANIFEST_MAX_SEGMENTS UINT32_C(1024)
 #define II42_SEGMENT_MANIFEST_MAX_RETIRED_RANGES UINT32_C(64)
 #define II42_TERM_DIRECTORY_LEGACY_MAX_EXTENTS_PER_TERM UINT32_C(32)
@@ -319,6 +320,12 @@ typedef struct ii42_segment_manifest
     ii42_segment_object_ref lexicon_lookup;
     ii42_segment_object_ref prefix_lookup;
     ii42_segment_object_ref semantic_accelerator_directory;
+    /*
+     * Logical frontier covered by the inherited accelerator. Version 13
+     * reserved these final header bytes, so zero remains the legacy encoding
+     * for an accelerator built from this manifest's exact authority.
+     */
+    uint64_t semantic_accelerator_max_sequence;
     uint64_t lexicon_hash_seed;
     uint8_t contract_hash[II42_SEGMENT_CONTRACT_HASH_BYTES];
     ii42_block_range *retired_ranges;
@@ -791,6 +798,11 @@ bool ii42_segment_manifest_semantic_accelerator_eligible(
     const ii42_segment_read_root *root,
     const ii42_segment_manifest *manifest
 );
+
+uint64_t ii42_segment_manifest_semantic_accelerator_baseline_sequence(
+    const ii42_segment_manifest *manifest
+);
+
 bool ii42_segment_manifest_semantic_accelerator_published(
     const ii42_segment_read_root *root,
     const ii42_segment_manifest *manifest

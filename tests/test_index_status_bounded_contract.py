@@ -105,11 +105,10 @@ def test_bounded_reader_reports_missing_accelerator_as_absent() -> None:
     )
 
     assert 'accelerator_present && accelerator_eligible' in readiness
-    assert (
-        'accelerator_state = accelerator_present\n'
-        '                ? "exact_fallback_l0"\n'
-        '                : "absent";'
-    ) in readiness
+    assert 'accelerator_baseline_current' in readiness
+    assert '"ready_baseline_delta"' in readiness
+    assert '"candidate_only_baseline_delta"' in readiness
+    assert 'accelerator_state = "absent";' in readiness
 
 
 def test_deep_audit_retains_complete_storage_validation() -> None:

@@ -125,9 +125,7 @@ def test_filtered_accelerator_prefers_transposed_forward_route() -> None:
     filtered = PAGE_QUERY[
         filtered_start:
         PAGE_QUERY.index(
-            'for (size_t term_index = 0; term_index < term_count; '
-            'term_index++)\n    {\n        '
-            'ii42_segment_pages_load_query_term_plan',
+            'resources->owned_indexes = calloc(',
             filtered_start,
         )
     ]
@@ -369,7 +367,7 @@ def test_filtered_cold_rows_use_bounded_same_root_prefetch() -> None:
 
     assert 'PrefetchBuffer(' in SEGMENT_PAGES
     for required in (
-        'ii42_segment_pages_accelerator_identity_matches(',
+        'ii42_segment_pages_accelerator_artifact_authority(',
         'ii42_segment_pages_prefetch_query_range(',
         'Resident chunk metadata does not imply resident row payloads.',
     ):
@@ -605,7 +603,7 @@ def test_unqualified_lossy_routes_remain_disabled_by_default() -> None:
         assert required in PAGE_QUERY
 
 
-def test_root_successors_invalidate_derived_accelerator() -> None:
+def test_root_successors_inherit_accelerator_baseline() -> None:
     identity_start = SEGMENTS.index(
         '\nii42_segment_manifest_build_identity(',
     )
@@ -615,9 +613,168 @@ def test_root_successors_invalidate_derived_accelerator() -> None:
     )
     identity = SEGMENTS[identity_start:identity_end]
 
-    assert '~II42_SEGMENT_MANIFEST_FLAG_SEMANTIC_ACCELERATOR' in identity
-    assert '&next_manifest->semantic_accelerator_directory' in identity
-    assert 'memset(' in identity
+    assert 'next_manifest->flags = old_manifest->flags;' in identity
+    assert (
+        'next_manifest->semantic_accelerator_directory =\n'
+        '        old_manifest->semantic_accelerator_directory;'
+    ) in identity
+    assert (
+        'ii42_segment_manifest_semantic_accelerator_baseline_sequence('
+    ) in identity
+
+
+def test_manifest_transitions_preserve_live_accelerator_pages() -> None:
+    seal_start = AM.index('\nii42_am_pending_seal_build(')
+    seal_end = AM.index(
+        '\nstatic bool\nii42_am_publish_cow_manifest(',
+        seal_start,
+    )
+    seal = AM[seal_start:seal_end]
+    retirement_start = SEGMENT_PAGES.index(
+        '\nii42_segment_pages_prepare_retired_ranges(',
+    )
+    retirement_end = SEGMENT_PAGES.index(
+        '\ntypedef struct ii42_term_cow_page_loader_context',
+        retirement_start,
+    )
+    retirement = SEGMENT_PAGES[retirement_start:retirement_end]
+
+    assert 'II42_SEGMENT_MANIFEST_FLAG_SEMANTIC_ACCELERATOR);' in seal
+    assert (
+        'next_manifest->semantic_accelerator_directory =\n'
+        '        old_manifest->semantic_accelerator_directory;'
+    ) in seal
+    assert (
+        '!ii42_segment_object_refs_equal(\n'
+        '             &old_manifest->semantic_accelerator_directory,\n'
+        '             &next_manifest->semantic_accelerator_directory)'
+    ) in retirement
+
+
+def test_stale_accelerator_children_keep_source_authority() -> None:
+    helper_start = SEGMENT_PAGES.index(
+        '\nii42_segment_pages_accelerator_artifact_authority(',
+    )
+    helper_end = SEGMENT_PAGES.index(
+        '\nii42_status\nii42_segment_pages_try_load_',
+        helper_start,
+    )
+    helper = SEGMENT_PAGES[helper_start:helper_end]
+    tid_start = SEGMENT_PAGES.index(
+        '\nii42_segment_pages_load_semantic_accelerator_tid_lookup(',
+    )
+    tid_end = SEGMENT_PAGES.index(
+        '\nvoid\nii42_segment_pages_read_semantic_accelerator_scope_range(',
+        tid_start,
+    )
+    tid_lookup = SEGMENT_PAGES[tid_start:tid_end]
+
+    assert '*authority_checksum_out = source_authority_checksum;' in helper
+    assert 'source_authority_checksum != 0' in SEGMENT_PAGES
+    assert 'summary.source_authority_checksum' in tid_lookup
+    assert (
+        'authority_checksum,\n'
+        '            0,\n'
+        '            summary.document_count,'
+    ) in tid_lookup
+
+
+def test_stale_scope_uses_a_post_baseline_membership_residual() -> None:
+    scope_start = FILTER_SOURCE.index('\nii42_filter_try_scope_bitmap(')
+    scope = FILTER_SOURCE[scope_start:]
+    mark_start = AM.index('\nii42_am_tid_filter_mark_slot(')
+    mark_end = AM.index(
+        '\nstatic void\nii42_am_tid_filter_mark_document(',
+        mark_start,
+    )
+    mark = AM[mark_start:mark_end]
+
+    assert 'root->active_l0.record_count > 0' in scope
+    assert 'root->pending_l0.record_count > 0' in scope
+    assert (
+        'ii42_segment_manifest_semantic_accelerator_baseline_sequence('
+        in scope
+    )
+    assert '*fully_resolved_out = false;' in scope
+    assert (
+        '(uint64) document_slot <\n'
+        '            cleanup->tid_filter.scope_document_slot_count'
+    ) in mark
+    assert 'projected_document->shadows_immutable' in mark
+    assert (
+        '(uint64) document_slot >=\n'
+        '            cleanup->tid_filter.scope_document_slot_count'
+    ) not in mark
+
+
+def test_stale_accelerator_merges_only_post_baseline_work() -> None:
+    query_start = PAGE_QUERY.index(
+        '\nii42_page_query_positive_topk_filtered('
+    )
+    query_end = PAGE_QUERY.index(
+        '\nii42_page_query_positive_topk_projected(',
+        query_start,
+    )
+    query = PAGE_QUERY[query_start:query_end]
+    attempt_start = PAGE_QUERY.index(
+        '\nii42_page_query_try_semantic_accelerator(',
+    )
+    attempt_end = PAGE_QUERY.index(
+        '\nstatic size_t\nii42_page_query_accelerator_overlay_k(',
+        attempt_start,
+    )
+    attempt = PAGE_QUERY[attempt_start:attempt_end]
+
+    assert 'ii42_page_query_filter_accelerator_baseline(' in query
+    assert 'ii42_segment_pages_load_query_term_plan_after_sequence(' in query
+    assert 'stats.semantic_accelerator_delta_overlay = true;' in query
+    assert 'cleanup->minimum_root_sequence = accelerator_delta_overlay' in (
+        query
+    )
+    assert 'record.version.born_sequence > cleanup->minimum_root_sequence' in (
+        PAGE_QUERY
+    )
+    assert 'projected_document->shadows_immutable' in PAGE_QUERY
+    assert 'baseline_delta_mode = projection != NULL' in attempt
+    assert (
+        'if (!baseline_delta_mode)\n'
+        '        {\n'
+        '            residual_term_count +='
+    ) in attempt
+    assert (
+        'if (!baseline_delta_mode &&\n'
+        '        result_out->len < k'
+    ) in attempt
+    assert (
+        'approximate_live_frequency =\n'
+        '                            ii42_u64_saturating_add('
+    ) in query
+    assert (
+        'approximate_live_frequency,\n'
+        '                        visible_document_count'
+    ) in query
+
+
+def test_term_fold_closes_the_accelerator_baseline_before_advancing() -> None:
+    helper_start = AM.index(
+        '\nii42_am_term_fold_boundary_requires_promotion('
+    )
+    helper_end = AM.index(
+        '\ntypedef struct ii42_am_term_structural_fold_cleanup',
+        helper_start,
+    )
+    helper = AM[helper_start:helper_end]
+    workload_start = AM.index('\nii42_am_term_workload_fold_select(')
+    workload_end = AM.index(
+        '\nii42_am_term_structural_fold_load_term_extents(',
+        workload_start,
+    )
+    workload = AM[workload_start:workload_end]
+
+    assert 'neutral_minor_fold_coverage >' in helper
+    assert 'max_sequence >\n            accelerator_baseline_sequence' in helper
+    assert 'ii42_am_term_fold_boundary_requires_promotion(' in workload
+    assert AM.count('ii42_am_term_fold_boundary_requires_promotion(') >= 3
 
 
 def test_retirement_and_reachability_own_every_accelerator_child() -> None:
