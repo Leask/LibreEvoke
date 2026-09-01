@@ -2908,7 +2908,14 @@ ii42_term_cow_classify_replace_fold_relation(
             }
             else
             {
-                return II42_ERR_FORMAT;
+                /*
+                 * The term has postings in a segment whose sequence range
+                 * crosses the fold watermark. The serialized objects are
+                 * valid, but this replacement range cannot preserve the
+                 * term's covered/tail split with one segment descriptor.
+                 */
+                *relation_out = II42_TERM_COW_REPLACE_STRADDLE;
+                return II42_OK;
             }
         }
     }
