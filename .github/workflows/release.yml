@@ -22,7 +22,7 @@ permissions:
 
 jobs:
     package-dry-run:
-        runs-on: [self-hosted, linux, x64]
+        runs-on: ubuntu-24.04
         strategy:
             fail-fast: false
             matrix:
@@ -106,7 +106,7 @@ jobs:
                   sha256sum -c "${checksum}"
 
     docker-dry-run:
-        runs-on: [self-hosted, linux, x64]
+        runs-on: ubuntu-24.04
 
         steps:
             - name: Checkout
