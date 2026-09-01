@@ -141,7 +141,10 @@ Queries never scan the source corpus or load a model in an application backend.
 A converged index selected for preload may expose one pointer-free exact-root
 fold in the shared arena. Every backend leases that same image. Semantic roots
 with an eligible published accelerator instead keep that immutable baseline
-across delta publication and merge the visible tail. Resident replacement,
+across delta publication and merge the visible tail through one bounded
+accelerator pass. Accelerator refresh can publish against the immutable
+manifest while active L0 continues accepting writes; the checked swap preserves
+that frontier or retries after a concurrent rotation. Resident replacement,
 accelerator replacement, and page warming remain background work and never
 become a query wait condition.
 

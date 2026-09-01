@@ -95,10 +95,16 @@ This section describes user-visible differences from that baseline.
 - Kept a published semantic accelerator as an immutable baseline while linked
   L0 and sealed successors advance. Queries reject superseded baseline rows,
   merge bounded post-baseline posting work, and use an exact heap/TID residual
-  for changed structured-filter membership. Background maintenance builds a
-  replacement independently and changes query authority only through its
-  completed atomic publication; delta scoring may conservatively drift until
-  that replacement becomes current.
+  for changed structured-filter membership. The stale route uses one
+  accelerator pass with query-relative overfetch capped at 4,096 extra
+  candidates, so foreground work does not grow linearly with mutation debt.
+  Background maintenance can publish a replacement sealed baseline while
+  active L0 continues accepting writes; checked publication preserves that
+  frontier or retries after rotation. A capacity or reader-fence deferral in
+  this opportunistic refresh falls through to L0 rotation and sealing instead
+  of blocking core convergence. Query authority changes only through a
+  completed atomic publication, and delta scoring may conservatively drift
+  until that replacement becomes current.
 - Made semantic query execution prefer that published accelerator over a
   disposable exact resident fold. Auto-preload now publishes compact query
   metadata before relation-sized residency and skips the fold when the

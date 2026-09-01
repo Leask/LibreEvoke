@@ -24,7 +24,8 @@
 #define II42_PAGE_QUERY_BMP_MAX_UNPRUNED_BATCHES UINT32_C(1)
 #define II42_PAGE_QUERY_BMP_MAX_SUPER_REF_DENSITY UINT64_C(8)
 #define II42_PAGE_QUERY_INTERRUPT_MASK UINT64_C(0x1f)
-#define II42_PAGE_QUERY_ACCELERATOR_DELTA_OVERFETCH_MAX UINT64_C(65536)
+#define II42_PAGE_QUERY_ACCELERATOR_DELTA_OVERFETCH_FLOOR UINT64_C(64)
+#define II42_PAGE_QUERY_ACCELERATOR_DELTA_OVERFETCH_MAX UINT64_C(4096)
 
 bool ii42_test_disable_semantic_bmp = false;
 bool ii42_test_force_semantic_bmp = false;
@@ -12875,6 +12876,7 @@ ii42_page_query_accelerator_overlay_k(
     uint64 changed_documents = projection == NULL
         ? 0
         : projection->document_count;
+    uint64 overfetch_limit;
     uint64 requested;
 
     for (uint32 segment_index = 0;
@@ -12892,10 +12894,22 @@ ii42_page_query_accelerator_overlay_k(
             );
         }
     }
-    changed_documents = Min(
-        changed_documents,
+    /*
+     * A stale baseline is an approximate availability bridge, not permission
+     * to make foreground work linear in accumulated mutation debt. Allow up
+     * to one extra result window for ordinary K values and reserve
+     * up to 64 slots for small K, while keeping one accelerator execution
+     * bounded even when maintenance falls behind.
+     */
+    overfetch_limit = Max(
+        (uint64) k,
+        II42_PAGE_QUERY_ACCELERATOR_DELTA_OVERFETCH_FLOOR
+    );
+    overfetch_limit = Min(
+        overfetch_limit,
         II42_PAGE_QUERY_ACCELERATOR_DELTA_OVERFETCH_MAX
     );
+    changed_documents = Min(changed_documents, overfetch_limit);
     requested = ii42_u64_saturating_add((uint64) k, changed_documents);
     requested = Min(requested, context->manifest.document_slot_count);
     requested = Min(requested, (uint64) SIZE_MAX);

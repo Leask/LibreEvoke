@@ -161,10 +161,39 @@ The semantic query accelerator is durable derived relation data, not another
 mutation lifecycle. Publication reads existing completed postings and never
 reruns the encoder. Once published, it remains an immutable query baseline
 across compatible linked-L0 and sealed successors. Queries reject changed or
-retired baseline rows and merge bounded post-baseline posting work; short-lived
-score drift is part of the declared approximate profile. A worker builds the
-replacement against a pinned root without changing foreground authority, then
-swaps the complete artifact atomically.
+retired baseline rows and merge bounded post-baseline posting work. The query
+runs the accelerator once. Its extra candidate count is exactly
+`min(changed_documents, min(max(k, 64), 4096))`: small requests reserve up to
+64 replacements, ordinary requests allow up to one additional `k` window, and
+all requests stop at 4,096 extra candidates. Foreground query work therefore
+does not grow linearly with accumulated mutation debt. If more high-ranking
+baseline rows changed than that bounded headroom can replace, short-lived
+result and score drift is part of the declared approximate profile.
+
+A worker builds the replacement against a pinned immutable manifest without
+changing foreground authority, then swaps the complete artifact atomically.
+It does not require active L0 ingress to stop. When the sealed semantic
+authority has no actionable completion debt and pending L0 is empty, the worker
+may publish a newer accelerator while writers continue appending to active L0.
+The checked swap preserves the latest active frontier. A concurrent rotation,
+seal, or other manifest change advances segment identity, makes the swap fail,
+and leaves the old baseline readable while the staged pages are abandoned for
+reuse. This decouples accelerator freshness from ordinary sustained ingress
+without weakening root identity or blocking queries.
+
+The active-ingress refresh is opportunistic. If workspace admission, the
+reader fence, or a concurrent root change prevents publication, that result
+does not end the maintenance pass: the worker continues to active-L0 rotation
+and pending sealing. Accelerator capacity can delay a newer derived baseline,
+but cannot become a gate on core mutation convergence.
+
+Pending L0 still seals before accelerator work, and actionable semantic
+completion remains ahead of accelerator refresh. This prevents publication of
+a derived baseline that is already known to omit sealed semantic authority.
+Convergence assumes maintenance capacity can eventually seal pending debt; if
+the write rate permanently exceeds that capacity, linked L0 remains the
+availability authority and status stays non-converged rather than claiming a
+current accelerator.
 
 The worker estimates document metadata, vocabulary selection, largest-term,
 bounded tuplesort, and publication workspace before streaming the sealed root.

@@ -5,6 +5,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 AM = (ROOT / 'src' / 'ii42_am.c').read_text(encoding='utf-8')
+AM_MUTATION = (ROOT / 'src' / 'ii42_am_mutation.c').read_text(
+    encoding='utf-8',
+)
 DIRECTORY = (
     ROOT / 'src' / 'ii42_semantic_accelerator_directory.h'
 ).read_text(encoding='utf-8')
@@ -753,6 +756,157 @@ def test_stale_accelerator_merges_only_post_baseline_work() -> None:
         'approximate_live_frequency,\n'
         '                        visible_document_count'
     ) in query
+
+
+def test_delta_overlay_has_a_query_relative_single_pass_bound() -> None:
+    helper_start = PAGE_QUERY.index(
+        '\nstatic size_t\nii42_page_query_accelerator_overlay_k('
+    )
+    helper_end = PAGE_QUERY.index(
+        '\nstatic void\nii42_page_query_filter_accelerator_baseline(',
+        helper_start,
+    )
+    helper = PAGE_QUERY[helper_start:helper_end]
+    query_start = PAGE_QUERY.index(
+        '\nii42_page_query_positive_topk_filtered('
+    )
+    query_end = PAGE_QUERY.index(
+        '\nii42_status\nii42_page_query_positive_topk(',
+        query_start,
+    )
+    query = PAGE_QUERY[query_start:query_end]
+
+    assert (
+        '#define II42_PAGE_QUERY_ACCELERATOR_DELTA_OVERFETCH_FLOOR '
+        'UINT64_C(64)'
+    ) in PAGE_QUERY
+    assert (
+        '#define II42_PAGE_QUERY_ACCELERATOR_DELTA_OVERFETCH_MAX '
+        'UINT64_C(4096)'
+    ) in PAGE_QUERY
+    assert 'overfetch_limit = Max(' in helper
+    assert 'overfetch_limit = Min(' in helper
+    assert 'changed_documents = Min(changed_documents, overfetch_limit);' in (
+        helper
+    )
+    assert query.count('ii42_page_query_try_semantic_accelerator(') == 1
+
+
+def test_accelerator_refresh_can_publish_across_active_ingress() -> None:
+    due_start = AM.index('\nii42_am_convergent_accelerator_due(')
+    due_end = AM.index(
+        '\nstatic bool\nii42_am_convergent_structural_fold_due(',
+        due_start,
+    )
+    due = AM[due_start:due_end]
+    candidate_start = AM.index('\nii42_am_get_background_due_candidate(')
+    candidate_end = AM.index(
+        '\nstatic int\nii42_am_maintenance_action_tier(',
+        candidate_start,
+    )
+    candidate = AM[candidate_start:candidate_end]
+    maintain_start = AM.index('\nii42_am_try_maintain_index_oid(')
+    maintain_end = AM.index(
+        '\nPG_FUNCTION_INFO_V1(ii42_try_maintain_index);',
+        maintain_start,
+    )
+    maintain = AM[maintain_start:maintain_end]
+    publish_start = AM.index('\nii42_am_try_publish_converged_accelerator(')
+    publish_end = AM.index(
+        '\nstatic text *\nii42_am_try_accelerator_maintenance_result(',
+        publish_start,
+    )
+    publish = AM[publish_start:publish_end]
+    result_start = publish_end
+    result_end = AM.index(
+        '\nstatic text *\nii42_am_try_maintain_index_oid(',
+        result_start,
+    )
+    result_helper = AM[result_start:result_end]
+    mutation_start = AM_MUTATION.index(
+        '\nii42_am_mutation_publish_cow_manifest('
+    )
+    mutation_end = AM_MUTATION.index(
+        '\nXLogRecPtr\nii42_am_l0_rotate_active_locked(',
+        mutation_start,
+    )
+    mutation = AM_MUTATION[mutation_start:mutation_end]
+
+    assert 'root->pending_l0.record_count != 0' in due
+    assert 'root->active_l0.record_count != 0' not in due
+    semantic = candidate.index(
+        'semantic_due = ii42_am_convergent_semantic_completion_due('
+    )
+    accelerator = candidate.index(
+        'semantic_accelerator_due =',
+        semantic,
+    )
+    active_only = candidate.index(
+        'if (root.active_l0.record_count == 0)',
+        accelerator,
+    )
+    assert semantic < accelerator < active_only
+    early = maintain.index(
+        'ii42_am_try_accelerator_maintenance_result(\n'
+        '                    index_oid,\n'
+        '                    indexRelation,\n'
+        '                    false'
+    )
+    rotate = maintain.index('ii42_am_rotate_convergent_active_l0(')
+    assert early < rotate
+    assert '!ii42_am_convergent_semantic_completion_due(' in (
+        maintain[:rotate]
+    )
+    assert (
+        '&cow_result,\n'
+        '                false,\n'
+        '                false,\n'
+        '                !defer_fsm_handoff'
+    ) in publish
+    assert (
+        '!report_nonpublished &&\n'
+        '        outcome != II42_AM_ACCELERATOR_MAINTENANCE_PUBLISHED'
+    ) in result_helper
+    assert (
+        'ii42_am_try_accelerator_maintenance_result(\n'
+        '                    index_oid,\n'
+        '                    indexRelation,\n'
+        '                    true'
+    ) in maintain[rotate:]
+    for checked_identity in (
+        'latest_root.root_id != build_root->root_id',
+        'latest_root.next_segment_id !=',
+        '&latest_root.manifest,',
+        '&build_root->manifest)',
+    ):
+        assert checked_identity in mutation
+    assert 'next_root = latest_root;' in mutation
+    assert 'ii42_segment_read_root_replace_manifest(' in mutation
+
+
+def test_active_ingress_prewarm_keeps_the_readable_baseline_warm() -> None:
+    start = AM.index('\nii42_am_try_auto_preload_index_oid(')
+    end = AM.index(
+        '\nstatic bool\nii42_am_select_auto_preload_index(',
+        start,
+    )
+    worker = AM[start:end]
+    due = worker.index('ii42_am_convergent_accelerator_due(')
+
+    assert 'root.active_l0.record_count == 0' in worker[:due]
+    assert 'root.pending_l0.record_count == 0' in worker[:due]
+    generation_start = AM.index(
+        '\nii42_am_prewarm_convergent_generation_pages('
+    )
+    generation_end = AM.index(
+        '\nstatic void\nii42_am_rebuild_workload_from_convergent(',
+        generation_start,
+    )
+    generation = AM[generation_start:generation_end]
+    assert 'ii42_segment_manifest_semantic_accelerator_eligible(' in (
+        generation
+    )
+    assert 'ii42_am_convergent_accelerator_due(' not in generation
 
 
 def test_term_fold_closes_the_accelerator_baseline_before_advancing() -> None:

@@ -12692,8 +12692,7 @@ ii42_am_prewarm_convergent_generation_pages(
                 ii42_segment_manifest_semantic_accelerator_eligible(
                     &root,
                     &manifest
-                ) &&
-                !ii42_am_convergent_accelerator_due(indexRelation, &root);
+                );
         }
         else
         {
@@ -41896,7 +41895,7 @@ ii42_am_try_publish_converged_accelerator(
                 &next_manifest,
                 &cow_result,
                 false,
-                true,
+                false,
                 !defer_fsm_handoff,
                 NULL))
         {
@@ -41949,6 +41948,59 @@ accelerator_done:
 }
 
 static text *
+ii42_am_try_accelerator_maintenance_result(
+    Oid index_oid,
+    Relation index_relation,
+    bool report_nonpublished
+)
+{
+    const char *reason = NULL;
+    uint64 estimated_bytes = 0;
+    uint64 budget_bytes = 0;
+    ii42_am_accelerator_maintenance_outcome outcome;
+    bool maintained;
+
+    if (!ii42_am_sae_enabled(index_relation) ||
+        !ii42_am_eventual_policy_enabled(index_relation))
+    {
+        return NULL;
+    }
+    outcome = ii42_am_try_publish_converged_accelerator(
+        index_relation,
+        &reason,
+        &estimated_bytes,
+        &budget_bytes
+    );
+    if (outcome == II42_AM_ACCELERATOR_MAINTENANCE_NONE)
+    {
+        return NULL;
+    }
+    maintained = outcome == II42_AM_ACCELERATOR_MAINTENANCE_PUBLISHED;
+    if (outcome == II42_AM_ACCELERATOR_MAINTENANCE_DEFERRED)
+    {
+        ii42_am_work_hint_mark(
+            index_oid,
+            II42_AM_WORK_HINT_MAINTENANCE
+        );
+    }
+    if (!report_nonpublished &&
+        outcome != II42_AM_ACCELERATOR_MAINTENANCE_PUBLISHED)
+    {
+        return NULL;
+    }
+    return cstring_to_text(psprintf(
+        "ii42_maintenance_result(maintained=%s, "
+        "reason=%s, mode=semantic_accelerator, "
+        "workspace_estimated_bytes=" UINT64_FORMAT ", "
+        "budget_bytes=" UINT64_FORMAT ")",
+        maintained ? "true" : "false",
+        reason,
+        estimated_bytes,
+        budget_bytes
+    ));
+}
+
+static text *
 ii42_am_try_maintain_index_oid(Oid index_oid)
 {
     Relation volatile indexRelation = NULL;
@@ -41990,16 +42042,49 @@ ii42_am_try_maintain_index_oid(Oid index_oid)
     PG_TRY();
     {
         ii42_am_meta_page initial_meta;
+        ii42_segment_read_root initial_root;
 
         indexRelation = index_open(index_oid, NoLock);
         ii42_am_require_index_relation(indexRelation);
         ii42_am_require_index_owner(indexRelation);
         ii42_am_read_meta(indexRelation, &initial_meta);
         ii42_am_require_convergent_segment_storage(&initial_meta);
+        if (ii42_am_segment_read_root_from_meta(
+                &initial_meta,
+                &initial_root) != II42_OK)
+        {
+            ereport(ERROR, (errmsg("invalid ii42 maintenance root")));
+        }
         {
             const char *seal_reason = NULL;
             ii42_am_pending_seal_outcome seal_outcome;
             uint32 seal_reused_block_count = 0;
+
+            /*
+             * A derived accelerator can advance to the current immutable
+             * manifest without freezing foreground ingress. Publication
+             * preserves a concurrently extended active L0; a rotation or
+             * manifest change still fails the checked root swap and retries.
+             */
+            if (initial_root.pending_l0.segment_id == 0 &&
+                initial_root.active_l0.record_count > 0 &&
+                !ii42_am_convergent_semantic_completion_due(
+                    indexRelation,
+                    &initial_root) &&
+                ii42_am_convergent_accelerator_due(
+                    indexRelation,
+                    &initial_root))
+            {
+                result = ii42_am_try_accelerator_maintenance_result(
+                    index_oid,
+                    indexRelation,
+                    false
+                );
+                if (result != NULL)
+                {
+                    goto maintenance_selected;
+                }
+            }
 
             /*
              * Foreground writers only append to the query-visible active L0.
@@ -42458,48 +42543,14 @@ ii42_am_try_maintain_index_oid(Oid index_oid)
                         goto maintenance_selected;
                     }
                 }
-                if (ii42_am_sae_enabled(indexRelation) &&
-                    ii42_am_eventual_policy_enabled(indexRelation))
+                result = ii42_am_try_accelerator_maintenance_result(
+                    index_oid,
+                    indexRelation,
+                    true
+                );
+                if (result != NULL)
                 {
-                    const char *accelerator_reason = NULL;
-                    uint64 accelerator_estimated_bytes = 0;
-                    uint64 accelerator_budget_bytes = 0;
-                    ii42_am_accelerator_maintenance_outcome
-                        accelerator_outcome =
-                            ii42_am_try_publish_converged_accelerator(
-                                indexRelation,
-                                &accelerator_reason,
-                                &accelerator_estimated_bytes,
-                                &accelerator_budget_bytes
-                            );
-
-                    if (accelerator_outcome !=
-                        II42_AM_ACCELERATOR_MAINTENANCE_NONE)
-                    {
-                        bool maintained =
-                            accelerator_outcome ==
-                            II42_AM_ACCELERATOR_MAINTENANCE_PUBLISHED;
-
-                        if (accelerator_outcome ==
-                            II42_AM_ACCELERATOR_MAINTENANCE_DEFERRED)
-                        {
-                            ii42_am_work_hint_mark(
-                                index_oid,
-                                II42_AM_WORK_HINT_MAINTENANCE
-                            );
-                        }
-                        result = cstring_to_text(psprintf(
-                            "ii42_maintenance_result(maintained=%s, "
-                            "reason=%s, mode=semantic_accelerator, "
-                            "workspace_estimated_bytes=" UINT64_FORMAT ", "
-                            "budget_bytes=" UINT64_FORMAT ")",
-                            maintained ? "true" : "false",
-                            accelerator_reason,
-                            accelerator_estimated_bytes,
-                            accelerator_budget_bytes
-                        ));
-                        goto maintenance_selected;
-                    }
+                    goto maintenance_selected;
                 }
             }
             result = cstring_to_text(
@@ -42695,7 +42746,6 @@ ii42_am_convergent_accelerator_due(
     bool due = false;
 
     if (index_relation == NULL || root == NULL ||
-        root->active_l0.record_count != 0 ||
         root->pending_l0.record_count != 0 ||
         !ii42_am_sae_enabled(index_relation) ||
         !ii42_am_eventual_policy_enabled(index_relation))
@@ -42868,16 +42918,16 @@ ii42_am_get_background_due_candidate(
                     indexRelation,
                     &root
                 );
+                if (!semantic_due)
+                {
+                    semantic_accelerator_due =
+                        ii42_am_convergent_accelerator_due(
+                            indexRelation,
+                            &root
+                        );
+                }
                 if (root.active_l0.record_count == 0)
                 {
-                    if (!semantic_due)
-                    {
-                        semantic_accelerator_due =
-                            ii42_am_convergent_accelerator_due(
-                                indexRelation,
-                                &root
-                            );
-                    }
                     structural_fold_due =
                         ii42_am_convergent_structural_fold_due(
                             indexRelation,
@@ -43249,7 +43299,9 @@ ii42_am_try_auto_preload_index_oid(Oid index_oid)
             !health.corrupt &&
             !health.rebuild_required)
         {
-            if (ii42_am_convergent_accelerator_due(
+            if (root.active_l0.record_count == 0 &&
+                root.pending_l0.record_count == 0 &&
+                ii42_am_convergent_accelerator_due(
                     indexRelation,
                     &root))
             {

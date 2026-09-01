@@ -327,9 +327,22 @@ A mutation makes the prior exact resident fold ineligible immediately, but it
 does not invalidate an authority-compatible semantic accelerator. Queries keep
 using that immutable accelerator baseline, reject superseded baseline rows, and
 merge the visible linked-L0 or sealed delta while maintenance builds a
-replacement independently. The replacement becomes visible only through an
-atomic root publication. This remains one root lifecycle with reconstructible
-query projections, not a second mutation protocol.
+replacement independently. Stale-baseline execution is one accelerator pass
+with query-relative overfetch capped at 4,096 extra candidates; post-baseline
+postings are then merged without rescoring the complete old root.
+
+Active L0 does not prevent the worker from refreshing an older sealed
+accelerator. The replacement is derived from the pinned immutable manifest and
+published while preserving the latest active frontier. A concurrent L0
+rotation or manifest change fails the checked publication and retries later.
+Workspace or reader-fence deferral falls through to rotation and sealing, so a
+derived accelerator cannot block mutation convergence.
+Auto-preload continues warming the readable old baseline while active ingress
+exists; only a clean root whose replacement can publish immediately is handed
+to maintenance before warmup. Cold queries may pay page I/O, but no query
+backend constructs a shared projection or waits for replacement maintenance.
+This remains one root lifecycle with reconstructible query projections, not a
+second mutation protocol.
 
 Restart and standby replay reconstruct all warm state from relation pages.
 Standbys may warm replayed pages but perform no primary-side durable

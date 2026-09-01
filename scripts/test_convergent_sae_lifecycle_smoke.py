@@ -4156,18 +4156,68 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         gates['exact_bmp_merges_linked_l0_projection'] = True
         gates['insert_is_lexically_visible_before_inference'] = True
         gates['insert_is_immediately_visible_to_structured_filters'] = True
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT pg_catalog.set_config("
+                "'ii42.test_semantic_accelerator_forward_document_shift', "
+                "'11', false)"
+            )
+        runtime_before_active_refresh = fetch_runtime_status(connection)
+        release_maintenance_lock(maintenance_guard)
+        maintenance_guard = None
+        active_refresh_result = maintain_once(connection)
+        active_refresh_status = fetch_status(connection)
+        active_refresh_delta = active_refresh_status['generation']['delta']
+        active_refresh_accelerator = active_refresh_status['generation'][
+            'semantic_accelerator'
+        ]
+        runtime_after_active_refresh = fetch_runtime_status(connection)
+        if not (
+            'reason=semantic_accelerator_published' in active_refresh_result
+            and int(active_refresh_delta['active']['records']) == 1
+            and int(active_refresh_delta['pending']['records']) == 0
+            and active_refresh_accelerator['eligible'] is True
+            and active_refresh_accelerator['state'] == 'ready_baseline_delta'
+            and int(active_refresh_accelerator['forward_document_shift']) == 11
+            and int(runtime_after_active_refresh['runtime_runs']) == int(
+                runtime_before_active_refresh['runtime_runs']
+            )
+        ):
+            raise AssertionError(
+                'accelerator refresh did not preserve active ingress: '
+                f'result={active_refresh_result}, '
+                f'status={active_refresh_status}, '
+                f'runtime_before={runtime_before_active_refresh}, '
+                f'runtime_after={runtime_after_active_refresh}'
+            )
+        score_for_id(fetch_hits(connection, INSERT_TEXT), 4)
+        gates['accelerator_refresh_preserves_active_ingress'] = True
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT pg_catalog.set_config("
+                "'ii42.test_semantic_accelerator_forward_document_shift', "
+                "'10', false)"
+            )
         configured_budget = configure_maintenance_budget(connection, '1MB')
         if configured_budget != '1MB':
             raise AssertionError(
                 f'invalid accelerator test budget: {configured_budget}'
             )
-        release_maintenance_lock(maintenance_guard)
-        maintenance_guard = None
 
         (
             accelerator_budget_phases,
             accelerator_budget_status,
         ) = maintain_until_accelerator_budget_blocked(connection)
+        if not (
+            accelerator_budget_phases
+            and 'reason=active_l0_rotated'
+            in accelerator_budget_phases[0]['result']
+        ):
+            raise AssertionError(
+                'blocked accelerator refresh starved active L0 rotation: '
+                f'{accelerator_budget_phases}'
+            )
+        gates['blocked_accelerator_does_not_starve_l0_rotation'] = True
         blocked_completion = semantic_completion(accelerator_budget_status)
         blocked_accelerator = accelerator_budget_status['generation'][
             'semantic_accelerator'
@@ -4932,6 +4982,12 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             'insert_immediate_hits': insert_immediate_hits,
             'insert_l0_bmp_probe': insert_l0_bmp_probe,
             'insert_l0_fallback_probe': insert_l0_fallback_probe,
+            'accelerator_refresh_with_active_ingress': {
+                'result': active_refresh_result,
+                'status': active_refresh_status,
+                'runtime_before': runtime_before_active_refresh,
+                'runtime_after': runtime_after_active_refresh,
+            },
             'accelerator_budget_phases': accelerator_budget_phases,
             'accelerator_budget_status': accelerator_budget_status,
             'accelerator_budget_exact_probe': blocked_exact_probe,
