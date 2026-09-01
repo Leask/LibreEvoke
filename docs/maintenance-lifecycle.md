@@ -21,6 +21,32 @@ maintenance selector, COW publication, and reclamation rules.
 Unsafe or incompatible work retries or fails closed. It never publishes a
 partial root or falls back to another storage layout.
 
+## Independent Progress Axes
+
+The lifecycle exposes four related but independent states:
+
+1. **Visibility and MVCC correctness** come from the checked root plus the
+   snapshot-visible linked L0. A committed row never waits for semantic
+   completion, accelerator refresh, or prewarming to become searchable.
+2. **Semantic completeness** advances when shared workers replace pending
+   identities with model output for the same document version. This is the
+   only background transition that adds the configured semantic signal and
+   therefore improves the index toward its target ranking contract.
+3. **Accelerator freshness** advances when maintenance derives a newer
+   immutable baseline from already completed postings. A stale compatible
+   baseline remains usable while queries merge post-baseline work. Refresh can
+   reduce overlay cost and bounded-approximation drift, but it grants no row
+   visibility and never runs model inference.
+4. **Warmness and residency** change only where reconstructible query data is
+   served from. They affect cold and warm latency, not rows, scores, or
+   durable convergence.
+
+These states must not gate each other. Workers may consume CPU, I/O, and the
+configured maintenance workspace, so zero resource contention is not a
+promise. The contract is behavioral isolation: queries keep a pinned readable
+authority, foreground commits keep appending, and a blocked or failed optional
+refresh yields without stopping semantic completion or L0 convergence.
+
 ## Foreground Mutation
 
 Committed automatic-policy changes append ordered records to linked L0 under
@@ -52,14 +78,17 @@ row remains lexical-searchable and status remains non-converged.
 
 ## Bounded Maintenance Selector
 
-One maintenance attempt chooses at most one action:
+One maintenance attempt chooses at most one bounded action: satisfy a
+query-visibility obligation, complete one semantic batch, seal one linked-L0
+interval, refresh one semantic accelerator baseline, compact one extent set,
+advance one term-local fold, or reclaim retired objects after reader fencing.
 
-1. satisfy query-visibility obligations;
-2. complete one eligible semantic batch;
-3. seal one eligible linked-L0 interval;
-4. compact one bounded extent set;
-5. build or advance one term-local fold;
-6. reclaim retired objects after reader fencing.
+Action ordering preserves authority rather than forcing every derived object
+to be current. Actionable semantic completion and a pending L0 seal precede an
+accelerator refresh. When only active ingress remains, maintenance may refresh
+from a pinned snapshot before rotating that active L0. A blocked, stale, or
+lost accelerator publication then yields to rotation and sealing instead of
+ending the pass.
 
 The selector applies urgent state and database-local fairness without creating
 separate per-feature schedulers. Worker hints accelerate discovery; periodic

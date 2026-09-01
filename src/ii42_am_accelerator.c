@@ -2312,7 +2312,7 @@ cleanup:
 }
 
 bool
-ii42_am_prepare_converged_accelerator(
+ii42_am_prepare_accelerator_baseline(
     Relation index_relation,
     const ii42_segment_read_root *root,
     const ii42_segment_query_context *context,
@@ -2367,7 +2367,7 @@ ii42_am_prepare_converged_accelerator(
                 ERROR,
                 (
                     errmsg(
-                        "failed to prepare converged ii42 accelerator"
+                        "failed to prepare ii42 accelerator baseline"
                     ),
                     errdetail(
                         "Validation failed: %s.",
@@ -2383,7 +2383,7 @@ ii42_am_prepare_converged_accelerator(
                 ERROR,
                 (
                     errmsg(
-                        "failed to prepare converged ii42 TID lookup"
+                        "failed to prepare ii42 accelerator TID lookup"
                     ),
                     errdetail(
                         "Validation failed: %s.",
@@ -2437,7 +2437,9 @@ ii42_am_prepare_converged_accelerator(
             ereport(
                 ERROR,
                 (
-                    errmsg("failed to prepare converged ii42 scope postings"),
+                    errmsg(
+                        "failed to prepare ii42 accelerator scope postings"
+                    ),
                     errdetail(
                         "Validation failed: %s.",
                         ii42_strerror(status)

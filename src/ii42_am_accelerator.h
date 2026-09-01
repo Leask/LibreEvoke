@@ -17,11 +17,11 @@ extern double ii42_test_semantic_accelerator_posting_mass;
 extern int ii42_test_semantic_accelerator_forward_document_shift;
 
 /*
- * Derive an accelerator from one fully converged exact root. This never runs
- * the encoder; the caller publishes the returned descendant with the normal
- * root compare-and-swap path.
+ * Derive an accelerator from one immutable query-authority snapshot. This
+ * never runs the encoder. The caller publishes the baseline with the normal
+ * root compare-and-swap path while preserving any newer active-L0 frontier.
  */
-bool ii42_am_prepare_converged_accelerator(
+bool ii42_am_prepare_accelerator_baseline(
     Relation index_relation,
     const ii42_segment_read_root *root,
     const ii42_segment_query_context *context,

@@ -105,6 +105,11 @@ This section describes user-visible differences from that baseline.
   of blocking core convergence. Query authority changes only through a
   completed atomic publication, and delta scoring may conservatively drift
   until that replacement becomes current.
+- Defined query visibility, semantic completeness, accelerator freshness, and
+  shared residency as independent lifecycle progress axes. Committed rows do
+  not wait for optional derived state; only semantic completion adds model
+  output for the matching version; accelerator refresh performs no inference
+  and cannot gate semantic completion, L0 rotation, or sealing.
 - Made semantic query execution prefer that published accelerator over a
   disposable exact resident fold. Auto-preload now publishes compact query
   metadata before relation-sized residency and skips the fold when the

@@ -110,9 +110,11 @@ Each maintenance attempt selects at most one bounded action:
 
 1. complete semantic-pending documents;
 2. seal an eligible linked-L0 interval;
-3. compact selected extents;
-4. build or refresh a term-local fold;
-5. reclaim objects after the reader fence permits reuse.
+3. publish a newer semantic accelerator baseline when its source authority is
+   complete enough and no pending seal takes priority;
+4. compact selected extents;
+5. build or refresh a term-local fold;
+6. reclaim objects after the reader fence permits reuse.
 
 The worker captures a root and mutation frontier, builds immutable descendants
 without changing current authority, revalidates its inputs, and publishes one
@@ -121,6 +123,13 @@ older attempt.
 
 Routine maintenance is incremental. Whole-corpus derivation belongs to
 `CREATE INDEX`, `REINDEX`, or an explicit repair rebuild.
+
+Query visibility, semantic completeness, accelerator freshness, and shared
+residency are separate progress axes. Foreground commits depend only on the
+relation authority. Semantic completion adds the configured model signal;
+accelerator refresh re-derives no model output and only changes the bounded
+query execution shape. A compatible older baseline remains usable with a
+post-baseline overlay while writers and maintenance continue independently.
 
 ## Query Lifecycle
 

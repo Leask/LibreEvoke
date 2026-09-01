@@ -2128,23 +2128,76 @@ def exercise_model_eventual_concurrency(
                 (application_name,),
             )
 
+    def summarize_latency_ms(samples: list[float]) -> dict[str, float | int]:
+        if not samples:
+            return {'count': 0}
+        ordered = sorted(samples)
+
+        def percentile(fraction: float) -> float:
+            position = max(
+                0,
+                min(len(ordered) - 1, int(len(ordered) * fraction)),
+            )
+            return ordered[position]
+
+        return {
+            'count': len(ordered),
+            'mean': sum(ordered) / len(ordered),
+            'p50': percentile(0.50),
+            'p95': percentile(0.95),
+            'p99': percentile(0.99),
+            'max': ordered[-1],
+        }
+
+    def measure_query_latency(
+        connection: psycopg.Connection[Any],
+        *,
+        samples: int = 12,
+    ) -> dict[str, float | int]:
+        for _ in range(2):
+            model_search_ids(connection, 'semantic retrieval database')
+        latencies_ms: list[float] = []
+        for _ in range(samples):
+            started = time.perf_counter()
+            rows = model_search_ids(
+                connection,
+                'semantic retrieval database',
+            )
+            latencies_ms.append(
+                (time.perf_counter() - started) * 1000.0
+            )
+            if not rows:
+                raise AssertionError('latency probe returned no rows')
+        return summarize_latency_ms(latencies_ms)
+
+    with connect(socket_dir, port, autocommit=True) as connection:
+        configure(connection, 'ii42-baseline-latency')
+        baseline_query_latency_ms = measure_query_latency(connection)
+
     def reader_actor(reader_id: int) -> dict[str, Any]:
         queries = 0
+        latencies_ms: list[float] = []
         try:
             with connect(socket_dir, port, autocommit=True) as connection:
                 configure(connection, f'ii42-reader-{reader_id}')
                 start_barrier.wait()
                 while not stop_event.is_set():
-                    if not model_search_ids(
+                    started = time.perf_counter()
+                    rows = model_search_ids(
                         connection,
                         'semantic retrieval database',
-                    ):
+                    )
+                    latencies_ms.append(
+                        (time.perf_counter() - started) * 1000.0
+                    )
+                    if not rows:
                         raise AssertionError('model reader returned no rows')
                     queries += 1
             return {
                 'actor': f'reader-{reader_id}',
                 'ok': True,
                 'queries': queries,
+                'latency_ms': summarize_latency_ms(latencies_ms),
             }
         except Exception as error:
             stop_event.set()
@@ -2153,6 +2206,7 @@ def exercise_model_eventual_concurrency(
                 'actor': f'reader-{reader_id}',
                 'ok': False,
                 'queries': queries,
+                'latency_ms': summarize_latency_ms(latencies_ms),
                 'error': str(error),
             }
 
@@ -2392,6 +2446,7 @@ def exercise_model_eventual_concurrency(
             'semantic retrieval database',
             oracle=True,
         )
+        final_query_latency_ms = measure_query_latency(connection)
 
     expected_operations = writers * cycles * 3
     observed_operations = sum(
@@ -2438,6 +2493,11 @@ def exercise_model_eventual_concurrency(
         'writers': writers,
         'cycles_per_writer': cycles,
         'actors': actors,
+        'baseline_query_latency_ms': baseline_query_latency_ms,
+        'active_reader_latency_ms': [
+            result['latency_ms'] for result in reader_results
+        ],
+        'final_query_latency_ms': final_query_latency_ms,
         'expected_operations': expected_operations,
         'observed_operations': observed_operations,
         'final_rows': final_rows,

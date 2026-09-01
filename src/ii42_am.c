@@ -41748,7 +41748,7 @@ ii42_am_semantic_accelerator_current(
 }
 
 static ii42_am_accelerator_maintenance_outcome
-ii42_am_try_publish_converged_accelerator(
+ii42_am_try_publish_accelerator_baseline(
     Relation index_relation,
     const char **reason_out,
     uint64 *estimated_bytes_out,
@@ -41857,7 +41857,7 @@ ii42_am_try_publish_converged_accelerator(
         {
             goto accelerator_done;
         }
-        prepared = ii42_am_prepare_converged_accelerator(
+        prepared = ii42_am_prepare_accelerator_baseline(
                 index_relation,
                 &build_root,
                 &context,
@@ -41965,7 +41965,7 @@ ii42_am_try_accelerator_maintenance_result(
     {
         return NULL;
     }
-    outcome = ii42_am_try_publish_converged_accelerator(
+    outcome = ii42_am_try_publish_accelerator_baseline(
         index_relation,
         &reason,
         &estimated_bytes,

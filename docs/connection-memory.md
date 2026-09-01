@@ -140,10 +140,13 @@ SELECT ii42_index_preload(
 );
 ```
 
-The resident fold is disposable and exact-root keyed. A mutation immediately
-returns new queries to page-native execution; maintenance convergence and the
-same preload worker publish the replacement. Run warmup after a restart or
-major rebuild before opening a large application pool.
+The exact resident fold is disposable and exact-root keyed. A mutation
+invalidates that exact projection and returns affected queries to page-native
+execution until the same preload worker publishes its replacement. This rule
+does not invalidate a compatible durable semantic accelerator: that artifact
+remains an older baseline and queries merge its visible post-baseline overlay.
+Run warmup after a restart or major rebuild before opening a large application
+pool.
 
 BM25 can operate without shared preload. Every semantic-enabled index requires:
 

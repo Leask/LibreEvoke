@@ -38,11 +38,11 @@ typedef struct ii42_semantic_accelerator_owned_term
 
 /*
  * Conservatively estimate the resident workspace required to derive the
- * disposable accelerator from one converged exact root. The builder streams
- * one term at a time and spills the corpus transpose, so corpus-wide posting
- * and source-object bytes are not resident. The estimate covers document
- * metadata, vocabulary selection state, the largest decoded term, bounded
- * tuplesort memory, and fixed publication scratch.
+ * disposable accelerator from one immutable query-authority snapshot. The
+ * builder streams one term at a time and spills the corpus transpose, so
+ * corpus-wide posting and source-object bytes are not resident. The estimate
+ * covers document metadata, vocabulary selection state, the largest decoded
+ * term, bounded tuplesort memory, and fixed publication scratch.
  */
 uint64_t ii42_semantic_accelerator_workspace_estimate(
     uint64_t document_count,

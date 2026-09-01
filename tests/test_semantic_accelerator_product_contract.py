@@ -811,7 +811,9 @@ def test_accelerator_refresh_can_publish_across_active_ingress() -> None:
         maintain_start,
     )
     maintain = AM[maintain_start:maintain_end]
-    publish_start = AM.index('\nii42_am_try_publish_converged_accelerator(')
+    publish_start = AM.index(
+        '\nii42_am_try_publish_accelerator_baseline('
+    )
     publish_end = AM.index(
         '\nstatic text *\nii42_am_try_accelerator_maintenance_result(',
         publish_start,
@@ -1161,7 +1163,7 @@ def test_accelerator_build_temporaries_use_pg_memory_contexts() -> None:
         '\nii42_am_accelerator_build_tid_lookup('
     )
     tid_end = ACCELERATOR_PG.index(
-        '\nbool\nii42_am_prepare_converged_accelerator(',
+        '\nbool\nii42_am_prepare_accelerator_baseline(',
         tid_start,
     )
     tid = ACCELERATOR_PG[tid_start:tid_end]
