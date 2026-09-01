@@ -132,3 +132,28 @@ def test_maintenance_worker_slot_survives_transaction_boundaries() -> None:
 
     assert 'LockAcquire(&tag, ExclusiveLock, true, true)' in acquire
     assert 'LockRelease(&tag, ExclusiveLock, true)' in release
+
+
+def test_maintenance_worker_batches_with_transaction_and_time_bounds() -> None:
+    am_source = (REPO_ROOT / 'src' / 'ii42_am.c').read_text(
+        encoding='utf-8',
+    )
+    worker = function_body(
+        am_source,
+        'PGDLLEXPORT void\nii42_maintenance_worker_main(Datum main_arg)',
+    )
+
+    assert '#define II42_AM_MAINTENANCE_ACTIONS_PER_WORKER 256' in am_source
+    assert '#define II42_AM_MAINTENANCE_ACTION_BUDGET_MS 1000' in am_source
+    assert 'maintenance_count > 0' in worker
+    assert 'II42_AM_MAINTENANCE_ACTIONS_PER_WORKER' in worker
+    assert 'II42_AM_MAINTENANCE_ACTION_BUDGET_MS' in worker
+    assert 'CHECK_FOR_INTERRUPTS();' in worker
+    execute = worker.index('maintenance_count =')
+    commit = worker.index('CommitTransactionCommand();', execute)
+    unlock = worker.index(
+        'ii42_am_session_maintenance_unlock(',
+        commit,
+    )
+    batch = worker.index('maintenance_actions += maintenance_count;')
+    assert execute < commit < unlock < batch

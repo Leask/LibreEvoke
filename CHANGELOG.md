@@ -87,6 +87,11 @@ This section describes user-visible differences from that baseline.
   preload, accelerator, fold, compaction, and reclamation work therefore does
   not retain a database-wide VACUUM horizon; semantic completion holds a
   snapshot only for its bounded encoder batch.
+- Let one maintenance worker launch drain successive bounded actions for at
+  most one second or 256 successful actions. Candidate selection, fairness,
+  transaction boundaries, and non-blocking lock admission are repeated for
+  every action, avoiding one-launch-per-term backlogs after large compactions
+  without creating an unbounded background query competitor.
 - Kept stable logical, physical source, and packed query-local posting offsets
   separate. Structural folds validate against the COW term directory while
   bounded materialized scoring reads the split lexical and semantic streams

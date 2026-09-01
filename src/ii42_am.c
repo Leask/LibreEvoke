@@ -177,6 +177,8 @@ void _PG_fini(void);
 #define II42_AM_MIN_PRELOAD_TIMER_INTERVAL_MS 1000
 #define II42_AM_DEFAULT_MAINTENANCE_WORKER_LIMIT 1
 #define II42_AM_PRELOAD_ACTIONS_PER_WORKER 256
+#define II42_AM_MAINTENANCE_ACTIONS_PER_WORKER 256
+#define II42_AM_MAINTENANCE_ACTION_BUDGET_MS 1000
 #define II42_AM_DEFAULT_REBUILD_MEMORY_BUDGET_MB 32768
 #define II42_AM_SEGMENT_COMPACTION_MAX_INPUT_BYTES \
     (UINT64_C(64) * 1024 * 1024)
@@ -43671,6 +43673,8 @@ ii42_maintenance_worker_main(Datum main_arg)
         bool catalog_current;
         bool preload_serviced = false;
         int preload_actions = 0;
+        int maintenance_actions = 0;
+        TimestampTz maintenance_started_at = 0;
 
         StartTransactionCommand();
         transaction_started = true;
@@ -43707,6 +43711,9 @@ ii42_maintenance_worker_main(Datum main_arg)
                 bool preload_busy = false;
                 bool selected_maintenance = false;
                 bool preload_deferred_to_maintenance = false;
+                int maintenance_count = 0;
+
+                CHECK_FOR_INTERRUPTS();
 
                 cleanup->selected_preload = false;
                 cleanup->reserved_index_oid = InvalidOid;
@@ -43793,9 +43800,14 @@ ii42_maintenance_worker_main(Datum main_arg)
                 }
                 else
                 {
-                    (void) ii42_am_execute_maintenance_candidate(
-                        &cleanup->selected_maintenance
-                    );
+                    if (maintenance_started_at == 0)
+                    {
+                        maintenance_started_at = GetCurrentTimestamp();
+                    }
+                    maintenance_count =
+                        ii42_am_execute_maintenance_candidate(
+                            &cleanup->selected_maintenance
+                        );
                 }
                 CommitTransactionCommand();
                 transaction_started = false;
@@ -43815,6 +43827,19 @@ ii42_maintenance_worker_main(Datum main_arg)
                     preload_actions++;
                     if (preload_actions <
                         II42_AM_PRELOAD_ACTIONS_PER_WORKER)
+                    {
+                        continue;
+                    }
+                }
+                else if (selected_maintenance && maintenance_count > 0)
+                {
+                    maintenance_actions += maintenance_count;
+                    if (maintenance_actions <
+                            II42_AM_MAINTENANCE_ACTIONS_PER_WORKER &&
+                        !TimestampDifferenceExceeds(
+                            maintenance_started_at,
+                            GetCurrentTimestamp(),
+                            II42_AM_MAINTENANCE_ACTION_BUDGET_MS))
                     {
                         continue;
                     }

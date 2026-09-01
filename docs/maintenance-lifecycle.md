@@ -224,6 +224,14 @@ Use `try_maintain` for unattended work and `maintain` when waiting is allowed.
 The built-in worker already handles automatic policies; an external scheduler
 is optional.
 
+A built-in worker may service several due indexes or several successive
+bounded actions for one index during one launch. Every action keeps its own
+transaction and repeats candidate selection and non-blocking lock admission.
+The launch stops after 256 successful actions or one second of maintenance
+work, whichever comes first, and stops immediately when an action cannot make
+progress. This avoids one-launch-per-term backlogs after a large compaction
+without turning maintenance into an unbounded query competitor.
+
 `ii42_index_status(...)` is safe for routine readiness polling and does not walk
 the full relation. Storage qualification uses the extension-owner-only
 `ii42_index_generation_audit_internal(...)` explicitly; its cost is
