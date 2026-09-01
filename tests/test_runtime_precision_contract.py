@@ -827,6 +827,8 @@ def test_document_batch_uses_accelerated_bounded_pipeline() -> None:
     assert 'ii42_runtime_service_wait_async(handle)' in pipeline
     assert 'expected_counts[head]' in pipeline
     assert 'max_batch_size := 512;' in batch_encoder
+    assert 'max_batch_bytes int4 := 1048575;' in batch_encoder
+    assert 'max_batch_bytes int4 := 65535;' not in batch_encoder
     assert "current_setting('ii42.runtime_max_batch_size'" not in batch_encoder
 
 

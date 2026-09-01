@@ -3185,7 +3185,7 @@ DECLARE
     result_item jsonb;
     input_count int4;
     max_batch_size int4;
-    max_batch_bytes int4 := 65535;
+    max_batch_bytes int4 := 1048575;
     chunk_start int4;
     chunk_end int4;
     chunk_bytes int4;
