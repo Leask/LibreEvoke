@@ -5564,6 +5564,7 @@ ii42_segment_query_term_plan_add_run(
     run = &plan->runs[plan->run_count++];
     memset(run, 0, sizeof(*run));
     run->ref = *ref;
+    run->source_posting_offset = posting_offset;
     run->posting_offset = posting_offset;
     run->posting_count = posting_count;
     run->block_offset = block_offset;
@@ -6048,7 +6049,7 @@ ii42_segment_pages_load_query_term_from_plan(
                 memset(&run, 0, sizeof(run));
                 run.term_id = plan->term_id;
                 run.kind = source->kind;
-                run.posting_offset = source->posting_offset;
+                run.posting_offset = source->source_posting_offset;
                 run.posting_count = source->posting_count;
                 run.block_offset = source->block_offset;
                 run.block_count = source->block_count;
@@ -6080,7 +6081,7 @@ ii42_segment_pages_load_query_term_from_plan(
                 memset(&run, 0, sizeof(run));
                 run.term_id = plan->term_id;
                 run.kind = source->kind;
-                run.posting_offset = source->posting_offset;
+                run.posting_offset = source->source_posting_offset;
                 run.posting_count = source->posting_count;
                 run.block_offset = source->block_offset;
                 run.block_count = source->block_count;

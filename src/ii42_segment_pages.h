@@ -280,6 +280,8 @@ typedef struct ii42_segment_query_bmp_term
 typedef struct ii42_segment_query_run
 {
     ii42_segment_object_ref ref;
+    /* Physical offset retained when packed semantic access is zero-based. */
+    uint64 source_posting_offset;
     uint64 posting_offset;
     uint64 posting_count;
     uint64 block_offset;

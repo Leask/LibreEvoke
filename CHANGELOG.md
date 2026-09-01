@@ -83,6 +83,10 @@ This section describes user-visible differences from that baseline.
   preload, accelerator, fold, compaction, and reclamation work therefore does
   not retain a database-wide VACUUM horizon; semantic completion holds a
   snapshot only for its bounded encoder batch.
+- Kept packed-semantic query offsets separate from physical payload offsets.
+  Structural folds and bounded materialized scoring therefore read the exact
+  source run instead of treating a zero-based packed-BMP view as a changed
+  disk plan.
 - Made current physical roots fail closed when their catalog, storage format,
   runtime contract, or model identity is unsupported. Source rows, rather
   than compatibility readers, are the rebuild authority.
