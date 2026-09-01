@@ -285,6 +285,36 @@ def fetch_runtime_status(
     return row[0]
 
 
+def wait_for_accelerator_preload_state(
+    connection: psycopg.Connection[Any],
+    timeout_seconds: float = 10.0,
+) -> dict[str, Any]:
+    deadline = time.monotonic() + timeout_seconds
+    runtime_state: dict[str, Any] = {}
+    while time.monotonic() < deadline:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SELECT ii42_index_runtime_state_json('
+                "'convergent_sae.docs_idx'::regclass)"
+            )
+            row = cursor.fetchone()
+        if row is None or not isinstance(row[0], dict):
+            raise AssertionError('invalid index runtime state')
+        runtime_state = row[0]
+        shared_preload = runtime_state.get('shared_preload', {})
+        if (
+            shared_preload.get('query_metadata_warm') is True
+            and shared_preload.get('resident_fold_current') is False
+            and shared_preload.get('resident_fold_loading') is False
+        ):
+            return runtime_state
+        time.sleep(0.05)
+    raise AssertionError(
+        'semantic accelerator preload did not publish compact query '
+        f'metadata without a resident fold: {runtime_state}'
+    )
+
+
 def fetch_maintenance_status(
     connection: psycopg.Connection[Any],
 ) -> dict[str, Any]:
@@ -4809,21 +4839,27 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         restarted_hot_hits = fetch_encoded_hits(connection, restart_query)
         restarted_hot_trace = fetch_query_trace(connection)
         restarted_route = restarted_hot_trace.get('query_route')
+        restarted_runtime_state = wait_for_accelerator_preload_state(
+            connection
+        )
         if (
-            restarted_route not in {'accelerator_block_major', 'resident_fold'}
+            restarted_route != 'accelerator_block_major'
             or not same_hit_ids(
                 before_restart_hot_hits,
                 restarted_hot_hits,
             )
         ):
             raise AssertionError(
-                'restart did not restore a current warm product route: '
+                'restart did not restore the accelerator product route: '
                 f'before={before_restart_hot_hits}, '
                 f'after={restarted_hot_hits}; '
                 f'before_trace={before_restart_trace}; '
                 f'after_trace={restarted_hot_trace}'
             )
         gates['restart_restores_a_current_warm_product_route'] = True
+        gates[
+            'restart_publishes_accelerator_metadata_without_resident_fold'
+        ] = True
         if before_restart_filtered_hits != restarted_filtered_hits:
             raise AssertionError(
                 'restart changed filtered rows or scores: '
@@ -4961,6 +4997,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             'before_restart_query_trace': before_restart_trace,
             'restarted_cold_query_trace': restarted_cold_trace,
             'restarted_hot_query_trace': restarted_hot_trace,
+            'restarted_runtime_state': restarted_runtime_state,
             'before_restart_semantic_bmp_fallback_probe': (
                 before_restart_fallback_probe
             ),

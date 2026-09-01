@@ -157,19 +157,22 @@ an automatic rebuild-like action exceeds
 `ii42.maintenance_rebuild_memory_budget`, it preserves the readable root and
 reports a blocker instead of forcing host swap.
 
-The semantic query accelerator is disposable derived data, not another
-mutation lifecycle. A worker may publish it only after lexical and semantic
-segments have converged and L0 is empty. Publication reads existing completed
-postings and never reruns the encoder. The worker estimates document metadata,
-vocabulary selection, largest-term, bounded tuplesort, and publication
-workspace before streaming the sealed root. It reads one term at a time and
-spills the document transpose to PostgreSQL temporary files, so total corpus
-posting bytes are not resident. If the estimate exceeds the same maintenance
-budget it reports `accelerator_memory_budget` or
-`accelerator_scope_memory_budget`, leaves the exact root queryable, and relies on
-normal periodic reconciliation rather than an immediate retry loop. Any root
-mutation clears the accelerator reference atomically. Later convergence may
-derive a replacement for the new root.
+The semantic query accelerator is durable derived relation data, not another
+mutation lifecycle. Publication reads existing completed postings and never
+reruns the encoder. Once published, it remains an immutable query baseline
+across compatible linked-L0 and sealed successors. Queries reject changed or
+retired baseline rows and merge bounded post-baseline posting work; short-lived
+score drift is part of the declared approximate profile. A worker builds the
+replacement against a pinned root without changing foreground authority, then
+swaps the complete artifact atomically.
+
+The worker estimates document metadata, vocabulary selection, largest-term,
+bounded tuplesort, and publication workspace before streaming the sealed root.
+It reads one term at a time and spills the document transpose to PostgreSQL
+temporary files, so total corpus posting bytes are not resident. If the estimate
+exceeds the same maintenance budget it reports `accelerator_memory_budget` or
+`accelerator_scope_memory_budget`, preserves the previous baseline, and relies
+on normal periodic reconciliation rather than an immediate retry loop.
 
 The accelerator directory records a builder-policy identity and its retained-
 document bound. Current policy 7 uses directory v10, signed-int8

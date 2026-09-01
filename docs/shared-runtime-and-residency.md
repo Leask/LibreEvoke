@@ -31,8 +31,10 @@ index whose physical relation size fits `ii42.workspace_cache_bytes` use the
 bounded backend-local fallback. Simultaneously active fallback snapshots share
 that one per-backend budget; completed queries reuse one idle entry rather than
 retaining a snapshot per index. If shared runtime exists but a fold is absent,
-stale, loading, or oversized, BM25 and SAE both use page-native execution.
-Semantic-enabled indexes never use the backend-local fallback.
+stale, loading, or oversized, BM25 uses page-native execution. A
+semantic-enabled index prefers its eligible published semantic accelerator and
+merges the visible post-baseline delta; page-native execution remains the
+fallback. Semantic-enabled indexes never use the backend-local fallback.
 
 Field-aware lexical retrieval follows the same rule. Field-scoped tokens and
 weights are flattened into one native accumulation, so selecting or weighting
@@ -67,7 +69,9 @@ default. Set `ii42.control_database` only when `postgres` is unavailable or a
 different stable, connectable database is preferred. Size the arena and worker
 pool from measured model/session RSS, queue pressure, and optional residency.
 The common resident-fold format supports BM25 and semantic-enabled roots; it
-contains already-derived postings and never owns a model session.
+contains already-derived postings and never owns a model session. An eligible
+semantic accelerator takes precedence over that exact fold because it is the
+index's selected bounded-approximate execution profile.
 Every runtime worker can retain its own bounded session cache.
 By default, `ii42.runtime_reserve_query_lane = on` keeps one worker/response
 lane available for foreground query execution. Controlled offline rebuilds may
@@ -197,17 +201,20 @@ A semantic query:
 2. receives query atoms and the runtime-contract signature;
 3. pins the index relation, snapshot, checked root, and linked-L0 frontier;
 4. verifies the root uses the same contract signature;
-5. leases the exact-root shared fold for eligible unfiltered queries; filtered
-   top-k scores the same checked root through its page-native forward path;
+5. uses the published semantic accelerator as an immutable baseline and merges
+   linked-L0 or sealed post-baseline work; when the accelerator is ineligible,
+   an eligible unfiltered query may lease the exact-root resident fold and
+   otherwise uses page-native scoring;
 6. releases backend query scratch at completion or according to the configured
    bounded workspace policy.
 
-The shared fold is admitted only for a fully converged root. Any active or
-pending L0, fixed historical root, prefix query, missing fold, or allocation
-pressure selects the page-native exact route. Predicate/TID filters first
-resolve to the checked root's slot bitmap, then use the page-native forward
-route. The resident fold is therefore an unfiltered fast read shape, not a
-correctness dependency.
+The shared fold is admitted only for a fully converged root that has no
+preferred semantic accelerator. Any active or pending L0, fixed historical
+root, prefix query, missing fold, or allocation pressure excludes that fold.
+Predicate/TID filters first resolve to the checked root's slot bitmap, then use
+the semantic forward accelerator or page-native route. The resident fold is an
+exact unfiltered fallback, not a semantic query authority or correctness
+dependency.
 
 Document encoding uses bounded batches in build/rebuild or semantic
 maintenance workers. Application queries remain single-text requests and have
@@ -251,25 +258,27 @@ the checked-root warm marker, the worker does not repeatedly materialize the
 same rejected fold during the current postmaster lifetime; a new root or
 restart makes it eligible for one fresh admission attempt.
 
-On page-native v3 the function first tries an exact-root resident fold:
+On page-native v3 the function validates the checked root and publishes the
+compact TID-to-slot projection first. It then follows one of two branches:
 
-1. validates the checked root;
-2. when linked L0 is empty, the complete pointer-free scoring image fits the
-   priority-aware `ii42.shared_runtime_size` arena and host materialization
-   headroom, publishes it into the common shared arena;
-3. otherwise validates the complete COW closure and warms the exact reachable
-   pages when they fit the `ii42.prewarm_max_bytes` page-I/O budget;
-4. for a larger index, validates the sealed manifest and query contract, then
-   warms query-critical roots, scope-pruning metadata, one page from every
+1. when a semantic accelerator is preferred, it publishes the compact
+   document-length projection, warms query-critical metadata, records a
+   checked-root warm marker, and does not attempt an exact resident fold;
+2. otherwise, when linked L0 is empty and the complete pointer-free scoring
+   image fits the priority-aware `ii42.shared_runtime_size` arena and host
+   materialization headroom, it publishes that exact fold into the common
+   shared arena;
+3. when no fold is published, it prepares the document-length projection,
+   validates the complete COW closure, and warms exact reachable pages when
+   they fit the `ii42.prewarm_max_bytes` page-I/O budget;
+4. for a larger index, it validates the sealed manifest and query contract,
+   then warms query-critical roots, scope-pruning metadata, one page from every
    semantic forward chunk when the budget permits, and a bounded payload
    prefix without materializing or traversing the complete COW closure;
-5. for a large page-native index, projects the compact, same-root durable
-   TID-to-slot child into shared memory for filtered top-k;
-6. uses durable same-root scope postings for eligible exact scalar
+5. durable same-root scope postings serve eligible exact scalar
    `eq`/`in`/`range` and array `overlap` predicates on declared `INCLUDE`
    columns; these are relation pages, not shared residency;
-7. records a small checked-root marker for the page-warm route;
-8. may prepare optional term-local HOT_FOLD residency.
+6. optional term-local HOT_FOLD residency remains independent.
 
 The resident fold is a disposable, pointer-free projection of the exact
 relation root. It is not durable authority, does not scan source rows, does not
@@ -314,11 +323,13 @@ Existing readers keep their pinned root; new readers validate the current root.
 An in-flight shared projection whose root is retired before publication is
 discarded rather than made ready under the obsolete reservation.
 
-A mutation therefore makes the prior resident fold ineligible immediately.
-Queries use the exact page-native root and linked L0 while maintenance catches
-up. After structural and semantic convergence, the existing preload worker can
-publish a replacement fold for the new root. This is one root lifecycle with a
-disposable accelerator, not a second generation protocol.
+A mutation makes the prior exact resident fold ineligible immediately, but it
+does not invalidate an authority-compatible semantic accelerator. Queries keep
+using that immutable accelerator baseline, reject superseded baseline rows, and
+merge the visible linked-L0 or sealed delta while maintenance builds a
+replacement independently. The replacement becomes visible only through an
+atomic root publication. This remains one root lifecycle with reconstructible
+query projections, not a second mutation protocol.
 
 Restart and standby replay reconstruct all warm state from relation pages.
 Standbys may warm replayed pages but perform no primary-side durable

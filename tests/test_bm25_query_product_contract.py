@@ -200,6 +200,10 @@ def test_resident_fold_materialization_has_admission_preflight() -> None:
     )
     assert preflight < lock < recheck < materialize
     assert 'ii42_am_resident_build_unlock();' in prewarm
+    accelerator_preference = prewarm.index(
+        'prefer_semantic_accelerator ='
+    )
+    metadata_jump = prewarm.index('goto query_metadata;')
     length_projection = prewarm.index(
         'ii42_am_prewarm_page_native_document_lengths('
     )
@@ -207,7 +211,35 @@ def test_resident_fold_materialization_has_admission_preflight() -> None:
         'II42_AM_PRELOAD_UNIFIED_WARM',
         length_projection,
     )
+    assert accelerator_preference < metadata_jump < materialize
     assert materialize < length_projection < marker_check
+
+
+def test_semantic_accelerator_precedes_resident_fold() -> None:
+    preference = function_body(
+        'ii42_am_semantic_accelerator_query_preferred',
+        'ii42_am_prewarm_unified_generation',
+    )
+    search = function_body(
+        'ii42_am_prepare_page_native_filtered_search_state_at_root',
+        'ii42_am_prepare_page_native_search_state_at_root',
+    )
+    prefer = search.index(
+        '!ii42_am_semantic_accelerator_query_preferred('
+    )
+    resident = search.index(
+        'ii42_am_try_shared_resident_fold_search(',
+        prefer,
+    )
+
+    assert 'ii42_semantic_accelerator_disabled' in preference
+    assert 'ii42_am_sae_enabled(index_relation)' in preference
+    assert (
+        'ii42_segment_manifest_semantic_accelerator_eligible('
+        in preference
+    )
+    assert 'ii42_method_requires_nonoccurrence(' in preference
+    assert prefer < resident
 
 
 def test_resident_fold_materialization_budget_keeps_scratch_headroom() -> None:
@@ -292,6 +324,16 @@ def test_unified_warm_marker_reports_query_metadata_readiness() -> None:
     assert '(void) ii42_segment_pages_prewarm_range(' in semantic_prewarm
     assert '*pages_warmed < page_budget' in semantic_prewarm
     assert 'ii42_am_prewarm_page_native_document_lengths(' in prewarm
+    marker_read = prewarm.index('ii42_am_read_unified_warm_marker(')
+    marker_retire = prewarm.index(
+        'ii42_am_preload_retire_exact(',
+        marker_read,
+    )
+    marker_reserve = prewarm.index(
+        'ii42_am_preload_reserve(',
+        marker_retire,
+    )
+    assert marker_read < marker_retire < marker_reserve
     assert 'page_metadata_complete' in prewarm
     assert 'query_metadata_complete = query_metadata_complete &&' in prewarm
     assert 'marker->pages_warmed = pages_warmed;' in prewarm

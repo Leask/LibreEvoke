@@ -99,6 +99,11 @@ This section describes user-visible differences from that baseline.
   replacement independently and changes query authority only through its
   completed atomic publication; delta scoring may conservatively drift until
   that replacement becomes current.
+- Made semantic query execution prefer that published accelerator over a
+  disposable exact resident fold. Auto-preload now publishes compact query
+  metadata before relation-sized residency and skips the fold when the
+  accelerator is eligible, so restart warmup and replacement construction do
+  not redirect or block foreground semantic queries.
 - Kept stable logical, physical source, and packed query-local posting offsets
   separate. Structural folds validate against the COW term directory while
   bounded materialized scoring reads the split lexical and semantic streams

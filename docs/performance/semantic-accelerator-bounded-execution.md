@@ -390,11 +390,12 @@ metapage, manifest root, worker class, mutation stream, or score authority.
   same final directory CAS. Query never observes a partially published graph.
 - Neighbor IDs only expand candidates. All final scores still come from the
   unified forward stream; adjacency is never score authority.
-- A root mutation invalidates the whole accelerator reference. The worker may
-  reuse an unchanged term or adjacency object only when a term-local source
-  checksum proves identity; otherwise it rebuilds that object from completed
-  postings. This is incremental derived publication, not incremental graph
-  mutation.
+- A root mutation does not mutate or immediately invalidate the published
+  accelerator. It remains an immutable baseline while query-time delta overlay
+  rejects changed rows and merges post-baseline postings. The worker may reuse
+  an unchanged term or adjacency object only when a term-local source checksum
+  proves identity; otherwise it rebuilds that object from completed postings.
+  This is incremental derived publication, not incremental graph mutation.
 - Reclamation, restart, replication, cancellation, and memory admission reuse
   existing accelerator object rules.
 - Build adjacency only after the same worker has a complete source-root
@@ -405,8 +406,9 @@ metapage, manifest root, worker class, mutation stream, or score authority.
   refs and non-overlap, writes one directory, then publishes one successor
   manifest. Cancellation leaves only unreachable derived pages, reclaimed by
   the existing retirement path.
-- Compaction and fold do not rewrite neighbor data independently. A changed
-  source authority invalidates the complete directory. Reuse is an optional
+- Compaction and fold do not rewrite neighbor data independently. Changed source
+  authority makes a replacement due but leaves the prior baseline readable
+  until the complete successor is atomically published. Reuse is an optional
   worker optimization after correctness, never an additional lifecycle state.
 - Status and telemetry add neighbor bytes/chunks, anchors expanded, unique
   candidates admitted, and completion rows. These counters belong under the

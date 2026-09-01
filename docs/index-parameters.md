@@ -10,7 +10,7 @@ Changing an option that affects physical postings requires `REINDEX` before
 | --- | --- | --- |
 | `sae` | `false` | `false` selects exact BM25. `true` selects unified lexical/semantic postings. |
 | `consistency` | `realtime` for BM25; `eventual` for SAE | BM25 accepts `realtime`, `eventual`, or `manual`. SAE is eventual-only. |
-| `auto_preload` | `0` | Best-effort warmup and shared-residency priority. A positive value lets the preload worker publish an exact-root resident fold when the converged image fits the shared arena. `0` disables proactive admission; it does not disable maintenance or explicit `ii42_index_preload(...)`. |
+| `auto_preload` | `0` | Best-effort warmup and shared-residency priority. A positive value first prepares compact query metadata. BM25 or semantic roots without an eligible semantic accelerator may then publish an exact-root resident fold when the converged image fits the shared arena. `0` disables proactive admission; it does not disable maintenance or explicit `ii42_index_preload(...)`. |
 
 Semantic options require explicit `sae = true`. BM25 scoring and tokenizer
 options are rejected with `sae = true`; the model checkout owns those

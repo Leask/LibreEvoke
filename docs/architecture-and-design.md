@@ -130,19 +130,20 @@ Routine maintenance is incremental. Whole-corpus derivation belongs to
    partitioned-parent shapes;
 2. reads the index options and selects BM25 or semantic encoding;
 3. pins the relation, snapshot, checked root, and visible linked-L0 frontier;
-4. attaches an exact-root shared resident fold when one is current and the
-   query shape is supported, otherwise opens page-native posting cursors; the
-   SAE `tid[]` overload applies statement-local membership before accumulation;
-5. accumulates exact scores and returns `(ctid, doc_id, score)` ordered by
-   rank.
+4. for semantic indexes, prefers an eligible immutable accelerator baseline and
+   merges visible post-baseline work; otherwise it attaches a current exact-root
+   resident fold or opens page-native posting cursors; the SAE `tid[]` overload
+   applies statement-local membership before accumulation;
+5. returns `(ctid, doc_id, score)` in the index's exact or declared
+   bounded-approximate scoring profile.
 
 Queries never scan the source corpus or load a model in an application backend.
-A converged BM25 or SAE index selected for preload may expose one pointer-free
-exact-root fold in the shared arena. Every backend leases that same image. A
-mutation makes the old root ineligible immediately, so queries fall back to
-the exact page-native route until maintenance and preload publish the successor.
-Large or unmarked indexes remain page-native. These read shapes may change
-latency but not rows, scores, or order.
+A converged index selected for preload may expose one pointer-free exact-root
+fold in the shared arena. Every backend leases that same image. Semantic roots
+with an eligible published accelerator instead keep that immutable baseline
+across delta publication and merge the visible tail. Resident replacement,
+accelerator replacement, and page warming remain background work and never
+become a query wait condition.
 
 ## Process And Memory Ownership
 

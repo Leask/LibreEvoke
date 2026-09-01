@@ -841,6 +841,12 @@ static uint64 ii42_am_prewarm_convergent_generation_pages(
     const ii42_am_meta_page *meta,
     bool *query_metadata_complete_out
 );
+static bool ii42_am_read_unified_warm_marker(
+    Relation index_relation,
+    const ii42_am_meta_page *meta,
+    bool *query_metadata_complete_out,
+    uint64 *pages_warmed_out
+);
 static bool ii42_am_convergent_accelerator_due(
     Relation index_relation,
     const ii42_segment_read_root *root
@@ -2122,6 +2128,55 @@ ii42_index_maintenance_lock_held(PG_FUNCTION_ARGS)
 
 
 
+static bool
+ii42_am_semantic_accelerator_query_preferred(
+    Relation index_relation,
+    const ii42_segment_read_root *root
+)
+{
+    ii42_segment_manifest manifest;
+    ii42_segment_query_contract query_contract;
+    bool preferred = false;
+
+    if (index_relation == NULL || root == NULL ||
+        ii42_semantic_accelerator_disabled ||
+        !ii42_am_sae_enabled(index_relation))
+    {
+        return false;
+    }
+
+    ii42_segment_manifest_init(&manifest);
+    ii42_segment_query_contract_init(&query_contract);
+    PG_TRY();
+    {
+        ii42_segment_pages_load_maintenance_manifest(
+            index_relation,
+            root,
+            &manifest
+        );
+        if (ii42_segment_manifest_semantic_accelerator_eligible(
+                root,
+                &manifest))
+        {
+            ii42_segment_pages_load_query_contract(
+                index_relation,
+                &manifest,
+                &query_contract
+            );
+            preferred = !ii42_method_requires_nonoccurrence(
+                query_contract.params.method
+            );
+        }
+    }
+    PG_FINALLY();
+    {
+        ii42_segment_query_contract_free(&query_contract);
+        ii42_segment_manifest_free(&manifest);
+    }
+    PG_END_TRY();
+    return preferred;
+}
+
 static ii42_am_auto_preload_attempt
 ii42_am_prewarm_unified_generation(
     Relation indexRelation,
@@ -2148,6 +2203,9 @@ ii42_am_prewarm_unified_generation(
     bool loading = false;
     bool marker_published = false;
     bool query_metadata_complete = false;
+    bool existing_query_metadata_complete = false;
+    bool warm_marker_valid = false;
+    bool prefer_semantic_accelerator = false;
     uint64 pages_warmed = 0;
 
     if (pages_warmed_out != NULL)
@@ -2176,6 +2234,11 @@ ii42_am_prewarm_unified_generation(
     {
         ereport(ERROR, (errmsg("invalid ii42 resident fold root")));
     }
+    prefer_semantic_accelerator =
+        ii42_am_semantic_accelerator_query_preferred(
+            indexRelation,
+            &root
+        );
     ii42_am_preload_exact_state(
         indexRelation,
         meta,
@@ -2183,11 +2246,11 @@ ii42_am_prewarm_unified_generation(
         &resident,
         &loading
     );
-    if (resident)
+    if (resident && !prefer_semantic_accelerator)
     {
         return II42_AM_AUTO_PRELOAD_NONE;
     }
-    if (loading)
+    if (loading && !prefer_semantic_accelerator)
     {
         return II42_AM_AUTO_PRELOAD_BUSY;
     }
@@ -2201,6 +2264,10 @@ ii42_am_prewarm_unified_generation(
         meta,
         &root
     );
+    if (prefer_semantic_accelerator)
+    {
+        goto query_metadata;
+    }
     relation_bytes = (uint64) RelationGetNumberOfBlocks(indexRelation) *
         BLCKSZ;
     arena_bytes = (uint64) ii42_am_preload_configured_mb() *
@@ -2327,11 +2394,12 @@ ii42_am_prewarm_unified_generation(
             return II42_AM_AUTO_PRELOAD_BUSY;
         }
     }
+query_metadata:
     (void) resident_size;
     /*
-     * Large roots cannot retain a complete fold, but their accelerator still
-     * needs document lengths for exact lexical residual scoring. Build that
-     * shared projection in the preload worker, never in a query backend.
+     * Accelerator-first and oversized roots still need document lengths for
+     * exact lexical residual scoring. Build that shared projection in the
+     * preload worker, never in a query backend.
      */
     query_metadata_complete =
         ii42_am_prewarm_page_native_document_lengths(
@@ -2339,6 +2407,25 @@ ii42_am_prewarm_unified_generation(
             meta,
             &root
         );
+    warm_marker_valid = ii42_am_read_unified_warm_marker(
+        indexRelation,
+        meta,
+        &existing_query_metadata_complete,
+        NULL
+    );
+    if (warm_marker_valid && existing_query_metadata_complete &&
+        query_metadata_complete)
+    {
+        return II42_AM_AUTO_PRELOAD_NONE;
+    }
+    if (warm_marker_valid)
+    {
+        ii42_am_preload_retire_exact(
+            indexRelation,
+            meta,
+            II42_AM_PRELOAD_UNIFIED_WARM
+        );
+    }
     ii42_am_preload_exact_state(
         indexRelation,
         meta,
@@ -47941,6 +48028,9 @@ ii42_am_prepare_page_native_filtered_search_state_at_root(
     }
     if (filter == NULL && allowed_tid_keys == NULL &&
         fixed_root == NULL &&
+        !ii42_am_semantic_accelerator_query_preferred(
+            indexRelation,
+            &root) &&
         ii42_am_try_shared_resident_fold_search(
             indexRelation,
             heapRelation,
