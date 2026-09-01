@@ -10674,6 +10674,11 @@ test_term_cow_external_replace_patch(void)
         &folded_manifest,
         &coverage_only_manifest
     );
+    coverage_only_manifest.segments[0].max_sequence =
+        coverage_only_manifest.segments[1].min_sequence;
+    coverage_only_manifest.segments[1].min_sequence++;
+    coverage_only_manifest.segments[1].max_sequence++;
+    coverage_only_manifest.max_sequence++;
     coverage_only_manifest.segments[1].posting_count = 2;
     coverage_only_payloads[0] = replaced_payloads[0];
     coverage_only_payloads[1] = replaced_payloads[1];

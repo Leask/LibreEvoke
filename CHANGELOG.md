@@ -101,10 +101,11 @@ This section describes user-visible differences from that baseline.
   term record. Any retained tail posting that crosses the watermark still
   fails closed. This prevents covered-only compaction from repeatedly
   deferring to a fold with no tail while semantic completion remains pending.
-- Classified a term run in a single segment whose sequence range crosses its
-  fold watermark as an unsafe compaction boundary rather than malformed
-  storage. The selector can now choose another legal subrange without
-  misreporting a valid existing root as an invalid serialized object.
+- Classified a retained term run in a single segment whose sequence range
+  crosses its fold watermark as an unsafe compaction boundary rather than
+  malformed storage. A run omitted from the authoritative COW tail remains
+  safely covered by its fold, so valid covered-only roots can compact in
+  place while retained-tail crossings still fail closed.
 - Retuned retired-range reclamation for the compact COW lexicon. Fewer packed
   ranges now wake the existing reader-fenced, bounded reclamation path before
   a small semantic root can retain a fourth complete physical generation.

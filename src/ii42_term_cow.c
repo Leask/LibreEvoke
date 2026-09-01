@@ -2908,14 +2908,40 @@ ii42_term_cow_classify_replace_fold_relation(
             }
             else
             {
+                bool retained_tail = false;
+
+                for (uint32_t extent_index = 0;
+                     extent_index < record->extent_count;
+                     extent_index++)
+                {
+                    const ii42_stable_term_extent *extent =
+                        &record->extents[extent_index];
+
+                    if (extent->segment_id != segment->segment_id ||
+                        extent->kind != run->kind)
+                    {
+                        continue;
+                    }
+                    if (extent->posting_offset != run->posting_offset ||
+                        extent->posting_count != run->posting_count)
+                    {
+                        return II42_ERR_FORMAT;
+                    }
+                    retained_tail = true;
+                    break;
+                }
                 /*
-                 * The term has postings in a segment whose sequence range
-                 * crosses the fold watermark. The serialized objects are
-                 * valid, but this replacement range cannot preserve the
-                 * term's covered/tail split with one segment descriptor.
+                 * A run omitted from the COW tail record is already covered
+                 * by the fold, even if its segment descriptor crosses the
+                 * watermark. A retained tail run cannot share that crossing
+                 * replacement descriptor and remains unsafe.
                  */
-                *relation_out = II42_TERM_COW_REPLACE_STRADDLE;
-                return II42_OK;
+                if (retained_tail)
+                {
+                    *relation_out = II42_TERM_COW_REPLACE_STRADDLE;
+                    return II42_OK;
+                }
+                has_covered_run = true;
             }
         }
     }
