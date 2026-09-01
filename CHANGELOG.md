@@ -66,6 +66,10 @@ This section describes user-visible differences from that baseline.
 - Made one relation-owned lifecycle authoritative for both BM25-only and
   semantic-enabled indexes. Routine maintenance no longer needs to rescan or
   re-encode unchanged source rows.
+- Materialized packed semantic payload runs through their bounded BMP posting
+  stream during structural maintenance. Semantic postings are not duplicated
+  in generic payload arrays; lexical runs retain their physical serialized
+  offsets.
 - Kept long online COW writes outside the relation reader fence. Pending-L0
   sealing, compaction, term folds, document patches, accelerator replacement,
   and pure reclamation now use an append-only prepared closure, a

@@ -6072,34 +6072,106 @@ ii42_segment_pages_load_query_term_from_plan(
             else if (source->source ==
                      II42_SEGMENT_QUERY_RUN_SOURCE_PAYLOAD)
             {
-                ii42_segment_payload_disk_header header;
-                ii42_segment_term_run run;
+                if (source->kind ==
+                    II42_POSTING_EXTENT_SEMANTIC_IMPACT)
+                {
+                    ii42_segment_query_extent *extent;
+                    ii42_segment_query_posting_cursor cursor;
+                    ii42_index index_shape;
+                    Size document_slot_bytes;
+                    Size value_bytes;
+                    uint64 posting_index = 0;
 
-                memset(&header, 0, sizeof(header));
-                header.flags = source->payload_flags;
-                header.local_document_count =
-                    source->local_document_count;
-                header.document_id_base = source->document_id_base;
-                header.block_shift = source->block_shift;
-                header.blocks_offset = source->blocks_offset;
-                header.indices_offset = source->indices_offset;
-                header.values_offset = source->values_offset;
-                header.document_map_offset = source->document_map_offset;
-                memset(&run, 0, sizeof(run));
-                run.term_id = plan->term_id;
-                run.kind = source->kind;
-                run.posting_offset = source->source_posting_offset;
-                run.posting_count = source->posting_count;
-                run.block_offset = source->block_offset;
-                run.block_count = source->block_count;
-                status = ii42_segment_pages_load_payload_extent(
-                    index_relation,
-                    &source->ref,
-                    &header,
-                    &run,
-                    (uint32) context->manifest.document_slot_count,
-                    &term
-                );
+                    if (source->posting_count >
+                            MaxAllocSize / sizeof(uint32) ||
+                        source->posting_count >
+                            MaxAllocSize / sizeof(ii42_posting_value))
+                    {
+                        status = II42_ERR_RANGE;
+                        break;
+                    }
+                    document_slot_bytes =
+                        (Size) source->posting_count * sizeof(uint32);
+                    value_bytes =
+                        (Size) source->posting_count *
+                            sizeof(ii42_posting_value);
+                    extent = ii42_segment_query_term_add_extent(&term);
+                    extent->document_slots = palloc(document_slot_bytes);
+                    extent->values = palloc(value_bytes);
+                    ii42_segment_query_posting_cursor_init(&cursor);
+                    while (posting_index < source->posting_count)
+                    {
+                        uint32 loaded =
+                            ii42_segment_pages_load_query_term_posting_stream_window(
+                                index_relation,
+                                context,
+                                plan,
+                                run_index,
+                                &cursor,
+                                &extent->document_slots[posting_index],
+                                &extent->values[posting_index],
+                                II42_SEGMENT_QUERY_POSTING_WINDOW
+                            );
+
+                        if (loaded == 0 ||
+                            loaded >
+                                source->posting_count - posting_index)
+                        {
+                            status = II42_ERR_FORMAT;
+                            break;
+                        }
+                        posting_index += loaded;
+                    }
+                    if (status != II42_OK)
+                    {
+                        break;
+                    }
+                    extent->view.indices = extent->document_slots;
+                    extent->view.values = extent->values;
+                    extent->view.len = source->posting_count;
+                    extent->view.local_document_count =
+                        (uint32) context->manifest.document_slot_count;
+                    extent->view.kind = source->kind;
+                    memset(&index_shape, 0, sizeof(index_shape));
+                    index_shape.num_docs =
+                        context->manifest.document_slot_count;
+                    status = ii42_posting_extent_validate_layout(
+                        &index_shape,
+                        &extent->view
+                    );
+                }
+                else
+                {
+                    ii42_segment_payload_disk_header header;
+                    ii42_segment_term_run run;
+
+                    memset(&header, 0, sizeof(header));
+                    header.flags = source->payload_flags;
+                    header.local_document_count =
+                        source->local_document_count;
+                    header.document_id_base = source->document_id_base;
+                    header.block_shift = source->block_shift;
+                    header.blocks_offset = source->blocks_offset;
+                    header.indices_offset = source->indices_offset;
+                    header.values_offset = source->values_offset;
+                    header.document_map_offset =
+                        source->document_map_offset;
+                    memset(&run, 0, sizeof(run));
+                    run.term_id = plan->term_id;
+                    run.kind = source->kind;
+                    run.posting_offset = source->source_posting_offset;
+                    run.posting_count = source->posting_count;
+                    run.block_offset = source->block_offset;
+                    run.block_count = source->block_count;
+                    status = ii42_segment_pages_load_payload_extent(
+                        index_relation,
+                        &source->ref,
+                        &header,
+                        &run,
+                        (uint32) context->manifest.document_slot_count,
+                        &term
+                    );
+                }
             }
             else
             {

@@ -1148,6 +1148,21 @@ def test_packed_semantic_plans_preserve_physical_posting_offsets() -> None:
     assert 'run->source_posting_offset = source_posting_offset;' in pages
     assert 'run->posting_offset = source_posting_offset;' in pages
     assert 'run.posting_offset = source->source_posting_offset;' in pages
+    materialize_start = pages.index(
+        '\nii42_segment_pages_load_query_term_from_plan('
+    )
+    materialize_end = pages.index(
+        '\nvoid\nii42_segment_pages_load_query_term_block_record(',
+        materialize_start,
+    )
+    materialize = pages[materialize_start:materialize_end]
+    assert (
+        'source->kind ==\n'
+        '                    II42_POSTING_EXTENT_SEMANTIC_IMPACT'
+    ) in materialize
+    assert (
+        'ii42_segment_pages_load_query_term_posting_stream_window('
+    ) in materialize
     assert (
         'run->stable_posting_offset !=\n'
         '                stable_extent->posting_offset'
