@@ -2009,7 +2009,12 @@ ii42_am_try_maintenance_worker_slot(int *slot_out)
             (uint32) slot,
             0
         );
-        result = LockAcquire(&tag, ExclusiveLock, false, true);
+        /*
+         * One worker can cross several transaction boundaries while it
+         * discovers and services a root.  Keep the cluster-wide slot for the
+         * worker session rather than releasing it at the first commit.
+         */
+        result = LockAcquire(&tag, ExclusiveLock, true, true);
         if (result != LOCKACQUIRE_NOT_AVAIL)
         {
             if (slot_out != NULL)
@@ -2040,7 +2045,10 @@ ii42_am_release_maintenance_worker_slot(int slot)
         (uint32) slot,
         0
     );
-    LockRelease(&tag, ExclusiveLock, false);
+    if (!LockRelease(&tag, ExclusiveLock, true))
+    {
+        ereport(ERROR, (errmsg("ii42 maintenance worker slot is not held")));
+    }
 }
 
 PG_FUNCTION_INFO_V1(ii42_index_try_maintenance_lock);

@@ -115,3 +115,20 @@ def test_maintenance_launch_is_bounded_before_database_connection() -> None:
     assert 'pg_catalog.pg_extension' in catalog_check
     assert 'pg_catalog.pg_available_extensions' in catalog_check
     assert 'installed.extversion = available.default_version' in catalog_check
+
+
+def test_maintenance_worker_slot_survives_transaction_boundaries() -> None:
+    am_source = (REPO_ROOT / 'src' / 'ii42_am.c').read_text(
+        encoding='utf-8',
+    )
+    acquire = function_body(
+        am_source,
+        'static bool\nii42_am_try_maintenance_worker_slot(int *slot_out)',
+    )
+    release = function_body(
+        am_source,
+        'static void\nii42_am_release_maintenance_worker_slot(int slot)',
+    )
+
+    assert 'LockAcquire(&tag, ExclusiveLock, true, true)' in acquire
+    assert 'LockRelease(&tag, ExclusiveLock, true)' in release
