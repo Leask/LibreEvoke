@@ -5526,7 +5526,8 @@ ii42_segment_query_term_plan_add_run(
     const ii42_segment_object_ref *ref,
     ii42_segment_query_run_source source,
     ii42_posting_extent_kind kind,
-    uint64 posting_offset,
+    uint64 stable_posting_offset,
+    uint64 source_posting_offset,
     uint64 posting_count,
     uint64 block_offset,
     uint32 block_count,
@@ -5551,6 +5552,8 @@ ii42_segment_query_term_plan_add_run(
         kind < II42_POSTING_EXTENT_LEXICAL_NEUTRAL ||
         kind > II42_POSTING_EXTENT_LEXICAL_IMPACT ||
         posting_count == 0 ||
+        stable_posting_offset > UINT64_MAX - posting_count ||
+        source_posting_offset > UINT64_MAX - posting_count ||
         (kind != II42_POSTING_EXTENT_SEMANTIC_IMPACT &&
          block_count == 0) ||
         (kind == II42_POSTING_EXTENT_SEMANTIC_IMPACT &&
@@ -5564,8 +5567,9 @@ ii42_segment_query_term_plan_add_run(
     run = &plan->runs[plan->run_count++];
     memset(run, 0, sizeof(*run));
     run->ref = *ref;
-    run->source_posting_offset = posting_offset;
-    run->posting_offset = posting_offset;
+    run->stable_posting_offset = stable_posting_offset;
+    run->source_posting_offset = source_posting_offset;
+    run->posting_offset = source_posting_offset;
     run->posting_count = posting_count;
     run->block_offset = block_offset;
     run->indices_offset = indices_offset;
@@ -5776,6 +5780,7 @@ ii42_segment_pages_load_query_term_plan(
                 II42_SEGMENT_QUERY_RUN_SOURCE_FOLD,
                 run->kind,
                 run->posting_offset,
+                run->posting_offset,
                 run->posting_count,
                 run->block_offset,
                 run->block_count,
@@ -5855,6 +5860,7 @@ ii42_segment_pages_load_query_term_plan(
             &record.impact_fold,
             II42_SEGMENT_QUERY_RUN_SOURCE_FOLD,
             run.kind,
+            run.posting_offset,
             run.posting_offset,
             run.posting_count,
             run.block_offset,
@@ -5967,6 +5973,7 @@ ii42_segment_pages_load_query_term_plan(
             &ref,
             II42_SEGMENT_QUERY_RUN_SOURCE_PAYLOAD,
             run.kind,
+            stable_extent->posting_offset,
             run.posting_offset,
             run.posting_count,
             run.block_offset,

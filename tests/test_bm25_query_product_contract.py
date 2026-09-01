@@ -1142,13 +1142,22 @@ def test_packed_semantic_plans_preserve_physical_posting_offsets() -> None:
     ).read_text(encoding='utf-8')
     am = (ROOT / 'src' / 'ii42_am.c').read_text(encoding='utf-8')
 
+    assert 'uint64 stable_posting_offset;' in header
     assert 'uint64 source_posting_offset;' in header
-    assert 'run->source_posting_offset = posting_offset;' in pages
+    assert 'run->stable_posting_offset = stable_posting_offset;' in pages
+    assert 'run->source_posting_offset = source_posting_offset;' in pages
+    assert 'run->posting_offset = source_posting_offset;' in pages
     assert 'run.posting_offset = source->source_posting_offset;' in pages
     assert (
-        'run->source_posting_offset !=\n'
+        'run->stable_posting_offset !=\n'
         '                stable_extent->posting_offset'
     ) in am
+    assert (
+        'II42_SEGMENT_QUERY_RUN_SOURCE_PAYLOAD,\n'
+        '            run.kind,\n'
+        '            stable_extent->posting_offset,\n'
+        '            run.posting_offset,'
+    ) in pages
 
 
 def test_scope_ilike_work_limit_is_exposed_in_query_trace() -> None:

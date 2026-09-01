@@ -17583,7 +17583,7 @@ ii42_am_term_structural_fold_load_term_extents(
         }
         segment = &manifest->segments[segment_index];
         if (run->kind != stable_extent->kind ||
-            run->source_posting_offset !=
+            run->stable_posting_offset !=
                 stable_extent->posting_offset ||
             run->posting_count != stable_extent->posting_count ||
             segment->max_sequence <= prior_coverage)
