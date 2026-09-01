@@ -9839,7 +9839,6 @@ test_term_cow_external_replace_patch(void)
     ii42_segment_manifest next_manifest;
     ii42_segment_manifest folded_manifest;
     ii42_segment_manifest folded_next_manifest;
-    ii42_segment_manifest coverage_only_manifest;
     ii42_segment_manifest minor_manifest;
     ii42_segment_manifest promoted_manifest;
     ii42_term_directory first_directory;
@@ -9992,26 +9991,6 @@ test_term_cow_external_replace_patch(void)
     ii42_segment_object_ref minor_fold_ref;
     ii42_segment_object_ref promoted_fold_ref;
     ii42_segment_payload_view folded_replacement_payload;
-    ii42_segment_payload_view coverage_only_payloads[2];
-    ii42_segment_term_run coverage_only_tail_runs[2] = {
-        {
-            .term_id = 50,
-            .kind = II42_POSTING_EXTENT_LEXICAL_NEUTRAL,
-            .posting_offset = 0,
-            .posting_count = 1
-        },
-        {
-            .term_id = 70,
-            .kind = II42_POSTING_EXTENT_LEXICAL_NEUTRAL,
-            .posting_offset = 1,
-            .posting_count = 1
-        }
-    };
-    uint32_t coverage_only_tail_indices[2] = {0, 0};
-    ii42_posting_value coverage_only_tail_values[2] = {
-        {.term_frequency = 1},
-        {.term_frequency = 1}
-    };
     ii42_term_cow_record folded_record;
     ii42_term_cow_record minor_record;
     ii42_term_cow_record promoted_record;
@@ -10028,7 +10007,6 @@ test_term_cow_external_replace_patch(void)
     ii42_segment_manifest_init(&next_manifest);
     ii42_segment_manifest_init(&folded_manifest);
     ii42_segment_manifest_init(&folded_next_manifest);
-    ii42_segment_manifest_init(&coverage_only_manifest);
     ii42_segment_manifest_init(&minor_manifest);
     ii42_segment_manifest_init(&promoted_manifest);
     ii42_term_directory_init(&first_directory);
@@ -10636,36 +10614,6 @@ test_term_cow_external_replace_patch(void)
     );
     ASSERT_TRUE(!fold_safe);
     ASSERT_TRUE(conflict_term_id == 17);
-
-    clone_segment_manifest_for_test(
-        &folded_manifest,
-        &coverage_only_manifest
-    );
-    coverage_only_manifest.segments[1].posting_count = 2;
-    coverage_only_payloads[0] = replaced_payloads[0];
-    coverage_only_payloads[1] = replaced_payloads[1];
-    coverage_only_payloads[1].posting_count = 2;
-    coverage_only_payloads[1].runs = coverage_only_tail_runs;
-    coverage_only_payloads[1].run_count = 2;
-    coverage_only_payloads[1].values = coverage_only_tail_values;
-    coverage_only_payloads[1].indices = coverage_only_tail_indices;
-    fold_safe = true;
-    conflict_term_id = UINT32_MAX;
-    ASSERT_STATUS_OK(
-        ii42_term_cow_replace_fold_preflight_external(
-            &prefix_fold_patch.root,
-            &coverage_only_manifest,
-            0,
-            coverage_only_payloads,
-            2,
-            load_term_cow_composite_object,
-            &prefix_source_store,
-            &fold_safe,
-            &conflict_term_id
-        )
-    );
-    ASSERT_TRUE(!fold_safe);
-    ASSERT_TRUE(conflict_term_id == 17);
     ASSERT_TRUE(ii42_term_cow_build_external_replace_patch(
         &prefix_fold_patch.root,
         &folded_manifest,
@@ -10696,7 +10644,6 @@ test_term_cow_external_replace_patch(void)
     ii42_term_directory_free(&first_directory);
     ii42_segment_manifest_free(&folded_next_manifest);
     ii42_segment_manifest_free(&folded_manifest);
-    ii42_segment_manifest_free(&coverage_only_manifest);
     ii42_segment_manifest_free(&promoted_manifest);
     ii42_segment_manifest_free(&minor_manifest);
     ii42_segment_manifest_free(&next_manifest);

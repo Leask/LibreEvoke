@@ -13191,51 +13191,6 @@ ii42_segment_attach_fold_extent(
     return ii42_posting_extent_validate_layout(global_index, extent);
 }
 
-static bool
-ii42_segment_manifest_has_sequence_boundary(
-    const ii42_segment_manifest *manifest,
-    uint64_t coverage
-)
-{
-    for (uint32_t segment_index = 0;
-         segment_index < manifest->segment_count;
-         segment_index++)
-    {
-        if (manifest->segments[segment_index].max_sequence == coverage)
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
-static bool
-ii42_segment_tail_directory_has_run(
-    const ii42_term_directory *tail_directory,
-    uint64_t tail_start,
-    uint64_t tail_end,
-    uint32_t segment_index,
-    const ii42_segment_term_run *run
-)
-{
-    for (uint64_t tail_index = tail_start;
-         tail_index < tail_end;
-         tail_index++)
-    {
-        const ii42_term_extent_descriptor *descriptor =
-            &tail_directory->extents[tail_index];
-
-        if (descriptor->segment_index == segment_index &&
-            descriptor->kind == run->kind &&
-            descriptor->posting_offset == run->posting_offset &&
-            descriptor->posting_count == run->posting_count)
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
 static ii42_status
 ii42_segment_fold_plan_mark_runs(
     const ii42_segment_manifest *manifest,
@@ -13585,14 +13540,6 @@ ii42_segment_read_view_build_folded(
             plan->neutral_minor_run_count > 0
                 ? plan->neutral_minor_coverage
                 : plan->neutral_coverage;
-        bool stale_coverage_boundary =
-            effective_coverage > 0 &&
-            (manifest->flags &
-             II42_SEGMENT_MANIFEST_FLAG_COW_TERM_DIRECTORY) != 0 &&
-            !ii42_segment_manifest_has_sequence_boundary(
-                manifest,
-                effective_coverage
-            );
         bool use_impact = plan->impact_run_count > 0;
         bool coverage_source_segment_seen = false;
         uint32_t folded_kind_mask = 0;
@@ -13759,8 +13706,6 @@ ii42_segment_read_view_build_folded(
             {
                 const ii42_segment_term_run *run =
                     &payload->runs[next_run_indices[segment_index]];
-                bool segment_straddles_coverage;
-                bool run_is_tail = false;
 
                 if (run->term_id < term_id)
                 {
@@ -13768,40 +13713,11 @@ ii42_segment_read_view_build_folded(
                     goto fail_view;
                 }
                 if (run->term_id != term_id ||
-                    effective_coverage == 0)
+                    effective_coverage == 0 ||
+                    segment->max_sequence >
+                        effective_coverage)
                 {
                     break;
-                }
-                segment_straddles_coverage =
-                    segment->min_sequence <= effective_coverage &&
-                    segment->max_sequence > effective_coverage;
-                if (segment_straddles_coverage &&
-                    stale_coverage_boundary)
-                {
-                    /*
-                     * Older compaction could erase a fold boundary. Its
-                     * COW tail descriptor is the authority for which side
-                     * owned the replacement run.
-                     */
-                    run_is_tail =
-                        ii42_segment_tail_directory_has_run(
-                            tail_directory,
-                            tail_start,
-                            tail_end,
-                            segment_index,
-                            run
-                        );
-                }
-                if (segment->max_sequence > effective_coverage &&
-                    (!segment_straddles_coverage || run_is_tail))
-                {
-                    break;
-                }
-                if (segment_straddles_coverage &&
-                    !stale_coverage_boundary)
-                {
-                    status = II42_ERR_FORMAT;
-                    goto fail_view;
                 }
                 if (run->posting_offset !=
                     next_posting_offsets[segment_index])
@@ -13823,8 +13739,7 @@ ii42_segment_read_view_build_folded(
                 segment->min_sequence <=
                     effective_coverage &&
                 segment->max_sequence >
-                    effective_coverage &&
-                !stale_coverage_boundary)
+                    effective_coverage)
             {
                 status = II42_ERR_FORMAT;
                 goto fail_view;
@@ -13846,10 +13761,8 @@ ii42_segment_read_view_build_folded(
             const ii42_segment_term_run *run;
 
             if ((effective_coverage > 0 &&
-                 segment->max_sequence <= effective_coverage) ||
-                (effective_coverage > 0 &&
-                 segment->min_sequence <= effective_coverage &&
-                 !stale_coverage_boundary) ||
+                 segment->min_sequence <=
+                    effective_coverage) ||
                 run_index >= payload->run_count)
             {
                 status = II42_ERR_FORMAT;

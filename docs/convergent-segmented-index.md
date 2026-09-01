@@ -1406,15 +1406,6 @@ live frequency is validated against the visible document count.
 Compaction is index-to-index transformation. It never reads the source heap,
 retokenizes unchanged text, or invokes the model.
 
-A replacement segment descriptor must not cross an active term-fold coverage
-watermark. The selector refines an unsafe range or advances the fold before it
-publishes the replacement. For a current-format COW root produced before this
-guard existed, the exact COW tail descriptor can recover a missing historical
-boundary: a matching descriptor identifies a tail run, while an absent one
-identifies a run already represented by the fold. This repair is enabled only
-when the watermark is no longer a manifest segment boundary and the manifest
-declares the COW term directory. Other straddles remain format errors.
-
 II-42 has two distinct convergence loops:
 
 1. **Structural convergence** is mandatory. It first keeps lexical L0
@@ -2173,9 +2164,8 @@ not translated.
 - unsupported II42 beta catalogs and roots are removed and recreated from
   source rather than upgraded in place;
 - operational and status surfaces reject old physical formats; and
-- upgrade-only functions, SQL scripts, and cross-format compatibility readers
-  are not retained. The same-format COW fold-boundary proof described above
-  repairs one current-writer invariant and does not translate a retired root.
+- upgrade-only functions, SQL scripts, and compatibility readers are not
+  retained.
 
 ## Performance Contract
 

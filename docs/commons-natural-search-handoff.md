@@ -29,10 +29,6 @@ An SQL catalog update does not rewrite root bytes. A current-only package may
 therefore require an index rebuild even when the extension version remains
 0.2.5. Retired roots fail closed; do not infer root compatibility from the
 catalog version or preserve a compatibility reader to avoid the rebuild.
-The one same-format exception is the current COW fold-boundary repair: it is
-accepted only when the root's COW tail directory proves the exact historical
-covered-versus-tail classification. This proof is package validation, not a
-general beta migration or permission to accept another physical format.
 
 The earlier package, lifecycle, exactness, and timing observations remain
 available in
