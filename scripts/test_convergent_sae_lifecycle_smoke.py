@@ -1371,11 +1371,14 @@ def maintain_until_converged(
     )
 
 
-def maintain_once(connection: psycopg.Connection[Any]) -> str:
+def maintain_once(
+    connection: psycopg.Connection[Any],
+    index_name: str = 'convergent_sae.docs_idx',
+) -> str:
     with connection.cursor() as cursor:
         cursor.execute(
-            "SELECT ii42_index_maintain("
-            "'convergent_sae.docs_idx'::regclass)"
+            'SELECT ii42_index_maintain(%s::regclass)',
+            (index_name,),
         )
         row = cursor.fetchone()
     connection.commit()
@@ -2548,6 +2551,161 @@ def run_multicolumn_sae_contract_audit(
     }
 
 
+def run_fold_compaction_preload_audit(
+    connection: psycopg.Connection[Any],
+    model_path: Path,
+    semantic_alpha_mass: float,
+    semantic_impact_precision: str,
+) -> dict[str, Any]:
+    index_name = 'convergent_fold_compaction.docs_idx'
+    maintenance: list[str] = []
+    structural_folds: list[str] = []
+    compactions: list[str] = []
+    preload_results: list[str] = []
+    lock_held = False
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'CREATE SCHEMA convergent_fold_compaction; '
+            'CREATE TABLE convergent_fold_compaction.docs ('
+            'id int PRIMARY KEY, body text NOT NULL)'
+        )
+        cursor.executemany(
+            'INSERT INTO convergent_fold_compaction.docs '
+            'VALUES (%s, %s)',
+            INITIAL_ROWS,
+        )
+        cursor.execute(
+            'CREATE INDEX docs_idx '
+            'ON convergent_fold_compaction.docs USING ii42 (body) '
+            'WITH ('
+            'sae = true, '
+            'semantic_impact_precision = '
+            f'{sql_literal(semantic_impact_precision)}, '
+            f'semantic_alpha_mass = {semantic_alpha_mass}, '
+            f'model_path = {sql_literal(str(model_path))}'
+            ')'
+        )
+        cursor.execute(
+            'SELECT ii42_index_try_maintenance_lock(%s::regclass)',
+            (index_name,),
+        )
+        row = cursor.fetchone()
+        lock_held = row is not None and row[0] is True
+        if not lock_held:
+            raise AssertionError(
+                'could not lock the fold-compaction regression index'
+            )
+        cursor.execute('SET ii42.test_force_structural_term_fold = true')
+
+    try:
+        for row_offset in range(9):
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SET ii42.test_convergent_l0_rotation_records = '1'"
+                )
+                cursor.execute(
+                    'INSERT INTO convergent_fold_compaction.docs '
+                    'VALUES (%s, %s)',
+                    (
+                        100 + row_offset,
+                        'database semantic fold shared term '
+                        f'{row_offset}',
+                    ),
+                )
+                cursor.execute(
+                    'RESET ii42.test_convergent_l0_rotation_records'
+                )
+
+            for _ in range(20):
+                result = maintain_once(connection, index_name)
+                maintenance.append(result)
+                if 'mode=term_structural_fold' in result:
+                    structural_folds.append(result)
+                status = fetch_status(connection, index_name)
+                delta = status['generation']['delta']
+                if (
+                    int(delta['active']['records']) == 0
+                    and int(delta['pending']['records']) == 0
+                    and 'maintained=false' in result
+                ):
+                    break
+            else:
+                raise AssertionError(
+                    'fold-compaction setup did not drain: '
+                    f'{maintenance[-20:]}'
+                )
+
+        if not structural_folds:
+            raise AssertionError(
+                'fold-compaction setup produced no structural fold'
+            )
+        with connection.cursor() as cursor:
+            cursor.execute('RESET ii42.test_force_structural_term_fold')
+
+        for _ in range(48):
+            result = maintain_once(connection, index_name)
+            maintenance.append(result)
+            if 'mode=segment_compaction' in result:
+                compactions.append(result)
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    'SELECT ii42_index_preload(%s::regclass)',
+                    (index_name,),
+                )
+                preload_row = cursor.fetchone()
+                if preload_row is None:
+                    raise AssertionError(
+                        'fold-compaction preload returned no result'
+                    )
+                preload_results.append(str(preload_row[0]))
+                cursor.execute(
+                    'SELECT count(*) FROM ii42_query('
+                    '%s::regclass, %s, 20)',
+                    (index_name, 'database semantic fold'),
+                )
+                hit_count = int(cursor.fetchone()[0])
+            if hit_count != 12:
+                raise AssertionError(
+                    'fold-compaction query lost documents: '
+                    f'count={hit_count}, maintenance={result}'
+                )
+            if 'maintained=false' in result:
+                break
+        else:
+            raise AssertionError(
+                'fold-compaction maintenance did not become idle'
+            )
+
+        if len(compactions) < 3:
+            raise AssertionError(
+                'fold-compaction regression did not cross enough '
+                f'boundaries: {compactions}'
+            )
+        return {
+            'structural_fold_count': len(structural_folds),
+            'compactions': compactions,
+            'preload_count': len(preload_results),
+            'final_status': fetch_status(connection, index_name),
+        }
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute('RESET ii42.test_force_structural_term_fold')
+            cursor.execute(
+                'RESET ii42.test_convergent_l0_rotation_records'
+            )
+            if lock_held:
+                cursor.execute(
+                    'SELECT ii42_index_maintenance_unlock('
+                    '%s::regclass)',
+                    (index_name,),
+                )
+            cursor.execute(
+                'DROP SCHEMA IF EXISTS '
+                'convergent_fold_compaction CASCADE'
+            )
+
+
 def run_semantic_alpha_contract_audit(
     connection: psycopg.Connection[Any],
     model_path: Path,
@@ -3603,6 +3761,16 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         )
         gates[
             'multicolumn_sae_supports_fused_and_field_aware_modes'
+        ] = True
+
+        fold_compaction_preload = run_fold_compaction_preload_audit(
+            connection,
+            model_path,
+            args.semantic_alpha_mass,
+            args.semantic_impact_precision,
+        )
+        gates[
+            'sae_fold_compaction_preserves_preload_and_query'
         ] = True
 
         alpha_contract = run_semantic_alpha_contract_audit(
@@ -4682,6 +4850,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             ),
             'consistency_contract': consistency_contract,
             'multicolumn_contract': multicolumn_contract,
+            'fold_compaction_preload': fold_compaction_preload,
             'semantic_alpha_contract': alpha_contract,
             'structured_query_trace': structured_query_trace,
             'reindex_maintenance': reindex_maintenance,

@@ -136,6 +136,14 @@ Retired roots fail closed. Do not add a compatibility reader, hand-written SQL
 patch, or intermediate `ALTER EXTENSION` script as a general way to avoid a
 rebuild.
 
+The current-format COW fold-boundary repair is narrower than a beta-format
+upgrade. An earlier 0.2.5 writer could compact across a term-fold watermark
+after both sides had already been classified. The current reader accepts that
+root only when the manifest is explicitly COW and its exact tail directory
+proves each replacement run's covered-versus-tail ownership. The current
+writer prevents new straddles. Missing or ambiguous proof, non-COW roots, and
+different storage versions still fail closed and require a rebuild from source.
+
 A deployment-specific catalog convergence is narrower than a supported
 upgrade path. It is admissible only when release evidence proves that the
 installed binary, access method, storage format, and current roots are already
