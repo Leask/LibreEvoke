@@ -1473,7 +1473,7 @@ def exercise_unpublished_tail_cleanup(
     }
 
 
-def exercise_reader_fenced_page_reuse(
+def exercise_query_safe_retirement(
     connection: psycopg.Connection[Any],
 ) -> dict[str, Any]:
     index_name = 'parity.reuse_v3_idx'
@@ -1644,9 +1644,10 @@ def exercise_reader_fenced_page_reuse(
     )
     final_hits = fetch_ids(connection, index_name, [1])
     if (
-        int(final_compaction.get('reused_blocks', '0')) <= 0
+        int(final_compaction.get('reused_blocks', '-1')) != 0
         or not 0 <= final_primary['retired_hint_ranges'] <= 64
         or final_primary['interior_unreachable_blocks'] <= 0
+        or final_primary['recyclable_marker_blocks'] != 0
         or final_accounted_blocks
         != final_primary['interior_unreachable_blocks']
         or len(positive_result_ids(final_hits)) != 8
@@ -1656,7 +1657,7 @@ def exercise_reader_fenced_page_reuse(
         != final_primary['published_block_high_watermark']
     ):
         raise AssertionError(
-            'reader-fenced page reuse did not converge exactly: '
+            'query-safe retirement did not remain exactly accounted: '
             f'compaction={final_compaction}, status={final_status}, '
             f'hits={final_hits}'
         )
@@ -3686,7 +3687,7 @@ def exercise_impact_specialization(
         label: str,
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         actions: list[dict[str, Any]] = []
-        for action_index in range(8):
+        for action_index in range(12):
             candidate = observe_candidate(
                 f'{label} heat {action_index}'
             )
@@ -3711,6 +3712,12 @@ def exercise_impact_specialization(
                 and fields.get('maintained') == 'true'
             ):
                 return actions, state
+            if (
+                fields.get('mode') == 'segment_reclamation'
+                and fields.get('reason') == 'retired_pages_reclaimed'
+                and fields.get('maintained') == 'true'
+            ):
+                continue
             if (
                 fields.get('mode') != 'term_workload_fold'
                 or fields.get('maintained') != 'true'
@@ -5129,11 +5136,11 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         gates['unpublished_tail_cleanup_respects_old_readers'] = True
         evidence['unpublished_tail_cleanup'] = tail_cleanup
 
-        page_reuse = exercise_reader_fenced_page_reuse(connection)
-        gates['interior_page_reuse_respects_old_readers'] = True
-        gates['bounded_retirement_hints_drive_routine_reuse'] = True
+        safe_retirement = exercise_query_safe_retirement(connection)
+        gates['online_retirement_respects_old_readers'] = True
+        gates['bounded_retirement_hints_remain_exactly_accounted'] = True
         gates['successful_transition_retirement_is_exact'] = True
-        evidence['interior_page_reuse'] = page_reuse
+        evidence['query_safe_retirement'] = safe_retirement
 
         cow_probe = write_term_cow_probe(
             connection,
@@ -5657,22 +5664,22 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             restarted_reuse_status['generation']['primary']
         )
         assert_rows_close(
-            page_reuse['final_hits'],
+            safe_retirement['final_hits'],
             restarted_reuse_hits,
-            label='reader-fenced page reuse restart',
+            label='query-safe retirement restart',
         )
-        gates['restart_preserves_reader_fenced_page_reuse'] = (
+        gates['restart_preserves_query_safe_retirement'] = (
             restarted_reuse_primary['trailing_unpublished_blocks'] == 0
             and restarted_reuse_primary['reachable_blocks']
             + restarted_reuse_primary['interior_unreachable_blocks']
             == restarted_reuse_primary['published_block_high_watermark']
         )
-        if not gates['restart_preserves_reader_fenced_page_reuse']:
+        if not gates['restart_preserves_query_safe_retirement']:
             raise AssertionError(
-                'restart changed reader-fenced page reuse closure: '
+                'restart changed query-safe retirement closure: '
                 f'{restarted_reuse_status}'
             )
-        evidence['restarted_reader_fenced_page_reuse'] = {
+        evidence['restarted_query_safe_retirement'] = {
             'status': restarted_reuse_status,
             'hits': restarted_reuse_hits,
         }

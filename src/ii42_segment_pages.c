@@ -600,6 +600,7 @@ ii42_segment_page_reuse_arena_init(
     {
         memset(arena, 0, sizeof(*arena));
         ii42_block_range_allocator_init(&arena->allocator);
+        ii42_block_range_inventory_init(&arena->staged_writes);
     }
 }
 
@@ -613,6 +614,7 @@ ii42_segment_page_reuse_arena_free(
         return;
     }
     ii42_block_range_allocator_free(&arena->allocator);
+    ii42_block_range_inventory_free(&arena->staged_writes);
     memset(arena, 0, sizeof(*arena));
 }
 
@@ -637,6 +639,7 @@ ii42_segment_cow_result_free(
         return;
     }
     free(result->fsm_handoff_ranges);
+    free(result->staged_write_ranges);
     memset(result, 0, sizeof(*result));
 }
 
@@ -714,6 +717,26 @@ ii42_segment_page_reuse_arena_build_empty_fenced(
     return II42_OK;
 }
 
+static uint32
+ii42_segment_page_reuse_arena_reused_blocks(
+    const ii42_segment_page_reuse_arena *arena
+)
+{
+    uint64 reused_blocks;
+
+    if (arena == NULL)
+    {
+        return 0;
+    }
+    reused_blocks = arena->allocator.allocated_block_count +
+        arena->fsm_reused_block_count;
+    if (reused_blocks > UINT32_MAX)
+    {
+        ereport(ERROR, (errmsg("ii42 reused block count exceeds uint32")));
+    }
+    return (uint32) reused_blocks;
+}
+
 static void
 ii42_segment_pages_write_internal(
     Relation index_relation,
@@ -735,6 +758,7 @@ ii42_segment_pages_write_internal(
     Size consumed = 0;
     volatile bool extension_locked = false;
     bool reuse_range = false;
+    bool arena_reuse_range = false;
     uint32 reuse_high_watermark = 0;
     ii42_status status;
 
@@ -834,6 +858,7 @@ ii42_segment_pages_write_internal(
                     page_count,
                     &ref.start_block
                 );
+            arena_reuse_range = reuse_range;
             if (reuse_range)
             {
                 reuse_high_watermark =
@@ -998,6 +1023,25 @@ ii42_segment_pages_write_internal(
         if (consumed != object_size)
         {
             ereport(ERROR, (errmsg("ii42 segment page write was incomplete")));
+        }
+        if (reuse_arena != NULL)
+        {
+            if (reuse_range && !arena_reuse_range)
+            {
+                reuse_arena->fsm_reused_block_count += ref.page_count;
+            }
+            status = ii42_block_range_inventory_add(
+                &reuse_arena->staged_writes,
+                ref.start_block,
+                ref.page_count
+            );
+            if (status != II42_OK)
+            {
+                ii42_segment_pages_report_codec_error(
+                    "track staged COW pages",
+                    status
+                );
+            }
         }
         *ref_out = ref;
     }
@@ -2317,6 +2361,94 @@ ii42_segment_pages_set_fsm_handoff(
     }
     result->fsm_handoff_range_count = (uint32) inventory->range_count;
     result->fsm_handoff_block_count = (uint32) block_count;
+}
+
+static void
+ii42_segment_pages_set_staged_writes(
+    ii42_segment_page_reuse_arena *arena,
+    uint32 published_block_high_watermark,
+    ii42_segment_cow_result *result
+)
+{
+    ii42_status status;
+
+    if (arena == NULL || result == NULL ||
+        result->staged_write_ranges != NULL ||
+        result->staged_write_range_count != 0 ||
+        result->staged_write_block_count != 0)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 staged COW inventory")));
+    }
+    if (arena->staged_writes.range_count == 0)
+    {
+        return;
+    }
+    status = ii42_block_range_inventory_finalize(
+        &arena->staged_writes,
+        published_block_high_watermark
+    );
+    if (status != II42_OK ||
+        arena->staged_writes.range_count > UINT32_MAX ||
+        arena->staged_writes.reachable_block_count > UINT32_MAX)
+    {
+        ii42_segment_pages_report_codec_error(
+            "finalize staged COW inventory",
+            status == II42_OK ? II42_ERR_RANGE : status
+        );
+    }
+    result->staged_write_ranges = calloc(
+        arena->staged_writes.range_count,
+        sizeof(*result->staged_write_ranges)
+    );
+    if (result->staged_write_ranges == NULL)
+    {
+        ereport(ERROR, (errmsg("out of memory")));
+    }
+    memcpy(
+        result->staged_write_ranges,
+        arena->staged_writes.ranges,
+        arena->staged_writes.range_count *
+            sizeof(*result->staged_write_ranges)
+    );
+    result->staged_write_range_count =
+        (uint32) arena->staged_writes.range_count;
+    result->staged_write_block_count =
+        (uint32) arena->staged_writes.reachable_block_count;
+}
+
+void
+ii42_segment_pages_abandon_staged_write(
+    Relation index_relation,
+    uint64 owner_manifest_id,
+    const ii42_segment_cow_result *result
+)
+{
+    ii42_segment_cow_result abandoned;
+
+    if (index_relation == NULL || owner_manifest_id == 0 || result == NULL ||
+        (result->staged_write_range_count == 0) !=
+            (result->staged_write_ranges == NULL) ||
+        (result->staged_write_range_count == 0) !=
+            (result->staged_write_block_count == 0))
+    {
+        ereport(ERROR, (errmsg("invalid abandoned ii42 COW write")));
+    }
+    if (result->staged_write_range_count == 0)
+    {
+        return;
+    }
+    ii42_segment_cow_result_init(&abandoned);
+    /* Borrow the staging inventory; the original result retains ownership. */
+    abandoned.fsm_handoff_ranges = result->staged_write_ranges;
+    abandoned.fsm_handoff_range_count =
+        result->staged_write_range_count;
+    abandoned.fsm_handoff_block_count =
+        result->staged_write_block_count;
+    ii42_segment_pages_publish_fsm_handoff(
+        index_relation,
+        owner_manifest_id,
+        &abandoned
+    );
 }
 
 static bool
@@ -13672,6 +13804,8 @@ ii42_segment_pages_write_semantic_accelerator_complete_stream_fork(
     ii42_segment_manifest manifest;
     ii42_segment_cow_result result;
     ii42_segment_page_reuse_arena handoff_arena;
+    ii42_segment_page_reuse_arena staging_arena;
+    ii42_segment_page_reuse_arena *write_arena;
     uint64 authority_checksum = 0;
     uint64 next_authority_checksum = 0;
     uint8_t *directory_bytes = NULL;
@@ -13709,6 +13843,8 @@ ii42_segment_pages_write_semantic_accelerator_complete_stream_fork(
     ii42_segment_manifest_init(&manifest);
     ii42_segment_cow_result_init(&result);
     ii42_segment_page_reuse_arena_init(&handoff_arena);
+    ii42_segment_page_reuse_arena_init(&staging_arena);
+    write_arena = reuse_arena != NULL ? reuse_arena : &staging_arena;
 
     PG_TRY();
     {
@@ -13934,7 +14070,7 @@ ii42_segment_pages_write_semantic_accelerator_complete_stream_fork(
                 manifest.manifest_id,
                 artifact.bytes,
                 artifact.size,
-                reuse_arena,
+                write_arena,
                 &entry->term_object
             );
         }
@@ -14039,7 +14175,7 @@ ii42_segment_pages_write_semantic_accelerator_complete_stream_fork(
                 manifest.manifest_id,
                 artifact.bytes,
                 artifact.size,
-                reuse_arena,
+                write_arena,
                 &entry->forward_object
             );
         }
@@ -14129,7 +14265,7 @@ ii42_segment_pages_write_semantic_accelerator_complete_stream_fork(
                 manifest.manifest_id,
                 artifact.bytes,
                 artifact.size,
-                reuse_arena,
+                write_arena,
                 &directory.forward_bound_shards[bound_index]
             );
         }
@@ -14155,7 +14291,7 @@ ii42_segment_pages_write_semantic_accelerator_complete_stream_fork(
                 manifest.manifest_id,
                 scope_bytes,
                 scope_size,
-                reuse_arena,
+                write_arena,
                 &directory.scope_object
             );
         }
@@ -14186,7 +14322,7 @@ ii42_segment_pages_write_semantic_accelerator_complete_stream_fork(
                 manifest.manifest_id,
                 tid_lookup_bytes,
                 tid_lookup_size,
-                reuse_arena,
+                write_arena,
                 &directory.tid_lookup_object
             );
         }
@@ -14210,7 +14346,7 @@ ii42_segment_pages_write_semantic_accelerator_complete_stream_fork(
             manifest.manifest_id,
             directory_bytes,
             (Size) directory_size,
-            reuse_arena,
+            write_arena,
             &manifest.semantic_accelerator_directory
         );
         free(directory_bytes);
@@ -14250,7 +14386,7 @@ ii42_segment_pages_write_semantic_accelerator_complete_stream_fork(
             manifest.manifest_id,
             manifest_bytes,
             (Size) manifest_size,
-            reuse_arena,
+            write_arena,
             &result.manifest
         );
         free(manifest_bytes);
@@ -14307,17 +14443,13 @@ ii42_segment_pages_write_semantic_accelerator_complete_stream_fork(
         }
         result.published_block_high_watermark =
             RelationGetNumberOfBlocksInFork(index_relation, fork_number);
-        if (reuse_arena != NULL &&
-            reuse_arena->allocator.allocated_block_count > UINT32_MAX)
-        {
-            ereport(
-                ERROR,
-                (errmsg("ii42 accelerator reused block count exceeds uint32"))
-            );
-        }
-        result.reused_block_count = reuse_arena == NULL
-            ? 0
-            : (uint32) reuse_arena->allocator.allocated_block_count;
+        ii42_segment_pages_set_staged_writes(
+            write_arena,
+            result.published_block_high_watermark,
+            &result
+        );
+        result.reused_block_count =
+            ii42_segment_page_reuse_arena_reused_blocks(write_arena);
         status = ii42_segment_manifest_validate_published(
             &manifest,
             &result.manifest,
@@ -14341,6 +14473,7 @@ ii42_segment_pages_write_semantic_accelerator_complete_stream_fork(
     PG_FINALLY();
     {
         ii42_segment_page_reuse_arena_free(&handoff_arena);
+        ii42_segment_page_reuse_arena_free(&staging_arena);
         free(manifest_bytes);
         free(directory_bytes);
         ii42_segment_cow_result_free(&result);
@@ -20081,6 +20214,9 @@ ii42_segment_pages_write_cow_append(
     ii42_document_cow_record *document_updates = NULL;
     size_t document_update_count = 0;
     ii42_term_cow_tree preflight_term_cow_tree;
+    ii42_segment_page_reuse_arena handoff_arena;
+    ii42_segment_page_reuse_arena staging_arena;
+    ii42_segment_page_reuse_arena *write_arena;
     ii42_term_cow_tree *term_patch;
     ii42_segment_cow_result result;
     ii42_segment_payload_view payload_view;
@@ -20120,7 +20256,10 @@ ii42_segment_pages_write_cow_append(
     memset(&document_loader, 0, sizeof(document_loader));
     memset(&document_update_stats, 0, sizeof(document_update_stats));
     ii42_term_cow_tree_init(&preflight_term_cow_tree);
+    ii42_segment_page_reuse_arena_init(&handoff_arena);
+    ii42_segment_page_reuse_arena_init(&staging_arena);
     ii42_segment_cow_result_init(&result);
+    write_arena = reuse_arena != NULL ? reuse_arena : &staging_arena;
     term_patch = needs_catalog_rebind
         ? &preflight_term_cow_tree
         : &cleanup->term_cow_tree;
@@ -20159,7 +20298,7 @@ ii42_segment_pages_write_cow_append(
                     lexical_term_count,
                     lexical_terms,
                     cleanup,
-                    reuse_arena,
+                    write_arena,
                     &lexical_catalog
                 );
             }
@@ -20302,9 +20441,54 @@ ii42_segment_pages_write_cow_append(
                 next_manifest
             ))
         {
-            outcome = II42_SEGMENT_COW_WRITE_READER_FENCE_REQUIRED;
+            status = old_manifest->retired_range_count > 0
+                ? ii42_segment_page_reuse_arena_build_retired(
+                      old_manifest->retired_ranges,
+                      old_manifest->retired_range_count,
+                      build_root->published_block_high_watermark,
+                      &handoff_arena
+                  )
+                : ii42_segment_page_reuse_arena_build_empty_fenced(
+                      build_root->published_block_high_watermark,
+                      &handoff_arena
+                  );
+            if (status != II42_OK)
+            {
+                ii42_segment_pages_report_codec_error(
+                    "prepare append FSM handoff",
+                    status
+                );
+            }
+            if (!ii42_segment_pages_prepare_retired_ranges(
+                    index_relation,
+                    build_root,
+                    old_manifest,
+                    0,
+                    0,
+                    term_patch,
+                    has_document_updates
+                        ? &cleanup->document_cow_tree
+                        : NULL,
+                    lexical_term_count > 0
+                        ? &cleanup->lexicon_cow_tree
+                        : NULL,
+                    lexical_term_count > 0
+                        ? &cleanup->prefix_cow_tree
+                        : NULL,
+                    retired_l0,
+                    &handoff_arena,
+                    &result,
+                    next_manifest
+                ))
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("ii42 prepared append retirement overflow"))
+                );
+            }
+            outcome =
+                II42_SEGMENT_COW_WRITE_PREPARED_READER_FENCE_REQUIRED;
         }
-        else
         {
             if (needs_catalog_rebind)
             {
@@ -20316,7 +20500,7 @@ ii42_segment_pages_write_cow_append(
                     lexical_term_count,
                     lexical_terms,
                     cleanup,
-                    reuse_arena,
+                    write_arena,
                     &lexical_catalog
                 );
                 status = ii42_term_cow_build_external_append_patch(
@@ -20356,7 +20540,7 @@ ii42_segment_pages_write_cow_append(
                 lexical_term_count,
                 lexicon_hash_seed,
                 cleanup,
-                reuse_arena
+                write_arena
             );
             ii42_segment_pages_write_cow_prefix_append(
                 index_relation,
@@ -20364,7 +20548,7 @@ ii42_segment_pages_write_cow_append(
                 next_manifest,
                 lexical_term_count,
                 cleanup,
-                reuse_arena
+                write_arena
             );
             ii42_segment_pages_write_payload(
                 index_relation,
@@ -20373,7 +20557,7 @@ ii42_segment_pages_write_cow_append(
                 new_descriptor,
                 new_payload,
                 cleanup,
-                reuse_arena
+                write_arena
             );
             if (cleanup->term_cow_tree.object_count > 0)
             {
@@ -20383,7 +20567,7 @@ ii42_segment_pages_write_cow_append(
                     &cleanup->term_cow_tree,
                     1,
                     next_manifest->manifest_id,
-                    reuse_arena,
+                    write_arena,
                     &next_manifest->term_directory
                 );
             }
@@ -20408,7 +20592,7 @@ ii42_segment_pages_write_cow_append(
                     MAIN_FORKNUM,
                     &cleanup->document_cow_tree,
                     next_manifest->manifest_id,
-                    reuse_arena,
+                    write_arena,
                     &next_manifest->document_directory
                 );
             }
@@ -20455,23 +20639,18 @@ ii42_segment_pages_write_cow_append(
                 MAIN_FORKNUM,
                 next_manifest,
                 cleanup,
-                NULL,
+                write_arena,
                 &result.manifest
             );
             result.published_block_high_watermark =
                 RelationGetNumberOfBlocks(index_relation);
-            if (reuse_arena != NULL &&
-                reuse_arena->allocator.allocated_block_count > UINT32_MAX)
-            {
-                ereport(
-                    ERROR,
-                    (errmsg("ii42 reused block count exceeds uint32"))
-                );
-            }
-            result.reused_block_count = reuse_arena == NULL
-                ? 0
-                : (uint32)
-                    reuse_arena->allocator.allocated_block_count;
+            ii42_segment_pages_set_staged_writes(
+                write_arena,
+                result.published_block_high_watermark,
+                &result
+            );
+            result.reused_block_count =
+                ii42_segment_page_reuse_arena_reused_blocks(write_arena);
             status = ii42_segment_manifest_validate_published(
                 next_manifest,
                 &result.manifest,
@@ -20493,12 +20672,16 @@ ii42_segment_pages_write_cow_append(
     {
         free(document_updates);
         ii42_segment_cow_result_free(&result);
+        ii42_segment_page_reuse_arena_free(&handoff_arena);
+        ii42_segment_page_reuse_arena_free(&staging_arena);
         ii42_term_cow_tree_free(&preflight_term_cow_tree);
         ii42_segment_bundle_write_cleanup_free(cleanup);
         PG_RE_THROW();
     }
     PG_END_TRY();
     ii42_segment_cow_result_free(&result);
+    ii42_segment_page_reuse_arena_free(&handoff_arena);
+    ii42_segment_page_reuse_arena_free(&staging_arena);
     ii42_term_cow_tree_free(&preflight_term_cow_tree);
     return outcome;
 }
@@ -20698,6 +20881,9 @@ ii42_segment_pages_write_cow_replace(
     ii42_document_cow_update_stats document_update_stats;
     ii42_document_cow_record *document_updates = NULL;
     size_t document_update_count = 0;
+    ii42_segment_page_reuse_arena handoff_arena;
+    ii42_segment_page_reuse_arena staging_arena;
+    ii42_segment_page_reuse_arena *write_arena;
     ii42_segment_cow_result result;
     ii42_segment_payload_view payload_view;
     ii42_segment_descriptor *replacement_descriptor;
@@ -20730,7 +20916,10 @@ ii42_segment_pages_write_cow_replace(
     memset(&update_stats, 0, sizeof(update_stats));
     memset(&document_loader, 0, sizeof(document_loader));
     memset(&document_update_stats, 0, sizeof(document_update_stats));
+    ii42_segment_page_reuse_arena_init(&handoff_arena);
+    ii42_segment_page_reuse_arena_init(&staging_arena);
     ii42_segment_cow_result_init(&result);
+    write_arena = reuse_arena != NULL ? reuse_arena : &staging_arena;
     has_document_updates = false;
     replacement_descriptor =
         &next_manifest->segments[first_segment_index];
@@ -20857,9 +21046,52 @@ ii42_segment_pages_write_cow_replace(
                 next_manifest
             ))
         {
-            outcome = II42_SEGMENT_COW_WRITE_READER_FENCE_REQUIRED;
+            status = old_manifest->retired_range_count > 0
+                ? ii42_segment_page_reuse_arena_build_retired(
+                      old_manifest->retired_ranges,
+                      old_manifest->retired_range_count,
+                      build_root->published_block_high_watermark,
+                      &handoff_arena
+                  )
+                : ii42_segment_page_reuse_arena_build_empty_fenced(
+                      build_root->published_block_high_watermark,
+                      &handoff_arena
+                  );
+            if (status != II42_OK)
+            {
+                ii42_segment_pages_report_codec_error(
+                    "prepare replacement FSM handoff",
+                    status
+                );
+            }
+            if (!ii42_segment_pages_prepare_retired_ranges(
+                    index_relation,
+                    build_root,
+                    old_manifest,
+                    first_segment_index,
+                    replaced_segment_count,
+                    &cleanup->term_cow_tree,
+                    has_document_updates
+                        ? &cleanup->document_cow_tree
+                        : NULL,
+                    NULL,
+                    NULL,
+                    NULL,
+                    &handoff_arena,
+                    &result,
+                    next_manifest
+                ))
+            {
+                ereport(
+                    ERROR,
+                    (errmsg(
+                        "ii42 prepared replacement retirement overflow"
+                    ))
+                );
+            }
+            outcome =
+                II42_SEGMENT_COW_WRITE_PREPARED_READER_FENCE_REQUIRED;
         }
-        else
         {
             ii42_segment_pages_write_payload(
                 index_relation,
@@ -20868,7 +21100,7 @@ ii42_segment_pages_write_cow_replace(
                 replacement_descriptor,
                 replacement_payload,
                 cleanup,
-                reuse_arena
+                write_arena
             );
             if (cleanup->term_cow_tree.object_count > 0)
             {
@@ -20878,7 +21110,7 @@ ii42_segment_pages_write_cow_replace(
                     &cleanup->term_cow_tree,
                     1,
                     next_manifest->manifest_id,
-                    reuse_arena,
+                    write_arena,
                     &next_manifest->term_directory
                 );
             }
@@ -20903,7 +21135,7 @@ ii42_segment_pages_write_cow_replace(
                     MAIN_FORKNUM,
                     &cleanup->document_cow_tree,
                     next_manifest->manifest_id,
-                    reuse_arena,
+                    write_arena,
                     &next_manifest->document_directory
                 );
             }
@@ -20948,22 +21180,18 @@ ii42_segment_pages_write_cow_replace(
                 MAIN_FORKNUM,
                 next_manifest,
                 cleanup,
-                NULL,
+                write_arena,
                 &result.manifest
             );
             result.published_block_high_watermark =
                 RelationGetNumberOfBlocks(index_relation);
-            if (reuse_arena != NULL &&
-                reuse_arena->allocator.allocated_block_count > UINT32_MAX)
-            {
-                ereport(
-                    ERROR,
-                    (errmsg("ii42 reused block count exceeds uint32"))
-                );
-            }
-            result.reused_block_count = reuse_arena == NULL
-                ? 0
-                : (uint32) reuse_arena->allocator.allocated_block_count;
+            ii42_segment_pages_set_staged_writes(
+                write_arena,
+                result.published_block_high_watermark,
+                &result
+            );
+            result.reused_block_count =
+                ii42_segment_page_reuse_arena_reused_blocks(write_arena);
             status = ii42_segment_manifest_validate_published(
                 next_manifest,
                 &result.manifest,
@@ -20985,10 +21213,14 @@ ii42_segment_pages_write_cow_replace(
     {
         free(document_updates);
         ii42_segment_cow_result_free(&result);
+        ii42_segment_page_reuse_arena_free(&handoff_arena);
+        ii42_segment_page_reuse_arena_free(&staging_arena);
         ii42_segment_bundle_write_cleanup_free(cleanup);
         PG_RE_THROW();
     }
     PG_END_TRY();
+    ii42_segment_page_reuse_arena_free(&handoff_arena);
+    ii42_segment_page_reuse_arena_free(&staging_arena);
     return outcome;
 }
 
@@ -21123,6 +21355,9 @@ ii42_segment_pages_write_cow_document_patch(
     ii42_segment_bundle_write_cleanup *cleanup;
     ii42_document_cow_page_loader_context loader;
     ii42_document_cow_update_stats update_stats;
+    ii42_segment_page_reuse_arena handoff_arena;
+    ii42_segment_page_reuse_arena staging_arena;
+    ii42_segment_page_reuse_arena *write_arena;
     ii42_segment_cow_result result;
     ii42_segment_cow_write_outcome outcome =
         II42_SEGMENT_COW_WRITE_WRITTEN;
@@ -21149,7 +21384,10 @@ ii42_segment_pages_write_cow_document_patch(
     ii42_prefix_cow_tree_init(&cleanup->prefix_cow_tree);
     memset(&loader, 0, sizeof(loader));
     memset(&update_stats, 0, sizeof(update_stats));
+    ii42_segment_page_reuse_arena_init(&handoff_arena);
+    ii42_segment_page_reuse_arena_init(&staging_arena);
     ii42_segment_cow_result_init(&result);
+    write_arena = reuse_arena != NULL ? reuse_arena : &staging_arena;
 
     PG_TRY();
     {
@@ -21211,16 +21449,57 @@ ii42_segment_pages_write_cow_document_patch(
             next_manifest
         ))
         {
-            outcome = II42_SEGMENT_COW_WRITE_READER_FENCE_REQUIRED;
+            status = old_manifest->retired_range_count > 0
+                ? ii42_segment_page_reuse_arena_build_retired(
+                      old_manifest->retired_ranges,
+                      old_manifest->retired_range_count,
+                      build_root->published_block_high_watermark,
+                      &handoff_arena
+                  )
+                : ii42_segment_page_reuse_arena_build_empty_fenced(
+                      build_root->published_block_high_watermark,
+                      &handoff_arena
+                  );
+            if (status != II42_OK)
+            {
+                ii42_segment_pages_report_codec_error(
+                    "prepare document-patch FSM handoff",
+                    status
+                );
+            }
+            if (!ii42_segment_pages_prepare_retired_ranges(
+                    index_relation,
+                    build_root,
+                    old_manifest,
+                    0,
+                    0,
+                    NULL,
+                    &cleanup->document_cow_tree,
+                    NULL,
+                    NULL,
+                    NULL,
+                    &handoff_arena,
+                    &result,
+                    next_manifest
+                ))
+            {
+                ereport(
+                    ERROR,
+                    (errmsg(
+                        "ii42 prepared document-patch retirement overflow"
+                    ))
+                );
+            }
+            outcome =
+                II42_SEGMENT_COW_WRITE_PREPARED_READER_FENCE_REQUIRED;
         }
-        else
         {
             ii42_segment_pages_write_document_cow_objects_internal(
                 index_relation,
                 MAIN_FORKNUM,
                 &cleanup->document_cow_tree,
                 next_manifest->manifest_id,
-                reuse_arena,
+                write_arena,
                 &next_manifest->document_directory
             );
             if (reader_fenced &&
@@ -21250,22 +21529,18 @@ ii42_segment_pages_write_cow_document_patch(
                 MAIN_FORKNUM,
                 next_manifest,
                 cleanup,
-                NULL,
+                write_arena,
                 &result.manifest
             );
             result.published_block_high_watermark =
                 RelationGetNumberOfBlocks(index_relation);
-            if (reuse_arena != NULL &&
-                reuse_arena->allocator.allocated_block_count > UINT32_MAX)
-            {
-                ereport(
-                    ERROR,
-                    (errmsg("ii42 reused block count exceeds uint32"))
-                );
-            }
-            result.reused_block_count = reuse_arena == NULL
-                ? 0
-                : (uint32) reuse_arena->allocator.allocated_block_count;
+            ii42_segment_pages_set_staged_writes(
+                write_arena,
+                result.published_block_high_watermark,
+                &result
+            );
+            result.reused_block_count =
+                ii42_segment_page_reuse_arena_reused_blocks(write_arena);
             status = ii42_segment_manifest_validate_published(
                 next_manifest,
                 &result.manifest,
@@ -21286,10 +21561,14 @@ ii42_segment_pages_write_cow_document_patch(
     PG_CATCH();
     {
         ii42_segment_cow_result_free(&result);
+        ii42_segment_page_reuse_arena_free(&handoff_arena);
+        ii42_segment_page_reuse_arena_free(&staging_arena);
         ii42_segment_bundle_write_cleanup_free(cleanup);
         PG_RE_THROW();
     }
     PG_END_TRY();
+    ii42_segment_page_reuse_arena_free(&handoff_arena);
+    ii42_segment_page_reuse_arena_free(&staging_arena);
     return outcome;
 }
 
@@ -21298,20 +21577,15 @@ ii42_segment_pages_require_cow_reclaim(
     const ii42_segment_read_root *build_root,
     const ii42_segment_manifest *old_manifest,
     const ii42_segment_manifest *next_manifest,
-    const ii42_segment_page_reuse_arena *reuse_arena
+    uint32 reclaim_block_limit
 )
 {
     ii42_status status;
 
     if (build_root == NULL || old_manifest == NULL ||
-        next_manifest == NULL || reuse_arena == NULL ||
-        !reuse_arena->reader_fenced ||
-        !reuse_arena->allocator.initialized ||
-        reuse_arena->allocator.allocated_block_count != 0 ||
-        reuse_arena->allocator.available_block_count == 0 ||
+        next_manifest == NULL || reclaim_block_limit == 0 ||
         old_manifest->retired_range_count == 0 ||
-        reuse_arena->source_high_watermark <
-            build_root->published_block_high_watermark)
+        build_root->published_block_high_watermark == 0)
     {
         ereport(ERROR, (errmsg("invalid ii42 COW reclamation request")));
     }
@@ -21565,12 +21839,17 @@ ii42_segment_pages_write_cow_reclaim(
     const ii42_segment_read_root *build_root,
     const ii42_segment_manifest *old_manifest,
     ii42_segment_manifest *next_manifest,
-    ii42_segment_page_reuse_arena *reuse_arena,
+    uint32 reclaim_block_limit,
     ii42_segment_cow_result *result_out
 )
 {
     ii42_segment_bundle_write_cleanup *cleanup;
+    ii42_segment_page_reuse_arena reclaim_arena;
+    ii42_segment_page_reuse_arena staging_arena;
     ii42_segment_cow_result result;
+    ii42_block_range *bounded_ranges = NULL;
+    size_t bounded_range_count = 0;
+    uint32 remaining = reclaim_block_limit;
     ii42_status status;
 
     if (index_relation == NULL || result_out == NULL)
@@ -21581,7 +21860,7 @@ ii42_segment_pages_write_cow_reclaim(
         build_root,
         old_manifest,
         next_manifest,
-        reuse_arena
+        reclaim_block_limit
     );
     cleanup = palloc0(sizeof(*cleanup));
     ii42_term_directory_init(&cleanup->term_directory);
@@ -21589,15 +21868,52 @@ ii42_segment_pages_write_cow_reclaim(
     ii42_document_cow_tree_init(&cleanup->document_cow_tree);
     ii42_lexicon_cow_tree_init(&cleanup->lexicon_cow_tree);
     ii42_prefix_cow_tree_init(&cleanup->prefix_cow_tree);
+    ii42_segment_page_reuse_arena_init(&reclaim_arena);
+    ii42_segment_page_reuse_arena_init(&staging_arena);
     ii42_segment_cow_result_init(&result);
 
     PG_TRY();
     {
+        bounded_ranges = calloc(
+            old_manifest->retired_range_count,
+            sizeof(*bounded_ranges)
+        );
+        if (bounded_ranges == NULL)
+        {
+            ereport(ERROR, (errmsg("out of memory")));
+        }
+        for (uint32 range_index = 0;
+             range_index < old_manifest->retired_range_count &&
+             remaining > 0;
+             range_index++)
+        {
+            const ii42_block_range *source =
+                &old_manifest->retired_ranges[range_index];
+            ii42_block_range *bounded =
+                &bounded_ranges[bounded_range_count++];
+
+            bounded->start_block = source->start_block;
+            bounded->block_count = Min(source->block_count, remaining);
+            remaining -= bounded->block_count;
+        }
+        status = ii42_segment_page_reuse_arena_build_retired(
+            bounded_ranges,
+            bounded_range_count,
+            build_root->published_block_high_watermark,
+            &reclaim_arena
+        );
+        if (status != II42_OK)
+        {
+            ii42_segment_pages_report_codec_error(
+                "prepare COW reclamation handoff",
+                status
+            );
+        }
         ii42_segment_pages_prepare_cow_reclaim_ranges(
             build_root,
             old_manifest,
             next_manifest,
-            reuse_arena,
+            &reclaim_arena,
             &result
         );
         ii42_segment_pages_write_manifest(
@@ -21605,12 +21921,18 @@ ii42_segment_pages_write_cow_reclaim(
             MAIN_FORKNUM,
             next_manifest,
             cleanup,
-            NULL,
+            &staging_arena,
             &result.manifest
         );
         result.published_block_high_watermark =
             RelationGetNumberOfBlocks(index_relation);
-        result.reused_block_count = 0;
+        ii42_segment_pages_set_staged_writes(
+            &staging_arena,
+            result.published_block_high_watermark,
+            &result
+        );
+        result.reused_block_count =
+            ii42_segment_page_reuse_arena_reused_blocks(&staging_arena);
         status = ii42_segment_manifest_validate_published(
             next_manifest,
             &result.manifest,
@@ -21625,11 +21947,18 @@ ii42_segment_pages_write_cow_reclaim(
         }
         *result_out = result;
         ii42_segment_cow_result_init(&result);
+        free(bounded_ranges);
+        bounded_ranges = NULL;
+        ii42_segment_page_reuse_arena_free(&reclaim_arena);
+        ii42_segment_page_reuse_arena_free(&staging_arena);
         ii42_segment_bundle_write_cleanup_free(cleanup);
     }
     PG_CATCH();
     {
+        free(bounded_ranges);
         ii42_segment_cow_result_free(&result);
+        ii42_segment_page_reuse_arena_free(&reclaim_arena);
+        ii42_segment_page_reuse_arena_free(&staging_arena);
         ii42_segment_bundle_write_cleanup_free(cleanup);
         PG_RE_THROW();
     }
@@ -21932,6 +22261,8 @@ ii42_segment_pages_write_cow_term_fold(
     size_t document_update_count = 0;
     ii42_term_cow_tree preflight_term_cow_tree;
     ii42_segment_page_reuse_arena handoff_arena;
+    ii42_segment_page_reuse_arena staging_arena;
+    ii42_segment_page_reuse_arena *write_arena;
     ii42_term_cow_tree *term_patch;
     ii42_segment_cow_result result;
     ii42_segment_object_ref fold_ref;
@@ -21978,7 +22309,9 @@ ii42_segment_pages_write_cow_term_fold(
     memset(&document_update_stats, 0, sizeof(document_update_stats));
     ii42_term_cow_tree_init(&preflight_term_cow_tree);
     ii42_segment_page_reuse_arena_init(&handoff_arena);
+    ii42_segment_page_reuse_arena_init(&staging_arena);
     ii42_segment_cow_result_init(&result);
+    write_arena = reuse_arena != NULL ? reuse_arena : &staging_arena;
     memset(&fold_ref, 0, sizeof(fold_ref));
     memset(&preflight_fold_ref, 0, sizeof(preflight_fold_ref));
     memset(&old_term_record, 0, sizeof(old_term_record));
@@ -22023,7 +22356,7 @@ ii42_segment_pages_write_cow_term_fold(
                 next_manifest->manifest_id,
                 cleanup->serialized_bytes,
                 fold_size,
-                reuse_arena,
+                write_arena,
                 &fold_ref
             );
         }
@@ -22235,7 +22568,7 @@ ii42_segment_pages_write_cow_term_fold(
                     next_manifest->manifest_id,
                     cleanup->serialized_bytes,
                     fold_size,
-                    reuse_arena,
+                    write_arena,
                     &fold_ref
                 );
                 if (impact)
@@ -22307,7 +22640,7 @@ ii42_segment_pages_write_cow_term_fold(
                 &cleanup->term_cow_tree,
                 1,
                 next_manifest->manifest_id,
-                reuse_arena,
+                write_arena,
                 &next_manifest->term_directory
             );
             if (has_document_updates)
@@ -22317,7 +22650,7 @@ ii42_segment_pages_write_cow_term_fold(
                     MAIN_FORKNUM,
                     &cleanup->document_cow_tree,
                     next_manifest->manifest_id,
-                    reuse_arena,
+                    write_arena,
                     &next_manifest->document_directory
                 );
             }
@@ -22360,23 +22693,18 @@ ii42_segment_pages_write_cow_term_fold(
                 MAIN_FORKNUM,
                 next_manifest,
                 cleanup,
-                NULL,
+                write_arena,
                 &result.manifest
             );
             result.published_block_high_watermark =
                 RelationGetNumberOfBlocks(index_relation);
-            if (reuse_arena != NULL &&
-                reuse_arena->allocator.allocated_block_count > UINT32_MAX)
-            {
-                ereport(
-                    ERROR,
-                    (errmsg("ii42 reused block count exceeds uint32"))
-                );
-            }
-            result.reused_block_count = reuse_arena == NULL
-                ? 0
-                : (uint32)
-                    reuse_arena->allocator.allocated_block_count;
+            ii42_segment_pages_set_staged_writes(
+                write_arena,
+                result.published_block_high_watermark,
+                &result
+            );
+            result.reused_block_count =
+                ii42_segment_page_reuse_arena_reused_blocks(write_arena);
             status = ii42_segment_manifest_validate_published(
                 next_manifest,
                 &result.manifest,
@@ -22452,6 +22780,7 @@ ii42_segment_pages_write_cow_term_fold(
         ii42_term_fold_bundle_free(&checked_fold);
         ii42_segment_manifest_free(&checked_manifest);
         ii42_segment_page_reuse_arena_free(&handoff_arena);
+        ii42_segment_page_reuse_arena_free(&staging_arena);
         ii42_term_cow_tree_free(&preflight_term_cow_tree);
         ii42_segment_bundle_write_cleanup_free(cleanup);
     }
@@ -22466,6 +22795,7 @@ ii42_segment_pages_write_cow_term_fold(
         ii42_term_fold_bundle_free(&checked_fold);
         ii42_segment_manifest_free(&checked_manifest);
         ii42_segment_page_reuse_arena_free(&handoff_arena);
+        ii42_segment_page_reuse_arena_free(&staging_arena);
         ii42_term_cow_tree_free(&preflight_term_cow_tree);
         ii42_segment_bundle_write_cleanup_free(cleanup);
         PG_RE_THROW();

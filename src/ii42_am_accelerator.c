@@ -2462,8 +2462,6 @@ ii42_am_prepare_converged_accelerator(
                 result_out
             );
         if (write_outcome ==
-                II42_SEGMENT_COW_WRITE_READER_FENCE_REQUIRED ||
-            write_outcome ==
                 II42_SEGMENT_COW_WRITE_PREPARED_READER_FENCE_REQUIRED)
         {
             *reader_fence_locked_out =
@@ -2472,44 +2470,17 @@ ii42_am_prepare_converged_accelerator(
                     root,
                     &context->manifest,
                     reuse_arena
-                );
+            );
             if (!*reader_fence_locked_out)
             {
+                ii42_segment_pages_abandon_staged_write(
+                    index_relation,
+                    next_manifest->manifest_id,
+                    result_out
+                );
                 goto accelerator_done;
             }
-            if (write_outcome ==
-                II42_SEGMENT_COW_WRITE_READER_FENCE_REQUIRED)
-            {
-                write_outcome =
-                    ii42_segment_pages_write_semantic_accelerator_complete_stream_fork(
-                        index_relation,
-                        MAIN_FORKNUM,
-                        root,
-                        &context->manifest,
-                        source.selected_count,
-                        ii42_am_accelerator_produce_term,
-                        &source,
-                        source.forward_chunk_count,
-                        source.document_shift,
-                        ii42_am_accelerator_produce_forward,
-                        &source,
-                        (source.vocab_size - 1U) /
-                            II42_SEMANTIC_FORWARD_BOUND_TERMS_PER_SHARD + 1U,
-                        ii42_am_accelerator_produce_forward_bound,
-                        &source,
-                        source.scope_bytes,
-                        source.scope_size,
-                        source.tid_lookup_bytes,
-                        source.tid_lookup_size,
-                        reuse_arena,
-                        next_manifest,
-                        result_out
-                    );
-            }
-            else
-            {
-                write_outcome = II42_SEGMENT_COW_WRITE_WRITTEN;
-            }
+            write_outcome = II42_SEGMENT_COW_WRITE_WRITTEN;
         }
         if (write_outcome != II42_SEGMENT_COW_WRITE_WRITTEN)
         {

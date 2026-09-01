@@ -36,6 +36,9 @@ typedef struct ii42_segment_cow_result
     ii42_block_range *fsm_handoff_ranges;
     uint32 fsm_handoff_range_count;
     uint32 fsm_handoff_block_count;
+    ii42_block_range *staged_write_ranges;
+    uint32 staged_write_range_count;
+    uint32 staged_write_block_count;
 } ii42_segment_cow_result;
 
 typedef struct ii42_semantic_accelerator_term_artifact
@@ -93,13 +96,14 @@ typedef ii42_status (*ii42_initial_fold_bundle_producer)(
 typedef enum ii42_segment_cow_write_outcome
 {
     II42_SEGMENT_COW_WRITE_WRITTEN = 0,
-    II42_SEGMENT_COW_WRITE_READER_FENCE_REQUIRED,
     II42_SEGMENT_COW_WRITE_PREPARED_READER_FENCE_REQUIRED
 } ii42_segment_cow_write_outcome;
 
 typedef struct ii42_segment_page_reuse_arena
 {
     ii42_block_range_allocator allocator;
+    ii42_block_range_inventory staged_writes;
+    uint64 fsm_reused_block_count;
     uint32 source_high_watermark;
     bool reader_fenced;
 } ii42_segment_page_reuse_arena;
@@ -1507,8 +1511,8 @@ ii42_segment_cow_write_outcome ii42_segment_pages_write_cow_document_patch(
 );
 
 /*
- * Publish an identity descendant that changes only retirement ownership. The
- * reader-fenced reuse arena must contain the ancestor manifest's authenticated
+ * Prepare an identity descendant that changes only retirement ownership. The
+ * bounded handoff is derived from the ancestor manifest's authenticated
  * retired ranges. No posting, directory, fold, or query-contract object is
  * rewritten; the new manifest retires only the superseded manifest object.
  */
@@ -1517,7 +1521,7 @@ void ii42_segment_pages_write_cow_reclaim(
     const ii42_segment_read_root *build_root,
     const ii42_segment_manifest *old_manifest,
     ii42_segment_manifest *next_manifest,
-    ii42_segment_page_reuse_arena *reuse_arena,
+    uint32 reclaim_block_limit,
     ii42_segment_cow_result *result_out
 );
 
@@ -1577,6 +1581,12 @@ void ii42_segment_pages_write_l0_record_chain(
  * it becomes an index-FSM hint.
  */
 void ii42_segment_pages_publish_fsm_handoff(
+    Relation index_relation,
+    uint64 owner_manifest_id,
+    const ii42_segment_cow_result *result
+);
+
+void ii42_segment_pages_abandon_staged_write(
     Relation index_relation,
     uint64 owner_manifest_id,
     const ii42_segment_cow_result *result

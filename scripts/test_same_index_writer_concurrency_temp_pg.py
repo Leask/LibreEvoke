@@ -801,6 +801,7 @@ def exercise_retired_page_reader_fence(
     reader_pid: list[int] = []
     reader_ready = threading.Event()
     maintenance_pid = 0
+    prepared_reader_ids: list[str] = []
     busy_result = ''
     pressure_status: dict[str, Any] = {}
     blocker_ids: list[str] = []
@@ -824,6 +825,10 @@ def exercise_retired_page_reader_fence(
                 cursor.execute('SELECT pg_backend_pid()')
                 reader_pid.append(int(cursor.fetchone()[0]))
                 reader_ready.set()
+            return query_ids(connection)
+
+    def prepared_reader_actor() -> list[str]:
+        with connect(socket_dir, port, autocommit=True) as connection:
             return query_ids(connection)
 
     try:
@@ -973,13 +978,16 @@ def exercise_retired_page_reader_fence(
 
         with maintenance_connection.cursor() as cursor:
             cursor.execute(
+                "SET ii42.test_prepared_cow_publication_pause_ms = '2000'"
+            )
+            cursor.execute(
                 "SET ii42.test_reuse_reader_fence_pause_ms = '2000'"
             )
             cursor.execute('SELECT pg_backend_pid()')
             maintenance_pid = int(cursor.fetchone()[0])
 
         with concurrent.futures.ThreadPoolExecutor(
-            max_workers=2,
+            max_workers=3,
         ) as executor:
             maintenance_future = executor.submit(maintenance_actor)
             with connect(
@@ -993,6 +1001,53 @@ def exercise_retired_page_reader_fence(
                     maintenance_future,
                     'retired-page overflow handoff',
                 )
+
+            prepared_reader_future = executor.submit(
+                prepared_reader_actor
+            )
+            prepared_reader_ids = prepared_reader_future.result(
+                timeout=1.5
+            )
+
+            publication_fence_ready = False
+            fence_deadline = time.monotonic() + 15.0
+            while not publication_fence_ready:
+                with connect(
+                    socket_dir,
+                    port,
+                    autocommit=True,
+                ) as observer:
+                    with observer.cursor() as cursor:
+                        cursor.execute(
+                            """
+                            SELECT EXISTS (
+                                SELECT 1
+                                FROM pg_locks
+                                WHERE pid = %s
+                                  AND locktype = 'relation'
+                                  AND relation = %s::regclass
+                                  AND mode = 'AccessExclusiveLock'
+                                  AND granted
+                            )
+                            """,
+                            (maintenance_pid, index_name),
+                        )
+                        publication_fence_ready = bool(
+                            cursor.fetchone()[0]
+                        )
+                if publication_fence_ready:
+                    break
+                if maintenance_future.done():
+                    raise AssertionError(
+                        'retired-page publication finished before its fence '
+                        f'pause: {maintenance_future.result()}'
+                    )
+                if time.monotonic() >= fence_deadline:
+                    raise TimeoutError(
+                        'retired-page publication did not acquire its fence'
+                    )
+                time.sleep(0.002)
+
             reader_future = executor.submit(reader_actor)
             if not reader_ready.wait(timeout=15.0):
                 raise TimeoutError('reader-fence query actor did not start')
@@ -1033,6 +1088,9 @@ def exercise_retired_page_reader_fence(
             paused_reader_ids = reader_future.result(timeout=15.0)
 
         with maintenance_connection.cursor() as cursor:
+            cursor.execute(
+                'RESET ii42.test_prepared_cow_publication_pause_ms'
+            )
             cursor.execute('RESET ii42.test_reuse_reader_fence_pause_ms')
         convergence = maintain_index_until_clean(
             maintenance_connection,
@@ -1061,6 +1119,7 @@ def exercise_retired_page_reader_fence(
         )
         passed = (
             relation_waited
+            and prepared_reader_ids == ['stable']
             and handoff_fields.get('maintained') == 'true'
             and handoff_reused_blocks > 0
             and paused_reader_ids == ['stable']
@@ -1150,6 +1209,7 @@ def exercise_retired_page_reader_fence(
         'blocking_reader_ids': blocker_ids,
         'overflow_busy_result': busy_result,
         'pressure_status': pressure_status,
+        'prepared_closure_reader_ids': prepared_reader_ids,
         'query_waited_for_relation_fence': relation_waited,
         'maintenance_result': maintenance_result,
         'paused_reader_ids': paused_reader_ids,

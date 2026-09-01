@@ -110,8 +110,11 @@ Logical retirement and physical page reuse are separate:
 - a retired document stops contributing to current search/statistics after the
   retirement publication;
 - old pages remain protected while any reader can still reference them;
-- reuse requires a non-blocking reader fence and exact root revalidation;
-- if the fence is busy, maintenance defers reuse or allocates append-only pages.
+- ordinary COW replacement is written append-only, without a relation fence;
+- overflow publication uses a non-blocking reader fence only to revalidate and
+  exchange the root, then releases it before WAL marker/FSM handoff;
+- if that fence is busy, maintenance yields and returns its precisely tracked,
+  never-published staging pages to the FSM.
 
 Reclamation becomes due when either 16 retired ranges accumulate or their
 combined size reaches 8,192 blocks (64 MiB at the standard block size). One
@@ -121,6 +124,13 @@ over repeated actions instead of monopolizing shared buffers. Pure reclamation
 successors inherit a still-current accelerator by authority checksum, so page
 reuse cannot force queries back to the exact full-posting route. A small final
 manifest range remains below both thresholds.
+
+The worker never reruns a full COW write while holding the reader fence.
+Compaction, pending-L0 sealing, document patches, and large accelerator
+replacement all stage their complete immutable closure first. The relation
+fence covers only the checked root publication. Reclamation-only publication
+also prepares its bounded identity manifest first and releases the fence before
+marking or exposing returned pages through the FSM.
 
 Because pure reclamation changes only page ownership, not the reachable
 posting or document-length authority, publication rekeys root-independent

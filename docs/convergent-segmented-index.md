@@ -953,14 +953,14 @@ or corrupt prefix metadata fails closed and requires explicit reconstruction;
 ordinary queries never fall back to an `O(vocabulary)` scan.
 
 The original fixed-change benchmark isolated a second source of global work:
-preparing the reader-fenced reuse arena recursively inventories every current
-term, document, payload, catalog, fold, and lookup object. Keeping that step in
-mandatory seal produced medians of `5.93 ms`, `64.81 ms`, and `272.93 ms` at
-2,000, 20,000, and 100,000 terms even after bounded lexical lookup. Omitting
-only that optional reclamation step produced `1.29 ms`, `1.51 ms`, and
-`1.93 ms`. Mandatory seal is therefore always append-only. Compaction and fold
-may pay for exact reader-fenced reuse when their own benefit justifies the
-maintenance work; failure to reclaim never delays lexical publication.
+the retired-page experiment recursively inventoried every current term,
+document, payload, catalog, fold, and lookup object before preparing a reuse
+arena. Keeping that step in mandatory seal produced medians of `5.93 ms`,
+`64.81 ms`, and `272.93 ms` at 2,000, 20,000, and 100,000 terms even after
+bounded lexical lookup. Omitting it produced `1.29 ms`, `1.51 ms`, and
+`1.93 ms`. Mandatory seal, compaction, and fold therefore prepare append-only
+closures. They may allocate pages already proven safe by an earlier completed
+FSM handoff, but never perform long writes while draining current readers.
 
 The flat `term_offsets + extents` object remains only an internal differential
 oracle. Retaining it as the publication authority would make
@@ -2050,8 +2050,9 @@ Cleanup is idempotent. Relation extension without manifest reachability is
 recoverable garbage, not visible data. Recovery may truncate a provably
 unreachable trailing range. Active-L0 and COW object appends may interleave,
 so interior orphan pages are not assumed to form a truncatable suffix. They
-are accounted exactly and may be consumed by later COW maintenance through
-the reader-fenced reuse arena described below.
+are accounted exactly and may be consumed by later COW maintenance only after
+a completed handoff has WAL-marked them recyclable and exposed them through
+the FSM.
 
 The current-root inventory is derived rather than persisted as a second
 locator. It starts at the checked metapage root and visits the manifest,
@@ -2070,30 +2071,35 @@ old-reader fence. After obtaining it, the worker re-reads the metapage and
 root, then truncates only blocks at or above that root's published high-water
 mark. A foreground reader therefore makes cleanup yield rather than wait.
 
-Interior reuse uses the same nonblocking fence but remains separate from tail
-truncation and from mandatory L0 sealing. It is attempted by optional or
-already-rewriting compaction/fold work, or by one thresholded clean-state
-reclamation transition:
+Interior reuse remains separate from tail truncation and from mandatory L0
+sealing. Ordinary COW work may claim pages that a previous, completed handoff
+has already WAL-marked recyclable; it does not need to drain current readers
+for those pages. When a new transition cannot carry its complete retirement
+inventory inline, it uses this publication protocol:
 
 1. under the per-index maintenance publication lock, load the bounded retired
    ranges authenticated by the build manifest;
-2. conditionally acquire relation `AccessExclusiveLock`;
-3. re-read and match the current manifest root and relation size;
-4. build an in-memory best-fit allocator directly from those ranges below the
-   current published high-water mark;
-5. retain the relation fence while reused pages are overwritten with Generic
-   WAL full-page images and while the replacement root is published;
-6. carry every unused range, add the replaced manifest and known replaced
-   payload ranges, normalize the set to its hard bound, and publish a new
-   append-only manifest through the normal latest-root compare-and-switch;
-7. release the relation fence only after publication or failure cleanup.
+2. prepare the complete retirement handoff in memory and write the full new
+   immutable closure append-only, tracking every staged page range;
+3. conditionally acquire relation `AccessExclusiveLock` and re-read the
+   current manifest root and relation size;
+4. publish the prepared root through the normal latest-root
+   compare-and-switch without rerunning any COW write;
+5. release the relation fence immediately after the root exchange;
+6. WAL-mark the complete retirement handoff and expose it through the FSM
+   under the extension lock, outside the relation fence;
+7. if the fence is busy or the root changed, leave the old root intact and
+   WAL-mark only the precisely tracked, never-published staging pages for FSM
+   reuse.
 
 For reclamation-only publication there are no replacement payloads or COW
 patches. The in-memory allocator is consumed only as an ownership handoff, the
 identity descendant manifest is written outside those ranges, and its sole new
-retirement is the superseded manifest object. The operation is proportional to
-the bounded retirement metadata and manifest descriptor array, never corpus or
-vocabulary size.
+retirement is the superseded manifest object. The identity closure is prepared
+before the reader fence; only its checked root exchange occurs under the fence,
+and marker writes and FSM exposure occur after release. The operation is
+proportional to bounded retirement metadata and the manifest descriptor array,
+never corpus or vocabulary size.
 
 The fence drains readers that could still reference an ancestor root. Readers
 starting after the fence see the unchanged current root, which cannot reference

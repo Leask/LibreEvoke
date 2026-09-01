@@ -2764,7 +2764,7 @@ def check_c_contract(errors: list[str]) -> None:
         'ii42_am_try_maintenance_lock': 2,
         'ii42_am_lock_maintenance_xact': 1,
         'ii42_am_try_session_maintenance_lock': 1,
-        'ii42_am_maintenance_lock_held': 2,
+        'ii42_am_maintenance_lock_held': 1,
         'ii42_am_maintenance_unlock': 4,
         'ii42_am_session_maintenance_unlock': 1,
         'ii42_am_lock_append': 6,
@@ -2795,7 +2795,6 @@ def check_c_contract(errors: list[str]) -> None:
         'ii42_am_maintenance_codec_error': 2,
     }
     maintenance_reclamation_callers = {
-        'ii42_am_maintenance_lock_held': 1,
         'ii42_am_maintenance_codec_error': 1,
     }
     for authority, am_caller_count in maintenance_authorities.items():
@@ -3099,10 +3098,6 @@ def check_c_contract(errors: list[str]) -> None:
     if 'src/ii42_am_maintenance.o \\' not in makefile:
         errors.append('Makefile: maintenance module is not linked')
     fence_authority = 'ii42_am_acquire_convergent_reader_fence_internal'
-    reuse_authority = 'ii42_am_acquire_convergent_reuse_arena'
-    reclamation_authority = (
-        'ii42_am_acquire_convergent_reclamation_arena'
-    )
     required_fence = 'ii42_am_acquire_convergent_reader_fence'
     if 'ii42_am_prepare_convergent_reuse_arena' in source:
         errors.append(
@@ -3114,28 +3109,23 @@ def check_c_contract(errors: list[str]) -> None:
             f'{AM_SOURCE_PATH.name}: reader-fence implementation remains '
             'in the entry module'
         )
-    if reclamation_source.count(f'{fence_authority}(') != 4:
+    if reclamation_source.count(f'{fence_authority}(') != 2:
         errors.append(
             f'{AM_RECLAMATION_SOURCE_PATH.name}: reader-fence authority '
-            'must have one definition and three narrow wrappers'
+            'must have one definition and one narrow wrapper'
         )
-    if source.count(f'{reuse_authority}(') != 1 or \
-            reclamation_source.count(f'{reuse_authority}(') != 1:
+    if any(
+        'ii42_am_acquire_convergent_reuse_arena' in implementation_source
+        for implementation_source in all_c_sources.values()
+    ):
         errors.append(
-            'opportunistic reuse must have one reclamation definition and '
-            'one AM caller'
+            'online maintenance retains the obsolete long-lived reuse fence'
         )
-    if source.count(f'{reclamation_authority}(') != 1 or \
-            reclamation_source.count(f'{reclamation_authority}(') != 1:
-        errors.append(
-            'bounded reclamation must have one reclamation definition and '
-            'one AM caller'
-        )
-    if source.count(f'{required_fence}(') != 6 or \
+    if source.count(f'{required_fence}(') != 7 or \
             reclamation_source.count(f'{required_fence}(') != 1:
         errors.append(
             'required reader fence must have one reclamation definition and '
-            'six AM callers'
+            'seven AM callers'
         )
     if source.count(
         'volatile bool reuse_reader_fence_locked = false;'
@@ -3145,8 +3135,6 @@ def check_c_contract(errors: list[str]) -> None:
             'explicit reader-fence owners'
         )
     for function, return_type in (
-        (reuse_authority, 'bool'),
-        (reclamation_authority, 'bool'),
         (required_fence, 'bool'),
         ('ii42_am_test_setting_enabled', 'bool'),
         ('ii42_am_test_pause_ms', 'void'),
@@ -3157,11 +3145,7 @@ def check_c_contract(errors: list[str]) -> None:
         )
         expected_owner = (
             AM_RECLAMATION_SOURCE_PATH
-            if function in (
-                reuse_authority,
-                reclamation_authority,
-                required_fence,
-            )
+            if function == required_fence
             else AM_TEST_SUPPORT_SOURCE_PATH
         )
         owners = [
@@ -3176,8 +3160,6 @@ def check_c_contract(errors: list[str]) -> None:
                 f'{owner_names or "<none>"}'
             )
     for function, header in (
-        (reuse_authority, reclamation_header),
-        (reclamation_authority, reclamation_header),
         (required_fence, reclamation_header),
         ('ii42_am_test_setting_enabled', test_support_header),
         ('ii42_am_test_pause_ms', test_support_header),
@@ -3210,16 +3192,16 @@ def check_c_contract(errors: list[str]) -> None:
             f'{AM_SOURCE_PATH.name}: reuse callers do not release all four '
             'reader fences in cleanup'
         )
-    reuse_start = reclamation_source.find(
+    fence_start = reclamation_source.find(
         f'\n{fence_authority}('
     )
-    reuse_end = reclamation_source.find(
-        f'\nbool\n{reuse_authority}(',
-        reuse_start,
+    fence_end = reclamation_source.find(
+        f'\nbool\n{required_fence}(',
+        fence_start,
     )
-    reuse_body = (
-        reclamation_source[reuse_start:reuse_end]
-        if reuse_start >= 0 and reuse_end > reuse_start
+    fence_body = (
+        reclamation_source[fence_start:fence_end]
+        if fence_start >= 0 and fence_end > fence_start
         else ''
     )
     for required in (
@@ -3230,16 +3212,18 @@ def check_c_contract(errors: list[str]) -> None:
         'relation_locked = false;',
         'UnlockRelation(index_relation, AccessExclusiveLock);',
     ):
-        if required not in reuse_body:
+        if required not in fence_body:
             errors.append(
                 f'{AM_RECLAMATION_SOURCE_PATH.name}: reuse lock-transfer '
                 f'authority is missing {required!r}'
             )
     for required in (
         'def exercise_retired_page_reader_fence(',
+        "SET ii42.test_prepared_cow_publication_pause_ms = '2000'",
         "SET ii42.test_reuse_reader_fence_pause_ms = '2000'",
         "SET ii42.test_convergent_root_snapshot_pause_ms ",
         "mode = 'AccessShareLock'",
+        "and prepared_reader_ids == ['stable']",
         "and handoff_reused_blocks > 0",
         "normal_ids == oracle_ids == ['stable']",
     ):
@@ -3506,14 +3490,14 @@ def check_c_contract(errors: list[str]) -> None:
     for required in (
         'ii42_segment_manifest_build_identity(',
         'ii42_segment_pages_write_cow_reclaim(',
-        '&build_meta))',
+        'false,\n                    &build_meta);',
     ):
         if required not in reclaim_body:
             errors.append(
                 f'{AM_SOURCE_PATH.name}: pure reclamation does not preserve '
                 f'preload authority: missing {required!r}'
             )
-    if source.count('&build_meta))') != 1:
+    if source.count('false,\n                    &build_meta);') != 1:
         errors.append(
             f'{AM_SOURCE_PATH.name}: only pure reclamation may rekey shared '
             'preload generations'
@@ -6070,10 +6054,15 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
     segment_pages_source = SEGMENT_PAGES_SOURCE_PATH.read_text(
         encoding='utf-8'
     )
+    accelerator_source = (
+        REPO_ROOT / 'src' / 'ii42_am_accelerator.c'
+    ).read_text(encoding='utf-8')
     for required in (
         'ii42_segment_pages_init_preflight_fold_ref(',
         'ii42_segment_pages_term_retirements_equal(',
         'ii42_segment_page_reuse_arena handoff_arena;',
+        'ii42_segment_page_reuse_arena staging_arena;',
+        'ii42_segment_pages_set_staged_writes(',
         'II42_SEGMENT_COW_WRITE_PREPARED_READER_FENCE_REQUIRED',
     ):
         if required not in segment_pages_source:
@@ -6100,6 +6089,39 @@ def check_arch3_legacy_runtime_absent(errors: list[str]) -> None:
         errors.append(
             f'{SEGMENT_PAGES_SOURCE_PATH.name}: term-fold publication lacks '
             'a bounded cold manifest identity check'
+        )
+    if segment_pages_source.count(
+        'ii42_segment_pages_set_staged_writes('
+    ) != 7:
+        errors.append(
+            f'{SEGMENT_PAGES_SOURCE_PATH.name}: all six online COW writers '
+            'must inventory their staged closure pages'
+        )
+    impact_writer = am_source.split(
+        'ii42_am_try_term_impact_specialization(',
+        maxsplit=1,
+    )[-1].split(
+        '\nstatic ii42_am_term_structural_fold_outcome\n'
+        'ii42_am_try_workload_term_fold(',
+        maxsplit=1,
+    )[0]
+    impact_write = impact_writer.find(
+        'ii42_segment_pages_write_cow_impact_fold('
+    )
+    impact_fence = impact_writer.find(
+        'ii42_am_acquire_convergent_reader_fence('
+    )
+    if impact_write < 0 or impact_fence < 0 or impact_write > impact_fence:
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: impact closure is not prepared before '
+            'its publication-only reader fence'
+        )
+    if accelerator_source.count(
+        'ii42_segment_pages_abandon_staged_write('
+    ) != 1:
+        errors.append(
+            'ii42_am_accelerator.c: a busy publication fence does not '
+            'recycle the prepared accelerator closure'
         )
     if 'context->page_validation_cache' not in segment_pages_source:
         errors.append(

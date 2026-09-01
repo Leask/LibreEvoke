@@ -66,6 +66,13 @@ This section describes user-visible differences from that baseline.
 - Made one relation-owned lifecycle authoritative for both BM25-only and
   semantic-enabled indexes. Routine maintenance no longer needs to rescan or
   re-encode unchanged source rows.
+- Kept long online COW writes outside the relation reader fence. Pending-L0
+  sealing, compaction, term folds, document patches, accelerator replacement,
+  and pure reclamation now use an append-only prepared closure, a
+  publication-only root fence, and a post-release FSM handoff. Failed
+  publication precisely recycles only its never-visible staging pages, so
+  background maintenance cannot hold query locks while writing a replacement
+  closure.
 - Made current physical roots fail closed when their catalog, storage format,
   runtime contract, or model identity is unsupported. Source rows, rather
   than compatibility readers, are the rebuild authority.

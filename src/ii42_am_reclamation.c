@@ -154,52 +154,6 @@ ii42_am_acquire_convergent_reader_fence_internal(
 }
 
 bool
-ii42_am_acquire_convergent_reuse_arena(
-    Relation index_relation,
-    const ii42_segment_read_root *build_root,
-    const ii42_segment_manifest *old_manifest,
-    ii42_segment_page_reuse_arena *arena
-)
-{
-    if (index_relation == NULL ||
-        !ii42_am_maintenance_lock_held(RelationGetRelid(index_relation)))
-    {
-        ereport(ERROR, (errmsg("invalid ii42 page-reuse authority")));
-    }
-    return ii42_am_acquire_convergent_reader_fence_internal(
-        index_relation,
-        build_root,
-        old_manifest,
-        false,
-        0,
-        arena
-    );
-}
-
-bool
-ii42_am_acquire_convergent_reclamation_arena(
-    Relation index_relation,
-    const ii42_segment_read_root *build_root,
-    const ii42_segment_manifest *old_manifest,
-    uint32 block_limit,
-    ii42_segment_page_reuse_arena *arena
-)
-{
-    if (block_limit == 0)
-    {
-        ereport(ERROR, (errmsg("invalid ii42 reclamation block limit")));
-    }
-    return ii42_am_acquire_convergent_reader_fence_internal(
-        index_relation,
-        build_root,
-        old_manifest,
-        false,
-        block_limit,
-        arena
-    );
-}
-
-bool
 ii42_am_acquire_convergent_reader_fence(
     Relation index_relation,
     const ii42_segment_read_root *build_root,

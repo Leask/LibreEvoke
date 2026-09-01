@@ -629,7 +629,7 @@ def test_large_single_accelerator_retirement_is_reclaimable() -> None:
         'ii42_am_retired_reclamation_due(',
         'range_blocks >= II42_AM_RECLAIM_RETIRED_BLOCK_THRESHOLD -',
         'if (!ii42_am_retired_reclamation_due(&old_manifest))',
-        'ii42_am_acquire_convergent_reclamation_arena(',
+        'ii42_am_acquire_convergent_reader_fence(',
         'II42_AM_RECLAIM_ACTION_BLOCK_BUDGET,',
         'due = ii42_am_retired_reclamation_due(&manifest);',
     ):

@@ -15726,6 +15726,7 @@ ii42_am_try_seal_pending_l0(
     ii42_segment_cow_result cow_result;
     ii42_segment_page_reuse_arena reuse_arena;
     volatile bool reader_fence_locked = false;
+    bool defer_fsm_handoff = false;
     ii42_am_pending_seal_outcome outcome =
         II42_AM_PENDING_SEAL_NONE;
     ii42_segment_cow_write_outcome write_outcome =
@@ -15821,20 +15822,24 @@ ii42_am_try_seal_pending_l0(
                         ii42_am_test_online_maintenance_pause();
                         write_outcome =
                             ii42_segment_pages_write_cow_append(
-                            index_relation,
-                            &build_root,
-                            &cleanup->old_manifest,
-                            &cleanup->next_manifest,
-                            (const char *const *) cleanup->new_terms,
-                            cleanup->new_term_count,
-                            &cleanup->payload,
-                            &cleanup->pending,
-                            NULL,
-                            &cow_result
-                        );
+                                index_relation,
+                                &build_root,
+                                &cleanup->old_manifest,
+                                &cleanup->next_manifest,
+                                (const char *const *) cleanup->new_terms,
+                                cleanup->new_term_count,
+                                &cleanup->payload,
+                                &cleanup->pending,
+                                NULL,
+                                &cow_result
+                            );
                         if (write_outcome ==
-                            II42_SEGMENT_COW_WRITE_READER_FENCE_REQUIRED)
+                            II42_SEGMENT_COW_WRITE_PREPARED_READER_FENCE_REQUIRED)
                         {
+                            ii42_am_test_pause_ms(
+                                "ii42.test_prepared_cow_publication_pause_ms",
+                                "ii42 prepared COW publication"
+                            );
                             reader_fence_locked =
                                 ii42_am_acquire_convergent_reader_fence(
                                     index_relation,
@@ -15842,27 +15847,17 @@ ii42_am_try_seal_pending_l0(
                                     &cleanup->old_manifest,
                                     &reuse_arena
                                 );
-                            if (reader_fence_locked)
-                            {
-                                write_outcome =
-                                    ii42_segment_pages_write_cow_append(
-                                        index_relation,
-                                        &build_root,
-                                        &cleanup->old_manifest,
-                                        &cleanup->next_manifest,
-                                        (const char *const *)
-                                            cleanup->new_terms,
-                                        cleanup->new_term_count,
-                                        &cleanup->payload,
-                                        &cleanup->pending,
-                                        &reuse_arena,
-                                        &cow_result
-                                    );
-                            }
+                            defer_fsm_handoff = reader_fence_locked;
                         }
                         if (write_outcome !=
-                            II42_SEGMENT_COW_WRITE_WRITTEN)
+                                II42_SEGMENT_COW_WRITE_WRITTEN &&
+                            !defer_fsm_handoff)
                         {
+                            ii42_segment_pages_abandon_staged_write(
+                                index_relation,
+                                cleanup->next_manifest.manifest_id,
+                                &cow_result
+                            );
                             outcome = II42_AM_PENDING_SEAL_DEFERRED;
                             *reason_out = "reader_fence_busy";
                         }
@@ -15873,9 +15868,22 @@ ii42_am_try_seal_pending_l0(
                                 &cow_result,
                                 true,
                                 false,
-                                true,
+                                !defer_fsm_handoff,
                                 NULL))
                         {
+                            if (defer_fsm_handoff)
+                            {
+                                UnlockRelation(
+                                    index_relation,
+                                    AccessExclusiveLock
+                                );
+                                reader_fence_locked = false;
+                                ii42_segment_pages_publish_fsm_handoff(
+                                    index_relation,
+                                    cleanup->next_manifest.manifest_id,
+                                    &cow_result
+                                );
+                            }
                             *reused_block_count_out =
                                 cow_result.reused_block_count;
                             outcome =
@@ -15884,6 +15892,19 @@ ii42_am_try_seal_pending_l0(
                         }
                         else
                         {
+                            if (reader_fence_locked)
+                            {
+                                UnlockRelation(
+                                    index_relation,
+                                    AccessExclusiveLock
+                                );
+                                reader_fence_locked = false;
+                            }
+                            ii42_segment_pages_abandon_staged_write(
+                                index_relation,
+                                cleanup->next_manifest.manifest_id,
+                                &cow_result
+                            );
                             outcome =
                                 II42_AM_PENDING_SEAL_DEFERRED;
                             *reason_out = "root_changed";
@@ -16931,19 +16952,10 @@ ii42_am_try_reclaim_retired_pages(
         {
             outcome = II42_AM_RETIRED_RECLAIM_NONE;
         }
-        else if (!(reuse_reader_fence_locked =
-                       ii42_am_acquire_convergent_reclamation_arena(
-                           index_relation,
-                           &build_root,
-                           &old_manifest,
-                           II42_AM_RECLAIM_ACTION_BLOCK_BUDGET,
-                           &reuse_arena)))
-        {
-            outcome = II42_AM_RETIRED_RECLAIM_DEFERRED;
-            *reason_out = "reader_fence_busy";
-        }
         else
         {
+            bool published;
+
             status = ii42_segment_manifest_build_identity(
                 &build_root,
                 &old_manifest,
@@ -16969,7 +16981,7 @@ ii42_am_try_reclaim_retired_pages(
                 &build_root,
                 &old_manifest,
                 &next_manifest,
-                &reuse_arena,
+                II42_AM_RECLAIM_ACTION_BLOCK_BUDGET,
                 &cow_result
             );
             result_out->next_retired_range_count =
@@ -16978,25 +16990,67 @@ ii42_am_try_reclaim_retired_pages(
                 cow_result.fsm_handoff_range_count;
             result_out->fsm_handoff_block_count =
                 cow_result.fsm_handoff_block_count;
-            if (ii42_am_publish_cow_manifest(
+            reuse_reader_fence_locked =
+                ii42_am_acquire_convergent_reader_fence(
+                    index_relation,
+                    &build_root,
+                    &old_manifest,
+                    &reuse_arena
+                );
+            if (!reuse_reader_fence_locked)
+            {
+                ii42_segment_pages_abandon_staged_write(
+                    index_relation,
+                    next_manifest.manifest_id,
+                    &cow_result
+                );
+                outcome = II42_AM_RETIRED_RECLAIM_DEFERRED;
+                *reason_out = "reader_fence_busy";
+                goto reclamation_done;
+            }
+            published = ii42_am_publish_cow_manifest(
                     index_relation,
                     &build_root,
                     &next_manifest,
                     &cow_result,
                     false,
                     false,
-                    true,
-                    &build_meta))
+                    false,
+                    &build_meta);
+            if (published)
             {
+                /*
+                 * The fence drained every reader of the old root.  Once the
+                 * replacement root is visible, new readers cannot reach the
+                 * retired pages, so do the WAL marker/FSM handoff after
+                 * releasing the relation lock.  The extension lock still
+                 * serializes this work with page allocation.
+                 */
+                UnlockRelation(index_relation, AccessExclusiveLock);
+                reuse_reader_fence_locked = false;
+                ii42_segment_pages_publish_fsm_handoff(
+                    index_relation,
+                    next_manifest.manifest_id,
+                    &cow_result
+                );
                 outcome = II42_AM_RETIRED_RECLAIM_PUBLISHED;
                 *reason_out = "retired_pages_reclaimed";
             }
             else
             {
+                UnlockRelation(index_relation, AccessExclusiveLock);
+                reuse_reader_fence_locked = false;
+                ii42_segment_pages_abandon_staged_write(
+                    index_relation,
+                    next_manifest.manifest_id,
+                    &cow_result
+                );
                 outcome = II42_AM_RETIRED_RECLAIM_DEFERRED;
                 *reason_out = "root_changed";
             }
         }
+reclamation_done:
+        ;
     }
     PG_FINALLY();
     {
@@ -17831,6 +17885,11 @@ ii42_am_try_term_fold(
             }
             if (!publish_ready)
             {
+                ii42_segment_pages_abandon_staged_write(
+                    index_relation,
+                    cleanup->next_manifest.manifest_id,
+                    &cow_result
+                );
                 outcome = II42_AM_TERM_STRUCTURAL_FOLD_DEFERRED;
                 *reason_out = "reader_fence_busy";
                 *published_plan_out = plan;
@@ -17871,6 +17930,19 @@ ii42_am_try_term_fold(
             }
             else
             {
+                if (reuse_reader_fence_locked)
+                {
+                    UnlockRelation(
+                        index_relation,
+                        AccessExclusiveLock
+                    );
+                    reuse_reader_fence_locked = false;
+                }
+                ii42_segment_pages_abandon_staged_write(
+                    index_relation,
+                    cleanup->next_manifest.manifest_id,
+                    &cow_result
+                );
                 outcome = II42_AM_TERM_STRUCTURAL_FOLD_DEFERRED;
                 *reason_out = "root_changed";
             }
@@ -17952,7 +18024,10 @@ ii42_am_try_term_impact_specialization(
     uint32 live_document_frequency = 0;
     uint64 effective_coverage;
     bool has_lexical_tail = false;
+    bool defer_fsm_handoff = false;
     volatile bool reuse_reader_fence_locked = false;
+    ii42_segment_cow_write_outcome write_outcome =
+        II42_SEGMENT_COW_WRITE_WRITTEN;
     ii42_status status;
 
     if (index_relation == NULL || reason_out == NULL ||
@@ -18231,20 +18306,7 @@ ii42_am_try_term_impact_specialization(
                                     cleanup->impact_fold.posting_count
                                 );
                             plan.impact_specialization = true;
-                            reuse_reader_fence_locked =
-                                ii42_am_acquire_convergent_reader_fence(
-                                    index_relation,
-                                    &build_root,
-                                    &cleanup->old_manifest,
-                                    &reuse_arena
-                                );
-                            if (!reuse_reader_fence_locked)
-                            {
-                                outcome =
-                                    II42_AM_TERM_STRUCTURAL_FOLD_DEFERRED;
-                                *reason_out = "reader_fence_busy";
-                            }
-                            else if (
+                            write_outcome =
                                 ii42_segment_pages_write_cow_impact_fold(
                                     index_relation,
                                     &build_root,
@@ -18252,17 +18314,35 @@ ii42_am_try_term_impact_specialization(
                                     &cleanup->next_manifest,
                                     term_id,
                                     &cleanup->impact_fold,
-                                    &reuse_arena,
+                                    NULL,
                                     &cow_result
-                                ) != II42_SEGMENT_COW_WRITE_WRITTEN)
-                            {
-                                ereport(
-                                    ERROR,
-                                    (errmsg(
-                                        "ii42 reader-fenced impact fold "
-                                        "was deferred"
-                                    ))
                                 );
+                            if (
+                                write_outcome ==
+                                II42_SEGMENT_COW_WRITE_PREPARED_READER_FENCE_REQUIRED)
+                            {
+                                reuse_reader_fence_locked =
+                                    ii42_am_acquire_convergent_reader_fence(
+                                        index_relation,
+                                        &build_root,
+                                        &cleanup->old_manifest,
+                                        &reuse_arena
+                                    );
+                                defer_fsm_handoff =
+                                    reuse_reader_fence_locked;
+                            }
+                            if (write_outcome !=
+                                    II42_SEGMENT_COW_WRITE_WRITTEN &&
+                                !defer_fsm_handoff)
+                            {
+                                ii42_segment_pages_abandon_staged_write(
+                                    index_relation,
+                                    cleanup->next_manifest.manifest_id,
+                                    &cow_result
+                                );
+                                outcome =
+                                    II42_AM_TERM_STRUCTURAL_FOLD_DEFERRED;
+                                *reason_out = "reader_fence_busy";
                             }
                             else
                             {
@@ -18280,11 +18360,24 @@ ii42_am_try_term_impact_specialization(
                                         &cow_result,
                                         false,
                                         true,
-                                        true,
+                                        !defer_fsm_handoff,
                                         NULL))
                                 {
                                     ii42_am_meta_page current_meta;
 
+                                    if (defer_fsm_handoff)
+                                    {
+                                        UnlockRelation(
+                                            index_relation,
+                                            AccessExclusiveLock
+                                        );
+                                        reuse_reader_fence_locked = false;
+                                        ii42_segment_pages_publish_fsm_handoff(
+                                            index_relation,
+                                            cleanup->next_manifest.manifest_id,
+                                            &cow_result
+                                        );
+                                    }
                                     outcome =
                                         II42_AM_TERM_STRUCTURAL_FOLD_PUBLISHED;
                                     *reason_out = "impact_specialization";
@@ -18303,6 +18396,19 @@ ii42_am_try_term_impact_specialization(
                                 }
                                 else
                                 {
+                                    if (reuse_reader_fence_locked)
+                                    {
+                                        UnlockRelation(
+                                            index_relation,
+                                            AccessExclusiveLock
+                                        );
+                                        reuse_reader_fence_locked = false;
+                                    }
+                                    ii42_segment_pages_abandon_staged_write(
+                                        index_relation,
+                                        cleanup->next_manifest.manifest_id,
+                                        &cow_result
+                                    );
                                     ii42_am_hot_fold_view_release(
                                         &prior_hot_fold
                                     );
@@ -18796,6 +18902,7 @@ ii42_am_try_compact_segments(
     ii42_am_segment_compaction_outcome outcome =
         II42_AM_SEGMENT_COMPACTION_NONE;
     volatile bool reuse_reader_fence_locked = false;
+    bool defer_fsm_handoff = false;
     ii42_segment_cow_write_outcome write_outcome =
         II42_SEGMENT_COW_WRITE_WRITTEN;
     ii42_status status;
@@ -18904,30 +19011,22 @@ ii42_am_try_compact_segments(
                     &plan,
                     cleanup
                 );
-                reuse_reader_fence_locked =
-                    ii42_am_acquire_convergent_reuse_arena(
+                write_outcome =
+                    ii42_segment_pages_write_cow_replace(
                         index_relation,
                         &build_root,
                         &cleanup->old_manifest,
-                        &reuse_arena
+                        &cleanup->next_manifest,
+                        plan.first_segment_index,
+                        plan.segment_count,
+                        selected_payloads,
+                        plan.segment_count,
+                        &cleanup->replacement_payload,
+                        NULL,
+                        &cow_result
                     );
-                write_outcome =
-                    ii42_segment_pages_write_cow_replace(
-                    index_relation,
-                    &build_root,
-                    &cleanup->old_manifest,
-                    &cleanup->next_manifest,
-                    plan.first_segment_index,
-                    plan.segment_count,
-                    selected_payloads,
-                    plan.segment_count,
-                    &cleanup->replacement_payload,
-                    reuse_reader_fence_locked ? &reuse_arena : NULL,
-                    &cow_result
-                );
                 if (write_outcome ==
-                        II42_SEGMENT_COW_WRITE_READER_FENCE_REQUIRED &&
-                    !reuse_reader_fence_locked)
+                    II42_SEGMENT_COW_WRITE_PREPARED_READER_FENCE_REQUIRED)
                 {
                     reuse_reader_fence_locked =
                         ii42_am_acquire_convergent_reader_fence(
@@ -18936,40 +19035,44 @@ ii42_am_try_compact_segments(
                             &cleanup->old_manifest,
                             &reuse_arena
                         );
-                    if (reuse_reader_fence_locked)
-                    {
-                        write_outcome =
-                            ii42_segment_pages_write_cow_replace(
-                                index_relation,
-                                &build_root,
-                                &cleanup->old_manifest,
-                                &cleanup->next_manifest,
-                                plan.first_segment_index,
-                                plan.segment_count,
-                                selected_payloads,
-                                plan.segment_count,
-                                &cleanup->replacement_payload,
-                                &reuse_arena,
-                                &cow_result
-                            );
-                    }
+                    defer_fsm_handoff =
+                        reuse_reader_fence_locked;
                 }
-                if (write_outcome != II42_SEGMENT_COW_WRITE_WRITTEN)
+                if (write_outcome != II42_SEGMENT_COW_WRITE_WRITTEN &&
+                    !defer_fsm_handoff)
                 {
+                    ii42_segment_pages_abandon_staged_write(
+                        index_relation,
+                        cleanup->next_manifest.manifest_id,
+                        &cow_result
+                    );
                     outcome = II42_AM_SEGMENT_COMPACTION_DEFERRED;
                     *reason_out = "reader_fence_busy";
                     *published_plan_out = plan;
                 }
                 else if (ii42_am_publish_cow_manifest(
-                    index_relation,
+                        index_relation,
                         &build_root,
                         &cleanup->next_manifest,
                         &cow_result,
                         false,
                         false,
-                        true,
+                        !defer_fsm_handoff,
                         NULL))
                 {
+                    if (defer_fsm_handoff)
+                    {
+                        UnlockRelation(
+                            index_relation,
+                            AccessExclusiveLock
+                        );
+                        reuse_reader_fence_locked = false;
+                        ii42_segment_pages_publish_fsm_handoff(
+                            index_relation,
+                            cleanup->next_manifest.manifest_id,
+                            &cow_result
+                        );
+                    }
                     plan.reused_block_count =
                         cow_result.reused_block_count;
                     outcome = II42_AM_SEGMENT_COMPACTION_PUBLISHED;
@@ -18981,6 +19084,19 @@ ii42_am_try_compact_segments(
                 }
                 else
                 {
+                    if (reuse_reader_fence_locked)
+                    {
+                        UnlockRelation(
+                            index_relation,
+                            AccessExclusiveLock
+                        );
+                        reuse_reader_fence_locked = false;
+                    }
+                    ii42_segment_pages_abandon_staged_write(
+                        index_relation,
+                        cleanup->next_manifest.manifest_id,
+                        &cow_result
+                    );
                     outcome = II42_AM_SEGMENT_COMPACTION_DEFERRED;
                     *reason_out = "root_changed";
                 }
@@ -23306,6 +23422,7 @@ ii42_am_convergent_vacuum_publish_batch(
         II42_SEGMENT_COW_WRITE_WRITTEN;
     volatile bool reader_fence_locked = false;
     volatile bool writer_barrier_locked = false;
+    bool defer_fsm_handoff = false;
     ii42_status status;
 
     if (context == NULL || context->index_relation == NULL ||
@@ -23465,7 +23582,7 @@ ii42_am_convergent_vacuum_publish_batch(
                 &cow_result
             );
             if (write_outcome ==
-                II42_SEGMENT_COW_WRITE_READER_FENCE_REQUIRED)
+                II42_SEGMENT_COW_WRITE_PREPARED_READER_FENCE_REQUIRED)
             {
                 reader_fence_locked =
                     ii42_am_acquire_convergent_reader_fence(
@@ -23474,23 +23591,16 @@ ii42_am_convergent_vacuum_publish_batch(
                         &old_manifest,
                         &reuse_arena
                     );
-                if (reader_fence_locked)
-                {
-                    write_outcome =
-                        ii42_segment_pages_write_cow_document_patch(
-                            context->index_relation,
-                            &root,
-                            &old_manifest,
-                            &next_manifest,
-                            updates,
-                            update_count,
-                            &reuse_arena,
-                            &cow_result
-                        );
-                }
+                defer_fsm_handoff = reader_fence_locked;
             }
-            if (write_outcome != II42_SEGMENT_COW_WRITE_WRITTEN)
+            if (write_outcome != II42_SEGMENT_COW_WRITE_WRITTEN &&
+                !defer_fsm_handoff)
             {
+                ii42_segment_pages_abandon_staged_write(
+                    context->index_relation,
+                    next_manifest.manifest_id,
+                    &cow_result
+                );
                 ii42_am_work_hint_mark(
                     index_oid,
                     II42_AM_WORK_HINT_MAINTENANCE
@@ -23503,9 +23613,22 @@ ii42_am_convergent_vacuum_publish_batch(
                     &cow_result,
                     false,
                     true,
-                    true,
+                    !defer_fsm_handoff,
                     NULL))
             {
+                if (reader_fence_locked)
+                {
+                    UnlockRelation(
+                        context->index_relation,
+                        AccessExclusiveLock
+                    );
+                    reader_fence_locked = false;
+                }
+                ii42_segment_pages_abandon_staged_write(
+                    context->index_relation,
+                    next_manifest.manifest_id,
+                    &cow_result
+                );
                 ereport(
                     ERROR,
                     (errmsg("ii42 VACUUM COW publication raced"))
@@ -23513,6 +23636,19 @@ ii42_am_convergent_vacuum_publish_batch(
             }
             else
             {
+                if (defer_fsm_handoff)
+                {
+                    UnlockRelation(
+                        context->index_relation,
+                        AccessExclusiveLock
+                    );
+                    reader_fence_locked = false;
+                    ii42_segment_pages_publish_fsm_handoff(
+                        context->index_relation,
+                        next_manifest.manifest_id,
+                        &cow_result
+                    );
+                }
                 context->recorded = ii42_u32_saturating_add(
                     context->recorded,
                     update_count
@@ -23769,6 +23905,7 @@ ii42_am_convergent_vacuum_publish_l0(
         II42_SEGMENT_COW_WRITE_WRITTEN;
     volatile bool reader_fence_locked = false;
     volatile bool writer_barrier_locked = false;
+    bool defer_fsm_handoff = false;
     ii42_status status;
 
     if (context == NULL || context->index_relation == NULL ||
@@ -24073,7 +24210,7 @@ ii42_am_convergent_vacuum_publish_l0(
                 &cow_result
             );
             if (write_outcome ==
-                II42_SEGMENT_COW_WRITE_READER_FENCE_REQUIRED)
+                II42_SEGMENT_COW_WRITE_PREPARED_READER_FENCE_REQUIRED)
             {
                 reader_fence_locked =
                     ii42_am_acquire_convergent_reader_fence(
@@ -24082,23 +24219,16 @@ ii42_am_convergent_vacuum_publish_l0(
                         &old_manifest,
                         &reuse_arena
                     );
-                if (reader_fence_locked)
-                {
-                    write_outcome =
-                        ii42_segment_pages_write_cow_document_patch(
-                            context->index_relation,
-                            &root,
-                            &old_manifest,
-                            &next_manifest,
-                            updates,
-                            update_count,
-                            &reuse_arena,
-                            &cow_result
-                        );
-                }
+                defer_fsm_handoff = reader_fence_locked;
             }
-            if (write_outcome != II42_SEGMENT_COW_WRITE_WRITTEN)
+            if (write_outcome != II42_SEGMENT_COW_WRITE_WRITTEN &&
+                !defer_fsm_handoff)
             {
+                ii42_segment_pages_abandon_staged_write(
+                    context->index_relation,
+                    next_manifest.manifest_id,
+                    &cow_result
+                );
                 ii42_am_work_hint_mark(
                     index_oid,
                     II42_AM_WORK_HINT_MAINTENANCE
@@ -24111,9 +24241,22 @@ ii42_am_convergent_vacuum_publish_l0(
                     &cow_result,
                     false,
                     true,
-                    true,
+                    !defer_fsm_handoff,
                     NULL))
             {
+                if (reader_fence_locked)
+                {
+                    UnlockRelation(
+                        context->index_relation,
+                        AccessExclusiveLock
+                    );
+                    reader_fence_locked = false;
+                }
+                ii42_segment_pages_abandon_staged_write(
+                    context->index_relation,
+                    next_manifest.manifest_id,
+                    &cow_result
+                );
                 ereport(
                     ERROR,
                     (errmsg("ii42 L0 VACUUM COW publication raced"))
@@ -24121,6 +24264,19 @@ ii42_am_convergent_vacuum_publish_l0(
             }
             else
             {
+                if (defer_fsm_handoff)
+                {
+                    UnlockRelation(
+                        context->index_relation,
+                        AccessExclusiveLock
+                    );
+                    reader_fence_locked = false;
+                    ii42_segment_pages_publish_fsm_handoff(
+                        context->index_relation,
+                        next_manifest.manifest_id,
+                        &cow_result
+                    );
+                }
                 context->recorded = ii42_u32_saturating_add(
                     context->recorded,
                     dead_update_count
@@ -41423,7 +41579,7 @@ ii42_am_try_publish_converged_accelerator(
                 &cow_result,
                 false,
                 true,
-                false,
+                !defer_fsm_handoff,
                 NULL))
         {
             if (defer_fsm_handoff)
@@ -41441,6 +41597,16 @@ ii42_am_try_publish_converged_accelerator(
         }
         else
         {
+            if (reader_fence_locked)
+            {
+                UnlockRelation(index_relation, AccessExclusiveLock);
+                reader_fence_locked = false;
+            }
+            ii42_segment_pages_abandon_staged_write(
+                index_relation,
+                next_manifest.manifest_id,
+                &cow_result
+            );
             outcome = II42_AM_ACCELERATOR_MAINTENANCE_DEFERRED;
             *reason_out = "root_changed";
         }

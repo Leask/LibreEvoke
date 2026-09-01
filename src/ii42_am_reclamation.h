@@ -8,19 +8,6 @@
 #include "ii42_segment_pages.h"
 #include "ii42_segments.h"
 
-bool ii42_am_acquire_convergent_reuse_arena(
-    Relation index_relation,
-    const ii42_segment_read_root *build_root,
-    const ii42_segment_manifest *old_manifest,
-    ii42_segment_page_reuse_arena *arena
-);
-bool ii42_am_acquire_convergent_reclamation_arena(
-    Relation index_relation,
-    const ii42_segment_read_root *build_root,
-    const ii42_segment_manifest *old_manifest,
-    uint32 block_limit,
-    ii42_segment_page_reuse_arena *arena
-);
 bool ii42_am_acquire_convergent_reader_fence(
     Relation index_relation,
     const ii42_segment_read_root *build_root,
