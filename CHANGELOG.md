@@ -91,9 +91,15 @@ This section describes user-visible differences from that baseline.
   separate. Structural folds validate against the COW term directory while
   bounded materialized scoring reads the split lexical and semantic streams
   instead of treating a zero-based packed-BMP view as a changed disk plan.
+- Made COW compaction preserve every active term-fold coverage boundary. A
+  current-format root written by an earlier 0.2.5 candidate can recover in
+  place only when its COW tail directory proves the exact covered-versus-tail
+  classification; ambiguous or non-COW straddles still fail closed. Existing
+  qualified roots therefore do not require `REINDEX` for this writer defect.
 - Made current physical roots fail closed when their catalog, storage format,
-  runtime contract, or model identity is unsupported. Source rows, rather
-  than compatibility readers, are the rebuild authority.
+  runtime contract, or model identity is unsupported. Source rows remain the
+  rebuild authority for unsupported formats; the narrow same-format COW
+  boundary proof above is not a cross-format compatibility reader.
 
 ### Added
 
