@@ -115,12 +115,15 @@ python3 scripts/test_eventual_semantic_maintenance_fairness.py \
 ```
 
 These isolate transaction callbacks, writer serialization, semantic
-completion fairness, restart reconciliation, query admission while a writer is
-open, and bounded storage under sustained CRUD. The staged same-index writer
-gate owns both writer and public-query admission coverage so those contracts
-cannot drift across separate database fixtures. The gates must compare result
-identities, order, and scores with the independent oracle rather than merely
-checking that SQL completed.
+completion and accelerator-publication fairness, restart reconciliation,
+query admission while a writer is open, and bounded storage under sustained
+CRUD. The fairness gate includes a continuously written high-OID root and a
+lower-OID root waiting for its accelerator, so pending-L0 urgency cannot bypass
+cross-index rotation. The staged same-index writer gate owns both writer and
+public-query admission coverage so those contracts cannot drift across
+separate database fixtures. The gates must compare result identities, order,
+and scores with the independent oracle rather than merely checking that SQL
+completed.
 
 ## Page-Native Exactness And Memory
 

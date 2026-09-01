@@ -28,6 +28,9 @@ INDEX_COUNT = 4
 HOT_INDEX = 0
 SINGLE_WORKER_LIMIT = 1
 PARALLEL_WORKER_LIMIT = 4
+ACCELERATOR_INDEX_COUNT = 2
+ACCELERATOR_COLD_INDEX = 0
+ACCELERATOR_HOT_INDEX = 1
 
 
 def parse_args() -> argparse.Namespace:
@@ -59,6 +62,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--restart-timeout-seconds', type=float, default=45.0)
     parser.add_argument('--writer-batch-size', type=int, default=8)
     parser.add_argument('--writer-interval-seconds', type=float, default=0.25)
+    parser.add_argument('--accelerator-only', action='store_true')
     parser.add_argument('--keep', action='store_true')
     parser.add_argument('--output', type=Path)
     return parser.parse_args()
@@ -155,6 +159,21 @@ def delta_records(status: dict[str, Any]) -> int:
     return int(details.get('delta_records') or 0)
 
 
+def semantic_accelerator_ready(status: dict[str, Any]) -> bool:
+    generation = status.get('generation')
+    if not isinstance(generation, dict):
+        raise RuntimeError('ii42 status omitted generation')
+    accelerator = generation.get('semantic_accelerator')
+    if not isinstance(accelerator, dict):
+        raise RuntimeError('ii42 status omitted semantic accelerator')
+    return bool(
+        accelerator.get('present')
+        and accelerator.get('eligible')
+        and accelerator.get('state') == 'ready'
+        and accelerator.get('forward_complete')
+    )
+
+
 def acquire_guard(
     socket_dir: Path,
     port: int,
@@ -216,18 +235,65 @@ def configure_worker_limit(
         time.sleep(0.05)
 
 
+def configure_maintenance_budget(
+    connection: psycopg.Connection[Any],
+    value: str | None,
+) -> str:
+    with connection.cursor() as cursor:
+        if value is None:
+            cursor.execute(
+                'ALTER SYSTEM RESET '
+                'ii42.maintenance_rebuild_memory_budget'
+            )
+        else:
+            cursor.execute(
+                'ALTER SYSTEM SET '
+                'ii42.maintenance_rebuild_memory_budget = '
+                f'{sql_literal(value)}'
+            )
+        cursor.execute('SELECT pg_reload_conf()')
+        if cursor.fetchone() != (True,):
+            raise RuntimeError('PostgreSQL did not reload maintenance budget')
+
+    deadline = time.monotonic() + 10.0
+    observed = ''
+    while time.monotonic() < deadline:
+        with connection.cursor() as cursor:
+            cursor.execute('SHOW ii42.maintenance_rebuild_memory_budget')
+            observed = str(cursor.fetchone()[0])
+        if (value is None and observed != '1MB') or observed == value:
+            return observed
+        time.sleep(0.05)
+    raise TimeoutError(
+        'maintenance budget did not reload: '
+        f'expected={value}, observed={observed}'
+    )
+
+
 def setup_scenario(
     connection: psycopg.Connection[Any],
     schema: str,
     model_path: Path,
+    index_count: int = INDEX_COUNT,
+    auto_preload_priorities: list[int] | None = None,
 ) -> list[str]:
+    if (
+        auto_preload_priorities is not None
+        and len(auto_preload_priorities) != index_count
+    ):
+        raise ValueError('auto-preload priorities do not match index count')
     names: list[str] = []
     with connection.cursor() as cursor:
         cursor.execute(f'DROP SCHEMA IF EXISTS {schema} CASCADE')
         cursor.execute(f'CREATE SCHEMA {schema}')
-        for ordinal in range(INDEX_COUNT):
+        for ordinal in range(index_count):
             table = table_name(schema, ordinal)
             name = index_name(schema, ordinal)
+            auto_preload = (
+                0
+                if auto_preload_priorities is None
+                else auto_preload_priorities[ordinal]
+            )
             names.append(name)
             cursor.execute(
                 f"""
@@ -246,7 +312,7 @@ def setup_scenario(
                     sae = true,
                     model_path = {sql_literal(str(model_path))},
                     consistency = eventual,
-                    auto_preload = 0
+                    auto_preload = {auto_preload}
                 );
                 """
             )
@@ -334,6 +400,7 @@ def writer_loop(
     socket_dir: Path,
     port: int,
     schema: str,
+    hot_index: int,
     args: argparse.Namespace,
     stop_event: threading.Event,
     result: dict[str, Any],
@@ -344,7 +411,7 @@ def writer_loop(
     errors: list[str] = []
     try:
         connection = connect(socket_dir, port)
-        table = table_name(schema, HOT_INDEX)
+        table = table_name(schema, hot_index)
         while not stop_event.is_set():
             last_id = next_id + args.writer_batch_size - 1
             with connection.cursor() as cursor:
@@ -451,6 +518,7 @@ def run_scenario(
             socket_dir,
             port,
             schema,
+            HOT_INDEX,
             args,
             stop_event,
             writer_result,
@@ -608,6 +676,166 @@ def run_scenario(
         },
         names,
     )
+
+
+def run_accelerator_fairness_scenario(
+    connection: psycopg.Connection[Any],
+    socket_dir: Path,
+    port: int,
+    model_path: Path,
+    args: argparse.Namespace,
+) -> dict[str, Any]:
+    schema = 'eventual_accelerator_fairness'
+    writer: threading.Thread | None = None
+    stop_event = threading.Event()
+    writer_result: dict[str, Any] = {}
+    failures: list[str] = []
+    observations: dict[str, Any] = {}
+
+    configure_worker_limit(connection, SINGLE_WORKER_LIMIT)
+    configure_maintenance_budget(connection, '1MB')
+    try:
+        names = setup_scenario(
+            connection,
+            schema,
+            model_path,
+            ACCELERATOR_INDEX_COUNT,
+            [90, 100],
+        )
+        guards = [
+            acquire_guard(socket_dir, port, name)
+            for name in names
+        ]
+        try:
+            for ordinal in range(ACCELERATOR_INDEX_COUNT):
+                insert_seed(connection, schema, ordinal, 128)
+        finally:
+            for guard, name in zip(guards, names, strict=True):
+                release_guard(guard, name)
+
+        blocked_deadline = time.monotonic() + 60.0
+        blocked_statuses: dict[str, dict[str, Any]] = {}
+        while time.monotonic() < blocked_deadline:
+            blocked_statuses = {
+                name: fetch_status(connection, name)
+                for name in names
+            }
+            if all(
+                completion_state(status).get('converged')
+                and delta_records(status) == 0
+                and not semantic_accelerator_ready(status)
+                for status in blocked_statuses.values()
+            ):
+                break
+            time.sleep(0.1)
+        else:
+            raise TimeoutError(
+                'accelerator fixture did not reach the budget gate: '
+                + json.dumps(blocked_statuses, sort_keys=True)
+            )
+
+        hot_name = names[ACCELERATOR_HOT_INDEX]
+        cold_name = names[ACCELERATOR_COLD_INDEX]
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT %s::regclass::oid', (hot_name,))
+            hot_oid = int(cursor.fetchone()[0])
+        hot_completion_before = completion_total(
+            blocked_statuses[hot_name]
+        )
+
+        writer = threading.Thread(
+            target=writer_loop,
+            args=(
+                socket_dir,
+                port,
+                schema,
+                ACCELERATOR_HOT_INDEX,
+                args,
+                stop_event,
+                writer_result,
+            ),
+            daemon=True,
+        )
+        writer.start()
+
+        cursor_deadline = time.monotonic() + 30.0
+        cursor_state: dict[str, Any] = {}
+        cursor_observed = False
+        while time.monotonic() < cursor_deadline:
+            hot_status = fetch_status(connection, hot_name)
+            cursor_state = maintenance_metrics(
+                fetch_cache_state(connection, hot_name)
+            )
+            cursor_observed = (
+                completion_total(hot_status) > hot_completion_before
+                and int(
+                    cursor_state.get(
+                        'maintenance_last_served_index_oid'
+                    ) or 0
+                ) == hot_oid
+            )
+            if cursor_observed or writer_result.get('errors'):
+                break
+            time.sleep(0.05)
+        if not cursor_observed:
+            failures.append(
+                'continuous-ingress root did not own the fairness cursor'
+            )
+
+        restored_budget = configure_maintenance_budget(connection, None)
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT ii42_index_touch_maintenance()')
+            maintenance_touch = str(cursor.fetchone()[0])
+        accelerator_started = time.monotonic()
+        cold_status = blocked_statuses[cold_name]
+        while time.monotonic() - accelerator_started < 30.0:
+            cold_status = fetch_status(connection, cold_name)
+            if semantic_accelerator_ready(cold_status):
+                break
+            if writer_result.get('errors') or not writer.is_alive():
+                break
+            time.sleep(0.05)
+        accelerator_seconds = time.monotonic() - accelerator_started
+        cold_ready = semantic_accelerator_ready(cold_status)
+        if not cold_ready:
+            failures.append(
+                'lower-OID accelerator starved behind continuous ingress'
+            )
+        if writer_result.get('errors'):
+            failures.append(
+                'accelerator fairness writer failed: '
+                + json.dumps(writer_result['errors'])
+            )
+        if writer is not None and not writer.is_alive():
+            failures.append(
+                'continuous-ingress writer stopped before accelerator ready'
+            )
+        observations = {
+            'index_names': names,
+            'hot_index_oid': hot_oid,
+            'cursor_before_budget_release': cursor_state.get(
+                'maintenance_last_served_index_oid'
+            ),
+            'restored_budget': restored_budget,
+            'maintenance_touch': maintenance_touch,
+            'cold_accelerator_ready': cold_ready,
+            'cold_accelerator_seconds': round(accelerator_seconds, 3),
+        }
+    finally:
+        stop_event.set()
+        if writer is not None:
+            writer.join(timeout=10.0)
+            if writer.is_alive():
+                failures.append('accelerator fairness writer did not stop')
+        configure_maintenance_budget(connection, None)
+        configure_worker_limit(connection, PARALLEL_WORKER_LIMIT)
+
+    return {
+        **observations,
+        'writer': writer_result,
+        'failures': failures,
+        'passed': not failures,
+    }
 
 
 def run_restart_reconciliation(
@@ -825,9 +1053,34 @@ def main() -> None:
     connection = connect(socket_dir, args.port)
     scenarios: list[dict[str, Any]] = []
     restart_result: dict[str, Any] = {}
+    accelerator_result: dict[str, Any] = {}
     try:
         with connection.cursor() as cursor:
             cursor.execute('CREATE EXTENSION ii42')
+        if args.accelerator_only:
+            accelerator_result = run_accelerator_fairness_scenario(
+                connection,
+                socket_dir,
+                args.port,
+                args.model_path,
+                args,
+            )
+            report = {
+                'accelerator_fairness': accelerator_result,
+                'failures': accelerator_result['failures'],
+                'passed': accelerator_result['passed'],
+            }
+            rendered = json.dumps(report, indent=2, sort_keys=True)
+            if args.output is not None:
+                args.output.parent.mkdir(parents=True, exist_ok=True)
+                args.output.write_text(
+                    rendered + '\n',
+                    encoding='utf-8',
+                )
+            print(rendered)
+            if accelerator_result['failures']:
+                raise SystemExit(1)
+            return
         single, _ = run_scenario(
             connection,
             socket_dir,
@@ -859,6 +1112,13 @@ def main() -> None:
             names,
             args.restart_timeout_seconds,
         )
+        accelerator_result = run_accelerator_fairness_scenario(
+            connection,
+            socket_dir,
+            args.port,
+            args.model_path,
+            args,
+        )
         failures = [
             f'workers={scenario["worker_limit"]}: {failure}'
             for scenario in scenarios
@@ -868,9 +1128,14 @@ def main() -> None:
             f'restart: {failure}'
             for failure in restart_result['failures']
         )
+        failures.extend(
+            f'accelerator: {failure}'
+            for failure in accelerator_result['failures']
+        )
         report = {
             'scenarios': scenarios,
             'restart_reconciliation': restart_result,
+            'accelerator_fairness': accelerator_result,
             'failures': failures,
             'passed': not failures,
         }

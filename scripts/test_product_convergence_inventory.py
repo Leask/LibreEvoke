@@ -5774,6 +5774,7 @@ def check_storage_layout_boundary(errors: list[str]) -> None:
             '!ii42_am_meta_uses_convergent_segment_storage(&meta)',
             'goto maintenance_candidate_done;',
             'ii42_am_convergent_structural_fold_due(',
+            'semantic_accelerator_due ||',
             'structural_fold_due ||',
         ):
             if needle not in background:
@@ -5781,7 +5782,6 @@ def check_storage_layout_boundary(errors: list[str]) -> None:
                     f'{AM_SOURCE_PATH.name}: background selector can retry '
                     f'unsupported storage; missing {needle!r}'
                 )
-
     preload_start = source.find(
         '\nstatic ii42_am_auto_preload_attempt\n'
         'ii42_am_try_auto_preload_index_oid('
@@ -5790,6 +5790,25 @@ def check_storage_layout_boundary(errors: list[str]) -> None:
         '\nstatic int\nii42_am_auto_preload_due_indexes(',
         preload_start,
     )
+    if (
+        background_end >= 0 and
+        preload_start >= 0 and
+        'if (a->action_class != b->action_class)' in
+        source[background_end:preload_start]
+    ):
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: action class can bypass the '
+            'maintenance fairness cursor within one action tier'
+        )
+    if (
+        background_end >= 0 and
+        preload_start >= 0 and
+        'a->urgent' in source[background_end:preload_start]
+    ):
+        errors.append(
+            f'{AM_SOURCE_PATH.name}: pending L0 urgency can bypass '
+            'cross-index maintenance fairness'
+        )
     if preload_start < 0 or preload_end < 0:
         errors.append(
             f'{AM_SOURCE_PATH.name}: background preload selector missing'

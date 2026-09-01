@@ -459,7 +459,6 @@ typedef struct ii42_am_maintenance_candidate
     bool hot;
     int auto_preload_priority;
     bool stale;
-    bool urgent;
     ii42_am_maintenance_action_class action_class;
     bool fairness_after_cursor;
     bool hinted;
@@ -42603,14 +42602,13 @@ ii42_am_get_background_due_candidate(
                     semantic_accelerator_due;
                 candidate_out->structural_fold_due = structural_fold_due;
                 candidate_out->workload_fold_due = workload_fold_due;
-                candidate_out->urgent =
-                    root.pending_l0.segment_id != 0;
                 candidate_out->action_class = semantic_due
                     ? II42_AM_MAINTENANCE_SEMANTIC_COMPLETION
                     : (
                         root.pending_l0.segment_id != 0 ||
                         root.active_l0.record_count > 0 ||
                         tail_blocks > 0 ||
+                        semantic_accelerator_due ||
                         structural_fold_due
                     )
                     ? II42_AM_MAINTENANCE_STRUCTURAL
@@ -42658,10 +42656,6 @@ ii42_am_cmp_maintenance_candidate(const void *left, const void *right)
     int a_tier;
     int b_tier;
 
-    if (a->urgent != b->urgent)
-    {
-        return a->urgent ? -1 : 1;
-    }
     if (a->stale != b->stale)
     {
         return a->stale ? -1 : 1;
@@ -42673,20 +42667,16 @@ ii42_am_cmp_maintenance_candidate(const void *left, const void *right)
         return a_tier < b_tier ? -1 : 1;
     }
     /*
-     * Within an urgency class, resume immediately after the last successfully
-     * served index OID and wrap once. Semantic completion and mandatory
-     * structural work share one fair tier: a hot semantic backlog must not
-     * prevent another index from rotating the frontier that makes its own
-     * semantic debt actionable. Query visibility remains ahead of that tier,
-     * and optional workload folding remains behind it.
+     * Within a readiness class, resume immediately after the last successfully
+     * served index OID and wrap once. Semantic completion, pending L0, derived
+     * accelerator publication, and mandatory structural work share one fair
+     * tier. A continuously written root must not starve another root's exact
+     * semantic completion or performance-ready accelerator. Optional workload
+     * folding remains behind that tier.
      */
     if (a->fairness_after_cursor != b->fairness_after_cursor)
     {
         return a->fairness_after_cursor ? -1 : 1;
-    }
-    if (a->action_class != b->action_class)
-    {
-        return a->action_class < b->action_class ? -1 : 1;
     }
     if (a->index_oid == b->index_oid)
     {

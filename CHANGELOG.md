@@ -73,6 +73,10 @@ This section describes user-visible differences from that baseline.
   publication precisely recycles only its never-visible staging pages, so
   background maintenance cannot hold query locks while writing a replacement
   closure.
+- Made mandatory maintenance fair across indexes. Pending L0, semantic
+  completion, required structural folds, and semantic-accelerator publication
+  share a cursor-rotated tier, so a continuously written root cannot starve a
+  converged root that still needs its requested performance path.
 - Made current physical roots fail closed when their catalog, storage format,
   runtime contract, or model identity is unsupported. Source rows, rather
   than compatibility readers, are the rebuild authority.
