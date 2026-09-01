@@ -130,6 +130,13 @@ not serialize a public query behind a heavyweight lock. The gates must compare
 result identities, order, and scores with the independent oracle rather than
 merely checking that SQL completed.
 
+The fairness gate drains both axes separately: semantic/L0 debt must reach
+zero first, and every admitted semantic accelerator must then advance from a
+compatible baseline-delta state to a current baseline. This prevents an early
+correctness pass from hiding a permanently stale performance path. Accelerator
+prepare samples may hold neither `backend_xid` nor `backend_xmin`; the atomic
+publication may briefly assign a write XID but must not hold `backend_xmin`.
+
 Release qualification repeats the convergent lifecycle and concurrent-reader
 gate. Latency evidence must include p50, p95, and maximum values before, during,
 and after maintenance. Hardware-specific ratios are reported rather than

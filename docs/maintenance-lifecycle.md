@@ -203,6 +203,9 @@ result and score drift is part of the declared approximate profile.
 
 A worker builds the replacement against a pinned immutable manifest without
 changing foreground authority, then swaps the complete artifact atomically.
+The prepare phase holds neither a transaction ID nor an MVCC snapshot horizon.
+The bounded publication phase may assign the short write transaction ID needed
+for the checked root switch, but it does not retain a snapshot horizon.
 It does not require active L0 ingress to stop. When the sealed semantic
 authority has no actionable completion debt and pending L0 is empty, the worker
 may publish a newer accelerator while writers continue appending to active L0.

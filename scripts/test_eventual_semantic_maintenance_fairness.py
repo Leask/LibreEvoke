@@ -509,6 +509,38 @@ def wait_for_drain(
         time.sleep(0.1)
 
 
+def wait_for_accelerator_drain(
+    connection: psycopg.Connection[Any],
+    names: list[str],
+    timeout_seconds: float,
+) -> tuple[dict[str, dict[str, Any]], float]:
+    started = time.monotonic()
+    final: dict[str, dict[str, Any]] = {}
+    while True:
+        final = {
+            name: fetch_status(connection, name)
+            for name in names
+        }
+        if all(
+            semantic_accelerator_ready(status)
+            for status in final.values()
+        ):
+            return final, time.monotonic() - started
+        if time.monotonic() - started >= timeout_seconds:
+            cache = fetch_cache_state(connection, names[0])
+            raise TimeoutError(
+                'eventual accelerator maintenance did not drain: '
+                + json.dumps(
+                    {
+                        'cache': cache,
+                        'indexes': final,
+                    },
+                    sort_keys=True,
+                )
+            )
+        time.sleep(0.1)
+
+
 def run_scenario(
     connection: psycopg.Connection[Any],
     socket_dir: Path,
@@ -619,6 +651,11 @@ def run_scenario(
         names,
         args.drain_timeout_seconds,
     )
+    final_status, accelerator_drain_seconds = wait_for_accelerator_drain(
+        connection,
+        names,
+        args.drain_timeout_seconds,
+    )
     final_cache = fetch_cache_state(connection, names[0])
     baseline_maintenance = maintenance_metrics(baseline_cache)
     final_maintenance = maintenance_metrics(final_cache)
@@ -699,6 +736,10 @@ def run_scenario(
             'structural_progress_while_writing':
                 structural_progress_while_writing,
             'drain_seconds': round(drain_seconds, 3),
+            'accelerator_drain_seconds': round(
+                accelerator_drain_seconds,
+                3,
+            ),
             'work_hint_overflow_delta': overflow_delta,
             'maintenance_service_delta': service_delta,
             'pending_oracle_parity': pending_parity,
@@ -846,15 +887,27 @@ def run_accelerator_fairness_scenario(
             failures.append(
                 'accelerator build never exposed a prepare/publish sample'
             )
-        retained_horizons = [
+        retained_snapshot_horizons = [
             sample for sample in maintenance_horizon_samples
-            if sample['backend_xid'] is not None
-            or sample['backend_xmin'] is not None
+            if sample['backend_xmin'] is not None
         ]
-        if retained_horizons:
+        retained_prepare_xids = [
+            sample for sample in maintenance_horizon_samples
+            if 'prepare semantic query accelerator' in sample['phase']
+            and sample['backend_xid'] is not None
+        ]
+        if retained_snapshot_horizons:
             failures.append(
-                'accelerator publication retained an MVCC horizon: '
-                + json.dumps(retained_horizons, sort_keys=True)
+                'accelerator maintenance retained a snapshot horizon: '
+                + json.dumps(
+                    retained_snapshot_horizons,
+                    sort_keys=True,
+                )
+            )
+        if retained_prepare_xids:
+            failures.append(
+                'accelerator prepare retained a transaction ID: '
+                + json.dumps(retained_prepare_xids, sort_keys=True)
             )
         if writer_result.get('errors'):
             failures.append(
