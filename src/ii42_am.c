@@ -2134,12 +2134,23 @@ ii42_index_maintenance_lock_held(PG_FUNCTION_ARGS)
 static bool
 ii42_am_semantic_accelerator_query_preferred(
     Relation index_relation,
-    const ii42_segment_read_root *root
+    const ii42_segment_read_root *root,
+    ii42_segment_object_ref *authority_out,
+    uint64 *authority_id_out
 )
 {
     ii42_segment_manifest manifest;
     ii42_segment_query_contract query_contract;
     bool preferred = false;
+
+    if (authority_out != NULL)
+    {
+        memset(authority_out, 0, sizeof(*authority_out));
+    }
+    if (authority_id_out != NULL)
+    {
+        *authority_id_out = 0;
+    }
 
     if (index_relation == NULL || root == NULL ||
         ii42_semantic_accelerator_disabled ||
@@ -2169,6 +2180,18 @@ ii42_am_semantic_accelerator_query_preferred(
             preferred = !ii42_method_requires_nonoccurrence(
                 query_contract.params.method
             );
+            if (preferred && authority_out != NULL)
+            {
+                *authority_out =
+                    manifest.semantic_accelerator_directory;
+            }
+            if (preferred && authority_id_out != NULL)
+            {
+                *authority_id_out =
+                    ii42_segment_manifest_semantic_accelerator_baseline_sequence(
+                        &manifest
+                    );
+            }
         }
     }
     PG_FINALLY();
@@ -2210,6 +2233,8 @@ ii42_am_prewarm_unified_generation(
     bool existing_query_metadata_complete = false;
     bool warm_marker_valid = false;
     bool prefer_semantic_accelerator = false;
+    ii42_segment_object_ref query_authority;
+    uint64 query_authority_id = 0;
     uint64 pages_warmed = 0;
 
     if (pages_warmed_out != NULL)
@@ -2241,8 +2266,15 @@ ii42_am_prewarm_unified_generation(
     prefer_semantic_accelerator =
         ii42_am_semantic_accelerator_query_preferred(
             indexRelation,
-            &root
+            &root,
+            &query_authority,
+            &query_authority_id
         );
+    if (!prefer_semantic_accelerator)
+    {
+        query_authority = root.manifest;
+        query_authority_id = root.root_id;
+    }
     ii42_am_preload_exact_state(
         indexRelation,
         meta,
@@ -2491,7 +2523,14 @@ query_metadata:
             marker->flags = query_metadata_complete
                 ? II42_AM_UNIFIED_WARM_QUERY_METADATA_COMPLETE
                 : 0;
+            if (prefer_semantic_accelerator)
+            {
+                marker->flags |=
+                    II42_AM_UNIFIED_WARM_ACCELERATOR_AUTHORITY;
+            }
             marker->pages_warmed = pages_warmed;
+            marker->authority_id = query_authority_id;
+            marker->authority = query_authority;
         }
         marker_published =
             ii42_am_preload_reservation_commit(&reservation);
@@ -2524,6 +2563,10 @@ ii42_am_read_unified_warm_marker(
 {
     ii42_am_preload_lease lease = {0};
     const ii42_am_unified_warm_marker *marker;
+    ii42_segment_read_root root;
+    ii42_segment_object_ref expected_authority;
+    uint64 expected_authority_id = 0;
+    bool accelerator_authority = false;
     bool valid = false;
 
     if (query_metadata_complete_out != NULL)
@@ -2533,6 +2576,23 @@ ii42_am_read_unified_warm_marker(
     if (pages_warmed_out != NULL)
     {
         *pages_warmed_out = 0;
+    }
+    if (index_relation == NULL || meta == NULL ||
+        ii42_am_segment_read_root_from_meta(meta, &root) != II42_OK)
+    {
+        return false;
+    }
+    accelerator_authority =
+        ii42_am_semantic_accelerator_query_preferred(
+            index_relation,
+            &root,
+            &expected_authority,
+            &expected_authority_id
+        );
+    if (!accelerator_authority)
+    {
+        expected_authority = root.manifest;
+        expected_authority_id = root.root_id;
     }
     if (!ii42_am_preload_attach(
             index_relation,
@@ -2546,7 +2606,16 @@ ii42_am_read_unified_warm_marker(
     if (ii42_am_preload_lease_payload_size(&lease) == sizeof(*marker) &&
         marker->magic == II42_AM_UNIFIED_WARM_MARKER_MAGIC &&
         marker->version == II42_AM_UNIFIED_WARM_MARKER_VERSION &&
-        (marker->flags & ~II42_AM_UNIFIED_WARM_QUERY_METADATA_COMPLETE) == 0)
+        (marker->flags & ~(
+            II42_AM_UNIFIED_WARM_QUERY_METADATA_COMPLETE |
+            II42_AM_UNIFIED_WARM_ACCELERATOR_AUTHORITY)) == 0 &&
+        ((marker->flags &
+          II42_AM_UNIFIED_WARM_ACCELERATOR_AUTHORITY) != 0) ==
+            accelerator_authority &&
+        marker->authority_id == expected_authority_id &&
+        ii42_segment_object_ref_equal(
+            &marker->authority,
+            &expected_authority))
     {
         valid = true;
         if (query_metadata_complete_out != NULL)
@@ -2560,7 +2629,15 @@ ii42_am_read_unified_warm_marker(
             *pages_warmed_out = marker->pages_warmed;
         }
     }
-    ii42_am_preload_lease_release(&lease);
+    if (valid)
+    {
+        ii42_am_preload_lease_release(&lease);
+    }
+    else
+    {
+        /* Retire only the invalid payload covered by this held lease. */
+        ii42_am_preload_lease_retire(&lease);
+    }
     return valid;
 }
 
@@ -35776,18 +35853,19 @@ ii42_index_runtime_state_internal(
     auto_preload_priority = ii42_am_auto_preload_priority(indexRelation);
     shared_preload_candidate_bytes =
         (Size) ii42_am_relation_nblocks(indexRelation) * BLCKSZ;
+    /* Retire a stale authority marker before taking the registry snapshot. */
+    shared_query_warm_marker_valid = ii42_am_read_unified_warm_marker(
+        indexRelation,
+        &meta,
+        &shared_query_metadata_warm,
+        &shared_query_warm_pages
+    );
     ii42_am_preload_status_snapshot(
         indexRelation,
         &meta,
         II42_AM_PRELOAD_UNIFIED_WARM,
         shared_preload_candidate_bytes,
         &preload_status
-    );
-    shared_query_warm_marker_valid = ii42_am_read_unified_warm_marker(
-        indexRelation,
-        &meta,
-        &shared_query_metadata_warm,
-        &shared_query_warm_pages
     );
     shared_preload_available = preload_status.available;
     shared_preload_arena_size = preload_status.arena_size;
@@ -45786,6 +45864,21 @@ ii42_am_collect_document_tid_lookup(
     build->next_document_slot++;
 }
 
+static bool
+ii42_am_document_tid_lookup_covers_manifest(
+    const ii42_segment_query_context *context,
+    const ii42_document_tid_lookup_view *view
+)
+{
+    return context != NULL && view != NULL &&
+        ii42_segment_manifest_semantic_accelerator_baseline_sequence(
+            &context->manifest
+        ) == context->manifest.max_sequence &&
+        view->entry_count == context->manifest.visible_document_count &&
+        view->document_slot_count ==
+            context->manifest.document_slot_count;
+}
+
 static void
 ii42_am_attach_page_native_document_tid_lookup(
     Relation index_relation,
@@ -45899,14 +45992,23 @@ ii42_am_attach_page_native_document_tid_lookup(
             &durable_size,
             &durable_view
         );
+        if (durable && !ii42_am_document_tid_lookup_covers_manifest(
+                context,
+                &durable_view))
+        {
+            pfree(durable_bytes);
+            durable_bytes = NULL;
+            durable_size = 0;
+            memset(&durable_view, 0, sizeof(durable_view));
+            durable = false;
+        }
         header = (ii42_am_document_tid_lookup_header *) payload;
         tid_keys = (uint64 *) (payload + sizeof(*header));
         document_slots = (uint32 *)
             (payload + sizeof(*header) + key_bytes);
         if (durable)
         {
-            complete = durable_view.entry_count == visible_document_count &&
-                durable_view.document_slot_count == document_slot_count;
+            complete = true;
             for (uint32 pair_index = 0;
                  complete && pair_index < durable_view.entry_count;
                  pair_index++)
@@ -48127,7 +48229,9 @@ ii42_am_prepare_page_native_filtered_search_state_at_root(
         fixed_root == NULL &&
         !ii42_am_semantic_accelerator_query_preferred(
             indexRelation,
-            &root) &&
+            &root,
+            NULL,
+            NULL) &&
         ii42_am_try_shared_resident_fold_search(
             indexRelation,
             heapRelation,
@@ -48420,13 +48524,29 @@ ii42_am_prepare_page_native_filtered_search_state_at_root(
                 );
                 if (cleanup->tid_filter.resident_lookup_keys == NULL)
                 {
-                    ii42_segment_pages_load_semantic_accelerator_tid_lookup(
+                    bool durable_loaded =
+                        ii42_segment_pages_load_semantic_accelerator_tid_lookup(
                         indexRelation,
                         &cleanup->context,
                         &cleanup->tid_filter.durable_lookup_bytes,
                         &cleanup->tid_filter.durable_lookup_size,
                         &cleanup->tid_filter.durable_lookup
                     );
+
+                    if (durable_loaded &&
+                        !ii42_am_document_tid_lookup_covers_manifest(
+                            &cleanup->context,
+                            &cleanup->tid_filter.durable_lookup))
+                    {
+                        pfree(cleanup->tid_filter.durable_lookup_bytes);
+                        cleanup->tid_filter.durable_lookup_bytes = NULL;
+                        cleanup->tid_filter.durable_lookup_size = 0;
+                        memset(
+                            &cleanup->tid_filter.durable_lookup,
+                            0,
+                            sizeof(cleanup->tid_filter.durable_lookup)
+                        );
+                    }
                 }
                 if (cleanup->tid_filter.resident_lookup_keys == NULL &&
                     cleanup->tid_filter.durable_lookup.bytes == NULL &&

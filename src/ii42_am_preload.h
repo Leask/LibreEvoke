@@ -9,8 +9,9 @@
 #include "ii42_am_meta.h"
 
 #define II42_AM_UNIFIED_WARM_MARKER_MAGIC UINT32_C(0x4957514d)
-#define II42_AM_UNIFIED_WARM_MARKER_VERSION UINT16_C(1)
+#define II42_AM_UNIFIED_WARM_MARKER_VERSION UINT16_C(2)
 #define II42_AM_UNIFIED_WARM_QUERY_METADATA_COMPLETE UINT16_C(0x0001)
+#define II42_AM_UNIFIED_WARM_ACCELERATOR_AUTHORITY UINT16_C(0x0002)
 
 typedef struct ii42_am_unified_warm_marker
 {
@@ -18,6 +19,8 @@ typedef struct ii42_am_unified_warm_marker
     uint16 version;
     uint16 flags;
     uint64 pages_warmed;
+    uint64 authority_id;
+    ii42_segment_object_ref authority;
 } ii42_am_unified_warm_marker;
 
 typedef enum ii42_am_preload_kind
@@ -153,6 +156,7 @@ Size ii42_am_preload_lease_payload_size(
     const ii42_am_preload_lease *lease
 );
 void ii42_am_preload_lease_release(ii42_am_preload_lease *lease);
+void ii42_am_preload_lease_retire(ii42_am_preload_lease *lease);
 
 ii42_am_preload_reserve_result ii42_am_preload_reserve(
     Relation index_relation,

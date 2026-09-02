@@ -178,10 +178,21 @@ shared entries such as document lengths, validation state, hot folds, and the
 warm marker while the reader fence is held. The pointer-free resident fold
 embeds the exact root identity, so it is retired and rebuilt for the successor
 generation by the normal auto-preload path rather than being relabelled.
-Ordinary mutation, compaction, and accelerator publication still invalidate
-obsolete preload generations. Large indexes therefore avoid a second
-document-length cold load after every bounded reclaim action without allowing
-diagnostics and query-side root validation to disagree.
+Manifest-changing seal and compaction successors still invalidate exact
+manifest projections, including document lengths and the TID lookup. The
+worker rebuilds those in the background for the successor. Large indexes
+therefore avoid a second document-length cold load after every bounded reclaim
+action without allowing diagnostics and query-side root validation to disagree.
+
+The unified warm marker has a narrower serving-authority identity. For an
+accelerator query path it authenticates the accelerator directory object and
+baseline sequence; otherwise it authenticates the exact manifest and root ID.
+A compatible sealed successor keeps the same accelerator marker while exact
+manifest projections converge independently. Replacing the accelerator,
+changing the exact BM25 root, reindexing, or changing the relation locator
+invalidates the marker. Invalid-marker cleanup retires the entry through its
+held lease, so a concurrent worker cannot publish a new authority marker and
+then have an older observer accidentally remove it.
 
 If two preload attempts meet at the same manifest, the loser observes the
 document-length projection as loading and retries instead of publishing an
@@ -238,7 +249,18 @@ accelerator freshness. It first publishes query metadata and warms the bounded
 page set for that root, then leaves a maintenance hint for a stale accelerator.
 A slow, blocked, or repeatedly raced refresh therefore cannot keep
 `query_metadata_warm=false` or make startup query latency depend on rebuild
-completion.
+completion. When an existing accelerator serves
+`ready_baseline_delta`, manifest seals preserve its authenticated warm marker;
+the preload worker may still refresh current-manifest document lengths and the
+TID projection without making foreground readiness flap.
+
+The durable accelerator TID directory describes the immutable baseline, not
+later sealed documents. A filtered query attaches it only when that baseline
+is current and its visible and slot counts cover the current manifest.
+Otherwise the query resolves the current document COW stream exactly while
+preload builds a complete shared TID projection in the background. This
+prevents post-baseline documents from being omitted without coupling query
+availability to preload completion.
 
 Pending L0 still seals before accelerator work, and actionable semantic
 completion remains ahead of accelerator refresh. This prevents publication of

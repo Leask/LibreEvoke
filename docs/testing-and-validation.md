@@ -185,6 +185,17 @@ sealed authority rather than manifest identity because accelerator publication
 and active-L0 rotation may safely advance the checked root while the old MVCC
 horizon remains protected.
 
+The same smoke stops immediately after a pending-L0 seal and requires the
+unchanged accelerator to report `state=ready_baseline_delta`,
+`baseline_current=false`, and a valid `query_metadata_warm=true` marker before
+derived convergence continues. This catches manifest churn that incorrectly
+invalidates serving query metadata. It then refreshes the exact
+document-length and TID projections and requires that the serving marker remain
+valid throughout that independent preload convergence. A planner-native filter
+must find a post-baseline document both before and after that preload: before
+publication it exercises the exact current-COW fallback, and afterward it
+exercises the complete shared TID projection.
+
 The backend-memory gate uses allocator-zone and private-writable ownership from
 `vmmap` on macOS. On Linux it uses PSS from `smaps_rollup` as an observational
 resident metric and counts only writable private mappings from `smaps` for the

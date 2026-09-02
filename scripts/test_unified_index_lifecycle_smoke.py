@@ -1152,6 +1152,59 @@ def run_eventual_maintenance_until_converged(
     )
 
 
+def run_eventual_maintenance_until_reason(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+    reason: str,
+    *,
+    max_attempts: int = 64,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    phases: list[dict[str, Any]] = []
+    status = fetch_json(
+        connection,
+        'SELECT ii42_index_status(%s::regclass)',
+        (index_name,),
+    )
+    if not connection.autocommit:
+        connection.commit()
+
+    for _ in range(max_attempts):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SELECT ii42_index_maintain(%s::regclass)',
+                (index_name,),
+            )
+            result = str(cursor.fetchone()[0])
+        if not connection.autocommit:
+            connection.commit()
+        status = fetch_json(
+            connection,
+            'SELECT ii42_index_status(%s::regclass)',
+            (index_name,),
+        )
+        if not connection.autocommit:
+            connection.commit()
+        phases.append({'result': result, 'status': status})
+        if f'reason={reason}' in result:
+            return phases, status
+        if any(
+            transient in result
+            for transient in (
+                'xid_horizon',
+                'lock_busy',
+                'reader_fence_busy',
+                'root_changed',
+                'accelerator_build_busy',
+            )
+        ):
+            time.sleep(0.05)
+
+    raise AssertionError(
+        f'{index_name} did not reach reason={reason} after '
+        f'{max_attempts} attempts: {phases}'
+    )
+
+
 def run_semantic_long_snapshot_compaction_audit(
     connection: psycopg.Connection[Any],
     socket_dir: Path,
@@ -1421,6 +1474,26 @@ def eventual_deferred_query_hits(
         doc_id
         for doc_id, _score in eventual_deferred_query_rows(connection)
     ]
+
+
+def eventual_deferred_filtered_background_hit(
+    connection: psycopg.Connection[Any],
+) -> str | None:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT source.id
+            FROM p2_eventual.deferred_docs AS source
+            WHERE source.id = 'deferred-background'
+            ORDER BY ii42_query(
+                'p2_eventual.deferred_idx'::regclass,
+                'unrelated archival background record'
+            ) DESC
+            LIMIT 1
+            """
+        )
+        row = cursor.fetchone()
+        return None if row is None else str(row[0])
 
 
 def run_semantic_root_snapshot_race_audit(
@@ -5166,12 +5239,96 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             gates['semantic_query_pins_checked_root'] = bool(
                 semantic_root_snapshot_race['passed']
             )
-            deferred_phases, deferred_after_maintain = (
+            deferred_seal_phases, deferred_after_seal = (
+                run_eventual_maintenance_until_reason(
+                    deferred_guard_connection,
+                    'p2_eventual.deferred_idx',
+                    'pending_l0_sealed',
+                )
+            )
+            deferred_cache_after_seal = cache_state(
+                connection,
+                'p2_eventual.deferred_idx',
+            )
+            deferred_accelerator_after_seal = deferred_after_seal[
+                'generation'
+            ]['semantic_accelerator']
+            evidence['eventual_deferred_seal_phases'] = (
+                deferred_seal_phases
+            )
+            evidence['eventual_deferred_after_seal'] = deferred_after_seal
+            evidence['eventual_deferred_cache_after_seal'] = (
+                deferred_cache_after_seal
+            )
+            gates['accelerator_warm_marker_survives_manifest_seal'] = (
+                deferred_accelerator_after_seal['state']
+                    == 'ready_baseline_delta'
+                and deferred_accelerator_after_seal['baseline_current']
+                    is False
+                and deferred_cache_after_seal['shared_preload'][
+                    'query_metadata_warm'
+                ] is True
+                and deferred_cache_after_seal['shared_preload'][
+                    'query_warm_marker_valid'
+                ] is True
+                and deferred_cache_after_seal['shared_preload'][
+                    'unified_warm_entries'
+                ] == 1
+            )
+            deferred_filtered_hit_after_seal = (
+                eventual_deferred_filtered_background_hit(connection)
+            )
+            evidence['eventual_deferred_filtered_hit_after_seal'] = (
+                deferred_filtered_hit_after_seal
+            )
+            gates['stale_accelerator_tid_lookup_falls_back_exactly'] = (
+                deferred_filtered_hit_after_seal == 'deferred-background'
+            )
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT ii42_index_preload("
+                    "'p2_eventual.deferred_idx'::regclass)"
+                )
+                deferred_seal_preload_result = str(cursor.fetchone()[0])
+            deferred_cache_after_seal_preload = cache_state(
+                connection,
+                'p2_eventual.deferred_idx',
+            )
+            evidence['eventual_deferred_seal_preload_result'] = (
+                deferred_seal_preload_result
+            )
+            evidence['eventual_deferred_cache_after_seal_preload'] = (
+                deferred_cache_after_seal_preload
+            )
+            seal_preload_shared = deferred_cache_after_seal_preload[
+                'shared_preload'
+            ]
+            deferred_filtered_hit_after_seal_preload = (
+                eventual_deferred_filtered_background_hit(connection)
+            )
+            evidence[
+                'eventual_deferred_filtered_hit_after_seal_preload'
+            ] = deferred_filtered_hit_after_seal_preload
+            gates[
+                'accelerator_exact_preload_converges_without_marker_gap'
+            ] = (
+                seal_preload_shared['query_metadata_warm'] is True
+                and seal_preload_shared['query_warm_marker_valid'] is True
+                and seal_preload_shared['unified_warm_entries'] == 1
+                and seal_preload_shared['document_length_entries'] >= 1
+                and seal_preload_shared['document_tid_lookup_entries'] >= 1
+                and deferred_filtered_hit_after_seal_preload
+                    == 'deferred-background'
+            )
+            deferred_remaining_phases, deferred_after_maintain = (
                 run_eventual_maintenance_until_converged(
                     deferred_guard_connection,
                     'p2_eventual.deferred_idx',
                     deferred_initial,
                 )
+            )
+            deferred_phases = (
+                deferred_seal_phases + deferred_remaining_phases
             )
             release_maintenance_lock(
                 deferred_guard_connection,

@@ -261,16 +261,24 @@ restart makes it eligible for one fresh admission attempt.
 On page-native v3 the function validates the checked root and publishes the
 compact TID-to-slot projection first. It then follows one of two branches:
 
-Document lengths, the compact TID lookup, and the query-metadata warm marker
-are bound to the immutable manifest rather than the mutable linked-L0
-frontiers. Ordinary writes therefore keep these read-only projections usable;
-query-local L0 projection supplies exact changed-document lengths and
-visibility. A manifest successor retires and rebuilds them, so reused document
-slots cannot inherit stale metadata.
+Document lengths and the compact TID lookup are bound to the immutable
+manifest rather than the mutable linked-L0 frontiers. Ordinary writes keep
+these read-only projections usable; query-local L0 projection supplies exact
+changed-document lengths and visibility. A manifest successor retires and
+rebuilds the exact projections, so reused document slots cannot inherit stale
+metadata.
+
+The query-metadata warm marker is instead bound to the authority that actually
+serves the query. An accelerator marker records its directory object and
+baseline sequence, while a non-accelerator marker records the exact manifest
+and root ID. Consequently, a compatible `ready_baseline_delta` successor keeps
+`query_metadata_warm=true` while background preload catches exact projections
+up to the new manifest. An actual accelerator replacement or exact-root change
+invalidates the marker and requires a new bounded warmup.
 
 1. when a semantic accelerator is preferred, it publishes the compact
    document-length projection, warms query-critical metadata, records a
-   checked-root warm marker, and does not attempt an exact resident fold;
+   serving-authority warm marker, and does not attempt an exact resident fold;
 2. otherwise, when linked L0 is empty and the complete pointer-free scoring
    image fits the priority-aware `ii42.shared_runtime_size` arena and host
    materialization headroom, it publishes that exact fold into the common
@@ -299,16 +307,19 @@ entire shared allocation: relation pages and their checksummed closure remain
 the authority, while scanning a multi-gigabyte disposable projection would add
 restart latency without adding an attach-time integrity guarantee.
 
-The TID-to-slot authority is a compact child of the durable semantic
+The TID-to-slot directory is a compact child of the durable semantic
 accelerator root. It is generated from TIDs already collected by the existing
-publication pass, so it adds no source-table scan or semantic inference. The
-preload worker publishes a disposable shared projection before attempting
-whole-fold residency; a foreground query never constructs shared state. If the
-projection is absent after restart, the query reads the compact child rather
-than scanning the full document COW stream. A resident fold carries an
-equivalent projection, but the compact child remains available to the
-page-native filtered route. Shared projections use the same root identity and
-are retired by the existing preload lifecycle when publication changes. They
+publication pass, so it adds no source-table scan or semantic inference. That
+child is complete only for its accelerator baseline. A query may attach it
+directly only when that baseline is current and both its visible-document and
+document-slot counts cover the current manifest. After a compatible seal
+advances the manifest, a filtered foreground query rejects the stale child and
+resolves the current document COW stream exactly; it never treats baseline-only
+membership as the current corpus. The preload worker independently publishes a
+complete, disposable current-manifest projection, after which queries attach
+that shared projection without reconstructing shared state. A resident fold
+carries an equivalent projection. Shared projections use the same root identity and are
+retired by the existing preload lifecycle when publication changes. They
 cannot evict each other; when the arena cannot hold both, resident-fold
 admission fails without removing the reverse-directory projection.
 

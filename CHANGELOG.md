@@ -105,14 +105,28 @@ This section describes user-visible differences from that baseline.
   of blocking core convergence. Query authority changes only through a
   completed atomic publication, and delta scoring may conservatively drift
   until that replacement becomes current.
-- Scoped document lengths, TID lookup, and query-warm metadata to the immutable
-  manifest, so ordinary linked-L0 writes no longer discard warm query state or
-  force a corpus document-length walk. Maintenance rotates and seals active
-  semantic debt before rebuilding an accelerator that already covers the
-  manifest, while still allowing refresh across newer ingress after sealed
-  authority advances. Preload authenticates structured-filter scope artifacts
-  with the validated accelerator source authority, so a compatible
-  `ready_baseline_delta` remains warm while the current manifest advances.
+- Scoped document lengths and TID lookup to the immutable manifest, while the
+  query-warm marker authenticates the actual serving authority: accelerator
+  directory plus baseline sequence, or exact manifest plus root ID. Ordinary
+  linked-L0 writes no longer discard warm query state or force a corpus
+  document-length walk. Compatible seals preserve
+  `query_metadata_warm=true` for `ready_baseline_delta` while exact manifest
+  projections converge independently. A real accelerator replacement,
+  reindex, or exact-root change still fails closed and requires a new bounded
+  warmup. Invalid-marker cleanup uses the held registry lease so an older
+  observer cannot retire a concurrently published replacement.
+  Baseline-only accelerator TID directories are now rejected after a manifest
+  seal unless the baseline is current and both visible-document and
+  document-slot coverage remain exact.
+  Filtered queries use the current document COW fallback until preload
+  publishes a complete current-manifest projection, preventing sealed
+  post-baseline documents from being omitted without blocking foreground
+  search on background convergence.
+  Maintenance rotates and seals active semantic debt before rebuilding an
+  accelerator that already covers the manifest, while still allowing refresh
+  across newer ingress after sealed authority advances. Preload authenticates
+  structured-filter scope artifacts with the validated accelerator source
+  authority.
   Scope construction reads external TOAST values under 256-document MVCC
   batches, preventing invalid snapshot-free TOAST access without retaining one
   corpus-wide VACUUM horizon.

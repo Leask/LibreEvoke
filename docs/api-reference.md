@@ -244,7 +244,12 @@ ii42_index_details(index_name regclass) RETURNS TABLE (
   the bounded linked-L0 overlay supplies newer changes. This is an expected
   online state, not a fallback or an invalid accelerator. It becomes
   `state=ready` and `baseline_current=true` after sealing and derived
-  publication catch up. This keeps the established query-readiness contract
+  publication catch up. A compatible manifest seal does not clear
+  `query_metadata_warm`; that marker follows the unchanged accelerator
+  directory and baseline sequence while exact manifest projections converge
+  in the background. A false marker in this state therefore indicates startup,
+  shared-runtime admission pressure, or a genuine serving-authority change,
+  not ordinary baseline drift. This keeps the established query-readiness contract
   while preventing a relation-sized semantic fallback from passing
   performance qualification. `performance_blocker` identifies outstanding
   convergence work even when the existing baseline remains usable. If

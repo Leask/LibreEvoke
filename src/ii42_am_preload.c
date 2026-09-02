@@ -109,12 +109,15 @@ static bool
 ii42_am_preload_kind_rekey_safe(ii42_am_preload_kind kind)
 {
     /*
-     * Resident folds and manifest-derived query metadata must be rebuilt for
-     * every immutable manifest successor. A document TID lookup reaches this
-     * allow-list only so rekey_generation() can apply the manifest-authority
-     * guard; it is never rekeyed across a new manifest.
+     * The unified marker carries and validates its serving authority in the
+     * payload, so it may follow a successor that preserves that authority.
+     * Resident folds must be rebuilt for every immutable manifest successor.
+     * A document TID lookup reaches this allow-list only so
+     * rekey_generation() can apply the manifest-authority guard; it is never
+     * rekeyed across a new manifest.
      */
-    return kind == II42_AM_PRELOAD_HOT_FOLD ||
+    return kind == II42_AM_PRELOAD_UNIFIED_WARM ||
+        kind == II42_AM_PRELOAD_HOT_FOLD ||
         kind == II42_AM_PRELOAD_VALIDATED_PAGES ||
         kind == II42_AM_PRELOAD_DOCUMENT_TID_LOOKUP;
 }
@@ -124,8 +127,7 @@ ii42_am_preload_kind_uses_manifest_authority(
     ii42_am_preload_kind kind
 )
 {
-    return kind == II42_AM_PRELOAD_UNIFIED_WARM ||
-        kind == II42_AM_PRELOAD_DOCUMENT_LENGTHS ||
+    return kind == II42_AM_PRELOAD_DOCUMENT_LENGTHS ||
         kind == II42_AM_PRELOAD_DOCUMENT_TID_LOOKUP;
 }
 
@@ -343,6 +345,21 @@ ii42_am_preload_hash_mix(uint64 hash, uint64 value)
 }
 
 static bool
+ii42_am_preload_base_identity_matches(
+    const ii42_am_meta_page *left,
+    const ii42_am_meta_page *right
+)
+{
+    return left != NULL && right != NULL &&
+        left->magic == right->magic &&
+        left->version == right->version &&
+        left->page_kind == right->page_kind &&
+        left->cache_epoch == right->cache_epoch &&
+        left->storage_version == right->storage_version &&
+        left->source_type == right->source_type;
+}
+
+static bool
 ii42_am_preload_manifest_authority_matches(
     const ii42_am_meta_page *left,
     const ii42_am_meta_page *right
@@ -351,13 +368,7 @@ ii42_am_preload_manifest_authority_matches(
     ii42_segment_read_root left_root;
     ii42_segment_read_root right_root;
 
-    if (left == NULL || right == NULL ||
-        left->magic != right->magic ||
-        left->version != right->version ||
-        left->page_kind != right->page_kind ||
-        left->cache_epoch != right->cache_epoch ||
-        left->storage_version != right->storage_version ||
-        left->source_type != right->source_type ||
+    if (!ii42_am_preload_base_identity_matches(left, right) ||
         ii42_am_segment_read_root_from_meta(left, &left_root) != II42_OK ||
         ii42_am_segment_read_root_from_meta(right, &right_root) != II42_OK)
     {
@@ -436,18 +447,25 @@ ii42_am_preload_entry_key_hash(
             (errmsg("ii42 shared residency requires a convergent root"))
         );
     }
-    if (ii42_am_preload_kind_uses_manifest_authority(kind))
+    if (kind != II42_AM_PRELOAD_UNIFIED_WARM)
     {
-        hash = ii42_am_preload_manifest_authority_hash(hash, meta);
-    }
-    else
-    {
-        signature = (const unsigned char *) meta->segment_read_root_bytes;
-        for (index = 0; index < sizeof(meta->segment_read_root_bytes); index++)
+        if (ii42_am_preload_kind_uses_manifest_authority(kind))
         {
-            hash = ii42_am_preload_hash_mix(hash, signature[index]);
+            hash = ii42_am_preload_manifest_authority_hash(hash, meta);
+        }
+        else
+        {
+            signature =
+                (const unsigned char *) meta->segment_read_root_bytes;
+            for (index = 0;
+                 index < sizeof(meta->segment_read_root_bytes);
+                 index++)
+            {
+                hash = ii42_am_preload_hash_mix(hash, signature[index]);
+            }
         }
     }
+    /* The unified marker authenticates its exact authority in its payload. */
     return hash == 0 ? UINT64_C(1) : hash;
 }
 
@@ -577,12 +595,24 @@ ii42_am_preload_entry_same_generation(
     {
         return false;
     }
-    return entry->database_oid == MyDatabaseId &&
-        entry->index_oid == RelationGetRelid(index_relation) &&
-        RelFileLocatorEquals(entry->locator, index_relation->rd_locator) &&
-        (ii42_am_preload_kind_uses_manifest_authority(kind)
-            ? ii42_am_preload_manifest_authority_matches(&entry->meta, meta)
-            : ii42_am_generation_identity_matches(&entry->meta, meta));
+    if (entry->database_oid != MyDatabaseId ||
+        entry->index_oid != RelationGetRelid(index_relation) ||
+        !RelFileLocatorEquals(entry->locator, index_relation->rd_locator))
+    {
+        return false;
+    }
+    if (kind == II42_AM_PRELOAD_UNIFIED_WARM)
+    {
+        return ii42_am_preload_base_identity_matches(&entry->meta, meta);
+    }
+    if (ii42_am_preload_kind_uses_manifest_authority(kind))
+    {
+        return ii42_am_preload_manifest_authority_matches(
+            &entry->meta,
+            meta
+        );
+    }
+    return ii42_am_generation_identity_matches(&entry->meta, meta);
 }
 
 static bool
@@ -1113,6 +1143,41 @@ ii42_am_preload_lease_release(ii42_am_preload_lease *lease)
     }
     token = lease->private_token;
     memset(lease, 0, sizeof(*lease));
+    ii42_am_preload_release_token(token);
+}
+
+void
+ii42_am_preload_lease_retire(ii42_am_preload_lease *lease)
+{
+    ii42_am_preload_entry *entry;
+    uintptr_t token;
+    uint32 slot;
+
+    if (lease == NULL)
+    {
+        return;
+    }
+    token = lease->private_token;
+    memset(lease, 0, sizeof(*lease));
+    if (token == 0 || !ii42_am_preload_available())
+    {
+        return;
+    }
+    slot = (uint32) (token - 1);
+    if (slot >= ii42_am_preload_entry_capacity())
+    {
+        ii42_am_preload_release_token(token);
+        return;
+    }
+
+    /* The held reference prevents this slot from being reused mid-retire. */
+    LWLockAcquire(ii42_preload_lock, LW_EXCLUSIVE);
+    entry = &ii42_preload->entries[slot];
+    if (entry->in_use && pg_atomic_read_u32(&entry->refcount) > 0)
+    {
+        ii42_am_preload_retire_entry_locked(entry);
+    }
+    LWLockRelease(ii42_preload_lock);
     ii42_am_preload_release_token(token);
 }
 
