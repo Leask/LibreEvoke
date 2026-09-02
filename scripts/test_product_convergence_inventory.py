@@ -2767,9 +2767,11 @@ def check_c_contract(errors: list[str]) -> None:
     maintenance_authorities = {
         'ii42_am_try_maintenance_lock': 2,
         'ii42_am_lock_maintenance_xact': 1,
+        'ii42_am_try_accelerator_build_lock': 1,
+        'ii42_am_accelerator_build_unlock': 1,
         'ii42_am_try_session_maintenance_lock': 3,
         'ii42_am_maintenance_lock_held': 1,
-        'ii42_am_maintenance_unlock': 4,
+        'ii42_am_maintenance_unlock': 5,
         'ii42_am_session_maintenance_unlock': 3,
         'ii42_am_lock_append': 6,
         'ii42_am_unlock_append': 8,

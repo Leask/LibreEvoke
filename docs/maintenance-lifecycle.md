@@ -84,15 +84,15 @@ interval, refresh one semantic accelerator baseline, compact one extent set,
 advance one term-local fold, or reclaim retired objects after reader fencing.
 
 Action ordering preserves authority rather than forcing every derived object
-to be current. Actionable semantic completion and a pending L0 seal precede an
-accelerator refresh. When active ingress is the only debt and the existing
-accelerator already covers the immutable manifest, maintenance rotates that
-ingress before doing corpus-sized derived work. Once the manifest has advanced
-beyond the old baseline, a refresh may run from a pinned snapshot while newer
-writes continue in active L0. A blocked, stale, or lost publication yields to
-rotation and sealing instead of ending the pass. A successful publication
-requeues the preserved active L0, so convergence does not wait for the slower
-catalog-reconciliation fallback.
+to be current. Actionable semantic completion, active-L0 rotation, and a
+pending L0 seal precede an accelerator refresh. Corpus-sized accelerator work
+uses a separate per-index build lock and releases the urgent maintenance lock
+before scanning. Another worker can therefore rotate, seal, complete, compact,
+or fold newer authority while the old compatible accelerator plus delta
+remains queryable. If those actions change the root, checked accelerator
+publication loses the race and abandons its staged pages; a later quiet
+interval retries from the new root. This intentionally prefers bounded
+mutation convergence over completing an optional derived refresh.
 
 The selector applies urgent state and database-local fairness without creating
 separate per-feature schedulers. Worker hints accelerate discovery; periodic
@@ -225,22 +225,19 @@ batch releases that snapshot before the next batch, so the corpus-sized pass
 does not pin one VACUUM horizon. The bounded publication phase may assign the
 short write transaction ID needed for the checked root switch, but it does not
 retain a snapshot horizon.
-It does not require active L0 ingress to stop after sealed authority has moved
-beyond the old baseline. When that authority has no actionable completion debt
-and pending L0 is empty, the worker may publish a newer accelerator while
-writers continue appending to active L0. If only active debt exists and the old
-baseline already covers the manifest, rotation takes priority. The checked swap
-preserves the latest active frontier. A concurrent rotation, seal, or other
-manifest change advances segment identity, makes the swap fail, and leaves the
-old baseline readable while staged pages are abandoned for reuse. This keeps
-accelerator freshness independent from sustained ingress without wasting a
-refresh immediately before known semantic debt is sealed.
+It does not require writers to stop. The worker starts only after observed
+active and pending L0 debt is handled, then gives up the urgent maintenance
+lock for the complete corpus-sized build. New writes may append and other
+workers may advance the root concurrently. The independent build lock prevents
+duplicate accelerator scans; the existing baseline and bounded delta overlay
+remain the query path until a replacement wins checked publication.
 
-The active-ingress refresh is opportunistic. If workspace admission, the
-reader fence, or a concurrent root change prevents publication, that result
-does not end the maintenance pass: the worker continues to active-L0 rotation
-and pending sealing. Accelerator capacity can delay a newer derived baseline,
-but cannot become a gate on core mutation convergence.
+Auto-preload also treats the current readable root independently from optional
+accelerator freshness. It first publishes query metadata and warms the bounded
+page set for that root, then leaves a maintenance hint for a stale accelerator.
+A slow, blocked, or repeatedly raced refresh therefore cannot keep
+`query_metadata_warm=false` or make startup query latency depend on rebuild
+completion.
 
 Pending L0 still seals before accelerator work, and actionable semantic
 completion remains ahead of accelerator refresh. This prevents publication of

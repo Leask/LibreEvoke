@@ -479,8 +479,7 @@ typedef enum ii42_am_auto_preload_attempt
 {
     II42_AM_AUTO_PRELOAD_NONE = 0,
     II42_AM_AUTO_PRELOAD_DONE,
-    II42_AM_AUTO_PRELOAD_BUSY,
-    II42_AM_AUTO_PRELOAD_DEFERRED_TO_MAINTENANCE
+    II42_AM_AUTO_PRELOAD_BUSY
 } ii42_am_auto_preload_attempt;
 
 typedef struct ii42_am_semantic_atom_pair
@@ -18103,6 +18102,10 @@ ii42_am_try_term_fold(
                     cleanup->query_term.extent_count,
                     prior_fold,
                     prior_coverage,
+                    prior_fold == NULL &&
+                        prior_coverage != 0 &&
+                        (fold_record.flags &
+                         II42_TERM_COW_RECORD_FLAG_NEUTRAL_FOLD) != 0,
                     cleanup->next_manifest.manifest_id,
                     plan.coverage_sequence,
                     &cleanup->next_fold
@@ -41968,8 +41971,7 @@ accelerator_done:
 static text *
 ii42_am_try_accelerator_maintenance_result(
     Oid index_oid,
-    Relation index_relation,
-    bool report_nonpublished
+    Relation index_relation
 )
 {
     const char *reason = NULL;
@@ -42000,11 +42002,6 @@ ii42_am_try_accelerator_maintenance_result(
             index_oid,
             II42_AM_WORK_HINT_MAINTENANCE
         );
-    }
-    if (!report_nonpublished &&
-        outcome != II42_AM_ACCELERATOR_MAINTENANCE_PUBLISHED)
-    {
-        return NULL;
     }
     return cstring_to_text(psprintf(
         "ii42_maintenance_result(maintained=%s, "
@@ -42077,44 +42074,6 @@ ii42_am_try_maintain_index_oid(Oid index_oid)
             const char *seal_reason = NULL;
             ii42_am_pending_seal_outcome seal_outcome;
             uint32 seal_reused_block_count = 0;
-
-            /*
-             * Refresh across active ingress only after the immutable manifest
-             * has advanced beyond the old accelerator baseline. If the active
-             * L0 is the only semantic debt, rotate it first instead of spending
-             * a corpus-sized pass on a baseline that already covers the sealed
-             * authority.
-             */
-            if (initial_root.pending_l0.segment_id == 0 &&
-                initial_root.active_l0.record_count > 0 &&
-                !ii42_am_convergent_semantic_completion_due(
-                    indexRelation,
-                    &initial_root) &&
-                ii42_am_convergent_accelerator_due(
-                    indexRelation,
-                    &initial_root))
-            {
-                result = ii42_am_try_accelerator_maintenance_result(
-                    index_oid,
-                    indexRelation,
-                    false
-                );
-                if (result != NULL)
-                {
-                    /*
-                     * The published baseline deliberately preserves the
-                     * active L0. Requeue that remaining authority before the
-                     * scheduler clears the consumed hint, so rotation and
-                     * semantic completion continue without waiting for a
-                     * catalog reconciliation pass.
-                     */
-                    ii42_am_work_hint_mark(
-                        index_oid,
-                        II42_AM_WORK_HINT_MAINTENANCE
-                    );
-                    goto maintenance_selected;
-                }
-            }
 
             /*
              * Foreground writers only append to the query-visible active L0.
@@ -42573,11 +42532,38 @@ ii42_am_try_maintain_index_oid(Oid index_oid)
                         goto maintenance_selected;
                     }
                 }
-                result = ii42_am_try_accelerator_maintenance_result(
-                    index_oid,
-                    indexRelation,
-                    true
-                );
+                if (!ii42_am_try_accelerator_build_lock(index_oid))
+                {
+                    ii42_am_work_hint_mark(
+                        index_oid,
+                        II42_AM_WORK_HINT_MAINTENANCE
+                    );
+                    result = cstring_to_text(
+                        "ii42_maintenance_result(maintained=false, "
+                        "reason=accelerator_build_busy, "
+                        "mode=semantic_accelerator)"
+                    );
+                    goto maintenance_selected;
+                }
+                /*
+                 * Corpus-sized derived work must not own the lock needed to
+                 * rotate or seal newer L0 ingress. A concurrent root change
+                 * makes checked accelerator publication lose safely, while a
+                 * separate build lock prevents duplicate full passes.
+                 */
+                ii42_am_maintenance_unlock(index_oid);
+                PG_TRY();
+                {
+                    result = ii42_am_try_accelerator_maintenance_result(
+                        index_oid,
+                        indexRelation
+                    );
+                }
+                PG_FINALLY();
+                {
+                    ii42_am_accelerator_build_unlock(index_oid);
+                }
+                PG_END_TRY();
                 if (result != NULL)
                 {
                     goto maintenance_selected;
@@ -43344,25 +43330,20 @@ ii42_am_try_auto_preload_index_oid(Oid index_oid)
                     &root))
             {
                 /*
-                 * Do not warm a derived generation that maintenance is about
-                 * to replace. The same worker falls through to maintenance,
-                 * and publication will enqueue preload for the new root.
+                 * Warm the readable root before requesting optional derived
+                 * work. Accelerator refresh can take minutes or lose a root
+                 * race; neither outcome may leave current query metadata cold.
                  */
                 ii42_am_work_hint_mark(
                     index_oid,
                     II42_AM_WORK_HINT_MAINTENANCE
                 );
-                attempt =
-                    II42_AM_AUTO_PRELOAD_DEFERRED_TO_MAINTENANCE;
             }
-            else
-            {
-                attempt = ii42_am_prewarm_unified_generation(
-                    indexRelation,
-                    &meta,
-                    NULL
-                );
-            }
+            attempt = ii42_am_prewarm_unified_generation(
+                indexRelation,
+                &meta,
+                NULL
+            );
         }
 
 auto_preload_done:
@@ -44042,7 +44023,6 @@ ii42_maintenance_worker_main(Datum main_arg)
             {
                 bool preload_busy = false;
                 bool selected_maintenance = false;
-                bool preload_deferred_to_maintenance = false;
                 int maintenance_count = 0;
 
                 CHECK_FOR_INTERRUPTS();
@@ -44117,18 +44097,6 @@ ii42_maintenance_worker_main(Datum main_arg)
                             II42_AM_WORK_HINT_PRELOAD
                         );
                     }
-                    else if (attempt ==
-                        II42_AM_AUTO_PRELOAD_DEFERRED_TO_MAINTENANCE)
-                    {
-                        ii42_am_maintenance_candidate candidate = {0};
-
-                        candidate.index_oid =
-                            cleanup->reserved_index_oid;
-                        (void) ii42_am_execute_maintenance_candidate(
-                            &candidate
-                        );
-                        preload_deferred_to_maintenance = true;
-                    }
                 }
                 else
                 {
@@ -44147,11 +44115,6 @@ ii42_maintenance_worker_main(Datum main_arg)
                     cleanup->reserved_index_oid
                 );
                 cleanup->reserved_index_oid = InvalidOid;
-
-                if (preload_deferred_to_maintenance)
-                {
-                    break;
-                }
 
                 if (cleanup->selected_preload)
                 {

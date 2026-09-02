@@ -467,22 +467,7 @@ def test_preload_prioritizes_current_filter_pruning_metadata() -> None:
     assert 'Min(\n                    remaining_pages,' in generation_warm
 
 
-def test_stale_accelerator_is_republished_before_preload() -> None:
-    start = AM.index('\nii42_am_try_auto_preload_index_oid(')
-    end = AM.index(
-        '\nstatic bool\nii42_am_select_auto_preload_index(',
-        start,
-    )
-    worker = AM[start:end]
-
-    due = worker.index('ii42_am_convergent_accelerator_due(')
-    maintenance_hint = worker.index('II42_AM_WORK_HINT_MAINTENANCE', due)
-    prewarm = worker.index('ii42_am_prewarm_unified_generation(', due)
-
-    assert due < maintenance_hint < prewarm
-
-
-def test_preload_hands_stale_accelerator_to_maintenance() -> None:
+def test_preload_warms_current_root_before_accelerator_maintenance() -> None:
     auto_preload_start = AM.index(
         '\nii42_am_try_auto_preload_index_oid('
     )
@@ -491,14 +476,12 @@ def test_preload_hands_stale_accelerator_to_maintenance() -> None:
         auto_preload_start,
     )
     auto_preload = AM[auto_preload_start:auto_preload_end]
-    worker_start = AM.index('\nii42_maintenance_worker_main(')
-    worker = AM[worker_start:]
+    due = auto_preload.index('ii42_am_convergent_accelerator_due(')
+    hint = auto_preload.index('II42_AM_WORK_HINT_MAINTENANCE', due)
+    prewarm = auto_preload.index('ii42_am_prewarm_unified_generation(', hint)
 
-    handoff = 'II42_AM_AUTO_PRELOAD_DEFERRED_TO_MAINTENANCE'
-    assert handoff in auto_preload
-    assert handoff in worker
-    assert 'ii42_am_execute_maintenance_candidate(' in worker
-    assert 'if (preload_deferred_to_maintenance)' in worker
+    assert due < hint < prewarm
+    assert 'II42_AM_AUTO_PRELOAD_DEFERRED_TO_MAINTENANCE' not in AM
 
 
 def test_resident_preload_limits_runtime_contract_snapshot() -> None:
@@ -797,7 +780,7 @@ def test_delta_overlay_has_a_query_relative_single_pass_bound() -> None:
     assert query.count('ii42_page_query_try_semantic_accelerator(') == 1
 
 
-def test_accelerator_refresh_across_ingress_requires_sealed_debt() -> None:
+def test_accelerator_refresh_yields_urgent_maintenance_lock() -> None:
     due_start = AM.index('\nii42_am_convergent_accelerator_due(')
     due_end = AM.index(
         '\nstatic bool\nii42_am_convergent_structural_fold_due(',
@@ -824,12 +807,6 @@ def test_accelerator_refresh_across_ingress_requires_sealed_debt() -> None:
         publish_start,
     )
     publish = AM[publish_start:publish_end]
-    result_start = publish_end
-    result_end = AM.index(
-        '\nstatic text *\nii42_am_try_maintain_index_oid(',
-        result_start,
-    )
-    result_helper = AM[result_start:result_end]
     mutation_start = AM_MUTATION.index(
         '\nii42_am_mutation_publish_cow_manifest('
     )
@@ -854,24 +831,27 @@ def test_accelerator_refresh_across_ingress_requires_sealed_debt() -> None:
         accelerator,
     )
     assert semantic < accelerator < active_only
-    early = maintain.index(
-        'ii42_am_try_accelerator_maintenance_result(\n'
-        '                    index_oid,\n'
-        '                    indexRelation,\n'
-        '                    false'
-    )
     rotate = maintain.index('ii42_am_rotate_convergent_active_l0(')
-    assert early < rotate
-    active_refresh = maintain[early:rotate]
-    published = active_refresh.index('if (result != NULL)')
-    requeued = active_refresh.index(
-        'ii42_am_work_hint_mark(',
-        published,
+    accelerator_build_lock = maintain.index(
+        'ii42_am_try_accelerator_build_lock(',
+        rotate,
     )
-    assert published < requeued
-    assert '!ii42_am_convergent_semantic_completion_due(' in (
-        maintain[:rotate]
+    maintenance_unlock = maintain.index(
+        'ii42_am_maintenance_unlock(index_oid);',
+        accelerator_build_lock,
     )
+    accelerator_build = maintain.index(
+        'ii42_am_try_accelerator_maintenance_result(',
+        maintenance_unlock,
+    )
+    accelerator_unlock = maintain.index(
+        'ii42_am_accelerator_build_unlock(index_oid);',
+        accelerator_build,
+    )
+    assert rotate < accelerator_build_lock
+    assert accelerator_build_lock < maintenance_unlock < accelerator_build
+    assert accelerator_build < accelerator_unlock
+    assert maintain.count('ii42_am_try_accelerator_maintenance_result(') == 1
     assert (
         '&cow_result,\n'
         '                false,\n'
@@ -879,14 +859,9 @@ def test_accelerator_refresh_across_ingress_requires_sealed_debt() -> None:
         '                !defer_fsm_handoff'
     ) in publish
     assert (
-        '!report_nonpublished &&\n'
-        '        outcome != II42_AM_ACCELERATOR_MAINTENANCE_PUBLISHED'
-    ) in result_helper
-    assert (
         'ii42_am_try_accelerator_maintenance_result(\n'
-        '                    index_oid,\n'
-        '                    indexRelation,\n'
-        '                    true'
+        '                        index_oid,\n'
+        '                        indexRelation'
     ) in maintain[rotate:]
     assert (
         publish.count(

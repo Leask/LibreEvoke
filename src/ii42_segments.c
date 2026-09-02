@@ -6805,6 +6805,7 @@ ii42_term_fold_bundle_advance_neutral_extents(
     size_t tail_extent_count,
     const ii42_term_fold_bundle *prior_bundle,
     uint64_t prior_coverage_sequence,
+    bool prior_coverage_is_fold_boundary,
     uint64_t owner_manifest_id,
     uint64_t coverage_sequence,
     ii42_term_fold_bundle *bundle_out
@@ -6822,8 +6823,8 @@ ii42_term_fold_bundle_advance_neutral_extents(
     uint32_t output_run_index = 0;
     uint32_t run_count = 0;
     bool is_manifest_boundary = false;
-    bool is_prior_boundary =
-        prior_coverage_sequence == 0 || prior_bundle != NULL;
+    bool is_prior_boundary = prior_coverage_sequence == 0 ||
+        prior_bundle != NULL || prior_coverage_is_fold_boundary;
     bool prior_precedes_manifest = prior_coverage_sequence != 0;
     ii42_status status = II42_OK;
 
@@ -6835,7 +6836,9 @@ ii42_term_fold_bundle_advance_neutral_extents(
         coverage_sequence == 0 ||
         coverage_sequence > manifest->max_sequence ||
         coverage_sequence <= prior_coverage_sequence ||
-        (prior_bundle != NULL && prior_coverage_sequence == 0))
+        (prior_bundle != NULL && prior_coverage_sequence == 0) ||
+        (prior_coverage_is_fold_boundary &&
+         (prior_bundle != NULL || prior_coverage_sequence == 0)))
     {
         return II42_ERR_INVALID;
     }
@@ -7267,6 +7270,7 @@ ii42_term_fold_bundle_advance_neutral(
         term_extent_count,
         prior_bundle,
         prior_coverage_sequence,
+        false,
         owner_manifest_id,
         coverage_sequence,
         bundle_out

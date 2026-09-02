@@ -7905,7 +7905,9 @@ test_segment_read_view_matches_expanded_index(void)
         }
     };
     ii42_segment_manifest manifest;
+    ii42_segment_manifest compacted_manifest;
     ii42_segment_manifest old_manifest;
+    ii42_segment_descriptor compacted_segment;
     ii42_term_directory directory;
     ii42_term_directory incremental_directory;
     ii42_term_directory old_directory;
@@ -7920,6 +7922,7 @@ test_segment_read_view_matches_expanded_index(void)
     ii42_term_fold_bundle advanced_fold_bundle;
     ii42_term_fold_bundle full_fold_bundle;
     ii42_term_fold_bundle impact_fold_bundle;
+    ii42_term_fold_bundle compacted_minor_fold_bundle;
     ii42_term_fold_bundle selected_fold_bundles[3];
     ii42_term_fold_read_plan *fold_plans = NULL;
     ii42_index base;
@@ -7951,6 +7954,7 @@ test_segment_read_view_matches_expanded_index(void)
     ii42_term_fold_bundle_init(&advanced_fold_bundle);
     ii42_term_fold_bundle_init(&full_fold_bundle);
     ii42_term_fold_bundle_init(&impact_fold_bundle);
+    ii42_term_fold_bundle_init(&compacted_minor_fold_bundle);
     memset(payloads, 0, sizeof(payloads));
 
     ASSERT_STATUS_OK(ii42_build_index_from_ids(
@@ -8323,6 +8327,74 @@ test_segment_read_view_matches_expanded_index(void)
         manifest.segments[1].max_sequence,
         &minor_fold_bundle
     ));
+    compacted_manifest = manifest;
+    compacted_segment = manifest.segments[0];
+    compacted_segment.max_sequence = manifest.max_sequence;
+    compacted_manifest.segment_count = 1;
+    compacted_manifest.segments = &compacted_segment;
+    ASSERT_STATUS_OK(ii42_segment_manifest_validate(&compacted_manifest));
+    {
+        ii42_posting_extent compacted_tail_extent = {
+            .indices = payloads[1].indices,
+            .values = payloads[1].values,
+            .document_id_map = payloads[1].document_id_map,
+            .len = directory.extents[1].posting_count,
+            .document_id_base = payloads[1].document_id_base,
+            .local_document_count = payloads[1].local_document_count,
+            .kind = directory.extents[1].kind
+        };
+
+        ASSERT_TRUE(ii42_term_fold_bundle_advance_neutral_extents(
+            &compacted_manifest,
+            0,
+            &compacted_tail_extent,
+            1,
+            NULL,
+            manifest.segments[0].max_sequence,
+            false,
+            manifest.manifest_id,
+            manifest.max_sequence,
+            &compacted_minor_fold_bundle
+        ) == II42_ERR_FORMAT);
+        ASSERT_STATUS_OK(ii42_term_fold_bundle_advance_neutral_extents(
+            &compacted_manifest,
+            0,
+            &compacted_tail_extent,
+            1,
+            NULL,
+            manifest.segments[0].max_sequence,
+            true,
+            manifest.manifest_id,
+            manifest.max_sequence,
+            &compacted_minor_fold_bundle
+        ));
+    }
+    ASSERT_TRUE(
+        compacted_minor_fold_bundle.run_count ==
+        minor_fold_bundle.run_count
+    );
+    ASSERT_TRUE(
+        compacted_minor_fold_bundle.posting_count ==
+        minor_fold_bundle.posting_count
+    );
+    ASSERT_TRUE(memcmp(
+        compacted_minor_fold_bundle.runs,
+        minor_fold_bundle.runs,
+        (size_t) minor_fold_bundle.run_count *
+            sizeof(*minor_fold_bundle.runs)
+    ) == 0);
+    ASSERT_TRUE(memcmp(
+        compacted_minor_fold_bundle.document_slots,
+        minor_fold_bundle.document_slots,
+        (size_t) minor_fold_bundle.posting_count *
+            sizeof(*minor_fold_bundle.document_slots)
+    ) == 0);
+    ASSERT_TRUE(memcmp(
+        compacted_minor_fold_bundle.values,
+        minor_fold_bundle.values,
+        (size_t) minor_fold_bundle.posting_count *
+            sizeof(*minor_fold_bundle.values)
+    ) == 0);
     ASSERT_STATUS_OK(ii42_term_fold_bundle_merge_neutral(
         &manifest,
         0,
@@ -8629,6 +8701,7 @@ test_segment_read_view_matches_expanded_index(void)
     ii42_term_fold_bundle_free(&advanced_fold_bundle);
     ii42_term_fold_bundle_free(&impact_fold_bundle);
     ii42_term_fold_bundle_free(&minor_fold_bundle);
+    ii42_term_fold_bundle_free(&compacted_minor_fold_bundle);
     ii42_term_fold_bundle_free(&promoted_fold_bundle);
     ii42_term_fold_bundle_free(&fold_bundle);
     ii42_segment_read_view_free(&folded_view);

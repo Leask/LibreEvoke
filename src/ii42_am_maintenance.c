@@ -10,6 +10,7 @@
 #include "ii42_am_options.h"
 
 #define II42_AM_APPEND_LOCK_TAG UINT32_C(0x32534241)
+#define II42_AM_ACCELERATOR_BUILD_LOCK_TAG UINT32_C(0x32534247)
 #define II42_AM_MAINTENANCE_LOCK_TAG UINT32_C(0x3253424D)
 #define II42_AM_RESIDENT_BUILD_LOCK_TAG UINT32_C(0x32534252)
 #define II42_AM_WRITER_BARRIER_LOCK_TAG UINT32_C(0x32534242)
@@ -75,6 +76,41 @@ ii42_am_lock_maintenance_xact(Oid index_oid)
         0
     );
     (void) LockAcquire(&tag, ExclusiveLock, false, false);
+}
+
+bool
+ii42_am_try_accelerator_build_lock(Oid index_oid)
+{
+    LOCKTAG tag;
+    LockAcquireResult result;
+
+    SET_LOCKTAG_ADVISORY(
+        tag,
+        MyDatabaseId,
+        II42_AM_ACCELERATOR_BUILD_LOCK_TAG,
+        index_oid,
+        0
+    );
+    result = LockAcquire(&tag, ExclusiveLock, false, true);
+    return result != LOCKACQUIRE_NOT_AVAIL;
+}
+
+void
+ii42_am_accelerator_build_unlock(Oid index_oid)
+{
+    LOCKTAG tag;
+
+    SET_LOCKTAG_ADVISORY(
+        tag,
+        MyDatabaseId,
+        II42_AM_ACCELERATOR_BUILD_LOCK_TAG,
+        index_oid,
+        0
+    );
+    if (!LockRelease(&tag, ExclusiveLock, false))
+    {
+        ereport(ERROR, (errmsg("ii42 accelerator build lock is not held")));
+    }
 }
 
 bool

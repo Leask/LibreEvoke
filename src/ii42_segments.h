@@ -1035,7 +1035,9 @@ ii42_status ii42_term_fold_bundle_validate(
  * Advance one exact neutral fold from already-decoded term-local extents.
  * Every extent may use local document ids plus a map/base, but must contain
  * postings for term_id only. This lets page-native maintenance read one term
- * without materializing the complete source segment payload.
+ * without materializing the complete source segment payload. A prior coverage
+ * that compaction absorbed inside a wider segment is accepted only when the
+ * caller supplies authority from the validated durable term COW record.
  */
 ii42_status ii42_term_fold_bundle_advance_neutral_extents(
     const ii42_segment_manifest *manifest,
@@ -1044,6 +1046,7 @@ ii42_status ii42_term_fold_bundle_advance_neutral_extents(
     size_t tail_extent_count,
     const ii42_term_fold_bundle *prior_bundle,
     uint64_t prior_coverage_sequence,
+    bool prior_coverage_is_fold_boundary,
     uint64_t owner_manifest_id,
     uint64_t coverage_sequence,
     ii42_term_fold_bundle *bundle_out
