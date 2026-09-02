@@ -89,7 +89,8 @@ The lifecycle gate must prove:
 8. Cold restart, immediate crash, `REINDEX`, and physical replay preserve
    readiness and exact ranking.
 9. Shared workers own model sessions; backends retain no index-sized semantic
-   state.
+   state. Manifest-scoped warm metadata remains attached across active linked-L0
+   ingress and is retired when maintenance publishes a manifest successor.
 10. A failed build or model-contract mismatch preserves the previous readable
     root and fails closed.
 11. `ii42_index_status(...)` exposes readiness, semantic debt, convergence,

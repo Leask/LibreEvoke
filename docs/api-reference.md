@@ -238,11 +238,17 @@ ii42_index_details(index_name regclass) RETURNS TABLE (
   `query_ready` and `blocker` rather than interpreting internal counters.
   `query_usable` and `query_ready` mean the exact fallback remains correct.
   For semantic indexes, `performance_ready` additionally requires either a
-  current semantic accelerator or a current exact-root resident fold. This
-  keeps the established query-readiness contract while preventing a
-  relation-sized semantic fallback from passing performance qualification.
-  `performance_blocker` identifies pending semantic completion or accelerator
-  publication. If `auto_preload > 0`, it also reports
+  serving semantic accelerator or a current exact-root resident fold. A
+  serving accelerator may report `state=ready_baseline_delta` and
+  `baseline_current=false`: the immutable baseline remains authoritative while
+  the bounded linked-L0 overlay supplies newer changes. This is an expected
+  online state, not a fallback or an invalid accelerator. It becomes
+  `state=ready` and `baseline_current=true` after sealing and derived
+  publication catch up. This keeps the established query-readiness contract
+  while preventing a relation-sized semantic fallback from passing
+  performance qualification. `performance_blocker` identifies outstanding
+  convergence work even when the existing baseline remains usable. If
+  `auto_preload > 0`, it also reports
   `query_metadata_not_warm` until accelerator metadata is warm or an exact
   resident fold is current. Its
   generation projection is bounded to root metadata even on relation-sized

@@ -85,12 +85,14 @@ advance one term-local fold, or reclaim retired objects after reader fencing.
 
 Action ordering preserves authority rather than forcing every derived object
 to be current. Actionable semantic completion and a pending L0 seal precede an
-accelerator refresh. When only active ingress remains, maintenance may refresh
-from a pinned snapshot before rotating that active L0. A blocked, stale, or
-lost accelerator publication then yields to rotation and sealing instead of
-ending the pass. A successful publication requeues the preserved active L0,
-so the worker continues rotation and semantic completion without waiting for
-the slower catalog-reconciliation fallback.
+accelerator refresh. When active ingress is the only debt and the existing
+accelerator already covers the immutable manifest, maintenance rotates that
+ingress before doing corpus-sized derived work. Once the manifest has advanced
+beyond the old baseline, a refresh may run from a pinned snapshot while newer
+writes continue in active L0. A blocked, stale, or lost publication yields to
+rotation and sealing instead of ending the pass. A successful publication
+requeues the preserved active L0, so convergence does not wait for the slower
+catalog-reconciliation fallback.
 
 The selector applies urgent state and database-local fairness without creating
 separate per-feature schedulers. Worker hints accelerate discovery; periodic
@@ -206,14 +208,16 @@ changing foreground authority, then swaps the complete artifact atomically.
 The prepare phase holds neither a transaction ID nor an MVCC snapshot horizon.
 The bounded publication phase may assign the short write transaction ID needed
 for the checked root switch, but it does not retain a snapshot horizon.
-It does not require active L0 ingress to stop. When the sealed semantic
-authority has no actionable completion debt and pending L0 is empty, the worker
-may publish a newer accelerator while writers continue appending to active L0.
-The checked swap preserves the latest active frontier. A concurrent rotation,
-seal, or other manifest change advances segment identity, makes the swap fail,
-and leaves the old baseline readable while the staged pages are abandoned for
-reuse. This decouples accelerator freshness from ordinary sustained ingress
-without weakening root identity or blocking queries.
+It does not require active L0 ingress to stop after sealed authority has moved
+beyond the old baseline. When that authority has no actionable completion debt
+and pending L0 is empty, the worker may publish a newer accelerator while
+writers continue appending to active L0. If only active debt exists and the old
+baseline already covers the manifest, rotation takes priority. The checked swap
+preserves the latest active frontier. A concurrent rotation, seal, or other
+manifest change advances segment identity, makes the swap fail, and leaves the
+old baseline readable while staged pages are abandoned for reuse. This keeps
+accelerator freshness independent from sustained ingress without wasting a
+refresh immediately before known semantic debt is sealed.
 
 The active-ingress refresh is opportunistic. If workspace admission, the
 reader fence, or a concurrent root change prevents publication, that result

@@ -792,7 +792,7 @@ def test_delta_overlay_has_a_query_relative_single_pass_bound() -> None:
     assert query.count('ii42_page_query_try_semantic_accelerator(') == 1
 
 
-def test_accelerator_refresh_can_publish_across_active_ingress() -> None:
+def test_accelerator_refresh_across_ingress_requires_sealed_debt() -> None:
     due_start = AM.index('\nii42_am_convergent_accelerator_due(')
     due_end = AM.index(
         '\nstatic bool\nii42_am_convergent_structural_fold_due(',
@@ -835,7 +835,8 @@ def test_accelerator_refresh_can_publish_across_active_ingress() -> None:
     mutation = AM_MUTATION[mutation_start:mutation_end]
 
     assert 'root->pending_l0.record_count != 0' in due
-    assert 'root->active_l0.record_count != 0' not in due
+    assert 'accelerator_baseline_sequence < manifest.max_sequence' in due
+    assert 'root->active_l0.record_count == 0 ||' in due
     semantic = candidate.index(
         'semantic_due = ii42_am_convergent_semantic_completion_due('
     )

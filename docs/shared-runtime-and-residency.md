@@ -261,6 +261,13 @@ restart makes it eligible for one fresh admission attempt.
 On page-native v3 the function validates the checked root and publishes the
 compact TID-to-slot projection first. It then follows one of two branches:
 
+Document lengths, the compact TID lookup, and the query-metadata warm marker
+are bound to the immutable manifest rather than the mutable linked-L0
+frontiers. Ordinary writes therefore keep these read-only projections usable;
+query-local L0 projection supplies exact changed-document lengths and
+visibility. A manifest successor retires and rebuilds them, so reused document
+slots cannot inherit stale metadata.
+
 1. when a semantic accelerator is preferred, it publishes the compact
    document-length projection, warms query-critical metadata, records a
    checked-root warm marker, and does not attempt an exact resident fold;

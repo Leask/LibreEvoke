@@ -42074,10 +42074,11 @@ ii42_am_try_maintain_index_oid(Oid index_oid)
             uint32 seal_reused_block_count = 0;
 
             /*
-             * A derived accelerator can advance to the current immutable
-             * manifest without freezing foreground ingress. Publication
-             * preserves a concurrently extended active L0; a rotation or
-             * manifest change still fails the checked root swap and retries.
+             * Refresh across active ingress only after the immutable manifest
+             * has advanced beyond the old accelerator baseline. If the active
+             * L0 is the only semantic debt, rotate it first instead of spending
+             * a corpus-sized pass on a baseline that already covers the sealed
+             * authority.
              */
             if (initial_root.pending_l0.segment_id == 0 &&
                 initial_root.active_l0.record_count > 0 &&
@@ -42779,11 +42780,17 @@ ii42_am_convergent_accelerator_due(
     ii42_segment_manifest_init(&manifest);
     PG_TRY();
     {
+        uint64 accelerator_baseline_sequence;
+
         ii42_segment_pages_load_maintenance_manifest(
             index_relation,
             root,
             &manifest
         );
+        accelerator_baseline_sequence =
+            ii42_segment_manifest_semantic_accelerator_baseline_sequence(
+                &manifest
+            );
         status = ii42_segment_pages_query_authority_format_status(
             index_relation,
             root,
@@ -42792,6 +42799,8 @@ ii42_am_convergent_accelerator_due(
         due = status == II42_OK &&
             (manifest.flags & II42_SEGMENT_MANIFEST_FLAG_SAE) != 0 &&
             manifest.document_slot_count > 0 &&
+            (root->active_l0.record_count == 0 ||
+             accelerator_baseline_sequence < manifest.max_sequence) &&
             !ii42_am_semantic_accelerator_current(
                 index_relation,
                 root,
@@ -47383,9 +47392,7 @@ ii42_am_attach_page_native_document_lengths(
     }
     document_slot_count = context->manifest.document_slot_count;
     if (document_slot_count == 0 ||
-        document_slot_count > SIZE_MAX / sizeof(uint32) ||
-        context->root.active_l0.record_count != 0 ||
-        context->root.pending_l0.record_count != 0)
+        document_slot_count > SIZE_MAX / sizeof(uint32))
     {
         return;
     }

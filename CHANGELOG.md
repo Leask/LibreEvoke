@@ -105,6 +105,12 @@ This section describes user-visible differences from that baseline.
   of blocking core convergence. Query authority changes only through a
   completed atomic publication, and delta scoring may conservatively drift
   until that replacement becomes current.
+- Scoped document lengths, TID lookup, and query-warm metadata to the immutable
+  manifest, so ordinary linked-L0 writes no longer discard warm query state or
+  force a corpus document-length walk. Maintenance rotates and seals active
+  semantic debt before rebuilding an accelerator that already covers the
+  manifest, while still allowing refresh across newer ingress after sealed
+  authority advances.
 - Defined query visibility, semantic completeness, accelerator freshness, and
   shared residency as independent lifecycle progress axes. Committed rows do
   not wait for optional derived state; only semantic completion adds model

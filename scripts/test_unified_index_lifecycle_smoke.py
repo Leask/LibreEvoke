@@ -1423,6 +1423,7 @@ def run_semantic_root_snapshot_race_audit(
     port: int,
     expected_rows: list[tuple[str, float]],
     guard_connection: psycopg.Connection[Any],
+    expected_pending_records: int,
 ) -> dict[str, Any]:
     index_name = 'p2_eventual.deferred_idx'
     preparation_phases: list[dict[str, Any]] = []
@@ -1431,7 +1432,8 @@ def run_semantic_root_snapshot_race_audit(
         prepared_completion = semantic_completion_state(prepared_status)
         if (
             bool(prepared_completion['actionable'])
-            and int(prepared_completion['sealed_pending']) == 1
+            and int(prepared_completion['sealed_pending'])
+                == expected_pending_records
         ):
             break
         with guard_connection.cursor() as cursor:
@@ -1449,7 +1451,7 @@ def run_semantic_root_snapshot_race_audit(
         })
     else:
         raise AssertionError(
-            'semantic root race could not prepare one sealed pending row'
+            'semantic root race could not prepare the expected sealed rows'
         )
 
     before_status = eventual_deferred_status(connection)
@@ -1538,10 +1540,12 @@ def run_semantic_root_snapshot_race_audit(
         and 'mode=semantic_completion' in maintain_result
         and generation_identity(after_status)
             == generation_identity(before_status)
-        and semantic_completion_state(before_status)['pending'] == 1
+        and semantic_completion_state(before_status)['pending']
+            == expected_pending_records
         and semantic_completion_state(before_status)['pending_exact'] is True
         and semantic_completion_state(before_status)['actionable'] is True
-        and semantic_completion_state(after_status)['pending'] == 1
+        and semantic_completion_state(after_status)['pending']
+            == expected_pending_records
         and after_commit_status is not None
         and int(
             semantic_completion_state(after_commit_status)['telemetry'][
@@ -2975,7 +2979,14 @@ def run_mixed_soak(
         if doc_id in {item[0] for item in query_hits(connection)}:
             raise RuntimeError(f'deleted soak document remains visible: {doc_id}')
 
-    status = index_status(connection)
+    initial_status = index_status(connection)
+    maintenance_phases, status = run_eventual_maintenance_until_converged(
+        connection,
+        'p2_mutable.docs_idx',
+        initial_status,
+        max_rounds=32,
+        require_generation_change=False,
+    )
     with connection.cursor() as cursor:
         cursor.execute('SELECT count(*) FROM p2_mutable.docs')
         table_rows = int(cursor.fetchone()[0])
@@ -2984,6 +2995,7 @@ def run_mixed_soak(
         'table_rows': table_rows,
         'posting_records': posting_records(status),
         'query_ready': bool(status['query_ready']),
+        'maintenance_phases': maintenance_phases,
     }
 
 
@@ -4975,6 +4987,19 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 connection,
                 'p2_eventual.deferred_idx',
             )
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    'INSERT INTO p2_eventual.deferred_docs VALUES (%s, %s)',
+                    (
+                        'deferred-background',
+                        'unrelated archival background record',
+                    ),
+                )
+            deferred_after_ingress = eventual_deferred_status(connection)
+            deferred_cache_after_ingress = cache_state(
+                connection,
+                'p2_eventual.deferred_idx',
+            )
             deferred_rows_before = eventual_deferred_query_rows(connection)
             deferred_hits_before = [
                 doc_id for doc_id, _score in deferred_rows_before
@@ -4989,6 +5014,12 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             )
             evidence['eventual_deferred_cache_after_preload'] = (
                 deferred_cache_after_preload
+            )
+            evidence['eventual_deferred_after_ingress'] = (
+                deferred_after_ingress
+            )
+            evidence['eventual_deferred_cache_after_ingress'] = (
+                deferred_cache_after_ingress
             )
             evidence['eventual_deferred_hits_before_maintain'] = (
                 deferred_hits_before
@@ -5030,6 +5061,34 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 and 'pages_warmed=' in deferred_preload_result
                 and 'pages_warmed=0' not in deferred_preload_result
             )
+            after_preload_shared = deferred_cache_after_preload[
+                'shared_preload'
+            ]
+            after_ingress_shared = deferred_cache_after_ingress[
+                'shared_preload'
+            ]
+            gates['sae_preload_survives_active_l0_ingress'] = (
+                generation_identity(deferred_after_ingress)
+                    == generation_identity(deferred_after_preload)
+                and int(
+                    deferred_after_ingress['details']['pending_writes']
+                ) == 2
+                and int(
+                    deferred_after_ingress['details']['delta_records']
+                ) == 2
+                and after_ingress_shared['resident'] is True
+                and after_ingress_shared['query_metadata_warm'] is True
+                and after_ingress_shared['query_warm_marker_valid'] is True
+                and after_ingress_shared['unified_warm_entries']
+                    == after_preload_shared['unified_warm_entries']
+                    == 1
+                and after_ingress_shared['document_length_entries']
+                    == after_preload_shared['document_length_entries']
+                    == 1
+                and after_ingress_shared['document_tid_lookup_entries']
+                    == after_preload_shared['document_tid_lookup_entries']
+                    == 1
+            )
             deferred_shared_preload = deferred_cache_after_preload[
                 'shared_preload'
             ]
@@ -5067,6 +5126,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                     args.port,
                     deferred_rows_before,
                     deferred_guard_connection,
+                    2,
                 ),
             )
             evidence['semantic_root_snapshot_race_audit'] = (
@@ -5143,7 +5203,7 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 != generation_identity(deferred_after_preload)
                 and unified_generation_ready(
                     deferred_after_maintain,
-                    expected_records=3,
+                    expected_records=4,
                 )
                 and int(
                     deferred_after_maintain['details']['delta_records']

@@ -122,7 +122,7 @@ def test_field_aware_diagnostic_uses_common_query_dispatcher() -> None:
 def test_root_embedded_resident_fold_is_rebuilt_after_reclamation() -> None:
     start = PRELOAD.index('\nii42_am_preload_kind_rekey_safe(')
     end = PRELOAD.index(
-        '\nii42_am_preload_payload_size_valid(',
+        '\nii42_am_preload_kind_uses_manifest_authority(',
         start,
     )
     rekey_safe = PRELOAD[start:end]
@@ -140,7 +140,7 @@ def test_root_embedded_resident_fold_is_rebuilt_after_reclamation() -> None:
         'kind == II42_AM_PRELOAD_DOCUMENT_TID_LOOKUP &&'
         in rekey
     )
-    assert 'ii42_am_preload_tid_authority_matches(' in rekey
+    assert 'ii42_am_preload_manifest_authority_matches(' in rekey
 
 
 def test_obsolete_preload_reservation_cannot_be_republished() -> None:
@@ -363,16 +363,50 @@ def test_manual_preload_retries_an_incomplete_warm_marker() -> None:
     assert 'II42_AM_PRELOAD_UNIFIED_WARM' in manual[retire:retry]
 
 
-def test_query_warm_marker_is_not_rekeyed_across_root_changes() -> None:
+def test_query_metadata_is_scoped_to_the_immutable_manifest() -> None:
     start = PRELOAD.index('\nii42_am_preload_kind_rekey_safe(')
     end = PRELOAD.index(
-        '\nii42_am_preload_payload_size_valid(',
+        '\nii42_am_preload_kind_uses_manifest_authority(',
         start,
     )
     rekey = PRELOAD[start:end]
+    matcher_start = PRELOAD.index(
+        '\nii42_am_preload_manifest_authority_matches('
+    )
+    matcher_end = PRELOAD.index(
+        '\nii42_am_preload_manifest_authority_hash(',
+        matcher_start,
+    )
+    matcher = PRELOAD[matcher_start:matcher_end]
+    key_hash_start = PRELOAD.index('\nii42_am_preload_entry_key_hash(')
+    key_hash_end = PRELOAD.index(
+        '\nii42_am_preload_entry_has_block(',
+        key_hash_start,
+    )
+    key_hash = PRELOAD[key_hash_start:key_hash_end]
+    same_generation_start = PRELOAD.index(
+        '\nii42_am_preload_entry_same_generation('
+    )
+    same_generation_end = PRELOAD.index(
+        '\nii42_am_preload_entry_matches_current_kind(',
+        same_generation_start,
+    )
+    same_generation = PRELOAD[
+        same_generation_start:same_generation_end
+    ]
 
-    assert 'unified warm marker embed exact root state' in rekey
     assert 'II42_AM_PRELOAD_UNIFIED_WARM' not in rekey.split('return ', 1)[1]
+    assert 'II42_AM_PRELOAD_DOCUMENT_LENGTHS' not in (
+        rekey.split('return ', 1)[1]
+    )
+    assert 'left_root.root_id == right_root.root_id' in matcher
+    assert '&left_root.manifest' in matcher
+    assert '&right_root.manifest' in matcher
+    assert 'ii42_am_preload_kind_uses_manifest_authority(kind)' in key_hash
+    assert 'ii42_am_preload_manifest_authority_hash(hash, meta)' in key_hash
+    assert 'ii42_am_preload_kind_uses_manifest_authority(kind)' in (
+        same_generation
+    )
 
 
 def test_resident_fold_publication_does_not_rescan_full_payload() -> None:
@@ -795,7 +829,7 @@ def test_filtered_query_only_attaches_worker_published_tid_directory() -> None:
     assert '&cleanup->context,\n                    false,' in filtered
     assert 'root.pending_l0.record_count == 0' not in filtered
     assert 'ii42_am_tid_filter_mark_immutable_slot(' in source
-    assert 'ii42_am_preload_tid_authority_matches(' in preload
+    assert 'ii42_am_preload_manifest_authority_matches(' in preload
     assert 'kind == II42_AM_PRELOAD_DOCUMENT_TID_LOOKUP' in preload
     assert 'ii42_segment_manifest_semantic_accelerator_published(' in segments
     tid_loader = pages.split(
@@ -1294,6 +1328,13 @@ def test_query_backends_do_not_build_shared_document_lengths() -> None:
         arguments = call.split(');', 1)[0]
         assert arguments.rsplit(',', 2)[1].strip() == 'false'
     assert '&context,\n            true,' in prewarm
+
+    attach = function_body(
+        'ii42_am_attach_page_native_document_lengths',
+        'ii42_am_prewarm_page_native_document_lengths',
+    )
+    assert 'context->root.active_l0.record_count' not in attach
+    assert 'context->root.pending_l0.record_count' not in attach
 
 
 def test_page_native_visibility_retries_are_accounted() -> None:
