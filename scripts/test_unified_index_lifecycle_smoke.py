@@ -1131,7 +1131,12 @@ def run_eventual_maintenance_until_converged(
         phases.append({'result': result, 'status': status})
         if any(
             reason in result
-            for reason in ('xid_horizon', 'lock_busy', 'root_changed')
+            for reason in (
+                'xid_horizon',
+                'lock_busy',
+                'root_changed',
+                'accelerator_build_busy',
+            )
         ):
             # These are transient PostgreSQL ownership barriers, not useful
             # maintenance work. Avoid exhausting the bounded phase budget
