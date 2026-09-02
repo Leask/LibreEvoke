@@ -1781,6 +1781,7 @@ def setup_eventual(
         CREATE INDEX deferred_idx
         ON p2_eventual.deferred_docs
         USING ii42 (body)
+        INCLUDE (id)
         WITH (
             sae = true,
             model_path = {sql_literal(str(model_path))},
@@ -2975,7 +2976,9 @@ def run_mixed_soak(
                 'DELETE FROM p2_mutable.docs WHERE id = %s',
                 (doc_id,),
             )
-            cursor.execute('VACUUM p2_mutable.docs')
+            cursor.execute(
+                'VACUUM (INDEX_CLEANUP ON) p2_mutable.docs'
+            )
         if doc_id in {item[0] for item in query_hits(connection)}:
             raise RuntimeError(f'deleted soak document remains visible: {doc_id}')
 

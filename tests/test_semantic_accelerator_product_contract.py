@@ -443,6 +443,11 @@ def test_preload_prioritizes_current_filter_pruning_metadata() -> None:
     assert '&directory.scope_object' in semantic_warm
     assert 'scope_header.gram_filter_offset' in semantic_warm
     assert 'scope_header.gram_filter_size' in semantic_warm
+    assert (
+        'authority_checksum = directory.source_authority_checksum;'
+        in semantic_warm
+    )
+    assert 'ii42_segment_manifest_authority_checksum(' not in semantic_warm
     targeted = generation_warm.index(
         'ii42_am_prewarm_semantic_query_metadata('
     )

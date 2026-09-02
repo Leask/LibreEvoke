@@ -12478,17 +12478,14 @@ ii42_am_prewarm_semantic_query_metadata(
                     (errmsg("ii42 semantic scope object is too large"))
                 );
             }
-            status = ii42_segment_manifest_authority_checksum(
-                manifest,
-                &authority_checksum
-            );
-            if (status != II42_OK)
-            {
-                ereport(
-                    ERROR,
-                    (errmsg("invalid ii42 semantic prewarm authority"))
-                );
-            }
+            /*
+             * The directory loader authenticated this source authority
+             * against the current manifest.  A serving accelerator may
+             * intentionally trail active or sealed L0 work, so its child
+             * objects remain bound to the source manifest rather than the
+             * current manifest.
+             */
+            authority_checksum = directory.source_authority_checksum;
             ii42_segment_pages_read_range(
                 index_relation,
                 &directory.scope_object,

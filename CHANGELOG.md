@@ -110,7 +110,9 @@ This section describes user-visible differences from that baseline.
   force a corpus document-length walk. Maintenance rotates and seals active
   semantic debt before rebuilding an accelerator that already covers the
   manifest, while still allowing refresh across newer ingress after sealed
-  authority advances.
+  authority advances. Preload authenticates structured-filter scope artifacts
+  with the validated accelerator source authority, so a compatible
+  `ready_baseline_delta` remains warm while the current manifest advances.
 - Defined query visibility, semantic completeness, accelerator freshness, and
   shared residency as independent lifecycle progress axes. Committed rows do
   not wait for optional derived state; only semantic completion adds model
