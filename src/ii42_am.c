@@ -1366,7 +1366,10 @@ static void ii42_am_write_convergent_segment_relation(
     uint16 cache_epoch,
     uint16 flags
 );
-static text *ii42_am_try_maintain_index_oid(Oid index_oid);
+static text *ii42_am_try_maintain_index_oid(
+    Oid index_oid,
+    bool release_worker_reservation_for_accelerator
+);
 static void ii42_am_schedule_background_maintenance(
     Relation indexRelation
 );
@@ -41459,7 +41462,7 @@ ii42_maintain_index(PG_FUNCTION_ARGS)
     if (ii42_am_background_policy_active(policy_relation))
     {
         index_close(policy_relation, AccessShareLock);
-        result = ii42_am_try_maintain_index_oid(index_oid);
+        result = ii42_am_try_maintain_index_oid(index_oid, false);
         PG_RETURN_TEXT_P(result);
     }
     index_close(policy_relation, AccessShareLock);
@@ -42016,7 +42019,10 @@ ii42_am_try_accelerator_maintenance_result(
 }
 
 static text *
-ii42_am_try_maintain_index_oid(Oid index_oid)
+ii42_am_try_maintain_index_oid(
+    Oid index_oid,
+    bool release_worker_reservation_for_accelerator
+)
 {
     Relation volatile indexRelation = NULL;
     text *result = NULL;
@@ -42550,7 +42556,15 @@ ii42_am_try_maintain_index_oid(Oid index_oid)
                  * rotate or seal newer L0 ingress. A concurrent root change
                  * makes checked accelerator publication lose safely, while a
                  * separate build lock prevents duplicate full passes.
-                */
+                 * Background discovery also holds a session-level reservation
+                 * on this lock tag across its transaction boundary. Release
+                 * that reservation before the xact lock so another worker can
+                 * enter urgent maintenance without a lock-free gap.
+                 */
+                if (release_worker_reservation_for_accelerator)
+                {
+                    ii42_am_session_maintenance_unlock(index_oid);
+                }
                 ii42_am_maintenance_unlock(index_oid);
                 result = ii42_am_try_accelerator_maintenance_result(
                     index_oid,
@@ -42618,7 +42632,7 @@ ii42_try_maintain_index(PG_FUNCTION_ARGS)
             )
         );
     }
-    result = ii42_am_try_maintain_index_oid(index_oid);
+    result = ii42_am_try_maintain_index_oid(index_oid, false);
     PG_RETURN_TEXT_P(result);
 }
 
@@ -43238,7 +43252,8 @@ ii42_maintain_due(PG_FUNCTION_ARGS)
             text *result;
 
             result = ii42_am_try_maintain_index_oid(
-                candidates[i].index_oid
+                candidates[i].index_oid,
+                false
             );
             if (!ii42_am_maintenance_result_counts(result))
             {
@@ -43840,7 +43855,10 @@ ii42_am_execute_maintenance_candidate(
     {
         return 0;
     }
-    result = ii42_am_try_maintain_index_oid(candidate->index_oid);
+    result = ii42_am_try_maintain_index_oid(
+        candidate->index_oid,
+        true
+    );
     counted = ii42_am_maintenance_result_counts(result);
     deferred_to_reconcile =
         ii42_am_maintenance_result_defers_to_reconcile(result);

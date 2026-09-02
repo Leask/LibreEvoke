@@ -2772,7 +2772,7 @@ def check_c_contract(errors: list[str]) -> None:
         'ii42_am_try_session_maintenance_lock': 3,
         'ii42_am_maintenance_lock_held': 1,
         'ii42_am_maintenance_unlock': 5,
-        'ii42_am_session_maintenance_unlock': 3,
+        'ii42_am_session_maintenance_unlock': 4,
         'ii42_am_lock_append': 6,
         'ii42_am_unlock_append': 8,
         'ii42_am_lock_writer_barrier_oid': 3,

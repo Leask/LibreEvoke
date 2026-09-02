@@ -87,12 +87,13 @@ Action ordering preserves authority rather than forcing every derived object
 to be current. Actionable semantic completion, active-L0 rotation, and a
 pending L0 seal precede an accelerator refresh. Corpus-sized accelerator work
 uses a separate per-index build lock and releases the urgent maintenance lock
-before scanning. Another worker can therefore rotate, seal, complete, compact,
-or fold newer authority while the old compatible accelerator plus delta
-remains queryable. If those actions change the root, checked accelerator
-publication loses the race and abandons its staged pages; a later quiet
-interval retries from the new root. This intentionally prefers bounded
-mutation convergence over completing an optional derived refresh.
+and the worker's cross-transaction discovery reservation before scanning.
+Another worker can therefore rotate, seal, complete, compact, or fold newer
+authority while the old compatible accelerator plus delta remains queryable.
+If those actions change the root, checked accelerator publication loses the
+race and abandons its staged pages; a later quiet interval retries from the new
+root. This intentionally prefers bounded mutation convergence over completing
+an optional derived refresh.
 
 The selector applies urgent state and database-local fairness without creating
 separate per-feature schedulers. Worker hints accelerate discovery; periodic

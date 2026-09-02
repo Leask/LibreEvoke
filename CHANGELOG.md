@@ -136,10 +136,11 @@ This section describes user-visible differences from that baseline.
   accelerator is eligible, so restart warmup and replacement construction do
   not redirect or block foreground semantic queries.
 - Made corpus-sized semantic-accelerator construction release the per-index
-  maintenance lock after taking an independent non-blocking build lock. New
-  L0 ingress can therefore rotate, seal, complete, compact, and fold while the
-  prior compatible baseline and bounded delta remain queryable. A concurrent
-  root change makes checked publication lose safely instead of starving core
+  maintenance lock and the worker's cross-transaction discovery reservation
+  after taking an independent non-blocking build lock. New L0 ingress can
+  therefore rotate, seal, complete, compact, and fold while the prior
+  compatible baseline and bounded delta remain queryable. A concurrent root
+  change makes checked publication lose safely instead of starving core
   convergence. Auto-preload now warms the readable root before merely hinting
   that a stale accelerator should be refreshed, so optional derived work
   cannot leave query metadata cold after restart.

@@ -840,6 +840,10 @@ def test_accelerator_refresh_yields_urgent_maintenance_lock() -> None:
         'ii42_am_maintenance_unlock(index_oid);',
         accelerator_build_lock,
     )
+    reservation_unlock = maintain.index(
+        'ii42_am_session_maintenance_unlock(index_oid);',
+        accelerator_build_lock,
+    )
     accelerator_build = maintain.index(
         'ii42_am_try_accelerator_maintenance_result(',
         maintenance_unlock,
@@ -849,9 +853,16 @@ def test_accelerator_refresh_yields_urgent_maintenance_lock() -> None:
         accelerator_build,
     )
     assert rotate < accelerator_build_lock
-    assert accelerator_build_lock < maintenance_unlock < accelerator_build
+    assert accelerator_build_lock < reservation_unlock < maintenance_unlock
+    assert maintenance_unlock < accelerator_build
     assert accelerator_build < accelerator_unlock
     assert maintain.count('ii42_am_try_accelerator_maintenance_result(') == 1
+    assert 'release_worker_reservation_for_accelerator' in maintain
+    assert (
+        'ii42_am_try_maintain_index_oid(\n'
+        '        candidate->index_oid,\n'
+        '        true'
+    ) in AM
     assert (
         '&cow_result,\n'
         '                false,\n'

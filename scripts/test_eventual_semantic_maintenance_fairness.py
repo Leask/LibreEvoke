@@ -31,6 +31,8 @@ PARALLEL_WORKER_LIMIT = 4
 ACCELERATOR_INDEX_COUNT = 2
 ACCELERATOR_COLD_INDEX = 0
 ACCELERATOR_HOT_INDEX = 1
+ACCELERATOR_BUILD_LOCK_TAG = 0x32534247
+MAINTENANCE_LOCK_TAG = 0x3253424D
 
 
 def parse_args() -> argparse.Namespace:
@@ -203,6 +205,53 @@ def active_accelerator_horizons(
             'phase': phase,
         }
         for pid, backend_xid, backend_xmin, phase in rows
+    ]
+
+
+def active_accelerator_locks(
+    connection: psycopg.Connection[Any],
+    index_oid: int,
+) -> list[dict[str, Any]]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT
+                build.pid,
+                EXISTS (
+                    SELECT 1
+                    FROM pg_locks AS maintenance
+                    WHERE maintenance.locktype = 'advisory'
+                      AND maintenance.database = build.database
+                      AND maintenance.classid = %s::oid
+                      AND maintenance.objid = build.objid
+                      AND maintenance.pid = build.pid
+                      AND maintenance.granted
+                ) AS holds_maintenance_lock
+            FROM pg_locks AS build
+            WHERE build.locktype = 'advisory'
+              AND build.database = (
+                  SELECT oid
+                  FROM pg_database
+                  WHERE datname = current_database()
+              )
+              AND build.classid = %s::oid
+              AND build.objid = %s::oid
+              AND build.granted
+            ORDER BY build.pid
+            """,
+            (
+                MAINTENANCE_LOCK_TAG,
+                ACCELERATOR_BUILD_LOCK_TAG,
+                index_oid,
+            ),
+        )
+        rows = cursor.fetchall()
+    return [
+        {
+            'pid': int(pid),
+            'holds_maintenance_lock': bool(holds_maintenance_lock),
+        }
+        for pid, holds_maintenance_lock in rows
     ]
 
 
@@ -769,6 +818,10 @@ def run_accelerator_fairness_scenario(
     failures: list[str] = []
     observations: dict[str, Any] = {}
     maintenance_horizon_samples: list[dict[str, Any]] = []
+    accelerator_lock_samples: list[dict[str, Any]] = []
+    accelerator_maintenance_probe: str | None = None
+    same_root_ingress_maintenance: str | None = None
+    same_root_progress_while_building = False
 
     configure_worker_limit(connection, SINGLE_WORKER_LIMIT)
     configure_maintenance_budget(connection, '1MB')
@@ -815,8 +868,14 @@ def run_accelerator_fairness_scenario(
         hot_name = names[ACCELERATOR_HOT_INDEX]
         cold_name = names[ACCELERATOR_COLD_INDEX]
         with connection.cursor() as cursor:
-            cursor.execute('SELECT %s::regclass::oid', (hot_name,))
-            hot_oid = int(cursor.fetchone()[0])
+            cursor.execute(
+                'SELECT %s::regclass::oid, %s::regclass::oid',
+                (hot_name, cold_name),
+            )
+            hot_oid, cold_oid = (
+                int(value)
+                for value in cursor.fetchone()
+            )
         hot_completion_before = completion_total(
             blocked_statuses[hot_name]
         )
@@ -873,6 +932,41 @@ def run_accelerator_fairness_scenario(
             maintenance_horizon_samples.extend(
                 active_accelerator_horizons(connection)
             )
+            lock_samples = active_accelerator_locks(
+                connection,
+                cold_oid,
+            )
+            accelerator_lock_samples.extend(lock_samples)
+            if lock_samples and accelerator_maintenance_probe is None:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        'SELECT ii42_index_try_maintain(%s::regclass)',
+                        (cold_name,),
+                    )
+                    accelerator_maintenance_probe = str(
+                        cursor.fetchone()[0]
+                    )
+                    cursor.execute(
+                        f"""
+                        INSERT INTO {
+                            table_name(schema, ACCELERATOR_COLD_INDEX)
+                        } (id, body)
+                        VALUES (
+                            2000000,
+                            'same root ingress during accelerator build'
+                        )
+                        """
+                    )
+                    cursor.execute(
+                        'SELECT ii42_index_try_maintain(%s::regclass)',
+                        (cold_name,),
+                    )
+                    same_root_ingress_maintenance = str(
+                        cursor.fetchone()[0]
+                    )
+                same_root_progress_while_building = bool(
+                    active_accelerator_locks(connection, cold_oid)
+                )
             cold_status = fetch_status(connection, cold_name)
             if semantic_accelerator_ready(cold_status):
                 break
@@ -888,6 +982,38 @@ def run_accelerator_fairness_scenario(
         if not maintenance_horizon_samples:
             failures.append(
                 'accelerator build never exposed a prepare/publish sample'
+            )
+        if not accelerator_lock_samples:
+            failures.append(
+                'accelerator build lock was never observed'
+            )
+        locked_builders = [
+            sample
+            for sample in accelerator_lock_samples
+            if sample['holds_maintenance_lock']
+        ]
+        if locked_builders:
+            failures.append(
+                'accelerator builder retained the root maintenance lock: '
+                + json.dumps(locked_builders, sort_keys=True)
+            )
+        if (
+            accelerator_maintenance_probe is None
+            or 'reason=accelerator_build_busy' not in
+                accelerator_maintenance_probe
+        ):
+            failures.append(
+                'same-root maintenance remained blocked during accelerator '
+                f'build: {accelerator_maintenance_probe}'
+            )
+        if (
+            same_root_ingress_maintenance is None
+            or 'maintained=true' not in same_root_ingress_maintenance
+            or not same_root_progress_while_building
+        ):
+            failures.append(
+                'same-root ingress did not converge while accelerator build '
+                f'remained active: {same_root_ingress_maintenance}'
             )
         unexpected_snapshot_horizons = [
             sample for sample in maintenance_horizon_samples
@@ -936,6 +1062,16 @@ def run_accelerator_fairness_scenario(
                 maintenance_horizon_samples
             ),
             'maintenance_horizon_samples': maintenance_horizon_samples,
+            'accelerator_lock_sample_count': len(
+                accelerator_lock_samples
+            ),
+            'accelerator_lock_samples': accelerator_lock_samples,
+            'accelerator_maintenance_probe':
+                accelerator_maintenance_probe,
+            'same_root_ingress_maintenance':
+                same_root_ingress_maintenance,
+            'same_root_progress_while_building':
+                same_root_progress_while_building,
         }
     finally:
         stop_event.set()
