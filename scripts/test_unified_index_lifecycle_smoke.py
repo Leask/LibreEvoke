@@ -1134,6 +1134,7 @@ def run_eventual_maintenance_until_converged(
             for reason in (
                 'xid_horizon',
                 'lock_busy',
+                'reader_fence_busy',
                 'root_changed',
                 'accelerator_build_busy',
             )
