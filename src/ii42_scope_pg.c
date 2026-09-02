@@ -23,6 +23,7 @@
 #include "ii42_scope_pg.h"
 
 #define II42_SCOPE_SORT_MEMORY_MAX_KB (256 * 1024)
+#define II42_SCOPE_SNAPSHOT_BATCH_DOCUMENTS UINT32_C(256)
 
 typedef struct ii42_scope_pg_column
 {
@@ -116,6 +117,149 @@ ii42_scope_pg_put_value(
     pfree(text_value);
     pfree(output);
     return II42_OK;
+}
+
+static ii42_status
+ii42_scope_pg_collect_document_batch(
+    Relation heap_relation,
+    const ItemPointerData *document_tids,
+    uint32 first_document,
+    uint32 document_count,
+    ii42_scope_pg_column *columns,
+    uint32 column_count,
+    Tuplesortstate *sort,
+    TupleTableSlot *input_slot,
+    TupleTableSlot *heap_slot
+)
+{
+    volatile bool snapshot_pushed = false;
+    ii42_status status = II42_OK;
+    uint32 end_document = (uint32) Min(
+        (uint64) document_count,
+        (uint64) first_document + II42_SCOPE_SNAPSHOT_BATCH_DOCUMENTS
+    );
+
+    PG_TRY();
+    {
+        /*
+         * A current MVCC snapshot protects external TOAST values and rejects
+         * root TIDs whose heap versions are no longer visible. Keeping it to
+         * one bounded batch avoids pinning VACUUM for the corpus-sized scope
+         * transpose.
+         */
+        PushActiveSnapshot(GetLatestSnapshot());
+        snapshot_pushed = true;
+        for (uint32 document = first_document;
+             document < end_document;
+             document++)
+        {
+            ItemPointerData tid;
+
+            if (!ItemPointerIsValid(&document_tids[document]))
+            {
+                continue;
+            }
+            tid = document_tids[document];
+            ExecClearTuple(heap_slot);
+            if (!table_tuple_fetch_row_version(
+                    heap_relation,
+                    &tid,
+                    GetActiveSnapshot(),
+                    heap_slot))
+            {
+                continue;
+            }
+            for (uint32 column = 0; column < column_count; column++)
+            {
+                ii42_scope_pg_column *scope_column = &columns[column];
+                bool is_null;
+                Datum datum = slot_getattr(
+                    heap_slot,
+                    scope_column->serialized.heap_attribute,
+                    &is_null
+                );
+
+                if (is_null)
+                {
+                    continue;
+                }
+                if (scope_column->serialized.element_type_oid == InvalidOid)
+                {
+                    status = ii42_scope_pg_put_value(
+                        sort,
+                        input_slot,
+                        column,
+                        II42_SCOPE_VALUE_SCALAR,
+                        scope_column->output_function,
+                        datum,
+                        document
+                    );
+                }
+                else
+                {
+                    Datum *elements = NULL;
+                    bool *nulls = NULL;
+                    int element_count = 0;
+
+                    deconstruct_array(
+                        DatumGetArrayTypeP(datum),
+                        scope_column->serialized.element_type_oid,
+                        scope_column->element_length,
+                        scope_column->element_by_value,
+                        scope_column->element_alignment,
+                        &elements,
+                        &nulls,
+                        &element_count
+                    );
+                    for (int element = 0;
+                         status == II42_OK && element < element_count;
+                         element++)
+                    {
+                        if (!nulls[element])
+                        {
+                            status = ii42_scope_pg_put_value(
+                                sort,
+                                input_slot,
+                                column,
+                                II42_SCOPE_VALUE_ARRAY_ELEMENT,
+                                scope_column->output_function,
+                                elements[element],
+                                document
+                            );
+                        }
+                    }
+                    if (elements != NULL)
+                    {
+                        pfree(elements);
+                    }
+                    if (nulls != NULL)
+                    {
+                        pfree(nulls);
+                    }
+                }
+                if (status != II42_OK)
+                {
+                    break;
+                }
+            }
+            if (status != II42_OK)
+            {
+                break;
+            }
+            CHECK_FOR_INTERRUPTS();
+        }
+        PopActiveSnapshot();
+        snapshot_pushed = false;
+    }
+    PG_FINALLY();
+    {
+        if (snapshot_pushed)
+        {
+            PopActiveSnapshot();
+        }
+    }
+    PG_END_TRY();
+    return status;
 }
 
 static bool
@@ -415,11 +559,10 @@ ii42_scope_build_for_index(
     );
 
     /*
-     * Scope describes the immutable index generation, not the worker's
-     * transaction snapshot.  Release catalog state before the relation-sized
-     * pass and read each authoritative TID without registering an MVCC
-     * horizon.  Normal query execution still applies heap visibility and SQL
-     * predicate rechecks to returned rows.
+     * Scope describes the immutable index generation, not one worker-wide
+     * transaction snapshot. Release catalog state before the relation-sized
+     * pass, then use bounded snapshots so external TOAST remains valid without
+     * retaining one VACUUM horizon for the complete transpose.
      */
     InvalidateCatalogSnapshot();
     pgstat_report_activity(
@@ -427,105 +570,24 @@ ii42_scope_build_for_index(
         "ii42 maintenance: prepare semantic query accelerator scope"
     );
     heap_slot = table_slot_create(heap_relation, NULL);
-    for (uint32 document = 0; document < document_count; document++)
+    for (uint64 batch_document = 0;
+         batch_document < document_count;
+         batch_document += II42_SCOPE_SNAPSHOT_BATCH_DOCUMENTS)
     {
-        ItemPointerData tid;
-
-        if (!ItemPointerIsValid(&document_tids[document]))
+        status = ii42_scope_pg_collect_document_batch(
+            heap_relation,
+            document_tids,
+            (uint32) batch_document,
+            document_count,
+            columns,
+            column_count,
+            sort,
+            input_slot,
+            heap_slot
+        );
+        if (status != II42_OK)
         {
-            continue;
-        }
-        tid = document_tids[document];
-        ExecClearTuple(heap_slot);
-        if (!table_tuple_fetch_row_version(
-                heap_relation,
-                &tid,
-                SnapshotAny,
-                heap_slot))
-        {
-            /*
-             * A converged root can briefly retain a removed line pointer
-             * until retirement maintenance publishes its successor.  Missing
-             * storage is omitted rather than treated as corrupt authority.
-             */
-            continue;
-        }
-        for (uint32 column = 0; column < column_count; column++)
-        {
-            ii42_scope_pg_column *scope_column = &columns[column];
-            bool is_null;
-            Datum datum = slot_getattr(
-                heap_slot,
-                scope_column->serialized.heap_attribute,
-                &is_null
-            );
-
-            if (is_null)
-            {
-                continue;
-            }
-            if (scope_column->serialized.element_type_oid == InvalidOid)
-            {
-                status = ii42_scope_pg_put_value(
-                    sort,
-                    input_slot,
-                    column,
-                    II42_SCOPE_VALUE_SCALAR,
-                    scope_column->output_function,
-                    datum,
-                    document
-                );
-            }
-            else
-            {
-                Datum *elements = NULL;
-                bool *nulls = NULL;
-                int element_count = 0;
-
-                deconstruct_array(
-                    DatumGetArrayTypeP(datum),
-                    scope_column->serialized.element_type_oid,
-                    scope_column->element_length,
-                    scope_column->element_by_value,
-                    scope_column->element_alignment,
-                    &elements,
-                    &nulls,
-                    &element_count
-                );
-                for (int element = 0;
-                     status == II42_OK && element < element_count;
-                     element++)
-                {
-                    if (!nulls[element])
-                    {
-                        status = ii42_scope_pg_put_value(
-                            sort,
-                            input_slot,
-                            column,
-                            II42_SCOPE_VALUE_ARRAY_ELEMENT,
-                            scope_column->output_function,
-                            elements[element],
-                            document
-                        );
-                    }
-                }
-                if (elements != NULL)
-                {
-                    pfree(elements);
-                }
-                if (nulls != NULL)
-                {
-                    pfree(nulls);
-                }
-            }
-            if (status != II42_OK)
-            {
-                goto cleanup;
-            }
-        }
-        if ((document & UINT32_C(4095)) == 0)
-        {
-            CHECK_FOR_INTERRUPTS();
+            goto cleanup;
         }
     }
 

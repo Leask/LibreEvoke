@@ -332,9 +332,11 @@ def setup_scenario(
                 CREATE TABLE {table} (
                     id bigint PRIMARY KEY,
                     body text NOT NULL,
-                    scope bigint NOT NULL DEFAULT 0
+                    scope text NOT NULL DEFAULT repeat('scope-', 1024)
                 );
-                INSERT INTO {table} VALUES (
+                ALTER TABLE {table}
+                ALTER COLUMN scope SET STORAGE EXTERNAL;
+                INSERT INTO {table} (id, body) VALUES (
                     -1,
                     'semantic fairness baseline {ordinal}'
                 );
@@ -887,20 +889,22 @@ def run_accelerator_fairness_scenario(
             failures.append(
                 'accelerator build never exposed a prepare/publish sample'
             )
-        retained_snapshot_horizons = [
+        unexpected_snapshot_horizons = [
             sample for sample in maintenance_horizon_samples
             if sample['backend_xmin'] is not None
+            and 'accelerator scope' not in sample['phase']
         ]
         retained_prepare_xids = [
             sample for sample in maintenance_horizon_samples
             if 'prepare semantic query accelerator' in sample['phase']
             and sample['backend_xid'] is not None
         ]
-        if retained_snapshot_horizons:
+        if unexpected_snapshot_horizons:
             failures.append(
-                'accelerator maintenance retained a snapshot horizon: '
+                'accelerator maintenance retained an unexpected snapshot '
+                'horizon: '
                 + json.dumps(
-                    retained_snapshot_horizons,
+                    unexpected_snapshot_horizons,
                     sort_keys=True,
                 )
             )

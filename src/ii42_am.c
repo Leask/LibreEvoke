@@ -1339,7 +1339,8 @@ static void ii42_am_attach_page_native_document_lengths(
 static bool ii42_am_prewarm_page_native_document_lengths(
     Relation index_relation,
     const ii42_am_meta_page *meta,
-    const ii42_segment_read_root *root
+    const ii42_segment_read_root *root,
+    bool *loading_out
 );
 static void ii42_am_attach_page_native_document_tid_lookup(
     Relation index_relation,
@@ -2203,6 +2204,7 @@ ii42_am_prewarm_unified_generation(
     bool loading = false;
     bool marker_published = false;
     bool query_metadata_complete = false;
+    bool query_metadata_loading = false;
     bool existing_query_metadata_complete = false;
     bool warm_marker_valid = false;
     bool prefer_semantic_accelerator = false;
@@ -2382,7 +2384,8 @@ ii42_am_prewarm_unified_generation(
                 (void) ii42_am_prewarm_page_native_document_lengths(
                     indexRelation,
                     meta,
-                    &root
+                    &root,
+                    NULL
                 );
             }
             return publish_result == II42_AM_RESIDENT_FOLD_PUBLISH_DONE
@@ -2405,8 +2408,13 @@ query_metadata:
         ii42_am_prewarm_page_native_document_lengths(
             indexRelation,
             meta,
-            &root
+            &root,
+            &query_metadata_loading
         );
+    if (query_metadata_loading)
+    {
+        return II42_AM_AUTO_PRELOAD_BUSY;
+    }
     warm_marker_valid = ii42_am_read_unified_warm_marker(
         indexRelation,
         meta,
@@ -47491,13 +47499,20 @@ static bool
 ii42_am_prewarm_page_native_document_lengths(
     Relation index_relation,
     const ii42_am_meta_page *meta,
-    const ii42_segment_read_root *root
+    const ii42_segment_read_root *root,
+    bool *loading_out
 )
 {
     ii42_segment_query_context context;
     ii42_am_preload_lease lease = {0};
+    bool loading = false;
+    bool resident = false;
     bool ready = false;
 
+    if (loading_out != NULL)
+    {
+        *loading_out = false;
+    }
     if (index_relation == NULL || meta == NULL || root == NULL)
     {
         return false;
@@ -47520,6 +47535,29 @@ ii42_am_prewarm_page_native_document_lengths(
         ready = context.resident_document_lengths != NULL &&
             context.resident_document_length_count ==
                 context.manifest.document_slot_count;
+        if (!ready)
+        {
+            ii42_am_preload_exact_state(
+                index_relation,
+                meta,
+                II42_AM_PRELOAD_DOCUMENT_LENGTHS,
+                &resident,
+                &loading
+            );
+            if (resident)
+            {
+                ii42_am_attach_page_native_document_lengths(
+                    index_relation,
+                    meta,
+                    &context,
+                    false,
+                    &lease
+                );
+                ready = context.resident_document_lengths != NULL &&
+                    context.resident_document_length_count ==
+                        context.manifest.document_slot_count;
+            }
+        }
     }
     PG_FINALLY();
     {
@@ -47527,6 +47565,10 @@ ii42_am_prewarm_page_native_document_lengths(
         ii42_segment_query_context_free(&context);
     }
     PG_END_TRY();
+    if (loading_out != NULL)
+    {
+        *loading_out = loading && !ready;
+    }
     return ready;
 }
 

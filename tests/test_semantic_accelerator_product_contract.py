@@ -1120,7 +1120,7 @@ def test_scope_publication_has_exact_memory_admission() -> None:
         assert required in AM
 
 
-def test_accelerator_build_does_not_retain_an_mvcc_horizon() -> None:
+def test_accelerator_build_bounds_its_mvcc_horizon() -> None:
     accelerator = (
         ROOT / 'src' / 'ii42_am_accelerator.c'
     ).read_text(encoding='utf-8')
@@ -1132,7 +1132,9 @@ def test_accelerator_build_does_not_retain_an_mvcc_horizon() -> None:
         source_start,
     )
     source = accelerator[source_start:source_end]
-    scope_start = SCOPE_PG.index('\nii42_scope_build_for_index(')
+    scope_start = SCOPE_PG.index(
+        '\nii42_scope_pg_collect_document_batch('
+    )
     scope = SCOPE_PG[scope_start:]
 
     assert 'InvalidateCatalogSnapshot();' in source
@@ -1141,8 +1143,15 @@ def test_accelerator_build_does_not_retain_an_mvcc_horizon() -> None:
         in source
     )
     assert 'InvalidateCatalogSnapshot();' in scope
-    assert 'SnapshotAny' in scope
-    assert 'GetActiveSnapshot()' not in scope
+    assert (
+        '#define II42_SCOPE_SNAPSHOT_BATCH_DOCUMENTS UINT32_C(256)'
+        in SCOPE_PG
+    )
+    assert 'PushActiveSnapshot(GetLatestSnapshot());' in scope
+    assert 'GetActiveSnapshot(),' in scope
+    assert 'PopActiveSnapshot();' in scope
+    assert 'volatile bool snapshot_pushed = false;' in scope
+    assert 'SnapshotAny' not in scope
     assert (
         '"ii42 maintenance: prepare semantic query accelerator scope"'
         in scope

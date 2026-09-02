@@ -113,6 +113,13 @@ This section describes user-visible differences from that baseline.
   authority advances. Preload authenticates structured-filter scope artifacts
   with the validated accelerator source authority, so a compatible
   `ready_baseline_delta` remains warm while the current manifest advances.
+  Scope construction reads external TOAST values under 256-document MVCC
+  batches, preventing invalid snapshot-free TOAST access without retaining one
+  corpus-wide VACUUM horizon.
+  Concurrent preload publication now treats document-length metadata as
+  loading rather than incomplete, retries the work hint, and reattaches a
+  publisher that wins the reserve race. It no longer publishes a false
+  `query_metadata_warm=false` marker at that boundary.
 - Defined query visibility, semantic completeness, accelerator freshness, and
   shared residency as independent lifecycle progress axes. Committed rows do
   not wait for optional derived state; only semantic completion adds model
@@ -141,6 +148,10 @@ This section describes user-visible differences from that baseline.
   place only when its COW tail directory proves the exact covered-versus-tail
   classification; ambiguous or non-COW straddles still fail closed. Existing
   qualified roots therefore do not require `REINDEX` for this writer defect.
+- Allowed an existing minor fold whose historical watermark was absorbed into
+  a wider segment to promote in place to a major fold. Promotion merges two
+  already validated fold objects and preserves the COW tail unchanged; new
+  fold coverage still requires a current manifest boundary.
 - Allowed a replacement range that crosses a fold watermark only when every
   affected posting is already covered and therefore omitted from the next
   term record. Any retained tail posting that crosses the watermark still

@@ -4402,11 +4402,6 @@ ii42_term_cow_build_external_neutral_fold_patch(
             break;
         }
     }
-    if (!is_manifest_boundary)
-    {
-        return II42_ERR_FORMAT;
-    }
-
     memset(&builder, 0, sizeof(builder));
     ii42_term_cow_tree_init(&patch);
     builder.old_root = old_root;
@@ -4446,6 +4441,7 @@ ii42_term_cow_build_external_neutral_fold_patch(
          II42_TERM_COW_RECORD_FLAG_NEUTRAL_MINOR_FOLD) != 0 &&
         coverage_sequence == prior_coverage;
     if (record->term_id != term_id ||
+        (!is_manifest_boundary && !promoting_existing_minor) ||
         coverage_sequence < prior_coverage ||
         (coverage_sequence == prior_coverage &&
          !promoting_existing_minor) ||

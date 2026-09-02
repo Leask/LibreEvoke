@@ -122,6 +122,12 @@ Folds are derived from durable posting state. A valid fold and its uncovered
 tail return exactly the same scores as the fragmented representation. Losing a
 fold changes read cost only; it does not require repair.
 
+Compaction can absorb an older per-term fold watermark into a wider segment.
+That stale boundary remains valid only when the COW tail descriptor proves the
+covered-versus-tail split. Promoting an existing minor fold to a major fold
+preserves that authenticated watermark and rewrites no tail extent; advancing
+a fold over new extents still requires a current manifest segment boundary.
+
 The optional HOT_FOLD projection is a volatile residency of the durable fold.
 It follows the same exactness rule.
 
@@ -176,6 +182,12 @@ obsolete preload generations. Large indexes therefore avoid a second
 document-length cold load after every bounded reclaim action without allowing
 diagnostics and query-side root validation to disagree.
 
+If two preload attempts meet at the same manifest, the loser observes the
+document-length projection as loading and retries instead of publishing an
+incomplete unified marker. If publication completes between lookup and reserve,
+the loser reattaches the winning entry. This keeps `query_metadata_warm` stable
+across worker and operator-triggered preload races.
+
 No query or maintenance path allocates a corpus-sized deleted-row bitmap.
 
 ## Build And Repair
@@ -205,9 +217,14 @@ result and score drift is part of the declared approximate profile.
 
 A worker builds the replacement against a pinned immutable manifest without
 changing foreground authority, then swaps the complete artifact atomically.
-The prepare phase holds neither a transaction ID nor an MVCC snapshot horizon.
-The bounded publication phase may assign the short write transaction ID needed
-for the checked root switch, but it does not retain a snapshot horizon.
+Posting and transpose preparation holds neither a transaction ID nor an MVCC
+snapshot horizon. Scope preparation reads indexed `INCLUDE` values under a
+current MVCC snapshot in batches of at most 256 root documents because
+PostgreSQL requires a registered snapshot to fetch external TOAST data. Each
+batch releases that snapshot before the next batch, so the corpus-sized pass
+does not pin one VACUUM horizon. The bounded publication phase may assign the
+short write transaction ID needed for the checked root switch, but it does not
+retain a snapshot horizon.
 It does not require active L0 ingress to stop after sealed authority has moved
 beyond the old baseline. When that authority has no actionable completion debt
 and pending L0 is empty, the worker may publish a newer accelerator while

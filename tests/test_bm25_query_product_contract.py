@@ -324,7 +324,14 @@ def test_unified_warm_marker_reports_query_metadata_readiness() -> None:
     assert '(void) ii42_segment_pages_prewarm_range(' in semantic_prewarm
     assert '*pages_warmed < page_budget' in semantic_prewarm
     assert 'ii42_am_prewarm_page_native_document_lengths(' in prewarm
+    assert 'query_metadata_loading' in prewarm
+    loading_check = prewarm.index('if (query_metadata_loading)')
     marker_read = prewarm.index('ii42_am_read_unified_warm_marker(')
+    assert loading_check < marker_read
+    assert (
+        'return II42_AM_AUTO_PRELOAD_BUSY;'
+        in prewarm[loading_check:marker_read]
+    )
     marker_retire = prewarm.index(
         'ii42_am_preload_retire_exact(',
         marker_read,
@@ -1328,6 +1335,10 @@ def test_query_backends_do_not_build_shared_document_lengths() -> None:
         arguments = call.split(');', 1)[0]
         assert arguments.rsplit(',', 2)[1].strip() == 'false'
     assert '&context,\n            true,' in prewarm
+    assert 'ii42_am_preload_exact_state(' in prewarm
+    assert 'if (resident)' in prewarm
+    assert '&context,\n                    false,' in prewarm
+    assert '*loading_out = loading && !ready;' in prewarm
 
     attach = function_body(
         'ii42_am_attach_page_native_document_lengths',

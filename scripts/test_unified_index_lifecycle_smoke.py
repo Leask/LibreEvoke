@@ -1773,15 +1773,18 @@ def setup_eventual(
         );
         CREATE TABLE p2_eventual.deferred_docs (
             id text PRIMARY KEY,
-            body text NOT NULL
+            body text NOT NULL,
+            scope text NOT NULL DEFAULT repeat('scope-', 1024)
         );
-        INSERT INTO p2_eventual.deferred_docs VALUES
+        ALTER TABLE p2_eventual.deferred_docs
+        ALTER COLUMN scope SET STORAGE EXTERNAL;
+        INSERT INTO p2_eventual.deferred_docs (id, body) VALUES
             ('deferred-base-a', 'database index maintenance'),
             ('deferred-base-b', 'semantic retrieval baseline');
         CREATE INDEX deferred_idx
         ON p2_eventual.deferred_docs
         USING ii42 (body)
-        INCLUDE (id)
+        INCLUDE (id, scope)
         WITH (
             sae = true,
             model_path = {sql_literal(str(model_path))},
@@ -4967,7 +4970,18 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 and eventual_hits[0] == 'eventual-target'
             )
 
-            deferred_initial = eventual_deferred_status(connection)
+            deferred_initial_before_baseline = eventual_deferred_status(
+                connection
+            )
+            (
+                deferred_baseline_phases,
+                deferred_initial,
+            ) = run_eventual_maintenance_until_converged(
+                connection,
+                'p2_eventual.deferred_idx',
+                deferred_initial_before_baseline,
+                require_generation_change=False,
+            )
             deferred_guard_connection = acquire_maintenance_lock(
                 socket_dir,
                 args.port,
@@ -4975,7 +4989,8 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             )
             with connection.cursor() as cursor:
                 cursor.execute(
-                    'INSERT INTO p2_eventual.deferred_docs VALUES (%s, %s)',
+                    'INSERT INTO p2_eventual.deferred_docs '
+                    '(id, body) VALUES (%s, %s)',
                     ('deferred-target', QUERY),
                 )
             deferred_pending = eventual_deferred_status(connection)
@@ -4992,7 +5007,8 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             )
             with connection.cursor() as cursor:
                 cursor.execute(
-                    'INSERT INTO p2_eventual.deferred_docs VALUES (%s, %s)',
+                    'INSERT INTO p2_eventual.deferred_docs '
+                    '(id, body) VALUES (%s, %s)',
                     (
                         'deferred-background',
                         'unrelated archival background record',
@@ -5007,6 +5023,12 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             deferred_hits_before = [
                 doc_id for doc_id, _score in deferred_rows_before
             ]
+            evidence['eventual_deferred_initial_before_baseline'] = (
+                deferred_initial_before_baseline
+            )
+            evidence['eventual_deferred_baseline_phases'] = (
+                deferred_baseline_phases
+            )
             evidence['eventual_deferred_initial'] = deferred_initial
             evidence['eventual_deferred_pending'] = deferred_pending
             evidence['eventual_deferred_preload_result'] = (

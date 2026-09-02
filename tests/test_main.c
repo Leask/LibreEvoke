@@ -10560,6 +10560,17 @@ test_term_cow_external_replace_patch(void)
         &minor_fold_ref,
         sizeof(minor_fold_ref)
     ) == 0);
+
+    /* Later compaction may absorb an inherited fold boundary into a segment. */
+    minor_manifest.segments[1].max_sequence++;
+    minor_manifest.max_sequence++;
+    ASSERT_TRUE(
+        minor_manifest.segments[0].max_sequence !=
+            minor_record.neutral_minor_fold_coverage &&
+        minor_manifest.segments[1].max_sequence !=
+            minor_record.neutral_minor_fold_coverage
+    );
+    ASSERT_STATUS_OK(ii42_segment_manifest_validate(&minor_manifest));
     free(fold_states);
     fold_states = NULL;
     free(materialized_frequencies);

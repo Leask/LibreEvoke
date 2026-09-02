@@ -135,7 +135,9 @@ The fairness gate drains both axes separately: semantic/L0 debt must reach
 zero first, and every admitted semantic accelerator must then advance from a
 compatible baseline-delta state to a current baseline. This prevents an early
 correctness pass from hiding a permanently stale performance path. Accelerator
-prepare samples may hold neither `backend_xid` nor `backend_xmin`; the atomic
+prepare samples may not hold `backend_xid`. Posting and transpose phases may
+not hold `backend_xmin`; scope extraction may expose it only for the bounded
+256-document MVCC batches needed to read external TOAST values. The atomic
 publication may briefly assign a write XID but must not hold `backend_xmin`.
 
 Release qualification repeats the convergent lifecycle and concurrent-reader
