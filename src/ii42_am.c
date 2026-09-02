@@ -42550,20 +42550,14 @@ ii42_am_try_maintain_index_oid(Oid index_oid)
                  * rotate or seal newer L0 ingress. A concurrent root change
                  * makes checked accelerator publication lose safely, while a
                  * separate build lock prevents duplicate full passes.
-                 */
+                */
                 ii42_am_maintenance_unlock(index_oid);
-                PG_TRY();
-                {
-                    result = ii42_am_try_accelerator_maintenance_result(
-                        index_oid,
-                        indexRelation
-                    );
-                }
-                PG_FINALLY();
-                {
-                    ii42_am_accelerator_build_unlock(index_oid);
-                }
-                PG_END_TRY();
+                result = ii42_am_try_accelerator_maintenance_result(
+                    index_oid,
+                    indexRelation
+                );
+                /* Transaction abort releases this xact lock on ERROR. */
+                ii42_am_accelerator_build_unlock(index_oid);
                 if (result != NULL)
                 {
                     goto maintenance_selected;

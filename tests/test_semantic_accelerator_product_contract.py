@@ -860,8 +860,8 @@ def test_accelerator_refresh_yields_urgent_maintenance_lock() -> None:
     ) in publish
     assert (
         'ii42_am_try_accelerator_maintenance_result(\n'
-        '                        index_oid,\n'
-        '                        indexRelation'
+        '                    index_oid,\n'
+        '                    indexRelation'
     ) in maintain[rotate:]
     assert (
         publish.count(
