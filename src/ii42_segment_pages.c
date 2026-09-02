@@ -10908,6 +10908,84 @@ ii42_segment_pages_load_semantic_accelerator_summary(
 }
 
 bool
+ii42_segment_pages_semantic_accelerator_compatible(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    ii42_semantic_accelerator_directory_summary *summary_out
+)
+{
+    ii42_semantic_accelerator_directory_summary summary;
+    ii42_scope_header scope_header;
+    uint8 scope_bytes[II42_SCOPE_HEADER_SIZE];
+    ii42_status status;
+    bool has_scope_columns;
+    bool has_scope;
+
+    if (index_relation == NULL || root == NULL || manifest == NULL)
+    {
+        return false;
+    }
+    memset(&summary, 0, sizeof(summary));
+    status = ii42_segment_pages_try_load_semantic_accelerator_summary(
+        index_relation,
+        root,
+        manifest,
+        &summary
+    );
+    if (status != II42_OK ||
+        !ii42_semantic_accelerator_directory_summary_is_current(&summary) ||
+        !ii42_semantic_accelerator_directory_summary_has_complete_forward(
+            &summary) ||
+        summary.document_count == 0 ||
+        summary.document_count > manifest->document_slot_count ||
+        summary.vocab_size > manifest->vocab_size)
+    {
+        return false;
+    }
+    has_scope_columns = index_relation->rd_index->indnatts >
+        index_relation->rd_index->indnkeyatts;
+    has_scope =
+        ii42_semantic_accelerator_directory_summary_has_scope(&summary);
+    if (has_scope_columns != has_scope)
+    {
+        return false;
+    }
+    if (has_scope)
+    {
+        if (summary.scope_object.object_bytes < sizeof(scope_bytes))
+        {
+            return false;
+        }
+        ii42_segment_pages_read_range(
+            index_relation,
+            &summary.scope_object,
+            0,
+            sizeof(scope_bytes),
+            scope_bytes
+        );
+        status = ii42_scope_header_deserialize(
+            scope_bytes,
+            sizeof(scope_bytes),
+            (Size) summary.scope_object.object_bytes,
+            summary.source_authority_checksum,
+            &scope_header
+        );
+        if (status != II42_OK ||
+            !ii42_scope_header_is_current(&scope_header) ||
+            scope_header.document_count != summary.document_count)
+        {
+            return false;
+        }
+    }
+    if (summary_out != NULL)
+    {
+        *summary_out = summary;
+    }
+    return true;
+}
+
+bool
 ii42_segment_pages_open_semantic_accelerator_scope(
     Relation index_relation,
     const ii42_segment_query_context *context,
@@ -10929,7 +11007,7 @@ ii42_segment_pages_open_semantic_accelerator_scope(
     {
         ereport(ERROR, (errmsg("invalid ii42 scope-posting open")));
     }
-    if (!context->semantic_accelerator_format_current ||
+    if (!context->semantic_accelerator_compatible ||
         !ii42_segment_manifest_semantic_accelerator_eligible(
             &context->root,
             &context->manifest))
@@ -11071,7 +11149,7 @@ ii42_segment_pages_load_semantic_accelerator_tid_lookup(
     *bytes_out = NULL;
     *size_out = 0;
     memset(view_out, 0, sizeof(*view_out));
-    if (!context->semantic_accelerator_format_current ||
+    if (!context->semantic_accelerator_compatible ||
         !ii42_segment_manifest_semantic_accelerator_published(
             &context->root,
             &context->manifest))
@@ -15429,7 +15507,6 @@ ii42_segment_pages_load_query_context(
 )
 {
     ii42_segment_query_context context;
-    ii42_semantic_accelerator_directory_summary accelerator_summary;
     ii42_status status;
 
     if (index_relation == NULL || root == NULL || context_out == NULL)
@@ -15489,23 +15566,13 @@ ii42_segment_pages_load_query_context(
                 ))
             );
         }
-        if ((context.manifest.flags &
-             II42_SEGMENT_MANIFEST_FLAG_SEMANTIC_ACCELERATOR) != 0)
-        {
-            memset(&accelerator_summary, 0, sizeof(accelerator_summary));
-            status =
-                ii42_segment_pages_try_load_semantic_accelerator_summary(
-                    index_relation,
-                    root,
-                    &context.manifest,
-                    &accelerator_summary
-                );
-            context.semantic_accelerator_format_current =
-                status == II42_OK &&
-                ii42_semantic_accelerator_directory_summary_format_is_current(
-                    &accelerator_summary
-                );
-        }
+        context.semantic_accelerator_compatible =
+            ii42_segment_pages_semantic_accelerator_compatible(
+                index_relation,
+                root,
+                &context.manifest,
+                NULL
+            );
         context.page_validation_cache = palloc0(
             sizeof(*context.page_validation_cache)
         );

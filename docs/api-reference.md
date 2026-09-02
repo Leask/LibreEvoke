@@ -241,8 +241,16 @@ ii42_index_details(index_name regclass) RETURNS TABLE (
   serving semantic accelerator or a current exact-root resident fold. A
   serving accelerator may report `state=ready_baseline_delta` and
   `baseline_current=false`: the immutable baseline remains authoritative while
-  the bounded linked-L0 overlay supplies newer changes. This is an expected
-  online state, not a fallback or an invalid accelerator. It becomes
+  bounded overfetch and current-row validation reject stale candidates. Newer
+  rows may be temporarily omitted under the declared approximate profile. This
+  is an expected online state, not a fallback or an invalid accelerator, and it
+  has no maximum serving age. Small debt is still scheduled periodically by
+  `ii42.maintenance_low_debt_interval_ms`; record and byte high-water marks
+  bypass that interval. Status exposes `periodic_refresh_eligible` separately
+  from immediate `refresh_due`. Failed publication or a concurrent builder is
+  retried no sooner than `ii42.maintenance_timer_interval_ms`; that internal
+  cooldown applies only to accelerator construction and never invalidates the
+  serving baseline. It becomes
   `state=ready` and `baseline_current=true` after sealing and derived
   publication catch up. A compatible manifest seal does not clear
   `query_metadata_warm`; that marker follows the unchanged accelerator

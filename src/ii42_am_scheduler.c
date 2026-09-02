@@ -16,7 +16,7 @@
 #include "ii42_core.h"
 
 #define II42_AM_SCHEDULER_MAGIC UINT32_C(0x53433249)
-#define II42_AM_SCHEDULER_VERSION 1
+#define II42_AM_SCHEDULER_VERSION 3
 #define II42_AM_WORK_HINT_CAPACITY 4096
 #define II42_AM_RECONCILE_DB_CAPACITY 256
 #define II42_AM_SEMANTIC_TELEMETRY_CAPACITY 1024
@@ -35,6 +35,8 @@ typedef struct ii42_am_scheduler_work_hint
     Oid index_oid;
     uint8 flags;
     uint64 sequence;
+    TimestampTz maintenance_first_marked_at;
+    TimestampTz accelerator_retry_after;
 } ii42_am_scheduler_work_hint;
 
 typedef struct ii42_am_scheduler_reconcile_db
@@ -279,6 +281,7 @@ void
 ii42_am_scheduler_work_hint_mark(Oid index_oid, uint8 flags)
 {
     ii42_am_scheduler_work_hint *hint = NULL;
+    bool maintenance_was_pending = false;
     uint64 sequence;
     uint64 key;
     uint32 start_slot;
@@ -340,6 +343,8 @@ ii42_am_scheduler_work_hint_mark(Oid index_oid, uint8 flags)
     }
     else
     {
+        maintenance_was_pending =
+            (hint->flags & II42_AM_WORK_HINT_MAINTENANCE) != 0;
         sequence = ii42_scheduler->work_hint_sequence;
         sequence = sequence == UINT64_MAX ? 1 : sequence + 1;
         ii42_scheduler->work_hint_sequence = sequence;
@@ -352,8 +357,15 @@ ii42_am_scheduler_work_hint_mark(Oid index_oid, uint8 flags)
             hint->database_oid = MyDatabaseId;
             hint->index_oid = index_oid;
             hint->flags = flags;
+            hint->maintenance_first_marked_at = 0;
+            hint->accelerator_retry_after = 0;
         }
         hint->sequence = sequence;
+        if ((flags & II42_AM_WORK_HINT_MAINTENANCE) != 0 &&
+            !maintenance_was_pending)
+        {
+            hint->maintenance_first_marked_at = GetCurrentTimestamp();
+        }
     }
     LWLockRelease(ii42_scheduler_lock);
     if (request_reconcile)
@@ -400,6 +412,11 @@ ii42_am_scheduler_work_hint_consume(uint8 flag, size_t *count_out)
         }
         oids[count++] = hint->index_oid;
         hint->flags &= (uint8) ~flag;
+        if (flag == II42_AM_WORK_HINT_MAINTENANCE)
+        {
+            hint->maintenance_first_marked_at = 0;
+            hint->accelerator_retry_after = 0;
+        }
         if (hint->flags == 0)
         {
             hint->database_oid = InvalidOid;
@@ -478,6 +495,10 @@ ii42_am_scheduler_work_hint_snapshot(uint8 flag, size_t *count_out)
         }
         tokens[count].index_oid = hint->index_oid;
         tokens[count].sequence = hint->sequence;
+        tokens[count].maintenance_first_marked_at =
+            hint->maintenance_first_marked_at;
+        tokens[count].accelerator_retry_after =
+            hint->accelerator_retry_after;
         count++;
     }
     LWLockRelease(ii42_scheduler_lock);
@@ -629,6 +650,11 @@ ii42_am_scheduler_work_hint_clear_if_unchanged(
             break;
         }
         hint->flags &= (uint8) ~flag;
+        if (flag == II42_AM_WORK_HINT_MAINTENANCE)
+        {
+            hint->maintenance_first_marked_at = 0;
+            hint->accelerator_retry_after = 0;
+        }
         if (hint->flags == 0)
         {
             hint->database_oid = InvalidOid;
@@ -661,6 +687,199 @@ ii42_am_scheduler_work_hint_clear_if_unchanged(
         }
     }
     LWLockRelease(ii42_scheduler_lock);
+}
+
+void
+ii42_am_scheduler_work_hint_reset_age(Oid index_oid, uint8 flag)
+{
+    uint64 key;
+    uint32 start_slot;
+
+    if (!ii42_am_scheduler_available() ||
+        !OidIsValid(index_oid) || flag != II42_AM_WORK_HINT_MAINTENANCE)
+    {
+        return;
+    }
+
+    key = ((uint64) MyDatabaseId << 32) ^ (uint64) index_oid;
+    key ^= key >> 33;
+    key *= UINT64_C(0xff51afd7ed558ccd);
+    key ^= key >> 33;
+    start_slot = (uint32) (key % II42_AM_WORK_HINT_CAPACITY);
+
+    LWLockAcquire(ii42_scheduler_lock, LW_EXCLUSIVE);
+    for (uint32 probe = 0;
+         probe < II42_AM_WORK_HINT_CAPACITY;
+         probe++)
+    {
+        uint32 slot =
+            (start_slot + probe) % II42_AM_WORK_HINT_CAPACITY;
+        ii42_am_scheduler_work_hint *hint =
+            &ii42_scheduler->work_hints[slot];
+
+        if (hint->flags == 0 && hint->sequence == 0)
+        {
+            break;
+        }
+        if (hint->database_oid != MyDatabaseId ||
+            hint->index_oid != index_oid)
+        {
+            continue;
+        }
+        if ((hint->flags & flag) != 0)
+        {
+            hint->maintenance_first_marked_at = GetCurrentTimestamp();
+        }
+        break;
+    }
+    LWLockRelease(ii42_scheduler_lock);
+}
+
+void
+ii42_am_scheduler_work_hint_allow_accelerator_now(Oid index_oid)
+{
+    uint64 key;
+    uint32 start_slot;
+
+    if (!ii42_am_scheduler_available() || !OidIsValid(index_oid))
+    {
+        return;
+    }
+
+    key = ((uint64) MyDatabaseId << 32) ^ (uint64) index_oid;
+    key ^= key >> 33;
+    key *= UINT64_C(0xff51afd7ed558ccd);
+    key ^= key >> 33;
+    start_slot = (uint32) (key % II42_AM_WORK_HINT_CAPACITY);
+
+    LWLockAcquire(ii42_scheduler_lock, LW_EXCLUSIVE);
+    for (uint32 probe = 0;
+         probe < II42_AM_WORK_HINT_CAPACITY;
+         probe++)
+    {
+        uint32 slot =
+            (start_slot + probe) % II42_AM_WORK_HINT_CAPACITY;
+        ii42_am_scheduler_work_hint *hint =
+            &ii42_scheduler->work_hints[slot];
+
+        if (hint->flags == 0 && hint->sequence == 0)
+        {
+            break;
+        }
+        if (hint->database_oid != MyDatabaseId ||
+            hint->index_oid != index_oid)
+        {
+            continue;
+        }
+        hint->accelerator_retry_after = 0;
+        break;
+    }
+    LWLockRelease(ii42_scheduler_lock);
+}
+
+void
+ii42_am_scheduler_work_hint_defer_accelerator(
+    Oid index_oid,
+    int retry_interval_ms
+)
+{
+    ii42_am_scheduler_work_hint *hint = NULL;
+    TimestampTz now;
+    TimestampTz retry_after;
+    uint64 sequence;
+    uint64 key;
+    uint32 start_slot;
+    uint32 tombstone_slot = II42_AM_WORK_HINT_CAPACITY;
+    bool request_reconcile = false;
+
+    if (!ii42_am_scheduler_available() || !OidIsValid(index_oid))
+    {
+        return;
+    }
+    retry_interval_ms = Max(retry_interval_ms, 1);
+    now = GetCurrentTimestamp();
+    retry_after = PG_INT64_MAX - now <
+        (int64) retry_interval_ms * INT64_C(1000)
+        ? PG_INT64_MAX
+        : now + (int64) retry_interval_ms * INT64_C(1000);
+
+    LWLockAcquire(ii42_scheduler_lock, LW_EXCLUSIVE);
+    key = ((uint64) MyDatabaseId << 32) ^ (uint64) index_oid;
+    key ^= key >> 33;
+    key *= UINT64_C(0xff51afd7ed558ccd);
+    key ^= key >> 33;
+    start_slot = (uint32) (key % II42_AM_WORK_HINT_CAPACITY);
+    for (uint32 probe = 0;
+         probe < II42_AM_WORK_HINT_CAPACITY;
+         probe++)
+    {
+        uint32 slot =
+            (start_slot + probe) % II42_AM_WORK_HINT_CAPACITY;
+        ii42_am_scheduler_work_hint *candidate =
+            &ii42_scheduler->work_hints[slot];
+
+        if (candidate->flags != 0)
+        {
+            if (candidate->database_oid == MyDatabaseId &&
+                candidate->index_oid == index_oid)
+            {
+                hint = candidate;
+                break;
+            }
+            continue;
+        }
+        if (candidate->sequence == UINT64_MAX)
+        {
+            if (tombstone_slot == II42_AM_WORK_HINT_CAPACITY)
+            {
+                tombstone_slot = slot;
+            }
+            continue;
+        }
+        hint = tombstone_slot == II42_AM_WORK_HINT_CAPACITY
+            ? candidate
+            : &ii42_scheduler->work_hints[tombstone_slot];
+        break;
+    }
+    if (hint == NULL && tombstone_slot != II42_AM_WORK_HINT_CAPACITY)
+    {
+        hint = &ii42_scheduler->work_hints[tombstone_slot];
+    }
+    if (hint == NULL)
+    {
+        ii42_scheduler->work_hint_overflows++;
+        request_reconcile = true;
+    }
+    else
+    {
+        if (hint->flags == 0)
+        {
+            sequence = ii42_scheduler->work_hint_sequence;
+            sequence = sequence == UINT64_MAX ? 1 : sequence + 1;
+            ii42_scheduler->work_hint_sequence = sequence;
+            hint->database_oid = MyDatabaseId;
+            hint->index_oid = index_oid;
+            hint->flags = II42_AM_WORK_HINT_MAINTENANCE;
+            hint->sequence = sequence;
+            hint->maintenance_first_marked_at = now;
+        }
+        else
+        {
+            hint->flags |= II42_AM_WORK_HINT_MAINTENANCE;
+            if (hint->maintenance_first_marked_at == 0)
+            {
+                hint->maintenance_first_marked_at = now;
+            }
+        }
+        hint->accelerator_retry_after = retry_after;
+    }
+    LWLockRelease(ii42_scheduler_lock);
+    if (request_reconcile)
+    {
+        ii42_am_scheduler_request_catalog_reconcile(
+            II42_AM_WORK_HINT_MAINTENANCE
+        );
+    }
 }
 
 static ii42_am_scheduler_reconcile_db *

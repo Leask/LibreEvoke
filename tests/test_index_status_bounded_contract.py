@@ -111,6 +111,31 @@ def test_bounded_reader_reports_missing_accelerator_as_absent() -> None:
     assert 'accelerator_state = "absent";' in readiness
 
 
+def test_status_reports_periodic_accelerator_refresh_debt() -> None:
+    readiness = c_function(
+        'ii42_am_convergent_generation_readiness_datum',
+        'ii42_am_convergent_generation_audit_datum',
+    )
+    audit = c_function(
+        'ii42_am_convergent_generation_audit_datum',
+        'ii42_am_generation_audit_datum',
+    )
+
+    for status_reader in (readiness, audit):
+        assert 'ii42_am_convergent_accelerator_refresh_state(' in (
+            status_reader
+        )
+        assert '"compatible\\\":%s' in status_reader
+        assert '"refresh_delta_records\\\":' in status_reader
+        assert '"refresh_delta_bytes\\\":' in status_reader
+        assert '"refresh_record_threshold\\\":' in status_reader
+        assert '"refresh_byte_threshold\\\":' in status_reader
+        assert '"refresh_max_age_ms\\\":null' in status_reader
+        assert '"refresh_due\\\":%s' in status_reader
+        assert '"periodic_refresh_eligible\\\":%s' in status_reader
+        assert '"periodic_refresh_interval_ms\\\":%d' in status_reader
+
+
 def test_deep_audit_retains_complete_storage_validation() -> None:
     audit = c_function(
         'ii42_am_convergent_generation_audit_datum',

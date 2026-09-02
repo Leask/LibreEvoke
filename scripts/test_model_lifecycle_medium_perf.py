@@ -634,11 +634,18 @@ def maintain_until_converged(
             psql_bin,
             socket_dir,
             port,
+            "SET ii42.test_convergent_l0_rotation_records = '1';\n"
             "SELECT ii42_index_maintain("
-            "'medium.docs_body_idx'::regclass);",
+            "'medium.docs_body_idx'::regclass);\n"
+            'RESET ii42.test_convergent_l0_rotation_records;',
         )
         actions.append(action)
-        if 'reason=lock_busy' in action or 'reason=xid_horizon' in action:
+        if (
+            'reason=lock_busy' in action
+            or 'reason=xid_horizon' in action
+            or 'reason=accelerator_build_busy' in action
+            or 'reason=accelerator_root_checkpoint' in action
+        ):
             time.sleep(0.05)
         else:
             time.sleep(0.01)

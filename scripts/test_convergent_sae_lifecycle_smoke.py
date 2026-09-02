@@ -151,6 +151,9 @@ def configure_cluster(
         handle.write(
             "ii42.maintenance_timer_interval_ms = '3600000ms'\n"
         )
+        handle.write(
+            "ii42.maintenance_low_debt_interval_ms = '1000ms'\n"
+        )
         handle.write("listen_addresses = ''\n")
         handle.write(
             f"unix_socket_directories = '{quote_config(socket_dir)}'\n"
@@ -346,6 +349,20 @@ def wait_for_worker_limit(
                 f'expected={expected}, observed={observed}'
             )
         time.sleep(0.01)
+
+
+def configure_maintenance_worker_limit(
+    connection: psycopg.Connection[Any],
+    value: int,
+) -> None:
+    if value < 0:
+        raise AssertionError(f'invalid maintenance worker limit: {value}')
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f'ALTER SYSTEM SET ii42.maintenance_worker_limit = {value}'
+        )
+        cursor.execute('SELECT pg_reload_conf()')
+    wait_for_worker_limit(connection, value)
 
 
 def run_failed_touch_retry_audit(
@@ -593,27 +610,39 @@ def fetch_tid_filtered_hits(
     allowed_tids: list[str],
     *,
     limit: int = 100,
+    exact: bool = False,
 ) -> list[tuple[int, float]]:
     with connection.cursor() as cursor:
-        cursor.execute(
-            """
-            SELECT source.id, hit.score::float8
-            FROM ii42_query(
-                'convergent_sae.docs_idx'::regclass,
-                %s,
-                %s::tid[],
-                %s
-            ) AS hit
-            JOIN convergent_sae.docs AS source
-              ON source.ctid = hit.ctid
-            ORDER BY hit.score DESC, source.id
-            """,
-            (query, allowed_tids, limit),
-        )
-        return [
-            (int(row[0]), float(row[1]))
-            for row in cursor.fetchall()
-        ]
+        if exact:
+            cursor.execute(
+                "SELECT pg_catalog.set_config("
+                "'ii42.test_disable_semantic_accelerator', 'on', false)"
+            )
+        try:
+            cursor.execute(
+                """
+                SELECT source.id, hit.score::float8
+                FROM ii42_query(
+                    'convergent_sae.docs_idx'::regclass,
+                    %s,
+                    %s::tid[],
+                    %s
+                ) AS hit
+                JOIN convergent_sae.docs AS source
+                  ON source.ctid = hit.ctid
+                ORDER BY hit.score DESC, source.id
+                """,
+                (query, allowed_tids, limit),
+            )
+            return [
+                (int(row[0]), float(row[1]))
+                for row in cursor.fetchall()
+            ]
+        finally:
+            if exact:
+                cursor.execute(
+                    'RESET ii42.test_disable_semantic_accelerator'
+                )
 
 
 def fetch_structured_filtered_hits(
@@ -1390,7 +1419,12 @@ def maintain_until_converged(
                 'status': fetch_status(connection, index_name),
             }
         )
-        if 'reason=lock_busy' in result or 'reason=xid_horizon' in result:
+        if (
+            'reason=lock_busy' in result
+            or 'reason=xid_horizon' in result
+            or 'reason=accelerator_build_busy' in result
+            or 'reason=accelerator_root_checkpoint' in result
+        ):
             time.sleep(0.05)
         else:
             time.sleep(0.01)
@@ -1415,6 +1449,63 @@ def maintain_once(
     if row is None:
         raise AssertionError('maintenance returned no result')
     return str(row[0])
+
+
+def maintain_due_once(
+    connection: psycopg.Connection[Any],
+    index_name: str = 'convergent_sae.docs_idx',
+) -> str | None:
+    with connection.cursor() as cursor:
+        cursor.execute('SELECT %s::regclass::oid', (index_name,))
+        target_row = cursor.fetchone()
+        if target_row is None:
+            raise AssertionError('maintenance target returned no OID')
+        target_oid = int(target_row[0])
+        cursor.execute(
+            'SELECT index_oid::oid, result '
+            'FROM ii42_index_maintain_due(256)'
+        )
+        rows = cursor.fetchall()
+    connection.commit()
+    for index_oid, result in rows:
+        if int(index_oid) == target_oid:
+            return str(result)
+    return None
+
+
+def maintain_due_until_accelerator_published_with_semantic_debt(
+    connection: psycopg.Connection[Any],
+    *,
+    max_rounds: int = 24,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    initial_status = fetch_status(connection)
+    initial_source_manifest = int(
+        initial_status['generation']['semantic_accelerator'][
+            'source_manifest_id'
+        ]
+    )
+    phases: list[dict[str, Any]] = []
+
+    for _ in range(max_rounds):
+        result = maintain_due_once(connection)
+        status = fetch_status(connection)
+        completion = semantic_completion(status)
+        accelerator = status['generation']['semantic_accelerator']
+        phases.append({'result': result, 'status': status})
+        if (
+            result is not None
+            and 'reason=semantic_accelerator_published' in result
+            and int(accelerator['source_manifest_id'])
+                > initial_source_manifest
+            and int(completion['pending']) > 0
+        ):
+            return phases, status
+        time.sleep(0.01)
+
+    raise AssertionError(
+        'background accelerator refresh was starved by semantic debt: '
+        f'{phases}'
+    )
 
 
 def prepare_sealed_semantic_debt(
@@ -1485,6 +1576,47 @@ def configure_maintenance_budget(
     raise AssertionError(
         'maintenance budget did not reload: '
         f'expected={value}, observed={row}'
+    )
+
+
+def configure_test_l0_rotation_records(
+    connection: psycopg.Connection[Any],
+    value: int | None,
+) -> str:
+    with connection.cursor() as cursor:
+        if value is None:
+            cursor.execute(
+                'ALTER SYSTEM RESET '
+                'ii42.test_convergent_l0_rotation_records'
+            )
+        else:
+            cursor.execute(
+                'ALTER SYSTEM SET '
+                'ii42.test_convergent_l0_rotation_records '
+                f'= {sql_literal(str(value))}'
+            )
+        cursor.execute('SELECT pg_reload_conf()')
+        if cursor.fetchone() != (True,):
+            raise AssertionError(
+                'PostgreSQL did not reload the convergent-L0 test threshold'
+            )
+        cursor.execute('RESET ii42.test_convergent_l0_rotation_records')
+
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT current_setting("
+                "'ii42.test_convergent_l0_rotation_records', true)"
+            )
+            row = cursor.fetchone()
+        current = '' if row is None or row[0] is None else str(row[0])
+        if (value is None and current == '') or current == str(value):
+            return current
+        time.sleep(0.05)
+    raise AssertionError(
+        'convergent-L0 test threshold did not reload: '
+        f'expected={value}, observed={current}'
     )
 
 
@@ -3784,6 +3916,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         gates['included_scope_filters_use_same_root_postings'] = True
         gates['structured_filters_reject_unsafe_or_ambiguous_shapes'] = True
 
+        configure_test_l0_rotation_records(connection, 1)
         consistency_contract = run_consistency_contract_audit(
             connection,
             model_path,
@@ -4084,7 +4217,11 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             )
         gates['semantic_accelerator_can_seed_exact_bmp'] = True
 
+        configure_test_l0_rotation_records(connection, None)
+        configure_maintenance_worker_limit(connection, 0)
         maintenance_guard = acquire_maintenance_lock(socket_dir, port)
+        release_maintenance_lock(maintenance_guard)
+        maintenance_guard = None
         with connection.cursor() as cursor:
             cursor.execute(
                 'INSERT INTO convergent_sae.docs (id, body) VALUES (4, %s)',
@@ -4098,43 +4235,61 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         if not (
             insert_accelerator_state['present'] is True
             and insert_accelerator_state['eligible'] is True
+            and insert_accelerator_state['compatible'] is True
             and insert_accelerator_state['state'] == 'ready_baseline_delta'
             and insert_accelerator_state['baseline_current'] is False
             and int(insert_accelerator_state['baseline_sequence']) > 0
+            and int(insert_accelerator_state['refresh_delta_records']) == 0
+            and int(insert_accelerator_state['refresh_delta_bytes']) == 0
+            and insert_accelerator_state['refresh_max_age_ms'] is None
+            and insert_accelerator_state['refresh_due'] is False
+            and insert_accelerator_state[
+                'periodic_refresh_eligible'
+            ] is False
+            and int(
+                insert_accelerator_state[
+                    'periodic_refresh_interval_ms'
+                ]
+            ) == 1000
         ):
             raise AssertionError(
                 'semantic accelerator did not retain its baseline for L0: '
                 f'{insert_accelerator_state}'
             )
-        insert_overlay_hits = fetch_hits(
+        insert_stale_hits = fetch_hits(
             connection,
             INITIAL_ROWS[0][1],
         )
-        insert_overlay_trace = fetch_query_trace(connection)
+        insert_stale_trace = fetch_query_trace(connection)
         if not (
-            insert_overlay_trace['accelerator_query_path'] is True
-            and insert_overlay_trace['accelerator_delta_overlay'] is True
+            insert_stale_trace['accelerator_query_path'] is True
+            and insert_stale_trace['accelerator_stale_baseline'] is True
             and int(
-                insert_overlay_trace['accelerator_baseline_sequence']
+                insert_stale_trace['accelerator_baseline_sequence']
             ) == int(insert_accelerator_state['baseline_sequence'])
             and int(
-                insert_overlay_trace[
+                insert_stale_trace[
                     'accelerator_baseline_document_slots'
                 ]
             ) == len(INITIAL_ROWS)
         ):
             raise AssertionError(
-                'semantic accelerator did not merge the linked-L0 overlay: '
-                f'{insert_overlay_trace}'
+                'semantic accelerator did not retain the stale baseline: '
+                f'{insert_stale_trace}'
             )
-        score_for_id(insert_overlay_hits, 4)
-        insert_immediate_hits = fetch_hits(connection, INSERT_TEXT)
+        score_for_id(insert_stale_hits, 1)
+        insert_immediate_hits = fetch_hits(
+            connection,
+            INSERT_TEXT,
+            exact=True,
+        )
         insert_immediate_score = score_for_id(insert_immediate_hits, 4)
         insert_filtered_hits = fetch_structured_filtered_hits(
             connection,
             INSERT_TEXT,
             {'categories': {'overlap': ['general']}},
             limit=1,
+            exact=True,
         )
         score_for_id(insert_filtered_hits, 4)
         insert_l0_bmp_probe = fetch_page_native_exactness_probe(
@@ -4152,20 +4307,34 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             insert_l0_fallback_probe,
             'linked-L0 exact BMP',
         )
-        gates['semantic_accelerator_mutation_uses_delta_overlay'] = True
+        stale_noop_results = [maintain_once(connection) for _ in range(4)]
+        stale_noop_status = fetch_status(connection)
+        stale_noop_accelerator = stale_noop_status['generation'][
+            'semantic_accelerator'
+        ]
+        if not (
+            all('reason=no_pending' in result for result in stale_noop_results)
+            and int(
+                stale_noop_status['generation']['delta']['active']['records']
+            ) == 1
+            and int(
+                stale_noop_accelerator['baseline_sequence']
+            ) == int(insert_accelerator_state['baseline_sequence'])
+            and stale_noop_accelerator['refresh_due'] is False
+            and stale_noop_accelerator['refresh_max_age_ms'] is None
+        ):
+            raise AssertionError(
+                'sub-threshold delta changed because maintenance ran: '
+                f'results={stale_noop_results}, status={stale_noop_status}'
+            )
+        gates['semantic_accelerator_stale_baseline_is_bounded'] = True
+        gates['sub_threshold_delta_waits_for_periodic_checkpoint'] = True
         gates['exact_bmp_merges_linked_l0_projection'] = True
         gates['insert_is_lexically_visible_before_inference'] = True
         gates['insert_is_immediately_visible_to_structured_filters'] = True
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT pg_catalog.set_config("
-                "'ii42.test_semantic_accelerator_forward_document_shift', "
-                "'11', false)"
-            )
+        time.sleep(1.2)
         runtime_before_active_refresh = fetch_runtime_status(connection)
-        release_maintenance_lock(maintenance_guard)
-        maintenance_guard = None
-        active_rotation_result = maintain_once(connection)
+        active_rotation_result = maintain_due_once(connection)
         active_rotation_status = fetch_status(connection)
         active_rotation_delta = active_rotation_status['generation']['delta']
         active_rotation_accelerator = active_rotation_status['generation'][
@@ -4173,7 +4342,8 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         ]
         runtime_after_active_rotation = fetch_runtime_status(connection)
         if not (
-            'reason=active_l0_rotated' in active_rotation_result
+            active_rotation_result is not None
+            and 'reason=active_l0_rotated' in active_rotation_result
             and int(active_rotation_delta['active']['records']) == 0
             and int(active_rotation_delta['pending']['records']) == 1
             and active_rotation_accelerator['eligible'] is True
@@ -4192,14 +4362,34 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 f'runtime_before={runtime_before_active_refresh}, '
                 f'runtime_after={runtime_after_active_rotation}'
             )
-        score_for_id(fetch_hits(connection, INSERT_TEXT), 4)
+        score_for_id(fetch_hits(connection, INSERT_TEXT, exact=True), 4)
+        gates['periodic_low_debt_checkpoint_runs_without_threshold'] = True
         gates['accelerator_refresh_yields_to_active_ingress'] = True
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT pg_catalog.set_config("
-                "'ii42.test_semantic_accelerator_forward_document_shift', "
-                "'10', false)"
+        configure_test_l0_rotation_records(connection, 1)
+        (
+            accelerator_fairness_phases,
+            accelerator_fairness_status,
+        ) = maintain_due_until_accelerator_published_with_semantic_debt(
+            connection
+        )
+        accelerator_fairness_completion = semantic_completion(
+            accelerator_fairness_status
+        )
+        if not (
+            int(accelerator_fairness_completion['pending']) > 0
+            and accelerator_fairness_status['generation'][
+                'semantic_accelerator'
+            ]['state'] == 'ready'
+        ):
+            raise AssertionError(
+                'accelerator refresh did not publish independently of '
+                'semantic completion: '
+                f'{accelerator_fairness_status}'
             )
+        gates[
+            'accelerator_refresh_progresses_with_continuous_semantic_debt'
+        ] = True
+        configure_maintenance_worker_limit(connection, 1)
         configured_budget = configure_maintenance_budget(connection, '1MB')
         if configured_budget != '1MB':
             raise AssertionError(
@@ -4246,11 +4436,8 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         gates['semantic_accelerator_memory_budget_preserves_exact_root'] = True
         configure_maintenance_budget(connection, None)
 
-        (
-            insert_touch,
-            insert_phases,
-            insert_status,
-        ) = wait_for_background_convergence(
+        insert_touch = 'manual_threshold_drain'
+        insert_phases, insert_status = maintain_until_converged(
             connection,
             expected_docs=4,
         )
@@ -4588,13 +4775,18 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
 
         update_pending_status = fetch_status(connection)
         assert_pending_lexical_status(update_pending_status)
-        update_immediate_hits = fetch_hits(connection, UPDATE_TEXT)
+        update_immediate_hits = fetch_hits(
+            connection,
+            UPDATE_TEXT,
+            exact=True,
+        )
         score_for_id(update_immediate_hits, 4)
         update_filtered_hits = fetch_structured_filtered_hits(
             connection,
             UPDATE_TEXT,
             {'categories': {'overlap': ['database']}},
             limit=2,
+            exact=True,
         )
         score_for_id(update_filtered_hits, 4)
         stale_metadata_hits = fetch_structured_filtered_hits(
@@ -4602,6 +4794,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             UPDATE_TEXT,
             {'categories': {'overlap': ['general']}},
             limit=2,
+            exact=True,
         )
         if any(row_id == 4 for row_id, _score in stale_metadata_hits):
             raise AssertionError(
@@ -4609,7 +4802,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             )
         shadowed_tid_hits = fetch_tid_filtered_hits(
             connection,
-            UPDATE_TEXT,
+            INSERT_TEXT,
             [old_tid],
             limit=2,
         )
@@ -4618,6 +4811,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             UPDATE_TEXT,
             [new_tid],
             limit=2,
+            exact=True,
         )
         immutable_tid_hits = fetch_tid_filtered_hits(
             connection,
@@ -4989,6 +5183,8 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 'runtime_before': runtime_before_active_refresh,
                 'runtime_after': runtime_after_active_rotation,
             },
+            'accelerator_fairness_phases': accelerator_fairness_phases,
+            'accelerator_fairness_status': accelerator_fairness_status,
             'accelerator_budget_phases': accelerator_budget_phases,
             'accelerator_budget_status': accelerator_budget_status,
             'accelerator_budget_exact_probe': blocked_exact_probe,

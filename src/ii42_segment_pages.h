@@ -193,7 +193,7 @@ typedef struct ii42_segment_query_context
     ii42_segment_query_page_validation_cache *page_validation_cache;
     const uint32 *resident_document_lengths;
     uint64 resident_document_length_count;
-    bool semantic_accelerator_format_current;
+    bool semantic_accelerator_compatible;
 } ii42_segment_query_context;
 
 #define II42_SEGMENT_QUERY_DOCUMENT_NODE_CACHE_SIZE UINT32_C(8)
@@ -779,6 +779,14 @@ void ii42_segment_pages_load_semantic_accelerator_summary(
 
 /* Return stale derived metadata as a status so maintenance can replace it. */
 ii42_status ii42_segment_pages_try_load_semantic_accelerator_summary(
+    Relation index_relation,
+    const ii42_segment_read_root *root,
+    const ii42_segment_manifest *manifest,
+    ii42_semantic_accelerator_directory_summary *summary_out
+);
+
+/* Admit only an accelerator whose query contract matches this index. */
+bool ii42_segment_pages_semantic_accelerator_compatible(
     Relation index_relation,
     const ii42_segment_read_root *root,
     const ii42_segment_manifest *manifest,

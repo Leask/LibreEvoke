@@ -12,6 +12,7 @@
 bool ii42_am_try_maintenance_lock(Oid index_oid);
 void ii42_am_lock_maintenance_xact(Oid index_oid);
 bool ii42_am_try_accelerator_build_lock(Oid index_oid);
+bool ii42_am_accelerator_build_in_progress(Oid index_oid);
 void ii42_am_accelerator_build_unlock(Oid index_oid);
 bool ii42_am_try_resident_build_lock(void);
 void ii42_am_resident_build_unlock(void);

@@ -84,7 +84,8 @@ Foreground DML never rebuilds the corpus.
 
 ### BM25
 
-- `realtime` appends exact lexical state that queries read immediately;
+- `realtime` appends exact lexical state that the exact route reads
+  immediately;
 - `eventual` reduces foreground work and converges automatically;
 - `manual` records staleness for explicit maintenance.
 
@@ -96,8 +97,12 @@ SAE is eventual-only. Foreground `INSERT` and indexed-column `UPDATE` append:
 - document/version identity;
 - semantic-pending state.
 
-No foreground document inference occurs. The row is lexical-searchable after
-commit. Shared workers later encode bounded changed-document batches and append
+No foreground document inference occurs. The row is lexical-searchable through
+the exact route after commit. A compatible bounded accelerator may continue to
+serve its older baseline while background work waits for either a debt
+high-water mark or the low-debt maintenance interval, so its default
+approximate top-k may temporarily omit that row. Shared workers later encode
+bounded changed-document batches and append
 semantic completion for the same document versions.
 
 `DELETE` and superseded versions become immediately invisible through heap
@@ -129,7 +134,12 @@ residency are separate progress axes. Foreground commits depend only on the
 relation authority. Semantic completion adds the configured model signal;
 accelerator refresh re-derives no model output and only changes the bounded
 query execution shape. A compatible older baseline remains usable with a
-post-baseline overlay while writers and maintenance continue independently.
+bounded stale-baseline bridge while writers and maintenance continue
+independently. It is revalidated for deletions and replacements but may omit a
+small newer delta until a threshold-triggered or periodic refresh publishes.
+The scheduler gives such a due refresh one bounded build opportunity even when
+semantic completion remains continuously actionable; retry cooldown then
+returns capacity to semantic and structural convergence.
 
 ## Query Lifecycle
 
@@ -139,10 +149,11 @@ post-baseline overlay while writers and maintenance continue independently.
    partitioned-parent shapes;
 2. reads the index options and selects BM25 or semantic encoding;
 3. pins the relation, snapshot, checked root, and visible linked-L0 frontier;
-4. for semantic indexes, prefers an eligible immutable accelerator baseline and
-   merges visible post-baseline work; otherwise it attaches a current exact-root
-   resident fold or opens page-native posting cursors; the SAE `tid[]` overload
-   applies statement-local membership before accumulation;
+4. for semantic indexes, prefers an eligible immutable accelerator baseline,
+   with bounded overfetch and current-row revalidation when stale; otherwise it
+   attaches a current exact-root resident fold or opens page-native posting
+   cursors; the SAE `tid[]` overload applies statement-local membership before
+   accumulation;
 5. returns `(ctid, doc_id, score)` in the index's exact or declared
    bounded-approximate scoring profile.
 
@@ -150,10 +161,11 @@ Queries never scan the source corpus or load a model in an application backend.
 A converged index selected for preload may expose one pointer-free exact-root
 fold in the shared arena. Every backend leases that same image. Semantic roots
 with an eligible published accelerator instead keep that immutable baseline
-across delta publication and merge the visible tail through one bounded
-accelerator pass. Accelerator refresh can publish against the immutable
-manifest while active L0 continues accepting writes; the checked swap preserves
-that frontier or retries after a concurrent rotation. Resident replacement,
+across delta publication and serve it through one bounded accelerator pass.
+Accelerator refresh can publish against the immutable manifest while active L0
+continues accepting writes; the checked swap preserves that frontier. Other
+immutable-root publications defer during the build unless urgent L0 sealing is
+needed to protect writer headroom. Resident replacement,
 accelerator replacement, and page warming remain background work and never
 become a query wait condition.
 

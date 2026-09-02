@@ -144,7 +144,8 @@ The exact resident fold is disposable and exact-root keyed. A mutation
 invalidates that exact projection and returns affected queries to page-native
 execution until the same preload worker publishes its replacement. This rule
 does not invalidate a compatible durable semantic accelerator: that artifact
-remains an older baseline and queries merge its visible post-baseline overlay.
+remains an older baseline and queries revalidate its bounded candidate set.
+Small post-baseline additions may wait for the next debt-driven refresh.
 Run warmup after a restart or major rebuild before opening a large application
 pool.
 

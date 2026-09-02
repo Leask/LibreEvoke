@@ -12631,6 +12631,99 @@ test_document_cow_l0_owned_transitions(void)
 }
 
 static void
+test_document_cow_l0_semantic_transition_during_seal(void)
+{
+    ii42_document_cow_record l0_pending;
+    ii42_document_cow_record sealed_complete;
+    ii42_document_cow_record sealed_quarantined;
+    ii42_document_cow_record found;
+    ii42_document_cow_tree ancestor;
+    ii42_document_cow_tree complete_patch;
+    ii42_document_cow_tree quarantine_patch;
+    ii42_document_cow_update_stats stats;
+    document_cow_fake_store ancestor_store;
+    uint32_t next_block = 175;
+
+    ii42_document_cow_tree_init(&ancestor);
+    ii42_document_cow_tree_init(&complete_patch);
+    ii42_document_cow_tree_init(&quarantine_patch);
+    memset(&ancestor_store, 0, sizeof(ancestor_store));
+
+    initialize_document_cow_record(&l0_pending, 0, true);
+    l0_pending.version.flags |=
+        II42_DOCUMENT_VERSION_FLAG_L0_OWNED;
+    ASSERT_STATUS_OK(ii42_document_cow_tree_build(
+        &l0_pending,
+        1,
+        20,
+        &ancestor
+    ));
+    bind_document_cow_test_tree(&ancestor, 20, &next_block);
+    ancestor_store.tree = &ancestor;
+
+    sealed_complete = l0_pending;
+    sealed_complete.version.flags &=
+        ~II42_DOCUMENT_VERSION_FLAG_L0_OWNED;
+    sealed_complete.semantic_residency = 1;
+    sealed_complete.event_residency = 1;
+    complete_document_cow_record(&sealed_complete, 2);
+    ASSERT_STATUS_OK(ii42_document_cow_build_external_patch(
+        &ancestor.root,
+        1,
+        1,
+        &sealed_complete,
+        1,
+        21,
+        load_document_cow_fake_object,
+        &ancestor_store,
+        &complete_patch,
+        &stats
+    ));
+    ASSERT_STATUS_OK(ii42_document_cow_tree_lookup(
+        &complete_patch,
+        0,
+        &found
+    ));
+    ASSERT_TRUE(!ii42_document_cow_record_is_l0_owned(&found));
+    ASSERT_TRUE(
+        (found.semantic_state.flags &
+         II42_SEMANTIC_STATE_FLAG_COMPLETE) != 0
+    );
+
+    sealed_quarantined = l0_pending;
+    sealed_quarantined.version.flags &=
+        ~II42_DOCUMENT_VERSION_FLAG_L0_OWNED;
+    sealed_quarantined.event_residency = 1;
+    quarantine_document_cow_record(&sealed_quarantined, 2, 10);
+    ASSERT_STATUS_OK(ii42_document_cow_build_external_patch(
+        &ancestor.root,
+        1,
+        1,
+        &sealed_quarantined,
+        1,
+        22,
+        load_document_cow_fake_object,
+        &ancestor_store,
+        &quarantine_patch,
+        &stats
+    ));
+    ASSERT_STATUS_OK(ii42_document_cow_tree_lookup(
+        &quarantine_patch,
+        0,
+        &found
+    ));
+    ASSERT_TRUE(!ii42_document_cow_record_is_l0_owned(&found));
+    ASSERT_TRUE(
+        (found.semantic_state.flags &
+         II42_SEMANTIC_STATE_FLAG_QUARANTINED) != 0
+    );
+
+    ii42_document_cow_tree_free(&quarantine_patch);
+    ii42_document_cow_tree_free(&complete_patch);
+    ii42_document_cow_tree_free(&ancestor);
+}
+
+static void
 test_document_cow_root_relative_reuse_guards(void)
 {
     ii42_document_cow_record original;
@@ -20179,6 +20272,7 @@ main(void)
     test_document_cow_partial_leaf_append_and_transition_guards();
     test_document_cow_initial_semantic_completion();
     test_document_cow_l0_owned_transitions();
+    test_document_cow_l0_semantic_transition_during_seal();
     test_document_cow_root_relative_reuse_guards();
     test_mixed_extent_scoring_combines_lexical_and_semantic();
     test_empty_mixed_extent_scoring();

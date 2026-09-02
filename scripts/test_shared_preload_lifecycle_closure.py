@@ -432,8 +432,10 @@ def maintain_until_converged(
             args,
             pgdata,
             port,
+            "SET ii42.test_convergent_l0_rotation_records = '1';\n"
             'SELECT public.ii42_index_maintain('
-            f"'{index_name}'::regclass);",
+            f"'{index_name}'::regclass);\n"
+            'RESET ii42.test_convergent_l0_rotation_records;',
         )
         state = json_state(args, pgdata, port, index_name)
         if int(state['debt']['delta_records']) == 0:

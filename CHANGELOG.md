@@ -143,7 +143,18 @@ This section describes user-visible differences from that baseline.
   does not depend on a later catalog-reconciliation pass. A transient empty
   immutable baseline, such as after TID retirement while its replacement is
   still in L0, skips accelerator construction and lets core convergence run
-  before the derived baseline is retried.
+  before the derived baseline is retried. Low mutation debt now enters
+  periodic background convergence after
+  `ii42.maintenance_low_debt_interval_ms` (one hour by default), while record
+  and byte high-water marks remain immediate. This interval schedules work; it
+  never expires a serving root or compatible accelerator. Successful sealing
+  or accelerator publication restarts the interval to avoid continuous tiny
+  rebuilds. Failed, raced, or concurrent accelerator attempts now receive a
+  per-index retry cooldown based on `ii42.maintenance_timer_interval_ms`; the
+  cooldown does not delay semantic completion, L0 rotation, sealing, or query
+  service. A due accelerator receives one build opportunity even under
+  continuous semantic debt, preventing semantic ingress from starving derived
+  refresh. Successful or no-longer-due attempts clear the retry gate.
 - Made semantic query execution prefer that published accelerator over a
   disposable exact resident fold. Auto-preload now publishes compact query
   metadata before relation-sized residency and skips the fold when the

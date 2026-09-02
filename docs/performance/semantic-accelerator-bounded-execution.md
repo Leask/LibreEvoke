@@ -53,10 +53,14 @@ maintenance, and cannot enter the default accelerator route.
 - One packed semantic authority, one manifest root, and one mutation lifecycle.
 - Accelerator term, forward, and optional neighbor data share one source-root
   checksum and one directory publication.
-- Foreground CRUD never updates accelerator metadata. A root change makes the
-  complete derived directory unreachable; normal convergence may replace it.
-- Missing, stale, corrupt, memory-blocked, or L0-active derived data falls back
-  to exact packed scoring.
+- Foreground CRUD never rewrites accelerator metadata. A compatible published
+  directory remains the serving generation across manifest-only successors,
+  including an active L0 tail, until debt-based convergence replaces it.
+- A compatible stale baseline has no age deadline. It runs once with bounded
+  overfetch and current COW/TID/predicate revalidation; low-volume
+  post-baseline additions may remain absent until periodic low-debt maintenance
+  publishes a replacement. Missing, incompatible, corrupt, or memory-blocked
+  derived data falls back to exact packed scoring.
 - Every approximate result reports policy, candidate work, forward reads,
   omitted support, score-error bound, and fallback state.
 - No qrels, dataset identity, or per-dataset threshold enters routing.
@@ -391,8 +395,9 @@ metapage, manifest root, worker class, mutation stream, or score authority.
 - Neighbor IDs only expand candidates. All final scores still come from the
   unified forward stream; adjacency is never score authority.
 - A root mutation does not mutate or immediately invalidate the published
-  accelerator. It remains an immutable baseline while query-time delta overlay
-  rejects changed rows and merges post-baseline postings. The worker may reuse
+  accelerator. It remains an immutable baseline while query-time candidate
+  validation rejects changed rows; post-baseline additions may wait for the
+  next debt-driven refresh. The worker may reuse
   an unchanged term or adjacency object only when a term-local source checksum
   proves identity; otherwise it rebuilds that object from completed postings.
   This is incremental derived publication, not incremental graph mutation.
@@ -481,10 +486,12 @@ On Shadow ArXiv, cross-term64 reduced exact packed p50/p95 from
 with `0.9834/0.92` overlap. The artifact rebuilt from the immutable root in
 2 minutes 21 seconds without document inference.
 
-This qualified policy 3 cross-term64 as the first default derived executor. The
-packed root remains the sole score authority and exact fallback. Mutation,
-staleness, unsupported formats, memory admission failure, or active L0 debt
-must never use the approximate route.
+This qualified policy 3 cross-term64 as the first default derived executor; the
+current product format has since advanced to policy 7. The packed root remains
+the sole score authority and exact fallback. Compatible baseline staleness and
+active L0 debt may use the declared approximate route with current-row
+revalidation. Unsupported formats, contract mismatch, corruption, or failed
+memory admission must not.
 
 Deployment qualification repeated both fixed surfaces through the installed
 Shadow binary without route overrides. Cross-domain 150 measured

@@ -26,17 +26,21 @@ partial root or falls back to another storage layout.
 The lifecycle exposes four related but independent states:
 
 1. **Visibility and MVCC correctness** come from the checked root plus the
-   snapshot-visible linked L0. A committed row never waits for semantic
-   completion, accelerator refresh, or prewarming to become searchable.
+   snapshot-visible linked L0. The exact route observes committed lexical state
+   without waiting for semantic completion, accelerator refresh, or prewarming.
+   The default stale-baseline accelerator may intentionally omit a small newer
+   delta until the next checkpoint; it still rejects retired or replaced rows.
 2. **Semantic completeness** advances when shared workers replace pending
    identities with model output for the same document version. This is the
    only background transition that adds the configured semantic signal and
    therefore improves the index toward its target ranking contract.
 3. **Accelerator freshness** advances when maintenance derives a newer
    immutable baseline from already completed postings. A stale compatible
-   baseline remains usable while queries merge post-baseline work. Refresh can
-   reduce overlay cost and bounded-approximation drift, but it grants no row
-   visibility and never runs model inference.
+   baseline remains usable indefinitely: queries run it once, overfetch a
+   bounded candidate headroom, and revalidate those candidates against current
+   document authority. Small newer deltas may be absent. Refresh reduces this
+   declared approximation drift, but grants no row visibility and never runs
+   model inference.
 4. **Warmness and residency** change only where reconstructible query data is
    served from. They affect cold and warm latency, not rows, scores, or
    durable convergence.
@@ -84,16 +88,32 @@ interval, refresh one semantic accelerator baseline, compact one extent set,
 advance one term-local fold, or reclaim retired objects after reader fencing.
 
 Action ordering preserves authority rather than forcing every derived object
-to be current. Actionable semantic completion, active-L0 rotation, and a
-pending L0 seal precede an accelerator refresh. Corpus-sized accelerator work
-uses a separate per-index build lock and releases the urgent maintenance lock
-and the worker's cross-transaction discovery reservation before scanning.
-Another worker can therefore rotate, seal, complete, compact, or fold newer
-authority while the old compatible accelerator plus delta remains queryable.
-If those actions change the root, checked accelerator publication loses the
-race and abandons its staged pages; a later quiet interval retries from the new
-root. This intentionally prefers bounded mutation convergence over completing
-an optional derived refresh.
+to be current. An occupied pending L0 and urgent structural work precede
+accelerator refresh. Semantic completion is normally preferred, but a due
+accelerator receives one independent build opportunity even while semantic
+debt remains actionable. The build reads one immutable completed-posting
+snapshot; later semantic output stays in L0 and makes that baseline stale
+without invalidating it. The active L0 checkpoints immediately at 65,536
+records or 512 pages. Below those limits, coalesced debt becomes eligible for a
+low-priority checkpoint after `ii42.maintenance_low_debt_interval_ms`, one hour
+by default. A compatible accelerator refresh likewise starts immediately at
+65,536 sealed records or 512 MiB, or periodically for smaller sealed debt.
+Successful sealing or accelerator publication starts a fresh low-debt interval,
+which avoids a continuous stream of tiny corpus-derived rebuilds.
+Corpus-sized accelerator work uses a separate per-index build lock and releases
+the urgent maintenance lock and discovery reservation before scanning. While a
+build is active, queries, foreground appends, semantic-completion appends, and a
+safe active-to-pending rotation continue, but other immutable-root publications
+for that index defer. If both L0 frontiers fill, urgent sealing wins and the
+accelerator retries rather than blocking writers. This bounds wasted rebuilds
+without coupling foreground availability to derived convergence.
+An unsuccessful accelerator attempt establishes a per-index retry cooldown. A
+lost root CAS, busy reader fence, concurrent builder, resource block, or build
+error cannot turn the one-second preload supervisor tick into continuous corpus
+scans. A successful or no-longer-due attempt clears the retry gate. The
+cooldown uses `ii42.maintenance_timer_interval_ms`; it suppresses only another
+accelerator attempt, so semantic completion, L0 rotation, sealing, and other
+urgent structural work remain independently eligible.
 
 The selector applies urgent state and database-local fairness without creating
 separate per-feature schedulers. Worker hints accelerate discovery; periodic
@@ -172,17 +192,14 @@ fence covers only the checked root publication. Reclamation-only publication
 also prepares its bounded identity manifest first and releases the fence before
 marking or exposing returned pages through the FSM.
 
-Because pure reclamation changes only page ownership, not the reachable
-posting or document-length authority, publication rekeys root-independent
-shared entries such as document lengths, validation state, hot folds, and the
-warm marker while the reader fence is held. The pointer-free resident fold
-embeds the exact root identity, so it is retired and rebuilt for the successor
-generation by the normal auto-preload path rather than being relabelled.
-Manifest-changing seal and compaction successors still invalidate exact
-manifest projections, including document lengths and the TID lookup. The
-worker rebuilds those in the background for the successor. Large indexes
-therefore avoid a second document-length cold load after every bounded reclaim
-action without allowing diagnostics and query-side root validation to disagree.
+Because pure reclamation changes only page ownership, not query authority,
+publication rekeys safe shared entries such as validation state, hot folds, and
+the warm marker while the reader fence is held. Document lengths and the TID
+lookup use stable relation keys but authenticate their serving authority inside
+the payload. Accelerator-bound metadata therefore survives compatible manifest
+successors; exact-root metadata is retired when its authority changes. The
+pointer-free resident fold embeds the exact root identity and is always retired
+and rebuilt rather than relabelled.
 
 The unified warm marker has a narrower serving-authority identity. For an
 accelerator query path it authenticates the accelerator directory object and
@@ -217,15 +234,15 @@ reports a blocker instead of forcing host swap.
 The semantic query accelerator is durable derived relation data, not another
 mutation lifecycle. Publication reads existing completed postings and never
 reruns the encoder. Once published, it remains an immutable query baseline
-across compatible linked-L0 and sealed successors. Queries reject changed or
-retired baseline rows and merge bounded post-baseline posting work. The query
-runs the accelerator once. Its extra candidate count is exactly
+across compatible linked-L0 and sealed successors. A stale-baseline query runs
+the accelerator once, rejects changed or retired baseline rows, and does not
+open exact post-baseline posting streams. Its extra candidate count is exactly
 `min(changed_documents, min(max(k, 64), 4096))`: small requests reserve up to
 64 replacements, ordinary requests allow up to one additional `k` window, and
 all requests stop at 4,096 extra candidates. Foreground query work therefore
 does not grow linearly with accumulated mutation debt. If more high-ranking
-baseline rows changed than that bounded headroom can replace, short-lived
-result and score drift is part of the declared approximate profile.
+baseline rows changed than that bounded headroom can replace, or newer documents
+would rank, result and score drift is part of the declared approximate profile.
 
 A worker builds the replacement against a pinned immutable manifest without
 changing foreground authority, then swaps the complete artifact atomically.
@@ -237,36 +254,45 @@ batch releases that snapshot before the next batch, so the corpus-sized pass
 does not pin one VACUUM horizon. The bounded publication phase may assign the
 short write transaction ID needed for the checked root switch, but it does not
 retain a snapshot horizon.
-It does not require writers to stop. The worker starts only after observed
-active and pending L0 debt is handled, then gives up the urgent maintenance
-lock for the complete corpus-sized build. New writes may append and other
-workers may advance the root concurrently. The independent build lock prevents
-duplicate accelerator scans; the existing baseline and bounded delta overlay
-remain the query path until a replacement wins checked publication.
+It does not require writers to stop. A first or contract-incompatible artifact
+is scheduled immediately. A compatible stale artifact has no serving-age
+deadline: it remains usable until a complete replacement publishes. Its sealed
+debt refreshes immediately at the record or byte high-water mark and otherwise
+becomes low-priority work after the configured low-debt interval. The worker
+starts with no pending L0 and gives up the urgent maintenance lock for the
+corpus-sized build. New writes and semantic completion may append; other
+immutable-root publications defer until the replacement publishes. The
+independent build lock prevents duplicate scans, and the existing compatible
+baseline remains the query path throughout.
 
 Auto-preload also treats the current readable root independently from optional
-accelerator freshness. It first publishes query metadata and warms the bounded
-page set for that root, then leaves a maintenance hint for a stale accelerator.
-A slow, blocked, or repeatedly raced refresh therefore cannot keep
+accelerator freshness. It first publishes metadata for the actual serving
+authority and warms its bounded page set. Maintenance hints independently track
+both immediate high-water work and periodic low debt. A slow or blocked refresh
+therefore cannot keep
 `query_metadata_warm=false` or make startup query latency depend on rebuild
 completion. When an existing accelerator serves
 `ready_baseline_delta`, manifest seals preserve its authenticated warm marker;
-the preload worker may still refresh current-manifest document lengths and the
-TID projection without making foreground readiness flap.
+its baseline-sized document lengths and TID projection remain authenticated by
+the same accelerator authority instead of flapping with every manifest.
 
 The durable accelerator TID directory describes the immutable baseline, not
-later sealed documents. A filtered query attaches it only when that baseline
-is current and its visible and slot counts cover the current manifest.
-Otherwise the query resolves the current document COW stream exactly while
-preload builds a complete shared TID projection in the background. This
-prevents post-baseline documents from being omitted without coupling query
-availability to preload completion.
+later sealed documents. A filtered stale-baseline query may attach that
+baseline-sized directory, but every matching slot is revalidated against the
+current document COW TID and current predicate scope before admission. This
+prevents false-positive membership from updates or deletes. New post-baseline
+documents may remain absent until checkpoint and refresh, matching the declared
+approximate profile. When no accelerator is eligible, preload instead builds
+exact-root metadata for the page-native route.
 
-Pending L0 still seals before accelerator work, and actionable semantic
-completion remains ahead of accelerator refresh. This prevents publication of
-a derived baseline that is already known to omit sealed semantic authority.
+Pending L0 still seals before accelerator work. Actionable semantic completion
+normally runs first, but cannot starve a threshold-triggered or periodic
+refresh: the scheduler selects one accelerator build and then lets semantic
+workers continue during its retry window. The resulting baseline contains all
+semantic postings completed in its immutable source snapshot. Semantic output
+published later remains L0 debt under the declared approximate profile.
 Convergence assumes maintenance capacity can eventually seal pending debt; if
-the write rate permanently exceeds that capacity, linked L0 remains the
+the write rate permanently exceeds that capacity, linked L0 remains the exact
 availability authority and status stays non-converged rather than claiming a
 current accelerator.
 

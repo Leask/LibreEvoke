@@ -33,8 +33,9 @@ that one per-backend budget; completed queries reuse one idle entry rather than
 retaining a snapshot per index. If shared runtime exists but a fold is absent,
 stale, loading, or oversized, BM25 uses page-native execution. A
 semantic-enabled index prefers its eligible published semantic accelerator and
-merges the visible post-baseline delta; page-native execution remains the
-fallback. Semantic-enabled indexes never use the backend-local fallback.
+revalidates a bounded stale-baseline candidate set; page-native execution
+remains the exact fallback. Semantic-enabled indexes never use the backend-local
+fallback.
 
 Field-aware lexical retrieval follows the same rule. Field-scoped tokens and
 weights are flattened into one native accumulation, so selecting or weighting
@@ -201,10 +202,11 @@ A semantic query:
 2. receives query atoms and the runtime-contract signature;
 3. pins the index relation, snapshot, checked root, and linked-L0 frontier;
 4. verifies the root uses the same contract signature;
-5. uses the published semantic accelerator as an immutable baseline and merges
-   linked-L0 or sealed post-baseline work; when the accelerator is ineligible,
-   an eligible unfiltered query may lease the exact-root resident fold and
-   otherwise uses page-native scoring;
+5. uses the published semantic accelerator as an immutable baseline and, when
+   stale, revalidates a bounded overfetched candidate set without opening
+   post-baseline postings; when the accelerator is ineligible, an eligible
+   unfiltered query may lease the exact-root resident fold and otherwise uses
+   page-native scoring;
 6. releases backend query scratch at completion or according to the configured
    bounded workspace policy.
 
@@ -261,20 +263,19 @@ restart makes it eligible for one fresh admission attempt.
 On page-native v3 the function validates the checked root and publishes the
 compact TID-to-slot projection first. It then follows one of two branches:
 
-Document lengths and the compact TID lookup are bound to the immutable
-manifest rather than the mutable linked-L0 frontiers. Ordinary writes keep
-these read-only projections usable; query-local L0 projection supplies exact
-changed-document lengths and visibility. A manifest successor retires and
-rebuilds the exact projections, so reused document slots cannot inherit stale
-metadata.
+Document lengths and the compact TID lookup use stable relation keys and carry
+their serving authority in the shared payload. For an accelerator route they
+cover the accelerator baseline and survive compatible manifest successors. For
+an exact route they cover the exact manifest and root. Stale TID matches are
+checked against the current document COW record, so updates and reused slots
+cannot inherit stale membership.
 
 The query-metadata warm marker is instead bound to the authority that actually
 serves the query. An accelerator marker records its directory object and
 baseline sequence, while a non-accelerator marker records the exact manifest
 and root ID. Consequently, a compatible `ready_baseline_delta` successor keeps
-`query_metadata_warm=true` while background preload catches exact projections
-up to the new manifest. An actual accelerator replacement or exact-root change
-invalidates the marker and requires a new bounded warmup.
+`query_metadata_warm=true`. An actual accelerator replacement or exact-root
+change invalidates the marker and requires a new bounded warmup.
 
 1. when a semantic accelerator is preferred, it publishes the compact
    document-length projection, warms query-critical metadata, records a
@@ -311,17 +312,15 @@ The TID-to-slot directory is a compact child of the durable semantic
 accelerator root. It is generated from TIDs already collected by the existing
 publication pass, so it adds no source-table scan or semantic inference. That
 child is complete only for its accelerator baseline. A query may attach it
-directly only when that baseline is current and both its visible-document and
-document-slot counts cover the current manifest. After a compatible seal
-advances the manifest, a filtered foreground query rejects the stale child and
-resolves the current document COW stream exactly; it never treats baseline-only
-membership as the current corpus. The preload worker independently publishes a
-complete, disposable current-manifest projection, after which queries attach
-that shared projection without reconstructing shared state. A resident fold
-carries an equivalent projection. Shared projections use the same root identity and are
-retired by the existing preload lifecycle when publication changes. They
-cannot evict each other; when the arena cannot hold both, resident-fold
-admission fails without removing the reverse-directory projection.
+directly while that compatible baseline serves. After a seal advances the
+manifest, a filtered query checks every baseline match against the current COW
+TID and predicate scope. It therefore cannot admit an updated, deleted, or
+reused slot, although a new post-baseline document may remain absent until
+refresh. An exact page-native route instead uses a complete exact-root
+projection. A resident fold carries an equivalent exact projection. Shared
+projections are retired only when their embedded serving authority changes;
+they cannot evict each other, and resident-fold admission fails rather than
+removing the reverse directory.
 
 Bounded preload is a startup latency operation, not a replacement for the
 complete health and maintenance diagnostics. COW readers validate each object
@@ -343,18 +342,20 @@ discarded rather than made ready under the obsolete reservation.
 
 A mutation makes the prior exact resident fold ineligible immediately, but it
 does not invalidate an authority-compatible semantic accelerator. Queries keep
-using that immutable accelerator baseline, reject superseded baseline rows, and
-merge the visible linked-L0 or sealed delta while maintenance builds a
-replacement independently. Stale-baseline execution is one accelerator pass
-with query-relative overfetch capped at 4,096 extra candidates; post-baseline
-postings are then merged without rescoring the complete old root.
+using that immutable accelerator baseline and reject superseded baseline rows.
+Stale-baseline execution is one accelerator pass with query-relative overfetch
+capped at 4,096 extra candidates; it does not open post-baseline postings. New
+or improved delta documents may be absent until the next refresh.
 
 Active L0 does not prevent the worker from refreshing an older sealed
 accelerator. The replacement is derived from the pinned immutable manifest and
-published while preserving the latest active frontier. A concurrent L0
-rotation or manifest change fails the checked publication and retries later.
-Workspace or reader-fence deferral falls through to rotation and sealing, so a
-derived accelerator cannot block mutation convergence.
+published while preserving the latest active frontier. Compatible stale
+baselines have no serving-age deadline. They refresh immediately after 65,536
+sealed records or 512 MiB of sealed payload debt, or as periodic low-priority
+work for smaller coalesced debt. During a build, other immutable-root work
+defers, but appends, semantic completion, and safe active-L0 rotation continue.
+If both frontiers fill, urgent sealing wins and the build retries. Workspace or
+reader-fence deferral likewise cannot block mutation convergence.
 Auto-preload continues warming the readable old baseline while active ingress
 exists; only a clean root whose replacement can publish immediately is handed
 to maintenance before warmup. Cold queries may pay page I/O, but no query

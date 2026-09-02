@@ -792,8 +792,9 @@ ii42_status ii42_segment_manifest_authority_checksum(
 
 /*
  * A published derived accelerator remains query-visible as an immutable
- * baseline. Linked L0 stays authoritative and is merged as a post-baseline
- * overlay; it does not invalidate the baseline merely by being non-empty.
+ * baseline. Linked L0 stays authoritative but does not invalidate the baseline
+ * merely by being non-empty. Stale-baseline queries revalidate returned rows;
+ * low-volume post-baseline additions may wait for the next derived refresh.
  */
 bool ii42_segment_manifest_semantic_accelerator_eligible(
     const ii42_segment_read_root *root,

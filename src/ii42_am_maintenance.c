@@ -95,6 +95,34 @@ ii42_am_try_accelerator_build_lock(Oid index_oid)
     return result != LOCKACQUIRE_NOT_AVAIL;
 }
 
+bool
+ii42_am_accelerator_build_in_progress(Oid index_oid)
+{
+    LOCKTAG tag;
+    LockAcquireResult result;
+
+    SET_LOCKTAG_ADVISORY(
+        tag,
+        MyDatabaseId,
+        II42_AM_ACCELERATOR_BUILD_LOCK_TAG,
+        index_oid,
+        0
+    );
+    result = LockAcquire(&tag, ShareLock, false, true);
+    if (result == LOCKACQUIRE_NOT_AVAIL)
+    {
+        return true;
+    }
+    if (!LockRelease(&tag, ShareLock, false))
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 accelerator build probe lock is not held"))
+        );
+    }
+    return false;
+}
+
 void
 ii42_am_accelerator_build_unlock(Oid index_oid)
 {

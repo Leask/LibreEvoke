@@ -151,7 +151,8 @@ page-native dispatcher.
 | GUC | Default | Context | Meaning |
 | --- | ---: | --- | --- |
 | `ii42.maintenance_worker_limit` | `1` | SIGHUP | Extension maintenance worker cap. Set `0` to stop admitting new maintenance workers before an upgrade or clean restart; already-running bounded work drains normally. Restore a positive value afterward. |
-| `ii42.maintenance_timer_interval_ms` | `60000` | SIGHUP | Structural/completion reconciliation interval; effective minimum is one second. |
+| `ii42.maintenance_timer_interval_ms` | `60000` | SIGHUP | Structural/completion reconciliation interval and minimum delay after a failed or concurrent semantic-accelerator attempt. Accelerator retry cooldown never delays semantic completion, L0 rotation, sealing, or foreground queries. Effective minimum is one second. |
+| `ii42.maintenance_low_debt_interval_ms` | `3600000` | SIGHUP | Minimum age before coalesced L0 or compatible-accelerator debt below its high-water mark becomes low-priority maintenance. High-water work remains immediate; serving artifacts never expire because of this timer. Effective minimum is one second. |
 | `ii42.preload_timer_interval_ms` | `1000` | SIGHUP | Independent warmup interval; effective minimum is one second. |
 | `ii42.prewarm_max_bytes` | `64MB` | SIGHUP | Per-index relation-page warming work budget. It does not cap exact-root shared residency; resident folds are admitted against the global shared arena, priority policy, and host materialization headroom. |
 | `ii42.maintenance_rebuild_memory_budget` | `32768MB` | SIGHUP | Admission budget for rebuild-like worker activity. `0` disables the guard. |

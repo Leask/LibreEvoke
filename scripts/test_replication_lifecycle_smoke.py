@@ -209,7 +209,7 @@ def maintain_until_converged(
     dsn: str,
     index_name: str,
     *,
-    max_attempts: int = 8,
+    max_attempts: int = 100,
     timeout_seconds: float = 30.0,
 ) -> dict[str, Any]:
     results: list[str] = []
@@ -218,32 +218,45 @@ def maintain_until_converged(
     deadline = time.monotonic() + timeout_seconds
 
     with psycopg.connect(dsn, autocommit=True) as conn:
-        while attempts < max_attempts and time.monotonic() < deadline:
-            status = index_status(conn, index_name)
-            if (
-                semantic_pending(status) == 0
-                and int(status['details']['delta_records']) == 0
-            ):
-                return {
-                    'results': results,
-                    'statuses': statuses,
-                    'status': status,
-                }
-            row = conn.execute(
-                'SELECT ii42_index_maintain(%s::regclass)',
-                (index_name,),
-            ).fetchone()
-            if row is None:
-                raise RuntimeError(
-                    f'maintenance returned no result for {index_name}'
-                )
-            result = str(row[0])
-            results.append(result)
-            statuses.append(index_status(conn, index_name))
-            if 'reason=lock_busy' in result:
-                time.sleep(0.1)
-                continue
-            attempts += 1
+        conn.execute(
+            "SET ii42.test_convergent_l0_rotation_records = '1'"
+        )
+        try:
+            while attempts < max_attempts and time.monotonic() < deadline:
+                status = index_status(conn, index_name)
+                if (
+                    semantic_pending(status) == 0
+                    and int(status['details']['delta_records']) == 0
+                ):
+                    return {
+                        'results': results,
+                        'statuses': statuses,
+                        'status': status,
+                    }
+                row = conn.execute(
+                    'SELECT ii42_index_maintain(%s::regclass)',
+                    (index_name,),
+                ).fetchone()
+                if row is None:
+                    raise RuntimeError(
+                        f'maintenance returned no result for {index_name}'
+                    )
+                result = str(row[0])
+                results.append(result)
+                statuses.append(index_status(conn, index_name))
+                if (
+                    'reason=lock_busy' in result
+                    or 'reason=accelerator_root_checkpoint' in result
+                ):
+                    time.sleep(0.1)
+                    continue
+                attempts += 1
+                if 'reason=xid_horizon' in result:
+                    time.sleep(0.05)
+        finally:
+            conn.execute(
+                'RESET ii42.test_convergent_l0_rotation_records'
+            )
 
     raise RuntimeError(
         f'{index_name} did not converge after {attempts} attempts '

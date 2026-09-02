@@ -1043,12 +1043,13 @@ def run_online_maintenance_rounds(
         (index_name,),
     )
     for _ in range(max_rounds):
-        with connection.cursor() as cursor:
-            cursor.execute(
-                'SELECT ii42_index_try_maintain(%s::regclass)',
-                (index_name,),
+        results.append(
+            run_tiny_fixture_maintenance(
+                connection,
+                index_name,
+                try_only=True,
             )
-            results.append(str(cursor.fetchone()[0]))
+        )
         status = fetch_json(
             connection,
             'SELECT ii42_index_status(%s::regclass)',
@@ -1074,6 +1075,42 @@ def semantic_accelerator_converged(status: dict[str, Any]) -> bool:
         and value.get('baseline_current') is True
         and value.get('scope_current') is True
     )
+
+
+def run_tiny_fixture_maintenance(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+    *,
+    try_only: bool = False,
+) -> str:
+    setting = 'SET' if connection.autocommit else 'SET LOCAL'
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f'{setting} '
+                "ii42.test_convergent_l0_rotation_records = '1'"
+            )
+            function_name = (
+                'ii42_index_try_maintain'
+                if try_only
+                else 'ii42_index_maintain'
+            )
+            cursor.execute(
+                f'SELECT {function_name}(%s::regclass)',
+                (index_name,),
+            )
+            row = cursor.fetchone()
+        if not connection.autocommit:
+            connection.commit()
+    finally:
+        if connection.autocommit:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    'RESET ii42.test_convergent_l0_rotation_records'
+                )
+    if row is None:
+        raise AssertionError('tiny-fixture maintenance returned no row')
+    return str(row[0])
 
 
 def run_eventual_maintenance_until_converged(
@@ -1113,14 +1150,9 @@ def run_eventual_maintenance_until_converged(
         ):
             return phases, status
 
-        with connection.cursor() as cursor:
-            cursor.execute(
-                'SELECT ii42_index_maintain(%s::regclass)',
-                (index_name,),
-            )
-            result = str(cursor.fetchone()[0])
-        if not connection.autocommit:
-            connection.commit()
+        # Tiny fixtures cannot cross the production soft frontier naturally.
+        # The helper restores the production setting after each transaction.
+        result = run_tiny_fixture_maintenance(connection, index_name)
         status = fetch_json(
             connection,
             'SELECT ii42_index_status(%s::regclass)',
@@ -1137,6 +1169,7 @@ def run_eventual_maintenance_until_converged(
                 'reader_fence_busy',
                 'root_changed',
                 'accelerator_build_busy',
+                'accelerator_root_checkpoint',
             )
         ):
             # These are transient PostgreSQL ownership barriers, not useful
@@ -1169,14 +1202,7 @@ def run_eventual_maintenance_until_reason(
         connection.commit()
 
     for _ in range(max_attempts):
-        with connection.cursor() as cursor:
-            cursor.execute(
-                'SELECT ii42_index_maintain(%s::regclass)',
-                (index_name,),
-            )
-            result = str(cursor.fetchone()[0])
-        if not connection.autocommit:
-            connection.commit()
+        result = run_tiny_fixture_maintenance(connection, index_name)
         status = fetch_json(
             connection,
             'SELECT ii42_index_status(%s::regclass)',
@@ -1195,6 +1221,7 @@ def run_eventual_maintenance_until_reason(
                 'reader_fence_busy',
                 'root_changed',
                 'accelerator_build_busy',
+                'accelerator_root_checkpoint',
             )
         ):
             time.sleep(0.05)
@@ -1515,17 +1542,13 @@ def run_semantic_root_snapshot_race_audit(
                 == expected_pending_records
         ):
             break
-        with guard_connection.cursor() as cursor:
-            cursor.execute(
-                'SELECT ii42_index_try_maintain(%s::regclass)',
-                (index_name,),
-            )
-            row = cursor.fetchone()
-        if row is None:
-            raise AssertionError('semantic preparation returned no row')
-        guard_connection.commit()
+        result = run_tiny_fixture_maintenance(
+            guard_connection,
+            index_name,
+            try_only=True,
+        )
         preparation_phases.append({
-            'result': str(row[0]),
+            'result': result,
             'status': eventual_deferred_status(connection),
         })
     else:
@@ -2238,6 +2261,11 @@ def run_bm25_page_native_seal_race_audit(
                 'foldseedunique committed snapshot member',
             ),
         )
+    race_preparation_result = run_tiny_fixture_maintenance(
+        connection,
+        'p2_bm25_fold.docs_idx',
+        try_only=True,
+    )
     before_race_status = bm25_fold_status(connection)
 
     actor_started = threading.Event()
@@ -2249,6 +2277,11 @@ def run_bm25_page_native_seal_race_audit(
         actor_guard_held = False
         try:
             with actor_connection.cursor() as cursor:
+                # This dedicated actor must force the tiny fixture through the
+                # pending-seal pause exercised below.
+                cursor.execute(
+                    'SET ii42.test_convergent_l0_rotation_records = 1'
+                )
                 cursor.execute(
                     "SET ii42.test_online_maintenance_pause_ms = '1000'"
                 )
@@ -2331,12 +2364,13 @@ def run_bm25_page_native_seal_race_audit(
     acquire_bm25_fold_maintenance_guard(connection)
     try:
         for _ in range(8):
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    "SELECT ii42_index_try_maintain("
-                    "'p2_bm25_fold.docs_idx'::regclass)"
+            followup_results.append(
+                run_tiny_fixture_maintenance(
+                    connection,
+                    'p2_bm25_fold.docs_idx',
+                    try_only=True,
                 )
-                followup_results.append(str(cursor.fetchone()[0]))
+            )
             current_status = bm25_fold_status(connection)
             if (
                 int(current_status['details']['delta_records']) == 0
@@ -2371,13 +2405,15 @@ def run_bm25_page_native_seal_race_audit(
             for message in same_xact_errors.values()
         )
         and len(same_xact_errors) == 3
-        and 'reason=active_l0_rotated' in blocked_maintain_result
+        and 'maintained=false' in blocked_maintain_result
+        and 'reason=no_pending' in blocked_maintain_result
         and generation_identity(before_blocked_maintain)
             == generation_identity(after_blocked_maintain)
         and int(before_blocked_maintain['details']['delta_records'])
             == int(after_blocked_maintain['details']['delta_records'])
         and int(before_race_status['details']['delta_records']) > 0
         and int(before_race_status['details']['pending_writes']) > 0
+        and 'reason=active_l0_rotated' in race_preparation_result
         and 'reason=pending_l0_sealed' in race_result
         and 'mode=segment_seal' in race_result
         and generation_identity(after_race_status)
@@ -2410,6 +2446,7 @@ def run_bm25_page_native_seal_race_audit(
         'before_blocked_maintain': before_blocked_maintain,
         'blocked_maintain_result': blocked_maintain_result,
         'after_blocked_maintain': after_blocked_maintain,
+        'race_preparation_result': race_preparation_result,
         'before_race_status': before_race_status,
         'maintenance_pid': actor_pid[0],
         'race_result': race_result,
@@ -3399,23 +3436,18 @@ def run_concurrent_crud_soak(
         cursor.execute('SELECT count(*) FROM p2_mutable.docs')
         table_rows = int(cursor.fetchone()[0])
 
-    final_maintenance_rounds: list[str] = []
-    final_status: dict[str, Any] = {}
-    for _ in range(4):
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT ii42_index_maintain("
-                "'p2_mutable.docs_idx'::regclass)"
-            )
-            final_maintenance_rounds.append(str(cursor.fetchone()[0]))
-        final_status = index_status(connection)
-        if (
-            posting_records(final_status) == table_rows
-            and int(final_status['details']['delta_records']) == 0
-            and int(final_status['details']['pending_writes']) == 0
-            and int(final_status['details']['pending_deletes']) == 0
-        ):
-            break
+    final_initial_status = index_status(connection)
+    final_phases, final_status = run_eventual_maintenance_until_converged(
+        connection,
+        'p2_mutable.docs_idx',
+        final_initial_status,
+        max_rounds=32,
+        require_generation_change=False,
+    )
+    final_maintenance_rounds = [
+        str(phase['result'])
+        for phase in final_phases
+    ]
 
     final_hits = query_hits(connection)
     final_oracle_hits = query_hits(connection, oracle=True)
@@ -5281,8 +5313,36 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             evidence['eventual_deferred_filtered_hit_after_seal'] = (
                 deferred_filtered_hit_after_seal
             )
-            gates['stale_accelerator_tid_lookup_falls_back_exactly'] = (
-                deferred_filtered_hit_after_seal == 'deferred-background'
+            deferred_rows_after_seal = eventual_deferred_query_rows(
+                connection
+            )
+            deferred_exact_rows_after_seal = (
+                eventual_deferred_query_rows(connection, exact=True)
+            )
+            evidence['eventual_deferred_rows_after_seal'] = (
+                deferred_rows_after_seal
+            )
+            evidence['eventual_deferred_exact_rows_after_seal'] = (
+                deferred_exact_rows_after_seal
+            )
+            deferred_after_seal_ids = {
+                doc_id for doc_id, _score in deferred_rows_after_seal
+            }
+            deferred_exact_after_seal_ids = {
+                doc_id for doc_id, _score in deferred_exact_rows_after_seal
+            }
+            gates['stale_accelerator_serves_bounded_approximation'] = (
+                deferred_after_seal_ids
+                    <= deferred_exact_after_seal_ids
+                and {
+                    'deferred-target',
+                    'deferred-background',
+                    'deferred-base-a',
+                    'deferred-base-b',
+                } <= deferred_exact_after_seal_ids
+                and deferred_accelerator_after_seal['refresh_due'] is False
+                and deferred_accelerator_after_seal['refresh_max_age_ms']
+                    is None
             )
             with connection.cursor() as cursor:
                 cursor.execute(
@@ -5309,8 +5369,20 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
             evidence[
                 'eventual_deferred_filtered_hit_after_seal_preload'
             ] = deferred_filtered_hit_after_seal_preload
+            deferred_rows_after_seal_preload = (
+                eventual_deferred_query_rows(connection)
+            )
+            deferred_exact_rows_after_seal_preload = (
+                eventual_deferred_query_rows(connection, exact=True)
+            )
+            evidence['eventual_deferred_rows_after_seal_preload'] = (
+                deferred_rows_after_seal_preload
+            )
+            evidence[
+                'eventual_deferred_exact_rows_after_seal_preload'
+            ] = deferred_exact_rows_after_seal_preload
             gates[
-                'accelerator_exact_preload_converges_without_marker_gap'
+                'accelerator_preload_preserves_serving_generation'
             ] = (
                 seal_preload_shared['query_metadata_warm'] is True
                 and seal_preload_shared['query_warm_marker_valid'] is True
@@ -5318,7 +5390,11 @@ def run_audit(args: argparse.Namespace) -> dict[str, Any]:
                 and seal_preload_shared['document_length_entries'] >= 1
                 and seal_preload_shared['document_tid_lookup_entries'] >= 1
                 and deferred_filtered_hit_after_seal_preload
-                    == 'deferred-background'
+                    == deferred_filtered_hit_after_seal
+                and query_digest(deferred_rows_after_seal_preload)
+                    == query_digest(deferred_rows_after_seal)
+                and query_digest(deferred_exact_rows_after_seal_preload)
+                    == query_digest(deferred_exact_rows_after_seal)
             )
             deferred_remaining_phases, deferred_after_maintain = (
                 run_eventual_maintenance_until_converged(

@@ -118,6 +118,21 @@ ii42_am_active_l0_rotation_record_limit(void)
 }
 
 bool
+ii42_am_active_l0_checkpoint_due(const ii42_segment_read_root *root)
+{
+    return root != NULL && root->active_l0.record_count > 0 &&
+        (root->active_l0.record_count >=
+             ii42_am_active_l0_rotation_record_limit() ||
+         root->active_l0.page_count >= II42_ACTIVE_L0_ROTATION_PAGES);
+}
+
+uint32
+ii42_am_accelerator_refresh_record_limit(void)
+{
+    return ii42_am_active_l0_rotation_record_limit();
+}
+
+bool
 ii42_am_delta_record_states(
     const TransactionId *record_xids,
     ii42_am_delta_xid_state *states_out,
@@ -1407,7 +1422,12 @@ ii42_am_mutation_append_l0_record(
                 &chain
             );
         }
-        if (root.pending_l0.segment_id != 0)
+        if (root.pending_l0.segment_id != 0 ||
+            root.active_l0.record_count + UINT64_C(1) >=
+                rotation_record_limit ||
+            (uint64) root.active_l0.page_count +
+                (inline_append ? 0 : chain_pages) >=
+                    II42_ACTIVE_L0_ROTATION_PAGES)
         {
             *maintenance_due_out = true;
         }

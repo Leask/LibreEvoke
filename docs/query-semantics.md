@@ -73,13 +73,17 @@ A newly committed semantic row may initially have lexical evidence only. This
 is a valid progressive state, not a second index. Shared workers later append
 semantic completion for the same document version.
 
-During that bounded catch-up interval, committed-row membership and lexical
-evidence remain snapshot-correct, but the unified score and top-k may differ
-from their settled values because the matching semantic contribution is not
-available yet. This is the intended eventual contract: a new write must not
-disappear while waiting for inference, and a completion for an obsolete row
-version must never attach. Background completion improves semantic freshness;
-it does not repair foreground CRUD visibility.
+During semantic catch-up, the exact page-native route keeps committed-row
+membership and lexical evidence snapshot-correct, but the unified score and
+top-k may differ from their settled values because matching semantic evidence
+is not available yet. The default accelerated route has the additional bounded
+approximation described below: a compatible serving generation may omit a
+post-baseline insert or improvement until the next threshold-triggered or
+periodic refresh.
+Both routes revalidate returned candidates against the current COW version,
+TID, predicate, and heap snapshot, so deleted, replaced, or otherwise invalid
+rows cannot leak from an older accelerator. A semantic completion for an
+obsolete row version must never attach.
 
 ## MVCC And Freshness
 
@@ -320,6 +324,14 @@ the accelerator selects the exact packed scorer. The filtered exact path derives
 allowed 64-document blocks and 1,024-document superblocks from the root-stable
 document-slot bitmap before reading posting records. It materializes lexical
 document lengths only for allowed documents instead of walking the whole corpus.
+
+A compatible accelerator may continue serving as `ready_baseline_delta` with no
+maximum age. It runs once with bounded overfetch, rejects baseline candidates
+whose current COW version, TID, or predicate membership changed, and does not
+open post-baseline postings. Consequently, membership of returned rows remains
+valid while a small newly inserted or improved document may be absent until
+the next threshold-triggered or periodic sealed-debt refresh. This background
+schedule does not impose an expiry on the serving baseline.
 
 After exact scope membership has been resolved, the filtered path reads the
 forward-chunk references and one fixed model-vocabulary work table from the

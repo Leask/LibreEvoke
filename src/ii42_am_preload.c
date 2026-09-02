@@ -109,25 +109,24 @@ static bool
 ii42_am_preload_kind_rekey_safe(ii42_am_preload_kind kind)
 {
     /*
-     * The unified marker carries and validates its serving authority in the
-     * payload, so it may follow a successor that preserves that authority.
-     * Resident folds must be rebuilt for every immutable manifest successor.
-     * A document TID lookup reaches this allow-list only so
-     * rekey_generation() can apply the manifest-authority guard; it is never
-     * rekeyed across a new manifest.
+     * Query metadata carries and validates serving authority in its payload,
+     * so it can survive manifest-only successors. Resident folds remain tied
+     * to an exact immutable generation.
      */
     return kind == II42_AM_PRELOAD_UNIFIED_WARM ||
         kind == II42_AM_PRELOAD_HOT_FOLD ||
+        kind == II42_AM_PRELOAD_DOCUMENT_LENGTHS ||
         kind == II42_AM_PRELOAD_VALIDATED_PAGES ||
         kind == II42_AM_PRELOAD_DOCUMENT_TID_LOOKUP;
 }
 
 static bool
-ii42_am_preload_kind_uses_manifest_authority(
+ii42_am_preload_kind_uses_base_identity(
     ii42_am_preload_kind kind
 )
 {
-    return kind == II42_AM_PRELOAD_DOCUMENT_LENGTHS ||
+    return kind == II42_AM_PRELOAD_UNIFIED_WARM ||
+        kind == II42_AM_PRELOAD_DOCUMENT_LENGTHS ||
         kind == II42_AM_PRELOAD_DOCUMENT_TID_LOOKUP;
 }
 
@@ -147,7 +146,7 @@ ii42_am_preload_payload_size_valid(
     }
     if (kind == II42_AM_PRELOAD_DOCUMENT_LENGTHS)
     {
-        return payload_size >= sizeof(uint32) &&
+        return payload_size >= sizeof(uint32) * 4 &&
             payload_size % sizeof(uint32) == 0;
     }
     if (kind == II42_AM_PRELOAD_DOCUMENT_TID_LOOKUP)
@@ -359,52 +358,6 @@ ii42_am_preload_base_identity_matches(
         left->source_type == right->source_type;
 }
 
-static bool
-ii42_am_preload_manifest_authority_matches(
-    const ii42_am_meta_page *left,
-    const ii42_am_meta_page *right
-)
-{
-    ii42_segment_read_root left_root;
-    ii42_segment_read_root right_root;
-
-    if (!ii42_am_preload_base_identity_matches(left, right) ||
-        ii42_am_segment_read_root_from_meta(left, &left_root) != II42_OK ||
-        ii42_am_segment_read_root_from_meta(right, &right_root) != II42_OK)
-    {
-        return false;
-    }
-    return left_root.root_id == right_root.root_id &&
-        ii42_segment_object_ref_equal(
-            &left_root.manifest,
-            &right_root.manifest);
-}
-
-static uint64
-ii42_am_preload_manifest_authority_hash(
-    uint64 hash,
-    const ii42_am_meta_page *meta
-)
-{
-    ii42_segment_read_root root;
-    const ii42_segment_object_ref *manifest;
-
-    if (ii42_am_segment_read_root_from_meta(meta, &root) != II42_OK)
-    {
-        ereport(ERROR, (errmsg("invalid ii42 preload manifest authority")));
-    }
-    manifest = &root.manifest;
-    hash = ii42_am_preload_hash_mix(hash, root.root_id);
-    hash = ii42_am_preload_hash_mix(hash, manifest->object_kind);
-    hash = ii42_am_preload_hash_mix(hash, manifest->start_block);
-    hash = ii42_am_preload_hash_mix(hash, manifest->page_count);
-    hash = ii42_am_preload_hash_mix(hash, manifest->object_id);
-    hash = ii42_am_preload_hash_mix(hash, manifest->owner_manifest_id);
-    hash = ii42_am_preload_hash_mix(hash, manifest->object_bytes);
-    hash = ii42_am_preload_hash_mix(hash, manifest->object_checksum);
-    return hash;
-}
-
 static uint64
 ii42_am_preload_entry_key_hash(
     Relation index_relation,
@@ -447,25 +400,18 @@ ii42_am_preload_entry_key_hash(
             (errmsg("ii42 shared residency requires a convergent root"))
         );
     }
-    if (kind != II42_AM_PRELOAD_UNIFIED_WARM)
+    if (!ii42_am_preload_kind_uses_base_identity(kind))
     {
-        if (ii42_am_preload_kind_uses_manifest_authority(kind))
+        signature =
+            (const unsigned char *) meta->segment_read_root_bytes;
+        for (index = 0;
+             index < sizeof(meta->segment_read_root_bytes);
+             index++)
         {
-            hash = ii42_am_preload_manifest_authority_hash(hash, meta);
-        }
-        else
-        {
-            signature =
-                (const unsigned char *) meta->segment_read_root_bytes;
-            for (index = 0;
-                 index < sizeof(meta->segment_read_root_bytes);
-                 index++)
-            {
-                hash = ii42_am_preload_hash_mix(hash, signature[index]);
-            }
+            hash = ii42_am_preload_hash_mix(hash, signature[index]);
         }
     }
-    /* The unified marker authenticates its exact authority in its payload. */
+    /* Base-keyed query metadata authenticates authority in its payload. */
     return hash == 0 ? UINT64_C(1) : hash;
 }
 
@@ -601,16 +547,9 @@ ii42_am_preload_entry_same_generation(
     {
         return false;
     }
-    if (kind == II42_AM_PRELOAD_UNIFIED_WARM)
+    if (ii42_am_preload_kind_uses_base_identity(kind))
     {
         return ii42_am_preload_base_identity_matches(&entry->meta, meta);
-    }
-    if (ii42_am_preload_kind_uses_manifest_authority(kind))
-    {
-        return ii42_am_preload_manifest_authority_matches(
-            &entry->meta,
-            meta
-        );
     }
     return ii42_am_generation_identity_matches(&entry->meta, meta);
 }
@@ -945,11 +884,7 @@ ii42_am_preload_rekey_generation(
         {
             continue;
         }
-        if (!ii42_am_preload_kind_rekey_safe(kind) ||
-            (kind == II42_AM_PRELOAD_DOCUMENT_TID_LOOKUP &&
-             !ii42_am_preload_manifest_authority_matches(
-                 old_meta,
-                 current_meta)))
+        if (!ii42_am_preload_kind_rekey_safe(kind))
         {
             ii42_am_preload_retire_entry_locked(entry);
             continue;

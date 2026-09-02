@@ -96,6 +96,7 @@ def configure_cluster(
         # the per-index gate; automatic scheduling is covered separately.
         handle.write("ii42.maintenance_worker_limit = 0\n")
         handle.write("ii42.maintenance_timer_interval_ms = '1h'\n")
+        handle.write("ii42.maintenance_low_debt_interval_ms = '1000ms'\n")
         handle.write('max_prepared_transactions = 10\n')
         handle.write('max_worker_processes = 16\n')
         handle.write("listen_addresses = ''\n")
@@ -269,24 +270,64 @@ def maintain_until(
     expected_reason: str,
     *,
     max_attempts: int = 3,
+    force_checkpoint: bool = False,
 ) -> list[str]:
     results: list[str] = []
+    local_setting = not connection.autocommit
 
-    for _ in range(max_attempts):
+    if force_checkpoint:
         with connection.cursor() as cursor:
             cursor.execute(
-                sql.SQL(
-                    'SELECT ii42_index_try_maintain({}::regclass)'
-                ).format(sql.Literal(index_name))
+                f"SET {'LOCAL ' if local_setting else ''}"
+                "ii42.test_convergent_l0_rotation_records = '1'"
             )
-            row = cursor.fetchone()
-        if row is None:
-            raise AssertionError('maintenance returned no result')
-        result = str(row[0])
-        results.append(result)
-        if expected_reason in result:
-            break
+    try:
+        for _ in range(max_attempts):
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    sql.SQL(
+                        'SELECT ii42_index_try_maintain({}::regclass)'
+                    ).format(sql.Literal(index_name))
+                )
+                row = cursor.fetchone()
+            if row is None:
+                raise AssertionError('maintenance returned no result')
+            result = str(row[0])
+            results.append(result)
+            if expected_reason in result:
+                break
+    finally:
+        if force_checkpoint and not local_setting:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    'RESET ii42.test_convergent_l0_rotation_records'
+                )
     return results
+
+
+def maintain_due_for_index(
+    connection: psycopg.Connection[Any],
+    index_name: str,
+) -> str | None:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            sql.SQL('SELECT {}::regclass::oid').format(
+                sql.Literal(index_name)
+            )
+        )
+        target_row = cursor.fetchone()
+        if target_row is None:
+            raise AssertionError('maintenance target returned no OID')
+        target_oid = int(target_row[0])
+        cursor.execute(
+            'SELECT index_oid::oid, result '
+            'FROM ii42_index_maintain_due(256)'
+        )
+        rows = cursor.fetchall()
+    for index_oid, result in rows:
+        if int(index_oid) == target_oid:
+            return str(result)
+    return None
 
 
 def maintain_until_converged(
@@ -297,32 +338,45 @@ def maintain_until_converged(
 ) -> tuple[list[str], list[dict[str, Any]]]:
     results: list[str] = []
     statuses: list[dict[str, Any]] = []
+    local_setting = not connection.autocommit
 
-    for _ in range(max_attempts):
-        with connection.cursor() as cursor:
-            cursor.execute(
-                sql.SQL(
-                    'SELECT ii42_index_maintain({}::regclass)'
-                ).format(sql.Literal(index_name))
-            )
-            row = cursor.fetchone()
-        if row is None:
-            raise AssertionError('maintenance returned no result')
-        results.append(str(row[0]))
-        status = index_status(connection, index_name)
-        statuses.append(status)
-        if (
-            semantic_pending(status) == 0
-            and int(status['details']['delta_records']) == 0
-        ):
-            break
-        if 'reason=xid_horizon' in results[-1]:
-            time.sleep(0.05)
-    else:
-        raise AssertionError(
-            f'{index_name} did not converge after {max_attempts} attempts: '
-            f'{results}'
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f"SET {'LOCAL ' if local_setting else ''}"
+            "ii42.test_convergent_l0_rotation_records = '1'"
         )
+    try:
+        for _ in range(max_attempts):
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    sql.SQL(
+                        'SELECT ii42_index_maintain({}::regclass)'
+                    ).format(sql.Literal(index_name))
+                )
+                row = cursor.fetchone()
+            if row is None:
+                raise AssertionError('maintenance returned no result')
+            results.append(str(row[0]))
+            status = index_status(connection, index_name)
+            statuses.append(status)
+            if (
+                semantic_pending(status) == 0
+                and int(status['details']['delta_records']) == 0
+            ):
+                break
+            if 'reason=xid_horizon' in results[-1]:
+                time.sleep(0.05)
+        else:
+            raise AssertionError(
+                f'{index_name} did not converge after {max_attempts} '
+                f'attempts: {results}'
+            )
+    finally:
+        if not local_setting:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    'RESET ii42.test_convergent_l0_rotation_records'
+                )
 
     return results, statuses
 
@@ -475,6 +529,108 @@ def main() -> None:
                     initial_status = index_status(connection)
                 initial_generation = generation_id(initial_status)
                 sae_convergent = uses_convergent_segments(initial_status)
+
+                lock_connection = wait_for_maintenance_lock(
+                    socket_dir,
+                    port,
+                    'docs_body_idx',
+                )
+                with connect(socket_dir, port) as connection:
+                    with connection.cursor() as cursor:
+                        cursor.execute(
+                            """
+                            CREATE TABLE bm25_periodic_docs (
+                                id text PRIMARY KEY,
+                                body text NOT NULL
+                            );
+                            INSERT INTO bm25_periodic_docs VALUES
+                                ('periodic-base', 'periodic baseline token');
+                            CREATE INDEX bm25_periodic_docs_body_idx
+                                ON bm25_periodic_docs USING ii42 (body)
+                                WITH (consistency = realtime);
+                            INSERT INTO bm25_periodic_docs VALUES
+                                ('periodic-new', 'periodicuniquesentinel');
+                            """
+                        )
+                        cursor.execute(
+                            "SELECT ii42_index_try_maintain("
+                            "'bm25_periodic_docs_body_idx'::regclass)"
+                        )
+                        before_interval_result = str(cursor.fetchone()[0])
+                    before_interval_status = index_status(
+                        connection,
+                        'bm25_periodic_docs_body_idx',
+                    )
+                    before_interval_ids = query_ids(
+                        connection,
+                        'periodicuniquesentinel',
+                        index_name='bm25_periodic_docs_body_idx',
+                        table_name='bm25_periodic_docs',
+                        positive_only=True,
+                    )
+                    time.sleep(1.2)
+                    periodic_rotation = maintain_due_for_index(
+                        connection,
+                        'bm25_periodic_docs_body_idx',
+                    )
+                    after_rotation_status = index_status(
+                        connection,
+                        'bm25_periodic_docs_body_idx',
+                    )
+                    periodic_seal = maintain_due_for_index(
+                        connection,
+                        'bm25_periodic_docs_body_idx',
+                    )
+                    after_periodic_status = index_status(
+                        connection,
+                        'bm25_periodic_docs_body_idx',
+                    )
+                    after_periodic_ids = query_ids(
+                        connection,
+                        'periodicuniquesentinel',
+                        index_name='bm25_periodic_docs_body_idx',
+                        table_name='bm25_periodic_docs',
+                        positive_only=True,
+                    )
+                    with connection.cursor() as cursor:
+                        cursor.execute('DROP TABLE bm25_periodic_docs')
+                release_maintenance_lock(
+                    lock_connection,
+                    'docs_body_idx',
+                )
+                lock_connection = None
+                evidence['bm25_periodic_low_debt'] = {
+                    'before_interval_result': before_interval_result,
+                    'before_interval_status': before_interval_status,
+                    'before_interval_ids': before_interval_ids,
+                    'periodic_rotation': periodic_rotation,
+                    'after_rotation_status': after_rotation_status,
+                    'periodic_seal': periodic_seal,
+                    'after_periodic_status': after_periodic_status,
+                    'after_periodic_ids': after_periodic_ids,
+                }
+                gates['bm25_sub_threshold_delta_periodically_converges'] = (
+                    'reason=no_pending' in before_interval_result
+                    and int(
+                        before_interval_status['generation']['delta'][
+                            'active'
+                        ]['records']
+                    ) == 1
+                    and before_interval_ids == ['periodic-new']
+                    and periodic_rotation is not None
+                    and 'reason=active_l0_rotated' in periodic_rotation
+                    and int(
+                        after_rotation_status['generation']['delta'][
+                            'pending'
+                        ]['records']
+                    ) == 1
+                    and periodic_seal is not None
+                    and 'reason=pending_l0_sealed' in periodic_seal
+                    and int(
+                        after_periodic_status['details']['delta_records']
+                    ) == 0
+                    and after_periodic_ids == ['periodic-new']
+                )
 
                 lock_connection = wait_for_maintenance_lock(
                     socket_dir,
@@ -1018,6 +1174,7 @@ def main() -> None:
                             if mvcc_convergent
                             else 'lightweight_delta_fold'
                         ),
+                        force_checkpoint=mvcc_convergent,
                     )
                     mvcc_fold_result = mvcc_fold_results[-1]
                     mvcc_after_fold = index_status(

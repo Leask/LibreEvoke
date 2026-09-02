@@ -8,6 +8,12 @@ AM = (ROOT / 'src' / 'ii42_am.c').read_text(encoding='utf-8')
 AM_MUTATION = (ROOT / 'src' / 'ii42_am_mutation.c').read_text(
     encoding='utf-8',
 )
+AM_SCHEDULER = (ROOT / 'src' / 'ii42_am_scheduler.c').read_text(
+    encoding='utf-8',
+)
+AM_SCHEDULER_HEADER = (
+    ROOT / 'src' / 'ii42_am_scheduler.h'
+).read_text(encoding='utf-8')
 DIRECTORY = (
     ROOT / 'src' / 'ii42_semantic_accelerator_directory.h'
 ).read_text(encoding='utf-8')
@@ -117,7 +123,7 @@ def test_accelerator_runtime_accepts_only_current_durable_formats() -> None:
         in SEGMENT_PAGES
     )
     assert 'stale_format' in AM
-    assert '!context->semantic_accelerator_format_current' in PAGE_QUERY
+    assert '!context->semantic_accelerator_compatible' in PAGE_QUERY
     assert 'version != II42_SEMANTIC_FORWARD_VERSION' in FORWARD
 
 
@@ -532,15 +538,27 @@ def test_stale_derived_accelerator_does_not_block_exact_query_or_republish(
         context_start,
     )
     context = SEGMENT_PAGES[context_start:context_end]
+    compatible_start = SEGMENT_PAGES.index(
+        '\nii42_segment_pages_semantic_accelerator_compatible('
+    )
+    compatible_end = SEGMENT_PAGES.index(
+        '\nbool\nii42_segment_pages_open_semantic_accelerator_scope(',
+        compatible_start,
+    )
+    compatible = SEGMENT_PAGES[compatible_start:compatible_end]
 
     assert 'ii42_segment_pages_try_load_semantic_accelerator_summary(' in (
         current
     )
     assert 'current = status == II42_OK &&' in current
+    assert 'ii42_segment_pages_semantic_accelerator_compatible(' in context
     assert 'ii42_segment_pages_try_load_semantic_accelerator_summary(' in (
-        context
+        compatible
     )
-    assert 'status == II42_OK &&' in context
+    assert 'directory_summary_is_current(&summary)' in compatible
+    assert 'directory_summary_has_complete_forward(' in compatible
+    assert 'has_scope_columns != has_scope' in compatible
+    assert '!ii42_scope_header_is_current(&scope_header)' in compatible
 
 
 def test_standby_preload_skips_unlogged_indexes() -> None:
@@ -698,7 +716,7 @@ def test_stale_scope_uses_a_post_baseline_membership_residual() -> None:
     ) not in mark
 
 
-def test_stale_accelerator_merges_only_post_baseline_work() -> None:
+def test_stale_accelerator_is_a_bounded_approximate_serving_bridge() -> None:
     query_start = PAGE_QUERY.index(
         '\nii42_page_query_positive_topk_filtered('
     )
@@ -711,21 +729,38 @@ def test_stale_accelerator_merges_only_post_baseline_work() -> None:
         '\nii42_page_query_try_semantic_accelerator(',
     )
     attempt_end = PAGE_QUERY.index(
-        '\nstatic size_t\nii42_page_query_accelerator_overlay_k(',
+        '\nstatic size_t\nii42_page_query_stale_accelerator_k(',
         attempt_start,
     )
     attempt = PAGE_QUERY[attempt_start:attempt_end]
+    filter_start = PAGE_QUERY.index(
+        '\nstatic void\nii42_page_query_filter_accelerator_baseline('
+    )
+    filter_end = PAGE_QUERY.index(
+        '\nii42_page_query_positive_topk_filtered(',
+        filter_start,
+    )
+    stale_filter = PAGE_QUERY[filter_start:filter_end]
 
     assert 'ii42_page_query_filter_accelerator_baseline(' in query
-    assert 'ii42_segment_pages_load_query_term_plan_after_sequence(' in query
-    assert 'stats.semantic_accelerator_delta_overlay = true;' in query
-    assert 'cleanup->minimum_root_sequence = accelerator_delta_overlay' in (
-        query
+    stale = query.index('if (!accelerator_is_current)')
+    validate = query.index(
+        'ii42_page_query_filter_accelerator_baseline(',
+        stale,
     )
-    assert 'record.version.born_sequence > cleanup->minimum_root_sequence' in (
-        PAGE_QUERY
+    complete = query.index(
+        'stats.semantic_accelerator_stale_baseline = true;',
+        validate,
     )
-    assert 'projected_document->shadows_immutable' in PAGE_QUERY
+    direct_return = query.index('return II42_OK;', complete)
+    exact_scan = query.index(
+        'ii42_segment_pages_load_query_term_plan_after_sequence(',
+        direct_return,
+    )
+    assert stale < validate < complete < direct_return < exact_scan
+    assert 'ii42_segment_pages_load_document_record(' in stale_filter
+    assert 'record.version.born_sequence > baseline_sequence' in stale_filter
+    assert 'projected_document->shadows_immutable' in stale_filter
     assert 'baseline_delta_mode = projection != NULL' in attempt
     assert (
         'if (!baseline_delta_mode)\n'
@@ -736,19 +771,12 @@ def test_stale_accelerator_merges_only_post_baseline_work() -> None:
         'if (!baseline_delta_mode &&\n'
         '        result_out->len < k'
     ) in attempt
-    assert (
-        'approximate_live_frequency =\n'
-        '                            ii42_u64_saturating_add('
-    ) in query
-    assert (
-        'approximate_live_frequency,\n'
-        '                        visible_document_count'
-    ) in query
+    assert 'semantic_accelerator_delta_overlay' not in PAGE_QUERY
 
 
-def test_delta_overlay_has_a_query_relative_single_pass_bound() -> None:
+def test_stale_accelerator_has_a_query_relative_single_pass_bound() -> None:
     helper_start = PAGE_QUERY.index(
-        '\nstatic size_t\nii42_page_query_accelerator_overlay_k('
+        '\nstatic size_t\nii42_page_query_stale_accelerator_k('
     )
     helper_end = PAGE_QUERY.index(
         '\nstatic void\nii42_page_query_filter_accelerator_baseline(',
@@ -765,11 +793,11 @@ def test_delta_overlay_has_a_query_relative_single_pass_bound() -> None:
     query = PAGE_QUERY[query_start:query_end]
 
     assert (
-        '#define II42_PAGE_QUERY_ACCELERATOR_DELTA_OVERFETCH_FLOOR '
+        '#define II42_PAGE_QUERY_ACCELERATOR_STALE_OVERFETCH_FLOOR '
         'UINT64_C(64)'
     ) in PAGE_QUERY
     assert (
-        '#define II42_PAGE_QUERY_ACCELERATOR_DELTA_OVERFETCH_MAX '
+        '#define II42_PAGE_QUERY_ACCELERATOR_STALE_OVERFETCH_MAX '
         'UINT64_C(4096)'
     ) in PAGE_QUERY
     assert 'overfetch_limit = Max(' in helper
@@ -780,8 +808,12 @@ def test_delta_overlay_has_a_query_relative_single_pass_bound() -> None:
     assert query.count('ii42_page_query_try_semantic_accelerator(') == 1
 
 
-def test_accelerator_refresh_yields_urgent_maintenance_lock() -> None:
+def test_periodic_accelerator_refresh_yields_urgent_maintenance_lock() -> None:
+    refresh_start = AM.index(
+        '\nii42_am_convergent_accelerator_refresh_state('
+    )
     due_start = AM.index('\nii42_am_convergent_accelerator_due(')
+    refresh = AM[refresh_start:due_start]
     due_end = AM.index(
         '\nstatic bool\nii42_am_convergent_structural_fold_due(',
         due_start,
@@ -816,9 +848,17 @@ def test_accelerator_refresh_yields_urgent_maintenance_lock() -> None:
     )
     mutation = AM_MUTATION[mutation_start:mutation_end]
 
-    assert 'root->pending_l0.record_count != 0' in due
-    assert 'accelerator_baseline_sequence < manifest.max_sequence' in due
-    assert 'root->active_l0.record_count == 0 ||' in due
+    assert 'root->pending_l0.record_count != 0' in refresh
+    assert 'state_out->baseline_sequence < manifest->max_sequence' in refresh
+    assert 'ii42_am_convergent_accelerator_delta_debt(' in refresh
+    assert 'II42_AM_ACCELERATOR_REFRESH_BYTES' in refresh
+    assert 'GetCurrentTimestamp' not in refresh
+    assert 'root->active_l0' not in refresh
+    assert 'state_out->periodic_eligible = state_out->compatible &&' in refresh
+    assert 'state_out->due = !state_out->compatible ||' in refresh
+    assert 'ii42_am_convergent_accelerator_refresh_state(' in due
+    assert 'ii42_am_semantic_accelerator_compatible(' in due
+    assert 'allow_periodic_low_debt && refresh.periodic_eligible' in due
     semantic = candidate.index(
         'semantic_due = ii42_am_convergent_semantic_completion_due('
     )
@@ -831,6 +871,29 @@ def test_accelerator_refresh_yields_urgent_maintenance_lock() -> None:
         accelerator,
     )
     assert semantic < accelerator < active_only
+    assert 'ii42_am_active_l0_checkpoint_due(&root)' in candidate
+    assert 'active_l0_low_debt = root.active_l0.record_count > 0 &&' in candidate
+    assert 'due = strict_due ||' in candidate
+    assert 'allow_periodic_low_debt && low_debt' in candidate
+    assert '!strict_due && allow_periodic_low_debt && low_debt' in candidate
+    assert 'candidate_out->action_class = !strict_due' in candidate
+    assert 'semantic_accelerator_strict_due_raw' in candidate
+    assert 'allow_accelerator_build &&' in candidate
+    assert 'due = strict_due || semantic_accelerator_due ||' in candidate
+    assert 'candidate_out->allow_accelerator_build =' in candidate
+    assert 'candidate_out->prefer_accelerator_build =' in candidate
+    assert 'if (!semantic_due)' not in candidate
+    completion = maintain.index('ii42_am_complete_convergent_semantic(')
+    preferred = maintain.index('if (prefer_accelerator_build &&')
+    accelerator_label = maintain.index('accelerator_maintenance:')
+    checkpoint = maintain.index('reason=accelerator_root_checkpoint')
+    assert 'immutable_root_work_deferred' in maintain
+    assert preferred < completion < accelerator_label
+    assert '!accelerator_build_in_progress' in maintain[
+        preferred:completion
+    ]
+    assert completion < checkpoint
+    assert 'semantic_transition_rotated' not in maintain
     rotate = maintain.index('ii42_am_rotate_convergent_active_l0(')
     accelerator_build_lock = maintain.index(
         'ii42_am_try_accelerator_build_lock(',
@@ -858,6 +921,8 @@ def test_accelerator_refresh_yields_urgent_maintenance_lock() -> None:
     assert accelerator_build < accelerator_unlock
     assert maintain.count('ii42_am_try_accelerator_maintenance_result(') == 1
     assert 'release_worker_reservation_for_accelerator' in maintain
+    assert 'ii42_am_work_hint_defer_accelerator(index_oid);' in maintain
+    assert '!allow_accelerator_build ||' in maintain
     assert (
         'ii42_am_try_maintain_index_oid(\n'
         '        candidate->index_oid,\n'
@@ -891,6 +956,25 @@ def test_accelerator_refresh_yields_urgent_maintenance_lock() -> None:
         assert checked_identity in mutation
     assert 'next_root = latest_root;' in mutation
     assert 'ii42_segment_read_root_replace_manifest(' in mutation
+
+
+def test_accelerator_retry_cooldown_is_per_index_and_nonblocking() -> None:
+    assert '#define II42_AM_SCHEDULER_VERSION 3' in AM_SCHEDULER
+    assert 'TimestampTz accelerator_retry_after;' in AM_SCHEDULER_HEADER
+    assert 'ii42_am_scheduler_work_hint_defer_accelerator(' in AM_SCHEDULER
+    assert 'hint->accelerator_retry_after = retry_after;' in AM_SCHEDULER
+    assert (
+        'token->accelerator_retry_after <= GetCurrentTimestamp()' in AM
+    )
+    assert (
+        'ii42_am_work_hint_accelerator_retry_allowed(hint_token)' in AM
+    )
+    assert 'candidate->allow_accelerator_build' in AM
+    assert 'candidate->prefer_accelerator_build' in AM
+    assert 'ii42_am_scheduler_work_hint_allow_accelerator_now(' in (
+        AM_SCHEDULER
+    )
+    assert 'ii42_am_work_hint_allow_accelerator_now(index_oid);' in AM
 
 
 def test_active_ingress_prewarm_keeps_the_readable_baseline_warm() -> None:

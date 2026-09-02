@@ -1615,6 +1615,46 @@ def check_c_contract(errors: list[str]) -> None:
                 'missing '
                 f'{required!r}'
             )
+    for required in (
+        'TimestampTz maintenance_first_marked_at;',
+        'ii42_am_scheduler_work_hint_reset_age(',
+    ):
+        if required not in scheduler_header:
+            errors.append(
+                f'{AM_SCHEDULER_HEADER_PATH.name}: periodic low-debt '
+                f'contract is missing {required!r}'
+            )
+    for required in (
+        '#define II42_AM_SCHEDULER_VERSION 3',
+        '!maintenance_was_pending',
+        'hint->maintenance_first_marked_at = GetCurrentTimestamp();',
+        'ii42_am_scheduler_work_hint_reset_age(',
+        'hint->accelerator_retry_after = retry_after;',
+        'ii42_am_scheduler_work_hint_defer_accelerator(',
+    ):
+        if required not in scheduler_source:
+            errors.append(
+                f'{AM_SCHEDULER_SOURCE_PATH.name}: periodic low-debt '
+                f'authority is missing {required!r}'
+            )
+    for required in (
+        'ii42.maintenance_low_debt_interval_ms',
+        'ii42_am_work_hint_low_debt_due(',
+        'allow_periodic_low_debt && low_debt',
+        'allow_periodic_low_debt && refresh.periodic_eligible',
+        'candidate_out->action_class = !strict_due',
+        'semantic_accelerator_strict_due_raw',
+        'ii42_am_work_hint_accelerator_retry_allowed(hint_token)',
+        'ii42_am_work_hint_defer_accelerator(index_oid)',
+        'candidate->allow_accelerator_build',
+        'ii42_am_maintenance_result_resets_low_debt_age(',
+        '\\"refresh_max_age_ms\\\":null',
+    ):
+        if required not in source:
+            errors.append(
+                f'{AM_SOURCE_PATH.name}: periodic low-debt scheduling is '
+                f'missing {required!r}'
+            )
     if 'RequestAddinShmemSpace(ii42_am_scheduler_shmem_size());' not in source:
         errors.append(
             f'{AM_SOURCE_PATH.name}: scheduler shmem request is missing'
@@ -1904,7 +1944,8 @@ def check_c_contract(errors: list[str]) -> None:
             )
     eventual_completion_contracts = (
         'ii42_am_complete_convergent_semantic(',
-        'ii42_am_rotate_convergent_semantic_transitions(',
+        'ii42_am_semantic_frontier_load(',
+        'ii42_am_semantic_frontier_classify(',
         'ii42_am_append_convergent_semantic_complete(',
         'ii42_am_append_convergent_semantic_quarantine(',
         'II42_L0_RECORD_SEMANTIC_COMPLETE',
@@ -2773,11 +2814,11 @@ def check_c_contract(errors: list[str]) -> None:
         'ii42_am_maintenance_lock_held': 1,
         'ii42_am_maintenance_unlock': 5,
         'ii42_am_session_maintenance_unlock': 4,
-        'ii42_am_lock_append': 6,
-        'ii42_am_unlock_append': 8,
+        'ii42_am_lock_append': 5,
+        'ii42_am_unlock_append': 7,
         'ii42_am_lock_writer_barrier_oid': 3,
         'ii42_am_unlock_writer_barrier_oid': 4,
-        'ii42_am_pin_maintenance_xact': 6,
+        'ii42_am_pin_maintenance_xact': 5,
         'ii42_am_pinned_maintenance_mode': 3,
         'ii42_am_pinned_maintenances_present': 1,
         'ii42_am_reparent_pinned_maintenances': 1,
@@ -2985,7 +3026,7 @@ def check_c_contract(errors: list[str]) -> None:
             'changed from 4'
         )
     saturating_u64_functions = (
-        ('ii42_u64_saturating_add', 91, 3, 1, 4),
+        ('ii42_u64_saturating_add', 95, 3, 1, 4),
         ('ii42_u64_saturating_mul', 14, 6, 0, 0),
     )
     for function, am_callers, build_callers, meta_callers, scheduler_callers in (
@@ -3568,10 +3609,10 @@ def check_c_contract(errors: list[str]) -> None:
             f'{AM_MUTATION_HEADER_PATH.name}: linked-L0 XID classifier does '
             'not have one declaration'
         )
-    if source.count(f'{xid_classifier}(') != 4:
+    if source.count(f'{xid_classifier}(') != 5:
         errors.append(
             f'{AM_SOURCE_PATH.name}: linked-L0 XID classifier does not have '
-            'the four frozen callers'
+            'the five frozen callers'
         )
     for layout in (
         '#define II42_AM_ABORTED_DELTA_XID BootstrapTransactionId',
@@ -3610,16 +3651,30 @@ def check_c_contract(errors: list[str]) -> None:
             f'{AM_MUTATION_HEADER_PATH.name}: L0 rotation policy does not '
             'have one declaration'
         )
-    if mutation_source.count(f'{rotation_limit}(') != 2:
+    if mutation_source.count(f'{rotation_limit}(') != 4:
         errors.append(
-            f'{AM_MUTATION_SOURCE_PATH.name}: L0 append does not have one '
-            'rotation-policy caller beside its definition'
+            f'{AM_MUTATION_SOURCE_PATH.name}: L0 lifecycle does not have the '
+            'three policy callers beside its definition'
         )
     if f'{rotation_limit}(' in source:
         errors.append(
             f'{AM_SOURCE_PATH.name}: L0 rotation policy leaked back into '
             'the AM entry module'
         )
+    for lifecycle_predicate in (
+        'ii42_am_active_l0_checkpoint_due',
+        'ii42_am_accelerator_refresh_record_limit',
+    ):
+        if mutation_header.count(f'{lifecycle_predicate}(') != 1:
+            errors.append(
+                f'{AM_MUTATION_HEADER_PATH.name}: lifecycle predicate '
+                f'{lifecycle_predicate} does not have one declaration'
+            )
+        if mutation_source.count(f'{lifecycle_predicate}(') != 1:
+            errors.append(
+                f'{AM_MUTATION_SOURCE_PATH.name}: lifecycle predicate '
+                f'{lifecycle_predicate} does not have one definition'
+            )
     rotation_limit_start = mutation_source.find(
         f'\nuint32\n{rotation_limit}('
     )

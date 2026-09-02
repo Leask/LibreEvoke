@@ -122,7 +122,7 @@ def test_field_aware_diagnostic_uses_common_query_dispatcher() -> None:
 def test_root_embedded_resident_fold_is_rebuilt_after_reclamation() -> None:
     start = PRELOAD.index('\nii42_am_preload_kind_rekey_safe(')
     end = PRELOAD.index(
-        '\nii42_am_preload_kind_uses_manifest_authority(',
+        '\nii42_am_preload_kind_uses_base_identity(',
         start,
     )
     rekey_safe = PRELOAD[start:end]
@@ -135,13 +135,11 @@ def test_root_embedded_resident_fold_is_rebuilt_after_reclamation() -> None:
 
     assert 'II42_AM_PRELOAD_RESIDENT_FOLD' not in rekey_safe
     assert 'II42_AM_PRELOAD_UNIFIED_WARM' in rekey_safe
+    assert 'II42_AM_PRELOAD_DOCUMENT_LENGTHS' in rekey_safe
+    assert 'II42_AM_PRELOAD_DOCUMENT_TID_LOOKUP' in rekey_safe
     assert 'ii42_am_preload_kind_rekey_safe(kind)' in rekey
     assert 'ii42_am_preload_retire_entry_locked(entry);' in rekey
-    assert (
-        'kind == II42_AM_PRELOAD_DOCUMENT_TID_LOOKUP &&'
-        in rekey
-    )
-    assert 'ii42_am_preload_manifest_authority_matches(' in rekey
+    assert 'entry->meta = *current_meta;' in rekey
 
 
 def test_obsolete_preload_reservation_cannot_be_republished() -> None:
@@ -386,26 +384,18 @@ def test_manual_preload_retries_an_incomplete_warm_marker() -> None:
 def test_query_metadata_is_scoped_to_its_serving_authority() -> None:
     start = PRELOAD.index('\nii42_am_preload_kind_rekey_safe(')
     end = PRELOAD.index(
-        '\nii42_am_preload_kind_uses_manifest_authority(',
+        '\nii42_am_preload_kind_uses_base_identity(',
         start,
     )
     rekey = PRELOAD[start:end]
-    authority_kind_start = end
-    authority_kind_end = PRELOAD.index(
+    base_kind_start = end
+    base_kind_end = PRELOAD.index(
         '\nii42_am_preload_payload_size_valid(',
-        authority_kind_start,
+        base_kind_start,
     )
-    authority_kinds = PRELOAD[
-        authority_kind_start:authority_kind_end
+    base_kinds = PRELOAD[
+        base_kind_start:base_kind_end
     ]
-    matcher_start = PRELOAD.index(
-        '\nii42_am_preload_manifest_authority_matches('
-    )
-    matcher_end = PRELOAD.index(
-        '\nii42_am_preload_manifest_authority_hash(',
-        matcher_start,
-    )
-    matcher = PRELOAD[matcher_start:matcher_end]
     key_hash_start = PRELOAD.index('\nii42_am_preload_entry_key_hash(')
     key_hash_end = PRELOAD.index(
         '\nii42_am_preload_entry_has_block(',
@@ -424,21 +414,17 @@ def test_query_metadata_is_scoped_to_its_serving_authority() -> None:
     ]
 
     assert 'II42_AM_PRELOAD_UNIFIED_WARM' in rekey.split('return ', 1)[1]
-    assert 'II42_AM_PRELOAD_DOCUMENT_LENGTHS' not in (
-        rekey.split('return ', 1)[1]
-    )
-    assert 'II42_AM_PRELOAD_UNIFIED_WARM' not in authority_kinds
-    assert 'II42_AM_PRELOAD_DOCUMENT_LENGTHS' in authority_kinds
-    assert 'II42_AM_PRELOAD_DOCUMENT_TID_LOOKUP' in authority_kinds
-    assert 'left_root.root_id == right_root.root_id' in matcher
-    assert '&left_root.manifest' in matcher
-    assert '&right_root.manifest' in matcher
-    assert 'kind != II42_AM_PRELOAD_UNIFIED_WARM' in key_hash
-    assert 'ii42_am_preload_kind_uses_manifest_authority(kind)' in key_hash
-    assert 'ii42_am_preload_manifest_authority_hash(hash, meta)' in key_hash
-    assert 'kind == II42_AM_PRELOAD_UNIFIED_WARM' in same_generation
+    assert 'II42_AM_PRELOAD_DOCUMENT_LENGTHS' in rekey
+    assert 'II42_AM_PRELOAD_DOCUMENT_TID_LOOKUP' in rekey
+    assert 'II42_AM_PRELOAD_UNIFIED_WARM' in base_kinds
+    assert 'II42_AM_PRELOAD_DOCUMENT_LENGTHS' in base_kinds
+    assert 'II42_AM_PRELOAD_DOCUMENT_TID_LOOKUP' in base_kinds
+    assert '!ii42_am_preload_kind_uses_base_identity(kind)' in key_hash
+    assert 'ii42_am_preload_kind_uses_base_identity(kind)' in same_generation
     assert 'ii42_am_preload_base_identity_matches(' in same_generation
-    assert 'ii42_am_preload_kind_uses_manifest_authority(kind)' in same_generation
+    assert 'ii42_am_query_metadata_authority authority;' in AM
+    assert 'ii42_am_query_metadata_authority_matches(' in AM
+    assert 'header->authority' in AM
 
     marker = function_body(
         'ii42_am_read_unified_warm_marker',
@@ -876,7 +862,7 @@ def test_filtered_query_only_attaches_worker_published_tid_directory() -> None:
     )[1].split('\nstatic void\nii42_am_cache_ensure_capacity', 1)[0]
     coverage_check = source.split(
         '\nstatic bool\n'
-        'ii42_am_document_tid_lookup_covers_manifest(',
+        'ii42_am_document_tid_lookup_covers_authority(',
         1,
     )[1].split(
         '\nstatic void\n'
@@ -897,32 +883,36 @@ def test_filtered_query_only_attaches_worker_published_tid_directory() -> None:
     assert '&cleanup->context,\n                    false,' in filtered
     assert 'root.pending_l0.record_count == 0' not in filtered
     assert 'ii42_am_tid_filter_mark_immutable_slot(' in source
-    assert (
-        'ii42_segment_manifest_semantic_accelerator_baseline_sequence(\n'
-        '            &context->manifest\n'
-        '        ) == context->manifest.max_sequence'
-        in coverage_check
-    )
+    assert 'II42_AM_QUERY_METADATA_ACCELERATOR' in coverage_check
     assert (
         'view->entry_count == context->manifest.visible_document_count'
         in coverage_check
     )
     assert (
-        'view->document_slot_count ==\n'
-        '            context->manifest.document_slot_count'
+        'view->document_slot_count == context->manifest.document_slot_count'
         in coverage_check
     )
     assert (
-        'ii42_am_document_tid_lookup_covers_manifest(' in filtered
+        'ii42_am_document_tid_lookup_covers_authority(' in filtered
     )
     assert 'pfree(cleanup->tid_filter.durable_lookup_bytes);' in filtered
-    assert 'ii42_am_document_tid_lookup_covers_manifest(' in tid_projection
+    assert 'ii42_am_document_tid_lookup_covers_authority(' in tid_projection
     assert 'durable = false;' in tid_projection
     assert (
         'ii42_segment_pages_visit_query_document_records(' in tid_projection
     )
-    assert 'ii42_am_preload_manifest_authority_matches(' in preload
+    assert 'ii42_am_preload_kind_uses_base_identity(' in preload
     assert 'kind == II42_AM_PRELOAD_DOCUMENT_TID_LOOKUP' in preload
+    stale_mark = source.split(
+        '\nstatic void\nii42_am_tid_filter_mark_immutable_slot(',
+        1,
+    )[1].split(
+        '\nstatic void\nii42_am_tid_filter_mark_immutable_document(',
+        1,
+    )[0]
+    assert 'lookup_baseline_stale' in stale_mark
+    assert 'ii42_segment_pages_load_document_record(' in stale_mark
+    assert 'ii42_am_tid_filter_contains(cleanup, &tid)' in stale_mark
     assert 'ii42_segment_manifest_semantic_accelerator_published(' in segments
     tid_loader = pages.split(
         '\nbool\nii42_segment_pages_load_semantic_accelerator_tid_lookup(',

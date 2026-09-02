@@ -22,6 +22,8 @@ typedef struct ii42_am_scheduler_work_hint_token
 {
     Oid index_oid;
     uint64 sequence;
+    TimestampTz maintenance_first_marked_at;
+    TimestampTz accelerator_retry_after;
 } ii42_am_scheduler_work_hint_token;
 
 typedef struct ii42_am_scheduler_database_hint_token
@@ -130,6 +132,12 @@ void ii42_am_scheduler_work_hint_clear_if_unchanged(
     Oid index_oid,
     uint8 flag,
     uint64 sequence
+);
+void ii42_am_scheduler_work_hint_reset_age(Oid index_oid, uint8 flag);
+void ii42_am_scheduler_work_hint_allow_accelerator_now(Oid index_oid);
+void ii42_am_scheduler_work_hint_defer_accelerator(
+    Oid index_oid,
+    int retry_interval_ms
 );
 
 bool ii42_am_scheduler_claim_catalog_reconcile(

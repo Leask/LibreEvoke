@@ -713,7 +713,8 @@ are performance states, not separate indexes or consistency modes:
 
 ```text
 ACTIVE
-  lexical record is committed and immediately visible in active L0
+  lexical record is committed and immediately visible to the exact route
+  a stale bounded accelerator may omit it until debt-driven refresh
   semantic state may still be pending
     |
     v
@@ -1348,7 +1349,12 @@ model contract.
 
 ### Sealing
 
-An active L0 rotates when it reaches a byte, record, page, or age threshold.
+An active L0 rotates at the soft record or page frontier: 65,536 records or 512
+pages by default. This capacity frontier is immediate. Smaller coalesced debt
+may rotate after `ii42.maintenance_low_debt_interval_ms`, one hour by default,
+so low-rate indexes still converge without creating a seal after every write.
+This is a background scheduling age, not a serving-root expiry; the old root
+and any compatible accelerator remain queryable throughout.
 Rotation is one short, WAL-protected metapage switch: the old active frontier
 becomes immutable pending and a fresh segment id becomes active. It performs
 no payload rewrite, heap scan, tokenization, or model inference. Foreground
@@ -2281,7 +2287,8 @@ The redesign stops or is revised if:
 The implementation is complete only when:
 
 1. ordinary maintenance never scans or re-encodes the complete corpus;
-2. lexical changes are immediately visible;
+2. lexical changes are immediately visible to the exact route, while the
+   declared bounded accelerator profile may defer post-baseline candidates;
 3. semantic completion is asynchronous and exact;
 4. compaction cost is proportional to selected segments;
 5. catalog and directory publication cost is proportional to changed terms;

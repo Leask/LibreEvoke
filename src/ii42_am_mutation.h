@@ -21,6 +21,10 @@ typedef enum ii42_am_delta_xid_state
 } ii42_am_delta_xid_state;
 
 uint32 ii42_am_active_l0_rotation_record_limit(void);
+bool ii42_am_active_l0_checkpoint_due(
+    const ii42_segment_read_root *root
+);
+uint32 ii42_am_accelerator_refresh_record_limit(void);
 bool ii42_am_delta_record_states(
     const TransactionId *record_xids,
     ii42_am_delta_xid_state *states_out,

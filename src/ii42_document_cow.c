@@ -304,6 +304,34 @@ ii42_document_cow_record_is_semantic_complete(
 }
 
 static bool
+ii42_document_cow_semantic_transition_allowed(
+    const ii42_document_cow_record *old_record,
+    const ii42_document_cow_record *next_record
+)
+{
+    const ii42_semantic_state_record *old_semantic =
+        &old_record->semantic_state;
+    const ii42_semantic_state_record *next_semantic =
+        &next_record->semantic_state;
+
+    if (old_semantic->transition_sequence == 0)
+    {
+        return next_semantic->transition_sequence == 0 ||
+            !ii42_document_cow_record_is_semantic_complete(old_record);
+    }
+    if (ii42_document_cow_semantic_state_equal(
+            old_semantic,
+            next_semantic))
+    {
+        return true;
+    }
+    return (old_semantic->flags &
+            II42_SEMANTIC_STATE_FLAG_COMPLETE) == 0 &&
+        next_semantic->transition_sequence >
+            old_semantic->transition_sequence;
+}
+
+static bool
 ii42_document_cow_record_is_actionable(
     const ii42_document_cow_record *record,
     int64_t now
@@ -532,8 +560,6 @@ ii42_document_cow_record_transition_validate(
 {
     const ii42_document_retirement_record *old_retirement;
     const ii42_document_retirement_record *next_retirement;
-    const ii42_semantic_state_record *old_semantic;
-    const ii42_semantic_state_record *next_semantic;
 
     if (old_record == NULL || next_record == NULL)
     {
@@ -571,9 +597,9 @@ ii42_document_cow_record_transition_validate(
             !ii42_document_cow_retirement_equal(
                 &old_record->retirement,
                 &next_record->retirement) ||
-            !ii42_document_cow_semantic_state_equal(
-                &old_record->semantic_state,
-                &next_record->semantic_state))
+            !ii42_document_cow_semantic_transition_allowed(
+                old_record,
+                next_record))
         {
             return II42_ERR_FORMAT;
         }
@@ -623,31 +649,11 @@ ii42_document_cow_record_transition_validate(
         return II42_ERR_FORMAT;
     }
 
-    old_semantic = &old_record->semantic_state;
-    next_semantic = &next_record->semantic_state;
-    if (old_semantic->transition_sequence == 0)
-    {
-        if (next_semantic->transition_sequence != 0 &&
-            ii42_document_cow_record_is_semantic_complete(old_record))
-        {
-            return II42_ERR_FORMAT;
-        }
-        return II42_OK;
-    }
-    if (ii42_document_cow_semantic_state_equal(
-            old_semantic,
-            next_semantic))
-    {
-        return II42_OK;
-    }
-    if ((old_semantic->flags &
-         II42_SEMANTIC_STATE_FLAG_COMPLETE) != 0 ||
-        next_semantic->transition_sequence <=
-            old_semantic->transition_sequence)
-    {
-        return II42_ERR_FORMAT;
-    }
-    return II42_OK;
+    return ii42_document_cow_semantic_transition_allowed(
+        old_record,
+        next_record)
+        ? II42_OK
+        : II42_ERR_FORMAT;
 }
 
 static void
