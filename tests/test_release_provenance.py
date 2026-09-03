@@ -153,3 +153,16 @@ def test_ci_runs_complete_source_syntax_and_python_tests() -> None:
     assert 'xargs -0 -n1 bash -n' in workflow
     assert 'run: python3 -m pytest -q' in workflow
     assert 'workflow_dispatch:' in workflow
+
+
+def test_ci_installs_declared_python_test_dependencies() -> None:
+    installer = (
+        REPO_ROOT / 'scripts/install_postgres_apt.sh'
+    ).read_text(encoding='utf-8')
+
+    for package in (
+        'python3-numpy',
+        'python3-pytest',
+        'python3-scipy',
+    ):
+        assert package in installer
