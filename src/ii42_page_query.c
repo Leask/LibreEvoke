@@ -1342,10 +1342,11 @@ ii42_page_query_build_l0_projection(
                                 UINT64_FORMAT " last_event_kind=%u "
                                 "last_event_sequence=" UINT64_FORMAT " "
                                 "document_tid=%u/%u placeholder=%s "
-                                "manifest=%" PRIu64 " manifest_sequence="
-                                UINT64_FORMAT " pending_segment=%" PRIu64
-                                " pending_records=%u active_segment=%"
-                                PRIu64 " active_records=%u.",
+                                "manifest=" UINT64_FORMAT
+                                " manifest_sequence=" UINT64_FORMAT
+                                " pending_segment=" UINT64_FORMAT
+                                " pending_records=%u active_segment="
+                                UINT64_FORMAT " active_records=%u.",
                                 document->document_slot,
                                 event->sequence,
                                 event->document_length,
