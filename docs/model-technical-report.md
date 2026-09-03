@@ -41,16 +41,15 @@ On both surfaces, P2.1 recovers approximately 96.3% of the Recall@100 gain
 that dense retrieval provides over BM25. Its absolute Recall@100 deficits
 relative to dense are only 0.0040 and 0.0041, while its CUB@1000 exceeds dense
 by 0.0291 and 0.0348, respectively. These results demonstrate that P2.1 is a
-strong candidate generator. However, its NDCG, MAP, and MRR remain below
-dense, so it is currently better suited to serving as a RAG first-stage
-candidate retriever than to replacing dense retrieval unconditionally as the
-final ranker.
+strong candidate generator for RAG first-stage retrieval. Building on this
+recall foundation, the next quality direction is to improve NDCG, MAP, and MRR
+toward dense-level head ranking.
 
 This is the technical report for the first official model release, currently
 in prerelease. It documents the model design, measured retrieval quality, and
-known limitations. The P2.1 matrices are evidence for the model family, not a
-new full-matrix evaluation of the current P2.2 package or a universal latency
-guarantee. Detailed follow-up work is maintained separately in
+evaluation scope. The P2.1 matrices provide the model family's frozen quality
+and latency baseline; current-P2.2 full-matrix evaluation and workload-specific
+performance targets are follow-up directions. Detailed work is maintained in
 [Model Planning](model-planning.md).
 
 ## 1. Report Scope and Evaluation Protocol
@@ -89,9 +88,9 @@ artifacts retain full floating-point precision.
 
 ### 1.3 Release Identity and Evidence Boundary
 
-The first official model release retains its engineering identifiers; it does
-not rename the model to v1.0 or change the extension version. The current
-package is bound by [the model lock](../packaging/milestone-model.json):
+The first official model release retains its P2.2 engineering identity and
+extension version v0.2.5. The current package is bound by
+[the model lock](../packaging/milestone-model.json):
 
 | Item | Current prerelease contract |
 | --- | --- |
@@ -103,16 +102,16 @@ package is bound by [the model lock](../packaging/milestone-model.json):
 
 P2.2 retains the Granite sparse foundation, with ABI-v2 full-text query and
 document compilation through deterministic windows. The packaged checkout's
-lexical vocabulary and calibration are frozen from NFCorpus; it is not a
-claim of corpus-independent calibration. Deployment-specific qualified
+lexical vocabulary and calibration are frozen from NFCorpus. Broader
+cross-domain calibration is a future improvement direction. Qualified
 checkouts use the same [model checkout contract](examples/semantic-model-checkout.md).
 
 Sections 2 through 8 describe the frozen P2.1 evaluation pipeline, including
-its b1.125 publication budget, ABI-v1 artifact, and historical runtime. These
-are not the current package's artifact hashes or universal index defaults.
+its b1.125 publication budget, ABI-v1 artifact, and historical runtime. The
+table above separately identifies the current package contract.
 The current engine defaults to `f32` semantic impacts and
 `semantic_alpha_mass = 1.0`; `u8` and alpha 0.50 are explicit approximate
-index choices, not replacements for the reported benchmark configuration.
+index choices, each evaluated separately from the frozen benchmark configuration.
 Current storage, serving, and lifecycle semantics are defined in
 [Architecture](architecture-and-design.md) and [Query Semantics](query-semantics.md).
 
@@ -177,11 +176,11 @@ entirely from public data.
 
 ### 3.2 Sparse Impact Generation
 
-For logit `z_ij` at token position `i` and vocabulary/latent coordinate
-`j`, the sequence-level sparse impact is:
+For logit $z_{ij}$ at token position $i$ and vocabulary/latent coordinate
+$j$, the sequence-level sparse impact is:
 
 ```math
-w_j(x)=\max_{i\in x}\log\left(1+\operatorname{ReLU}(z_{ij})\right).
+w_j(x)=\max_{i\in x}\log\left(1+\mathrm{ReLU}(z_{ij})\right).
 ```
 
 The semantic score is:
@@ -197,7 +196,7 @@ important product-cost control surfaces.
 ### 3.3 Upstream Training Objective
 
 Let the teacher and student score distributions over the same candidate set
-`D_q` be:
+$D_q$ be:
 
 ```math
 P_T(d\mid q)=\frac{\exp(s_T(q,d)/\tau_T)}
@@ -258,13 +257,13 @@ query-disjoint validation rows, with one positive and eight negatives per row.
 Only three scalars are learned: global query power, document power, and score
 scale. There is no dataset-specific branch.
 
-Let `m` be the vector of positive-negative margins. The local calibration
+Let $m$ be the vector of positive-negative margins. The local calibration
 loss is:
 
 ```math
 \mathcal{L}_{cal}=
 D_{KL}(P_T\Vert P_\theta)
-+0.05\,\operatorname{MSE}(m_\theta,m_T)
++0.05\,\mathrm{MSE}(m_\theta,m_T)
 +10^{-3}\left[(\gamma_q-1)^2+(\gamma_d-1)^2\right].
 ```
 
@@ -278,18 +277,18 @@ distribution without reselecting atoms.
 Document lexical impact uses the BM25-equivalent term contribution:
 
 ```math
-\operatorname{idf}_t=
+\mathrm{idf}_t=
 \log\left(1+\frac{N-df_t+0.5}{df_t+0.5}\right),
 ```
 
 ```math
-d^{L}_t=\operatorname{idf}_t
+d^{L}_t=\mathrm{idf}_t
 \frac{tf_{t,d}}
 {tf_{t,d}+k_1\left(1-b+b\frac{|d|}{\overline{|d|}}\right)},
 ```
 
-where `k1=1.5` and `b=0.75`. Query lexical impact is query-term frequency.
-This differs from standard BM25 only by a global `(k1+1)` factor that does
+where $k_1=1.5$ and $b=0.75$. Query lexical impact is query-term frequency.
+This differs from standard BM25 only by a global $(k_1+1)$ factor that does
 not affect ranking.
 
 Lexical and semantic atoms occupy disjoint namespaces, so no cross terms
@@ -317,14 +316,14 @@ A_L(q)=\sum_t q^L_t r_t,
 A_S(q)=\sum_j \hat q_j r_j.
 ```
 
-With the fixed global scale `g=6.281606583836263`, P2.1 uses:
+With the fixed global scale $g=6.281606583836263$, P2.1 uses:
 
 ```math
-c(q)=\operatorname{clip}
+c(q)=\mathrm{clip}
 \left(4\frac{A_L(q)}{A_S(q)},\,0.5g,\,4g\right).
 ```
 
-If the proxy is invalid, the implementation falls back to `g`. Inference
+If the proxy is invalid, the implementation falls back to $g$. Inference
 does not require qrels. However, the multiplier and policy family were selected
 globally using four BEIR rows under leave-one-dataset-out evaluation. The
 complete P2.1 route therefore cannot be described as entirely untouched BEIR
@@ -558,8 +557,9 @@ BEIR15 P2.1 uses 131 shards, with 46,664,936,827 logical posting bytes and
 2,912,242,585 stored bytes (2.71 GiB). Lookup, rather than encoder compilation,
 dominates latency on the complete surfaces. High-document-frequency (high-DF)
 semantic atoms can touch many postings even when query support is small;
-traversal cost remains a scaling limitation. These matrices alone do not
-attribute every slow query to high DF or establish current production latency.
+traversal cost is therefore a focus for scaling improvements. These
+single-worker measurements provide a baseline for workload-specific profiling
+of the current engine.
 
 ## 9. Release Positioning
 
@@ -596,27 +596,21 @@ When the best top-10 or head-ranking quality is required, an independent
 reranker may be applied after candidate retrieval. Any reranker gains must,
 however, be reported separately from P2.1's single-index first-stage claim.
 
-## 10. Current Limitations and Evidence Boundaries
+## 10. Evaluation Scope and Provenance
 
-The model family improves candidate recall, but does not establish
-dense-equivalent head ranking. P2.1's aggregate NDCG/MAP/MRR deficits remain
-approximately 0.04 to 0.055. High-DF semantic postings and large-corpus lookup
-remain efficiency constraints. The reported matrices are primarily
-single-worker quality evaluations, not a workload-independent QPS, memory,
-mixed-read/write, or tail-latency guarantee for the current release. Subsequent
-engine improvements do not retroactively change those measurements.
-
-The audit boundaries are:
+The reported matrices are primarily single-worker quality and latency
+evaluations. Their configurations and measured values remain frozen, providing
+a reference for subsequent model and engine improvements. The evidence covers:
 
 1. BEIR15 uses the complete 15/15 local corpora. MTEB10 represents only this
    project's fixed retrieval surface, not all MTEB tasks.
 2. Thirteen of the fifteen rows in the BEIR dense matrix reuse prior serial
    VectorChord results; ArguAna and Climate-FEVER were generated directly on
    the current surface. The final JSON labels each source row. The quality
-   comparison is usable, but the aggregate JSON does not bind all rows to one
-   complete PPLX revision, embedding hash, and VectorChord build manifest.
-   Stored-vector timings also exclude PPLX encoder inference, so they cannot
-   establish an end-to-end speed advantage for II-42.
+   comparison preserves row-level provenance; completing a unified PPLX
+   revision, embedding hash, and VectorChord build manifest is an evidence
+   improvement in the follow-up plan. Stored-vector timings measure lookup;
+   end-to-end comparisons additionally require PPLX encoder inference.
 3. Missing VectorChord rows for MTEB10 have been repaired. All 10/10 rows now
    use single-worker results from that evaluation snapshot.
 4. Five qrels are consistently excluded from ArguAna because their documents
@@ -625,21 +619,31 @@ The audit boundaries are:
    minimum of 467. This is candidate exhaustion, not missing queries.
 6. The MTEB preparation path truncates text at 6,000 characters, while the
    evaluated P2.1 model uses a 512-token limit. Those results do not measure
-   P2.2's full-text window policy or prove long-document quality equivalence.
+   P2.2's full-text window policy; long-document evaluation is a follow-up
+   coverage improvement.
 7. The b1.125 and RMS policies used a limited number of BEIR rows for global
    selection. Existing unseen-transfer and MTEB evidence support
-   generalization, not an entirely untouched evaluation or proof of universal
-   transfer. The current package's NFCorpus-bound vocabulary and calibration
-   are an additional deployment boundary.
+   generalization on those surfaces. Independent holdouts and broader
+   calibration extend this evidence beyond the current package's
+   NFCorpus-bound vocabulary and calibration.
 
 ## 11. Future Directions
 
-The main directions are lower high-DF posting cost at scale, stronger
-head-ranking quality and cross-domain calibration, and broader evidence for
-long documents and concurrent workloads. The single-index design and explicit
-quality/cost trade-offs remain the foundation. Specific experiments, measures,
-and acceptance gates belong to [Model Planning](model-planning.md), not this
-release report; they are not claims of already delivered improvements.
+Future work builds on the current candidate-recall results in three directions:
+
+- **Ranking quality:** improve NDCG, MAP, and MRR toward dense-level head
+  ranking, using the measured aggregate gap of approximately 0.04 to 0.055 to
+  guide evaluation while preserving candidate recall.
+- **Scale and serving efficiency:** reduce high-DF posting traversal cost and
+  improve warm-query stability under concurrent reads, writes, and background
+  maintenance. Establish workload-specific latency SLOs and resource profiles.
+- **Generalization and evidence:** broaden cross-domain calibration,
+  long-document evaluation, and current-P2.2 full-matrix coverage, with complete
+  comparison provenance.
+
+These are improvement objectives for subsequent iterations. The single-index
+design remains the foundation; detailed experiments and acceptance gates are
+maintained in [Model Planning](model-planning.md).
 
 ## 12. Conclusion
 
@@ -648,13 +652,13 @@ first-stage retriever. In the frozen P2.1 evaluations, an approximately
 30.3M-parameter CPU sparse encoder nearly preserves PPLX dense Recall@100
 across two complete engineering evaluation surfaces while achieving higher
 CUB@1000. Its quality improvements over BM25 are also broad and consistent.
-The packaged P2.2 successor supplies the current model contract without
-turning those historical results into a new benchmark.
+The packaged P2.2 successor supplies the current model contract, with the
+P2.1 results retained as its documented evaluation baseline.
 
 The release combines lexical and semantic retrieval in PostgreSQL without a
-separate ANN index. It acknowledges head-ranking, high-DF traversal, and
-evaluation-coverage limitations rather than claiming unconditional dense
-replacement or a universal performance SLO.
+separate ANN index. It establishes a compact, auditable foundation for RAG
+retrieval and for the ranking, scaling, and evaluation improvements described
+in the future directions above.
 
 ## 13. Reproducibility Artifacts
 
