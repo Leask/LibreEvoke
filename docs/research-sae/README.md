@@ -5,6 +5,12 @@ retrieval, and index-architecture research. It keeps conclusions, evidence
 metadata, and reproducibility metadata together without making historical
 experiments part of the product runtime.
 
+The first-release prerelease model reports now live with the product
+documentation: [English](../model-technical-report.md) and
+[Traditional Chinese](../model-technical-report-zh.md). Their frozen P2.1
+evaluation sources remain here; actionable follow-up lives in
+[Model Planning](../model-planning.md) under the product roadmap.
+
 ## Structure
 
 - [Reports](reports/README.md) contains plans, contracts, experiment reports,

@@ -34,6 +34,14 @@ qualification evidence.
 
 ## Deferred Post-Beta Work
 
+### Model Evidence and Efficiency
+
+[Model Planning](model-planning.md) is the subordinate work plan for the
+first-release prerelease model reports. It holds evidence binding, high-DF
+posting efficiency, quality/generalization experiments, and acceptance gates.
+The roadmap remains the planning authority; the plan does not authorize an
+unreviewed model, format, default-policy, or deployment change.
+
 ### QDIR-RSS-1: measured query-directory memory
 
 Measure query-directory residency on representative BM25 and semantic roots

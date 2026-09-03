@@ -1,6 +1,6 @@
 # SAE / II-42 Research Report Archive
 
-Updated: 2026-07-26
+Updated: 2026-09-03
 
 This directory is the canonical archive for research plans, experiment reports,
 design notes, milestone summaries, and route-closure documents. Research
@@ -10,6 +10,12 @@ Files whose names contain `plan` or `roadmap` are historical experiment
 records. They are not active engineering TODO authorities. Current storage and
 lifecycle behavior is defined by the
 [Convergent Segmented Index](../../convergent-segmented-index.md).
+
+The bilingual model technical reports have been promoted out of this archive:
+[English](../../model-technical-report.md) and
+[Traditional Chinese](../../model-technical-report-zh.md). Historical evaluation
+reports stay below; detailed active follow-up is in
+[Model Planning](../../model-planning.md), subordinate to the product roadmap.
 
 The archive is organized by experiment number so that each directory remains
 small enough to browse on GitHub. Files without an II-42 experiment number use
@@ -43,7 +49,7 @@ belongs under the ignored `runs/` directory.
 | [M1600-M1699](m1600-m1699/) | 37 |
 | [M1700-M1799](m1700-m1799/) | 30 |
 | [M1800-M1899](m1800-m1899/) | 14 |
-| [M1900-M1999](m1900-m1999/) | 95 |
+| [M1900-M1999](m1900-m1999/) | 93 |
 
 Numbers absent from this table currently have no root-level research Markdown
 documents to archive. New reports should be written directly to the matching

@@ -1,23 +1,26 @@
-# II-42 P2.1 Initial Productization Technical Report
+# II-42 Model Technical Report: First Official Release (Prerelease)
 
-- Date: 2026-07-15
-- Status: Initial product candidate (test productization candidate)
+- Report edition: 2026-09-03
+- Evaluation snapshot: 2026-07-15
+- Status: Prerelease of the first official II-42 model release
+- Current package contract: II-42 v0.2.5 / P2.2 / ABI-v2
 - Evaluation form: Native single unified posting index
 - Comparisons: BM25 and PPLX dense (VectorChord)
-- Frozen version: P2.1 / b1.125
-- Original: [Traditional Chinese report](./ii42-p2.1-initial-product-technical-report.md)
+- Frozen evaluation version: P2.1 / b1.125
+- Language: English | [Traditional Chinese](model-technical-report-zh.md)
 
 ## Executive Summary
 
-P2.1 is II-42's second-generation engineered learned sparse retrieval route.
+II-42's first official model release builds on the P2.1 learned sparse
+retrieval route and its packaged P2.2 successor.
 It does not combine BM25 and ANN results through RRF or late fusion. Instead,
 an approximately 30.3M-parameter sparse encoder generates semantic postings,
 while lexical and semantic postings occupy disjoint namespaces. Candidate
 retrieval is then performed by one physical inverted index and one sparse dot
 product.
 
-This report consolidates the two most important native engineering evaluation
-surfaces currently available:
+This report preserves two native engineering evaluation surfaces measured with
+the frozen P2.1 route:
 
 1. Full BEIR15: 15/15 datasets, 46,417 queries, and 33,860,494 documents.
 2. Fixed MTEB10 retrieval surface: 10/10 tasks, 8,815 queries, and 1,096,451
@@ -43,12 +46,12 @@ dense, so it is currently better suited to serving as a RAG first-stage
 candidate retriever than to replacing dense retrieval unconditionally as the
 final ranker.
 
-Considering model size, native CPU inference, the single-index engineering
-closure, the complete matrices, and the audit results, this report recommends
-freezing P2.1 as an initial shadow-traffic or canary product model. The next
-steps should validate throughput, concurrency, real query distributions, and
-posting-traversal optimizations. P2.1 should not yet be promoted to the
-production default.
+This is the technical report for the first official model release, currently
+in prerelease. It documents the model design, measured retrieval quality, and
+known limitations. The P2.1 matrices are evidence for the model family, not a
+new full-matrix evaluation of the current P2.2 package or a universal latency
+guarantee. Detailed follow-up work is maintained separately in
+[Model Planning](model-planning.md).
 
 ## 1. Report Scope and Evaluation Protocol
 
@@ -58,7 +61,7 @@ production default.
 | --- | --- | --- |
 | BM25 | Lexical inverted index | Exact-term retrieval and lexical baseline |
 | PPLX dense | Stored 1,024-dimensional embeddings from `perplexity-ai/pplx-embed-v1-0.6B`, queried through VectorChord | Dense baseline |
-| P2.1 | Granite sparse compiler, lexical/semantic unified postings, and one native inverted index | Product candidate evaluated in this report |
+| P2.1 | Granite sparse compiler, lexical/semantic unified postings, and one native inverted index | Frozen evaluation baseline for this release |
 
 The dense baseline uses 1,024-dimensional PPLX vectors and VectorChord search.
 The matrix measures the quality of embeddings already stored in the database
@@ -81,8 +84,37 @@ lookup latency.
 - `Macro`: Equal-weighted mean across datasets or tasks, not a
   query-weighted mean.
 
-All tables display six digits after the decimal point. Reproducibility JSON
+Quality tables display six digits after the decimal point. Reproducibility JSON
 artifacts retain full floating-point precision.
+
+### 1.3 Release Identity and Evidence Boundary
+
+The first official model release retains its engineering identifiers; it does
+not rename the model to v1.0 or change the extension version. The current
+package is bound by [the model lock](../packaging/milestone-model.json):
+
+| Item | Current prerelease contract |
+| --- | --- |
+| Bundle | `ii42-p2.2-nfcorpus-v2` |
+| Model ID | `ii42_p2_p22_nfcorpus_v2_smoke` |
+| Manifest SHA-256 | `419e3521eff91bdca149d7014dc71a5cd9538d6904854849056f4f327dd30364` |
+| Runtime ABI | `ii42_p2_unified_text_atoms_v2` |
+| ONNX Runtime | 1.29.0, pinned by [the dependency lock](../packaging/onnxruntime.version) |
+
+P2.2 retains the Granite sparse foundation, with ABI-v2 full-text query and
+document compilation through deterministic windows. The packaged checkout's
+lexical vocabulary and calibration are frozen from NFCorpus; it is not a
+claim of corpus-independent calibration. Deployment-specific qualified
+checkouts use the same [model checkout contract](examples/semantic-model-checkout.md).
+
+Sections 2 through 8 describe the frozen P2.1 evaluation pipeline, including
+its b1.125 publication budget, ABI-v1 artifact, and historical runtime. These
+are not the current package's artifact hashes or universal index defaults.
+The current engine defaults to `f32` semantic impacts and
+`semantic_alpha_mass = 1.0`; `u8` and alpha 0.50 are explicit approximate
+index choices, not replacements for the reported benchmark configuration.
+Current storage, serving, and lifecycle semantics are defined in
+[Architecture](architecture-and-design.md) and [Query Semantics](query-semantics.md).
 
 ## 2. P2.1 Architecture
 
@@ -327,7 +359,7 @@ Quora, and TREC-COVID rows.
 | Parameter ratio | P2.1 is approximately 1/19.8 the size of PPLX |
 | ONNX artifact | 198,727,261 bytes (189.52 MiB) |
 | ONNX SHA-256 | `12daec0053759f4bc2a4106d52ffb40d624372e7580af19c1ec7985f394c4999` |
-| Runtime | ONNX Runtime 1.27.1 / CPU EP |
+| Evaluation runtime | ONNX Runtime 1.27.1 / CPU EP (historical) |
 | Query support | Top-50 semantic atoms |
 | Document support | Top-192 semantic atoms |
 | Candidate depth | 1,000 |
@@ -486,7 +518,7 @@ queries, 1,096,451 documents, and 44,595 qrels.
 |  | **PPLX dense** | **0.544127** | **0.413201** | **0.707213** | **0.629992** | 0.841063 |
 |  | **P2.1** | 0.503440 | 0.374100 | 0.703125 | 0.578901 | **0.875910** |
 
-## 8. Inference and Initial Product Query Latency
+## 8. Measured Inference and Query Latency
 
 ### 8.1 Small End-to-End Native Smoke Surface
 
@@ -502,10 +534,9 @@ ten warmup queries.
 | SciDocs | 1,000 | 15.48 ms | 17.50 ms |
 | **Combined** | **1,623** | **12.90 ms** | **17.16 ms** |
 
-These are the closest current end-to-end CPU measurements of the initial
-product query path. They demonstrate that model compilation itself completes
-within low tens of milliseconds, but they cannot be extrapolated directly to
-large-corpus lookup.
+These frozen end-to-end CPU measurements demonstrate low-tens-of-milliseconds
+execution on the small evaluation surface. They cannot be extrapolated
+directly to large-corpus lookup or the current package under mixed traffic.
 
 ### 8.2 Full-Matrix Query Path
 
@@ -525,14 +556,14 @@ mean and 471.326 ms P95. On MTEB10, SCIDOCS is fastest at 20.272 ms mean and
 BEIR15 P2.1 uses 131 shards, with 46,664,936,827 logical posting bytes and
 34,320,714,805 stored bytes (31.96 GiB). MTEB10 uses 18 shards and
 2,912,242,585 stored bytes (2.71 GiB). Lookup, rather than encoder compilation,
-dominates latency on the complete surfaces. The next efficiency stage should
-therefore focus on high-DF atoms, posting layout, block skipping and
-upper-bound pruning, shard fanout, and caching, rather than first compressing
-the 8-to-13 ms query compiler.
+dominates latency on the complete surfaces. High-document-frequency (high-DF)
+semantic atoms can touch many postings even when query support is small;
+traversal cost remains a scaling limitation. These matrices alone do not
+attribute every slow query to high DF or establish current production latency.
 
-## 9. Why P2.1 Qualifies for Test Productization
+## 9. Release Positioning
 
-### 9.1 Capabilities That Passed the Gate
+### 9.1 Evidence Summary
 
 1. **Candidate recall is close to dense.** On both surfaces, Recall@100 trails
    dense by only about 0.004 and recovers approximately 96.3% of dense's gain
@@ -548,117 +579,95 @@ the 8-to-13 ms query compiler.
    dependency.
 5. **Artifacts are auditable.** The model revision, ONNX SHA, ABI, atom parity,
    generation manifest, and crash-recovery evidence are fixed.
-6. **The model size is suitable for a pilot.** At 30.3M parameters, it is
+6. **The model is compact.** At 30.3M parameters, it is
    substantially smaller than the nominal 0.6B PPLX dense encoder and is a
-   candidate CPU retrieval compiler for small and medium deployments.
+   CPU retrieval compiler without requiring a large dense encoder.
 
-### 9.2 Claims That Must Not Be Overstated
+### 9.2 Intended Use
 
-1. **P2.1 is not a complete dense-ranking replacement.** Its aggregate
-   NDCG/MAP/MRR deficits remain approximately 0.04 to 0.055.
-2. **Large-corpus latency has not met a unified SLO.** MS MARCO exposes posting
-   traversal tail latency that requires index-level optimization.
-3. **Multi-concurrency throughput has not yet been tested.** The current
-   matrices are primarily rigorous single-worker quality benchmarks and do
-   not represent QPS, memory pressure, or mixed traffic.
-4. **The PPLX latency comparison is incomplete.** The dense matrix uses stored
-   embeddings and excludes the PPLX query encoder, so the current evidence
-   cannot establish that P2.1 is faster than PPLX end to end.
-5. **PPLX artifact binding can be stricter.** The aggregate matrix records the
-   model name and 1,024-dimensional surface but does not bind the complete PPLX
-   revision and hash in the final JSON.
-
-### 9.3 Recommended Product Role
-
-P2.1 should initially serve as:
+The release is positioned as:
 
 - A RAG first-stage candidate retriever.
-- A semantic upgrade or replacement experiment for BM25.
+- A semantic extension of BM25 in the same PostgreSQL index.
 - A single-index option where deploying a large dense encoder and a separate
   ANN index is undesirable.
-- A shadow-traffic or low-percentage canary, rather than the final ranker.
 
 When the best top-10 or head-ranking quality is required, an independent
 reranker may be applied after candidate retrieval. Any reranker gains must,
 however, be reported separately from P2.1's single-index first-stage claim.
 
-## 10. Audit Limitations
+## 10. Current Limitations and Evidence Boundaries
+
+The model family improves candidate recall, but does not establish
+dense-equivalent head ranking. P2.1's aggregate NDCG/MAP/MRR deficits remain
+approximately 0.04 to 0.055. High-DF semantic postings and large-corpus lookup
+remain efficiency constraints. The reported matrices are primarily
+single-worker quality evaluations, not a workload-independent QPS, memory,
+mixed-read/write, or tail-latency guarantee for the current release. Subsequent
+engine improvements do not retroactively change those measurements.
+
+The audit boundaries are:
 
 1. BEIR15 uses the complete 15/15 local corpora. MTEB10 represents only this
    project's fixed retrieval surface, not all MTEB tasks.
 2. Thirteen of the fifteen rows in the BEIR dense matrix reuse prior serial
    VectorChord results; ArguAna and Climate-FEVER were generated directly on
    the current surface. The final JSON labels each source row. The quality
-   comparison is usable, but all dense rows should be bound to one manifest
-   before publication.
+   comparison is usable, but the aggregate JSON does not bind all rows to one
+   complete PPLX revision, embedding hash, and VectorChord build manifest.
+   Stored-vector timings also exclude PPLX encoder inference, so they cannot
+   establish an end-to-end speed advantage for II-42.
 3. Missing VectorChord rows for MTEB10 have been repaired. All 10/10 rows now
-   use current single-worker results.
+   use single-worker results from that evaluation snapshot.
 4. Five qrels are consistently excluded from ArguAna because their documents
    are missing from the corpus; this is not P2.1-specific handling.
 5. Ten of 323 BEIR NFCorpus queries return fewer than 1,000 candidates, with a
    minimum of 467. This is candidate exhaustion, not missing queries.
 6. The MTEB preparation path truncates text at 6,000 characters, while the
-   model token limit is 512. The long-document policy still needs to be frozen
-   in the formal product contract.
+   evaluated P2.1 model uses a 512-token limit. Those results do not measure
+   P2.2's full-text window policy or prove long-document quality equivalence.
 7. The b1.125 and RMS policies used a limited number of BEIR rows for global
    selection. Existing unseen-transfer and MTEB evidence support
-   generalization, but an independent long-term holdout remains necessary.
+   generalization, not an entirely untouched evaluation or proof of universal
+   transfer. The current package's NFCorpus-bound vocabulary and calibration
+   are an additional deployment boundary.
 
-## 11. Recommended Next-Stage Acceptance Work
+## 11. Future Directions
 
-### Required Engineering Work
-
-1. Freeze the PPLX revision, embedding SHA, and VectorChord build manifest.
-2. Produce true global P50/P95/P99 measurements instead of averaging
-   dataset-level P95 values.
-3. Measure QPS, CPU, RSS, cache hits, and tail latency at 1/4/8/16 concurrency.
-4. Profile atom DF, posting touches, shard fanout, and block-max/skip behavior
-   on large corpora such as MS MARCO.
-5. Evaluate compact posting encodings, quantized impacts, and artifact
-   deduplication.
-6. Run shadow tests on corpora and real query logs that did not participate in
-   policy selection.
-
-### Recommended Promotion Gate
-
-- Recall@100 must remain within the statistical tolerance of the current frozen
-  P2.1 matrix.
-- CUB@1000 must remain above dense or at least show no significant regression.
-- No index optimization may trade away NDCG, MAP, or MRR.
-- Product-corpus P95 must satisfy a predefined SLO without material degradation
-  under concurrency.
-- Artifact, model, data, and index manifests must rebuild from scratch to the
-  same digest.
+The main directions are lower high-DF posting cost at scale, stronger
+head-ranking quality and cross-domain calibration, and broader evidence for
+long documents and concurrent workloads. The single-index design and explicit
+quality/cost trade-offs remain the foundation. Specific experiments, measures,
+and acceptance gates belong to [Model Planning](model-planning.md), not this
+release report; they are not claims of already delivered improvements.
 
 ## 12. Conclusion
 
-P2.1 completes the first credible closure from a research model to a native,
-single-index product candidate. With an approximately 30.3M-parameter CPU
-sparse encoder, it nearly preserves PPLX dense Recall@100 across two complete
-engineering evaluation surfaces while achieving higher CUB@1000. Its quality
-improvements over BM25 are also broad and consistent. This evidence is
-sufficient to support test productization.
+II-42's first official model prerelease provides a native, single-index
+first-stage retriever. In the frozen P2.1 evaluations, an approximately
+30.3M-parameter CPU sparse encoder nearly preserves PPLX dense Recall@100
+across two complete engineering evaluation surfaces while achieving higher
+CUB@1000. Its quality improvements over BM25 are also broad and consistent.
+The packaged P2.2 successor supplies the current model contract without
+turning those historical results into a new benchmark.
 
-P2.1 has not yet achieved dense-equivalent head ranking, nor has it
-demonstrated product SLOs on large corpora under high concurrency. The most
-accurate conclusion is not that P2.1 has replaced dense retrieval, but that:
-
-> P2.1 is an auditable and natively deployable unified-inverted-index
-> first-stage retriever whose candidate recall approaches dense retrieval. It
-> merits progression to shadow traffic and index-level efficiency
-> optimization.
+The release combines lexical and semantic retrieval in PostgreSQL without a
+separate ANN index. It acknowledges head-ranking, high-DF traversal, and
+evaluation-coverage limitations rather than claiming unconditional dense
+replacement or a universal performance SLO.
 
 ## 13. Reproducibility Artifacts
 
-- [P2 b1.125 productization report](./ii42-p2-b1125-productization-report.md)
-- [P2.1 full BEIR15 matrix](./ii42-p2.1-beir15-native-full-matrix-report.md)
-- [P2.1 full MTEB10 matrix](./ii42-p2.1-mteb10-native-matrix-report.md)
-- [MTEB10 VectorChord repair report](./ii42-p2.1-mteb10-vectorchord-repair-report.md)
-- [M1914 fixed-support calibration report](./ii42-m1914-granite-fixed-support-calibration-report.md)
-- [M1930b single-index additive closure](./ii42-m1930b-one-index-additive-closure-report.md)
-- [M1931 query-local calibration](./ii42-m1931-query-local-source-calibration-report.md)
-- [M1933 semantic budget frontier](./ii42-m1933-semantic-budget-frontier-report.md)
-- [M1934 unseen transfer](./ii42-m1934-fixed-budget-unseen-transfer-report.md)
+- [Current package model lock](../packaging/milestone-model.json)
+- [P2 b1.125 productization report](research-sae/reports/m1900-m1999/ii42-p2-b1125-productization-report.md)
+- [P2.1 full BEIR15 matrix](research-sae/reports/m1900-m1999/ii42-p2.1-beir15-native-full-matrix-report.md)
+- [P2.1 full MTEB10 matrix](research-sae/reports/m1900-m1999/ii42-p2.1-mteb10-native-matrix-report.md)
+- [MTEB10 VectorChord repair report](research-sae/reports/m1900-m1999/ii42-p2.1-mteb10-vectorchord-repair-report.md)
+- [M1914 fixed-support calibration report](research-sae/reports/m1900-m1999/ii42-m1914-granite-fixed-support-calibration-report.md)
+- [M1930b single-index additive closure](research-sae/reports/m1900-m1999/ii42-m1930b-one-index-additive-closure-report.md)
+- [M1931 query-local calibration](research-sae/reports/m1900-m1999/ii42-m1931-query-local-source-calibration-report.md)
+- [M1933 semantic budget frontier](research-sae/reports/m1900-m1999/ii42-m1933-semantic-budget-frontier-report.md)
+- [M1934 unseen transfer](research-sae/reports/m1900-m1999/ii42-m1934-fixed-budget-unseen-transfer-report.md)
 - BEIR15 JSON: `runs/ii42-p2-beir15-native-full-v1/ii42_p2_1_beir15_native_full_matrix.json`
 - MTEB10 JSON: `runs/ii42-p2-mteb10-native-v1/ii42_p2_1_mteb10_native_matrix.json`
 - ClearML M1914 task: `72d822802e104fa09a0e555c1a93533a`

@@ -1,20 +1,24 @@
-# II-42 P2.1 初期產品化技術報告
+# II-42 語義檢索模型：首個正式版本預發布技術報告
 
-- 日期：2026-07-15
-- 狀態：初期產品候選（test productization candidate）
+- 報告修訂日期：2026-09-03
+- 評估快照日期：2026-07-15
+- 狀態：II-42 首個正式模型版本的預發布稿
+- 當前套件契約：II-42 v0.2.5 / P2.2 / ABI-v2
 - 評估形態：原生單一 unified posting index
 - 對照：BM25、PPLX dense（VectorChord）
-- 固定版本：P2.1 / b1.125
+- 固定評估版本：P2.1 / b1.125
+- 語言：繁體中文 | [English](model-technical-report.md)
 
 ## 摘要
 
-P2.1 是 II-42 第二代工程化 learned sparse retrieval 路線。它不是把 BM25
+II-42 首個正式模型版本建立在 P2.1 learned sparse retrieval 路線及其
+套件化後繼版本 P2.2 之上。它不是把 BM25
 與 ANN 結果做 RRF 或後期 fusion，而是由一個約 30.3M 參數的 sparse
-encoder 同時生成語義 posting，並把 lexical posting 與 semantic posting
+encoder 生成語義 posting，並把 lexical posting 與 semantic posting
 放入互不衝突的 namespace，最終由同一物理倒排索引、同一次 sparse dot
 product 完成候選召回。
 
-本報告整合兩個目前最重要的原生工程評估面：
+本報告保留使用固定 P2.1 路線測得的兩個原生工程評估面：
 
 1. 完整 BEIR15：15/15 datasets、46,417 queries、33,860,494 documents。
 2. 固定 MTEB10 retrieval 面：10/10 tasks、8,815 queries、1,096,451
@@ -38,10 +42,10 @@ P2.1 已具備強候選生成能力。另一方面，P2.1 的 NDCG、MAP 與 MRR
 仍落後 dense，說明它目前更適合作為 RAG first-stage candidate retriever，
 而不是無條件取代 dense 的最終排序器。
 
-綜合模型尺寸、CPU 原生推理、單索引工程閉環、完整矩陣及稽核結果，
-本報告建議把 P2.1 凍結為初期影子流量或 canary 產品模型，進一步驗證
-吞吐、併發、真實 query 分布與 posting traversal 優化；暫不升級為正式
-預設模型。
+這是首個正式模型版本的技術報告，目前處於預發布階段，記錄模型設計、
+已測得的檢索品質與已知限制。P2.1 矩陣是模型路線的實驗依據，不是當前
+P2.2 套件的全矩陣重測結果，也不是通用延遲保證。具體後續工作另存於
+[Model Planning](model-planning.md)。
 
 ## 1. 報告範圍與評估口徑
 
@@ -51,7 +55,7 @@ P2.1 已具備強候選生成能力。另一方面，P2.1 的 NDCG、MAP 與 MRR
 | --- | --- | --- |
 | BM25 | lexical inverted index | 精確詞項與 lexical baseline |
 | PPLX dense | `perplexity-ai/pplx-embed-v1-0.6B` 的 1024 維 stored embedding，加 VectorChord | dense baseline |
-| P2.1 | Granite sparse compiler、lexical/semantic unified postings、單一 native inverted index | 本報告候選產品 |
+| P2.1 | Granite sparse compiler、lexical/semantic unified postings、單一 native inverted index | 本次發布的固定評估基線 |
 
 Dense baseline 使用 PPLX 1024 維向量和 VectorChord 搜尋；矩陣測量的是已
 寫入資料庫的 embedding 與 VectorChord index 品質，不包含 PPLX encoder
@@ -67,7 +71,32 @@ Dense baseline 使用 PPLX 1024 維向量和 VectorChord 搜尋；矩陣測量�
 - `CUB@1000`：candidate upper bound；全部正例中進入最多 1,000 個候選的比例。
 - `Macro`：dataset/task 等權平均，而不是 query 加權平均。
 
-所有表格顯示到小數點後六位；可重現 JSON 保留完整浮點精度。
+品質表格顯示到小數點後六位；可重現 JSON 保留完整浮點精度。
+
+### 1.3 發布身份與證據邊界
+
+首個正式模型版本保留原有工程識別，不把模型重新命名為 v1.0，也不改動
+extension 版本。當前套件由[模型鎖定檔](../packaging/milestone-model.json)綁定：
+
+| 項目 | 當前預發布契約 |
+| --- | --- |
+| Bundle | `ii42-p2.2-nfcorpus-v2` |
+| Model ID | `ii42_p2_p22_nfcorpus_v2_smoke` |
+| Manifest SHA-256 | `419e3521eff91bdca149d7014dc71a5cd9538d6904854849056f4f327dd30364` |
+| Runtime ABI | `ii42_p2_unified_text_atoms_v2` |
+| ONNX Runtime | 1.29.0，由[依賴鎖定檔](../packaging/onnxruntime.version)指定 |
+
+P2.2 保留 Granite sparse 母體，透過 ABI-v2 的確定性視窗處理完整 query 與
+document 文字。套件 checkout 的 lexical vocabulary 與 calibration 固定來自
+NFCorpus，不代表與 corpus 無關的通用校準。部署自行驗證的 checkout 仍遵守
+同一[模型契約](examples/semantic-model-checkout.md)。
+
+第 2 至 8 節描述固定 P2.1 評估流程，包括 b1.125 發布預算、ABI-v1 artifact
+與歷史 runtime；這些不是當前套件的 artifact hash 或所有索引的通用預設。
+當前引擎預設使用 `f32` semantic impacts 與 `semantic_alpha_mass = 1.0`；
+`u8` 和 alpha 0.50 是明確選用的近似索引配置，不能替換成報告中的基準配置。
+目前儲存、查詢與生命週期語義以[架構文件](architecture-and-design.md)及
+[查詢語義](query-semantics.md)為準。
 
 ## 2. P2.1 架構
 
@@ -298,7 +327,7 @@ TREC-COVID 三個未見 rows 上通過 transfer 驗證。
 | 參數量比例 | P2.1 約為 PPLX 的 1/19.8 |
 | ONNX artifact | 198,727,261 bytes（189.52 MiB） |
 | ONNX SHA-256 | `12daec0053759f4bc2a4106d52ffb40d624372e7580af19c1ec7985f394c4999` |
-| Runtime | ONNX Runtime 1.27.1 / CPU EP |
+| 評估 runtime | ONNX Runtime 1.27.1 / CPU EP（歷史環境） |
 | Query support | top-50 semantic atoms |
 | Document support | top-192 semantic atoms |
 | Candidate depth | 1,000 |
@@ -454,7 +483,7 @@ MTEB 全 task suite。評估規模為 8,815 queries、1,096,451 documents、
 |  | **PPLX dense** | **0.544127** | **0.413201** | **0.707213** | **0.629992** | 0.841063 |
 |  | **P2.1** | 0.503440 | 0.374100 | 0.703125 | 0.578901 | **0.875910** |
 
-## 8. 推理與初期產品查詢延遲
+## 8. 已測得的推理與查詢延遲
 
 ### 8.1 小型端到端原生 smoke
 
@@ -469,8 +498,8 @@ artifact SHA 驗證。每個資料集先做 10 次 warmup。
 | SciDocs | 1,000 | 15.48 ms | 17.50 ms |
 | **合計** | **1,623** | **12.90 ms** | **17.16 ms** |
 
-這是目前最接近初期產品 query path 的端到端 CPU 數據。它證明模型編譯
-本身可在低十毫秒內完成，但不能直接外推到大型 corpus lookup。
+這些固定的端到端 CPU 數據顯示，小型評估面可達低十毫秒級執行時間；
+不能直接外推到大型 corpus lookup，或當前套件在混合流量下的表現。
 
 ### 8.2 完整矩陣 query path
 
@@ -490,13 +519,13 @@ SCIDOCS 為 mean 20.272 ms、P95 23.699 ms；最慢 Touche 為 mean
 BEIR15 P2.1 共 131 shards，logical posting bytes 46,664,936,827，stored
 bytes 34,320,714,805（31.96 GiB）。MTEB10 共 18 shards，stored bytes
 2,912,242,585（2.71 GiB）。完整面上 lookup 而非 encoder compile 是主要
-延遲來源，下一階段效率工作應集中在 high-DF atom、posting layout、block
-skip / upper-bound pruning、shard fanout 與 cache，而不是先壓縮 8 至 13 ms
-的 query compiler。
+延遲來源。即使 query support 很小，高 document frequency（high-DF）語義
+atoms 仍可能觸及大量 postings，traversal 成本仍是擴展限制。單憑這些矩陣，
+不能把所有慢查詢歸因於高 DF，也不能判定目前線上的延遲。
 
-## 9. 為何 P2.1 可以進入測試產品化
+## 9. 發布定位
 
-### 9.1 已通過的能力門檻
+### 9.1 證據摘要
 
 1. **候選召回接近 dense。** 兩個面 Recall@100 只落後 dense 約
    0.004，恢復 dense 相對 BM25 增益約 96.3%。
@@ -508,96 +537,80 @@ skip / upper-bound pruning、shard fanout 與 cache，而不是先壓縮 8 至 1
    physical inverted index，沒有外部 ANN/RRF dependency。
 5. **artifact 可稽核。** 模型 revision、ONNX SHA、ABI、atom parity、
    generation manifest 與 crash recovery 均已有固定證據。
-6. **模型尺寸適合試點。** 30.3M 參數明顯小於名義 0.6B PPLX dense
-   encoder，可作為中小型 CPU retrieval compiler 的候選。
+6. **模型體積精簡。** 30.3M 參數明顯小於名義 0.6B PPLX dense
+   encoder，可作為不依賴大型 dense encoder 的 CPU retrieval compiler。
 
-### 9.2 不能誇大的部分
+### 9.2 適用角色
 
-1. **不是 dense 的完整排序替代品。** P2.1 在 NDCG/MAP/MRR 上仍有約
-   0.04 至 0.055 的宏觀差距。
-2. **大型 corpus latency 尚未達統一 SLO。** MS MARCO lookup 暴露出
-   posting traversal 尾延遲；需要 index-level 優化。
-3. **尚未完成多併發 throughput 測試。** 現有矩陣主要是 single-worker
-   嚴謹品質基準，不能代表 QPS、memory pressure 或混合流量。
-4. **PPLX latency 比較不完整。** Dense matrix 使用 stored embeddings；
-   未包含 PPLX query encoder，因此不能用現有資料宣稱 P2.1 比 PPLX
-   端到端更快。
-5. **PPLX artifact 綁定仍可更嚴。** 聚合矩陣記錄了模型名稱與 1024 維
-   surface，但未在最終 JSON 綁定完整 PPLX revision/hash。
-
-### 9.3 建議產品角色
-
-P2.1 應先作為：
+本次發布定位為：
 
 - RAG first-stage candidate retriever；
-- BM25 的 semantic upgrade / replacement experiment；
-- 不希望部署大 dense encoder 和獨立 ANN 的單索引方案；
-- shadow traffic 或小比例 canary，而不是直接升為 final ranker。
+- 同一 PostgreSQL 索引內 BM25 的語義擴展；
+- 不希望部署大 dense encoder 和獨立 ANN 的單索引方案。
 
 若下游需要最佳 top-10/head ranking，可在候選之後使用獨立的 reranker；
 但應把 reranker 效果與 P2.1 的單索引 first-stage claim 分開報告。
 
-## 10. 稽核限制
+## 10. 現有限制與證據邊界
+
+模型路線改善了候選召回，但不代表已達 dense-equivalent head ranking。
+P2.1 在 NDCG/MAP/MRR 上仍有約 0.04 至 0.055 的宏觀差距。高 DF 語義
+postings 與大型 corpus lookup 仍是效率制約。報告矩陣主要是 single-worker
+品質評估，不是當前版本跨工作負載的 QPS、記憶體、讀寫混合或尾延遲保證；
+後續引擎改進也不會追溯改寫這些測量值。
+
+稽核邊界如下：
 
 1. BEIR15 為 15/15 完整本地 corpus；MTEB10 僅代表本專案固定 retrieval
    面，不代表全部 MTEB tasks。
 2. BEIR dense 矩陣有 13/15 rows 沿用此前 serial VectorChord 結果，
    ArguAna 與 Climate-FEVER 為當前面直接生成；來源在最終 JSON 中逐 row
-   標記。品質比較可用，但發布前宜把所有 dense rows 綁定同一版 manifest。
-3. MTEB10 的 VectorChord 缺失 rows 已修復，目前 10/10 均為 current
+   標記。品質比較可用，但聚合 JSON 未將所有 rows 綁定到同一套完整的 PPLX
+   revision、embedding hash 與 VectorChord build manifest。Stored-vector
+   計時也不含 PPLX encoder 推理，不能據此宣稱 II-42 的端到端速度優勢。
+3. MTEB10 的 VectorChord 缺失 rows 已修復，10/10 均為該次評估快照的
    single-worker 結果。
 4. ArguAna 因 corpus 缺文檔，五條 qrels 被一致排除；不是 P2.1 特有處理。
 5. BEIR NFCorpus 有 10/323 queries 回傳少於 1,000 candidates，最少 467；
    這是 candidate exhaustion，不是缺失 query。
-6. MTEB prepare path 在 6,000 characters 截斷文字；模型 token limit 為
-   512。長文檔策略仍需在正式產品 contract 中固定。
+6. MTEB prepare path 在 6,000 characters 截斷文字；被評估的 P2.1 模型
+   token limit 為 512。這些結果未測量 P2.2 的完整文字視窗策略，也不證明
+   長文檔品質等價。
 7. b1.125 與 RMS policy 曾使用有限 BEIR rows 做全局選擇；現有 unseen
-   transfer 與 MTEB 面支持泛化，但仍需獨立、長期 holdout 驗證。
+   transfer 與 MTEB 面支持泛化，但不是完全 untouched 評估或通用遷移的
+   證明。當前套件的 NFCorpus-bound vocabulary 與 calibration 也是部署邊界。
 
-## 11. 下一階段驗收建議
+## 11. 未來方向
 
-### 必做工程工作
-
-1. 固定 PPLX revision、embedding SHA 與 VectorChord build manifest。
-2. 產出真正 global P50/P95/P99，而不是 dataset-P95 的平均。
-3. 測試 1/4/8/16 concurrency 的 QPS、CPU、RSS、cache hit 與 tail latency。
-4. 對 MS MARCO 等大型 corpus 做 atom DF、posting touches、shard fanout
-   與 block-max/skip profiling。
-5. 評估 compact posting encoding、quantized impacts 與 artifact deduplication。
-6. 在完全未參與 policy 選擇的 corpus 與真實 query log 做 shadow test。
-
-### 建議 promotion gate
-
-- Recall@100 不低於目前 P2.1 frozen matrix 的統計容忍區間。
-- CUB@1000 保持高於 dense 或至少不顯著下降。
-- 任一 index optimization 不得交換掉 NDCG/MAP/MRR。
-- 產品 corpus P95 達成預先定義 SLO，且 concurrency 下無顯著退化。
-- artifact/model/data/index manifest 可從零重建並得到一致 digest。
+主要方向是在規模增長時降低高 DF posting 成本、改善頭部排序與跨領域校準，
+以及補充長文檔和併發工作負載的證據。單索引設計與明確的品質／成本取捨
+仍是基礎。具體實驗、措施與驗收條件統一放在
+[Model Planning](model-planning.md)，不在正式報告中展開，也不宣稱已完成。
 
 ## 12. 結論
 
-P2.1 已完成從研究模型到原生單索引候選產品的第一個可信閉環。它以約
-30.3M 參數 CPU sparse encoder，在兩個完整工程評估面上幾乎保留 PPLX
-dense 的 Recall@100，並取得更高 CUB@1000；同時，它相對 BM25 的品質
-改善廣泛且一致。這些證據足以支持 test productization。
+II-42 首個正式模型預發布版本提供原生單索引的 first-stage retriever。
+在固定 P2.1 評估中，約 30.3M 參數 CPU sparse encoder 在兩個完整工程
+評估面上幾乎保留 PPLX dense 的 Recall@100，並取得更高 CUB@1000；
+相對 BM25 的品質改善也廣泛且一致。套件化後繼版本 P2.2 提供當前模型
+契約，但不把上述歷史結果改稱為新基準。
 
-但 P2.1 尚未完成 dense 的 head-ranking 等價，也尚未證明大型 corpus、
-高併發下的產品 SLO。最準確的結論不是「P2.1 已取代 dense」，而是：
-
-> P2.1 已是一個可稽核、可原生部署、候選召回接近 dense 的統一倒排
-> first-stage retriever，值得進入影子流量和 index-level 效率優化階段。
+本次發布在 PostgreSQL 內結合 lexical 與 semantic retrieval，不需要獨立
+ANN 索引。報告承認頭部排序、高 DF traversal 與評估覆蓋的限制，不宣稱
+無條件取代 dense，也不承諾通用效能 SLO。
 
 ## 13. 可重現資料
 
-- [P2 b1.125 產品化報告](./ii42-p2-b1125-productization-report.md)
-- [P2.1 BEIR15 完整矩陣](./ii42-p2.1-beir15-native-full-matrix-report.md)
-- [P2.1 MTEB10 完整矩陣](./ii42-p2.1-mteb10-native-matrix-report.md)
-- [MTEB10 VectorChord 修復報告](./ii42-p2.1-mteb10-vectorchord-repair-report.md)
-- [M1914 固定 support 校準報告](./ii42-m1914-granite-fixed-support-calibration-report.md)
-- [M1930b 單索引 additive closure](./ii42-m1930b-one-index-additive-closure-report.md)
-- [M1931 query-local calibration](./ii42-m1931-query-local-source-calibration-report.md)
-- [M1933 semantic budget frontier](./ii42-m1933-semantic-budget-frontier-report.md)
-- [M1934 unseen transfer](./ii42-m1934-fixed-budget-unseen-transfer-report.md)
+- [當前套件模型鎖定檔](../packaging/milestone-model.json)
+- [P2 b1.125 產品化報告](research-sae/reports/m1900-m1999/ii42-p2-b1125-productization-report.md)
+- [P2.1 BEIR15 完整矩陣](research-sae/reports/m1900-m1999/ii42-p2.1-beir15-native-full-matrix-report.md)
+- [P2.1 MTEB10 完整矩陣](research-sae/reports/m1900-m1999/ii42-p2.1-mteb10-native-matrix-report.md)
+- [MTEB10 VectorChord 修復報告](research-sae/reports/m1900-m1999/ii42-p2.1-mteb10-vectorchord-repair-report.md)
+- [M1914 固定 support 校準報告](research-sae/reports/m1900-m1999/ii42-m1914-granite-fixed-support-calibration-report.md)
+- [M1930b 單索引 additive closure](research-sae/reports/m1900-m1999/ii42-m1930b-one-index-additive-closure-report.md)
+- [M1931 query-local calibration](research-sae/reports/m1900-m1999/ii42-m1931-query-local-source-calibration-report.md)
+- [M1933 semantic budget frontier](research-sae/reports/m1900-m1999/ii42-m1933-semantic-budget-frontier-report.md)
+- [M1934 unseen transfer](research-sae/reports/m1900-m1999/ii42-m1934-fixed-budget-unseen-transfer-report.md)
 - BEIR15 JSON：`runs/ii42-p2-beir15-native-full-v1/ii42_p2_1_beir15_native_full_matrix.json`
 - MTEB10 JSON：`runs/ii42-p2-mteb10-native-v1/ii42_p2_1_mteb10_native_matrix.json`
 - ClearML M1914 task：`72d822802e104fa09a0e555c1a93533a`

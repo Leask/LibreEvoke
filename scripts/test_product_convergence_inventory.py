@@ -7058,10 +7058,13 @@ def check_engineering_plan_authority(errors: list[str]) -> None:
         and relative.parts[:2] != ('docs', 'archive')
         and relative.parts[:3] != ('docs', 'research-sae', 'reports')
     }
-    expected = {Path('docs/product-roadmap.md')}
+    expected = {
+        Path('docs/product-roadmap.md'),
+        Path('docs/model-planning.md'),
+    }
     if active != expected:
         errors.append(
-            'docs: active engineering planning authority must be exactly '
+            'docs: active engineering planning documents must be exactly '
             f'{sorted(map(str, expected))}, found {sorted(map(str, active))}'
         )
 
@@ -7072,6 +7075,7 @@ def check_engineering_plan_authority(errors: list[str]) -> None:
             'current engineering planning authority',
             'completed the bounded current-only qualification',
             'ii42-v0.2.5-current-only-three-environment-rollout-2026-08-30.md',
+            '[Model Planning](model-planning.md)',
         ):
             if contract not in roadmap:
                 errors.append(
@@ -7083,6 +7087,21 @@ def check_engineering_plan_authority(errors: list[str]) -> None:
                 'docs/product-roadmap.md: retains completed rollout as an '
                 'active release-candidate gate'
             )
+
+    model_plan_path = REPO_ROOT / 'docs/model-planning.md'
+    if model_plan_path.is_file():
+        model_plan = model_plan_path.read_text(encoding='utf-8')
+        for contract in (
+            'subordinate to the',
+            '[Product Roadmap](product-roadmap.md)',
+            '[English](model-technical-report.md)',
+            '[Traditional Chinese](model-technical-report-zh.md)',
+        ):
+            if contract not in model_plan:
+                errors.append(
+                    'docs/model-planning.md: missing subordinate planning '
+                    f'contract {contract!r}'
+                )
 
 
 def repository_inventory_paths() -> tuple[Path, ...]:

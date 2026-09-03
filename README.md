@@ -114,10 +114,11 @@ Release packages ship the digest-locked P2.2 ABI-v2 successor to the P2.1
 milestone as their default checkout. It uses the same 30.3M-parameter Granite
 sparse route and is lifecycle-qualified for full-text document and query
 encoding. Its lexical vocabulary and calibration are frozen from NFCorpus, so
-deployments may override it with their own qualified checkout. The P2.1 report
-provides the BEIR15/MTEB10 single-index evidence behind this default:
-[English technical report](docs/research-sae/reports/m1900-m1999/ii42-p2.1-initial-product-technical-report-en.md) and
-[Traditional Chinese original](docs/research-sae/reports/m1900-m1999/ii42-p2.1-initial-product-technical-report.md).
+deployments may override it with their own qualified checkout. The first-release
+prerelease model report separates this current package contract from the frozen
+P2.1 BEIR15/MTEB10 single-index evidence and documents the known limitations:
+[English](docs/model-technical-report.md) and
+[Traditional Chinese](docs/model-technical-report-zh.md).
 
 ## Install
 

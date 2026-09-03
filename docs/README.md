@@ -26,6 +26,9 @@ postings without creating a second index or mutation lifecycle.
 
 ## Understand
 
+- [Model technical report](model-technical-report.md)
+  ([Traditional Chinese](model-technical-report-zh.md)): first official model
+  prerelease, current package identity, frozen evaluation evidence, and limits.
 - [Architecture](architecture-and-design.md): product boundaries, storage,
   query, mutation, maintenance, and process ownership.
 - [Convergent segmented index](convergent-segmented-index.md): current product
@@ -75,6 +78,8 @@ postings without creating a second index or mutation lifecycle.
   exactness boundaries.
 - [Product roadmap](product-roadmap.md): current release state and deferred
   post-beta work.
+- [Model planning](model-planning.md): detailed model-evidence and efficiency
+  follow-up under the product roadmap, separate from the release reports.
 
 ## Evidence Archives
 

@@ -127,7 +127,7 @@ corpora.
 
 The canonical quality and product reports are:
 
-- [P2.1 initial product technical report](../m1900-m1999/ii42-p2.1-initial-product-technical-report.md);
+- [Model technical report, including frozen P2.1 evidence](../../../model-technical-report-zh.md);
 - [P2.1 BEIR15 native full matrix](../m1900-m1999/ii42-p2.1-beir15-native-full-matrix-report.md);
 - [P2.1 MTEB10 native matrix](../m1900-m1999/ii42-p2.1-mteb10-native-matrix-report.md);
 - [P2.1 end-to-end product health audit](../m1900-m1999/ii42-p2.1-end-to-end-product-health-audit-report.md);
