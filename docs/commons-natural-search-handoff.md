@@ -6,9 +6,11 @@ use the two- or four-argument scalar `ii42_query(...)` overload as the
 descending search marker. PostgreSQL owns SQL types, permissions, MVCC,
 metadata indexes, and predicate evaluation. One II42 `CustomScan` encodes the
 query once and either scores the complete visible predicate subset or uses one
-bounded rank-first request under the normal approximate accelerator contract.
+same-root scope-posting request for supported predicates on `INCLUDE` columns.
 Both routes evaluate returned rows with the original PostgreSQL predicate and
-the same statement snapshot.
+the same statement snapshot. A published scope baseline remains usable while
+newer delta work converges, so post-baseline matches may be temporarily absent
+without exposing a row that violates the current predicate.
 
 This is a query-surface change only. It does not create another index, worker,
 publication artifact, or lifecycle.
@@ -75,9 +77,9 @@ LIMIT $4;
 ```
 
 The result contains only rows in the filtered relation snapshot. A selective
-filter uses subset top-k. A broad filter may use one bounded rank-first request
-and falls back to complete subset scoring if it cannot fill the requested
-limit.
+filter uses subset top-k. A broad filter on supported `INCLUDE` columns may use
+one overfetched scope-posting request and falls back to complete subset scoring
+if that request cannot fill the requested limit.
 
 ## Field-Aware Query
 
@@ -158,10 +160,10 @@ ranking across partitions is required.
 Before migration, Commons should verify each production query family with:
 
 1. `EXPLAIN (ANALYZE, BUFFERS)` showing `Custom Scan (II42 Search)`.
-2. Exact TID equality against the equivalent explicit-hit route when EXPLAIN
-   reports no completed candidate prefix; completed rank-first routes instead
-   require a full `LIMIT`, deterministic repeated output, and zero predicate
-   violations under the same statement snapshot.
+2. Exact TID equality against the equivalent explicit-hit route for a current
+   scope baseline. With a newer delta, completed scope routes instead require a
+   full `LIMIT`, deterministic repeated output, and zero predicate violations;
+   post-baseline matches may wait for background convergence.
 3. Zero predicate violations under the same statement snapshot.
 4. Existing unfiltered, selective-filter, and broad-filter latency floors.
 5. Cancellation recovery and bounded concurrent-query RSS.

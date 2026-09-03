@@ -4,6 +4,7 @@
 #include "postgres.h"
 
 #include "storage/itemptr.h"
+#include "utils/jsonb.h"
 
 typedef struct ii42_am_query_hits
 {
@@ -12,11 +13,12 @@ typedef struct ii42_am_query_hits
     size_t len;
 } ii42_am_query_hits;
 
-void ii42_am_query_text(
+bool ii42_am_query_text(
     Oid index_oid,
     text *query_text,
     ArrayType *field_names,
     ArrayType *field_weights,
+    Jsonb *planner_scope_filters,
     const uint64 *allowed_tid_keys,
     size_t allowed_tid_count,
     int32 top_k,

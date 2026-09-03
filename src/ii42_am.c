@@ -45026,9 +45026,14 @@ ii42_maintenance_worker_main(Datum main_arg)
                 }
                 CommitTransactionCommand();
                 transaction_started = false;
-                ii42_am_session_maintenance_unlock(
-                    cleanup->reserved_index_oid
-                );
+                if (ii42_am_session_maintenance_lock_held(
+                        cleanup->reserved_index_oid
+                    ))
+                {
+                    ii42_am_session_maintenance_unlock(
+                        cleanup->reserved_index_oid
+                    );
+                }
                 cleanup->reserved_index_oid = InvalidOid;
 
                 if (cleanup->selected_preload)
@@ -45074,7 +45079,10 @@ ii42_maintenance_worker_main(Datum main_arg)
         {
             AbortCurrentTransaction();
         }
-        if (OidIsValid(cleanup->reserved_index_oid))
+        if (OidIsValid(cleanup->reserved_index_oid) &&
+            ii42_am_session_maintenance_lock_held(
+                cleanup->reserved_index_oid
+            ))
         {
             ii42_am_session_maintenance_unlock(
                 cleanup->reserved_index_oid
@@ -45833,12 +45841,13 @@ ii42_am_read_encoded_query(
     );
 }
 
-void
+bool
 ii42_am_query_text(
     Oid index_oid,
     text *query_text,
     ArrayType *field_names,
     ArrayType *field_weights,
+    Jsonb *planner_scope_filters,
     const uint64 *allowed_tid_keys,
     size_t allowed_tid_count,
     int32 top_k,
@@ -45856,11 +45865,13 @@ ii42_am_query_text(
     char *expected_signature = NULL;
     char runtime_signature[II42_AM_SEMANTIC_SIGNATURE_LEN + 1];
     size_t query_len = 0;
+    bool query_executed = false;
 
     if (!OidIsValid(index_oid) || query_text == NULL || top_k <= 0 ||
         result_context == NULL || hits_out == NULL ||
         VARSIZE_ANY_EXHDR(query_text) == 0 ||
-        (allowed_tid_count > 0 && allowed_tid_keys == NULL))
+        (allowed_tid_count > 0 && allowed_tid_keys == NULL) ||
+        (planner_scope_filters != NULL && allowed_tid_keys != NULL))
     {
         ereport(ERROR, (errmsg("invalid ii42 planner query arguments")));
     }
@@ -45968,7 +45979,106 @@ ii42_am_query_text(
                 (errmsg("field-aware search requires field_aware=true"))
             );
         }
-        if (allowed_tid_keys != NULL)
+        if (planner_scope_filters != NULL)
+        {
+            ii42_segment_read_root scope_root;
+            uint64 scope_document_slot_count = 0;
+            uint64 scope_allowed_document_count = 0;
+            uint64 current_bitmap_bytes;
+            uint64 scope_bitmap_bytes;
+            bool scope_fully_resolved = false;
+            bool scope_resolved = false;
+            ii42_status root_status =
+                ii42_am_segment_read_root_from_meta(&meta, &scope_root);
+
+            if (root_status == II42_OK)
+            {
+                scope_resolved = ii42_filter_try_scope_bitmap(
+                    cleanup->index_relation,
+                    cleanup->heap_relation,
+                    &scope_root,
+                    planner_scope_filters,
+                    &cleanup->allowed_document_bitmap,
+                    &scope_document_slot_count,
+                    &scope_allowed_document_count,
+                    &scope_fully_resolved,
+                    &scope_trace
+                );
+            }
+            if (scope_resolved &&
+                scope_trace.predicate_count > 0 &&
+                scope_trace.resolved_predicate_count ==
+                    scope_trace.predicate_count &&
+                scope_document_slot_count <= scope_root.next_document_slot &&
+                scope_root.next_document_slot <=
+                    (uint64) MaxAllocSize * UINT64_C(8))
+            {
+                scope_bitmap_bytes = Max(
+                    (scope_document_slot_count + UINT64_C(7)) >> 3,
+                    UINT64_C(1)
+                );
+                current_bitmap_bytes = Max(
+                    (scope_root.next_document_slot + UINT64_C(7)) >> 3,
+                    UINT64_C(1)
+                );
+                if (current_bitmap_bytes > scope_bitmap_bytes)
+                {
+                    cleanup->allowed_document_bitmap = repalloc(
+                        cleanup->allowed_document_bitmap,
+                        (Size) current_bitmap_bytes
+                    );
+                    memset(
+                        cleanup->allowed_document_bitmap +
+                            (Size) scope_bitmap_bytes,
+                        0,
+                        (Size) (current_bitmap_bytes - scope_bitmap_bytes)
+                    );
+                }
+                cleanup->filter.allowed_document_bitmap =
+                    cleanup->allowed_document_bitmap;
+                cleanup->filter.document_slot_count =
+                    scope_root.next_document_slot;
+                cleanup->filter.allowed_document_count =
+                    scope_allowed_document_count;
+                /*
+                 * This is exact for the serving scope baseline. The planner
+                 * keeps the original PostgreSQL qual as the current-snapshot
+                 * membership authority; post-baseline documents may wait for
+                 * background convergence instead of blocking foreground work.
+                 */
+                cleanup->filter.live_membership_verified = true;
+                ii42_am_prepare_page_native_filtered_search_state_at_root(
+                    cleanup->index_relation,
+                    cleanup->heap_relation,
+                    meta.source_type,
+                    cleanup->query_ids,
+                    cleanup->query_weights,
+                    NULL,
+                    NULL,
+                    NULL,
+                    query_len,
+                    true,
+                    Min(
+                        (size_t) top_k,
+                        scope_allowed_document_count > (uint64) SIZE_MAX
+                            ? SIZE_MAX
+                            : (size_t) scope_allowed_document_count
+                    ),
+                    false,
+                    &cleanup->filter,
+                    NULL,
+                    0,
+                    GetActiveSnapshot(),
+                    &scope_root,
+                    NULL,
+                    &cleanup->state,
+                    &page_trace
+                );
+                query_executed = true;
+            }
+            (void) scope_fully_resolved;
+        }
+        else if (allowed_tid_keys != NULL)
         {
             if (allowed_tid_count > 0)
             {
@@ -45995,6 +46105,7 @@ ii42_am_query_text(
                     &page_trace
                 );
             }
+            query_executed = true;
         }
         else
         {
@@ -46011,48 +46122,52 @@ ii42_am_query_text(
                 &cleanup->state,
                 &page_trace
             );
+            query_executed = true;
         }
-        hits_out->len = cleanup->state.topk.len;
-        hits_out->tids = MemoryContextAlloc(
-            result_context,
-            Max((size_t) 1, hits_out->len) * sizeof(*hits_out->tids)
-        );
-        hits_out->scores = MemoryContextAlloc(
-            result_context,
-            Max((size_t) 1, hits_out->len) * sizeof(*hits_out->scores)
-        );
-        for (size_t rank = 0; rank < hits_out->len; rank++)
+        if (query_executed)
         {
-            hits_out->tids[rank] = cleanup->state.tids[rank];
-            hits_out->scores[rank] = cleanup->state.topk.scores[rank];
-        }
-        route_query = page_trace.final_attempt_query_valid
-            ? &page_trace.final_attempt_query
-            : &page_trace.query;
-        if (allowed_tid_keys != NULL)
-        {
-            uint64 allowed_tid_bytes =
-                (uint64) allowed_tid_count * sizeof(*allowed_tid_keys);
+            hits_out->len = cleanup->state.topk.len;
+            hits_out->tids = MemoryContextAlloc(
+                result_context,
+                Max((size_t) 1, hits_out->len) * sizeof(*hits_out->tids)
+            );
+            hits_out->scores = MemoryContextAlloc(
+                result_context,
+                Max((size_t) 1, hits_out->len) * sizeof(*hits_out->scores)
+            );
+            for (size_t rank = 0; rank < hits_out->len; rank++)
+            {
+                hits_out->tids[rank] = cleanup->state.tids[rank];
+                hits_out->scores[rank] = cleanup->state.topk.scores[rank];
+            }
+            route_query = page_trace.final_attempt_query_valid
+                ? &page_trace.final_attempt_query
+                : &page_trace.query;
+            if (allowed_tid_keys != NULL)
+            {
+                uint64 allowed_tid_bytes =
+                    (uint64) allowed_tid_count * sizeof(*allowed_tid_keys);
 
-            page_trace.memory_bytes = page_trace.memory_bytes >
-                UINT64_MAX - allowed_tid_bytes
-                    ? UINT64_MAX
-                    : page_trace.memory_bytes + allowed_tid_bytes;
+                page_trace.memory_bytes = page_trace.memory_bytes >
+                    UINT64_MAX - allowed_tid_bytes
+                        ? UINT64_MAX
+                        : page_trace.memory_bytes + allowed_tid_bytes;
+            }
+            ii42_am_semantic_query_trace_finish(
+                planner_scope_filters != NULL,
+                &scope_trace,
+                false,
+                false,
+                false,
+                0,
+                allowed_tid_keys == NULL ? 0 : (uint64) allowed_tid_count,
+                page_trace.memory_bytes,
+                NULL,
+                0,
+                route_query,
+                &page_trace.query
+            );
         }
-        ii42_am_semantic_query_trace_finish(
-            false,
-            &scope_trace,
-            false,
-            false,
-            false,
-            0,
-            allowed_tid_keys == NULL ? 0 : (uint64) allowed_tid_count,
-            page_trace.memory_bytes,
-            NULL,
-            0,
-            route_query,
-            &page_trace.query
-        );
     }
     PG_FINALLY();
     {
@@ -46068,6 +46183,7 @@ ii42_am_query_text(
         }
     }
     PG_END_TRY();
+    return query_executed;
 }
 
 static void

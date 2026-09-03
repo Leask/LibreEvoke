@@ -18,6 +18,7 @@ bool ii42_am_try_resident_build_lock(void);
 void ii42_am_resident_build_unlock(void);
 bool ii42_am_try_session_maintenance_lock(Oid index_oid);
 bool ii42_am_maintenance_lock_held(Oid index_oid);
+bool ii42_am_session_maintenance_lock_held(Oid index_oid);
 void ii42_am_maintenance_unlock(Oid index_oid);
 void ii42_am_session_maintenance_unlock(Oid index_oid);
 

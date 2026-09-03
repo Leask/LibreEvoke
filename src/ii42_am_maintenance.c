@@ -208,6 +208,21 @@ ii42_am_maintenance_lock_held(Oid index_oid)
     return LockHeldByMe(&tag, ExclusiveLock, false);
 }
 
+bool
+ii42_am_session_maintenance_lock_held(Oid index_oid)
+{
+    LOCKTAG tag;
+
+    SET_LOCKTAG_ADVISORY(
+        tag,
+        MyDatabaseId,
+        II42_AM_MAINTENANCE_LOCK_TAG,
+        index_oid,
+        0
+    );
+    return LockHeldByMe(&tag, ExclusiveLock, true);
+}
+
 void
 ii42_am_maintenance_unlock(Oid index_oid)
 {

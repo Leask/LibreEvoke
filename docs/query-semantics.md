@@ -184,22 +184,31 @@ ORDER BY score DESC
 LIMIT 20;
 ```
 
-PostgreSQL owns predicate parsing, permissions, types, MVCC, and metadata-index
-selection. For an estimated predicate result of at most 65,536 rows, II42
-materializes the visible TID set and computes subset top-k. For a larger result,
-the planner may issue one bounded rank-first request when the filter child costs
-more than 100,000 planner units and PostgreSQL's selectivity estimate keeps that
-request within 16,384 candidates. This second gate keeps inexpensive broad
-predicates on the subset scorer. Every candidate is fetched under the statement
-snapshot and evaluated by the original PostgreSQL qual before it can be
-returned. If the probe does not contain `k` matches, II42 discards it before
-returning rows and falls back to complete visible-TID materialization.
+PostgreSQL owns predicate parsing, permissions, types, MVCC, and final predicate
+evaluation. When every ANDed predicate is a built-in `=`, `&&`, `>`, `>=`, `<`,
+or `<=` operation on an II42 `INCLUDE` column, the planner can translate it to
+the scope-posting format stored with the published semantic baseline. II42 then
+runs one same-root filtered request for up to four times `k`, fetches those rows
+under the statement snapshot, and evaluates the original PostgreSQL qual before
+returning any row. This avoids materializing a corpus-scale visible-TID set for
+broad supported filters.
 
-The rank-first route preserves exact predicate membership and result count, but
-its ranking has the same bounded-approximate accelerator authority as ordinary
-semantic search. It avoids a corpus-scale metadata scan; it is not an exact
-subset scorer. `EXPLAIN (ANALYZE)` reports the candidate count, matching count,
-completion, and fallback decision.
+The scope artifact is serving-state, not a foreground maintenance barrier. If
+the root has newer L0 or sealed delta work, planner-native search may continue
+using the older published scope baseline. Rows whose current values no longer
+match are removed by the PostgreSQL recheck; newly matching or newly inserted
+post-baseline rows may be absent until background convergence publishes a newer
+baseline. This is the same bounded-staleness authority used by ordinary
+accelerated semantic search, with exact current-snapshot membership for every
+row that is returned.
+
+If an expression is unsupported, a predicate column is not in `INCLUDE`, the
+scope artifact is unavailable, or the rechecked probe cannot fill the requested
+limit, II42 discards the probe and falls back to complete visible-TID subset
+scoring. `EXPLAIN (ANALYZE)` reports scope eligibility, one probe count,
+candidate and matching counts, completion, and fallback. The explicit
+structured-predicate API below retains its exact-current resolution contract;
+the stale-baseline allowance applies only to planner-native ordinary SQL.
 
 ### Structured Predicate API
 

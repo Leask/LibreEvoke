@@ -54,13 +54,15 @@ This section describes user-visible differences from that baseline.
   retrieval surface. Explicit-`k` overloads return hit rows; scalar overloads
   support planner-native ranked SQL. Owner-only exact BM25 diagnostic
   functions remain available for regression and benchmark isolation.
-- Added bounded rank-first admission for planner-native semantic queries whose
-  PostgreSQL predicate estimate exceeds 65,536 rows and whose filter child
-  costs more than 100,000 planner units. One selectivity-sized candidate request
-  is rechecked by the original PostgreSQL qual under the statement snapshot; an
-  insufficient request is discarded before output and falls back to complete
-  visible-TID subset scoring. Filter child selection also rejects index-only
-  paths, which cannot provide the heap TIDs required by subset scoring.
+- Added scope-posting admission for planner-native semantic queries with simple
+  AND predicates on II42 `INCLUDE` columns. One same-root, overfetched filtered
+  request is rechecked by the original PostgreSQL qual under the statement
+  snapshot; unavailable, unsupported, or insufficient scope requests fall back
+  to complete visible-TID subset scoring. The serving scope baseline may remain
+  usable while delta maintenance converges, so post-baseline matching rows can
+  be temporarily absent under the normal approximate semantic contract. Filter
+  child selection also rejects index-only paths, which cannot provide the heap
+  TIDs required by fallback subset scoring.
 - Replaced the serialized eager sparse generation and bounded delta/full
   rebuild maintenance model with one checked, page-native relation root.
   Committed changes enter a linked L0, and bounded workers seal, compact,
@@ -125,8 +127,8 @@ This section describes user-visible differences from that baseline.
   Baseline-only accelerator TID directories are now rejected after a manifest
   seal unless the baseline is current and both visible-document and
   document-slot coverage remain exact.
-  Filtered queries use the current document COW fallback until preload
-  publishes a complete current-manifest projection, preventing sealed
+  Exact structured-filter queries use the current document COW fallback until
+  preload publishes a complete current-manifest projection, preventing sealed
   post-baseline documents from being omitted without blocking foreground
   search on background convergence.
   Maintenance rotates and seals active semantic debt before rebuilding an
@@ -175,7 +177,9 @@ This section describes user-visible differences from that baseline.
   change makes checked publication lose safely instead of starving core
   convergence. Auto-preload now warms the readable root before merely hinting
   that a stale accelerator should be refreshed, so optional derived work
-  cannot leave query metadata cold after restart.
+  cannot leave query metadata cold after restart. Worker cleanup verifies that
+  it still owns the cross-transaction reservation before releasing it, avoiding
+  a second unlock after accelerator construction has already released it.
 - Made release-zip construction own its checksum-locked ONNX Runtime SDK.
   Direct packaging now installs and selects the repository-pinned 1.29 SDK by
   default, records its prefix, and rejects an explicit prefix with another

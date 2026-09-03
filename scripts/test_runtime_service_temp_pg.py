@@ -1969,6 +1969,7 @@ def runtime_service_sql(
         END IF;
     END;
     $$;
+
     '''
 
 
@@ -3605,6 +3606,9 @@ def run_low_memory_semantic_completion_probe(
                 )
                 initial_hits = int(cursor.fetchone()[0])
                 cursor.execute(
+                    "SET ii42.test_convergent_l0_rotation_records = '256'"
+                )
+                cursor.execute(
                     """
                     UPDATE semantic_spill_docs
                     SET body = body || ' rebuilt'
@@ -3622,7 +3626,7 @@ def run_low_memory_semantic_completion_probe(
                 assert_cache_state_snapshot(pending_cache)
                 budget_results: list[str] = []
                 budget_status = initial_status
-                for _ in range(32):
+                for _ in range(80):
                     cursor.execute(
                         """
                         SELECT ii42_index_try_maintain(
@@ -3658,6 +3662,7 @@ def run_low_memory_semantic_completion_probe(
                         and bool(semantic_completion['converged'])
                     ):
                         break
+                    time.sleep(0.05)
                 else:
                     raise AssertionError(
                         'low-memory semantic maintenance did not converge: '
@@ -3697,6 +3702,9 @@ def run_low_memory_semantic_completion_probe(
                 assert_cache_state_snapshot(rebuilt_cache)
                 cursor.execute('DROP TABLE semantic_spill_docs')
             finally:
+                cursor.execute(
+                    'RESET ii42.test_convergent_l0_rotation_records'
+                )
                 cursor.execute(
                     'ALTER SYSTEM RESET '
                     'ii42.maintenance_rebuild_memory_budget',
@@ -4094,6 +4102,9 @@ def run_maintenance_lock_contention_probe(
         try:
             with worker_conn.cursor() as worker_cur:
                 worker_cur.execute(
+                    "SET ii42.test_convergent_l0_rotation_records = '1'"
+                )
+                worker_cur.execute(
                     """
                     SELECT ii42_index_status('docs_body_idx'::regclass)
                     """,
@@ -4225,6 +4236,10 @@ def run_maintenance_lock_contention_probe(
         if 'doc-d' not in result_ids:
             raise AssertionError(
                 f'converged document is not queryable: {result_ids}',
+            )
+        with worker_conn.cursor() as worker_cur:
+            worker_cur.execute(
+                'RESET ii42.test_convergent_l0_rotation_records'
             )
 
 
@@ -4454,6 +4469,10 @@ def run_semantic_generation_reuse_probe(
                     )
                 return function_ids
 
+        with worker_conn.cursor() as cursor:
+            cursor.execute(
+                "SET ii42.test_convergent_l0_rotation_records = '1'"
+            )
         saw_reuse = False
         saw_truncate = False
 
@@ -4795,6 +4814,9 @@ def run_semantic_generation_reuse_probe(
 
         with worker_conn.cursor() as cursor:
             cursor.execute('DROP TABLE semantic_reuse_docs')
+            cursor.execute(
+                'RESET ii42.test_convergent_l0_rotation_records'
+            )
 
 
 
@@ -4820,7 +4842,7 @@ def run_planner_native_scale_probe(
                    ARRAY[0.75, 1.25]::real[]
                ) AS score
         FROM planner_scale_docs
-        WHERE bucket < %s
+        WHERE bucket < %s::int4
         ORDER BY score DESC
         LIMIT %s
     '''
@@ -4834,7 +4856,7 @@ def run_planner_native_scale_probe(
             ARRAY(
                 SELECT ctid
                 FROM planner_scale_docs
-                WHERE bucket < %s
+                WHERE bucket < %s::int4
             ),
             %s
         ) WITH ORDINALITY AS hit(ctid, doc_id, score, rank)
@@ -4889,6 +4911,7 @@ def run_planner_native_scale_probe(
                 CREATE INDEX planner_scale_docs_idx
                 ON planner_scale_docs
                 USING ii42 (title, body)
+                INCLUDE (bucket)
                 WITH (
                     sae = true,
                     field_aware = true,
@@ -4898,6 +4921,33 @@ def run_planner_native_scale_probe(
             cursor.execute('ANALYZE planner_scale_docs')
             cursor.execute('SET ii42.enable_planner_native = on')
 
+            maintenance_results: list[str] = []
+            status: dict[str, object] = {}
+            for attempt in range(240):
+                cursor.execute(
+                    "SELECT ii42_index_status("
+                    "'planner_scale_docs_idx'::regclass)"
+                )
+                status = dict(cursor.fetchone()[0])
+                generation = dict(status.get('generation', {}))
+                semantic = dict(
+                    generation.get('semantic_accelerator', {})
+                )
+                if bool(semantic.get('scope_present', False)):
+                    break
+                if attempt == 239:
+                    raise AssertionError(
+                        'scale scope baseline did not become available: '
+                        f'maintenance={maintenance_results}, '
+                        f'status={status}'
+                    )
+                cursor.execute(
+                    "SELECT ii42_index_maintain("
+                    "'planner_scale_docs_idx'::regclass)"
+                )
+                maintenance_results.append(str(cursor.fetchone()[0]))
+                time.sleep(0.05)
+
             cursor.execute('SET enable_seqscan = off')
             cursor.execute('SET enable_indexscan = off')
             cursor.execute('SET enable_bitmapscan = on')
@@ -4906,7 +4956,7 @@ def run_planner_native_scale_probe(
                 EXPLAIN (FORMAT JSON, COSTS false)
                 SELECT id
                 FROM planner_scale_docs
-                WHERE bucket < 500
+                WHERE bucket < 500::int4
                 ORDER BY ii42_query(
                     'planner_scale_docs_idx'::regclass,
                     %s,
@@ -4949,11 +4999,11 @@ def run_planner_native_scale_probe(
             cursor.execute('RESET enable_indexscan')
             cursor.execute('RESET enable_bitmapscan')
 
-            thresholds = (1, 10, 100, 500, 1000)
+            thresholds = (0, 1, 10, 100, 500, 1000)
             for threshold in thresholds:
                 cursor.execute(
                     'SELECT count(*) FROM planner_scale_docs '
-                    'WHERE bucket < %s',
+                    'WHERE bucket < %s::int4',
                     (threshold,),
                 )
                 allowed_rows = int(cursor.fetchone()[0])
@@ -5001,7 +5051,7 @@ def run_planner_native_scale_probe(
                     started = time.perf_counter()
                     cursor.execute(
                         'SELECT count(*) FROM planner_scale_docs '
-                        'WHERE bucket < %s',
+                        'WHERE bucket < %s::int4',
                         (threshold,),
                     )
                     cursor.fetchone()
@@ -5019,7 +5069,7 @@ def run_planner_native_scale_probe(
                     )
                     SELECT id
                     FROM planner_scale_docs
-                    WHERE bucket < %s
+                    WHERE bucket < %s::int4
                     ORDER BY ii42_query(
                         'planner_scale_docs_idx'::regclass,
                         %s,
@@ -5037,6 +5087,24 @@ def run_planner_native_scale_probe(
                         f'{plan}'
                     )
                 ii42_plan = find_ii42_node(plan[0]['Plan'])
+                expected_fallback = allowed_rows < limit
+                scope_contract = {
+                    'eligible': ii42_plan.get('Scope Filter Eligible'),
+                    'probes': ii42_plan.get('Scope Filter Probes'),
+                    'complete': ii42_plan.get('Scope Filter Complete'),
+                    'fallback': ii42_plan.get('Scope Filter Fallback'),
+                }
+                if scope_contract != {
+                    'eligible': True,
+                    'probes': 1,
+                    'complete': not expected_fallback,
+                    'fallback': expected_fallback,
+                }:
+                    raise AssertionError(
+                        'scale scope route did not satisfy its contract: '
+                        f'threshold={threshold}, allowed_rows={allowed_rows}, '
+                        f'observed={scope_contract}, plan={plan}'
+                    )
                 results.append({
                     'threshold': threshold,
                     'allowed_rows': allowed_rows,
@@ -5051,23 +5119,23 @@ def run_planner_native_scale_probe(
                     'predicate_p50_ms': statistics.median(
                         predicate_timings_ms[1:]
                     ),
-                    'candidate_first_eligible': ii42_plan.get(
-                        'Candidate First Eligible'
+                    'scope_filter_eligible': ii42_plan.get(
+                        'Scope Filter Eligible'
                     ),
-                    'candidate_prefix_probes': ii42_plan.get(
-                        'Candidate Prefix Probes'
+                    'scope_filter_probes': ii42_plan.get(
+                        'Scope Filter Probes'
                     ),
-                    'candidate_prefix_documents': ii42_plan.get(
-                        'Candidate Prefix Documents'
+                    'scope_filter_candidates': ii42_plan.get(
+                        'Scope Filter Candidates'
                     ),
-                    'candidate_prefix_matches': ii42_plan.get(
-                        'Candidate Prefix Matches'
+                    'scope_filter_matches': ii42_plan.get(
+                        'Scope Filter Matches'
                     ),
-                    'candidate_prefix_complete': ii42_plan.get(
-                        'Candidate Prefix Complete'
+                    'scope_filter_complete': ii42_plan.get(
+                        'Scope Filter Complete'
                     ),
-                    'candidate_prefix_fallback': ii42_plan.get(
-                        'Candidate Prefix Fallback'
+                    'scope_filter_fallback': ii42_plan.get(
+                        'Scope Filter Fallback'
                     ),
                     'plan_startup_cost': ii42_plan.get('Startup Cost'),
                     'plan_total_cost': ii42_plan.get('Total Cost'),
@@ -5079,6 +5147,280 @@ def run_planner_native_scale_probe(
         'planner_native_scale_docs': document_count,
         'results': results,
     }, sort_keys=True, default=str))
+
+
+def run_planner_scope_filter_probe(
+    socket_dir: Path,
+    port: int,
+) -> None:
+    dsn = (
+        f'host={socket_dir} port={port} dbname=postgres '
+        'user=' + os.environ.get('USER', '')
+    )
+    query = 'cancer immunotherapy survival'
+    natural_sql = '''
+        SELECT id,
+               ii42_query(
+                   'planner_scope_docs_idx'::regclass,
+                   %s,
+                   ARRAY['title', 'abstract']::text[],
+                   ARRAY[2.0, 1.0]::real[]
+               ) AS score
+        FROM planner_scope_docs
+        WHERE publish_day BETWEEN %s AND %s
+          AND categories && %s::text[]
+        ORDER BY score DESC
+        LIMIT 5
+    '''
+    oracle_sql = '''
+        SELECT source.id, hit.score
+        FROM ii42_query(
+            'planner_scope_docs_idx'::regclass,
+            %s,
+            ARRAY['title', 'abstract']::text[],
+            ARRAY[2.0, 1.0]::real[],
+            ARRAY(
+                SELECT ctid
+                FROM planner_scope_docs
+                WHERE publish_day BETWEEN %s AND %s
+                  AND categories && %s::text[]
+            ),
+            5
+        ) WITH ORDINALITY AS hit(ctid, doc_id, score, rank)
+        JOIN planner_scope_docs AS source ON source.ctid = hit.ctid
+        ORDER BY hit.rank
+    '''
+    parameters = (query, 20240101, 20241231, ['Article'])
+
+    def find_ii42_node(node: dict[str, object]) -> dict[str, object]:
+        if node.get('Custom Plan Provider') == 'II42 Search':
+            return node
+        for child in node.get('Plans', []):
+            if isinstance(child, dict):
+                match = find_ii42_node(child)
+                if match:
+                    return match
+        return {}
+
+    def assert_scope_plan(
+        cursor: psycopg.Cursor[object],
+        expected_fallback: bool = False,
+    ) -> dict[str, object]:
+        cursor.execute(
+            'EXPLAIN (ANALYZE, FORMAT JSON, COSTS false, '
+            'TIMING false, SUMMARY false) ' + natural_sql,
+            parameters,
+        )
+        plan = cursor.fetchone()[0]
+        ii42_node = find_ii42_node(plan[0]['Plan'])
+        expected = {
+            'Scope Filter Eligible': True,
+            'Scope Filter Probes': 1,
+            'Scope Filter Complete': not expected_fallback,
+            'Scope Filter Fallback': expected_fallback,
+        }
+        observed = {
+            key: ii42_node.get(key)
+            for key in expected
+        }
+        if observed != expected:
+            raise AssertionError(
+                'planner scope route did not satisfy its contract: '
+                f'observed={observed}, plan={plan}'
+            )
+        return ii42_node
+
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    'DROP TABLE IF EXISTS planner_scope_docs CASCADE'
+                )
+                cursor.execute('''
+                    CREATE TABLE planner_scope_docs (
+                        id bigint PRIMARY KEY,
+                        title text NOT NULL,
+                        abstract text NOT NULL,
+                        publish_day int NOT NULL,
+                        categories text[] NOT NULL
+                    )
+                ''')
+                cursor.execute(
+                    '''
+                    INSERT INTO planner_scope_docs (
+                        id,
+                        title,
+                        abstract,
+                        publish_day,
+                        categories
+                    )
+                    SELECT value,
+                           CASE mod(value, 4)
+                               WHEN 0 THEN
+                                   'cancer immunotherapy survival outcome'
+                               WHEN 1 THEN
+                                   'cancer therapy clinical survival'
+                               WHEN 2 THEN
+                                   'immunotherapy biomarkers oncology'
+                               ELSE
+                                   'database indexing systems'
+                           END,
+                           'sample abstract ' || value ||
+                               ' with clinical evidence and outcomes',
+                           20240100 + value,
+                           CASE
+                               WHEN value <= 30
+                               THEN ARRAY['Article']::text[]
+                               ELSE ARRAY['Review']::text[]
+                           END
+                    FROM generate_series(1, 40) AS value
+                    ''',
+                )
+                cursor.execute('''
+                    CREATE INDEX planner_scope_docs_idx
+                    ON planner_scope_docs
+                    USING ii42 (title, abstract)
+                    INCLUDE (publish_day, categories)
+                    WITH (
+                        sae = true,
+                        field_aware = true,
+                        consistency = eventual
+                    )
+                ''')
+                cursor.execute('ANALYZE planner_scope_docs')
+                cursor.execute('SET ii42.enable_planner_native = on')
+
+                maintenance_results: list[str] = []
+                status: dict[str, object] = {}
+                for attempt in range(80):
+                    cursor.execute(
+                        "SELECT ii42_index_status("
+                        "'planner_scope_docs_idx'::regclass)"
+                    )
+                    status = dict(cursor.fetchone()[0])
+                    generation = dict(status.get('generation', {}))
+                    semantic = dict(
+                        generation.get('semantic_accelerator', {})
+                    )
+                    if bool(semantic.get('scope_present', False)):
+                        break
+                    if attempt == 79:
+                        raise AssertionError(
+                            'scope baseline did not become available: '
+                            f'maintenance={maintenance_results}, '
+                            f'status={status}'
+                        )
+                    cursor.execute(
+                        "SELECT ii42_index_maintain("
+                        "'planner_scope_docs_idx'::regclass)"
+                    )
+                    maintenance_results.append(str(cursor.fetchone()[0]))
+                    time.sleep(0.05)
+
+                cursor.execute(oracle_sql, parameters)
+                oracle_rows = cursor.fetchall()
+                cursor.execute(natural_sql, parameters)
+                natural_rows = cursor.fetchall()
+                if natural_rows != oracle_rows:
+                    raise AssertionError(
+                        'planner scope result differs from exact TID oracle: '
+                        f'natural={natural_rows}, oracle={oracle_rows}'
+                    )
+                scope_plan = assert_scope_plan(cursor)
+                if int(scope_plan.get('Scope Filter Matches', -1)) < 5:
+                    raise AssertionError(
+                        'planner scope route did not produce enough matches: '
+                        f'{scope_plan}'
+                    )
+
+                cursor.execute('SET plan_cache_mode = force_generic_plan')
+                cursor.execute('''
+                    PREPARE planner_scope_generic(
+                        text,
+                        int,
+                        int,
+                        text[]
+                    ) AS
+                    SELECT id,
+                           ii42_query(
+                               'planner_scope_docs_idx'::regclass,
+                               $1,
+                               ARRAY['title', 'abstract']::text[],
+                               ARRAY[2.0, 1.0]::real[]
+                           ) AS score
+                    FROM planner_scope_docs
+                    WHERE publish_day BETWEEN $2 AND $3
+                      AND categories && $4
+                    ORDER BY score DESC
+                    LIMIT 5
+                ''')
+                cursor.execute('''
+                    EXECUTE planner_scope_generic(
+                        'cancer immunotherapy survival',
+                        20240101,
+                        20241231,
+                        ARRAY['Article']::text[]
+                    )
+                ''')
+                generic_rows = cursor.fetchall()
+                cursor.execute('DEALLOCATE planner_scope_generic')
+                cursor.execute('RESET plan_cache_mode')
+                if generic_rows != oracle_rows:
+                    raise AssertionError(
+                        'generic planner scope result differs from oracle: '
+                        f'generic={generic_rows}, oracle={oracle_rows}'
+                    )
+
+                stale_id = int(oracle_rows[0][0])
+                cursor.execute('BEGIN')
+                try:
+                    cursor.execute(
+                        'UPDATE planner_scope_docs '
+                        "SET categories = ARRAY['Review']::text[] "
+                        'WHERE id = %s',
+                        (stale_id,),
+                    )
+                    cursor.execute(
+                        '''
+                        INSERT INTO planner_scope_docs (
+                            id,
+                            title,
+                            abstract,
+                            publish_day,
+                            categories
+                        ) VALUES (
+                            1001,
+                            'cancer immunotherapy survival perfect match',
+                            'new post-baseline clinical evidence',
+                            20240601,
+                            ARRAY['Article']::text[]
+                        )
+                        ''',
+                    )
+                    cursor.execute(natural_sql, parameters)
+                    stale_rows = cursor.fetchall()
+                    stale_ids = {int(row[0]) for row in stale_rows}
+                    if (
+                        len(stale_rows) != 5
+                        or stale_id in stale_ids
+                        or 1001 in stale_ids
+                    ):
+                        raise AssertionError(
+                            'stale scope baseline did not preserve exact '
+                            'membership with bounded delta omission: '
+                            f'stale_id={stale_id}, rows={stale_rows}'
+                        )
+                    assert_scope_plan(cursor)
+                finally:
+                    cursor.execute('ROLLBACK')
+
+                cursor.execute('RESET ii42.enable_planner_native')
+                cursor.execute('DROP TABLE planner_scope_docs CASCADE')
+        finally:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    'DROP TABLE IF EXISTS planner_scope_docs CASCADE'
+                )
 
 
 def run_app_role_product_query(
@@ -5200,6 +5542,9 @@ def main() -> None:
             f.write("listen_addresses = ''\n")
             f.write(f'max_worker_processes = {args.worker_count + 8}\n')
             f.write("ii42.maintenance_timer_interval_ms = '1000ms'\n")
+            f.write(
+                "ii42.maintenance_low_debt_interval_ms = '1000ms'\n"
+            )
 
         started = False
         try:
@@ -5239,12 +5584,6 @@ def main() -> None:
                         args.runtime_liveness_timeout_ms,
                     ),
                 )
-                if args.planner_native_scale_docs > 0:
-                    run_planner_native_scale_probe(
-                        socket_dir,
-                        port,
-                        args.planner_native_scale_docs,
-                    )
                 if args.failover_backpressure_only:
                     run_cpp_runtime_server_probe(
                         args.runtime_server_binary.resolve(),
@@ -5330,6 +5669,13 @@ def main() -> None:
                     port,
                     model_path,
                 )
+                run_planner_scope_filter_probe(socket_dir, port)
+                if args.planner_native_scale_docs > 0:
+                    run_planner_native_scale_probe(
+                        socket_dir,
+                        port,
+                        args.planner_native_scale_docs,
+                    )
                 log_text = log_path.read_text(encoding='utf-8')
                 if "you don't own a lock of type ExclusiveLock" in log_text:
                     raise AssertionError(

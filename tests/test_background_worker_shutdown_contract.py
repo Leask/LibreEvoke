@@ -151,9 +151,13 @@ def test_maintenance_worker_batches_with_transaction_and_time_bounds() -> None:
     assert 'CHECK_FOR_INTERRUPTS();' in worker
     execute = worker.index('maintenance_count =')
     commit = worker.index('CommitTransactionCommand();', execute)
-    unlock = worker.index(
-        'ii42_am_session_maintenance_unlock(',
+    ownership_check = worker.index(
+        'ii42_am_session_maintenance_lock_held(',
         commit,
     )
+    unlock = worker.index(
+        'ii42_am_session_maintenance_unlock(',
+        ownership_check,
+    )
     batch = worker.index('maintenance_actions += maintenance_count;')
-    assert execute < commit < unlock < batch
+    assert execute < commit < ownership_check < unlock < batch

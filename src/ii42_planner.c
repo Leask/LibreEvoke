@@ -1,13 +1,12 @@
 #include "postgres.h"
 
-#include <math.h>
-
 #include "access/genam.h"
 #include "access/table.h"
 #include "access/tableam.h"
 #include "access/sysattr.h"
 #include "catalog/dependency.h"
 #include "catalog/namespace.h"
+#include "catalog/pg_namespace_d.h"
 #include "catalog/pg_proc.h"
 #include "commands/defrem.h"
 #include "commands/explain.h"
@@ -31,6 +30,8 @@
 #include "utils/builtins.h"
 #include "utils/array.h"
 #include "utils/guc.h"
+#include "utils/jsonb.h"
+#include "utils/jsonfuncs.h"
 #include "utils/lsyscache.h"
 #include "utils/snapmgr.h"
 
@@ -40,11 +41,25 @@
 #include "ii42_planner.h"
 
 #define II42_PLANNER_NAME "II42 Search"
-#define II42_PLANNER_RANK_FIRST_MIN_FILTER_ROWS 65536.0
-#define II42_PLANNER_RANK_FIRST_MIN_FILTER_COST 100000.0
-#define II42_PLANNER_RANK_FIRST_MAX_K 16384
-#define II42_PLANNER_RANK_FIRST_SAFETY_FACTOR 2.5
-#define II42_PLANNER_RANK_FIRST_MIN_MULTIPLIER 4
+#define II42_PLANNER_SCOPE_OVERFETCH_MULTIPLIER 4
+
+typedef enum ii42_planner_scope_operation
+{
+    II42_PLANNER_SCOPE_EQ = 1,
+    II42_PLANNER_SCOPE_OVERLAP,
+    II42_PLANNER_SCOPE_GT,
+    II42_PLANNER_SCOPE_GTE,
+    II42_PLANNER_SCOPE_LT,
+    II42_PLANNER_SCOPE_LTE
+} ii42_planner_scope_operation;
+
+typedef struct ii42_planner_scope_predicate
+{
+    const char *column_name;
+    ii42_planner_scope_operation operation;
+    ExprState *operand_expression;
+    Oid operand_type;
+} ii42_planner_scope_predicate;
 
 typedef struct ii42_planner_marker
 {
@@ -61,6 +76,8 @@ typedef struct ii42_planner_state
     ExprState *field_weights_expression;
     ExprState *limit_expression;
     ExprState *filter_qual;
+    ii42_planner_scope_predicate *scope_predicates;
+    size_t scope_predicate_count;
     PlanState *filter_plan;
     TupleTableSlot *heap_slot;
     ItemPointerData *tids;
@@ -68,16 +85,13 @@ typedef struct ii42_planner_state
     uint64 hit_count;
     uint64 next_hit;
     uint64 allowed_tid_count;
-    uint64 rank_first_candidate_count;
-    uint64 rank_first_match_count;
-    double estimated_filter_cost;
-    double estimated_filter_rows;
-    double estimated_relation_rows;
+    uint64 scope_candidate_count;
+    uint64 scope_match_count;
     Oid index_oid;
     Oid relation_oid;
-    bool rank_first_attempted;
-    bool rank_first_used;
-    bool rank_first_fallback;
+    bool scope_attempted;
+    bool scope_used;
+    bool scope_fallback;
     bool explain_only;
 } ii42_planner_state;
 
@@ -428,24 +442,324 @@ ii42_build_filter_tid_path(
     return filter_tid_path;
 }
 
-static bool
-ii42_planner_filter_is_rank_first_safe(List *restrictions)
+static Node *
+ii42_planner_scope_unwrap(Node *expression)
 {
-    ListCell *restriction_cell;
+    Node *current = expression;
 
-    foreach(restriction_cell, restrictions)
+    while (current != NULL)
     {
-        RestrictInfo *restriction = lfirst_node(
-            RestrictInfo,
-            restriction_cell
-        );
-
-        if (contain_volatile_functions((Node *) restriction->clause))
+        /* An explicit collation may not match the scope artifact collation. */
+        if (IsA(current, CollateExpr))
         {
+            return NULL;
+        }
+        if (IsA(current, RelabelType))
+        {
+            RelabelType *relabel = castNode(RelabelType, current);
+
+            if (relabel->resulttype != exprType((Node *) relabel->arg))
+            {
+                return NULL;
+            }
+            current = (Node *) relabel->arg;
+            continue;
+        }
+        break;
+    }
+    return current;
+}
+
+static bool
+ii42_planner_scope_scalar_type_supported(Oid type_oid)
+{
+    switch (getBaseType(type_oid))
+    {
+        case BOOLOID:
+        case INT2OID:
+        case INT4OID:
+        case INT8OID:
+        case OIDOID:
+        case TEXTOID:
+        case VARCHAROID:
+        case BPCHAROID:
+        case NAMEOID:
+        case UUIDOID:
+        case DATEOID:
+        case TIMESTAMPOID:
+        case TIMESTAMPTZOID:
+        case NUMERICOID:
+            return true;
+        default:
             return false;
+    }
+}
+
+static bool
+ii42_planner_scope_operation_is_range(
+    ii42_planner_scope_operation operation
+)
+{
+    return operation == II42_PLANNER_SCOPE_GT ||
+        operation == II42_PLANNER_SCOPE_GTE ||
+        operation == II42_PLANNER_SCOPE_LT ||
+        operation == II42_PLANNER_SCOPE_LTE;
+}
+
+static ii42_planner_scope_operation
+ii42_planner_scope_reverse_operation(
+    ii42_planner_scope_operation operation
+)
+{
+    switch (operation)
+    {
+        case II42_PLANNER_SCOPE_GT:
+            return II42_PLANNER_SCOPE_LT;
+        case II42_PLANNER_SCOPE_GTE:
+            return II42_PLANNER_SCOPE_LTE;
+        case II42_PLANNER_SCOPE_LT:
+            return II42_PLANNER_SCOPE_GT;
+        case II42_PLANNER_SCOPE_LTE:
+            return II42_PLANNER_SCOPE_GTE;
+        default:
+            return operation;
+    }
+}
+
+static bool
+ii42_planner_scope_attribute_is_included(
+    Relation index_relation,
+    AttrNumber heap_attribute
+)
+{
+    for (int attribute = index_relation->rd_index->indnkeyatts;
+         attribute < index_relation->rd_index->indnatts;
+         attribute++)
+    {
+        if (index_relation->rd_index->indkey.values[attribute] ==
+            heap_attribute)
+        {
+            return true;
         }
     }
-    return restrictions != NIL;
+    return false;
+}
+
+static bool
+ii42_planner_scope_spec_conflicts(
+    List *specifications,
+    const char *column_name,
+    ii42_planner_scope_operation operation
+)
+{
+    ListCell *specification_cell;
+
+    foreach(specification_cell, specifications)
+    {
+        List *specification = castNode(List, lfirst(specification_cell));
+        const char *existing_column = strVal(linitial(specification));
+        ii42_planner_scope_operation existing_operation =
+            (ii42_planner_scope_operation) intVal(lsecond(specification));
+
+        if (strcmp(existing_column, column_name) != 0)
+        {
+            continue;
+        }
+        if (!ii42_planner_scope_operation_is_range(operation) ||
+            !ii42_planner_scope_operation_is_range(existing_operation) ||
+            operation == existing_operation)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool
+ii42_planner_build_scope_filter_spec(
+    Oid index_oid,
+    Index range_table_index,
+    List *filter_quals,
+    List **specifications_out,
+    List **operands_out
+)
+{
+    Relation index_relation;
+    List *specifications = NIL;
+    List *operands = NIL;
+    ListCell *qual_cell;
+    bool supported = filter_quals != NIL;
+
+    *specifications_out = NIL;
+    *operands_out = NIL;
+    if (filter_quals == NIL)
+    {
+        return false;
+    }
+    index_relation = index_open(index_oid, AccessShareLock);
+    foreach(qual_cell, filter_quals)
+    {
+        Node *clause = lfirst(qual_cell);
+        OpExpr *operation_expression;
+        Node *left;
+        Node *right;
+        Node *operand;
+        Var *variable;
+        Oid variable_type;
+        Oid operand_type;
+        Oid element_type;
+        char *operator_name;
+        char *column_name;
+        ii42_planner_scope_operation operation;
+        bool variable_on_right = false;
+
+        if (!IsA(clause, OpExpr))
+        {
+            supported = false;
+            break;
+        }
+        operation_expression = castNode(OpExpr, clause);
+        if (list_length(operation_expression->args) != 2 ||
+            get_func_namespace(get_opcode(operation_expression->opno)) !=
+                PG_CATALOG_NAMESPACE)
+        {
+            supported = false;
+            break;
+        }
+        left = ii42_planner_scope_unwrap(
+            linitial(operation_expression->args)
+        );
+        right = ii42_planner_scope_unwrap(
+            lsecond(operation_expression->args)
+        );
+        if (left != NULL && IsA(left, Var))
+        {
+            variable = castNode(Var, left);
+            operand = lsecond(operation_expression->args);
+        }
+        else if (right != NULL && IsA(right, Var))
+        {
+            variable = castNode(Var, right);
+            operand = linitial(operation_expression->args);
+            variable_on_right = true;
+        }
+        else
+        {
+            supported = false;
+            break;
+        }
+        if (variable->varno != range_table_index ||
+            variable->varlevelsup != 0 || variable->varattno <= 0 ||
+            contain_var_clause(operand) ||
+            contain_volatile_functions(operand) ||
+            !ii42_planner_scope_attribute_is_included(
+                index_relation,
+                variable->varattno
+            ))
+        {
+            supported = false;
+            break;
+        }
+        variable_type = get_atttype(
+            index_relation->rd_index->indrelid,
+            variable->varattno
+        );
+        operand_type = exprType(operand);
+        if (!OidIsValid(variable_type) || !OidIsValid(operand_type) ||
+            variable_type != operand_type)
+        {
+            supported = false;
+            break;
+        }
+        operator_name = get_opname(operation_expression->opno);
+        if (operator_name == NULL)
+        {
+            supported = false;
+            break;
+        }
+        element_type = get_element_type(getBaseType(variable_type));
+        if (strcmp(operator_name, "=") == 0 &&
+            element_type == InvalidOid &&
+            ii42_planner_scope_scalar_type_supported(variable_type))
+        {
+            operation = II42_PLANNER_SCOPE_EQ;
+        }
+        else if (strcmp(operator_name, "&&") == 0 &&
+                 element_type != InvalidOid &&
+                 ii42_planner_scope_scalar_type_supported(element_type))
+        {
+            operation = II42_PLANNER_SCOPE_OVERLAP;
+        }
+        else if (element_type == InvalidOid &&
+                 ii42_planner_scope_scalar_type_supported(variable_type) &&
+                 strcmp(operator_name, ">") == 0)
+        {
+            operation = II42_PLANNER_SCOPE_GT;
+        }
+        else if (element_type == InvalidOid &&
+                 ii42_planner_scope_scalar_type_supported(variable_type) &&
+                 strcmp(operator_name, ">=") == 0)
+        {
+            operation = II42_PLANNER_SCOPE_GTE;
+        }
+        else if (element_type == InvalidOid &&
+                 ii42_planner_scope_scalar_type_supported(variable_type) &&
+                 strcmp(operator_name, "<") == 0)
+        {
+            operation = II42_PLANNER_SCOPE_LT;
+        }
+        else if (element_type == InvalidOid &&
+                 ii42_planner_scope_scalar_type_supported(variable_type) &&
+                 strcmp(operator_name, "<=") == 0)
+        {
+            operation = II42_PLANNER_SCOPE_LTE;
+        }
+        else
+        {
+            pfree(operator_name);
+            supported = false;
+            break;
+        }
+        pfree(operator_name);
+        if (variable_on_right)
+        {
+            operation = ii42_planner_scope_reverse_operation(operation);
+        }
+        column_name = get_attname(
+            index_relation->rd_index->indrelid,
+            variable->varattno,
+            false
+        );
+        if (ii42_planner_scope_spec_conflicts(
+                specifications,
+                column_name,
+                operation
+            ))
+        {
+            pfree(column_name);
+            supported = false;
+            break;
+        }
+        specifications = lappend(
+            specifications,
+            list_make2(
+                makeString(column_name),
+                makeInteger((int) operation)
+            )
+        );
+        operands = lappend(operands, copyObject(operand));
+    }
+    index_close(index_relation, AccessShareLock);
+    if (!supported)
+    {
+        list_free_deep(specifications);
+        list_free_deep(operands);
+        return false;
+    }
+
+    *specifications_out = specifications;
+    *operands_out = operands;
+    return true;
 }
 
 static void
@@ -563,52 +877,6 @@ ii42_create_upper_paths(
         ),
         copyObject(marker.function),
         copyObject(root->parse->limitCount)
-    );
-    path->custom_private = lappend(
-        path->custom_private,
-        makeConst(
-            FLOAT8OID,
-            -1,
-            InvalidOid,
-            sizeof(float8),
-            Float8GetDatum(
-                ii42_planner_filter_is_rank_first_safe(
-                    relation->baserestrictinfo
-                )
-                    ? relation->rows
-                    : -1.0
-            ),
-            false,
-            FLOAT8PASSBYVAL
-        )
-    );
-    path->custom_private = lappend(
-        path->custom_private,
-        makeConst(
-            FLOAT8OID,
-            -1,
-            InvalidOid,
-            sizeof(float8),
-            Float8GetDatum(
-                filter_tid_path == NULL
-                    ? -1.0
-                    : filter_tid_path->total_cost
-            ),
-            false,
-            FLOAT8PASSBYVAL
-        )
-    );
-    path->custom_private = lappend(
-        path->custom_private,
-        makeConst(
-            FLOAT8OID,
-            -1,
-            InvalidOid,
-            sizeof(float8),
-            Float8GetDatum(relation->tuples),
-            false,
-            FLOAT8PASSBYVAL
-        )
     );
     path->methods = &ii42_custom_path_methods;
     add_path(output_relation, &path->path);
@@ -735,6 +1003,8 @@ ii42_plan_custom_path(
     Node *limit_expression = copyObject(
         list_nth(best_path->custom_private, 4)
     );
+    List *scope_specifications = NIL;
+    List *scope_operands = NIL;
     List *filter_quals = extract_actual_clauses(
         best_path->custom_restrictinfo,
         false
@@ -750,18 +1020,6 @@ ii42_plan_custom_path(
     Const *scan_relation_id_constant = castNode(
         Const,
         list_nth(best_path->custom_private, 2)
-    );
-    Const *estimated_filter_rows_constant = castNode(
-        Const,
-        list_nth(best_path->custom_private, 5)
-    );
-    Const *estimated_filter_cost_constant = castNode(
-        Const,
-        list_nth(best_path->custom_private, 6)
-    );
-    Const *estimated_relation_rows_constant = castNode(
-        Const,
-        list_nth(best_path->custom_private, 7)
     );
     Oid index_oid = DatumGetObjectId(index_oid_constant->constvalue);
     Index scan_relation_id = (Index) DatumGetInt32(
@@ -791,6 +1049,13 @@ ii42_plan_custom_path(
             InvalidOid
         );
     }
+    (void) ii42_planner_build_scope_filter_spec(
+        index_oid,
+        scan_relation_id,
+        filter_quals,
+        &scope_specifications,
+        &scope_operands
+    );
     scan->custom_scan_tlist = ii42_build_custom_scan_tuple_list(
         DatumGetObjectId(relation_oid_constant->constvalue),
         scan_relation_id,
@@ -814,12 +1079,14 @@ ii42_plan_custom_path(
         field_weights_expression,
         limit_expression
     );
-    scan->custom_private = list_make5(
+    scan->custom_exprs = list_concat(
+        scan->custom_exprs,
+        scope_operands
+    );
+    scan->custom_private = list_make3(
         copyObject(linitial(best_path->custom_private)),
         copyObject(lsecond(best_path->custom_private)),
-        copyObject(estimated_filter_rows_constant),
-        copyObject(estimated_relation_rows_constant),
-        copyObject(estimated_filter_cost_constant)
+        scope_specifications
     );
     if (!list_member_oid(root->glob->relationOids, index_oid))
     {
@@ -873,58 +1140,185 @@ ii42_planner_limit_value(Datum value, Oid value_type)
     return (int32) limit;
 }
 
-static int32
-ii42_planner_rank_first_limit(
-    const ii42_planner_state *state,
-    int32 requested_limit
+static const char *
+ii42_planner_scope_operation_name(
+    ii42_planner_scope_operation operation
 )
 {
-    double selectivity;
-    double candidate_estimate;
-    uint64 candidate_limit;
-    uint64 minimum_limit;
+    switch (operation)
+    {
+        case II42_PLANNER_SCOPE_EQ:
+            return "eq";
+        case II42_PLANNER_SCOPE_OVERLAP:
+            return "overlap";
+        case II42_PLANNER_SCOPE_GT:
+            return "gt";
+        case II42_PLANNER_SCOPE_GTE:
+            return "gte";
+        case II42_PLANNER_SCOPE_LT:
+            return "lt";
+        case II42_PLANNER_SCOPE_LTE:
+            return "lte";
+        default:
+            ereport(ERROR, (errmsg("invalid ii42 planner scope operation")));
+    }
+    return NULL;
+}
 
-    if (state->filter_plan == NULL || requested_limit <= 0 ||
-        !isfinite(state->estimated_filter_rows) ||
-        !isfinite(state->estimated_relation_rows) ||
-        state->estimated_filter_rows <=
-            II42_PLANNER_RANK_FIRST_MIN_FILTER_ROWS ||
-        !isfinite(state->estimated_filter_cost) ||
-        state->estimated_filter_cost <=
-            II42_PLANNER_RANK_FIRST_MIN_FILTER_COST ||
-        state->estimated_relation_rows <= 0.0 ||
-        state->estimated_filter_rows > state->estimated_relation_rows)
+static void
+ii42_planner_push_json_key(
+    JsonbParseState **parse_state,
+    const char *key
+)
+{
+    JsonbValue value;
+
+    value.type = jbvString;
+    value.val.string.val = unconstify(char *, key);
+    value.val.string.len = strlen(key);
+    (void) pushJsonbValue(parse_state, WJB_KEY, &value);
+}
+
+static void
+ii42_planner_push_json_datum(
+    JsonbParseState **parse_state,
+    Datum datum,
+    Oid type_oid
+)
+{
+    JsonTypeCategory category;
+    Oid output_function;
+    Datum jsonb_datum;
+    Jsonb *jsonb;
+    JsonbValue value;
+
+    json_categorize_type(type_oid, true, &category, &output_function);
+    jsonb_datum = datum_to_jsonb(datum, category, output_function);
+    jsonb = DatumGetJsonbP(jsonb_datum);
+    if (JB_ROOT_IS_SCALAR(jsonb))
     {
-        return 0;
+        if (!JsonbExtractScalar(&jsonb->root, &value))
+        {
+            ereport(ERROR, (errmsg("invalid ii42 planner scope operand")));
+        }
     }
-    selectivity = state->estimated_filter_rows /
-        state->estimated_relation_rows;
-    if (selectivity <= 0.0 || selectivity > 1.0)
+    else
     {
-        return 0;
+        JsonbToJsonbValue(jsonb, &value);
     }
-    candidate_estimate =
-        ((double) requested_limit / selectivity) *
-        II42_PLANNER_RANK_FIRST_SAFETY_FACTOR;
-    minimum_limit = (uint64) requested_limit *
-        II42_PLANNER_RANK_FIRST_MIN_MULTIPLIER;
-    if (!isfinite(candidate_estimate) ||
-        candidate_estimate > II42_PLANNER_RANK_FIRST_MAX_K)
+    (void) pushJsonbValue(parse_state, WJB_VALUE, &value);
+}
+
+static bool
+ii42_planner_scope_column_emitted(
+    const ii42_planner_scope_predicate *predicates,
+    size_t predicate_index
+)
+{
+    for (size_t previous = 0; previous < predicate_index; previous++)
     {
-        return 0;
+        if (strcmp(
+                predicates[previous].column_name,
+                predicates[predicate_index].column_name
+            ) == 0)
+        {
+            return true;
+        }
     }
-    candidate_limit = (uint64) candidate_estimate;
-    if ((double) candidate_limit < candidate_estimate)
+    return false;
+}
+
+static Jsonb *
+ii42_planner_build_scope_filter(ii42_planner_state *state)
+{
+    JsonbParseState *parse_state = NULL;
+    JsonbValue *result;
+
+    if (state->scope_predicate_count == 0)
     {
-        candidate_limit++;
+        return NULL;
     }
-    candidate_limit = Max(candidate_limit, minimum_limit);
-    if (candidate_limit > II42_PLANNER_RANK_FIRST_MAX_K ||
-        candidate_limit <= (uint64) requested_limit)
+    (void) pushJsonbValue(&parse_state, WJB_BEGIN_OBJECT, NULL);
+    for (size_t predicate_index = 0;
+         predicate_index < state->scope_predicate_count;
+         predicate_index++)
     {
-        return 0;
+        ii42_planner_scope_predicate *predicate =
+            &state->scope_predicates[predicate_index];
+        bool range = ii42_planner_scope_operation_is_range(
+            predicate->operation
+        );
+
+        if (ii42_planner_scope_column_emitted(
+                state->scope_predicates,
+                predicate_index
+            ))
+        {
+            continue;
+        }
+        ii42_planner_push_json_key(&parse_state, predicate->column_name);
+        (void) pushJsonbValue(&parse_state, WJB_BEGIN_OBJECT, NULL);
+        if (range)
+        {
+            ii42_planner_push_json_key(&parse_state, "range");
+            (void) pushJsonbValue(&parse_state, WJB_BEGIN_OBJECT, NULL);
+        }
+        for (size_t value_index = predicate_index;
+             value_index < state->scope_predicate_count;
+             value_index++)
+        {
+            ii42_planner_scope_predicate *value_predicate =
+                &state->scope_predicates[value_index];
+            bool is_null;
+            Datum value;
+
+            if (strcmp(
+                    value_predicate->column_name,
+                    predicate->column_name
+                ) != 0)
+            {
+                continue;
+            }
+            value = ExecEvalExprSwitchContext(
+                value_predicate->operand_expression,
+                state->custom.ss.ps.ps_ExprContext,
+                &is_null
+            );
+            if (is_null)
+            {
+                return NULL;
+            }
+            ii42_planner_push_json_key(
+                &parse_state,
+                ii42_planner_scope_operation_name(
+                    value_predicate->operation
+                )
+            );
+            ii42_planner_push_json_datum(
+                &parse_state,
+                value,
+                value_predicate->operand_type
+            );
+        }
+        if (range)
+        {
+            (void) pushJsonbValue(&parse_state, WJB_END_OBJECT, NULL);
+        }
+        (void) pushJsonbValue(&parse_state, WJB_END_OBJECT, NULL);
     }
-    return (int32) candidate_limit;
+    result = pushJsonbValue(&parse_state, WJB_END_OBJECT, NULL);
+    return JsonbValueToJsonb(result);
+}
+
+static int32
+ii42_planner_scope_candidate_limit(int32 requested_limit)
+{
+    if (requested_limit >
+        INT_MAX / II42_PLANNER_SCOPE_OVERFETCH_MULTIPLIER)
+    {
+        return INT_MAX;
+    }
+    return requested_limit * II42_PLANNER_SCOPE_OVERFETCH_MULTIPLIER;
 }
 
 static bool
@@ -972,7 +1366,7 @@ ii42_planner_store_hit(
 }
 
 static size_t
-ii42_planner_filter_candidate_hits(
+ii42_planner_filter_scope_hits(
     ii42_planner_state *state,
     ii42_am_query_hits *hits
 )
@@ -1099,20 +1493,17 @@ ii42_planner_load_hits(ii42_planner_state *state)
     text *query_text;
     ArrayType *field_names;
     ArrayType *field_weights;
+    Jsonb *scope_filter = NULL;
     uint64 *allowed_tid_keys = NULL;
-    uint64 *candidate_tid_keys = NULL;
     size_t allowed_tid_count = 0;
-    size_t candidate_tid_count = 0;
-    ii42_am_query_hits rescored_hits;
-    int32 rank_first_limit;
     int32 limit;
 
-    memset(&rescored_hits, 0, sizeof(rescored_hits));
-    state->rank_first_attempted = false;
-    state->rank_first_used = false;
-    state->rank_first_fallback = false;
-    state->rank_first_candidate_count = 0;
-    state->rank_first_match_count = 0;
+    memset(&hits, 0, sizeof(hits));
+    state->scope_attempted = false;
+    state->scope_used = false;
+    state->scope_fallback = false;
+    state->scope_candidate_count = 0;
+    state->scope_match_count = 0;
     state->custom.ss.ps.qual = state->filter_qual;
     limit_value = ExecEvalExprSwitchContext(
         state->limit_expression,
@@ -1154,9 +1545,8 @@ ii42_planner_load_hits(ii42_planner_state *state)
         ereport(ERROR, (errmsg("ii42 planner query cannot be NULL")));
     }
     /*
-     * Candidate qualification resets the per-tuple expression context.  Keep
-     * independent copies of every query argument used by the later rescore or
-     * exact fallback.
+     * Scope qualification resets the per-tuple expression context. Keep
+     * independent query arguments for the exact fallback.
      */
     old_context = MemoryContextSwitchTo(
         state->custom.ss.ps.state->es_query_cxt
@@ -1168,94 +1558,50 @@ ii42_planner_load_hits(ii42_planner_state *state)
     field_weights = field_weights_is_null
         ? NULL
         : DatumGetArrayTypePCopy(field_weights_value);
+    scope_filter = ii42_planner_build_scope_filter(state);
     MemoryContextSwitchTo(old_context);
-    rank_first_limit = ii42_planner_rank_first_limit(state, limit);
-    if (rank_first_limit > 0)
+    if (scope_filter != NULL)
     {
-        state->rank_first_attempted = true;
-        ii42_am_query_text(
+        state->scope_attempted = true;
+        if (ii42_am_query_text(
             state->index_oid,
             query_text,
             field_names,
             field_weights,
+            scope_filter,
             NULL,
             0,
-            rank_first_limit,
+            ii42_planner_scope_candidate_limit(limit),
             state->custom.ss.ps.state->es_query_cxt,
             &hits
-        );
-        state->rank_first_candidate_count = (uint64) hits.len;
-        state->rank_first_match_count = (uint64)
-            ii42_planner_filter_candidate_hits(
-                state,
-                &hits
-            );
+        ))
+        {
+            state->scope_candidate_count = (uint64) hits.len;
+            state->scope_match_count = (uint64)
+                ii42_planner_filter_scope_hits(state, &hits);
+        }
         if (hits.len >= (size_t) limit)
         {
-            candidate_tid_keys = palloc(
-                hits.len * sizeof(*candidate_tid_keys)
-            );
-            for (size_t candidate = 0; candidate < hits.len; candidate++)
+            hits.len = (size_t) limit;
+            state->scope_used = true;
+            state->custom.ss.ps.qual = NULL;
+            state->hit_count = hits.len;
+            state->tids = hits.tids;
+            state->scores = hits.scores;
+            state->next_hit = 0;
+            pfree(scope_filter);
+            pfree(query_text);
+            if (field_names != NULL)
             {
-                candidate_tid_keys[candidate] = ii42_filter_tid_key(
-                    &hits.tids[candidate]
-                );
+                pfree(field_names);
             }
-            candidate_tid_count = ii42_filter_sort_unique_tid_keys(
-                candidate_tid_keys,
-                hits.len
-            );
-            ii42_am_query_text(
-                state->index_oid,
-                query_text,
-                field_names,
-                field_weights,
-                candidate_tid_keys,
-                candidate_tid_count,
-                limit,
-                state->custom.ss.ps.state->es_query_cxt,
-                &rescored_hits
-            );
-            pfree(candidate_tid_keys);
-            candidate_tid_keys = NULL;
-            if (rescored_hits.len >= (size_t) limit)
+            if (field_weights != NULL)
             {
-                state->rank_first_used = true;
-                state->custom.ss.ps.qual = NULL;
-                state->hit_count = rescored_hits.len;
-                state->tids = rescored_hits.tids;
-                state->scores = rescored_hits.scores;
-                state->next_hit = 0;
-                if (hits.tids != NULL)
-                {
-                    pfree(hits.tids);
-                }
-                if (hits.scores != NULL)
-                {
-                    pfree(hits.scores);
-                }
-                pfree(query_text);
-                if (field_names != NULL)
-                {
-                    pfree(field_names);
-                }
-                if (field_weights != NULL)
-                {
-                    pfree(field_weights);
-                }
-                return;
+                pfree(field_weights);
             }
-            if (rescored_hits.tids != NULL)
-            {
-                pfree(rescored_hits.tids);
-            }
-            if (rescored_hits.scores != NULL)
-            {
-                pfree(rescored_hits.scores);
-            }
-            memset(&rescored_hits, 0, sizeof(rescored_hits));
+            return;
         }
-        state->rank_first_fallback = true;
+        state->scope_fallback = true;
         if (hits.tids != NULL)
         {
             pfree(hits.tids);
@@ -1265,6 +1611,8 @@ ii42_planner_load_hits(ii42_planner_state *state)
             pfree(hits.scores);
         }
         memset(&hits, 0, sizeof(hits));
+        pfree(scope_filter);
+        scope_filter = NULL;
     }
     ii42_planner_collect_allowed_tid_keys(
         state,
@@ -1272,11 +1620,12 @@ ii42_planner_load_hits(ii42_planner_state *state)
         &allowed_tid_count
     );
     state->allowed_tid_count = (uint64) allowed_tid_count;
-    ii42_am_query_text(
+    (void) ii42_am_query_text(
         state->index_oid,
         query_text,
         field_names,
         field_weights,
+        NULL,
         state->filter_plan == NULL ? NULL : allowed_tid_keys,
         allowed_tid_count,
         limit,
@@ -1319,20 +1668,9 @@ ii42_begin_custom_scan(
         Const,
         scan->custom_private
     );
-    Const *estimated_filter_rows_constant = list_nth_node(
-        Const,
+    List *scope_specifications = (List *) list_nth(
         scan->custom_private,
         2
-    );
-    Const *estimated_relation_rows_constant = list_nth_node(
-        Const,
-        scan->custom_private,
-        3
-    );
-    Const *estimated_filter_cost_constant = list_nth_node(
-        Const,
-        scan->custom_private,
-        4
     );
     (void) flags;
     planner_state->explain_only = (flags & EXEC_FLAG_EXPLAIN_ONLY) != 0;
@@ -1341,15 +1679,6 @@ ii42_begin_custom_scan(
     );
     planner_state->relation_oid = DatumGetObjectId(
         relation_oid_constant->constvalue
-    );
-    planner_state->estimated_filter_rows = DatumGetFloat8(
-        estimated_filter_rows_constant->constvalue
-    );
-    planner_state->estimated_relation_rows = DatumGetFloat8(
-        estimated_relation_rows_constant->constvalue
-    );
-    planner_state->estimated_filter_cost = DatumGetFloat8(
-        estimated_filter_cost_constant->constvalue
     );
     planner_state->query_expression = ExecInitExpr(
         linitial_node(Expr, scan->custom_exprs),
@@ -1367,6 +1696,40 @@ ii42_begin_custom_scan(
         list_nth_node(Expr, scan->custom_exprs, 3),
         &state->ss.ps
     );
+    planner_state->scope_predicate_count = (size_t) list_length(
+        scope_specifications
+    );
+    if (planner_state->scope_predicate_count > 0)
+    {
+        planner_state->scope_predicates = palloc0(
+            planner_state->scope_predicate_count *
+            sizeof(*planner_state->scope_predicates)
+        );
+        for (size_t predicate = 0;
+             predicate < planner_state->scope_predicate_count;
+             predicate++)
+        {
+            List *specification = castNode(
+                List,
+                list_nth(scope_specifications, (int) predicate)
+            );
+            Expr *operand = list_nth_node(
+                Expr,
+                scan->custom_exprs,
+                4 + (int) predicate
+            );
+
+            planner_state->scope_predicates[predicate].column_name =
+                strVal(linitial(specification));
+            planner_state->scope_predicates[predicate].operation =
+                (ii42_planner_scope_operation)
+                    intVal(lsecond(specification));
+            planner_state->scope_predicates[predicate].operand_expression =
+                ExecInitExpr(operand, &state->ss.ps);
+            planner_state->scope_predicates[predicate].operand_type =
+                exprType((Node *) operand);
+        }
+    }
     if (scan->custom_plans != NIL)
     {
         ListCell *plan_cell;
@@ -1458,6 +1821,12 @@ ii42_end_custom_scan(CustomScanState *state)
     planner_state->hit_count = 0;
     planner_state->next_hit = 0;
     planner_state->allowed_tid_count = 0;
+    if (planner_state->scope_predicates != NULL)
+    {
+        pfree(planner_state->scope_predicates);
+        planner_state->scope_predicates = NULL;
+        planner_state->scope_predicate_count = 0;
+    }
     foreach(plan_state_cell, state->custom_ps)
     {
         ExecEndNode(lfirst_node(PlanState, plan_state_cell));
@@ -1514,16 +1883,8 @@ ii42_explain_custom_scan(
         explain_state
     );
     ExplainPropertyBool(
-        "Candidate First Eligible",
-        planner_state->filter_plan != NULL &&
-            isfinite(planner_state->estimated_filter_rows) &&
-            isfinite(planner_state->estimated_relation_rows) &&
-            planner_state->estimated_filter_rows >
-                II42_PLANNER_RANK_FIRST_MIN_FILTER_ROWS &&
-            isfinite(planner_state->estimated_filter_cost) &&
-            planner_state->estimated_filter_cost >
-                II42_PLANNER_RANK_FIRST_MIN_FILTER_COST &&
-            planner_state->estimated_relation_rows > 0.0,
+        "Scope Filter Eligible",
+        planner_state->scope_predicate_count > 0,
         explain_state
     );
     if (explain_state->analyze)
@@ -1541,31 +1902,31 @@ ii42_explain_custom_scan(
             explain_state
         );
         ExplainPropertyUInteger(
-            "Candidate Prefix Probes",
+            "Scope Filter Probes",
             NULL,
-            planner_state->rank_first_attempted ? 1 : 0,
+            planner_state->scope_attempted ? 1 : 0,
             explain_state
         );
         ExplainPropertyUInteger(
-            "Candidate Prefix Documents",
+            "Scope Filter Candidates",
             NULL,
-            planner_state->rank_first_candidate_count,
+            planner_state->scope_candidate_count,
             explain_state
         );
         ExplainPropertyUInteger(
-            "Candidate Prefix Matches",
+            "Scope Filter Matches",
             NULL,
-            planner_state->rank_first_match_count,
+            planner_state->scope_match_count,
             explain_state
         );
         ExplainPropertyBool(
-            "Candidate Prefix Complete",
-            planner_state->rank_first_used,
+            "Scope Filter Complete",
+            planner_state->scope_used,
             explain_state
         );
         ExplainPropertyBool(
-            "Candidate Prefix Fallback",
-            planner_state->rank_first_fallback,
+            "Scope Filter Fallback",
+            planner_state->scope_fallback,
             explain_state
         );
     }
