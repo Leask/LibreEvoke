@@ -353,7 +353,9 @@ ii42_query_shape_supported(
         query->hasModifyingCTE ||
         query->hasForUpdate ||
         query->hasRowSecurity ||
+#if PG_VERSION_NUM >= 180000
         query->hasGroupRTE ||
+#endif
         query->cteList != NIL ||
         query->groupClause != NIL ||
         query->groupingSets != NIL ||
@@ -838,7 +840,9 @@ ii42_create_upper_paths(
     path->path.parallel_safe = false;
     path->path.parallel_workers = 0;
     path->path.rows = Max(1.0, Min(relation->rows, 100.0));
+#if PG_VERSION_NUM >= 180000
     path->path.disabled_nodes = 0;
+#endif
     path->path.startup_cost = 1.0 +
         (filter_tid_path == NULL ? 0.0 : filter_tid_path->startup_cost);
     path->path.total_cost = 1.0 + path->path.rows * cpu_tuple_cost +
