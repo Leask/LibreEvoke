@@ -10,7 +10,9 @@
 #include "catalog/pg_proc.h"
 #include "commands/defrem.h"
 #include "commands/explain.h"
+#if PG_VERSION_NUM >= 180000
 #include "commands/explain_format.h"
+#endif
 #include "commands/extension.h"
 #include "executor/executor.h"
 #include "executor/tuptable.h"

@@ -1705,10 +1705,14 @@ ii42_am_checked_add_size(size_t a, size_t b, size_t *out)
     return true;
 }
 
+#if PG_VERSION_NUM >= 180000
+pg_noreturn static void
+ii42_am_oom(void)
+#else
 static void ii42_am_oom(void) pg_attribute_noreturn();
-
 static void
 ii42_am_oom(void)
+#endif
 {
     ereport(
         ERROR,
