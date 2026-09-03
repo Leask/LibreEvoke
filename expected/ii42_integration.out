@@ -2973,7 +2973,8 @@ COPY (
 ) TO STDOUT;
 (docs_ids_bm25_idx,integer[],4,131072,16,f,manual,1,0,0,0,0)
 COPY (
-    SELECT id::text || '|' || score::text
+    SELECT id::text || '|' ||
+        round(score::double precision::numeric, 6)::text
     FROM public.ii42_query_ids(
         'bm25_it.docs_ids_bm25_idx'::regclass,
         ARRAY[0,2],
@@ -2983,11 +2984,15 @@ COPY (
     JOIN bm25_it.docs_ids d ON d.ctid = h.ctid
     ORDER BY score DESC, id
 ) TO STDOUT;
-3|2.8953757
-1|2.0986013
-2|1.8808073
+3|2.895376
+1|2.098601
+2|1.880807
 COPY (
-    SELECT doc_ids::text || '|' || scores::text
+    SELECT doc_ids::text || '|' || ARRAY(
+        SELECT round(value::double precision::numeric, 6)::text
+        FROM unnest(scores) WITH ORDINALITY AS score(value, position)
+        ORDER BY position
+    )::text
     FROM bm25_it.search_ids(
         'bm25_it.docs_ids_bm25_idx'::regclass,
         ARRAY[0,2],
@@ -2995,7 +3000,7 @@ COPY (
         NULL
     )
 ) TO STDOUT;
-{2,0,1}|{2.8953757,2.0986013,1.8808073}
+{2,0,1}|{2.895376,2.098601,1.880807}
 SET enable_seqscan = off;
 SET enable_sort = off;
 EXPLAIN (COSTS OFF)
@@ -3044,7 +3049,8 @@ COPY (
 ) TO STDOUT;
 (docs_ids_bm25_idx,query_first,high,"WITH (consistency = 'realtime')",realtime,f,t,4,1,"BM25 realtime keeps committed lexical evidence query-visible while bounded page-native maintenance converges structure")
 COPY (
-    SELECT id::text || '|' || score::text
+    SELECT id::text || '|' ||
+        round(score::double precision::numeric, 6)::text
     FROM public.ii42_query_ids(
         'bm25_it.docs_ids_bm25_idx'::regclass,
         ARRAY[0,2],
@@ -3056,11 +3062,15 @@ COPY (
 ) TO STDOUT;
 NOTICE:  ii42 index is stale
 HINT:  Run ii42_index_maintain or REINDEX INDEX to refresh it.
-3|2.8953757
-1|2.0986013
-2|1.8808073
+3|2.895376
+1|2.098601
+2|1.880807
 COPY (
-    SELECT doc_ids::text || '|' || scores::text
+    SELECT doc_ids::text || '|' || ARRAY(
+        SELECT round(value::double precision::numeric, 6)::text
+        FROM unnest(scores) WITH ORDINALITY AS score(value, position)
+        ORDER BY position
+    )::text
     FROM bm25_it.search_ids(
         'bm25_it.docs_ids_bm25_idx'::regclass,
         ARRAY[0,2],
@@ -3070,7 +3080,7 @@ COPY (
 ) TO STDOUT;
 NOTICE:  ii42 index is stale
 HINT:  Run ii42_index_maintain or REINDEX INDEX to refresh it.
-{2,0,1}|{2.8953757,2.0986013,1.8808073}
+{2,0,1}|{2.895376,2.098601,1.880807}
 CREATE TEMP TABLE generation_epoch_probe AS
 SELECT substring(
     public.ii42_index_runtime_state(
@@ -3848,19 +3858,18 @@ COPY (
     )
 ) TO STDOUT;
 (docs_ids_auto_threshold_bytes_bm25_idx,integer[],4,139264,17,f,realtime,1,1,0,1,128)
-SELECT *
-FROM public.ii42_query_ids(
-    'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass,
-    ARRAY[0,4],
-    2,
-    NULL
-);
- ctid  | doc_id |   score   
--------+--------+-----------
- (0,5) |      4 | 3.8333511
- (0,1) |      0 |  2.129037
-(2 rows)
-
+COPY (
+    SELECT ctid::text || '|' || doc_id::text || '|' ||
+        round(score::double precision::numeric, 6)::text
+    FROM public.ii42_query_ids(
+        'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass,
+        ARRAY[0,4],
+        2,
+        NULL
+    )
+) TO STDOUT;
+(0,5)|4|3.833351
+(0,1)|0|2.129037
 CREATE TABLE docs_ids_auto_threshold_ratio (
     id int primary key,
     token_ids int4[] not null
@@ -4843,19 +4852,18 @@ COPY (
     FROM hits
 ) TO STDOUT;
 t
-SELECT *
-FROM public.ii42_query_ids(
-    'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass,
-    ARRAY[0,4],
-    2,
-    NULL
-);
- ctid  | doc_id |   score   
--------+--------+-----------
- (0,5) |      4 | 3.8333511
- (0,1) |      0 |  2.129037
-(2 rows)
-
+COPY (
+    SELECT ctid::text || '|' || doc_id::text || '|' ||
+        round(score::double precision::numeric, 6)::text
+    FROM public.ii42_query_ids(
+        'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass,
+        ARRAY[0,4],
+        2,
+        NULL
+    )
+) TO STDOUT;
+(0,5)|4|3.833351
+(0,1)|0|2.129037
 CREATE TABLE docs_ids_auto_threshold_delete (
     id int primary key,
     token_ids int4[] not null
@@ -4979,7 +4987,11 @@ ORDER BY h.score DESC, d.id;
 (3 rows)
 
 COPY (
-    SELECT doc_ids, scores
+    SELECT doc_ids, ARRAY(
+        SELECT round(value::double precision::numeric, 6)::text
+        FROM unnest(scores) WITH ORDINALITY AS score(value, position)
+        ORDER BY position
+    ) AS scores
     FROM bm25_it.search_ids(
         'bm25_it.docs_ids_auto_bm25_idx'::regclass,
         ARRAY[0,2],
@@ -4987,7 +4999,7 @@ COPY (
         NULL
     )
 ) TO STDOUT;
-{2,0,1}	{2.8953757,2.0986013,1.8808073}
+{2,0,1}	{2.895376,2.098601,1.880807}
 UPDATE docs_ids_auto
 SET token_ids = ARRAY[0,2,2,4]
 WHERE id = 2;

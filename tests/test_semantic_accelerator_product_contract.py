@@ -808,6 +808,32 @@ def test_stale_accelerator_has_a_query_relative_single_pass_bound() -> None:
     assert query.count('ii42_page_query_try_semantic_accelerator(') == 1
 
 
+def test_explicit_maintenance_allows_low_debt_checkpoint() -> None:
+    maintain_start = AM.index(
+        'PG_FUNCTION_INFO_V1(ii42_maintain_index);'
+    )
+    maintain_end = AM.index(
+        'typedef enum ii42_am_accelerator_maintenance_outcome',
+        maintain_start,
+    )
+    maintain_api = AM[maintain_start:maintain_end]
+    try_start = AM.index(
+        'PG_FUNCTION_INFO_V1(ii42_try_maintain_index);'
+    )
+    try_end = AM.index(
+        'PG_FUNCTION_INFO_V1(ii42_touch_maintenance);',
+        try_start,
+    )
+    try_api = AM[try_start:try_end]
+    explicit_call = ''.join(
+        'ii42_am_try_maintain_index_oid('
+        'index_oid,false,true,true,false)'.split()
+    )
+
+    assert explicit_call in ''.join(maintain_api.split())
+    assert explicit_call in ''.join(try_api.split())
+
+
 def test_periodic_accelerator_refresh_yields_urgent_maintenance_lock() -> None:
     refresh_start = AM.index(
         '\nii42_am_convergent_accelerator_refresh_state('

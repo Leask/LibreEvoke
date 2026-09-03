@@ -41966,7 +41966,7 @@ ii42_maintain_index(PG_FUNCTION_ARGS)
         result = ii42_am_try_maintain_index_oid(
             index_oid,
             false,
-            false,
+            true,
             true,
             false
         );
@@ -43229,7 +43229,7 @@ ii42_try_maintain_index(PG_FUNCTION_ARGS)
     result = ii42_am_try_maintain_index_oid(
         index_oid,
         false,
-        false,
+        true,
         true,
         false
     );

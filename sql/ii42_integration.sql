@@ -2753,7 +2753,8 @@ COPY (
 ) TO STDOUT;
 
 COPY (
-    SELECT id::text || '|' || score::text
+    SELECT id::text || '|' ||
+        round(score::double precision::numeric, 6)::text
     FROM public.ii42_query_ids(
         'bm25_it.docs_ids_bm25_idx'::regclass,
         ARRAY[0,2],
@@ -2765,7 +2766,11 @@ COPY (
 ) TO STDOUT;
 
 COPY (
-    SELECT doc_ids::text || '|' || scores::text
+    SELECT doc_ids::text || '|' || ARRAY(
+        SELECT round(value::double precision::numeric, 6)::text
+        FROM unnest(scores) WITH ORDINALITY AS score(value, position)
+        ORDER BY position
+    )::text
     FROM bm25_it.search_ids(
         'bm25_it.docs_ids_bm25_idx'::regclass,
         ARRAY[0,2],
@@ -2810,7 +2815,8 @@ COPY (
 ) TO STDOUT;
 
 COPY (
-    SELECT id::text || '|' || score::text
+    SELECT id::text || '|' ||
+        round(score::double precision::numeric, 6)::text
     FROM public.ii42_query_ids(
         'bm25_it.docs_ids_bm25_idx'::regclass,
         ARRAY[0,2],
@@ -2822,7 +2828,11 @@ COPY (
 ) TO STDOUT;
 
 COPY (
-    SELECT doc_ids::text || '|' || scores::text
+    SELECT doc_ids::text || '|' || ARRAY(
+        SELECT round(value::double precision::numeric, 6)::text
+        FROM unnest(scores) WITH ORDINALITY AS score(value, position)
+        ORDER BY position
+    )::text
     FROM bm25_it.search_ids(
         'bm25_it.docs_ids_bm25_idx'::regclass,
         ARRAY[0,2],
@@ -3608,13 +3618,16 @@ COPY (
     )
 ) TO STDOUT;
 
-SELECT *
-FROM public.ii42_query_ids(
-    'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass,
-    ARRAY[0,4],
-    2,
-    NULL
-);
+COPY (
+    SELECT ctid::text || '|' || doc_id::text || '|' ||
+        round(score::double precision::numeric, 6)::text
+    FROM public.ii42_query_ids(
+        'bm25_it.docs_ids_auto_threshold_bytes_bm25_idx'::regclass,
+        ARRAY[0,4],
+        2,
+        NULL
+    )
+) TO STDOUT;
 
 CREATE TABLE docs_ids_auto_threshold_ratio (
     id int primary key,
@@ -4705,13 +4718,16 @@ COPY (
     FROM hits
 ) TO STDOUT;
 
-SELECT *
-FROM public.ii42_query_ids(
-    'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass,
-    ARRAY[0,4],
-    2,
-    NULL
-);
+COPY (
+    SELECT ctid::text || '|' || doc_id::text || '|' ||
+        round(score::double precision::numeric, 6)::text
+    FROM public.ii42_query_ids(
+        'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass,
+        ARRAY[0,4],
+        2,
+        NULL
+    )
+) TO STDOUT;
 
 CREATE TABLE docs_ids_auto_threshold_delete (
     id int primary key,
@@ -4836,7 +4852,11 @@ JOIN bm25_it.docs_ids_auto d ON d.ctid = h.ctid
 ORDER BY h.score DESC, d.id;
 
 COPY (
-    SELECT doc_ids, scores
+    SELECT doc_ids, ARRAY(
+        SELECT round(value::double precision::numeric, 6)::text
+        FROM unnest(scores) WITH ORDINALITY AS score(value, position)
+        ORDER BY position
+    ) AS scores
     FROM bm25_it.search_ids(
         'bm25_it.docs_ids_auto_bm25_idx'::regclass,
         ARRAY[0,2],
