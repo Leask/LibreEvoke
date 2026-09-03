@@ -78,7 +78,9 @@ root publication, the worker revalidates:
 
 Stale model output is discarded and retried; it cannot attach to a reused
 document slot. Repeated row-local failures enter bounded quarantine while the
-row remains lexical-searchable and status remains non-converged.
+row remains lexical-searchable through the exact route and status remains
+non-converged. A compatible bounded accelerator may temporarily omit that
+post-baseline row.
 
 ## Bounded Maintenance Selector
 

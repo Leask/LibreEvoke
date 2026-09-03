@@ -106,12 +106,13 @@ labels now describe work or physical read shapes inside one relation:
   folded image is an explicit administrative operation, not a normal worker
   stage or a prerequisite for peak performance on the observed working set.
 
-The relation is always queryable from its checked root. Fresh lexical changes
-are visible immediately through linked L0. Shared workers complete semantic
-postings, seal bounded immutable segments, compact selected extents, build
-query-heat-guided folds, and reclaim fenced pages. Maintenance therefore moves
-the index from correct-but-fragmented to correct-and-read-optimized without a
-whole-corpus rewrite.
+The relation is always queryable from its checked root. The exact route sees
+fresh lexical changes immediately through linked L0; a compatible bounded
+accelerator may temporarily omit post-baseline rows. Shared workers complete
+semantic postings, seal bounded immutable segments, compact selected extents,
+build query-heat-guided folds, and reclaim fenced pages. Maintenance therefore
+moves the index from correct-but-fragmented to correct-and-read-optimized
+without a whole-corpus rewrite.
 
 ## Product Invariants
 
@@ -192,10 +193,11 @@ the current bounded maintenance actions no longer meet the intended scale.
 Normal index maintenance must never require a complete corpus scan, complete
 posting rebuild, or re-encoding of unchanged documents.
 
-Fresh committed lexical changes must be searchable immediately. Model-backed
-indexes keep eventual semantic completion: foreground writes publish lexical
-evidence and semantic work identity, while the shared worker encodes changed
-documents later.
+Fresh committed lexical changes must be searchable immediately through an
+exact route. Model-backed indexes keep eventual semantic completion: foreground
+writes publish lexical evidence and semantic work identity, while the shared
+worker encodes changed documents later. A bounded accelerator may continue
+serving a compatible older baseline while this work converges.
 
 The index may temporarily search a bounded number of immutable posting
 fragments. Background maintenance converges those fragments into increasingly

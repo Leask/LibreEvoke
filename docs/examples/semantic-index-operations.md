@@ -58,14 +58,16 @@ create an application-visible model object or second index.
 
 Foreground insert and update perform no document-model inference. They append
 exact lexical postings plus semantic-pending document identity to the linked
-L0. The committed row is lexical-searchable immediately. Shared workers later
-encode a bounded pending batch and append semantic atoms for the same validated
-document version.
+L0. The committed row is lexical-searchable immediately through the exact
+route. A compatible bounded accelerator may temporarily omit that post-baseline
+row. Shared workers later encode a bounded pending batch and append semantic
+atoms for the same validated document version.
 
-Query reads the checked root, immutable extents or folds, and the
-snapshot-visible linked-L0 projection through one scorer. An update, delete,
-`REINDEX`, or model-contract change prevents stale completion from becoming
-active.
+The exact query route reads the checked root, immutable extents or folds, and
+the snapshot-visible linked-L0 projection through one scorer. The default
+accelerator may instead keep using a compatible older baseline and recheck its
+bounded candidates against current rows. An update, delete, `REINDEX`, or
+model-contract change prevents stale completion from becoming active.
 
 The worker completes pending semantic work before optional sealing, folding,
 and reclamation. Ordinary maintenance processes changed documents only. Full
@@ -109,6 +111,7 @@ REINDEX INDEX docs_search_idx;
 ```sql
 SELECT ii42_index_options('docs_search_idx'::regclass);
 SELECT ii42_index_status('docs_search_idx'::regclass);
+SELECT ii42_index_audit('docs_search_idx'::regclass);
 ```
 
 Serve queries only when `query_ready` is true. Diagnose:
@@ -116,17 +119,23 @@ Serve queries only when `query_ready` is true. Diagnose:
 - index type and `sae_enabled`;
 - root and physical-layout validity;
 - pending semantic count, age, bytes, and convergence;
-- runtime-contract and model-artifact validity;
+- bounded runtime-contract and model identity;
 - active posting and document counts;
 - maintenance failures and the reported blocker.
+
+`ii42_index_status(...)` deliberately does not hash every model artifact or walk
+the complete generation. Use `ii42_index_audit(...)` for that explicit heavy
+qualification step, not for routine polling.
 
 Applications still query only through `ii42_query(...)`. Runtime queue and
 worker telemetry are privileged operational diagnostics, not a second API.
 
-If workers are unavailable, committed changes remain lexical-visible and
-semantic debt grows within the bounded linked L0. Restore the shared runtime
-or run maintenance until completion converges. Search never falls back to an
-independent BM25 index.
+If workers are unavailable, committed changes remain lexical-visible through
+the exact route and semantic debt grows within the bounded linked L0. A
+compatible accelerator can keep serving its prior baseline, with declared
+post-baseline omissions, while the worker is restored. Restore the shared
+runtime or run maintenance until completion converges. Search never falls back
+to an independent BM25 index.
 
 ## Backup And Replication
 

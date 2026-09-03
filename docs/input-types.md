@@ -61,7 +61,7 @@ by the SQL helpers:
 - optional Latin-diacritic folding
 
 For the index-level scalar text parameters, see
-[Index Parameters](index-parameters.md#text-processing-parameters).
+[Index Parameters](index-parameters.md#bm25-text-processing).
 
 ## Selection Guidance
 

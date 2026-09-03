@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import re
 import subprocess
 import sys
@@ -506,6 +507,13 @@ MARKDOWN_REFERENCE_LINK_RE = re.compile(
 )
 MARKDOWN_HTML_LINK_RE = re.compile(
     r'\b(?:href|src)=["\']([^"\']+)["\']'
+)
+MARKDOWN_HEADING_RE = re.compile(
+    r'^\s{0,3}#{1,6}\s+(.+?)\s*$'
+)
+MARKDOWN_EXPLICIT_ANCHOR_RE = re.compile(
+    r'\b(?:id|name)=["\']([^"\']+)["\']',
+    re.IGNORECASE,
 )
 RESEARCH_STAGE_RE = re.compile(r'm(\d{4})-m(\d{4})')
 RESEARCH_REPORT_NUMBER_RE = re.compile(
@@ -6631,6 +6639,24 @@ def check_product_docs(errors: list[str]) -> None:
                 f'{relative}: removed drop wrapper remains documented'
             )
 
+    model_checkout_path = (
+        REPO_ROOT / 'docs/examples/semantic-model-checkout.md'
+    )
+    if not model_checkout_path.is_file():
+        errors.append('docs/examples/semantic-model-checkout.md: missing')
+    else:
+        model_checkout = model_checkout_path.read_text(encoding='utf-8')
+        for contract in (
+            'ii42_index_audit',
+            'explicit_audit_required',
+            'bounded readiness',
+        ):
+            if contract not in model_checkout:
+                errors.append(
+                    'docs/examples/semantic-model-checkout.md: missing '
+                    f'status/audit boundary {contract!r}'
+                )
+
     for relative in set(CURRENT_CONTRACT_DOCS + PAGE_NATIVE_V3_DOCS):
         path = REPO_ROOT / relative
         if not path.is_file():
@@ -6746,22 +6772,74 @@ def check_product_docs(errors: list[str]) -> None:
                 f'the current-only boundary {contract!r}'
             )
 
-def normalized_local_link_target(raw_target: str) -> str | None:
+
+def normalized_local_link_target(
+    raw_target: str,
+) -> tuple[str, str] | None:
     target = raw_target.strip()
     if target.startswith('<') and '>' in target:
         target = target[1:target.index('>')]
     else:
         target = re.split(r'\s+["\']', target, maxsplit=1)[0]
-    target = unquote(target.split('#', 1)[0].split('?', 1)[0])
-    if not target or target.startswith('//'):
+    if target.startswith('//'):
         return None
     if re.match(r'^[a-z][a-z0-9+.-]*:', target, re.IGNORECASE):
         return None
-    return target
+    path_target, separator, fragment = target.partition('#')
+    path_target = unquote(path_target.split('?', 1)[0])
+    fragment = unquote(fragment) if separator else ''
+    if not path_target and not fragment:
+        return None
+    return path_target, fragment
+
+
+def markdown_heading_anchors(path: Path) -> set[str]:
+    anchors: set[str] = set()
+    slug_counts: dict[str, int] = {}
+    in_fence = False
+    fence_character = ''
+
+    for line in path.read_text(encoding='utf-8').splitlines():
+        fence_match = re.match(r'^\s*(`{3,}|~{3,})', line)
+        if fence_match is not None:
+            marker = fence_match.group(1)[0]
+            if not in_fence:
+                in_fence = True
+                fence_character = marker
+            elif marker == fence_character:
+                in_fence = False
+                fence_character = ''
+            continue
+        if in_fence:
+            continue
+
+        anchors.update(
+            unquote(match.group(1))
+            for match in MARKDOWN_EXPLICIT_ANCHOR_RE.finditer(line)
+        )
+        heading_match = MARKDOWN_HEADING_RE.match(line)
+        if heading_match is None:
+            continue
+        heading = re.sub(r'\s+#+\s*$', '', heading_match.group(1))
+        heading = re.sub(r'!?\[([^\]]+)\]\([^)]+\)', r'\1', heading)
+        heading = re.sub(r'<[^>]+>', '', heading)
+        heading = html.unescape(heading)
+        heading = re.sub(r'[`*_~]', '', heading).strip().lower()
+        slug = re.sub(r'[^\w\- ]', '', heading)
+        slug = re.sub(r'\s+', '-', slug)
+        if not slug:
+            continue
+        duplicate_count = slug_counts.get(slug, 0)
+        slug_counts[slug] = duplicate_count + 1
+        if duplicate_count:
+            slug = f'{slug}-{duplicate_count}'
+        anchors.add(slug)
+    return anchors
 
 
 def check_markdown_links(errors: list[str]) -> None:
     repository_root = REPO_ROOT.resolve()
+    anchor_cache: dict[Path, set[str]] = {}
     markdown_paths = sorted(
         relative
         for relative in repository_inventory_paths()
@@ -6800,16 +6878,21 @@ def check_markdown_links(errors: list[str]) -> None:
                 for match in MARKDOWN_HTML_LINK_RE.finditer(line)
             )
             for raw_target in raw_targets:
-                target = normalized_local_link_target(raw_target)
-                if target is None:
+                normalized_target = normalized_local_link_target(raw_target)
+                if normalized_target is None:
                     continue
+                target, fragment = normalized_target
                 if Path(target).is_absolute():
                     errors.append(
                         f'{relative}:{line_number}: absolute local Markdown '
                         f'link is not release-portable: {raw_target!r}'
                     )
                     continue
-                resolved = (path.parent / target).resolve()
+                resolved = (
+                    (path.parent / target).resolve()
+                    if target
+                    else path.resolve()
+                )
                 if not resolved.is_relative_to(repository_root):
                     errors.append(
                         f'{relative}:{line_number}: Markdown link escapes '
@@ -6820,6 +6903,21 @@ def check_markdown_links(errors: list[str]) -> None:
                         f'{relative}:{line_number}: Markdown link target '
                         f'does not exist: {raw_target!r}'
                     )
+                elif fragment and resolved.suffix.lower() == '.md':
+                    if resolved not in anchor_cache:
+                        anchor_cache[resolved] = markdown_heading_anchors(
+                            resolved
+                        )
+                    anchors = anchor_cache[resolved]
+                    if fragment not in anchors:
+                        errors.append(
+                            f'{relative}:{line_number}: Markdown link anchor '
+                            f'does not exist: {raw_target!r}'
+                        )
+        if in_fence:
+            errors.append(
+                f'{relative}: Markdown code fence is not closed'
+            )
 
 
 def check_research_report_layout(errors: list[str]) -> None:

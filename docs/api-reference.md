@@ -57,9 +57,14 @@ ii42_query(
 The two- and four-argument scalar `ii42_query(...)` overloads are planner
 markers, not row-local scoring functions. They must appear as the only
 descending sort key over one base table with a bounded `LIMIT`. PostgreSQL
-evaluates ordinary `WHERE` predicates under the statement snapshot and gives
-their visible TIDs to one II42 `CustomScan`; the scan then computes exact subset
-top-k through the existing unified scorer.
+owns final `WHERE` evaluation under the statement snapshot. For predicates
+without an eligible same-root scope, PostgreSQL supplies the complete visible
+TID subset and the custom scan ranks inside it. Eligible `INCLUDE` predicates
+may instead use a compatible published scope baseline. Every returned row is
+rechecked against the current snapshot, but post-baseline matches may be absent
+when the bounded probe fills the limit. If recheck cannot fill the requested
+limit, planner-native execution discards the probe and falls back to the
+complete current subset.
 
 ```sql
 SELECT source.*,
@@ -144,26 +149,33 @@ ii42_query(
 Each predicate-defined overload returns `SETOF ii42_result_hit`.
 
 The JSON overload is the explicit structured-predicate API. Filters are ANDed
-by column. Each
-column specifies exactly one operation: `eq`, `in`, `overlap`, `ilike`,
+by column. Each column specifies exactly one operation: `eq`, `in`, `overlap`,
+`ilike`,
 `ilike_any`, or `range`; range accepts `gt`, `gte`, `lt`, and `lte` bounds.
 `ilike` accepts one PostgreSQL pattern and `ilike_any` accepts an OR-list of
-patterns; on a string-array column they match individual elements. PostgreSQL
-evaluates the predicate under the active MVCC snapshot and can use ordinary
-B-tree, GIN, BRIN, or suitable trigram/expression indexes on metadata columns.
-For a nonempty `overlap` operand, II42 includes the equivalent
-`cardinality(column) > 0` condition so PostgreSQL can use a matching partial GIN
-index.
-II42 then computes top-k inside the matching TIDs. Predicate membership is exact
-under the statement snapshot; ranking uses the index's normal exact or bounded
-query route. This is predicate pushdown, not global top-k followed by SQL
-filtering. Collection operands are limited to
-4,096 values; use a selective table predicate rather than transporting a large
-application-owned ID list.
+patterns; on a string-array column they match individual elements.
 
-The `tid[]` overload remains a low-level exact-membership API. Generate TIDs in
-the same statement and do not persist them across table rewrites. Null and
-empty sets return no rows. By default filter metadata remains PostgreSQL-owned.
+An eligible same-root scope may rank a bounded published baseline and recheck
+every returned row against the active snapshot. Returned membership is current,
+but the matching universe may omit post-baseline rows and a fully scope-backed
+request may return fewer than `k`. Without an eligible scope, II42 may use a
+bounded ranked-prefix probe; if that probe is insufficient, PostgreSQL resolves
+the complete current predicate set and can use ordinary B-tree, GIN, BRIN, or
+suitable trigram/expression indexes. For a nonempty `overlap` operand, the SQL
+resolver includes the equivalent `cardinality(column) > 0` condition so a
+matching partial GIN index remains usable. All routes select top-k inside their
+selected candidate universe. Scope and SQL-subset routes are predicate-first;
+the bounded prefix route is explicitly a global overfetch probe followed by
+current predicate recheck, not an exact resumable filtered iterator. Collection
+operands are limited to 4,096 values; use a selective table predicate rather
+than transporting a large application-owned ID list.
+
+The `tid[]` overload remains a low-level exact-membership boundary: no result
+can come from outside the supplied set. Ranking still uses the index's selected
+exact or bounded-approximate route, so a stale accelerator may omit an allowed
+post-baseline row. Generate TIDs in the same statement and do not persist them
+across table rewrites. Null and empty sets return no rows. By default filter
+metadata remains PostgreSQL-owned.
 An SAE index can opt frequently used exact dimensions into its existing root
 with `INCLUDE`; this adds no generation, worker, compaction, or fold lifecycle.
 Predicate-defined filtered top-k is reserved for SAE-enabled unified indexes;
@@ -379,7 +391,7 @@ combines independent indexes or retrieval engines.
 
 ## Runtime And Residency Diagnostics
 
-Privileged diagnostics include:
+Runtime and residency surfaces include:
 
 ```sql
 ii42_index_runtime_state(index_name regclass)
@@ -389,6 +401,9 @@ ii42_runtime_cache_clear()
 ii42_runtime_service_status()
 ```
 
+The state functions require `SELECT` on the indexed table.
+`ii42_index_preload(...)` requires index ownership, while cache clearing and
+runtime-service status are extension-owner diagnostics revoked from `PUBLIC`.
 These functions report or control checked-root markers, relation page warming,
 optional HOT_FOLD and exact-root resident-fold state, bounded workspace, and
 shared runtime state. They do not expose posting storage or a second mutation
@@ -420,7 +435,9 @@ residency may change cold latency but cannot change results.
 | PostgreSQL `DROP INDEX` | Index owner under the normal PostgreSQL lifecycle. |
 | `ii42_index_maintain_due` | Trusted maintenance role. |
 | Text utilities | Application role. |
-| Exact BM25, model, and runtime internals | Extension owner/diagnostics. |
+| Runtime state | Role allowed to inspect the source relation. |
+| Per-index preload | Index owner. |
+| Exact BM25, model, cache, and runtime internals | Extension owner/diagnostics. |
 
 Internal functions ending in `_internal` are implementation boundaries. Do not
 grant them to application roles.

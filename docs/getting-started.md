@@ -112,7 +112,9 @@ SELECT ii42_index_status('docs_semantic_idx'::regclass);
 
 Require `query_ready = true` before serving traffic. A non-zero semantic
 pending count is a valid progressive state when status reports no blocker; the
-row remains lexical-searchable while workers converge.
+row remains lexical-searchable through the exact route while workers converge.
+The default bounded accelerator may temporarily omit post-baseline rows under
+its declared approximate profile.
 
 An index owner may request one non-blocking maintenance attempt for an
 operational check:

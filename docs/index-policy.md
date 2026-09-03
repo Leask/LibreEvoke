@@ -133,9 +133,9 @@ List manual indexes explicitly; they are never selected by `maintain_due`.
 ALTER INDEX docs_body_idx SET (auto_preload = 10);
 ```
 
-It prioritizes best-effort relation-page warmup and optional exact-root
-HOT_FOLD residency. It does not change freshness, scoring, or durable state.
-Eviction may change cold latency only.
+It prioritizes best-effort relation-page warmup, exact-root resident-fold
+admission, and optional term-local HOT_FOLD work. It does not change freshness,
+scoring, or durable state. Eviction may change cold latency only.
 
 Semantic indexes require shared preload for model execution regardless of
 `auto_preload`; the option controls proactive warming, not runtime existence.

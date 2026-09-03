@@ -1030,9 +1030,11 @@ COMMENT ON FUNCTION ii42_query(
 $ii42_comment$
 Search an SAE-enabled unified index with structured predicate-defined top-k.
 Filters are ANDed by column and support eq, in, overlap, ilike, ilike_any, and
-range. PostgreSQL evaluates the metadata predicate under the current MVCC
-snapshot; II42 then ranks only matching TIDs. No filter data, generation, or
-worker lifecycle is created inside II42.
+range. An eligible same-root scope may rank a compatible published baseline;
+every returned row is rechecked under the current MVCC snapshot, while
+post-baseline matches may be temporarily absent. Otherwise II42 uses a bounded
+ranked-prefix probe or the current PostgreSQL predicate resolver. No separate
+filter generation or worker lifecycle is created.
 $ii42_comment$;
 
 COMMENT ON FUNCTION ii42_query(
@@ -1046,7 +1048,9 @@ COMMENT ON FUNCTION ii42_query(
 $ii42_comment$
 Apply structured predicate-defined top-k to an SAE-enabled field-aware index.
 Field weights apply to the complete lexical and semantic field contribution;
-the structured predicate defines the ranking universe before top-k selection.
+scope, ranked-prefix, or current SQL resolution defines the filtered candidate
+universe before top-k selection. Serving-scope results are current-row checked
+but may omit post-baseline matches.
 $ii42_comment$;
 
 COMMENT ON FUNCTION ii42_query(
@@ -1057,9 +1061,10 @@ COMMENT ON FUNCTION ii42_query(
 ) IS
 $ii42_comment$
 Search an SAE-enabled unified index while restricting the ranking competition
-to the supplied heap TIDs. Membership is exact and ranking occurs inside the
-subset, not globally before SQL filtering. Build the TID set in the same
-statement and snapshot;
+to the supplied heap TIDs. Membership is a hard boundary, but ranking still uses
+the selected exact or bounded-approximate index route; a stale accelerator may
+omit an allowed post-baseline row. Build the TID set in the same statement and
+snapshot;
 do not persist heap TIDs across table rewrites, VACUUM FULL, or CLUSTER.
 $ii42_comment$;
 
@@ -3567,9 +3572,9 @@ COMMENT ON FUNCTION ii42_query_semantic_internal(
 $ii42_comment$
 Internal model-backed executor for ii42_query. Encoding, unified posting payload,
 document ordinals, and physical TIDs all come from the active ii42 index
-generation. The checked page-native root is the sole scorer authority. Joining
-the source relation by ctid filters rows deleted since the last eventual rebuild
-without a separate identity or overlay lifecycle.
+generation. The checked page-native root is the sole scorer authority. Current
+heap-row validation removes deleted or superseded candidate versions without a
+separate identity or overlay lifecycle.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_index_status(index_name regclass)

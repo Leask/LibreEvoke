@@ -373,7 +373,7 @@ and records each term's complete sparse ranges or dense document lanes. It is
 therefore independent of forward-chunk count and does not create another
 artifact or publication lifecycle.
 
-Eligible filters choose between two exact-subset accelerator views. Sparse
+Eligible filters choose between two subset-scoring accelerator views. Sparse
 subsets use document-major forward rows; chunks containing multiple allowed
 documents load one row-offset directory and reuse one-block row windows instead
 of issuing two tiny random reads per document. Broader subsets use the
@@ -382,9 +382,10 @@ allowed row. Direct work is estimated from each active chunk's complete posting
 count scaled by selected rows. Transpose work scales the query terms' root work
 by active-chunk document coverage and charges one additional lane operation per
 active document for score initialization and reduction. Scratch remains bounded
-by the largest active chunk plus fixed workspace. This count model removes the
-old linear planning scan and is exact with respect to results, but it is not yet
-a full physical cost model: production-scale evidence shows that fixed
+by the largest active chunk plus fixed workspace. This work-count model removes
+the old linear planning scan and is deterministic for the selected candidate
+set, but it is not yet a full physical cost model: production-scale evidence
+shows that fixed
 per-chunk transpose metadata and page I/O can dominate query-term work. Route
 selection therefore remains a qualification item rather than a stable
 cross-root performance guarantee.
@@ -448,8 +449,10 @@ For an SAE-enabled field-aware index, use the overload with field names,
 weights, filters, and `k`. Field weights are applied before subset top-k.
 
 The `tid[]` overload remains available when an application already owns an
-exact statement-local set. It has identical ranking semantics but exposes
-physical row identities directly.
+exact statement-local set. The set is a hard membership boundary, while ranking
+uses the same exact or bounded-approximate route as the other overloads. A stale
+accelerator can therefore omit an allowed post-baseline row, but cannot return
+an out-of-set row. The API exposes physical row identities directly.
 
 Heap TIDs are statement-local physical identities. Do not cache them across
 `VACUUM FULL`, `CLUSTER`, table rewrites, or similar physical rewrites. A null

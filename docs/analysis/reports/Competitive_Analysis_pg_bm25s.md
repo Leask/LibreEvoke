@@ -13,7 +13,8 @@ Compared projects:
 
 - `ii42`: the source tree containing this report; its planned public
   repository is not yet provisioned.
-- `pg_bm25s`: [Intelligent-Internet/pg_bm25s](https://github.com/Intelligent-Internet/pg_bm25s)
+- `pg_bm25s`: historical internal checkout; no public repository URL is
+  available
 - `pg_bm25s` branch: `perf/term-id-resolution`
 
 ## Scope

@@ -57,11 +57,12 @@ Use PostgreSQL `EXPLAIN (FORMAT JSON)` directly for planner diagnostics.
 
 ## Runtime And Build Diagnostics
 
-Index-owner runtime operations are:
+Runtime-state diagnostics require `SELECT` on the indexed table:
 
 - `ii42_index_runtime_state(...)`;
-- `ii42_index_runtime_state_json(...)`;
-- `ii42_index_preload(...)`.
+- `ii42_index_runtime_state_json(...)`.
+
+Explicit `ii42_index_preload(...)` requires index ownership.
 
 Extension-owner diagnostics revoked from `PUBLIC` are:
 

@@ -286,9 +286,10 @@ BM25 supports:
 - `manual`: explicitly maintained static or externally scheduled indexes.
 
 Semantic-enabled indexes accept only `eventual`. They are still lexical-first:
-new text is searchable through lexical postings before semantic completion.
-Maintenance always operates on the same index root and mutation stream; it
-does not build a side index.
+the exact route can search new lexical postings before semantic completion.
+A compatible bounded accelerator may temporarily omit post-baseline rows while
+background work converges. Maintenance always operates on the same index root
+and mutation stream; it does not build a side index.
 
 Use:
 

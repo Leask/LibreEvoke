@@ -228,7 +228,7 @@ Current validation covers:
 See also:
 
 - [Hybrid Vector/BM25 Search](hybrid-search.md)
-- [API Reference](api-reference.md#hybrid-vectorbm25-fusion)
-- [Query Semantics](query-semantics.md#hybrid-vectorbm25-fusion)
+- [API Reference](api-reference.md#public-composition-apis)
+- [Query Semantics](query-semantics.md#prepared-diagnostics-and-product-composition)
 - [Testing and Validation](testing-and-validation.md)
 - [Hybrid Fusion Benchmark](performance/reports/hybrid-fusion-benchmark.md)

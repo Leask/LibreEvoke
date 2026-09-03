@@ -3,6 +3,11 @@
 This page summarizes what `ii42` learned from nearby projects and
 what it explicitly treats as not suitable for this project.
 
+This is historical comparative evidence, not the current product contract.
+Use the [API Reference](../api-reference.md),
+[Query Semantics](../query-semantics.md), and
+[Architecture](../architecture-and-design.md) for current behavior.
+
 ## pg_bm25s
 
 Useful ideas:

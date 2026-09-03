@@ -63,14 +63,19 @@ SELECT ii42_index_status('docs_search_idx'::regclass);
 ```
 
 Semantic search requires a valid checked root, shared runtime, model checkout,
-artifact digests, and matching runtime-contract signature. Any mismatch fails
-closed; it does not fall back to BM25.
+artifact identity, and matching runtime-contract signature. Status performs a
+bounded readiness check and deliberately does not hash every artifact. Run
+`ii42_index_audit(...)` explicitly for deep generation and model-artifact
+qualification. Any detected mismatch fails closed; it does not fall back to
+BM25.
 
 ## Progressive Visibility
 
 SAE is eventual-only and lexical-first. A committed changed row can be
-lexical-searchable before shared workers add semantic atoms. Both states live
-under the same root/linked-L0 authority and are read by the same scorer.
+lexical-searchable through the exact route before shared workers add semantic
+atoms. Both states live under the same root/linked-L0 authority. A compatible
+bounded accelerator may continue serving its older baseline and temporarily
+omit post-baseline rows while workers converge.
 
 Heap MVCC hides aborted, superseded, and deleted rows. Maintenance completion
 cannot attach stale model output to a replaced document version.

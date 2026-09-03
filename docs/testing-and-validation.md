@@ -87,7 +87,7 @@ The lifecycle gate must prove:
 7. Concurrent reader, writer, maintenance, fold, and root publication cannot
    expose mixed-root results.
 8. Cold restart, immediate crash, `REINDEX`, and physical replay preserve
-   readiness and exact ranking.
+   readiness and the selected exact or bounded-approximate ranking contract.
 9. Shared workers own model sessions; backends retain no index-sized semantic
    state. Manifest-scoped warm metadata remains attached across active linked-L0
    ingress and is retired when maintenance publishes a manifest successor.

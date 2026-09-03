@@ -198,9 +198,11 @@ state in an application backend.
 - A standby replays relation pages and may prewarm them, but performs no
   primary-side durable maintenance while in recovery.
 - Runtime/model contract mismatch fails readiness and search closed.
-- SAE subset ranking is exact when the caller supplies TIDs from the same
-  indexed relation and statement snapshot. TID membership is query scratch,
-  not another durable index or lifecycle.
+- A caller-supplied TID set is an exact membership boundary from the same
+  indexed relation and statement snapshot: no out-of-set row can be returned.
+  Ranking still follows the selected exact or bounded-approximate SAE route, so
+  a stale accelerator may omit an allowed post-baseline row. TID membership is
+  query scratch, not another durable index or lifecycle.
 - Row-level security and globally ranked partitioned-parent search remain
   unsupported. A caller-supplied TID set is not an RLS policy boundary, and
   independently ranked children cannot provide one global corpus top-k.

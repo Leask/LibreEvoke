@@ -65,11 +65,17 @@ server-local, install an identical checkout on every primary and standby.
 ```sql
 SELECT ii42_index_options('docs_search_idx'::regclass);
 SELECT ii42_index_status('docs_search_idx'::regclass);
+SELECT ii42_index_audit('docs_search_idx'::regclass);
 SELECT * FROM ii42_query('docs_search_idx'::regclass, 'query text', 20);
 ```
 
-Status performs the deep server-local artifact audit after enforcing the
-caller's table access boundary.
+Status performs bounded readiness and runtime-identity checks after enforcing
+the caller's table access boundary. It deliberately reports
+`model_artifacts_valid = null` with
+`model_artifact_validation = 'explicit_audit_required'`. Run
+`ii42_index_audit(...)` explicitly for a complete generation walk and SHA-256
+validation of every server-local model artifact; do not put that heavy audit in
+readiness polling or request paths.
 
 Changing any contract-bound artifact requires a new digest-valid checkout and
 `REINDEX`. Atomic replacement at the same path cannot reuse an incompatible
