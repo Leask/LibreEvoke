@@ -1884,14 +1884,18 @@ def collect_index_status(
 
 
 def index_status_qualified(status: dict[str, Any]) -> bool:
+    accelerator_state = status.get('accelerator_state')
+    scope_present = status.get('scope_present')
+    scope_version = int(status.get('scope_version', 0) or 0)
+
     return (
         'error' not in status
         and status.get('valid') is True
         and status.get('health') == 'ok'
         and status.get('runtime_contract_matches') is True
-        and status.get('accelerator_state') == 'ready'
+        and accelerator_state in {'ready', 'ready_baseline_delta'}
         and status.get('forward_complete') is True
-        and status.get('scope_current') is True
+        and (scope_present is False or scope_version > 0)
     )
 
 

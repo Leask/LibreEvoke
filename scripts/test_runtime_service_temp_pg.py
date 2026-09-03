@@ -5169,6 +5169,7 @@ def run_planner_scope_filter_probe(
         FROM planner_scope_docs
         WHERE publish_day BETWEEN %s AND %s
           AND categories && %s::text[]
+          AND source_name ILIKE %s
         ORDER BY score DESC
         LIMIT 5
     '''
@@ -5184,13 +5185,40 @@ def run_planner_scope_filter_probe(
                 FROM planner_scope_docs
                 WHERE publish_day BETWEEN %s AND %s
                   AND categories && %s::text[]
+                  AND source_name ILIKE %s
             ),
             5
         ) WITH ORDINALITY AS hit(ctid, doc_id, score, rank)
         JOIN planner_scope_docs AS source ON source.ctid = hit.ctid
         ORDER BY hit.rank
     '''
-    parameters = (query, 20240101, 20241231, ['Article'])
+    structured_sql = '''
+        SELECT source.id, hit.score
+        FROM ii42_query(
+            'planner_scope_docs_idx'::regclass,
+            %s,
+            ARRAY['title', 'abstract']::text[],
+            ARRAY[2.0, 1.0]::real[],
+            %s::jsonb,
+            5
+        ) AS hit
+        JOIN planner_scope_docs AS source ON source.ctid = hit.ctid
+        ORDER BY hit.score DESC, source.id
+    '''
+    structured_filters = json.dumps({
+        'publish_day': {
+            'range': {'gte': 20240101, 'lte': 20241231},
+        },
+        'categories': {'overlap': ['Article']},
+        'source_name': {'ilike': '%research%'},
+    })
+    parameters = (
+        query,
+        20240101,
+        20241231,
+        ['Article'],
+        '%research%',
+    )
 
     def find_ii42_node(node: dict[str, object]) -> dict[str, object]:
         if node.get('Custom Plan Provider') == 'II42 Search':
@@ -5242,7 +5270,8 @@ def run_planner_scope_filter_probe(
                         title text NOT NULL,
                         abstract text NOT NULL,
                         publish_day int NOT NULL,
-                        categories text[] NOT NULL
+                        categories text[] NOT NULL,
+                        source_name text NOT NULL
                     )
                 ''')
                 cursor.execute(
@@ -5252,7 +5281,8 @@ def run_planner_scope_filter_probe(
                         title,
                         abstract,
                         publish_day,
-                        categories
+                        categories,
+                        source_name
                     )
                     SELECT value,
                            CASE mod(value, 4)
@@ -5272,6 +5302,10 @@ def run_planner_scope_filter_probe(
                                WHEN value <= 30
                                THEN ARRAY['Article']::text[]
                                ELSE ARRAY['Review']::text[]
+                           END,
+                           CASE
+                               WHEN value <= 35 THEN 'Research Archive'
+                               ELSE 'General Feed'
                            END
                     FROM generate_series(1, 40) AS value
                     ''',
@@ -5280,7 +5314,7 @@ def run_planner_scope_filter_probe(
                     CREATE INDEX planner_scope_docs_idx
                     ON planner_scope_docs
                     USING ii42 (title, abstract)
-                    INCLUDE (publish_day, categories)
+                    INCLUDE (publish_day, categories, source_name)
                     WITH (
                         sae = true,
                         field_aware = true,
@@ -5339,7 +5373,8 @@ def run_planner_scope_filter_probe(
                         text,
                         int,
                         int,
-                        text[]
+                        text[],
+                        text
                     ) AS
                     SELECT id,
                            ii42_query(
@@ -5351,6 +5386,7 @@ def run_planner_scope_filter_probe(
                     FROM planner_scope_docs
                     WHERE publish_day BETWEEN $2 AND $3
                       AND categories && $4
+                      AND source_name ILIKE $5
                     ORDER BY score DESC
                     LIMIT 5
                 ''')
@@ -5359,7 +5395,8 @@ def run_planner_scope_filter_probe(
                         'cancer immunotherapy survival',
                         20240101,
                         20241231,
-                        ARRAY['Article']::text[]
+                        ARRAY['Article']::text[],
+                        '%research%'
                     )
                 ''')
                 generic_rows = cursor.fetchall()
@@ -5387,13 +5424,15 @@ def run_planner_scope_filter_probe(
                             title,
                             abstract,
                             publish_day,
-                            categories
+                            categories,
+                            source_name
                         ) VALUES (
                             1001,
                             'cancer immunotherapy survival perfect match',
                             'new post-baseline clinical evidence',
                             20240601,
-                            ARRAY['Article']::text[]
+                            ARRAY['Article']::text[],
+                            'Research Archive'
                         )
                         ''',
                     )
@@ -5411,6 +5450,83 @@ def run_planner_scope_filter_probe(
                             f'stale_id={stale_id}, rows={stale_rows}'
                         )
                     assert_scope_plan(cursor)
+                    cursor.execute(
+                        structured_sql,
+                        (query, structured_filters),
+                    )
+                    structured_rows = cursor.fetchall()
+                    structured_ids = {
+                        int(row[0]) for row in structured_rows
+                    }
+                    if (
+                        len(structured_rows) != 5
+                        or stale_id in structured_ids
+                        or 1001 in structured_ids
+                    ):
+                        raise AssertionError(
+                            'structured stale scope did not preserve current '
+                            'candidate membership with bounded delta omission: '
+                            f'stale_id={stale_id}, rows={structured_rows}'
+                        )
+                    cursor.execute('SELECT ii42_query_trace_internal()')
+                    structured_trace = dict(cursor.fetchone()[0])
+                    if structured_trace.get('query_route') != 'scope_filter':
+                        raise AssertionError(
+                            'structured query did not use the serving scope: '
+                            f'{structured_trace}'
+                        )
+                    cursor.execute('SAVEPOINT bounded_scope_shortfall')
+                    cursor.execute('''
+                        UPDATE planner_scope_docs
+                        SET source_name = 'General Feed'
+                        WHERE id <= 30
+                          AND id NOT IN (1, 2, 3, 4)
+                    ''')
+                    cursor.execute(
+                        structured_sql,
+                        (query, structured_filters),
+                    )
+                    shortfall_rows = cursor.fetchall()
+                    if len(shortfall_rows) >= 5:
+                        raise AssertionError(
+                            'structured serving scope unexpectedly filled the '
+                            f'bounded shortfall: rows={shortfall_rows}'
+                        )
+                    shortfall_ids = [int(row[0]) for row in shortfall_rows]
+                    if 1001 in shortfall_ids:
+                        raise AssertionError(
+                            'structured serving scope admitted a post-baseline '
+                            f'row: rows={shortfall_rows}'
+                        )
+                    if shortfall_ids:
+                        cursor.execute(
+                            '''
+                            SELECT count(*)
+                            FROM planner_scope_docs
+                            WHERE id = ANY(%s::int[])
+                              AND publish_day BETWEEN 20240101 AND 20241231
+                              AND categories && ARRAY['Article']::text[]
+                              AND source_name ILIKE '%%research%%'
+                            ''',
+                            (shortfall_ids,),
+                        )
+                        if int(cursor.fetchone()[0]) != len(shortfall_ids):
+                            raise AssertionError(
+                                'structured serving scope returned a stale '
+                                f'candidate: rows={shortfall_rows}'
+                            )
+                    cursor.execute('SELECT ii42_query_trace_internal()')
+                    shortfall_trace = dict(cursor.fetchone()[0])
+                    if (
+                        shortfall_trace.get('query_route') != 'scope_filter'
+                        or shortfall_trace.get('sql_filter_residual') is True
+                        or shortfall_trace.get('filter_probe_attempted') is True
+                    ):
+                        raise AssertionError(
+                            'structured serving scope escaped to the current '
+                            f'predicate universe: {shortfall_trace}'
+                        )
+                    cursor.execute('ROLLBACK TO SAVEPOINT bounded_scope_shortfall')
                 finally:
                     cursor.execute('ROLLBACK')
 

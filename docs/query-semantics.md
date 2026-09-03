@@ -186,12 +186,12 @@ LIMIT 20;
 
 PostgreSQL owns predicate parsing, permissions, types, MVCC, and final predicate
 evaluation. When every ANDed predicate is a built-in `=`, `&&`, `>`, `>=`, `<`,
-or `<=` operation on an II42 `INCLUDE` column, the planner can translate it to
-the scope-posting format stored with the published semantic baseline. II42 then
-runs one same-root filtered request for up to four times `k`, fetches those rows
-under the statement snapshot, and evaluates the original PostgreSQL qual before
-returning any row. This avoids materializing a corpus-scale visible-TID set for
-broad supported filters.
+`<=`, or direct scalar `ILIKE` operation on an II42 `INCLUDE` column, the planner
+can translate it to the scope-posting format stored with the published semantic
+baseline. II42 then runs one same-root filtered request for up to four times
+`k`, fetches those rows under the statement snapshot, and evaluates the original
+PostgreSQL qual before returning any row. This avoids materializing a
+corpus-scale visible-TID set for broad supported filters.
 
 The scope artifact is serving-state, not a foreground maintenance barrier. If
 the root has newer L0 or sealed delta work, planner-native search may continue
@@ -199,16 +199,16 @@ using the older published scope baseline. Rows whose current values no longer
 match are removed by the PostgreSQL recheck; newly matching or newly inserted
 post-baseline rows may be absent until background convergence publishes a newer
 baseline. This is the same bounded-staleness authority used by ordinary
-accelerated semantic search, with exact current-snapshot membership for every
-row that is returned.
+accelerated semantic search. Every returned row is verified against the
+current statement snapshot, while the candidate universe may be the older
+published baseline.
 
 If an expression is unsupported, a predicate column is not in `INCLUDE`, the
 scope artifact is unavailable, or the rechecked probe cannot fill the requested
 limit, II42 discards the probe and falls back to complete visible-TID subset
 scoring. `EXPLAIN (ANALYZE)` reports scope eligibility, one probe count,
 candidate and matching counts, completion, and fallback. The explicit
-structured-predicate API below retains its exact-current resolution contract;
-the stale-baseline allowance applies only to planner-native ordinary SQL.
+structured-predicate API below uses the same serving-baseline contract.
 
 ### Structured Predicate API
 
@@ -233,16 +233,22 @@ columns; on string-array columns they match individual elements. An empty
 limited to 4,096 values so an application cannot accidentally turn one search
 call into an unbounded JSON expansion.
 
-Before materializing a structured predicate's complete matching universe,
-II42 may probe a bounded prefix of the ordinary ranked query and evaluate the
-predicate only for those candidate TIDs. If the prefix contains `k` matching
-documents, it completes under the normal bounded-approximate semantic contract
-with exact predicate membership. If the prefix is insufficient, II42 discards
-it and falls back to the same-root scope or SQL resolver described below. The
-accelerator prefix is a bounded candidate source, not an exact resumable global
-score iterator.
+When a same-root scope posting is available, the structured API ranks inside
+that published serving baseline for up to four times `k`, then evaluates the
+complete JSON predicate against those candidate TIDs under the statement
+snapshot. Stale members are removed before return. Newly matching or newly
+inserted post-baseline rows may be absent until background convergence, exactly
+as for planner-native search. If current recheck cannot fill `k`, this bounded
+route returns the remaining verified rows rather than materializing the complete
+current matching universe. Scope and accelerator refresh improve recall in the
+background without becoming a foreground latency barrier.
 
-Unless an eligible same-root scope posting exists, the metadata predicate runs
+When no scope posting is available, II42 may first test a bounded prefix of the
+ordinary ranked query. A successful prefix has current predicate membership;
+an insufficient prefix is discarded before the existing SQL resolver runs.
+The prefix is a bounded candidate source, not an exact resumable score iterator.
+
+When no eligible same-root scope posting exists, the metadata predicate runs
 through PostgreSQL under the same statement snapshot. Add ordinary metadata
 indexes where selectivity warrants them, for example B-tree on
 `document_id`/date, GIN on exact category arrays, and trigram/expression indexes
@@ -269,23 +275,26 @@ WITH (sae = true, field_aware = true);
 Included columns are not scoring fields and are never sent to the encoder.
 After convergence, scalar `eq`/`in`/`range`/`ilike`/`ilike_any`, array
 `overlap`, and string-array `ilike`/`ilike_any` resolve directly to
-document-slot postings from the current accelerator directory when the
-published value dictionary is within the bounded scope-reader limits. Range
-bounds use the column type's PostgreSQL B-tree comparator and collation rather
-than dictionary byte order. ILIKE uses PostgreSQL's text matcher and the
-column collation over the published values; it does not approximate the
-pattern. Predicates are ANDed by bitmap intersection and collection values are
-unioned before that intersection. Publication, retirement, checksum
-validation, WAL, reclamation, and rollback use the same root and manifest as
-the semantic forward stream. There is no side relation, independent cache, or
-second worker lifecycle.
+document-slot postings from the published serving accelerator directory when
+the published value dictionary is within the bounded scope-reader limits.
+Range bounds use the column type's PostgreSQL B-tree comparator and collation
+rather than dictionary byte order. ILIKE uses PostgreSQL's text matcher and the
+column collation over the published values; it does not approximate the pattern.
+Predicates are ANDed by bitmap intersection and collection values are unioned
+before that intersection. Publication, retirement, checksum validation, WAL,
+reclamation, and rollback use the same root and manifest as the semantic
+forward stream. There is no side relation, independent cache, or second worker
+lifecycle.
 
-Scope postings deliberately fail closed while linked L0 is nonempty, because
-the published root cannot describe newer metadata versions. The existing SQL
-resolver then preserves immediate CRUD visibility and the active MVCC snapshot.
-Worker convergence republishes scope postings without re-encoding unchanged
-documents. Unsupported data types, oversized range/pattern dictionaries, and
-columns not declared with `INCLUDE` use the exact SQL resolver.
+Scope postings remain serving artifacts while linked L0 or a newer sealed delta
+exists. Returned candidates are checked against current heap metadata, while
+post-baseline matches may wait for worker convergence. This keeps foreground
+latency independent from scope publication and uses the same bounded-staleness
+contract as the semantic accelerator. Unsupported data types, oversized
+range/pattern dictionaries, columns not declared with `INCLUDE`, and an
+unavailable or partially resolved scope use the exact SQL resolver. A fully
+scope-backed structured request remains on its bounded serving-baseline route
+even when current recheck leaves fewer than `k` rows.
 
 For the Commons access patterns, use the following physical metadata indexes:
 
@@ -355,9 +364,10 @@ valid while a small newly inserted or improved document may be absent until
 the next threshold-triggered or periodic sealed-debt refresh. This background
 schedule does not impose an expiry on the serving baseline.
 
-After exact scope membership has been resolved, the filtered path reads the
-forward-chunk references and one fixed model-vocabulary work table from the
-tail of the same checksummed root directory; the term directory remains lazy.
+After a serving scope or exact SQL subset has been resolved, the filtered path
+reads the forward-chunk references and one fixed model-vocabulary work table
+from the tail of the same checksummed root directory; the term directory
+remains lazy.
 The table is accumulated while the existing forward artifacts are validated
 and records each term's complete sparse ranges or dense document lanes. It is
 therefore independent of forward-chunk count and does not create another
@@ -425,11 +435,10 @@ still come from the canonical packed record, and the cache is generation-pinned,
 bounded by the existing statement work limit, and released with the query.
 
 The scorer accumulates only matching documents, so `k` is selected inside the
-filtered corpus rather than globally and then reduced by `WHERE`. Broad
-predicates normally terminate through the bounded ranked-prefix proof and do
-not enumerate millions of allowed documents. Selective predicates and
-document-local chunk search often cannot satisfy that proof; they use the
-same-root scope or SQL membership route and score only the resulting subset.
+published filtered baseline rather than globally and then reduced by `WHERE`.
+Eligible scope predicates therefore avoid enumerating a current corpus-scale
+allowed set. Predicates without scope support use a bounded global-prefix probe
+or the SQL membership route and score only the resulting subset.
 Declared `INCLUDE` scope postings remove PostgreSQL predicate and TID-to-slot
 resolution from eligible exact filters. Any future block bounds must remain
 part of the same semantic accelerator root and lifecycle rather than becoming

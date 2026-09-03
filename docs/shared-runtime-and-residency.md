@@ -291,9 +291,11 @@ change invalidates the marker and requires a new bounded warmup.
    then warms query-critical roots, scope-pruning metadata, one page from every
    semantic forward chunk when the budget permits, and a bounded payload
    prefix without materializing or traversing the complete COW closure;
-5. durable same-root scope postings serve eligible exact scalar
-   `eq`/`in`/`range` and array `overlap` predicates on declared `INCLUDE`
-   columns; these are relation pages, not shared residency;
+5. durable same-root scope postings serve eligible scalar
+   `eq`/`in`/`range`/`ilike` and array `overlap` predicates on declared
+   `INCLUDE` columns; compatible older scope baselines remain usable with
+   current-row recheck while delta work converges, and these are relation
+   pages, not shared residency;
 6. optional term-local HOT_FOLD residency remains independent.
 
 The resident fold is a disposable, pointer-free projection of the exact

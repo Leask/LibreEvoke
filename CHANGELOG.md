@@ -54,15 +54,19 @@ This section describes user-visible differences from that baseline.
   retrieval surface. Explicit-`k` overloads return hit rows; scalar overloads
   support planner-native ranked SQL. Owner-only exact BM25 diagnostic
   functions remain available for regression and benchmark isolation.
-- Added scope-posting admission for planner-native semantic queries with simple
-  AND predicates on II42 `INCLUDE` columns. One same-root, overfetched filtered
-  request is rechecked by the original PostgreSQL qual under the statement
-  snapshot; unavailable, unsupported, or insufficient scope requests fall back
-  to complete visible-TID subset scoring. The serving scope baseline may remain
-  usable while delta maintenance converges, so post-baseline matching rows can
-  be temporarily absent under the normal approximate semantic contract. Filter
-  child selection also rejects index-only paths, which cannot provide the heap
-  TIDs required by fallback subset scoring.
+- Added scope-posting admission for planner-native and structured semantic
+  queries with simple predicates on II42 `INCLUDE` columns, including direct
+  scalar `ILIKE`. One same-root, overfetched filtered request is rechecked under
+  the statement snapshot. Planner-native requests retain their complete
+  visible-TID fallback when a scope probe cannot fill the SQL limit. Structured
+  requests whose predicates are all represented in scope postings complete on
+  the bounded serving-scope candidates, even if current recheck returns fewer
+  than `k`; partial, unsupported, or unavailable scope requests retain the SQL
+  resolver. A
+  compatible serving scope may remain usable while delta maintenance converges,
+  so post-baseline matching rows can be temporarily absent under the normal
+  approximate semantic contract. Filter child selection also rejects index-only
+  paths, which cannot provide the heap TIDs required by fallback subset scoring.
 - Replaced the serialized eager sparse generation and bounded delta/full
   rebuild maintenance model with one checked, page-native relation root.
   Committed changes enter a linked L0, and bounded workers seal, compact,
@@ -127,10 +131,10 @@ This section describes user-visible differences from that baseline.
   Baseline-only accelerator TID directories are now rejected after a manifest
   seal unless the baseline is current and both visible-document and
   document-slot coverage remain exact.
-  Exact structured-filter queries use the current document COW fallback until
-  preload publishes a complete current-manifest projection, preventing sealed
-  post-baseline documents from being omitted without blocking foreground
-  search on background convergence.
+  Owner-only exact structured-filter diagnostics use the current document COW
+  fallback until preload publishes a complete current-manifest projection.
+  The default product route may instead keep a compatible serving baseline and
+  temporarily omit post-baseline matches while convergence proceeds.
   Maintenance rotates and seals active semantic debt before rebuilding an
   accelerator that already covers the manifest, while still allowing refresh
   across newer ingress after sealed authority advances. Preload authenticates

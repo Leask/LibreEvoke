@@ -189,13 +189,15 @@ The same smoke stops immediately after a pending-L0 seal and requires the
 unchanged accelerator to report `state=ready_baseline_delta`,
 `baseline_current=false`, and a valid `query_metadata_warm=true` marker before
 derived convergence continues. This catches manifest churn that incorrectly
-invalidates serving query metadata. A planner-native filter must reject stale
-baseline TIDs after UPDATE or DELETE, while a newly inserted post-baseline row
-may remain absent. Direct per-index maintenance below the record and byte
-thresholds remains a no-op, while the shared selector must rotate that debt
-after the configured low-debt interval without running inference or invalidating
-the serving marker. A forced test threshold then seals the delta, refreshes the
-accelerator, and requires the new row to appear with the marker valid
+invalidates serving query metadata. Planner-native and structured filters must
+reject stale baseline TIDs after UPDATE or DELETE, while a newly inserted
+post-baseline row may remain absent. The background due selector must leave
+sub-threshold debt alone before the configured low-debt interval, then rotate
+it after that interval without running inference or invalidating the serving
+marker. Explicit per-index maintenance may advance it immediately. A forced
+test threshold then
+seals the delta, refreshes the accelerator, and requires the new row to appear
+with the marker valid
 throughout.
 
 The backend-memory gate uses allocator-zone and private-writable ownership from

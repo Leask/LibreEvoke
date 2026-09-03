@@ -79,7 +79,9 @@ LIMIT $4;
 The result contains only rows in the filtered relation snapshot. A selective
 filter uses subset top-k. A broad filter on supported `INCLUDE` columns may use
 one overfetched scope-posting request and falls back to complete subset scoring
-if that request cannot fill the requested limit.
+if planner-native recheck cannot fill the requested limit. The structured JSON
+overload instead completes on its bounded, current-rechecked serving-scope
+candidates and may return fewer than the limit while newer delta work converges.
 
 ## Field-Aware Query
 
@@ -116,10 +118,11 @@ Use ordinary typed predicates for the existing Commons query families:
 | Policy | jurisdiction, source, date, and document metadata |
 | Chunks | `document_id = $n` before ranking within one document |
 
-Do not serialize SQL predicates into JSON for the planner-native path. Do not
-materialize `tid[]` in Commons. The `ii42_query(..., jsonb, k)` overload
-remains an explicit-hit API for callers that intentionally construct a
-structured filter, not the preferred Commons integration.
+Do not serialize SQL predicates into JSON for the planner-native path and do
+not materialize `tid[]` in Commons. The `ii42_query(..., jsonb, k)` overload is
+the equivalent explicit-hit integration when Commons already owns a structured
+filter object. It uses the same published-scope, current-row-recheck, and
+bounded-delta contract as planner-native SQL.
 
 ## Deterministic Presentation
 

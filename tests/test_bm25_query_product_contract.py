@@ -553,7 +553,7 @@ def test_filtered_search_never_attempts_term_major_shared_fold() -> None:
     ) == -1
 
 
-def test_structured_filters_resolve_native_scope_before_ranked_probe() -> None:
+def test_structured_filters_use_bounded_serving_scope_candidates() -> None:
     estimator_start = AM.index('\nii42_am_filter_prefix_next_probe(')
     helper_start = AM.index('\nii42_am_try_structured_filter_prefix(')
     estimator = AM[estimator_start:helper_start]
@@ -562,6 +562,11 @@ def test_structured_filters_resolve_native_scope_before_ranked_probe() -> None:
         helper_start,
     )
     helper = AM[helper_start:helper_end]
+    scope_helper_start = AM.index(
+        '\nii42_am_try_structured_scope_filter(',
+        helper_start,
+    )
+    scope_helper = AM[scope_helper_start:helper_end]
     query_start = AM.index('\nii42_index_semantic_query_native_internal(')
     query_end = AM.index(
         '\nPG_FUNCTION_INFO_V1(ii42_field_aware_query_tokens);',
@@ -589,13 +594,39 @@ def test_structured_filters_resolve_native_scope_before_ranked_probe() -> None:
     assert 'ii42_am_page_native_stats_accumulate(' in helper
     assert '(*attempt_count_out)++;' in helper
     assert '*trace_out = probe_trace;' not in helper
+    assert 'II42_AM_STRUCTURED_SCOPE_OVERFETCH_MULTIPLIER' in scope_helper
+    assert 'ii42_am_prepare_page_native_filtered_search_state_at_root(' in (
+        scope_helper
+    )
+    assert 'ii42_filter_match_tid_candidates(' in scope_helper
+    assert 'candidate_set_complete' not in scope_helper
+    assert 'ii42_filter_collect_tid_keys(' not in scope_helper
+    assert 'state_out->topk.len = retained;' in scope_helper
     scope_resolution = query.index('ii42_filter_try_scope_bitmap(')
+    scope_candidates = query.index('ii42_am_try_structured_scope_filter(')
     bounded_resolution = query.index('II42_AM_FILTER_RESOLVE_MAX_ROWS')
     ranked_probe = query.index('ii42_am_try_structured_filter_prefix(')
-    assert scope_resolution < bounded_resolution < ranked_probe
+    assert scope_resolution < scope_candidates < bounded_resolution
+    assert bounded_resolution < ranked_probe
     assert (
-        'if (!ii42_test_force_semantic_bmp &&\n'
-        '                !scope_filter_resolved &&'
+        'if (scope_filter_resolved &&\n'
+        '                    scope_predicates_fully_resolved &&\n'
+        '                    !ii42_semantic_accelerator_disabled &&\n'
+        '                    !ii42_test_force_semantic_bmp)'
+        in query
+    )
+    assert 'ii42_am_align_scope_filter_with_root(' in query
+    assert 'cleanup->filter.allowed_document_bitmap = NULL;' in query
+    assert 'structured_scope_attempted' not in query
+    assert 'structured_scope_complete = true;' in query
+    assert (
+        'scope_trace.resolved_predicate_count ==\n'
+        '                        scope_trace.predicate_count'
+        in query
+    )
+    assert (
+        'if (scope_filter_resolved &&\n'
+        '                    scope_filter_fully_resolved)'
         in query
     )
     assert '!cleanup->tid_filter_active &&' in query
@@ -1481,7 +1512,11 @@ def test_query_route_tracks_the_final_visibility_attempt() -> None:
     assert 'trace_out->final_attempt_query = attempt_stats;' in prepare
     assert 'trace_out->final_attempt_query_valid = true;' in prepare
     assert 'route_query' in trace_finish
-    assert 'structured_prefix_complete,\n        route_query' in trace_finish
+    assert (
+        'structured_prefix_complete,\n'
+        '        structured_scope_complete,\n'
+        '        route_query'
+    ) in trace_finish
 
 
 def test_query_route_names_the_bounded_forward_executor() -> None:
@@ -1498,6 +1533,7 @@ def test_query_route_names_the_bounded_forward_executor() -> None:
     )
     assert bound < direct
     assert 'return "forward_bound";' in route_name
+    assert 'return "scope_filter";' in route_name
 
 
 def test_bounded_scope_residual_uses_parallel_materialization() -> None:

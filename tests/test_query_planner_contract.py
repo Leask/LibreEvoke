@@ -102,6 +102,10 @@ def test_planner_native_filter_uses_scope_then_exact_fallback() -> None:
     assert 'ii42_planner_scope_attribute_is_included(' in planner
     assert 'get_func_namespace(get_opcode(' in planner
     assert 'variable_type != operand_type' in planner
+    assert 'II42_PLANNER_SCOPE_ILIKE' in planner
+    assert 'strcmp(operator_name, "~~*") == 0' in planner
+    assert 'ii42_planner_scope_string_type_supported(' in planner
+    assert 'return "ilike";' in planner
     assert 'contain_var_clause(operand)' in planner
     assert 'contain_volatile_functions(operand)' in planner
     assert 'ii42_planner_build_scope_filter(' in planner
@@ -122,9 +126,18 @@ def test_planner_native_filter_uses_scope_then_exact_fallback() -> None:
 
     assert 'ii42_filter_try_scope_bitmap(' in query
     assert 'scope_trace.resolved_predicate_count ==' in query
-    assert 'cleanup->filter.live_membership_verified = true;' in query
+    assert 'ii42_am_align_scope_filter_with_root(' in query
+    assert 'scope_document_slot_count,' in query
     assert 'ii42_am_prepare_page_native_filtered_search_state_at_root(' in query
     assert 'query_executed = true;' in query
+
+    scope_align_start = am.index('\nii42_am_align_scope_filter_with_root(')
+    scope_align_end = am.index('\nbool\nii42_am_query_text(', scope_align_start)
+    scope_align = am[scope_align_start:scope_align_end]
+    assert 'repalloc(' in scope_align
+    assert 'root->next_document_slot' in scope_align
+    assert 'scope_document_slot_count & UINT64_C(7)' in scope_align
+    assert 'filter_out->live_membership_verified = true;' in scope_align
 
 
 def test_search_overloads_keep_one_unambiguous_product_name() -> None:

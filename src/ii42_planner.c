@@ -49,6 +49,7 @@ typedef enum ii42_planner_scope_operation
 {
     II42_PLANNER_SCOPE_EQ = 1,
     II42_PLANNER_SCOPE_OVERLAP,
+    II42_PLANNER_SCOPE_ILIKE,
     II42_PLANNER_SCOPE_GT,
     II42_PLANNER_SCOPE_GTE,
     II42_PLANNER_SCOPE_LT,
@@ -500,6 +501,20 @@ ii42_planner_scope_scalar_type_supported(Oid type_oid)
 }
 
 static bool
+ii42_planner_scope_string_type_supported(Oid type_oid)
+{
+    char type_category = TYPCATEGORY_INVALID;
+    bool type_preferred = false;
+
+    get_type_category_preferred(
+        getBaseType(type_oid),
+        &type_category,
+        &type_preferred
+    );
+    return type_category == TYPCATEGORY_STRING;
+}
+
+static bool
 ii42_planner_scope_operation_is_range(
     ii42_planner_scope_operation operation
 )
@@ -654,6 +669,7 @@ ii42_planner_build_scope_filter_spec(
         }
         if (variable->varno != range_table_index ||
             variable->varlevelsup != 0 || variable->varattno <= 0 ||
+            ii42_planner_scope_unwrap(operand) == NULL ||
             contain_var_clause(operand) ||
             contain_volatile_functions(operand) ||
             !ii42_planner_scope_attribute_is_included(
@@ -668,16 +684,18 @@ ii42_planner_build_scope_filter_spec(
             index_relation->rd_index->indrelid,
             variable->varattno
         );
-        operand_type = exprType(operand);
-        if (!OidIsValid(variable_type) || !OidIsValid(operand_type) ||
-            variable_type != operand_type)
+        operator_name = get_opname(operation_expression->opno);
+        if (operator_name == NULL)
         {
             supported = false;
             break;
         }
-        operator_name = get_opname(operation_expression->opno);
-        if (operator_name == NULL)
+        operand_type = exprType(operand);
+        if (!OidIsValid(variable_type) || !OidIsValid(operand_type) ||
+            (strcmp(operator_name, "~~*") != 0 &&
+             variable_type != operand_type))
         {
+            pfree(operator_name);
             supported = false;
             break;
         }
@@ -693,6 +711,14 @@ ii42_planner_build_scope_filter_spec(
                  ii42_planner_scope_scalar_type_supported(element_type))
         {
             operation = II42_PLANNER_SCOPE_OVERLAP;
+        }
+        else if (strcmp(operator_name, "~~*") == 0 &&
+                 !variable_on_right &&
+                 element_type == InvalidOid &&
+                 ii42_planner_scope_string_type_supported(variable_type) &&
+                 ii42_planner_scope_string_type_supported(operand_type))
+        {
+            operation = II42_PLANNER_SCOPE_ILIKE;
         }
         else if (element_type == InvalidOid &&
                  ii42_planner_scope_scalar_type_supported(variable_type) &&
@@ -1157,6 +1183,8 @@ ii42_planner_scope_operation_name(
             return "eq";
         case II42_PLANNER_SCOPE_OVERLAP:
             return "overlap";
+        case II42_PLANNER_SCOPE_ILIKE:
+            return "ilike";
         case II42_PLANNER_SCOPE_GT:
             return "gt";
         case II42_PLANNER_SCOPE_GTE:

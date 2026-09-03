@@ -29,8 +29,14 @@ SAE indexes may declare ordinary table columns with PostgreSQL `INCLUDE`.
 Included columns are non-scoring scope dimensions: they do not enter BM25,
 semantic encoding, field weights, or document length. On a converged root,
 exact scalar `eq`/`in`/`range` and array `overlap` predicates can resolve
-through same-root scope postings. Unsupported predicate shapes and any
-linked-L0 state fall back to the exact SQL predicate resolver.
+through same-root scope postings; string columns also support `ILIKE`. A
+compatible published scope remains usable while linked-L0 and sealed delta
+work converges. Returned candidates are rechecked against current heap rows,
+while post-baseline matches may be temporarily absent. Unsupported predicate
+shapes fall back to the current SQL predicate resolver. When every structured
+predicate is scope-backed, the bounded serving-scope route does not materialize
+the complete current matching universe; after current-row recheck it may return
+fewer than `k` until background convergence publishes a newer scope.
 
 See [Getting Started](getting-started.md) for the canonical first-use flow and
 [Supported Input Types](input-types.md) for every supported index shape.

@@ -290,7 +290,7 @@ def test_relation_names_are_restricted() -> None:
         module.regclass_literal('commons.data_arxiv; DROP TABLE x')
 
 
-def test_index_status_requires_current_scope_metadata() -> None:
+def test_index_status_accepts_serviceable_stale_scope_metadata() -> None:
     module = load_module()
     current = {
         'health': 'ok',
@@ -306,13 +306,17 @@ def test_index_status_requires_current_scope_metadata() -> None:
     assert module.index_status_qualified(current) is True
     assert module.index_status_qualified({
         **current,
-        'scope_version': 999,
+        'accelerator_state': 'ready_baseline_delta',
         'scope_current': False,
-    }) is False
+    }) is True
     assert module.index_status_qualified({
         key: value
         for key, value in current.items()
-        if key != 'scope_current'
+        if key != 'scope_version'
+    }) is False
+    assert module.index_status_qualified({
+        **current,
+        'accelerator_state': 'building',
     }) is False
     assert module.index_status_qualified({
         **current,

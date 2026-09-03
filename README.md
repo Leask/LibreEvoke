@@ -310,7 +310,10 @@ DROP INDEX docs_body_idx;
   convergence under the approximate semantic contract.
 - `ii42_query(...)` supports structured
   `eq`/`in`/`overlap`/`ilike`/`ilike_any`/`range` predicates for explicit
-  subset top-k. Statement-local `tid[]` remains a low-level exact-set route.
+  subset top-k. Fully scope-backed requests use the same compatible published
+  baseline and current-row recheck as planner-native search; they may omit
+  post-baseline matches or return fewer than `k` while maintenance converges.
+  Statement-local `tid[]` remains a low-level exact-set route.
 - A partitioned parent does not provide one globally ranked corpus. Query child
   indexes independently or use one unpartitioned search relation.
 - Parallel heap build, parallel AM scan, and parallel VACUUM discovery are not

@@ -121,9 +121,11 @@ whole-corpus rewrite.
   authority.
 - Foreground DML is independent of corpus size. Semantic-enabled writes are
   lexical-first and never run document inference.
-- Query results are exact across active L0, immutable segments, folds,
-  compaction, restart, and replication. Derived read shapes may change latency,
-  never result semantics.
+- Exact query modes remain exact across active L0, immutable segments, folds,
+  compaction, restart, and replication. Default accelerator-backed semantic
+  queries may keep using a compatible published baseline while newer delta
+  work converges; returned rows are current-snapshot valid, but post-baseline
+  matches may be temporarily absent.
 - Ordinary maintenance is proportional to selected changed documents, terms,
   segments, or retired ranges. Only `CREATE INDEX`, explicit `REINDEX`, or
   explicit repair may derive the complete corpus.
@@ -141,15 +143,17 @@ whole-corpus rewrite.
   TID directory is derived in the existing
   shared preload arena; `auto_preload` prepares it for large page-native roots.
   SAE indexes may declare non-scoring `INCLUDE` columns whose exact
-  `eq`/`in`/`range`/`overlap` scope postings are published in that same checked
-  root.
-  Linked L0 disables this derived fast path and uses the snapshot-exact SQL
-  resolver until maintenance republishes a converged root.
-  Filtered scoring resolves one exact allowed-document bitmap and chooses a
-  same-root forward, transposed, or exact filtered block-major view according
-  to subset shape and the requested accelerator policy. The resident fold
-  remains the unfiltered peak path; filtered execution does not create another
-  generation, worker, or reclamation authority.
+  `eq`/`in`/`range`/`overlap`/`ilike` scope postings are published in that same
+  checked root. A compatible older scope remains available across linked L0
+  and sealed successors: II42 ranks inside that baseline, rechecks candidate
+  heap rows under the statement snapshot, and lets newly matching delta rows
+  wait for convergence. Fully scope-backed structured requests remain bounded
+  and may return fewer than `k` after recheck; planner-native SQL retains its
+  complete visible-subset fallback. Filtered scoring chooses a same-root
+  forward, transposed, or exact filtered block-major view according to subset
+  shape and accelerator policy. The resident fold remains the unfiltered peak
+  path; filtered execution does not create another generation, worker, or
+  reclamation authority.
 
 ## Current Beta Boundaries
 

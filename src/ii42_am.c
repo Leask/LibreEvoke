@@ -922,6 +922,7 @@ static void ii42_am_prepare_page_native_search_state(
 static void ii42_am_semantic_query_trace_reset(void);
 static void ii42_am_semantic_query_trace_finish(
     bool structured_prefix_complete,
+    bool structured_scope_complete,
     const ii42_filter_scope_trace *scope_trace,
     bool sql_filter_residual,
     bool filter_probe_attempted,
@@ -45841,6 +45842,62 @@ ii42_am_read_encoded_query(
     );
 }
 
+static bool
+ii42_am_align_scope_filter_with_root(
+    uint8 **bitmap_inout,
+    uint64 scope_document_slot_count,
+    uint64 scope_allowed_document_count,
+    const ii42_segment_read_root *root,
+    ii42_page_query_filter *filter_out
+)
+{
+    uint64 current_bitmap_bytes;
+    uint64 scope_bitmap_bytes;
+
+    if (bitmap_inout == NULL || *bitmap_inout == NULL || root == NULL ||
+        filter_out == NULL ||
+        scope_document_slot_count > root->next_document_slot ||
+        scope_allowed_document_count > scope_document_slot_count ||
+        root->next_document_slot > (uint64) MaxAllocSize * UINT64_C(8))
+    {
+        return false;
+    }
+    scope_bitmap_bytes = Max(
+        (scope_document_slot_count + UINT64_C(7)) >> 3,
+        UINT64_C(1)
+    );
+    current_bitmap_bytes = Max(
+        (root->next_document_slot + UINT64_C(7)) >> 3,
+        UINT64_C(1)
+    );
+    if (current_bitmap_bytes > scope_bitmap_bytes)
+    {
+        *bitmap_inout = repalloc(
+            *bitmap_inout,
+            (Size) current_bitmap_bytes
+        );
+        memset(
+            *bitmap_inout + (Size) scope_bitmap_bytes,
+            0,
+            (Size) (current_bitmap_bytes - scope_bitmap_bytes)
+        );
+    }
+    if (scope_document_slot_count < root->next_document_slot &&
+        (scope_document_slot_count & UINT64_C(7)) != 0)
+    {
+        uint8 keep_mask = (uint8) (
+            (UINT32_C(1) << (scope_document_slot_count & UINT64_C(7))) - 1
+        );
+
+        (*bitmap_inout)[scope_document_slot_count >> 3] &= keep_mask;
+    }
+    filter_out->allowed_document_bitmap = *bitmap_inout;
+    filter_out->document_slot_count = root->next_document_slot;
+    filter_out->allowed_document_count = scope_allowed_document_count;
+    filter_out->live_membership_verified = true;
+    return true;
+}
+
 bool
 ii42_am_query_text(
     Oid index_oid,
@@ -45984,8 +46041,6 @@ ii42_am_query_text(
             ii42_segment_read_root scope_root;
             uint64 scope_document_slot_count = 0;
             uint64 scope_allowed_document_count = 0;
-            uint64 current_bitmap_bytes;
-            uint64 scope_bitmap_bytes;
             bool scope_fully_resolved = false;
             bool scope_resolved = false;
             ii42_status root_status =
@@ -46009,44 +46064,20 @@ ii42_am_query_text(
                 scope_trace.predicate_count > 0 &&
                 scope_trace.resolved_predicate_count ==
                     scope_trace.predicate_count &&
-                scope_document_slot_count <= scope_root.next_document_slot &&
-                scope_root.next_document_slot <=
-                    (uint64) MaxAllocSize * UINT64_C(8))
+                ii42_am_align_scope_filter_with_root(
+                    &cleanup->allowed_document_bitmap,
+                    scope_document_slot_count,
+                    scope_allowed_document_count,
+                    &scope_root,
+                    &cleanup->filter
+                ))
             {
-                scope_bitmap_bytes = Max(
-                    (scope_document_slot_count + UINT64_C(7)) >> 3,
-                    UINT64_C(1)
-                );
-                current_bitmap_bytes = Max(
-                    (scope_root.next_document_slot + UINT64_C(7)) >> 3,
-                    UINT64_C(1)
-                );
-                if (current_bitmap_bytes > scope_bitmap_bytes)
-                {
-                    cleanup->allowed_document_bitmap = repalloc(
-                        cleanup->allowed_document_bitmap,
-                        (Size) current_bitmap_bytes
-                    );
-                    memset(
-                        cleanup->allowed_document_bitmap +
-                            (Size) scope_bitmap_bytes,
-                        0,
-                        (Size) (current_bitmap_bytes - scope_bitmap_bytes)
-                    );
-                }
-                cleanup->filter.allowed_document_bitmap =
-                    cleanup->allowed_document_bitmap;
-                cleanup->filter.document_slot_count =
-                    scope_root.next_document_slot;
-                cleanup->filter.allowed_document_count =
-                    scope_allowed_document_count;
                 /*
                  * This is exact for the serving scope baseline. The planner
                  * keeps the original PostgreSQL qual as the current-snapshot
                  * membership authority; post-baseline documents may wait for
                  * background convergence instead of blocking foreground work.
                  */
-                cleanup->filter.live_membership_verified = true;
                 ii42_am_prepare_page_native_filtered_search_state_at_root(
                     cleanup->index_relation,
                     cleanup->heap_relation,
@@ -46154,6 +46185,7 @@ ii42_am_query_text(
                         : page_trace.memory_bytes + allowed_tid_bytes;
             }
             ii42_am_semantic_query_trace_finish(
+                false,
                 planner_scope_filters != NULL,
                 &scope_trace,
                 false,
@@ -50059,6 +50091,7 @@ ii42_am_prepare_page_native_search_state(
 #define II42_AM_FILTER_PREFIX_MAX_K ((size_t) 1024)
 #define II42_AM_FILTER_PREFIX_MIN_CORPUS_FACTOR UINT64_C(8)
 #define II42_AM_FILTER_RESOLVE_MAX_ROWS UINT64_C(65536)
+#define II42_AM_STRUCTURED_SCOPE_OVERFETCH_MULTIPLIER ((size_t) 4)
 
 static bool
 ii42_am_filter_prefix_has_physical_leverage(
@@ -50144,9 +50177,14 @@ ii42_am_filter_prefix_next_probe(
 static const char *
 ii42_am_semantic_query_route_name(
     bool structured_prefix_complete,
+    bool structured_scope_complete,
     const ii42_page_query_stats *stats
 )
 {
+    if (structured_scope_complete)
+    {
+        return "scope_filter";
+    }
     if (structured_prefix_complete || stats->ranked_prefix_query_path)
     {
         return "ranked_prefix";
@@ -50234,6 +50272,7 @@ ii42_am_semantic_query_trace_reset(void)
 static void
 ii42_am_semantic_query_trace_finish(
     bool structured_prefix_complete,
+    bool structured_scope_complete,
     const ii42_filter_scope_trace *scope_trace,
     bool sql_filter_residual,
     bool filter_probe_attempted,
@@ -50249,6 +50288,7 @@ ii42_am_semantic_query_trace_finish(
 {
     const char *route = ii42_am_semantic_query_route_name(
         structured_prefix_complete,
+        structured_scope_complete,
         route_query
     );
 
@@ -50500,6 +50540,112 @@ ii42_am_try_structured_filter_prefix(
     }
 }
 
+/*
+ * Rank inside the published scope baseline, then make the structured
+ * predicate authoritative for every returned heap tuple.  New matching rows
+ * outside that baseline may wait for background convergence, but stale
+ * members never escape the current statement snapshot.
+ */
+static void
+ii42_am_try_structured_scope_filter(
+    Relation index_relation,
+    Relation heap_relation,
+    Oid source_type,
+    const uint32_t *query_ids,
+    const float *query_weights,
+    size_t query_len,
+    Jsonb *filters,
+    size_t requested_k,
+    const ii42_page_query_filter *scope_filter,
+    uint64 scope_allowed_document_count,
+    const ii42_segment_read_root *root,
+    ii42_query_state *state_out,
+    ii42_am_page_native_search_trace *trace_out
+)
+{
+    size_t candidate_k;
+    size_t retained = 0;
+    size_t matched_count = 0;
+    bool *matches;
+
+    if (index_relation == NULL || heap_relation == NULL ||
+        query_ids == NULL || query_len == 0 || filters == NULL ||
+        requested_k == 0 || scope_filter == NULL || root == NULL ||
+        state_out == NULL || trace_out == NULL)
+    {
+        ereport(ERROR, (errmsg("invalid ii42 structured scope request")));
+    }
+    candidate_k = requested_k >
+        SIZE_MAX / II42_AM_STRUCTURED_SCOPE_OVERFETCH_MULTIPLIER
+            ? SIZE_MAX
+            : requested_k *
+                II42_AM_STRUCTURED_SCOPE_OVERFETCH_MULTIPLIER;
+    candidate_k = Min(
+        candidate_k,
+        scope_allowed_document_count > (uint64) SIZE_MAX
+            ? SIZE_MAX
+            : (size_t) scope_allowed_document_count
+    );
+    if (candidate_k == 0)
+    {
+        memset(state_out, 0, sizeof(*state_out));
+        memset(trace_out, 0, sizeof(*trace_out));
+        return;
+    }
+    ii42_am_prepare_page_native_filtered_search_state_at_root(
+        index_relation,
+        heap_relation,
+        source_type,
+        query_ids,
+        query_weights,
+        NULL,
+        NULL,
+        NULL,
+        query_len,
+        true,
+        candidate_k,
+        false,
+        scope_filter,
+        NULL,
+        0,
+        GetActiveSnapshot(),
+        root,
+        NULL,
+        state_out,
+        trace_out
+    );
+    if (state_out->topk.len == 0)
+    {
+        return;
+    }
+    matches = palloc0(sizeof(*matches) * state_out->topk.len);
+    ii42_filter_match_tid_candidates(
+        heap_relation,
+        filters,
+        state_out->tids,
+        state_out->topk.len,
+        matches,
+        &matched_count
+    );
+    for (size_t rank = 0;
+         rank < state_out->topk.len && retained < requested_k;
+         rank++)
+    {
+        if (!matches[rank])
+        {
+            continue;
+        }
+        state_out->tids[retained] = state_out->tids[rank];
+        state_out->topk.doc_ids[retained] =
+            state_out->topk.doc_ids[rank];
+        state_out->topk.scores[retained] =
+            state_out->topk.scores[rank];
+        retained++;
+    }
+    state_out->topk.len = retained;
+    pfree(matches);
+}
+
 PG_FUNCTION_INFO_V1(ii42_index_semantic_query_native_internal);
 Datum
 ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
@@ -50572,6 +50718,7 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
         ii42_am_meta_page meta;
         ii42_am_page_native_search_trace page_trace;
         ii42_am_page_native_search_trace prefix_trace;
+        ii42_am_page_native_search_trace scope_candidate_trace;
         ii42_segment_read_root root;
         uint64 candidate_docs;
         uint64 documents_examined;
@@ -50581,6 +50728,7 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
         Jsonb *structured_filters = NULL;
         uint32 structured_prefix_attempts = 0;
         bool structured_prefix_complete = false;
+        bool structured_scope_complete = false;
         bool sql_filter_residual = false;
         bool filter_probe_attempted = false;
         bool filter_probe_complete = false;
@@ -50589,6 +50737,7 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
         ii42_status status;
 
         memset(&prefix_trace, 0, sizeof(prefix_trace));
+        memset(&scope_candidate_trace, 0, sizeof(scope_candidate_trace));
         ii42_init_reloptions();
         index_oid = PG_GETARG_OID(0);
         cleanup->index_relation = index_open(index_oid, AccessShareLock);
@@ -50742,6 +50891,7 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
         if (structured_filters != NULL)
         {
             bool scope_filter_fully_resolved = false;
+            bool scope_predicates_fully_resolved = false;
             bool scope_filter_resolved;
 
             scope_trace.predicate_count =
@@ -50757,7 +50907,51 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
                 &scope_filter_fully_resolved,
                 &scope_trace
             );
+            if (scope_filter_resolved)
+            {
+                scope_filter_resolved =
+                    ii42_am_align_scope_filter_with_root(
+                        &cleanup->allowed_document_bitmap,
+                        cleanup->filter.document_slot_count,
+                        cleanup->filter.allowed_document_count,
+                        &root,
+                        &cleanup->filter
+                    );
+                scope_predicates_fully_resolved =
+                    scope_trace.predicate_count > 0 &&
+                    scope_trace.resolved_predicate_count ==
+                        scope_trace.predicate_count;
+                if (scope_filter_resolved &&
+                    scope_predicates_fully_resolved &&
+                    !ii42_semantic_accelerator_disabled &&
+                    !ii42_test_force_semantic_bmp)
+                {
+                    ii42_am_try_structured_scope_filter(
+                        cleanup->index_relation,
+                        cleanup->heap_relation,
+                        meta.source_type,
+                        cleanup->query_ids,
+                        cleanup->query_weights,
+                        query_len,
+                        structured_filters,
+                        requested_k,
+                        &cleanup->filter,
+                        cleanup->filter.allowed_document_count,
+                        &root,
+                        &cleanup->state,
+                        &scope_candidate_trace
+                    );
+                    structured_scope_complete = true;
+                }
+                else if (scope_filter_resolved &&
+                         !scope_filter_fully_resolved)
+                {
+                    /* Hidden exact A/B mode must include post-baseline rows. */
+                    cleanup->filter.allowed_document_bitmap = NULL;
+                }
+            }
             if (!ii42_test_force_semantic_bmp &&
+                !structured_scope_complete &&
                 !scope_filter_resolved)
             {
                 filter_probe_attempted = true;
@@ -50783,14 +50977,9 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
                     cleanup->allowed_tid_count = 0;
                 }
             }
-            /*
-             * Once any native scope is available, resolve the remaining SQL
-             * predicate first.  The page-native planner can then compare a
-             * ranked prefix with direct or transposed scoring using the real
-             * allowed set.  A global prefix before residual evaluation has no
-             * such physical-cost bound and can duplicate ranking work.
-             */
-            if (!ii42_test_force_semantic_bmp &&
+            /* No scope exists, so retain the bounded global-prefix fallback. */
+            if (!structured_scope_complete &&
+                !ii42_test_force_semantic_bmp &&
                 !scope_filter_resolved &&
                 !cleanup->tid_filter_active &&
                 ii42_am_filter_prefix_has_physical_leverage(&root))
@@ -50811,18 +51000,21 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
                         &structured_prefix_attempts
                     );
             }
-            if (structured_prefix_complete)
+            if (structured_scope_complete)
+            {
+                page_trace = scope_candidate_trace;
+            }
+            else if (structured_prefix_complete)
             {
                 page_trace = prefix_trace;
             }
-            if (!structured_prefix_complete)
+            if (!structured_scope_complete &&
+                !structured_prefix_complete)
             {
                 if (scope_filter_resolved &&
                     scope_filter_fully_resolved)
                 {
-                    cleanup->filter.allowed_document_bitmap =
-                        cleanup->allowed_document_bitmap;
-                    cleanup->filter.live_membership_verified = true;
+                    /* A current scope bitmap is already exact. */
                 }
                 else
                 {
@@ -50853,16 +51045,14 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
                         sql_filter_residual = true;
                         cleanup->tid_filter_active = true;
                     }
-                    if (scope_filter_resolved)
-                    {
-                        cleanup->filter.allowed_document_bitmap =
-                            cleanup->allowed_document_bitmap;
-                        cleanup->filter.live_membership_verified = true;
-                    }
                 }
             }
         }
-        if (structured_prefix_complete)
+        if (structured_scope_complete)
+        {
+            /* The serving scope produced bounded, current-checked matches. */
+        }
+        else if (structured_prefix_complete)
         {
             /* The ranked prefix completed the bounded approximate route. */
         }
@@ -50891,7 +51081,7 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
                 true,
                 requested_k,
                 structured_prefix_attempts > 0,
-                cleanup->allowed_document_bitmap != NULL
+                cleanup->filter.allowed_document_bitmap != NULL
                     ? &cleanup->filter
                     : NULL,
                 cleanup->tid_filter_active
@@ -50985,6 +51175,7 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
             : &page_trace.query;
         ii42_am_semantic_query_trace_finish(
             structured_prefix_complete,
+            structured_scope_complete,
             &scope_trace,
             sql_filter_residual,
             filter_probe_attempted,

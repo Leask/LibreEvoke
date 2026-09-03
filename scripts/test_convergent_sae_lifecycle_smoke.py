@@ -3075,6 +3075,7 @@ def run_same_transaction_audit(
             SAME_TRANSACTION_TEXT,
             {'categories': {'overlap': ['transaction-visible']}},
             limit=1,
+            exact=True,
         )
         score_for_id(visible_filtered_hits, 900)
 
@@ -3090,6 +3091,7 @@ def run_same_transaction_audit(
             SAME_TRANSACTION_TEXT,
             {'categories': {'overlap': ['savepoint-visible']}},
             limit=1,
+            exact=True,
         )
         score_for_id(savepoint_hits, 900)
         with connection.cursor() as cursor:
@@ -3100,6 +3102,7 @@ def run_same_transaction_audit(
             SAME_TRANSACTION_TEXT,
             {'categories': {'overlap': ['transaction-visible']}},
             limit=1,
+            exact=True,
         )
         score_for_id(restored_hits, 900)
         rolled_back_savepoint_hits = fetch_structured_filtered_hits(
@@ -3107,6 +3110,7 @@ def run_same_transaction_audit(
             SAME_TRANSACTION_TEXT,
             {'categories': {'overlap': ['savepoint-visible']}},
             limit=1,
+            exact=True,
         )
         if rolled_back_savepoint_hits:
             raise AssertionError(
@@ -3125,6 +3129,7 @@ def run_same_transaction_audit(
         SAME_TRANSACTION_TEXT,
         {'categories': {'overlap': ['transaction-visible']}},
         limit=1,
+        exact=True,
     )
     if any(row_id == 900 for row_id, _score in rolled_back_hits):
         raise AssertionError(
@@ -3165,6 +3170,7 @@ def run_structured_filter_repeatable_read_audit(
             INITIAL_ROWS[0][1],
             old_filter,
             limit=3,
+            exact=True,
         )
         score_for_id(before_update, 1)
 
@@ -3180,24 +3186,28 @@ def run_structured_filter_repeatable_read_audit(
             INITIAL_ROWS[0][1],
             old_filter,
             limit=3,
+            exact=True,
         )
         old_snapshot_new_filter = fetch_structured_filtered_hits(
             reader,
             INITIAL_ROWS[0][1],
             new_filter,
             limit=3,
+            exact=True,
         )
         fresh_old_filter = fetch_structured_filtered_hits(
             connection,
             INITIAL_ROWS[0][1],
             old_filter,
             limit=3,
+            exact=True,
         )
         fresh_new_filter = fetch_structured_filtered_hits(
             connection,
             INITIAL_ROWS[0][1],
             new_filter,
             limit=3,
+            exact=True,
         )
 
         score_for_id(old_snapshot_old_filter, 1)
@@ -4222,6 +4232,12 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         maintenance_guard = acquire_maintenance_lock(socket_dir, port)
         release_maintenance_lock(maintenance_guard)
         maintenance_guard = None
+        preinsert_due_result = maintain_due_once(connection)
+        if preinsert_due_result is not None:
+            raise AssertionError(
+                'maintenance selector was not idle before low-debt audit: '
+                f'{preinsert_due_result}'
+            )
         with connection.cursor() as cursor:
             cursor.execute(
                 'INSERT INTO convergent_sae.docs (id, body) VALUES (4, %s)',
@@ -4256,6 +4272,30 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
                 'semantic accelerator did not retain its baseline for L0: '
                 f'{insert_accelerator_state}'
             )
+        premature_due_results = [
+            maintain_due_once(connection) for _ in range(4)
+        ]
+        stale_noop_status = fetch_status(connection)
+        stale_noop_accelerator = stale_noop_status['generation'][
+            'semantic_accelerator'
+        ]
+        if not (
+            all(result is None for result in premature_due_results)
+            and int(
+                stale_noop_status['generation']['delta']['active']['records']
+            ) == 1
+            and int(
+                stale_noop_accelerator['baseline_sequence']
+            ) == int(insert_accelerator_state['baseline_sequence'])
+            and stale_noop_accelerator['refresh_due'] is False
+            and stale_noop_accelerator['refresh_max_age_ms'] is None
+        ):
+            raise AssertionError(
+                'sub-threshold delta changed before its periodic deadline: '
+                f'results={premature_due_results}, status={stale_noop_status}'
+            )
+        gates['semantic_accelerator_stale_baseline_is_bounded'] = True
+        gates['sub_threshold_delta_waits_for_periodic_checkpoint'] = True
         insert_stale_hits = fetch_hits(
             connection,
             INITIAL_ROWS[0][1],
@@ -4307,28 +4347,6 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
             insert_l0_fallback_probe,
             'linked-L0 exact BMP',
         )
-        stale_noop_results = [maintain_once(connection) for _ in range(4)]
-        stale_noop_status = fetch_status(connection)
-        stale_noop_accelerator = stale_noop_status['generation'][
-            'semantic_accelerator'
-        ]
-        if not (
-            all('reason=no_pending' in result for result in stale_noop_results)
-            and int(
-                stale_noop_status['generation']['delta']['active']['records']
-            ) == 1
-            and int(
-                stale_noop_accelerator['baseline_sequence']
-            ) == int(insert_accelerator_state['baseline_sequence'])
-            and stale_noop_accelerator['refresh_due'] is False
-            and stale_noop_accelerator['refresh_max_age_ms'] is None
-        ):
-            raise AssertionError(
-                'sub-threshold delta changed because maintenance ran: '
-                f'results={stale_noop_results}, status={stale_noop_status}'
-            )
-        gates['semantic_accelerator_stale_baseline_is_bounded'] = True
-        gates['sub_threshold_delta_waits_for_periodic_checkpoint'] = True
         gates['exact_bmp_merges_linked_l0_projection'] = True
         gates['insert_is_lexically_visible_before_inference'] = True
         gates['insert_is_immediately_visible_to_structured_filters'] = True
