@@ -185,8 +185,21 @@ LIMIT 20;
 ```
 
 PostgreSQL owns predicate parsing, permissions, types, MVCC, and metadata-index
-selection. II42 consumes only the visible TID set. This is subset top-k, not
-global top-k followed by SQL filtering.
+selection. For an estimated predicate result of at most 65,536 rows, II42
+materializes the visible TID set and computes subset top-k. For a larger result,
+the planner may issue one bounded rank-first request when the filter child costs
+more than 100,000 planner units and PostgreSQL's selectivity estimate keeps that
+request within 16,384 candidates. This second gate keeps inexpensive broad
+predicates on the subset scorer. Every candidate is fetched under the statement
+snapshot and evaluated by the original PostgreSQL qual before it can be
+returned. If the probe does not contain `k` matches, II42 discards it before
+returning rows and falls back to complete visible-TID materialization.
+
+The rank-first route preserves exact predicate membership and result count, but
+its ranking has the same bounded-approximate accelerator authority as ordinary
+semantic search. It avoids a corpus-scale metadata scan; it is not an exact
+subset scorer. `EXPLAIN (ANALYZE)` reports the candidate count, matching count,
+completion, and fallback decision.
 
 ### Structured Predicate API
 
@@ -212,13 +225,13 @@ limited to 4,096 values so an application cannot accidentally turn one search
 call into an unbounded JSON expansion.
 
 Before materializing a structured predicate's complete matching universe,
-II42 probes a bounded prefix of the ordinary ranked query and evaluates the
+II42 may probe a bounded prefix of the ordinary ranked query and evaluate the
 predicate only for those candidate TIDs. If the prefix contains `k` matching
-documents, those documents are the exact predicate-defined top-k: no document
-outside the ranked prefix can outrank the kth retained match. If the prefix is
-insufficient, II42 discards it and falls back to the same-root scope or SQL
-resolver described below. This is an exact early-termination rule, not global
-top-k followed by lossy SQL filtering.
+documents, it completes under the normal bounded-approximate semantic contract
+with exact predicate membership. If the prefix is insufficient, II42 discards
+it and falls back to the same-root scope or SQL resolver described below. The
+accelerator prefix is a bounded candidate source, not an exact resumable global
+score iterator.
 
 Unless an eligible same-root scope posting exists, the metadata predicate runs
 through PostgreSQL under the same statement snapshot. Add ordinary metadata

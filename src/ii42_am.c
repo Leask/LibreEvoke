@@ -50224,8 +50224,9 @@ ii42_am_semantic_query_trace_finish(
 }
 
 /*
- * A ranked prefix containing k predicate matches proves the exact filtered
- * top-k. Otherwise discard it and let the same-root subset scorer complete.
+ * A ranked prefix containing k predicate matches completes the bounded
+ * approximate accelerator route with exact predicate membership. Otherwise
+ * discard it and let the same-root subset scorer complete.
  */
 static bool
 ii42_am_try_structured_filter_prefix(
@@ -50747,7 +50748,7 @@ ii42_index_semantic_query_native_internal(PG_FUNCTION_ARGS)
         }
         if (structured_prefix_complete)
         {
-            /* The ranked prefix already contains the exact filtered top-k. */
+            /* The ranked prefix completed the bounded approximate route. */
         }
         else if (cleanup->filter_active)
         {

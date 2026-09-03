@@ -83,23 +83,37 @@ def test_planner_native_probe_is_isolated_and_fail_closed() -> None:
     assert 'ii42_am_sae_enabled(index_relation)' in planner
 
 
-def test_planner_native_filter_materializes_exact_membership() -> None:
+def test_planner_native_filter_uses_bounded_candidate_first_fallback() -> None:
     planner = (REPO_ROOT / 'src' / 'ii42_planner.c').read_text(
         encoding='utf-8'
     )
 
     assert 'ii42_build_filter_tid_path(' in planner
     assert 'ii42_planner_collect_allowed_tid_keys(' in planner
+    assert 'while (IsA(tid_source, ProjectionPath))' in planner
+    assert 'tid_source->pathtype == T_IndexOnlyScan' in planner
     assert 'ii42_filter_sort_unique_tid_keys(keys, count)' in planner
     assert 'state->filter_plan == NULL ? NULL : allowed_tid_keys' in planner
     assert 'allowed_tid_count,' in planner
     assert 'scan->scan.plan.qual = copyObject(filter_quals);' in planner
     assert 'Allowed TIDs' in planner
-
-    assert 'candidate_first' not in planner
-    assert 'CANDIDATE_FIRST' not in planner
-    assert 'II42_PLANNER_PREFIX_' not in planner
-    assert 'ii42_planner_prefix_' not in planner
+    assert 'II42_PLANNER_RANK_FIRST_MIN_FILTER_ROWS 65536.0' in planner
+    assert 'II42_PLANNER_RANK_FIRST_MIN_FILTER_COST 100000.0' in planner
+    assert 'II42_PLANNER_RANK_FIRST_MAX_K 16384' in planner
+    assert 'II42_PLANNER_RANK_FIRST_SAFETY_FACTOR 2.5' in planner
+    assert 'ii42_planner_rank_first_limit(' in planner
+    assert 'ii42_planner_filter_candidate_hits(' in planner
+    assert 'ExecQual(state->filter_qual, expression_context)' in planner
+    assert 'DatumGetTextPCopy(query_value)' in planner
+    assert 'DatumGetArrayTypePCopy(field_names_value)' in planner
+    assert 'candidate_tid_count = ii42_filter_sort_unique_tid_keys(' in planner
+    assert 'candidate_tid_keys,' in planner
+    assert '&rescored_hits' in planner
+    assert 'state->rank_first_fallback = true;' in planner
+    assert 'ii42_planner_collect_allowed_tid_keys(' in planner
+    assert 'Candidate First Eligible' in planner
+    assert 'Candidate Prefix Complete' in planner
+    assert 'Candidate Prefix Fallback' in planner
 
 
 def test_search_overloads_keep_one_unambiguous_product_name() -> None:

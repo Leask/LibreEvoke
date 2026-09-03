@@ -4923,6 +4923,28 @@ def run_planner_native_scale_probe(
                     'bitmap filter did not use planner-native path: '
                     f'{bitmap_plan}'
                 )
+            cursor.execute(
+                '''
+                EXPLAIN (FORMAT JSON, COSTS false)
+                SELECT id
+                FROM planner_scale_docs
+                WHERE id > %s
+                ORDER BY ii42_query(
+                    'planner_scale_docs_idx'::regclass,
+                    %s,
+                    ARRAY['title', 'body']::text[],
+                    ARRAY[0.75, 1.25]::real[]
+                ) DESC
+                LIMIT 20
+                ''',
+                (document_count // 2, query),
+            )
+            indexed_filter_plan = cursor.fetchone()[0]
+            if 'II42 Search' not in json.dumps(indexed_filter_plan):
+                raise AssertionError(
+                    'indexed filter did not use planner-native path: '
+                    f'{indexed_filter_plan}'
+                )
             cursor.execute('RESET enable_seqscan')
             cursor.execute('RESET enable_indexscan')
             cursor.execute('RESET enable_bitmapscan')

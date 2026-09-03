@@ -54,6 +54,13 @@ This section describes user-visible differences from that baseline.
   retrieval surface. Explicit-`k` overloads return hit rows; scalar overloads
   support planner-native ranked SQL. Owner-only exact BM25 diagnostic
   functions remain available for regression and benchmark isolation.
+- Added bounded rank-first admission for planner-native semantic queries whose
+  PostgreSQL predicate estimate exceeds 65,536 rows and whose filter child
+  costs more than 100,000 planner units. One selectivity-sized candidate request
+  is rechecked by the original PostgreSQL qual under the statement snapshot; an
+  insufficient request is discarded before output and falls back to complete
+  visible-TID subset scoring. Filter child selection also rejects index-only
+  paths, which cannot provide the heap TIDs required by subset scoring.
 - Replaced the serialized eager sparse generation and bounded delta/full
   rebuild maintenance model with one checked, page-native relation root.
   Committed changes enter a linked L0, and bounded workers seal, compact,

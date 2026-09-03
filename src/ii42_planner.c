@@ -38,6 +38,11 @@
 #include "ii42_planner.h"
 
 #define II42_PLANNER_NAME "II42 Search"
+#define II42_PLANNER_RANK_FIRST_MIN_FILTER_ROWS 65536.0
+#define II42_PLANNER_RANK_FIRST_MIN_FILTER_COST 100000.0
+#define II42_PLANNER_RANK_FIRST_MAX_K 16384
+#define II42_PLANNER_RANK_FIRST_SAFETY_FACTOR 2.5
+#define II42_PLANNER_RANK_FIRST_MIN_MULTIPLIER 4
 
 typedef struct ii42_planner_marker
 {
@@ -53,6 +58,7 @@ typedef struct ii42_planner_state
     ExprState *field_names_expression;
     ExprState *field_weights_expression;
     ExprState *limit_expression;
+    ExprState *filter_qual;
     PlanState *filter_plan;
     TupleTableSlot *heap_slot;
     ItemPointerData *tids;
@@ -60,8 +66,16 @@ typedef struct ii42_planner_state
     uint64 hit_count;
     uint64 next_hit;
     uint64 allowed_tid_count;
+    uint64 rank_first_candidate_count;
+    uint64 rank_first_match_count;
+    double estimated_filter_cost;
+    double estimated_filter_rows;
+    double estimated_relation_rows;
     Oid index_oid;
     Oid relation_oid;
+    bool rank_first_attempted;
+    bool rank_first_used;
+    bool rank_first_fallback;
     bool explain_only;
 } ii42_planner_state;
 
@@ -352,8 +366,14 @@ ii42_cheapest_unparameterized_path(RelOptInfo *relation)
     foreach(path_cell, relation->pathlist)
     {
         Path *candidate = lfirst_node(Path, path_cell);
+        Path *tid_source = candidate;
 
-        if (candidate->param_info != NULL)
+        while (IsA(tid_source, ProjectionPath))
+        {
+            tid_source = castNode(ProjectionPath, tid_source)->subpath;
+        }
+        if (candidate->param_info != NULL ||
+            tid_source->pathtype == T_IndexOnlyScan)
         {
             continue;
         }
@@ -404,6 +424,26 @@ ii42_build_filter_tid_path(
         target
     );
     return filter_tid_path;
+}
+
+static bool
+ii42_planner_filter_is_rank_first_safe(List *restrictions)
+{
+    ListCell *restriction_cell;
+
+    foreach(restriction_cell, restrictions)
+    {
+        RestrictInfo *restriction = lfirst_node(
+            RestrictInfo,
+            restriction_cell
+        );
+
+        if (contain_volatile_functions((Node *) restriction->clause))
+        {
+            return false;
+        }
+    }
+    return restrictions != NIL;
 }
 
 static void
@@ -521,6 +561,52 @@ ii42_create_upper_paths(
         ),
         copyObject(marker.function),
         copyObject(root->parse->limitCount)
+    );
+    path->custom_private = lappend(
+        path->custom_private,
+        makeConst(
+            FLOAT8OID,
+            -1,
+            InvalidOid,
+            sizeof(float8),
+            Float8GetDatum(
+                ii42_planner_filter_is_rank_first_safe(
+                    relation->baserestrictinfo
+                )
+                    ? relation->rows
+                    : -1.0
+            ),
+            false,
+            FLOAT8PASSBYVAL
+        )
+    );
+    path->custom_private = lappend(
+        path->custom_private,
+        makeConst(
+            FLOAT8OID,
+            -1,
+            InvalidOid,
+            sizeof(float8),
+            Float8GetDatum(
+                filter_tid_path == NULL
+                    ? -1.0
+                    : filter_tid_path->total_cost
+            ),
+            false,
+            FLOAT8PASSBYVAL
+        )
+    );
+    path->custom_private = lappend(
+        path->custom_private,
+        makeConst(
+            FLOAT8OID,
+            -1,
+            InvalidOid,
+            sizeof(float8),
+            Float8GetDatum(relation->tuples),
+            false,
+            FLOAT8PASSBYVAL
+        )
     );
     path->methods = &ii42_custom_path_methods;
     add_path(output_relation, &path->path);
@@ -663,6 +749,18 @@ ii42_plan_custom_path(
         Const,
         list_nth(best_path->custom_private, 2)
     );
+    Const *estimated_filter_rows_constant = castNode(
+        Const,
+        list_nth(best_path->custom_private, 5)
+    );
+    Const *estimated_filter_cost_constant = castNode(
+        Const,
+        list_nth(best_path->custom_private, 6)
+    );
+    Const *estimated_relation_rows_constant = castNode(
+        Const,
+        list_nth(best_path->custom_private, 7)
+    );
     Oid index_oid = DatumGetObjectId(index_oid_constant->constvalue);
     Index scan_relation_id = (Index) DatumGetInt32(
         scan_relation_id_constant->constvalue
@@ -714,9 +812,12 @@ ii42_plan_custom_path(
         field_weights_expression,
         limit_expression
     );
-    scan->custom_private = list_make2(
+    scan->custom_private = list_make5(
         copyObject(linitial(best_path->custom_private)),
-        copyObject(lsecond(best_path->custom_private))
+        copyObject(lsecond(best_path->custom_private)),
+        copyObject(estimated_filter_rows_constant),
+        copyObject(estimated_relation_rows_constant),
+        copyObject(estimated_filter_cost_constant)
     );
     if (!list_member_oid(root->glob->relationOids, index_oid))
     {
@@ -768,6 +869,145 @@ ii42_planner_limit_value(Datum value, Oid value_type)
         );
     }
     return (int32) limit;
+}
+
+static int32
+ii42_planner_rank_first_limit(
+    const ii42_planner_state *state,
+    int32 requested_limit
+)
+{
+    double selectivity;
+    double candidate_estimate;
+    uint64 candidate_limit;
+    uint64 minimum_limit;
+
+    if (state->filter_plan == NULL || requested_limit <= 0 ||
+        !isfinite(state->estimated_filter_rows) ||
+        !isfinite(state->estimated_relation_rows) ||
+        state->estimated_filter_rows <=
+            II42_PLANNER_RANK_FIRST_MIN_FILTER_ROWS ||
+        !isfinite(state->estimated_filter_cost) ||
+        state->estimated_filter_cost <=
+            II42_PLANNER_RANK_FIRST_MIN_FILTER_COST ||
+        state->estimated_relation_rows <= 0.0 ||
+        state->estimated_filter_rows > state->estimated_relation_rows)
+    {
+        return 0;
+    }
+    selectivity = state->estimated_filter_rows /
+        state->estimated_relation_rows;
+    if (selectivity <= 0.0 || selectivity > 1.0)
+    {
+        return 0;
+    }
+    candidate_estimate =
+        ((double) requested_limit / selectivity) *
+        II42_PLANNER_RANK_FIRST_SAFETY_FACTOR;
+    minimum_limit = (uint64) requested_limit *
+        II42_PLANNER_RANK_FIRST_MIN_MULTIPLIER;
+    if (!isfinite(candidate_estimate) ||
+        candidate_estimate > II42_PLANNER_RANK_FIRST_MAX_K)
+    {
+        return 0;
+    }
+    candidate_limit = (uint64) candidate_estimate;
+    if ((double) candidate_limit < candidate_estimate)
+    {
+        candidate_limit++;
+    }
+    candidate_limit = Max(candidate_limit, minimum_limit);
+    if (candidate_limit > II42_PLANNER_RANK_FIRST_MAX_K ||
+        candidate_limit <= (uint64) requested_limit)
+    {
+        return 0;
+    }
+    return (int32) candidate_limit;
+}
+
+static bool
+ii42_planner_store_hit(
+    ii42_planner_state *state,
+    const ItemPointer tid,
+    float score
+)
+{
+    TupleTableSlot *slot = state->custom.ss.ss_ScanTupleSlot;
+    int relation_attribute_count =
+        RelationGetDescr(state->custom.ss.ss_currentRelation)->natts;
+
+    ExecClearTuple(state->heap_slot);
+    if (!table_tuple_fetch_row_version(
+            state->custom.ss.ss_currentRelation,
+            tid,
+            state->custom.ss.ps.state->es_snapshot,
+            state->heap_slot
+        ))
+    {
+        return false;
+    }
+    slot_getallattrs(state->heap_slot);
+    ExecClearTuple(slot);
+    for (int attribute = 0;
+         attribute < relation_attribute_count;
+         attribute++)
+    {
+        slot->tts_values[attribute] = state->heap_slot->tts_values[attribute];
+        slot->tts_isnull[attribute] =
+            state->heap_slot->tts_isnull[attribute];
+    }
+    slot->tts_values[relation_attribute_count] = ItemPointerGetDatum(tid);
+    slot->tts_isnull[relation_attribute_count] = false;
+    slot->tts_values[relation_attribute_count + 1] =
+        ObjectIdGetDatum(state->heap_slot->tts_tableOid);
+    slot->tts_isnull[relation_attribute_count + 1] = false;
+    slot->tts_values[relation_attribute_count + 2] = Float4GetDatum(score);
+    slot->tts_isnull[relation_attribute_count + 2] = false;
+    slot->tts_tid = state->heap_slot->tts_tid;
+    slot->tts_tableOid = state->heap_slot->tts_tableOid;
+    ExecStoreVirtualTuple(slot);
+    return true;
+}
+
+static size_t
+ii42_planner_filter_candidate_hits(
+    ii42_planner_state *state,
+    ii42_am_query_hits *hits
+)
+{
+    ExprContext *expression_context = state->custom.ss.ps.ps_ExprContext;
+    TupleTableSlot *slot = state->custom.ss.ss_ScanTupleSlot;
+    size_t retained = 0;
+
+    if (state->filter_qual == NULL)
+    {
+        return 0;
+    }
+    for (size_t rank = 0; rank < hits->len; rank++)
+    {
+        ResetExprContext(expression_context);
+        if (!ii42_planner_store_hit(
+                state,
+                &hits->tids[rank],
+                hits->scores[rank]
+            ))
+        {
+            continue;
+        }
+        expression_context->ecxt_scantuple = slot;
+        if (!ExecQual(state->filter_qual, expression_context))
+        {
+            continue;
+        }
+        hits->tids[retained] = hits->tids[rank];
+        hits->scores[retained] = hits->scores[rank];
+        retained++;
+    }
+    expression_context->ecxt_scantuple = NULL;
+    ExecClearTuple(slot);
+    ExecClearTuple(state->heap_slot);
+    hits->len = retained;
+    return retained;
 }
 
 static void
@@ -844,6 +1084,7 @@ static void
 ii42_planner_load_hits(ii42_planner_state *state)
 {
     ExprContext *expression_context = state->custom.ss.ps.ps_ExprContext;
+    MemoryContext old_context;
     ii42_am_query_hits hits;
     bool query_is_null;
     bool field_names_is_null;
@@ -857,9 +1098,20 @@ ii42_planner_load_hits(ii42_planner_state *state)
     ArrayType *field_names;
     ArrayType *field_weights;
     uint64 *allowed_tid_keys = NULL;
+    uint64 *candidate_tid_keys = NULL;
     size_t allowed_tid_count = 0;
+    size_t candidate_tid_count = 0;
+    ii42_am_query_hits rescored_hits;
+    int32 rank_first_limit;
     int32 limit;
 
+    memset(&rescored_hits, 0, sizeof(rescored_hits));
+    state->rank_first_attempted = false;
+    state->rank_first_used = false;
+    state->rank_first_fallback = false;
+    state->rank_first_candidate_count = 0;
+    state->rank_first_match_count = 0;
+    state->custom.ss.ps.qual = state->filter_qual;
     limit_value = ExecEvalExprSwitchContext(
         state->limit_expression,
         expression_context,
@@ -899,13 +1151,119 @@ ii42_planner_load_hits(ii42_planner_state *state)
     {
         ereport(ERROR, (errmsg("ii42 planner query cannot be NULL")));
     }
-    query_text = DatumGetTextPP(query_value);
+    /*
+     * Candidate qualification resets the per-tuple expression context.  Keep
+     * independent copies of every query argument used by the later rescore or
+     * exact fallback.
+     */
+    old_context = MemoryContextSwitchTo(
+        state->custom.ss.ps.state->es_query_cxt
+    );
+    query_text = DatumGetTextPCopy(query_value);
     field_names = field_names_is_null
         ? NULL
-        : DatumGetArrayTypeP(field_names_value);
+        : DatumGetArrayTypePCopy(field_names_value);
     field_weights = field_weights_is_null
         ? NULL
-        : DatumGetArrayTypeP(field_weights_value);
+        : DatumGetArrayTypePCopy(field_weights_value);
+    MemoryContextSwitchTo(old_context);
+    rank_first_limit = ii42_planner_rank_first_limit(state, limit);
+    if (rank_first_limit > 0)
+    {
+        state->rank_first_attempted = true;
+        ii42_am_query_text(
+            state->index_oid,
+            query_text,
+            field_names,
+            field_weights,
+            NULL,
+            0,
+            rank_first_limit,
+            state->custom.ss.ps.state->es_query_cxt,
+            &hits
+        );
+        state->rank_first_candidate_count = (uint64) hits.len;
+        state->rank_first_match_count = (uint64)
+            ii42_planner_filter_candidate_hits(
+                state,
+                &hits
+            );
+        if (hits.len >= (size_t) limit)
+        {
+            candidate_tid_keys = palloc(
+                hits.len * sizeof(*candidate_tid_keys)
+            );
+            for (size_t candidate = 0; candidate < hits.len; candidate++)
+            {
+                candidate_tid_keys[candidate] = ii42_filter_tid_key(
+                    &hits.tids[candidate]
+                );
+            }
+            candidate_tid_count = ii42_filter_sort_unique_tid_keys(
+                candidate_tid_keys,
+                hits.len
+            );
+            ii42_am_query_text(
+                state->index_oid,
+                query_text,
+                field_names,
+                field_weights,
+                candidate_tid_keys,
+                candidate_tid_count,
+                limit,
+                state->custom.ss.ps.state->es_query_cxt,
+                &rescored_hits
+            );
+            pfree(candidate_tid_keys);
+            candidate_tid_keys = NULL;
+            if (rescored_hits.len >= (size_t) limit)
+            {
+                state->rank_first_used = true;
+                state->custom.ss.ps.qual = NULL;
+                state->hit_count = rescored_hits.len;
+                state->tids = rescored_hits.tids;
+                state->scores = rescored_hits.scores;
+                state->next_hit = 0;
+                if (hits.tids != NULL)
+                {
+                    pfree(hits.tids);
+                }
+                if (hits.scores != NULL)
+                {
+                    pfree(hits.scores);
+                }
+                pfree(query_text);
+                if (field_names != NULL)
+                {
+                    pfree(field_names);
+                }
+                if (field_weights != NULL)
+                {
+                    pfree(field_weights);
+                }
+                return;
+            }
+            if (rescored_hits.tids != NULL)
+            {
+                pfree(rescored_hits.tids);
+            }
+            if (rescored_hits.scores != NULL)
+            {
+                pfree(rescored_hits.scores);
+            }
+            memset(&rescored_hits, 0, sizeof(rescored_hits));
+        }
+        state->rank_first_fallback = true;
+        if (hits.tids != NULL)
+        {
+            pfree(hits.tids);
+        }
+        if (hits.scores != NULL)
+        {
+            pfree(hits.scores);
+        }
+        memset(&hits, 0, sizeof(hits));
+    }
     ii42_planner_collect_allowed_tid_keys(
         state,
         &allowed_tid_keys,
@@ -931,6 +1289,15 @@ ii42_planner_load_hits(ii42_planner_state *state)
     state->tids = hits.tids;
     state->scores = hits.scores;
     state->next_hit = 0;
+    pfree(query_text);
+    if (field_names != NULL)
+    {
+        pfree(field_names);
+    }
+    if (field_weights != NULL)
+    {
+        pfree(field_weights);
+    }
 }
 
 static void
@@ -950,6 +1317,21 @@ ii42_begin_custom_scan(
         Const,
         scan->custom_private
     );
+    Const *estimated_filter_rows_constant = list_nth_node(
+        Const,
+        scan->custom_private,
+        2
+    );
+    Const *estimated_relation_rows_constant = list_nth_node(
+        Const,
+        scan->custom_private,
+        3
+    );
+    Const *estimated_filter_cost_constant = list_nth_node(
+        Const,
+        scan->custom_private,
+        4
+    );
     (void) flags;
     planner_state->explain_only = (flags & EXEC_FLAG_EXPLAIN_ONLY) != 0;
     planner_state->index_oid = DatumGetObjectId(
@@ -957,6 +1339,15 @@ ii42_begin_custom_scan(
     );
     planner_state->relation_oid = DatumGetObjectId(
         relation_oid_constant->constvalue
+    );
+    planner_state->estimated_filter_rows = DatumGetFloat8(
+        estimated_filter_rows_constant->constvalue
+    );
+    planner_state->estimated_relation_rows = DatumGetFloat8(
+        estimated_relation_rows_constant->constvalue
+    );
+    planner_state->estimated_filter_cost = DatumGetFloat8(
+        estimated_filter_cost_constant->constvalue
     );
     planner_state->query_expression = ExecInitExpr(
         linitial_node(Expr, scan->custom_exprs),
@@ -998,6 +1389,7 @@ ii42_begin_custom_scan(
         RelationGetDescr(state->ss.ss_currentRelation),
         table_slot_callbacks(state->ss.ss_currentRelation)
     );
+    planner_state->filter_qual = state->ss.ps.qual;
     if (!planner_state->explain_only)
     {
         ii42_planner_load_hits(planner_state);
@@ -1019,46 +1411,19 @@ ii42_custom_scan_next(ScanState *scan_state)
 {
     ii42_planner_state *state = (ii42_planner_state *) scan_state;
     TupleTableSlot *slot = scan_state->ss_ScanTupleSlot;
-    int relation_attribute_count =
-        RelationGetDescr(scan_state->ss_currentRelation)->natts;
 
     while (state->next_hit < state->hit_count)
     {
         uint64 hit = state->next_hit++;
 
-        ExecClearTuple(state->heap_slot);
-        if (!table_tuple_fetch_row_version(
-                scan_state->ss_currentRelation,
+        if (!ii42_planner_store_hit(
+                state,
                 &state->tids[hit],
-                scan_state->ps.state->es_snapshot,
-                state->heap_slot
+                state->scores[hit]
             ))
         {
             continue;
         }
-        slot_getallattrs(state->heap_slot);
-        ExecClearTuple(slot);
-        for (int attribute = 0;
-             attribute < relation_attribute_count;
-             attribute++)
-        {
-            slot->tts_values[attribute] =
-                state->heap_slot->tts_values[attribute];
-            slot->tts_isnull[attribute] =
-                state->heap_slot->tts_isnull[attribute];
-        }
-        slot->tts_values[relation_attribute_count] =
-            ItemPointerGetDatum(&state->tids[hit]);
-        slot->tts_isnull[relation_attribute_count] = false;
-        slot->tts_values[relation_attribute_count + 1] =
-            ObjectIdGetDatum(state->heap_slot->tts_tableOid);
-        slot->tts_isnull[relation_attribute_count + 1] = false;
-        slot->tts_values[relation_attribute_count + 2] =
-            Float4GetDatum(state->scores[hit]);
-        slot->tts_isnull[relation_attribute_count + 2] = false;
-        slot->tts_tid = state->heap_slot->tts_tid;
-        slot->tts_tableOid = state->heap_slot->tts_tableOid;
-        ExecStoreVirtualTuple(slot);
         return slot;
     }
     return ExecClearTuple(slot);
@@ -1146,6 +1511,19 @@ ii42_explain_custom_scan(
         planner_state->filter_plan != NULL,
         explain_state
     );
+    ExplainPropertyBool(
+        "Candidate First Eligible",
+        planner_state->filter_plan != NULL &&
+            isfinite(planner_state->estimated_filter_rows) &&
+            isfinite(planner_state->estimated_relation_rows) &&
+            planner_state->estimated_filter_rows >
+                II42_PLANNER_RANK_FIRST_MIN_FILTER_ROWS &&
+            isfinite(planner_state->estimated_filter_cost) &&
+            planner_state->estimated_filter_cost >
+                II42_PLANNER_RANK_FIRST_MIN_FILTER_COST &&
+            planner_state->estimated_relation_rows > 0.0,
+        explain_state
+    );
     if (explain_state->analyze)
     {
         ExplainPropertyUInteger(
@@ -1158,6 +1536,34 @@ ii42_explain_custom_scan(
             "Ranked Hits",
             NULL,
             planner_state->hit_count,
+            explain_state
+        );
+        ExplainPropertyUInteger(
+            "Candidate Prefix Probes",
+            NULL,
+            planner_state->rank_first_attempted ? 1 : 0,
+            explain_state
+        );
+        ExplainPropertyUInteger(
+            "Candidate Prefix Documents",
+            NULL,
+            planner_state->rank_first_candidate_count,
+            explain_state
+        );
+        ExplainPropertyUInteger(
+            "Candidate Prefix Matches",
+            NULL,
+            planner_state->rank_first_match_count,
+            explain_state
+        );
+        ExplainPropertyBool(
+            "Candidate Prefix Complete",
+            planner_state->rank_first_used,
+            explain_state
+        );
+        ExplainPropertyBool(
+            "Candidate Prefix Fallback",
+            planner_state->rank_first_fallback,
             explain_state
         );
     }

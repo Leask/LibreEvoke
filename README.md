@@ -302,7 +302,9 @@ DROP INDEX docs_body_idx;
 
 - The planner-native semantic path accepts one base table, ordinary `WHERE`
   predicates, descending rank, and a bounded `LIMIT`. Joins, RLS, row locking,
-  secondary ordering, and partitioned-parent global ranking fail closed.
+  secondary ordering, and partitioned-parent global ranking fail closed. Broad
+  filters may use one bounded rank-first request with PostgreSQL predicate
+  recheck and a complete-subset fallback.
 - `ii42_query(...)` supports structured
   `eq`/`in`/`overlap`/`ilike`/`ilike_any`/`range` predicates for explicit
   subset top-k. Statement-local `tid[]` remains a low-level exact-set route.

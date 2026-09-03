@@ -5,8 +5,10 @@ should express metadata predicates as ordinary PostgreSQL `WHERE` clauses and
 use the two- or four-argument scalar `ii42_query(...)` overload as the
 descending search marker. PostgreSQL owns SQL types, permissions, MVCC,
 metadata indexes, and predicate evaluation. One II42 `CustomScan` encodes the
-query once and computes exact top-k inside the visible predicate subset through
-the existing unified root and scorer.
+query once and either scores the complete visible predicate subset or uses one
+bounded rank-first request under the normal approximate accelerator contract.
+Both routes evaluate returned rows with the original PostgreSQL predicate and
+the same statement snapshot.
 
 This is a query-surface change only. It does not create another index, worker,
 publication artifact, or lifecycle.
@@ -72,8 +74,10 @@ ORDER BY score DESC
 LIMIT $4;
 ```
 
-The result is top-k inside the filtered relation snapshot. It is not global
-top-k followed by application filtering.
+The result contains only rows in the filtered relation snapshot. A selective
+filter uses subset top-k. A broad filter may use one bounded rank-first request
+and falls back to complete subset scoring if it cannot fill the requested
+limit.
 
 ## Field-Aware Query
 
@@ -154,8 +158,10 @@ ranking across partitions is required.
 Before migration, Commons should verify each production query family with:
 
 1. `EXPLAIN (ANALYZE, BUFFERS)` showing `Custom Scan (II42 Search)`.
-2. Exact TID equality against the equivalent explicit-hit
-   `ii42_query(..., k)` or filtered overload oracle.
+2. Exact TID equality against the equivalent explicit-hit route when EXPLAIN
+   reports no completed candidate prefix; completed rank-first routes instead
+   require a full `LIMIT`, deterministic repeated output, and zero predicate
+   violations under the same statement snapshot.
 3. Zero predicate violations under the same statement snapshot.
 4. Existing unfiltered, selective-filter, and broad-filter latency floors.
 5. Cancellation recovery and bounded concurrent-query RSS.
