@@ -10,7 +10,11 @@
 #include "utils/builtins.h"
 #include "utils/guc.h"
 #include "utils/timestamp.h"
+#if PG_VERSION_NUM >= 180000
 #include "utils/wait_classes.h"
+#else
+#include "utils/wait_event.h"
+#endif
 
 #include "ii42_am_test_support.h"
 

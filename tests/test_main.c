@@ -8278,6 +8278,8 @@ test_segment_read_view_matches_expanded_index(void)
         expected_scores,
         expanded.num_docs
     );
+    free(folded_scores);
+    folded_scores = NULL;
 
     dual_fold_tail_directory.vocab_size = directory.vocab_size;
     dual_fold_tail_directory.extent_count =
@@ -19814,6 +19816,7 @@ test_semantic_accelerator_roundtrip_and_search(void)
             restored_result.scores[rank] - result.scores[rank]
         ) < 1e-6f);
     }
+    ii42_topk_result_free(&restored_result);
     {
         ii42_semantic_accelerator_options block_options = options;
 

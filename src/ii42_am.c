@@ -83,7 +83,6 @@
 #include "utils/timestamp.h"
 #include "utils/tuplesort.h"
 #include "utils/typcache.h"
-#include "utils/wait_classes.h"
 
 #include "common/cryptohash.h"
 #include "common/sha2.h"
