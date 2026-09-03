@@ -125,9 +125,11 @@ jobs:
 
             - name: Run integration tests
               run: |
-                  sudo make install \
+                  sudo --preserve-env=PKG_CONFIG_PATH make install \
+                    II42_ENABLE_ONNXRUNTIME=1 \
                     PG_CONFIG=/usr/lib/postgresql/${{ matrix.pg_major }}/bin/pg_config
                   if ! make installcheck \
+                    II42_ENABLE_ONNXRUNTIME=1 \
                     PG_CONFIG=/usr/lib/postgresql/${{ matrix.pg_major }}/bin/pg_config; then
                       if [ -f regression.diffs ]; then
                           cat regression.diffs

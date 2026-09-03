@@ -166,3 +166,12 @@ def test_ci_installs_declared_python_test_dependencies() -> None:
         'python3-scipy',
     ):
         assert package in installer
+
+
+def test_ci_preserves_onnxruntime_discovery_during_install() -> None:
+    workflow = (
+        REPO_ROOT / '.github/workflows/ci.yml'
+    ).read_text(encoding='utf-8')
+
+    assert 'sudo --preserve-env=PKG_CONFIG_PATH make install' in workflow
+    assert workflow.count('II42_ENABLE_ONNXRUNTIME=1') >= 3

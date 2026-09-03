@@ -1472,6 +1472,7 @@ static void ii42_am_complete_catalog_reconcile(
     uint64 rows,
     uint64 duration_us
 );
+static uint64 ii42_am_elapsed_us(TimestampTz started_at);
 static void ii42_am_release_catalog_reconcile(uint8 flag);
 static bool ii42_am_launch_background_maintenance(
     Oid db_oid,
@@ -1704,7 +1705,9 @@ ii42_am_checked_add_size(size_t a, size_t b, size_t *out)
     return true;
 }
 
-pg_noreturn static void
+static void ii42_am_oom(void) pg_attribute_noreturn();
+
+static void
 ii42_am_oom(void)
 {
     ereport(
@@ -44383,10 +44386,7 @@ ii42_am_select_auto_preload_index(Oid *index_oid_out, bool *busy_out)
             ii42_am_complete_catalog_reconcile(
                 II42_AM_WORK_HINT_PRELOAD,
                 reconcile_rows,
-                TimestampDifferenceMicroseconds(
-                    reconcile_started_at,
-                    GetCurrentTimestamp()
-                )
+                ii42_am_elapsed_us(reconcile_started_at)
             );
             reconcile_completed = true;
         }
@@ -44567,10 +44567,7 @@ ii42_am_select_maintenance_index(
             ii42_am_complete_catalog_reconcile(
                 II42_AM_WORK_HINT_MAINTENANCE,
                 reconcile_rows,
-                TimestampDifferenceMicroseconds(
-                    reconcile_started_at,
-                    GetCurrentTimestamp()
-                )
+                ii42_am_elapsed_us(reconcile_started_at)
             );
             reconcile_completed = true;
         }
