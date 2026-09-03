@@ -1,3 +1,5 @@
+#define _POSIX_C_SOURCE 200809L
+
 #include "ii42_semantic_bmp.h"
 
 #include <float.h>
