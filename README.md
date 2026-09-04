@@ -114,8 +114,8 @@ Release packages ship the digest-locked P2.2 ABI-v2 successor to the P2.1
 milestone as their default checkout. It uses the same 30.3M-parameter Granite
 sparse route and is lifecycle-qualified for full-text document and query
 encoding. Its lexical vocabulary and calibration are frozen from NFCorpus, so
-deployments may override it with their own qualified checkout. The first-release
-prerelease model report separates this current package contract from the frozen
+deployments may override it with their own qualified checkout. The Beta 1
+model report separates this current package contract from the frozen
 P2.1 BEIR15/MTEB10 single-index evidence and documents the known limitations:
 [English](docs/model-technical-report.md) and
 [Traditional Chinese](docs/model-technical-report-zh.md).
@@ -327,6 +327,8 @@ DROP INDEX docs_body_idx;
 
 - [Getting started](docs/getting-started.md)
 - [Documentation map](docs/README.md)
+- [System technical report](docs/system-technical-report.md)
+  ([繁體中文](docs/system-technical-report-zh.md))
 - [Architecture](docs/architecture-and-design.md)
 - [Convergent segmented index](docs/convergent-segmented-index.md)
 - [API reference](docs/api-reference.md)
@@ -339,10 +341,11 @@ DROP INDEX docs_body_idx;
 - [Testing](docs/testing-and-validation.md)
 - [Contributing](CONTRIBUTING.md)
 
-Research reports, performance reports, and the technical report are preserved
-as evidence archives. Their conclusions are not refreshed in this documentation
-pass; new product claims require a deliberately designed, reproducible
-experiment and current data.
+The system and model technical reports describe the Beta 1 architecture
+and distinguish current contracts from versioned experimental evidence.
+Earlier research, performance, and lexical technical reports remain preserved
+as evidence archives. New performance claims require reproducible experiments
+and current data, not a documentation-only refresh.
 
 ## License
 

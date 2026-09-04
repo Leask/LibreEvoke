@@ -26,9 +26,12 @@ postings without creating a second index or mutation lifecycle.
 
 ## Understand
 
+- [System technical report](system-technical-report.md)
+  ([Traditional Chinese](system-technical-report-zh.md)): overall Beta 1
+  design, COW storage, model integration, accelerators, lifecycle, and evidence.
 - [Model technical report](model-technical-report.md)
-  ([Traditional Chinese](model-technical-report-zh.md)): first official model
-  prerelease, current package identity, frozen evaluation evidence, and limits.
+  ([Traditional Chinese](model-technical-report-zh.md)): Beta 1 model design,
+  current package identity, frozen evaluation evidence, and limits.
 - [Architecture](architecture-and-design.md): product boundaries, storage,
   query, mutation, maintenance, and process ownership.
 - [Convergent segmented index](convergent-segmented-index.md): current product
@@ -87,7 +90,7 @@ postings without creating a second index or mutation lifecycle.
 - [Performance archive](performance/README.md)
 - [Competitive analyses](analysis/README.md)
 - [Closed engineering plans](archive/engineering/README.md)
-- [Technical report](technical-report.md)
+- [Lexical foundation technical report](technical-report.md)
 - [Project narrative](blog.md)
 
 These are evidence surfaces, not substitutes for the current API and

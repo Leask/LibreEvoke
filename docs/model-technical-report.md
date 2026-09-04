@@ -1,8 +1,8 @@
-# II-42 Model Technical Report: First Official Release (Prerelease)
+# II-42 Model Technical Report (Beta 1)
 
 - Report edition: 2026-09-03
 - Evaluation snapshot: 2026-07-15
-- Status: Prerelease of the first official II-42 model release
+- Status: Beta 1
 - Current package contract: II-42 v0.2.5 / P2.2 / ABI-v2
 - Evaluation form: Native single unified posting index
 - Comparisons: BM25 and PPLX dense (VectorChord)
@@ -11,7 +11,7 @@
 
 ## Executive Summary
 
-II-42's first official model release builds on the P2.1 learned sparse
+II-42 Model Beta 1 builds on the P2.1 learned sparse
 retrieval route and its packaged P2.2 successor.
 It does not combine BM25 and ANN results through RRF or late fusion. Instead,
 an approximately 30.3M-parameter sparse encoder generates semantic postings,
@@ -45,9 +45,9 @@ strong candidate generator for RAG first-stage retrieval. Building on this
 recall foundation, the next quality direction is to improve NDCG, MAP, and MRR
 toward dense-level head ranking.
 
-This is the technical report for the first official model release, currently
-in prerelease. It documents the model design, measured retrieval quality, and
-evaluation scope. The P2.1 matrices provide the model family's frozen quality
+This technical report describes II-42 Model Beta 1. It documents the model
+design, measured retrieval quality, and evaluation scope. The P2.1 matrices
+provide the model family's frozen quality
 and latency baseline; current-P2.2 full-matrix evaluation and workload-specific
 performance targets are follow-up directions. Detailed work is maintained in
 [Model Planning](model-planning.md).
@@ -88,11 +88,11 @@ artifacts retain full floating-point precision.
 
 ### 1.3 Release Identity and Evidence Boundary
 
-The first official model release retains its P2.2 engineering identity and
+Beta 1 retains its P2.2 engineering identity and
 extension version v0.2.5. The current package is bound by
 [the model lock](../packaging/milestone-model.json):
 
-| Item | Current prerelease contract |
+| Item | Beta 1 package contract |
 | --- | --- |
 | Bundle | `ii42-p2.2-nfcorpus-v2` |
 | Model ID | `ii42_p2_p22_nfcorpus_v2_smoke` |
@@ -647,7 +647,7 @@ maintained in [Model Planning](model-planning.md).
 
 ## 12. Conclusion
 
-II-42's first official model prerelease provides a native, single-index
+II-42 Model Beta 1 provides a native, single-index
 first-stage retriever. In the frozen P2.1 evaluations, an approximately
 30.3M-parameter CPU sparse encoder nearly preserves PPLX dense Recall@100
 across two complete engineering evaluation surfaces while achieving higher

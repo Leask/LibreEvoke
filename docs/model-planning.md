@@ -5,8 +5,8 @@ Status: active model follow-up plan subordinate to the
 
 Updated: 2026-09-03
 
-This document owns the detailed follow-up work removed from the first-release
-prerelease technical reports ([English](model-technical-report.md),
+This document owns the detailed follow-up work removed from the Beta 1 model
+technical reports ([English](model-technical-report.md),
 [Traditional Chinese](model-technical-report-zh.md)). The reports retain model
 design, frozen evaluation results, limitations, and broad future directions.
 This plan is neither a list of shipped improvements nor a new model release

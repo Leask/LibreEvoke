@@ -1,8 +1,8 @@
-# II-42 語義檢索模型：首個正式版本預發布技術報告
+# II-42 模型技術報告 (Beta 1)
 
 - 報告修訂日期：2026-09-03
 - 評估快照日期：2026-07-15
-- 狀態：II-42 首個正式模型版本的預發布稿
+- 狀態：Beta 1
 - 當前套件契約：II-42 v0.2.5 / P2.2 / ABI-v2
 - 評估形態：原生單一 unified posting index
 - 對照：BM25、PPLX dense（VectorChord）
@@ -11,7 +11,7 @@
 
 ## 摘要
 
-II-42 首個正式模型版本建立在 P2.1 learned sparse retrieval 路線及其
+II-42 模型 Beta 1 建立在 P2.1 learned sparse retrieval 路線及其
 套件化後繼版本 P2.2 之上。它不是把 BM25
 與 ANN 結果做 RRF 或後期 fusion，而是由一個約 30.3M 參數的 sparse
 encoder 生成語義 posting，並把 lexical posting 與 semantic posting
@@ -42,7 +42,7 @@ P2.1 已具備適用於 RAG first-stage retrieval 的強候選生成能力。以
 基礎為起點，下一步品質方向是提升 NDCG、MAP 與 MRR，向 dense 級頭部
 排序品質前進。
 
-這是首個正式模型版本的技術報告，目前處於預發布階段，記錄模型設計、
+本技術報告介紹 II-42 模型 Beta 1，記錄模型設計、
 已測得的檢索品質與評估範圍。P2.1 矩陣提供模型路線固定的品質與延遲基線；
 當前 P2.2 的全矩陣評估及面向工作負載的效能目標是後續方向。具體工作另存於
 [Model Planning](model-planning.md)。
@@ -75,10 +75,10 @@ Dense baseline 使用 PPLX 1024 維向量和 VectorChord 搜尋；矩陣測量�
 
 ### 1.3 發布身份與證據邊界
 
-首個正式模型版本保留 P2.2 工程識別與 extension 版本 v0.2.5。
+Beta 1 保留 P2.2 工程識別與 extension 版本 v0.2.5。
 當前套件由[模型鎖定檔](../packaging/milestone-model.json)綁定：
 
-| 項目 | 當前預發布契約 |
+| 項目 | Beta 1 套件契約 |
 | --- | --- |
 | Bundle | `ii42-p2.2-nfcorpus-v2` |
 | Model ID | `ii42_p2_p22_nfcorpus_v2_smoke` |
@@ -591,7 +591,7 @@ atoms 仍可能觸及大量 postings，因此 traversal 成本是擴展效能的
 
 ## 12. 結論
 
-II-42 首個正式模型預發布版本提供原生單索引的 first-stage retriever。
+II-42 模型 Beta 1 提供原生單索引的 first-stage retriever。
 在固定 P2.1 評估中，約 30.3M 參數 CPU sparse encoder 在兩個完整工程
 評估面上幾乎保留 PPLX dense 的 Recall@100，並取得更高 CUB@1000；
 相對 BM25 的品質改善也廣泛且一致。套件化後繼版本 P2.2 提供當前模型
