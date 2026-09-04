@@ -191,8 +191,8 @@ Current release line:
   - Docker image based on official `postgres:18`
 - validated artifact formats:
   - `.zip`
-  - a local PostgreSQL 18 container image; the planned publication target is
-    `ghcr.io/intelligent-internet/ii42`
+  - a PostgreSQL 18 Docker archive and the container image
+    `ghcr.io/intelligent-internet/ii-42`
 
 Automation model in this development repository:
 
@@ -203,8 +203,8 @@ Automation model in this development repository:
 - tag pushes or manual dispatches repeat the same release dry run
 - a successful release-branch dry run can sync the validated source tree to
   the public [Intelligent-Internet/II-42](https://github.com/Intelligent-Internet/II-42) repository
-- this repository does not currently publish GitHub Releases or container
-  images; public publication remains an external provisioning gate
+- this development repository does not publish release artifacts; the public
+  repository builds and publishes them using its separately maintained workflows
 
 Current workflows:
 
@@ -239,8 +239,21 @@ The current release practice is:
 3. Fast-forward or merge `main` into `release` and require CI plus the
    release-branch dry run to pass.
 4. Validate public-repository access and the sync enable variable before source
-   sync. Public package/container publication remains a separate provisioning
-   gate.
+   sync. Sync waits for successful CI and dry-run results for the same release
+   commit, then appends a public snapshot commit without rewriting history.
+5. Public `CI` validates the snapshot. `Prepare Release` tags the exact tested
+   version from `ii42.control` and dispatches public `Release`; it does not
+   automatically bump the catalog or rewrite existing tags. A changed release
+   requires a newly reviewed version, not reuse of an already published tag.
+6. Public `Release` repeats CI for the tag, builds PostgreSQL 17/18 Linux ZIPs
+   with the pinned ORT SDK and model, smoke-tests the PostgreSQL 18 Docker image,
+   and publishes ZIPs, the Docker archive, and checksums as GitHub Release assets.
+   The image is also pushed to `ghcr.io/intelligent-internet/ii-42`, tagged
+   `pg18-v<version>` and `pg18`. The current beta line is marked prerelease.
+
+The public workflow files are intentionally excluded from source sync. Changes
+to those files must be reviewed and committed in the public repository as well;
+copying the development dry-run workflows over them would disable publishing.
 
 Detailed benchmark evidence and release-readiness checks should link to
 [Performance and Benchmarks](docs/performance/README.md) and

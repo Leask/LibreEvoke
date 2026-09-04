@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import subprocess
+
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -81,6 +83,43 @@ def test_release_zip_checksum_is_portable() -> None:
     assert 'sha256sum "$zip_path"' not in script
     assert 'shasum -a 256 "$zip_path"' not in script
     assert 'zip -T "$zip_path"' in script
+
+
+def test_docker_build_contexts_include_the_ort_version_lock() -> None:
+    for relative in (
+        'packaging/docker/postgres18/Dockerfile',
+        'packaging/docker/runtime-gpu-aarch64/Dockerfile',
+    ):
+        dockerfile = (REPO_ROOT / relative).read_text(encoding='utf-8')
+        copy = 'COPY packaging/onnxruntime.version ./packaging/onnxruntime.version'
+        assert copy in dockerfile
+        first_build = dockerfile.index('make ', dockerfile.index('WORKDIR /src'))
+        assert dockerfile.index(copy) < first_build
+
+
+def test_release_workflow_checksums_resolve_from_dist(tmp_path: Path) -> None:
+    import hashlib
+
+    dist = tmp_path / 'dist'
+    dist.mkdir()
+    archive = dist / 'ii42-test.zip'
+    archive.write_bytes(b'checksum regression fixture')
+    checksum = archive.with_suffix('.zip.sha256')
+    checksum.write_text(
+        f'{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n',
+        encoding='utf-8',
+    )
+    workflow = (REPO_ROOT / '.github/workflows/release.yml').read_text(
+        encoding='utf-8'
+    )
+    expected = 'sha256sum -c "$(basename "${checksum}")"'
+    assert expected in workflow
+    # Run the same shell fragment with a basename-only release checksum.
+    subprocess.run(
+        ['bash', '-euc', f'checksum=dist/{checksum.name}\ncd dist\n{expected}'],
+        cwd=tmp_path,
+        check=True,
+    )
 
 
 def test_release_zip_preflights_archive_tools_before_compilation() -> None:

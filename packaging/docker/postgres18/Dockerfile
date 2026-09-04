@@ -30,6 +30,7 @@ WORKDIR /src
 COPY Makefile CMakeLists.txt ii42.control LICENSE README.md ./
 COPY src ./src
 COPY sql ./sql
+COPY packaging/onnxruntime.version ./packaging/onnxruntime.version
 COPY packaging/milestone-model.json ./packaging/milestone-model.json
 COPY packaging/MILESTONE-MODEL-NOTICE \
     ./packaging/MILESTONE-MODEL-NOTICE
@@ -72,7 +73,7 @@ ARG II42_MODEL_MANIFEST_SHA256
 LABEL org.opencontainers.image.title='ii42 PostgreSQL 18'
 LABEL org.opencontainers.image.description='PostgreSQL 18 image with ii42 preinstalled'
 LABEL org.opencontainers.image.version="${II42_VERSION}"
-LABEL org.opencontainers.image.source='https://github.com/Intelligent-Internet/II-42-dev'
+LABEL org.opencontainers.image.source='https://github.com/Intelligent-Internet/II-42'
 LABEL org.opencontainers.image.revision="${II42_GIT_COMMIT}"
 LABEL org.opencontainers.image.onnxruntime.version="${ONNXRUNTIME_VERSION}"
 LABEL io.ii42.git-tree-state="${II42_GIT_TREE_STATE}"

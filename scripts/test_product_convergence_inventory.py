@@ -1051,13 +1051,21 @@ def check_install_contract(errors: list[str]) -> None:
     if f'--version {CURRENT_VERSION}' not in readme:
         errors.append('README Docker build version does not match control')
 
-    sync_public = SYNC_PUBLIC_WORKFLOW_PATH.read_text(encoding='utf-8')
-    if 'PUBLIC_REPOSITORY: Intelligent-Internet/II-42\n' not in sync_public:
-        errors.append('public repository sync targets the wrong repository')
-    if "vars.PUBLIC_REPO_SYNC_ENABLED == 'true'" not in sync_public:
-        errors.append('public repository sync lacks an explicit enable gate')
-    if 'PUBLIC_REPO_SYNC_TOKEN' not in sync_public:
-        errors.append('public repository sync lacks an explicit token')
+    if SYNC_PUBLIC_WORKFLOW_PATH.is_file():
+        sync_public = SYNC_PUBLIC_WORKFLOW_PATH.read_text(encoding='utf-8')
+        if 'PUBLIC_REPOSITORY: Intelligent-Internet/II-42\n' not in sync_public:
+            errors.append('public repository sync targets the wrong repository')
+        if "vars.PUBLIC_REPO_SYNC_ENABLED == 'true'" not in sync_public:
+            errors.append('public repository sync lacks an explicit enable gate')
+        if 'PUBLIC_REPO_SYNC_TOKEN' not in sync_public:
+            errors.append('public repository sync lacks an explicit token')
+    else:
+        # The public snapshot keeps its own publishing workflows, not sync.
+        release = (REPO_ROOT / '.github/workflows/release.yml').read_text(
+            encoding='utf-8'
+        )
+        if 'publish-release:' not in release or 'gh release create' not in release:
+            errors.append('public repository lacks its release publisher')
 
 
 def check_active_scripts(errors: list[str]) -> None:
