@@ -202,7 +202,7 @@ Automation model in this development repository:
   18 Docker image as a dry run
 - tag pushes or manual dispatches repeat the same release dry run
 - a successful release-branch dry run can sync the validated source tree to
-  the planned public repository
+  the public [Intelligent-Internet/II-42](https://github.com/Intelligent-Internet/II-42) repository
 - this repository does not currently publish GitHub Releases or container
   images; public publication remains an external provisioning gate
 
@@ -222,10 +222,13 @@ Current workflows:
   - validates the same package and Docker surfaces before public sync
 - `Sync Public Repository`
   - runs only after a successful release-branch dry run and matching CI
-  - requires `Intelligent-Internet/ii42` and `PUBLIC_REPO_SYNC_TOKEN` to be
-    provisioned before it can publish the source tree
+  - targets `Intelligent-Internet/II-42` (renamed from `psql_bm25s`) and requires
+    `PUBLIC_REPO_SYNC_TOKEN` with write access to that repository
   - remains disabled unless the repository variable
     `PUBLIC_REPO_SYNC_ENABLED` is exactly `true`
+  - copies the source tree into public `main` as a normal new commit, keeping
+    public history and its existing `.github/workflows/`; development history
+    is not imported and the push is not forced
 
 The current release practice is:
 
@@ -235,8 +238,9 @@ The current release practice is:
    install SQL; it does not carry transitions between II-42 beta versions.
 3. Fast-forward or merge `main` into `release` and require CI plus the
    release-branch dry run to pass.
-4. Provision and validate the public repository before enabling source sync
-   or any public package/container publication.
+4. Validate public-repository access and the sync enable variable before source
+   sync. Public package/container publication remains a separate provisioning
+   gate.
 
 Detailed benchmark evidence and release-readiness checks should link to
 [Performance and Benchmarks](docs/performance/README.md) and

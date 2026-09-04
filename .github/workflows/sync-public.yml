@@ -16,7 +16,7 @@ on:
 
 env:
     FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-    PUBLIC_REPOSITORY: Intelligent-Internet/ii42
+    PUBLIC_REPOSITORY: Intelligent-Internet/II-42
     PUBLIC_BRANCH: main
 
 permissions:
