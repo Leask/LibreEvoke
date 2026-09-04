@@ -19,6 +19,7 @@ WORKDIR /src
 
 COPY Makefile CMakeLists.txt ii42.control LICENSE README.md ./
 COPY src ./src
+COPY packaging/onnxruntime.version ./packaging/onnxruntime.version
 
 RUN PKG_CONFIG_PATH=/usr/local/lib/pkgconfig \
         make runtime-server PG_CONFIG=/no/such/pg_config

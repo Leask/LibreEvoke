@@ -23,6 +23,10 @@ permissions:
     actions: read
     contents: read
 
+concurrency:
+    group: sync-public-main
+    cancel-in-progress: false
+
 jobs:
     sync-public-main:
         runs-on: ubuntu-24.04
@@ -62,27 +66,33 @@ jobs:
                       echo "version=${source_version}"
                   } >> "${GITHUB_OUTPUT}"
 
-            - name: Require matching dev CI success
-              if: github.event_name == 'workflow_run'
+            - name: Require matching dev validation success
               env:
                   GH_TOKEN: ${{ github.token }}
                   SOURCE_SHA: ${{ steps.source.outputs.sha }}
               run: |
-                  ci_conclusion="$(gh run list \
-                    --repo "${GITHUB_REPOSITORY}" \
-                    --workflow CI \
-                    --branch release \
-                    --commit "${SOURCE_SHA}" \
-                    --json conclusion,status \
-                    --jq '
-                      map(select(.status == "completed")) |
-                      map(.conclusion) |
-                      first // ""
-                    ')"
-                  if [ "${ci_conclusion}" != "success" ]; then
-                      echo "CI for ${SOURCE_SHA} is not successful: ${ci_conclusion}" >&2
-                      exit 1
-                  fi
+                  for workflow in CI 'Release Branch Dry Run'; do
+                      conclusion=''
+                      for attempt in $(seq 1 120); do
+                          state="$(gh run list \
+                            --repo "${GITHUB_REPOSITORY}" \
+                            --workflow "${workflow}" \
+                            --branch release \
+                            --commit "${SOURCE_SHA}" \
+                            --limit 1 --json conclusion,status \
+                            --jq '.[0] | if .status == "completed" then
+                              .conclusion else "pending" end')"
+                          if [ "${state}" != 'pending' ]; then
+                              conclusion="${state}"
+                              break
+                          fi
+                          sleep 10
+                      done
+                      if [ "${conclusion}" != 'success' ]; then
+                          echo "${workflow} for ${SOURCE_SHA}: ${conclusion:-timeout}" >&2
+                          exit 1
+                      fi
+                  done
 
             - name: Checkout public main
               uses: actions/checkout@v5
