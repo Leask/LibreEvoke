@@ -6,8 +6,8 @@ Status: active model follow-up plan subordinate to the
 Updated: 2026-09-03
 
 This document owns the detailed follow-up work removed from the Beta 1 model
-technical reports ([English](model-technical-report.md),
-[Traditional Chinese](model-technical-report-zh.md)). The reports retain model
+technical reports ([English](technical-report-ii42-model.md),
+[Traditional Chinese](technical-report-ii42-model-zh.md)). The reports retain model
 design, frozen evaluation results, limitations, and broad future directions.
 This plan is neither a list of shipped improvements nor a new model release
 contract. It does not authorize a model replacement, index rebuild, deployment,
@@ -64,6 +64,13 @@ I/O, and background publication before changing an algorithm.
 - Evaluate incremental improvements to existing compact posting layouts,
   block skipping/upper-bound pruning, locality, and artifact sharing or
   deduplication. Measure memory and disk as well as query latency.
+- One candidate is a derived term-local exact-bound directory under the existing
+  accelerator generation: merge signed bounds into global block order and
+  intersect allowed blocks before opening posting payloads. Validate it against
+  current packed-reference page reuse and forward-bound structures before
+  adding a new representation. Canonical postings remain score authority and
+  the existing exact path remains the fallback. This is a proposal, not shipped
+  functionality.
 - Treat impact quantization and semantic-support/budget changes as explicit
   quality/cost experiments. Compare with existing `f32`/`u8` and alpha modes;
   do not silently turn approximate profiles into generic defaults.

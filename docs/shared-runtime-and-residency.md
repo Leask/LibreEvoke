@@ -95,8 +95,9 @@ them.
 
 Service objects accept optional positive integer `weight` and `max_batch_size`
 fields. Weighting is a parallel slot-capacity hint, not a speed priority or a
-fixed dispatch ratio. A service with four runtime workers should normally use
-`weight=4`; without a `weight`, a remote service starts as one schedulable
+fixed dispatch ratio. `weight=4` is a starting window for a four-worker service,
+not a universal throughput optimum; network latency and batch size affect the
+useful outstanding window. Without a `weight`, a remote starts as one schedulable
 slot. `max_batch_size` is the service's per-request batch cap; without it the
 service uses `ii42.runtime_max_batch_size`. The builder forms variable-size
 batches so a smaller service remains eligible when larger lanes are busy. The
@@ -111,9 +112,10 @@ batches.
 Build-time batch completion is not FIFO-bound. Runtime batches carry an
 internal sequence; completed batches can retire from their runtime handle out of
 order and release scheduler capacity, while the builder writes semantic rows to
-the index only after all earlier sequences are available. A slow service can
-therefore delay only the document range it accepted, instead of holding the
-whole backend pipeline behind the oldest in-flight request.
+the index only after all earlier sequences are available. This avoids retaining
+completed runtime handles behind a slow request, but does not remove ordered
+publication: an earlier slow batch can still cause backpressure when the
+bounded reorder buffer fills.
 
 The remote list is failure-tolerant by design. An unreachable service, a
 service restarting while a request is in flight, or a service returning an
@@ -126,8 +128,8 @@ automatically. The local document runtime remains an equal candidate pool
 member. Explicit weights are only needed when an operator wants to cap or
 pre-size a service differently from the automatic exploration window. Actual
 routing can shift when a service proves faster, becomes slow, gets busy,
-restarts, or returns errors. Local CoreML also covers the case where no
-configured remote accepts a batch.
+restarts, or returns errors. The selected local runtime provider also covers
+the case where no configured remote accepts a batch.
 
 HTTP 503 from a runtime service is treated as backpressure, not as a service
 fault. The dispatcher records a short cooling interval and immediately tries
@@ -261,7 +263,7 @@ same rejected fold during the current postmaster lifetime; a new root or
 restart makes it eligible for one fresh admission attempt.
 
 On page-native v3 the function validates the checked root and publishes the
-compact TID-to-slot projection first. It then follows one of two branches:
+compact TID-to-slot projection first. Its warmup and serving decisions are:
 
 Document lengths and the compact TID lookup use stable relation keys and carry
 their serving authority in the shared payload. For an accelerator route they
@@ -361,7 +363,9 @@ reader-fence deferral likewise cannot block mutation convergence.
 Auto-preload continues warming the readable old baseline while active ingress
 exists; only a clean root whose replacement can publish immediately is handed
 to maintenance before warmup. Cold queries may pay page I/O, but no query
-backend constructs a shared projection or waits for replacement maintenance.
+backend constructs a shared projection or synchronously rebuilds a missing
+replacement. This does not eliminate short publication/reuse fences or shared
+CPU, memory-bandwidth, and I/O contention with background work.
 This remains one root lifecycle with reconstructible query projections, not a
 second mutation protocol.
 
@@ -369,9 +373,11 @@ Restart and standby replay reconstruct all warm state from relation pages.
 Standbys may warm replayed pages but perform no primary-side durable
 maintenance while in recovery.
 
-Every node serving semantic queries must install the same II-42 binary, ONNX
-Runtime, effective model checkout, and server configuration. Physical replicas
-receive relation WAL, not server-local model files.
+Every node serving semantic queries needs a compatible II-42 package, the
+pinned ONNX Runtime contract, and the same effective immutable model checkout.
+Verify installed binaries for each platform. Node-local provider and capacity
+settings may differ with hardware; the model/format contract must not.
+Physical replicas receive relation WAL, not server-local model files.
 
 ## Diagnostics
 

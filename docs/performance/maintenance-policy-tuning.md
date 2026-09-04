@@ -1,84 +1,67 @@
 # Maintenance Policy Tuning
 
-This page summarizes how deferred maintenance policies were tuned and
-what the current guidance actually means.
+This is current operational guidance. The archived sweeps linked below record
+older scheduler experiments; their threshold presets are not current
+reloptions or supported recommendation profiles.
 
-## What Was Benchmarked
+## Current Recommendations
 
-The project benchmarked:
+`ii42_index_policy_recommend(index, profile)` is advisory. It returns options;
+it does not alter an index or tune the scheduler automatically. The implementation
+is [`ii42_am_get_policy_recommendation`](../../src/ii42_am_options.c).
 
-- small mixed churn
-- heavy mixed churn
-- heavy insert skew
-- heavy update skew
-- heavy delete skew
-- longer-run mixed churn
-- production-shaped trace profiles
-- staged same-index writer concurrency and semantic fairness coverage
+| Index mode | Accepted profile | Recommended consistency |
+| --- | --- | --- |
+| BM25 | omitted, `balanced`, `query_first` | `realtime` |
+| BM25 | `write_tolerant_query_first`, `write_first` | `eventual` |
+| SAE | omitted or any of the above names | `eventual`, reported as `balanced` |
 
-## Current Guidance
+The old `small_mixed_churn`, `heavy_mixed_churn`, `heavy_insert_skew`, and
+`longrun_mixed_churn` labels identify experiments, not current SQL profiles.
+See [Index Policy](../index-policy.md) for visibility and
+[Index Parameters](../index-parameters.md) for supported options.
 
-The current recommendation helper exposes:
+## Scheduling And Serving
 
-- `query_first`
-- `balanced`
-- `small_mixed_churn`
-- `heavy_mixed_churn`
-- `heavy_insert_skew`
-- `longrun_mixed_churn`
-- `write_tolerant_query_first`
+Normal defaults are one maintenance worker, a `60s` maintenance discovery
+interval, and a `1h` low-debt maintenance interval. The separate preload probe
+interval is `1s`. These are scheduling controls, not query deadlines or serving
+artifact TTLs. Low-volume debt can converge periodically without crossing an
+emergency threshold; hard pressure and missing artifacts remain actionable.
+Compatible serving baselines have no maximum age and remain available while
+replacement work proceeds. Do not trigger `REINDEX` simply because delta exists.
 
-Current benchmark-backed presets:
-
-| Profile | Suggested setting |
-| --- | --- |
-| `query_first` | eager exact maintenance |
-| `balanced` | threshold `1000`, bytes `50000`, churn ratio `0.05` |
-| `heavy_insert_skew` | threshold `1000`, bytes `40000` |
-| `longrun_mixed_churn` | threshold `1000`, bytes `50000`, churn ratio `0.09` |
+Set `ii42.maintenance_worker_limit` and memory budgets from measured CPU,
+memory, and I/O headroom. Increasing background parallelism can hurt foreground
+latency even when readers do not wait for a build lock. Compare warm-query
+latency, root/accelerator identities, completed work, bytes rewritten, and
+private/shared memory across read-only and mixed-read/write runs.
 
 ## Worker Isolation
 
-Background maintenance is independent of foreground query execution, but it
-still shares host CPU, memory bandwidth, and storage I/O. Size
-`ii42.maintenance_worker_limit` and the maintenance memory budget from measured
-headroom rather than assuming that background work has no resource cost.
+Workers discover candidates under short catalog snapshots, reserve maintenance
+ownership, and release discovery state before long work. Structural maintenance
+reuses persisted postings; it does not re-encode unchanged source documents.
+Semantic completion uses bounded document batches. Accelerator scope capture
+reads included heap values under short MVCC snapshots of at most 256 root
+documents, including safe TOAST access.
 
-Each worker discovers candidates under a short catalog snapshot, reserves one
-index with a session-level maintenance lock, commits the discovery transaction,
-and executes each bounded action in a new transaction. A worker may drain a
-capped batch of proactive preload roots; ordinary maintenance still selects one
-root per service cycle. Relation-sized preload,
-semantic-accelerator publication, fold, compaction, and reclamation work does
-not retain an MVCC snapshot and therefore does not hold back database-wide
-VACUUM. Eventual semantic completion uses an MVCC snapshot only while encoding
-one bounded completion batch, then releases it before another worker action can
-be selected.
+Long accelerator preparation is separate from checked publication. It does not
+hold a query-blocking relation fence for the entire build. Short publication
+and reader-safe page-reuse fences still exist, and a single admitted action can
+take longer than the scheduler's between-action time budget. For the precise
+lock, snapshot, retry, and reclamation boundaries, use
+[Maintenance Lifecycle](../maintenance-lifecycle.md).
 
-The per-index maintenance lock serializes root publication without taking a
-query-blocking relation fence for the complete build. The long immutable COW
-closure is prepared first; only the final root swap is published under the
-relation fence.
+## Historical Evidence
 
-## Important Caveat
+These experiments informed earlier policy choices. Preserve their dates,
+source versions, workloads, and limitations rather than applying their presets
+to the current engine:
 
-These are benchmark-backed local recommendations, not universal best
-settings.
-
-The policy studies showed:
-
-- `query_first` is the clearest stable recommendation
-- deferred winners are workload-sensitive
-- heavier and more production-like churn traces do not justify a single
-  universal deferred preset
-
-So the recommendation helper is intentionally advisory, not automatic.
-
-Supporting archived material is stored in:
-
-- [`reports/maintenance-policy-sweep.md`](reports/maintenance-policy-sweep.md)
-- [`reports/maintenance-policy-matrix.md`](reports/maintenance-policy-matrix.md)
-- [`reports/maintenance-policy-repeatability.md`](reports/maintenance-policy-repeatability.md)
-- [`reports/maintenance-longrun-benchmark.md`](reports/maintenance-longrun-benchmark.md)
-- [`reports/maintenance-trace-profiles.md`](reports/maintenance-trace-profiles.md)
-- [`data/diagnostics/`](data/diagnostics/)
+- [Policy sweep](reports/maintenance-policy-sweep.md)
+- [Policy matrix](reports/maintenance-policy-matrix.md)
+- [Repeatability](reports/maintenance-policy-repeatability.md)
+- [Long-run benchmark](reports/maintenance-longrun-benchmark.md)
+- [Production-shaped traces](reports/maintenance-trace-profiles.md)
+- [Raw diagnostics](data/diagnostics/)

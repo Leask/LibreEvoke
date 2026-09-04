@@ -5,6 +5,24 @@
 > and the shared maintenance service became the canonical v3 product path.
 > Current validation is owned by `scripts/run_product_maturity_suite.py`.
 
+## Archive Guide
+
+The lasting design decision is query-first serving with asynchronous
+convergence, not the particular query-triggered worker or maintenance GUCs
+described in this milestone. Preserve the [functional validation](#functional-validation),
+[backfill benchmark](#backfill-benchmark), and
+[clean retrieval benchmark](#clean-retrieval-benchmark) as historical evidence;
+they are not current-release performance claims.
+
+The implemented successor is documented in
+[Convergent Segmented Index](../../convergent-segmented-index.md) and
+[Maintenance lifecycle](../../maintenance-lifecycle.md). Current compatible
+accelerator baselines can outlive delta indefinitely; periodic maintenance is
+not a serving-artifact expiry policy. See the [archive index](README.md) for
+related closed records.
+
+## Historical Milestone
+
 This report records the local validation for the self-triggered background
 maintenance milestone on the `codex/query-first-eventual-maintenance` branch.
 

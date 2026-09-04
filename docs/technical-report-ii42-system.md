@@ -4,7 +4,7 @@
 
 **Edition:** 2026-09-03. **Implementation baseline:** `9a658b63`, extension `0.2.5`, page-native v3, packaged P2.2 model.
 
-[繁體中文版](system-technical-report-zh.md)
+[繁體中文版](technical-report-ii42-system-zh.md)
 
 ### Abstract
 
@@ -18,7 +18,7 @@ This report presents the architecture, scoring model, storage protocol, executio
 
 ## 1. Scope, Lineage, and Contributions
 
-The original [lexical technical report](technical-report.md) records the BM25 foundation and earlier mutable-index engineering. The separate [model technical report](model-technical-report.md) documents model compilation, calibration, and detailed quality results. This new report connects those subjects to the current II-42 system; it replaces neither document.
+The original [lexical technical report](technical-report-psql_bm25s.md) records the BM25 foundation and earlier mutable-index engineering. The separate [model technical report](technical-report-ii42-model.md) documents model compilation, calibration, and detailed quality results. This new report connects those subjects to the current II-42 system; it replaces neither document.
 
 The BM25 foundation draws on eager sparse scoring: repeated query-time work can be reduced by preparing term contributions and using sparse accumulation. [BM25S](https://arxiv.org/abs/2407.03618) develops this approach for Python sparse matrices. A transactional PostgreSQL engine faces additional requirements: corpus statistics change, tuple versions disappear, writes race with readers, and an index must survive crash recovery. II-42 therefore treats precomputation as a reusable representation of evidence, not as a permanently frozen corpus matrix.
 
@@ -170,6 +170,8 @@ The packaged model is bound by [the model lock](../packaging/milestone-model.jso
 | Manifest SHA-256 | `419e3521eff91bdca149d7014dc71a5cd9538d6904854849056f4f327dd30364` |
 | ONNX Runtime | `1.29.0` |
 
+The identical frozen checkout is available as [II-42 Model (Beta 1)](https://huggingface.co/Intelligent-Internet/II-42-Model-Beta-1). The [download guide](examples/semantic-model-checkout.md#download-the-default-model) pins its revision and archive checksum; distribution does not change the model or the historical evaluation identity.
+
 The upstream checkpoint is `ibm-granite/granite-embedding-30m-sparse`, revision `ad82b1fd09541c998c8d45045d601c51fdb8a9b7`. Its approximately 30.3M parameters provide a compact sparse retrieval foundation. The upstream model family and training approach are described in [Granite Embedding Models](https://arxiv.org/abs/2502.20204). II-42's local work concerns compilation, calibration, publication, and systems integration; these should not be confused with training the foundation from scratch.
 
 P2.2 uses deterministic ABI-v2 windows for full-text query and document compilation. The packaged lexical vocabulary and calibration are frozen from NFCorpus. This extends the engineering text path beyond the historical P2.1 single-sequence evaluation, but does not itself establish new long-document or cross-domain benchmark results.
@@ -199,7 +201,7 @@ The compiler/runtime contract binds the interpretation of atom IDs and values. A
 
 ### 4.2 Runtime Ownership and Optional Remote Encoding
 
-Model sessions belong to shared runtime workers, not to every SQL backend. Backends submit bounded requests and receive sparse results. SAE requires the configured shared runtime; it does not silently fall back to a private per-backend model. A reserved local query lane protects query encoding admission from document batches.
+Model sessions belong to shared runtime workers, not to every SQL backend or a shared ONNX session in the arena. Backends submit bounded requests and receive sparse results. SAE requires the configured shared runtime; it does not silently fall back to a private per-backend model. With query-lane reservation enabled and at least two healthy local workers, a reserved lane protects query encoding admission from document batches.
 
 Optional remote runtime services add **document encoding capacity** for builds and maintenance. They do not own PostgreSQL pages, execute database queries, or replace the local query lane. The dispatcher considers outstanding requests, service batch limits, observed latency, and backoff. Out-of-order batch completion can release runtime slots while publication preserves document ordering.
 
@@ -217,7 +219,7 @@ The frozen P2.1 experiment separates representation learning from lightweight re
 
 Support membership remains fixed at query top-50 and document top-192 before the publication policy. The historical b1.125 policy allocates semantic postings relative to lexical posting count; it is not the current per-field alpha-mass option. Query-local RMS calibration then aligns lexical and semantic activation scales without inference-time qrels. This provides a small, inspectable adaptation surface instead of introducing another large model into the serving stack.
 
-The upstream foundation uses both public and non-public training material. Reproducibility here covers the fixed checkpoint and the downstream compiler/evaluation pipeline. Current P2.2 identity and historical P2.1 measurements remain separate; full training objectives, selection caveats, and artifact references are in the [model report](model-technical-report.md).
+The upstream foundation uses both public and non-public training material. Reproducibility here covers the fixed checkpoint and the downstream compiler/evaluation pipeline. Current P2.2 identity and historical P2.1 measurements remain separate; full training objectives, selection caveats, and artifact references are in the [model report](technical-report-ii42-model.md).
 
 ## 5. Physical Index and Copy-on-Write
 
@@ -281,16 +283,16 @@ COW construction is preparation, not publication. The publisher validates the st
                                                   retire / reclaim safely
 ```
 
-Reclamation is a separate lifecycle. Superseded objects are not immediately reusable while a reader can still reference them. Once retirement conditions and the reader fence permit, bounded work returns pages to reusable storage. Failed preparations also need cleanup. This avoids turning every COW update into permanent disk growth. Object identity and document incarnation checks remain necessary when pages or slots are reused.
+Reclamation is a separate phase within the same relation lifecycle. Superseded objects are not immediately reusable while a reader can still reference them. Once retirement conditions and the reader fence permit, bounded work returns pages to reusable storage. Conditional fence acquisition yields to existing readers, but a successfully held fence can briefly delay new readers; direct reused-page writes remain protected through publication. Failed preparations also need cleanup. Object identity and document incarnation checks remain necessary when pages or slots are reused.
 
 ## 6. Mutation, Sealing, and Convergence
 
 ### 6.1 Initial Build and Publication
 
-An initial build scans the table snapshot, assigns document identities, and compiles lexical evidence. SAE builds additionally encode documents through bounded runtime batches. The builder emits canonical posting objects and COW metadata, validates their closure, and publishes the checked root. The same representation is the target of `REINDEX`; a healthy current-format index does not need a corpus rebuild merely to refresh a compatible derived accelerator.
+An initial build follows PostgreSQL's `table_index_build_scan` visibility protocol, assigns document identities, and compiles lexical evidence. SAE builds additionally encode documents through bounded runtime batches. The builder emits canonical posting objects and COW metadata, validates their closure, and publishes the checked root. The same representation is the target of `REINDEX`; a healthy current-format index does not need a corpus rebuild merely to refresh a compatible derived accelerator.
 
 ```text
-  table snapshot -> heap scan -> lexical compilation
+  PostgreSQL build protocol -> heap scan -> lexical compilation
                          |
                          +-> SAE document batches -> model runtime
                          |                              |
@@ -320,15 +322,15 @@ For an SAE index, foreground DML records lexical changes and a pending semantic 
              |
              +--> commit / abort / savepoint / prepared transaction
              |
-       bounded semantic batch
+             +--> rotate / seal lexical evidence without waiting for model
              |
-       encode changed fields
-             |
-       revalidate version + contract
-             |
-       append completed semantic evidence
-             |
-       seal -> COW metadata -> fold / compact -> accelerator refresh
+             `--> bounded semantic batch -> encode changed fields
+                           |
+                 revalidate version + contract
+                           |
+                 append completion to linked L0 -> later seal
+
+  checked sealed state -> selected fold / compact / accelerator refresh
 ```
 
 Heap MVCC governs returned rows. Deleted or superseded tuple versions cannot be made visible by an old semantic score. Conversely, a compatible approximate baseline can omit a newly inserted or newly improved document until refresh. Exact row visibility and immediate completeness of semantic ranking are different guarantees. `REPEATABLE READ` preserves the PostgreSQL snapshot; it does not pin a historical ranking root across all statements.
@@ -394,7 +396,7 @@ The mismatch can persist after overfetch, especially if the scorer or candidate 
 
 II-42 builds same-root scope metadata from eligible `INCLUDE` columns. Supported planner predicates include direct conjunctions of equality, overlap, ranges, and admitted `ILIKE` shapes. Structured JSON filters can also reuse a compatible published scope baseline. Both recheck current-row membership and may omit post-baseline matches under the documented approximate contract.
 
-The fallback contracts are intentionally explicit. Planner-native execution can use complete visible TIDs when a scope-backed path is unavailable or unsuitable. Fully scope-backed structured requests can return fewer than k while converging instead of automatically materializing the complete matching universe. Other structured requests may attempt a bounded rank-prefix admission before using the resolver. Therefore neither “all filters are exact-current enumeration” nor “all filters avoid enumeration” describes the product. The complete overload-specific rules are in [Query Semantics](query-semantics.md).
+The fallback contracts are intentionally explicit. Planner-native execution can use complete visible TIDs when a scope-backed path is unavailable or unsuitable. Fully scope-backed structured requests can return fewer than k while converging instead of automatically materializing the complete matching universe. Other structured requests first probe SQL membership with a 65,536-match limit and an overflow witness. A complete probe supplies the TID set; overflow may admit a bounded global rank prefix before full SQL resolution. The match limit does not bound rows scanned or elapsed time. Therefore neither “all filters are exact-current enumeration” nor “all filters avoid enumeration” describes the product. The complete overload-specific rules are in [Query Semantics](query-semantics.md).
 
 ## 8. Persistent Semantic Query Accelerators
 
@@ -482,11 +484,11 @@ G_R=\frac{R_{P2.1}-R_{BM25}}{R_{dense}-R_{BM25}}.
 
 The main milestone is semantic candidate coverage close to the dense reference within one sparse posting index, with higher reported candidate upper bounds on these macro aggregates. Improving early ranking remains a clear direction: NDCG@10 is below the dense reference even where Recall@100 is close.
 
-These results use the historical P2.1 support, calibration, publication budget, and text limits. They are not a P2.2 full-text/U8/alpha-0.50 benchmark. Thirteen BEIR dense rows were reused from earlier VectorChord results and two were freshly collected; dense query-encoder latency is not included as a comparable end-to-end cost. Some calibration/policy selection used BEIR evidence, so this is not an entirely untouched zero-shot evaluation. The [model report](model-technical-report.md) supplies per-dataset values, methodology, and artifact links.
+These results use the historical P2.1 support, calibration, publication budget, and text limits. They are not a P2.2 full-text/U8/alpha-0.50 benchmark. Thirteen BEIR dense rows were reused from earlier VectorChord results and two were freshly collected; dense query-encoder latency is not included as a comparable end-to-end cost. Some calibration/policy selection used BEIR evidence, so this is not an entirely untouched zero-shot evaluation. The [model report](technical-report-ii42-model.md) supplies per-dataset values, methodology, and artifact links.
 
 ### 9.4 Derived-Executor Evidence and Rejected Shortcuts
 
-The [accelerator execution record](performance/semantic-accelerator-bounded-execution.md) separates prototype and installed-binary evidence. Its policy-3 Shadow ArXiv deployment comparison records:
+The [accelerator execution record](performance/reports/semantic-accelerator-bounded-execution.md) separates prototype and installed-binary evidence. Its policy-3 Shadow ArXiv deployment comparison records:
 
 | Fixed surface | Exact p50/p95 ms | Derived p50/p95 ms | Mean/minimum O@100 |
 | --- | ---: | ---: | ---: |
@@ -552,11 +554,11 @@ For code-oriented review, start with the following map:
 
 | Area | Primary references |
 | --- | --- |
-| Lineage and model results | [Lexical report](technical-report.md), [model report](model-technical-report.md) |
+| Lineage and model results | [Lexical report](technical-report-psql_bm25s.md), [model report](technical-report-ii42-model.md) |
 | Index layout and COW | [Storage design](convergent-segmented-index.md), [term COW header](../src/ii42_term_cow.h), [segment pages](../src/ii42_segment_pages.c) |
 | Query and filters | [Query contract](query-semantics.md), [page query](../src/ii42_page_query.c), [scope](../src/ii42_scope.c), [filter](../src/ii42_filter.c) |
 | Model execution | [P2 runtime](../src/ii42_p2_runtime.c), [runtime contract](shared-runtime-and-residency.md), [model lock](../packaging/milestone-model.json) |
-| Acceleration | [Builder](../src/ii42_am_accelerator.c), [directory](../src/ii42_semantic_accelerator_directory.c), [forward format](../src/ii42_semantic_forward.c), [execution evidence](performance/semantic-accelerator-bounded-execution.md) |
+| Acceleration | [Builder](../src/ii42_am_accelerator.c), [directory](../src/ii42_semantic_accelerator_directory.c), [forward format](../src/ii42_semantic_forward.c), [execution evidence](performance/reports/semantic-accelerator-bounded-execution.md) |
 | Concurrency and qualification | [Lifecycle](maintenance-lifecycle.md), [scheduler](../src/ii42_am_scheduler.c), [validation](testing-and-validation.md) |
 
 External foundations: [BM25S](https://arxiv.org/abs/2407.03618), [Granite Embedding Models](https://arxiv.org/abs/2502.20204), and the PostgreSQL [index access-method](https://www.postgresql.org/docs/18/indexam.html) and [extension WAL](https://www.postgresql.org/docs/18/wal-for-extensions.html) documentation. External work is credited for its own contributions; the II-42 performance figures above come from the linked repository evidence, not from those papers.

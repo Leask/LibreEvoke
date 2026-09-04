@@ -1,10 +1,10 @@
-# Building `ii42` with an Engineering Harness
+# Building `psql_bm25s` with an Engineering Harness
 
-> **Frozen project narrative.** This article records an earlier BM25-focused
+> **Historical project narrative.** This article records an earlier BM25-focused
 > phase and its dated performance evidence. Its APIs, architecture language,
 > and benchmark claims are not the current product contract. Start with the
-> [documentation map](README.md), [architecture](architecture-and-design.md),
-> and [testing contract](testing-and-validation.md).
+> [documentation map](../../README.md), [architecture](../../architecture-and-design.md),
+> and [testing contract](../../testing-and-validation.md).
 
 This is not the formal technical report. It is the project story:
 why `ii42` exists, how it evolved, and how we used an AI coding
@@ -12,12 +12,12 @@ agent together with a performance-first engineering loop to push it
 into a shape that is actually useful for AI knowledge bases and RAG
 systems.
 
-<img width="360" height="360" alt="II-42 logo" src="logo.png" />
+<img width="360" height="360" alt="II-42 logo" src="../../logo.png" />
 
 If you want the formal material, start with the
-[technical report](technical-report.md), the
-[architecture and design notes](architecture-and-design.md), and the
-[performance benchmark reference](performance/README.md). This post is
+[technical report](../../technical-report-psql_bm25s.md), the
+[architecture and design notes](../../architecture-and-design.md), and the
+[performance benchmark reference](../../performance/README.md). This post is
 the narrative behind those documents.
 
 ## The Problem We Started From
@@ -72,7 +72,7 @@ That is the key distinction behind the project:
 - `ii42` is the result of reconciling both
 
 The formal write-up of that foundation is in
-[Section 2 of the technical report](technical-report.md#2-algorithmic-foundation-from-bm25s).
+[Section 2 of the technical report](../../technical-report-psql_bm25s.md#2-algorithmic-foundation-from-bm25s).
 
 ## What We Were Actually Trying to Build
 
@@ -107,10 +107,10 @@ allows it.
 
 Those ideas are reflected throughout the documentation:
 
-- [Architecture and Design](architecture-and-design.md)
-- [API Reference](api-reference.md)
-- [Index Policy](index-policy.md)
-- [Technical Report](technical-report.md)
+- [Architecture and Design](../../architecture-and-design.md)
+- [API Reference](../../api-reference.md)
+- [Index Policy](../../index-policy.md)
+- [Technical Report](../../technical-report-psql_bm25s.md)
 
 ## Fusion and Hybrid Retrieval
 
@@ -149,11 +149,11 @@ the application spends model time on reranking.
 
 See the detailed docs for the individual surfaces:
 
-- [Multicolumn Fusion Indexes](multicolumn-fusion-indexes.md)
-- [Multi-Field Search](multi-field-search.md)
-- [Field-Aware Indexes](field-aware-indexes.md)
-- [Hybrid Vector/BM25 Search](hybrid-search.md)
-- [Hybrid Fusion Engine](hybrid-fusion-engine.md)
+- [Multicolumn Fusion Indexes](../../multicolumn-indexes.md)
+- [Multi-Field Search](../../multi-index-fusion.md)
+- [Field-Aware Indexes](../../field-aware-indexes.md)
+- [Hybrid Vector/BM25 Search](../../hybrid-search.md)
+- [Hybrid Fusion Engine](../../hybrid-fusion-engine.md)
 
 ## The Engineering Harness
 
@@ -191,8 +191,8 @@ We built:
 
 That work now lives in the public documentation and raw-data archive:
 
-- [Performance and Benchmarks](performance/README.md)
-- [Performance data index](performance/data/README.md)
+- [Performance and Benchmarks](../../performance/README.md)
+- [Performance data index](../../performance/data/README.md)
 
 ## Learning from Existing Search Systems
 
@@ -289,16 +289,16 @@ matrix:
 
 See:
 
-- [Performance and Benchmarks](performance/README.md)
-- [Technical Report, current PG18 matrix](technical-report.md#82-current-pg18-cross-engine-matrix)
+- [Performance and Benchmarks](../../performance/README.md)
+- [Technical Report, current PG18 matrix](../../technical-report-psql_bm25s.md#82-current-pg18-cross-engine-matrix)
 
 The current scale chart is:
 
-![QPS vs dataset scale](performance/reports/pg18-qps-vs-dataset-scale-2026-04-02.svg)
+![QPS vs dataset scale](../../performance/reports/pg18-qps-vs-dataset-scale-2026-04-02.svg)
 
 And the build-time view is:
 
-![Index build time vs dataset scale](performance/reports/pg18-build-vs-dataset-scale-2026-04-02.svg)
+![Index build time vs dataset scale](../../performance/reports/pg18-build-vs-dataset-scale-2026-04-02.svg)
 
 At the time of writing, the published PG18 matrix shows:
 
@@ -366,21 +366,21 @@ And that turned out to be a very good fit for a project like this one:
 
 If you want the formal system description:
 
-- [Technical Report](technical-report.md)
-- [Architecture and Design](architecture-and-design.md)
+- [Technical Report](../../technical-report-psql_bm25s.md)
+- [Architecture and Design](../../architecture-and-design.md)
 
 If you want the practical API surface:
 
-- [API Reference](api-reference.md)
-- [Query Semantics](query-semantics.md)
-- [Multi-Field Search](multi-field-search.md)
-- [Multicolumn Fusion Indexes](multicolumn-fusion-indexes.md)
-- [Field-Aware Indexes](field-aware-indexes.md)
+- [API Reference](../../api-reference.md)
+- [Query Semantics](../../query-semantics.md)
+- [Multi-Field Search](../../multi-index-fusion.md)
+- [Multicolumn Fusion Indexes](../../multicolumn-indexes.md)
+- [Field-Aware Indexes](../../field-aware-indexes.md)
 
 If you want the benchmark and raw-data trail:
 
-- [Performance and Benchmarks](performance/README.md)
-- [Performance data index](performance/data/README.md)
+- [Performance and Benchmarks](../../performance/README.md)
+- [Performance data index](../../performance/data/README.md)
 
 And if you want the short version of this whole post, it is this:
 

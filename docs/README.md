@@ -23,25 +23,28 @@ postings without creating a second index or mutation lifecycle.
   unified BM25-plus-semantic setup after the basic BM25 flow.
 - [Supported input types](input-types.md): scalar, token-array, and multicolumn
   choices.
+- [Model checkout](examples/semantic-model-checkout.md): pinned
+  [Beta 1 model download](https://huggingface.co/Intelligent-Internet/II-42-Model-Beta-1),
+  integrity checks, source installation, and release packaging.
 
 ## Understand
 
-- [System technical report](system-technical-report.md)
-  ([Traditional Chinese](system-technical-report-zh.md)): overall Beta 1
+- [System technical report](technical-report-ii42-system.md)
+  ([Traditional Chinese](technical-report-ii42-system-zh.md)): overall Beta 1
   design, COW storage, model integration, accelerators, lifecycle, and evidence.
-- [Model technical report](model-technical-report.md)
-  ([Traditional Chinese](model-technical-report-zh.md)): Beta 1 model design,
+- [Model technical report](technical-report-ii42-model.md)
+  ([Traditional Chinese](technical-report-ii42-model-zh.md)): Beta 1 model design,
   current package identity, frozen evaluation evidence, and limits.
 - [Architecture](architecture-and-design.md): product boundaries, storage,
   query, mutation, maintenance, and process ownership.
 - [Convergent segmented index](convergent-segmented-index.md): current product
-  design for incremental mutation, bounded convergence, exact query, semantic
-  completion, and reclamation.
+  design and flow diagrams for COW mutation, exact and bounded-baseline query
+  routes, semantic completion, accelerator publication, and reclamation.
 - [Query semantics](query-semantics.md): ranking, operators, result identity,
   and filtering boundaries.
 - [Field-aware indexes](field-aware-indexes.md): one-index multicolumn field
   identity and weighting.
-- [Multicolumn indexes](multicolumn-fusion-indexes.md): supported combined
+- [Multicolumn indexes](multicolumn-indexes.md): supported combined
   column shapes.
 
 ## Use
@@ -53,19 +56,21 @@ postings without creating a second index or mutation lifecycle.
 - [Index policy](index-policy.md): BM25 consistency and eventual-only SAE.
 - [Semantic query API](examples/semantic-query-api.md): how the
   unified application route dispatches.
-- [Commons natural-search handoff](commons-natural-search-handoff.md):
-  application migration syntax, supported query shapes, and acceptance gates.
-- [Multi-field search](multi-field-search.md): public composition of separate
+- [Multi-index fusion](multi-index-fusion.md): public composition of separate
   II-42 indexes.
 - [Hybrid search](hybrid-search.md): public composition of II-42 and external
   vector candidates.
 - [Hybrid fusion engine](hybrid-fusion-engine.md): normalization, fusion, and
   execution contract.
+- [Scoring profile](examples/scoring-profile-reference.md): the immutable model
+  scoring contract, distinct from application fusion weights.
 
 ## Operate
 
 - [Semantic index operations](examples/semantic-index-operations.md): CRUD,
   completion, health, rebuild, backup, restart, and replication.
+- [Semantic runtime setup](examples/semantic-runtime.md): inference workers,
+  query-lane reservation, and model-contract handoff.
 - [Shared runtime and residency](shared-runtime-and-residency.md): model-session,
   shared-memory, backend-memory, and warmup ownership.
 - [Maintenance lifecycle](maintenance-lifecycle.md): linked
@@ -84,14 +89,16 @@ postings without creating a second index or mutation lifecycle.
 - [Model planning](model-planning.md): detailed model-evidence and efficiency
   follow-up under the product roadmap, separate from the release reports.
 
-## Evidence Archives
+## Evidence And Archives
 
 - [SAE research archive](research-sae/README.md)
-- [Performance archive](performance/README.md)
+- [Performance guide and evidence](performance/README.md): current benchmark
+  entrypoints and separately dated historical measurements.
 - [Competitive analyses](analysis/README.md)
-- [Closed engineering plans](archive/engineering/README.md)
-- [Lexical foundation technical report](technical-report.md)
-- [Project narrative](blog.md)
+- [Engineering archive](archive/engineering/README.md): query-first evidence,
+  closed readiness and development ledgers, and the historical v0.2.5 roadmap.
+- [Lexical foundation technical report](technical-report-psql_bm25s.md)
+- [Project narrative](archive/engineering/psql-bm25s-project-narrative.md)
 
 These are evidence surfaces, not substitutes for the current API and
 operations documents. Performance and technical conclusions remain frozen

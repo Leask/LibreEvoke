@@ -56,15 +56,21 @@ The current storage path is page-native v3:
 
 - one checked root owns document versions, postings, mutation state, and
   maintenance state;
-- committed changes append to a relation-owned linked L0 and are visible under
-  PostgreSQL MVCC;
-- bounded background work seals, compacts, folds, completes semantic rows, and
-  reclaims retired pages;
+- transactions append changes to relation-owned linked L0; commit and
+  PostgreSQL MVCC decide their visibility;
+- background work seals changed batches, compacts selected segments, folds
+  terms, completes semantic rows, and reclaims retired pages;
 - query backends normally read relation pages through PostgreSQL shared buffers
   and keep only query-bounded scratch; selected converged indexes may expose one
   exact-root fold shared by all backends;
-- `CREATE INDEX` and explicit `REINDEX` are the only normal whole-corpus
-  derivation operations.
+- `CREATE INDEX` and explicit `REINDEX` derive postings from source rows;
+  optional query-accelerator refresh can traverse a complete stored baseline
+  without re-encoding unchanged documents.
+
+Exact reads include visible lexical L0. Bounded SAE queries may keep using a
+compatible older accelerator and scope baseline, with current-row recheck,
+until background refresh publishes a replacement. Warmness, baseline freshness,
+and semantic completeness are separate states.
 
 There is no semantic side table, external ANN index, application-managed
 publish step, or second mutation lifecycle.
@@ -117,8 +123,16 @@ encoding. Its lexical vocabulary and calibration are frozen from NFCorpus, so
 deployments may override it with their own qualified checkout. The Beta 1
 model report separates this current package contract from the frozen
 P2.1 BEIR15/MTEB10 single-index evidence and documents the known limitations:
-[English](docs/model-technical-report.md) and
-[Traditional Chinese](docs/model-technical-report-zh.md).
+[English](docs/technical-report-ii42-model.md) and
+[Traditional Chinese](docs/technical-report-ii42-model-zh.md).
+
+The frozen [II-42 Model (Beta 1)](https://huggingface.co/Intelligent-Internet/II-42-Model-Beta-1)
+is publicly available on Hugging Face, including the ONNX artifacts, model
+card, license, and checksum-locked build archive. Model weights are not stored
+in this Git repository. Follow the
+[model download instructions](docs/examples/semantic-model-checkout.md#download-the-default-model)
+before building a complete release ZIP or Docker image; no Hugging Face token
+is required.
 
 ## Install
 
@@ -156,6 +170,10 @@ relocatable after creation.
 
 Build the PostgreSQL 18 image used by the release workflow:
 
+First [download the default model](docs/examples/semantic-model-checkout.md#download-the-default-model)
+to `.artifacts/ii42-milestone-model`, or pass `--model-checkout` with a validated
+checkout path.
+
 ```bash
 scripts/build_release_docker_image.sh \
     --version 0.2.5 \
@@ -182,7 +200,9 @@ out explicitly with `II42_ENABLE_ONNXRUNTIME=0`; do not install that build on a
 PostgreSQL server that serves `sae = true` indexes. See
 [Contributing](CONTRIBUTING.md) for build and validation details.
 Source installs do not download a model implicitly; install a checkout at the
-compiled shared-data path or configure an override before using SAE.
+compiled shared-data path or configure an override before using SAE. The
+weights are not required to compile the extension or use exact BM25; see
+[source-install model setup](docs/examples/semantic-model-checkout.md#source-installation).
 
 ## BM25 Quickstart
 
@@ -267,13 +287,15 @@ runtime, model, field, filter, preload, and lifecycle configuration.
 | Status | `ii42_index_status(index)` |
 | Details | `ii42_index_details(index)` |
 | Maintain | `ii42_index_maintain(index)` |
-| Non-blocking maintain | `ii42_index_try_maintain(index)` |
+| Maintain if not busy | `ii42_index_try_maintain(index)` |
 | Maintain due indexes | `ii42_index_maintain_due(max_indexes)` |
 | Compose II-42 indexes | `ii42_fusion_query(...)` |
 | Compose II-42 and vector candidates | `ii42_hybrid_fuse_candidates(...)` |
 
-Exact-BM25 rowset functions, token-level diagnostic helpers, and runtime
-diagnostics remain owner surfaces. Prefer ordinary SQL plus `ii42_query(...)`
+Exact-BM25 rowset and token-level diagnostic helpers remain extension-owner
+surfaces. Runtime inspection and control have separate privileges described in
+the [API reference](docs/api-reference.md#privilege-summary).
+Prefer ordinary SQL plus `ii42_query(...)`
 for one semantic index when its supported query shape applies. Fusion and
 hybrid APIs compose independently retrieved sources without changing any
 source index.
@@ -327,8 +349,8 @@ DROP INDEX docs_body_idx;
 
 - [Getting started](docs/getting-started.md)
 - [Documentation map](docs/README.md)
-- [System technical report](docs/system-technical-report.md)
-  ([繁體中文](docs/system-technical-report-zh.md))
+- [System technical report](docs/technical-report-ii42-system.md)
+  ([繁體中文](docs/technical-report-ii42-system-zh.md))
 - [Architecture](docs/architecture-and-design.md)
 - [Convergent segmented index](docs/convergent-segmented-index.md)
 - [API reference](docs/api-reference.md)

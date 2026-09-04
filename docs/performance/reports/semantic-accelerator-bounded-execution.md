@@ -1,5 +1,16 @@
 # Semantic Accelerator Bounded Execution
 
+> **Historical policy-4 development record.** The phase decisions, formats,
+> measurements, and gate counts below describe the August 2026 experiments,
+> not the Beta 1 serving implementation. Later lifecycle annotations do not
+> requalify those measurements. See the current query-semantics and convergent
+> design guides linked from the documentation map for policy 7 and baseline
+> reuse. Preserve this record as experimental evidence, not as a runbook.
+>
+> Current authorities: [documentation map](../../README.md),
+> [query semantics](../../query-semantics.md),
+> [convergent design](../../convergent-segmented-index.md).
+
 Date: 2026-08-12; bounded builder updated 2026-08-14
 
 ## Goal
@@ -16,7 +27,7 @@ and is selected automatically when the derived route is unavailable or stale.
 Representative Hotpot and ArXiv work that led to this final route is retained
 below.
 
-## Current Execution Status
+## Execution Status At This Milestone
 
 | Phase | Status | Decision |
 | --- | --- | --- |

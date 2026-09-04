@@ -5,14 +5,14 @@ retrieval sources. Applications use `ii42_query(...)` for each II-42 source
 and use this engine only when they intentionally combine sources.
 
 The hybrid fusion engine is the implementation layer behind
-[Hybrid Vector/BM25 Search](hybrid-search.md). It lets PostgreSQL combine
-lexical BM25 candidates, vector candidates, and other ranked candidate sources
+[Hybrid Vector/II-42 Search](hybrid-search.md). It lets PostgreSQL combine
+BM25 or unified SAE candidates, vector candidates, and other ranked candidate sources
 into one weighted top-k result set.
 
 The feature is intentionally a late-fusion layer. Each retrieval source keeps
 its own best access path:
 
-- `ii42` indexes produce BM25 candidates.
+- `ii42` indexes produce BM25 or unified lexical/semantic candidates.
 - Vector extensions such as `pgvector` or VectorChord produce vector
   candidates.
 - Ordinary SQL can produce any additional ranked candidate source.
@@ -71,6 +71,11 @@ Internally, the C fast path performs these steps:
 7. Aggregate weighted source contributions by `ctid`.
 8. Sort final hits by fused score and deterministic `ctid` tie-breaker.
 9. Return the top `k` rows with debug arrays.
+
+Every `ctid` must identify a row in the same base table and SQL snapshot.
+The candidate type has no table OID or document-ID field. Cross-table or
+cross-partition sources require application SQL to map and aggregate stable
+document IDs, not a mixed TID array.
 
 This keeps expensive windowing, grouping, and final sorting out of ordinary
 SQL plans while preserving the same observable result semantics as the SQL
@@ -174,17 +179,18 @@ WHERE d.published_at >= DATE '2022-01-01'
 ORDER BY h.score DESC, d.id;
 ```
 
-The final filter keeps returned rows aligned with the requested SQL predicate.
-If the filter is narrow, either increase each source's `candidate_k` or
-partition the table so PostgreSQL can restrict BM25 and vector retrieval
-before candidate generation.
+The final filter keeps returned rows aligned with the requested SQL predicate,
+but can remove rows after the fused top-k cutoff. Push filters into each
+source's supported retrieval path where possible. Increasing `candidate_k`
+can improve coverage but cannot guarantee global fused top-k from truncated
+source prefixes. See [Filtering and Recall](hybrid-search.md#filtering-and-recall).
 
 ## Performance Boundary
 
-The C fast path makes candidate pools in the low thousands practical for
-database-internal weighted top-k. The current local benchmark validates
-candidate counts up to `5000` and shows a large improvement over the SQL
-reference implementation.
+The recorded local benchmark covers candidate counts up to `5000` and shows
+a large improvement over its SQL reference. This is dated evidence for that
+candidate-only workload, not a latency guarantee for source retrieval,
+filtering, or a current deployment.
 
 The feature is still late fusion over a materialized candidate array. If a
 future workload needs very high QPS with candidate pools far above `5000` per
@@ -208,7 +214,7 @@ Recommended defaults:
 - Start with weights that express source importance, not raw score scale.
 - Use `score` only after selecting and benchmarking a normalizer.
 - Keep vector retrieval in the vector extension's own indexed SQL path.
-- Keep BM25 retrieval in `ii42` candidate helpers.
+- Keep II-42 retrieval in `ii42_query(...)` or its public candidate adapters.
 - Use the debug arrays to inspect why a document won.
 
 ## Validation
@@ -227,7 +233,7 @@ Current validation covers:
 
 See also:
 
-- [Hybrid Vector/BM25 Search](hybrid-search.md)
+- [Hybrid Vector/II-42 Search](hybrid-search.md)
 - [API Reference](api-reference.md#public-composition-apis)
 - [Query Semantics](query-semantics.md#prepared-diagnostics-and-product-composition)
 - [Testing and Validation](testing-and-validation.md)

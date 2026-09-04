@@ -1,7 +1,9 @@
 # Mutable Maintenance Benchmarks
 
-This page summarizes the current write/read maintenance tradeoff for the
-mainline mutable-maintenance design.
+This page summarizes the **2026-03-23 lexical maintenance checkpoint**. Its
+measurements are historical, not a fresh Beta 1 benchmark or an SAE performance
+claim. Current lifecycle behavior is specified in
+[Maintenance Lifecycle](../maintenance-lifecycle.md).
 
 ## Scope
 
@@ -12,13 +14,12 @@ Representative maintenance checkpoint:
 - 100 updates
 - 100 deletes
 - 200 measured exact BM25 queries
-- canonical query path:
+- measured owner-diagnostic query path (not the current application API):
   `ii42_query_ids(...)`
 
 Primary source report:
 
-- This page is the curated summary entry for the current maintenance
-  checkpoint.
+- [Index maintenance benchmark](reports/index-maintenance-benchmark.md).
 
 ## Summary Table
 
@@ -35,7 +36,7 @@ Primary source report:
 
 ## Interpretation
 
-The mainline maintenance design now achieves the intended tradeoff:
+At this checkpoint, the tested maintenance design demonstrated:
 
 - exact reads remain available
 - write cost is far lower than eager rebuild-only maintenance
@@ -44,12 +45,12 @@ The mainline maintenance design now achieves the intended tradeoff:
   corpus-statistics-exact through normal `VACUUM`
 
 This is not a claim that every workload is universally faster. It is a
-claim that the mainline design now offers a practical exact maintenance
+claim that the tested design offered a practical exact maintenance
 path without forcing full rebuilds on every write.
 
 ## Related Stability Coverage
 
-The same maintenance path has dedicated validation for:
+Current release qualification separately covers:
 
 - restart
 - crash recovery

@@ -15,7 +15,7 @@ for contracts, privileges, and examples.
 | `ii42_index_policy_recommend(regclass, text)` | Return advisory BM25/SAE policy options. |
 | `ii42_index_refresh(regclass)` | Request explicit index refresh. |
 | `ii42_index_maintain(regclass)` | Perform one blocking maintenance attempt. |
-| `ii42_index_try_maintain(regclass)` | Perform one non-blocking maintenance attempt. |
+| `ii42_index_try_maintain(regclass)` | Skip a busy maintenance lock; an admitted maintenance action can still take time. |
 | `ii42_index_maintain_due(integer)` | Maintain a bounded set of due owned indexes. |
 | `ii42_fusion_query(...)` | Search and weight multiple independent II-42 indexes. |
 | `ii42_fusion_query_fields(...)` | Compose named, weighted II-42 sources. |

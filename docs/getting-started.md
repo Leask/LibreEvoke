@@ -77,7 +77,8 @@ ii42.runtime_worker_count = 2
 
 Restart PostgreSQL after changing `shared_preload_libraries`. Release packages
 include the qualified default model checkout. Source installs must provision a
-qualified checkout and set `ii42.sae_model_path`.
+qualified checkout at the compiled default path or set `ii42.sae_model_path`.
+Use the public [Beta 1 model download and source-install instructions](examples/semantic-model-checkout.md#download-the-default-model).
 
 Create the optional semantic index:
 
@@ -116,8 +117,12 @@ row remains lexical-searchable through the exact route while workers converge.
 The default bounded accelerator may temporarily omit post-baseline rows under
 its declared approximate profile.
 
-An index owner may request one non-blocking maintenance attempt for an
-operational check:
+For latency-sensitive traffic, also qualify the requested warm/performance
+state and representative queries; `query_ready` is not a latency guarantee.
+See [Semantic Operations](examples/semantic-index-operations.md).
+
+An index owner may request maintenance with non-blocking lock admission for an
+operational check. Once admitted, the selected action can still take time:
 
 ```sql
 SELECT ii42_index_try_maintain('docs_semantic_idx'::regclass);
@@ -163,14 +168,14 @@ DROP INDEX docs_body_idx;
 | --- | --- |
 | SAE reports that the shared runtime is unavailable | Configure `shared_preload_libraries`, a positive shared runtime size, and restart PostgreSQL. Verify the configured control database is connectable. |
 | Model or artifact mismatch | Poll `ii42_index_status(...)`, then run `ii42_index_audit(...)` explicitly. `REINDEX` if the immutable model contract changed. |
-| A joined query returns fewer than `k` rows | A SQL filter applied after explicit hit generation did not participate in ranking. For semantic indexes, put the predicate on the base table and use planner-native `ORDER BY ii42_query(...) DESC LIMIT k`. |
+| A joined query returns fewer than `k` rows | Check whether a SQL filter was applied after hit generation. For semantic indexes, put it on the base table with planner-native `ORDER BY ii42_query(...) DESC LIMIT k`, or use a supported filtered overload. A scope-backed approximate baseline can also underfill during convergence; see the query contract. |
 | Search is rejected on an RLS table or partitioned parent | Those shapes cannot provide a safe globally exact `ii42_query(...)` result in the current release. |
 
 ## Next Reading
 
 - [API Reference](api-reference.md)
 - [Supported Input Types](input-types.md)
-- [Multicolumn Indexes](multicolumn-fusion-indexes.md)
+- [Multicolumn Indexes](multicolumn-indexes.md)
 - [Field-Aware Indexes](field-aware-indexes.md)
 - [Index Parameters](index-parameters.md)
 - [Semantic Operations](examples/semantic-index-operations.md)

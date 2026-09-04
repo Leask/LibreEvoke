@@ -103,10 +103,13 @@ Semantic `CREATE INDEX`, `REINDEX`, and background completion send bounded
 document batches to the shared worker pool. Application query encoding remains
 single-text and immediate.
 
-A full builder keeps at most two document requests in flight and consumes
-results in source-row order. With at least two healthy workers, document work
-cannot consume every admission/execution lane. One-worker mode is supported
-but serializes document and query inference.
+A full builder uses `ii42.runtime_document_pipeline_depth` (default `16`),
+capped by the available local and remote outstanding-request windows. Completed
+batches can release runtime handles out of order into a bounded reorder buffer;
+the builder applies results in source-row order. A slow earlier batch can still
+cause backpressure when that buffer fills. With query-lane reservation enabled
+and at least two healthy local workers, document work leaves capacity for query
+inference. One-worker mode serializes document and query inference.
 
 Large builds do not materialize all postings in backend memory:
 

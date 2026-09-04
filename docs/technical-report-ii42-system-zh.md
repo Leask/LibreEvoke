@@ -4,7 +4,7 @@
 
 **版本日期：** 2026-09-03。**實作基線：** `9a658b63`、extension `0.2.5`、page-native v3、隨套件發布的 P2.2 模型。
 
-[English version](system-technical-report.md)
+[English version](technical-report-ii42-system.md)
 
 ### 摘要
 
@@ -18,7 +18,7 @@ II-42 是 PostgreSQL 檢索引擎，在 `psql_bm25s` 的詞法檢索基礎上加
 
 ## 1. 範圍、沿革與主要貢獻
 
-原有的[詞法技術報告](technical-report.md)記錄 BM25 基礎與早期可變索引工程；獨立的[模型技術報告](model-technical-report-zh.md)說明模型編譯、校準與詳細品質結果。本報告將兩者連接到目前的 II-42 系統，不覆蓋其中任何一份文件。
+原有的[詞法技術報告](technical-report-psql_bm25s.md)記錄 BM25 基礎與早期可變索引工程；獨立的[模型技術報告](technical-report-ii42-model-zh.md)說明模型編譯、校準與詳細品質結果。本報告將兩者連接到目前的 II-42 系統，不覆蓋其中任何一份文件。
 
 BM25 基礎承接 eager sparse scoring 的思路：預先準備 term 貢獻值，再使用稀疏累加，減少重複的查詢時計算。[BM25S](https://arxiv.org/abs/2407.03618) 將此方法用於 Python 稀疏矩陣。交易型 PostgreSQL 引擎還必須處理語料統計變化、tuple 版本消失、讀寫競爭與崩潰恢復。因此，II-42 將預計算視為可重用的證據表示，而不是永遠不再變動的整體語料矩陣。
 
@@ -170,6 +170,8 @@ S_{fields}(q,d)=\sum_f a_f S_f(q,d).
 | Manifest SHA-256 | `419e3521eff91bdca149d7014dc71a5cd9538d6904854849056f4f327dd30364` |
 | ONNX Runtime | `1.29.0` |
 
+完全相同的凍結 checkout 已發布為 [II-42 Model (Beta 1)](https://huggingface.co/Intelligent-Internet/II-42-Model-Beta-1)。[下載指南](examples/semantic-model-checkout.md#download-the-default-model)固定 revision 與 archive checksum；此次分發不改變模型或歷史評估身分。
+
 上游 checkpoint 為 `ibm-granite/granite-embedding-30m-sparse`，revision 為 `ad82b1fd09541c998c8d45045d601c51fdb8a9b7`。約 30.3M 參數提供了緊湊的稀疏檢索基礎；上游模型家族與訓練方法見 [Granite Embedding Models](https://arxiv.org/abs/2502.20204)。II-42 的本地工作集中在編譯、校準、發布與系統整合，不應與從零訓練基礎模型混為一談。
 
 P2.2 採用確定性的 ABI-v2 分窗，編譯完整 query 與 document 文字。套件中的詞法詞彙表與校準以 NFCorpus 凍結。這使工程文字路徑超出歷史 P2.1 單序列評估的範圍，但本身不等於已取得新的長文件或跨領域基準結果。
@@ -199,7 +201,7 @@ P2.2 採用確定性的 ABI-v2 分窗，編譯完整 query 與 document 文字�
 
 ### 4.2 Runtime 所有權與遠端編碼
 
-模型 session 由共用 runtime worker 擁有，不會為每個 SQL backend 各載入一份模型。Backend 提交有界請求並取得稀疏結果。SAE 必須使用已設定的共用 runtime，不會靜默退回 backend 私有模型。保留的本地 query lane 使文件批次不會耗盡查詢編碼的准入名額。
+模型 session 由共用 runtime worker 各自擁有，不會為每個 SQL backend 各載入一份模型，也不是 arena 中共享的 ONNX session。Backend 提交有界請求並取得稀疏結果。SAE 必須使用已設定的共用 runtime，不會靜默退回 backend 私有模型。啟用 query-lane reservation 且至少有兩個健康的本地 worker 時，保留的 lane 使文件批次不會耗盡查詢編碼的准入名額。
 
 可選的遠端 runtime service 為構建與維護增加**文件編碼能力**。它們不擁有 PostgreSQL page、不執行資料庫查詢，也不取代本地 query lane。Dispatcher 會考慮未完成請求數、服務 batch 上限、已觀測延遲與退避；批次可以亂序完成並釋放 runtime slot，而發布仍維持文件順序。
 
@@ -217,7 +219,7 @@ P2.2 採用確定性的 ABI-v2 分窗，編譯完整 query 與 document 文字�
 
 發布策略之前，support membership 固定為 query top-50、document top-192。歷史 b1.125 策略按詞法 posting 數配置語意 posting，並非目前逐欄位 alpha-mass 選項。Query-local RMS 校準接著對齊詞法與語意 activation 尺度，推理時不需要 qrels。這提供了小而可檢查的適配面，而不是在服務架構中再加入一個大型模型。
 
-上游基礎模型使用公開與非公開訓練材料；此處的可重現性涵蓋固定 checkpoint 及其下游編譯／評估管線。當前 P2.2 身分與歷史 P2.1 量測保持分開；完整訓練目標、選擇過程的注意事項與 artifact 參照，見[模型報告](model-technical-report-zh.md)。
+上游基礎模型使用公開與非公開訓練材料；此處的可重現性涵蓋固定 checkpoint 及其下游編譯／評估管線。當前 P2.2 身分與歷史 P2.1 量測保持分開；完整訓練目標、選擇過程的注意事項與 artifact 參照，見[模型報告](technical-report-ii42-model-zh.md)。
 
 ## 5. 實體索引與 COW 實作
 
@@ -281,16 +283,16 @@ COW 構建是準備，不是發布。Publisher 先驗證 staged closure 與來�
                                                   retire / reclaim safely
 ```
 
-回收是另一條生命週期。只要 reader 還可能參照，已被取代的物件就不能立刻重用。符合退休條件且 reader fence 允許後，有界工作才把 page 交回可重用儲存；失敗的準備工作也需要清理。這避免每次 COW 更新都成為永久的磁碟膨脹。Page 或 slot 重用時，仍需要物件身分與文件 incarnation 檢查。
+回收是同一 relation 生命週期中獨立的階段。只要 reader 還可能參照，已被取代的物件就不能立刻重用。符合退休條件且 reader fence 允許後，有界工作才把 page 交回可重用儲存。條件式 fence 取得會讓既有 reader 優先，但成功持鎖後仍可能短暫延遲新 reader；直接重用 page 的寫入須受保護直到發布完成。失敗的準備工作也需要清理。Page 或 slot 重用時，仍需要物件身分與文件 incarnation 檢查。
 
 ## 6. 變更、Sealing 與持續收斂
 
 ### 6.1 初始構建與發布
 
-初始構建掃描 table snapshot、指派文件身分，並編譯詞法證據；SAE 構建另透過有界 runtime batch 編碼文件。Builder 產生權威 posting 物件與 COW 中繼資料，驗證其 closure 後發布 checked root。`REINDEX` 也以相同表示為目標；健康的當前格式索引，不必只因更新相容衍生加速器就重建整個語料。
+初始構建遵循 PostgreSQL 的 `table_index_build_scan` 可見性協定、指派文件身分，並編譯詞法證據；SAE 構建另透過有界 runtime batch 編碼文件。Builder 產生權威 posting 物件與 COW 中繼資料，驗證其 closure 後發布 checked root。`REINDEX` 也以相同表示為目標；健康的當前格式索引，不必只因更新相容衍生加速器就重建整個語料。
 
 ```text
-  table snapshot -> heap scan -> lexical compilation
+  PostgreSQL build protocol -> heap scan -> lexical compilation
                          |
                          +-> SAE document batches -> model runtime
                          |                              |
@@ -320,15 +322,15 @@ COW 構建是準備，不是發布。Publisher 先驗證 staged closure 與來�
              |
              +--> commit / abort / savepoint / prepared transaction
              |
-       bounded semantic batch
+             +--> rotate / seal lexical evidence without waiting for model
              |
-       encode changed fields
-             |
-       revalidate version + contract
-             |
-       append completed semantic evidence
-             |
-       seal -> COW metadata -> fold / compact -> accelerator refresh
+             `--> bounded semantic batch -> encode changed fields
+                           |
+                 revalidate version + contract
+                           |
+                 append completion to linked L0 -> later seal
+
+  checked sealed state -> selected fold / compact / accelerator refresh
 ```
 
 Heap MVCC 決定可以返回哪些資料列。舊語意分數不能使已刪除或被取代的 tuple version 重新可見；另一方面，相容的近似 baseline 可能在更新前漏掉新插入或分數提升的文件。精確的列可見性與立即完整的語意排名是不同保證。`REPEATABLE READ` 保留 PostgreSQL snapshot，但不會為所有 statement 固定同一個歷史排名根節點。
@@ -394,7 +396,7 @@ A\cap\mathrm{TopK}\{S(q,d):d\in D\}.
 
 II-42 由合格的 `INCLUDE` 欄位建構 same-root scope metadata。支援的 planner predicate 包括直接 AND 組合的相等、overlap、range 與可准入的 `ILIKE` 形狀。Structured JSON filter 也可重用相容且已發布的 scope baseline。兩者均重新檢查當前資料列 membership，並可依近似契約暫時漏掉 baseline 之後的新命中。
 
-Fallback 契約明確區分不同路線：planner-native 在 scope 路徑不可用或不合適時，可以使用完整的 visible TID 集；完全由 scope 支援的 structured 請求，在收斂期間可以返回少於 k 筆，而不自動建立完整 matching universe。其他 structured 請求可能先嘗試有界 rank-prefix 准入，再使用 resolver。因此，「所有 filter 都必須 exact-current 列舉」與「所有 filter 都不需列舉」都不能代表目前產品。完整 overload 規則見 [Query Semantics](query-semantics.md)。
+Fallback 契約明確區分不同路線：planner-native 在 scope 路徑不可用或不合適時，可以使用完整的 visible TID 集；完全由 scope 支援的 structured 請求，在收斂期間可以返回少於 k 筆，而不自動建立完整 matching universe。其他 structured 請求先執行上限 65,536 筆匹配加一筆溢出見證的 SQL membership probe；若完整取得匹配集合，便使用該 TID 集。若溢出，可嘗試有界 global rank-prefix 准入，再回退完整 SQL resolution。匹配數上限並不限制掃描列數或執行時間。因此，「所有 filter 都必須 exact-current 列舉」與「所有 filter 都不需列舉」都不能代表目前產品。完整 overload 規則見 [Query Semantics](query-semantics.md)。
 
 ## 8. 持久化語意查詢加速器
 
@@ -482,11 +484,11 @@ G_R=\frac{R_{P2.1}-R_{BM25}}{R_{dense}-R_{BM25}}.
 
 主要階段成果是在單一稀疏 posting 索引內取得接近 dense 參考的語意候選召回，並在這些 macro 統計上得到更高的候選上界。更好的前段排名是清楚的改進方向：即使 Recall@100 接近，NDCG@10 仍低於 dense 參考。
 
-這些結果使用歷史 P2.1 support、校準、發布 budget 與文字長度限制，不是 P2.2 全文／U8／alpha-0.50 基準。BEIR dense 的十三列沿用先前 VectorChord 結果，兩列重新收集；dense query encoder 延遲未作為可比的端到端成本包含在內。部分校準／策略選擇使用過 BEIR 證據，因此不能稱為完全未接觸評估集的 zero-shot 評估。[模型報告](model-technical-report-zh.md)提供逐資料集數字、方法與 artifact 連結。
+這些結果使用歷史 P2.1 support、校準、發布 budget 與文字長度限制，不是 P2.2 全文／U8／alpha-0.50 基準。BEIR dense 的十三列沿用先前 VectorChord 結果，兩列重新收集；dense query encoder 延遲未作為可比的端到端成本包含在內。部分校準／策略選擇使用過 BEIR 證據，因此不能稱為完全未接觸評估集的 zero-shot 評估。[模型報告](technical-report-ii42-model-zh.md)提供逐資料集數字、方法與 artifact 連結。
 
 ### 9.4 衍生執行器成果與被否決的捷徑
 
-[加速器執行記錄](performance/semantic-accelerator-bounded-execution.md)區分原型與已安裝 binary 的證據，其中 policy-3 Shadow ArXiv 部署比較為：
+[加速器執行記錄](performance/reports/semantic-accelerator-bounded-execution.md)區分原型與已安裝 binary 的證據，其中 policy-3 Shadow ArXiv 部署比較為：
 
 | 固定測試面 | Exact p50/p95 ms | Derived p50/p95 ms | Mean/minimum O@100 |
 | --- | ---: | ---: | ---: |
@@ -552,11 +554,11 @@ II-42 的工程主張是：詞法與學習式稀疏檢索不只可以共用分�
 
 | 領域 | 主要參考 |
 | --- | --- |
-| 沿革與模型成果 | [詞法報告](technical-report.md)、[模型報告](model-technical-report-zh.md) |
+| 沿革與模型成果 | [詞法報告](technical-report-psql_bm25s.md)、[模型報告](technical-report-ii42-model-zh.md) |
 | 索引版面與 COW | [儲存設計](convergent-segmented-index.md)、[term COW header](../src/ii42_term_cow.h)、[segment pages](../src/ii42_segment_pages.c) |
 | 查詢與 filter | [查詢契約](query-semantics.md)、[page query](../src/ii42_page_query.c)、[scope](../src/ii42_scope.c)、[filter](../src/ii42_filter.c) |
 | 模型執行 | [P2 runtime](../src/ii42_p2_runtime.c)、[runtime 契約](shared-runtime-and-residency.md)、[模型 lock](../packaging/milestone-model.json) |
-| 加速器 | [Builder](../src/ii42_am_accelerator.c)、[directory](../src/ii42_semantic_accelerator_directory.c)、[forward format](../src/ii42_semantic_forward.c)、[執行證據](performance/semantic-accelerator-bounded-execution.md) |
+| 加速器 | [Builder](../src/ii42_am_accelerator.c)、[directory](../src/ii42_semantic_accelerator_directory.c)、[forward format](../src/ii42_semantic_forward.c)、[執行證據](performance/reports/semantic-accelerator-bounded-execution.md) |
 | 並發與准入 | [Lifecycle](maintenance-lifecycle.md)、[scheduler](../src/ii42_am_scheduler.c)、[validation](testing-and-validation.md) |
 
 外部基礎文獻：[BM25S](https://arxiv.org/abs/2407.03618)、[Granite Embedding Models](https://arxiv.org/abs/2502.20204)，以及 PostgreSQL 的 [index access-method](https://www.postgresql.org/docs/18/indexam.html) 和 [extension WAL](https://www.postgresql.org/docs/18/wal-for-extensions.html) 文件。外部工作的貢獻各自歸屬於原作者；上述 II-42 性能數字來自連結的專案實驗證據，而不是這些論文。

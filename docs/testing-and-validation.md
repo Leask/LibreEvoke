@@ -35,9 +35,16 @@ correctness gates unless the maturity runner invokes them explicitly.
 ## Build And Core Tests
 
 ```bash
-make PG_CONFIG=/opt/homebrew/opt/postgresql@18/bin/pg_config -j4
+cmake -S . -B build_tmp -DCMAKE_BUILD_TYPE=Release
+cmake --build build_tmp --parallel 4
 ctest --test-dir build_tmp --output-on-failure
 ```
+
+These C tests are independent of the PostgreSQL extension build. Build the
+extension with the pinned ONNX Runtime and PostgreSQL development files using
+the [contributing workflow](../CONTRIBUTING.md#build-from-source). Do not reuse
+a CMake cache copied from a differently located checkout; build directories are
+local generated state, not release inputs.
 
 Run PostgreSQL regressions in an isolated temporary cluster so a resident
 preloaded library cannot mask the candidate build:
@@ -78,9 +85,11 @@ The lifecycle gate must prove:
    updates, delete, and TID reuse obey heap MVCC. Structured filters must keep
    metadata membership exact across same-transaction changes and concurrent
    `REPEATABLE READ` snapshots.
-5. Maintenance consumes bounded linked-L0 intervals and never rescans or
-   re-encodes unchanged or already completed semantic source rows. Sealing,
-   compaction, fold, specialization, and reclamation reuse persisted postings.
+5. Semantic completion consumes bounded linked-L0 intervals and does not
+   re-encode unchanged or already completed document versions. Structural
+   maintenance reuses persisted postings. Derived scope construction may read
+   corpus-wide INCLUDE metadata in bounded snapshot batches; this is not a
+   full-corpus semantic re-encoding pass.
 6. `VACUUM (INDEX_CLEANUP ON)` supplies immediate exact dead-TID retirement
    and reader-safe reclamation. `INDEX_CLEANUP AUTO` may defer physical
    convergence without changing MVCC-visible query correctness.
@@ -89,8 +98,10 @@ The lifecycle gate must prove:
 8. Cold restart, immediate crash, `REINDEX`, and physical replay preserve
    readiness and the selected exact or bounded-approximate ranking contract.
 9. Shared workers own model sessions; backends retain no index-sized semantic
-   state. Manifest-scoped warm metadata remains attached across active linked-L0
-   ingress and is retired when maintenance publishes a manifest successor.
+   state. Warm metadata remains attached across active linked-L0 ingress when
+   its serving authority is unchanged. A compatible older accelerator baseline
+   and its projections remain usable until replacement or a genuine authority
+   incompatibility, not merely until the next manifest publication.
 10. A failed build or model-contract mismatch preserves the previous readable
     root and fails closed.
 11. `ii42_index_status(...)` exposes readiness, semantic debt, convergence,

@@ -1,10 +1,15 @@
-# ii42 Technical Report
+# psql_bm25s Technical Report
 
 Date: 2026-05-07
 
 This report is frozen evidence. It is not the current product contract or a
 current semantic-performance claim. A revised report requires a deliberately
 rerun experiment matrix and current raw artifacts.
+
+For the independent Beta 1 successor covering the complete BM25+SAE system,
+read the [II-42 System Technical Report](technical-report-ii42-system.md). Historical
+measurements and implementation descriptions below retain their original
+scope; they are not current operating instructions.
 
 Scope note (2026-07-26): this report is the lexical BM25 foundation and
 mutable-index design record. The current product additionally supports
@@ -102,22 +107,16 @@ also emphasizes that top-k selection does not need a full sort; a
 selection strategy such as partial partitioning is sufficient for the
 exact top-k set.
 
-These two ideas are central to the present project:
+These two ideas are central to the lexical foundation described in this report:
 
-- sparse storage remains the core representation
-- the packed root remains the exact score authority and fail-closed fallback
-- a compatible policy-7 compact accelerator is the default bounded query path
-- the retrieval hot path is still designed around sparse access rather
-  than SQL/SPI execution
+- sparse storage is the core representation;
+- BM25 retrieval preserves exact score and top-k semantics;
+- the hot path uses sparse access rather than SQL/SPI scoring.
 
-The bounded default is a derived view of the same root, not a second index or
-score authority. A compatible stale baseline remains available with bounded
-candidate revalidation and may temporarily omit a small newer delta. An
-unsupported artifact or failed memory admission returns execution to packed
-exact scoring. The current Shadow ArXiv qualification measures mean/minimum
-O@100 of
-`0.9826/0.92` on the fixed cross-domain surface and `0.9834/0.92` on TREC 50;
-the packed route remains the qualification oracle and automatic safety path.
+The later II-42 semantic accelerator is a different, bounded-candidate execution
+contract. Its design and separately dated qualification evidence belong to the
+[II-42 system report](technical-report-ii42-system.md), not to the lexical
+benchmark results in this historical report.
 
 ### 2.3 Variant support and non-occurrence adjustments
 
@@ -565,8 +564,8 @@ lexical and model evidence into one relation-owned unified posting
 generation, which applications query through `ii42_query(...)`.
 
 The detailed user-facing behavior is documented in
-[Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md),
-[Multi-Field Search](multi-field-search.md), and
+[Multicolumn Indexes](multicolumn-indexes.md),
+[Multi-Index Fusion](multi-index-fusion.md), and
 [Field-Aware Indexes](field-aware-indexes.md).
 
 ### 5.5 Canonical query complexity inside PostgreSQL

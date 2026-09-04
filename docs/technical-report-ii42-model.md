@@ -7,7 +7,7 @@
 - Evaluation form: Native single unified posting index
 - Comparisons: BM25 and PPLX dense (VectorChord)
 - Frozen evaluation version: P2.1 / b1.125
-- Language: English | [Traditional Chinese](model-technical-report-zh.md)
+- Language: English | [Traditional Chinese](technical-report-ii42-model-zh.md)
 
 ## Executive Summary
 
@@ -99,6 +99,11 @@ extension version v0.2.5. The current package is bound by
 | Manifest SHA-256 | `419e3521eff91bdca149d7014dc71a5cd9538d6904854849056f4f327dd30364` |
 | Runtime ABI | `ii42_p2_unified_text_atoms_v2` |
 | ONNX Runtime | 1.29.0, pinned by [the dependency lock](../packaging/onnxruntime.version) |
+
+The identical frozen checkout is published as
+[II-42 Model (Beta 1)](https://huggingface.co/Intelligent-Internet/II-42-Model-Beta-1)
+on Hugging Face. See the [pinned download and validation instructions](examples/semantic-model-checkout.md#download-the-default-model);
+publishing this distribution does not change the model identity or evidence boundary.
 
 P2.2 retains the Granite sparse foundation, with ABI-v2 full-text query and
 document compilation through deterministic windows. The packaged checkout's

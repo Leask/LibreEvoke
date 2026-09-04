@@ -1,12 +1,25 @@
 # Multi-Index Fusion
 
+This guide combines candidate sets from separate indexes. For multiple fields
+inside one index, use [Field-Aware Indexes](field-aware-indexes.md) instead.
+The `ii42_fusion_*` family identifies rows by `ctid`: all input indexes must
+refer to the same base table and be queried within the same SQL snapshot.
+Do not fuse TIDs from different tables or partitions as if they were document
+IDs. The [hybrid API](hybrid-search.md) also uses same-table TIDs. For
+cross-table or document/chunk fusion, first map hits to stable document IDs
+and aggregate them in application SQL outside these TID-keyed helpers.
+
+Each source contributes only its retrieved candidate prefix. Increasing
+`candidate_k` improves coverage but does not guarantee the global fused top-k:
+a document below every source's cutoff can still have a high combined score.
+
 The public `ii42_fusion_*` APIs combine candidates from multiple independent
 II-42 indexes. This is a product composition layer above single-index search;
 it does not change the storage, mutation, maintenance, or scorer of any source
 index.
 
 If you want one BM25 index over several `text[]` columns instead, see
-[Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md).
+[Multicolumn Indexes](multicolumn-indexes.md).
 
 Use one multicolumn field-aware index when one lifecycle is preferable. Use
 this composition layer when sources need independent indexes, weights, or
@@ -41,7 +54,7 @@ That means:
 - field names are metadata, not implicit scoring signals
 - public `ii42_query(...)` remains each source's retrieval foundation
 - one single-index fusion mode is a different feature with different
-  semantics; see [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md)
+  semantics; see [Multicolumn Indexes](multicolumn-indexes.md)
 
 ## Schema Shape
 
@@ -97,7 +110,7 @@ WITH fused AS (
         10
     )
 )
-SELECT d.id, d.title, h.score
+SELECT d.id, d.title_tokens, h.score
 FROM fused AS h
 JOIN docs AS d ON d.ctid = h.ctid
 ORDER BY h.score DESC, d.id;
@@ -121,7 +134,7 @@ When an application has several weighted fields, the structured surface is:
 - `ii42_fusion_query_fields(...)`
 
 ```sql
-SELECT d.id, d.title, h.score
+SELECT d.id, d.title_tokens, h.score
 FROM ii42_fusion_query_fields(
     ARRAY[
         ii42_fusion_field_query(
@@ -173,7 +186,7 @@ options, the shortest surface is:
 Named form:
 
 ```sql
-SELECT d.id, d.title, h.score
+SELECT d.id, d.title_tokens, h.score
 FROM ii42_fusion_query(
     ARRAY['title', 'abstract', 'body']::text[],
     ARRAY[
@@ -198,7 +211,7 @@ ORDER BY h.score DESC, d.id;
 Short form:
 
 ```sql
-SELECT d.id, d.title, h.score
+SELECT d.id, d.title_tokens, h.score
 FROM ii42_fusion_query(
     ARRAY[
         'docs_title_bm25_idx'::regclass,
@@ -222,7 +235,7 @@ Recommendation:
 
 ## Understanding `k` And `candidate_k`
 
-The field-aware helpers expose two important limits:
+The multi-index composition helpers expose two important limits:
 
 - `k`
   - final result size
@@ -279,7 +292,7 @@ The important design boundaries are:
 - no hidden planner magic
 - no row-by-row generic rescoring
 - no silent change to BM25 ranking semantics
-- no requirement that field-aware helpers behave like another
+- no requirement that composition helpers behave like another
   extension's API
 
 This is an application composition layer built on top of public

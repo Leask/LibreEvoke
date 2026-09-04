@@ -51,8 +51,9 @@ WITH (sae = true);
 ```
 
 Monitor long builds with `pg_stat_progress_create_index`. The initial build
-encodes the complete MVCC snapshot and publishes one checked root. It does not
-create an application-visible model object or second index.
+uses PostgreSQL's heap-build visibility protocol and publishes one checked
+root. Heap scan completion is not publication completion. It does not create
+an application-visible model object or second index.
 
 ## Progressive Consistency
 
@@ -69,9 +70,11 @@ accelerator may instead keep using a compatible older baseline and recheck its
 bounded candidates against current rows. An update, delete, `REINDEX`, or
 model-contract change prevents stale completion from becoming active.
 
-The worker completes pending semantic work before optional sealing, folding,
-and reclamation. Ordinary maintenance processes changed documents only. Full
-corpus inference occurs during initial build and explicit `REINDEX`.
+The worker completes actionable semantic work, but urgent lexical sealing can
+take priority and does not wait for inference. Mutation maintenance processes
+changed versions; optional accelerator preparation can traverse a complete
+stored baseline and capture included heap values. Full corpus inference occurs
+during initial build and explicit `REINDEX`, not during accelerator refresh.
 
 ## CRUD
 
@@ -95,8 +98,9 @@ SELECT ii42_index_maintain('docs_search_idx'::regclass);
 SELECT ii42_index_try_maintain('docs_search_idx'::regclass);
 ```
 
-Automatic maintenance uses bounded transactions. It does not rescan the heap
-or re-encode unchanged rows. `VACUUM` records reclaimable state; maintenance
+Mutation seals and selected compaction use bounded work. Accelerator
+preparation can be longer and uses short snapshots for included heap values;
+it does not re-encode unchanged rows. `VACUUM` records reclaimable state; maintenance
 advances reader-safe frontiers, reuses retired pages, and truncates obsolete
 tail pages when safe.
 
@@ -111,10 +115,11 @@ REINDEX INDEX docs_search_idx;
 ```sql
 SELECT ii42_index_options('docs_search_idx'::regclass);
 SELECT ii42_index_status('docs_search_idx'::regclass);
-SELECT ii42_index_audit('docs_search_idx'::regclass);
 ```
 
-Serve queries only when `query_ready` is true. Diagnose:
+`query_ready` is a correctness/readiness gate, not a warm-latency guarantee.
+Before admitting performance-sensitive traffic, also inspect `performance_ready`
+and warm state and run representative bounded queries. Diagnose:
 
 - index type and `sae_enabled`;
 - root and physical-layout validity;
@@ -123,26 +128,39 @@ Serve queries only when `query_ready` is true. Diagnose:
 - active posting and document counts;
 - maintenance failures and the reported blocker.
 
+`ready_baseline_delta` and `baseline_current=false` can describe healthy
+service from a compatible older accelerator. They do not require disabling it
+or rebuilding the index. Inspect warm metadata, candidate quality, latency,
+and actual background progress separately. See
+[Maintenance lifecycle](../maintenance-lifecycle.md).
+
 `ii42_index_status(...)` deliberately does not hash every model artifact or walk
 the complete generation. Use `ii42_index_audit(...)` for that explicit heavy
 qualification step, not for routine polling.
 
+```sql
+-- Explicit release/incident qualification, not a frequent health check.
+SELECT ii42_index_audit('docs_search_idx'::regclass);
+```
+
 Applications still query only through `ii42_query(...)`. Runtime queue and
 worker telemetry are privileged operational diagnostics, not a second API.
 
-If workers are unavailable, committed changes remain lexical-visible through
-the exact route and semantic debt grows within the bounded linked L0. A
-compatible accelerator can keep serving its prior baseline, with declared
-post-baseline omissions, while the worker is restored. Restore the shared
-runtime or run maintenance until completion converges. Search never falls back
-to an independent BM25 index.
+If maintenance workers are unavailable but query inference remains healthy,
+committed changes remain lexical-visible through the exact route and semantic
+debt accumulates in linked L0. A compatible accelerator can keep serving its
+prior baseline, with declared post-baseline omissions, while maintenance is
+restored. SAE queries still need a live shared runtime to encode query text:
+an unavailable inference pool fails closed, even with a resident accelerator.
+Search never falls back to an independent BM25 index.
 
 ## Backup And Replication
 
 All durable index state lives in relation pages and follows PostgreSQL WAL,
 backup, crash recovery, physical replication, `REINDEX`, and `DROP INDEX`.
-Install the same extension package, server configuration, and immutable model
-checkout on every node.
+Install compatible extension packages and the same immutable model contract on
+every node. Match PostgreSQL/extension versions and verify each installed binary;
+node-local runtime providers and capacity settings may differ with hardware.
 
 The primary is the only writer and root publication authority. A standby replays relation
 pages and warms derived shared residency locally; it does not run competing

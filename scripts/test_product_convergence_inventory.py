@@ -6616,7 +6616,7 @@ def check_product_docs(errors: list[str]) -> None:
             ('ii42_index_try_maintain', 'maintenance example'),
             ('REINDEX INDEX', 'rebuild example'),
             ('DROP INDEX', 'native drop example'),
-            ('multicolumn-fusion-indexes.md', 'multicolumn guide link'),
+            ('multicolumn-indexes.md', 'multicolumn guide link'),
             ('field-aware-indexes.md', 'field-aware guide link'),
         )
         for needle, description in onboarding_contracts:
@@ -7094,8 +7094,8 @@ def check_engineering_plan_authority(errors: list[str]) -> None:
         for contract in (
             'subordinate to the',
             '[Product Roadmap](product-roadmap.md)',
-            '[English](model-technical-report.md)',
-            '[Traditional Chinese](model-technical-report-zh.md)',
+            '[English](technical-report-ii42-model.md)',
+            '[Traditional Chinese](technical-report-ii42-model-zh.md)',
         ):
             if contract not in model_plan:
                 errors.append(

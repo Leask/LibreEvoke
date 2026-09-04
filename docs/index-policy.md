@@ -1,7 +1,8 @@
 # Index Policy
 
 `consistency` controls foreground mutation behavior. It does not choose a
-different index, scorer, or maintenance implementation.
+different index or scorer. Automatic policies share the page-native v3 lifecycle;
+manual refresh has an explicit heap-rebuild path.
 
 ## Policy Matrix
 
@@ -29,9 +30,11 @@ WITH (consistency = 'realtime');
 
 ### Eventual
 
-Use when foreground write cost matters more than immediate lexical freshness.
-The index records durable debt and converges automatically. Reads remain
-page-native and MVCC-correct; status exposes outstanding work.
+This policy uses durable linked L0 and automatic background convergence. In
+the current native implementation, both automatic BM25 policies append changed
+lexical evidence and the exact route reads its committed, visible projection.
+`eventual` is not a switch to a second delayed lexical index. Physical
+convergence can lag; status exposes the outstanding work.
 
 ```sql
 CREATE INDEX docs_body_idx
@@ -43,6 +46,9 @@ WITH (consistency = 'eventual');
 
 Use for static corpora or deployments with explicit refresh scheduling. DML
 marks the index stale; automatic due-index discovery does not maintain it.
+Explicit maintenance may scan and rebuild from the heap under stronger
+relation locks, so schedule it as a rebuild rather than a bounded background
+seal.
 
 ```sql
 CREATE INDEX docs_body_idx
@@ -63,7 +69,7 @@ WITH (sae = true);
 Foreground semantic mutation does three bounded things:
 
 1. records the exact document version;
-2. publishes lexical evidence;
+2. appends transaction-owned lexical evidence, visible according to commit;
 3. records semantic-pending state.
 
 It performs no document inference. The worker then completes a bounded batch,
@@ -77,18 +83,25 @@ storage growth. Existing readable state remains authoritative.
 
 ## Automatic Maintenance
 
-The built-in selector orders work by product impact:
+The built-in selector distinguishes urgent work from optional convergence:
 
-1. query-visibility obligations;
-2. semantic completion;
-3. structural convergence;
-4. optional workload folds;
-5. reclamation when reader fencing permits reuse.
+1. protect finite active/pending frontiers and relieve blocked sealing;
+2. complete actionable semantic versions;
+3. coalesce ordinary structural work, including periodic small debt;
+4. prepare eligible accelerators, folds, and warm images;
+5. reclaim pages when reader fencing permits reuse.
 
-One attempt publishes at most one bounded action. It captures the current root
-and eligible linked-L0 frontier, builds descendants outside authority, then
-revalidates before one WAL-logged root switch. Concurrent later commits remain
-visible and are not consumed by the older attempt.
+Each selected publication captures a checked source and frontier, prepares
+unreachable objects, and revalidates before its WAL-logged root switch.
+Concurrent active-L0 appends are preserved. Optional semantic accelerator
+preparation can scan a complete sealed baseline and included heap values;
+bounded batches do not make that total work constant or incremental. A separate
+build lock avoids duplicating it, while hard frontier pressure can take priority.
+
+Compatible serving baselines do not expire when delta appears. The periodic
+low-debt interval is a work trigger, not a maximum stale age. See
+[Maintenance lifecycle](maintenance-lifecycle.md) for the detailed selection
+and publication rules.
 
 Worker hints reduce latency but are not durable authority. Periodic catalog
 reconciliation rediscovers automatic-policy debt after restart or lost hints.
@@ -146,13 +159,15 @@ Semantic indexes require shared preload for model execution regardless of
   `VACUUM (INDEX_CLEANUP ON)` when testing immediate retirement convergence.
 - `REINDEX` is the explicit whole-corpus rebuild for changed physical options,
   model contract, repair, or operator-requested compaction.
-- routine maintenance never silently expands into a corpus scan;
+- mutation seals and compaction do not re-encode unchanged documents;
+  optional accelerator preparation can read a corpus-sized stored baseline;
 - PostgreSQL `DROP INDEX` removes either BM25 or semantic-enabled index and all
   relation-owned payloads through the ordinary lifecycle.
 
 ## Operational Defaults
 
-- Start BM25 with `realtime` unless measured write pressure justifies eventual.
+- Start BM25 with its `realtime` default; do not assume that changing the
+  policy alone selects a cheaper posting or query implementation.
 - Use BM25 `manual` only when an external refresh contract is intentional.
 - Use the default eventual-only semantic policy; size shared runtime and worker
   throughput from measured completion backlog.

@@ -3,10 +3,10 @@
 This changelog records the public prerelease product lineage, not every
 internal research milestone or intermediate II-42 tag.
 
-The product has two prerelease generations:
+The product has two generations in this prerelease lineage:
 
 1. `psql_bm25s` `v0.4.11` is the first public prerelease baseline.
-2. II-42 `0.2.5` is the second public prerelease candidate.
+2. II-42 `0.2.5` is the second generation, documented as **Beta 1**.
 
 The version number was reset when the extension, access method, package,
 library, SQL namespace, and configuration namespace changed from
@@ -15,7 +15,7 @@ the second generation; they are not separate product baselines in this file.
 
 ## [II-42 0.2.5] - Unreleased
 
-Status: second public prerelease candidate. `ii42.control` declares `0.2.5`.
+Status: Beta 1 prerelease development. `ii42.control` declares `0.2.5`.
 The `v0.2.5-rc1` tag is an earlier candidate snapshot; subsequent release
 cleanup remains unreleased until a new tag is published.
 
@@ -62,8 +62,7 @@ This section describes user-visible differences from that baseline.
   requests whose predicates are all represented in scope postings complete on
   the bounded serving-scope candidates, even if current recheck returns fewer
   than `k`; partial, unsupported, or unavailable scope requests retain the SQL
-  resolver. A
-  compatible serving scope may remain usable while delta maintenance converges,
+  resolver. A compatible serving scope may remain usable while delta maintenance converges,
   so post-baseline matching rows can be temporarily absent under the normal
   approximate semantic contract. Filter child selection also rejects index-only
   paths, which cannot provide the heap TIDs required by fallback subset scoring.
@@ -77,45 +76,47 @@ This section describes user-visible differences from that baseline.
   resident-fold admission uses the global arena and priority policy rather
   than the separate per-index relation-page warming budget.
 - Made one relation-owned lifecycle authoritative for both BM25-only and
-  semantic-enabled indexes. Routine maintenance no longer needs to rescan or
-  re-encode unchanged source rows.
+  semantic-enabled indexes. Semantic completion encodes changed document
+  versions rather than the unchanged corpus. Derived accelerator construction
+  still reads immutable postings and can scan indexed `INCLUDE` values in
+  bounded heap-snapshot batches.
 - Materialized packed semantic payload runs through their bounded BMP posting
   stream during structural maintenance. Semantic postings are not duplicated
   in generic payload arrays; lexical runs retain their physical serialized
   offsets.
-- Kept long online COW writes outside the relation reader fence. Pending-L0
-  sealing, compaction, term folds, document patches, accelerator replacement,
-  and pure reclamation now use an append-only prepared closure, a
-  publication-only root fence, and a post-release FSM handoff. Failed
-  publication precisely recycles only its never-visible staging pages, so
-  background maintenance cannot hold query locks while writing a replacement
-  closure.
+- Moved prepared append-only COW construction outside the relation reader
+  fence, leaving checked publication and page-retirement handoff at the
+  authority boundary. Failed publication recycles its never-visible staging
+  pages. Direct reuse-arena paths must instead hold the acquired fence across
+  reused-page writes and publication. Non-blocking admission reduces
+  foreground interference; it does not promise zero lock or I/O contention.
 - Made mandatory maintenance fair across indexes. Pending L0, semantic
   completion, required structural folds, and semantic-accelerator publication
   share a cursor-rotated tier, so a continuously written root cannot starve a
   converged root that still needs its requested performance path.
 - Split background discovery from execution. A worker uses a short catalog
   snapshot to reserve one root, commits that snapshot, then performs each
-  bounded preload or maintenance action in a separate transaction. Large
-  preload, accelerator, fold, compaction, and reclamation work therefore does
-  not retain a database-wide VACUUM horizon; semantic completion holds a
-  snapshot only for its bounded encoder batch.
-- Let one maintenance worker launch drain successive bounded actions for at
-  most one second or 256 successful actions. Candidate selection, fairness,
+  preload or maintenance action in a separate transaction. Immutable posting
+  work does not need a corpus-long MVCC snapshot. Heap-dependent semantic
+  completion and accelerator scope capture use bounded snapshot batches,
+  including registered snapshots for external TOAST reads.
+- Let one maintenance worker launch drain successive actions, checking a
+  one-second or 256-successful-action budget between actions. A selected
+  corpus-sized action can exceed one second. Candidate selection, fairness,
   transaction boundaries, and non-blocking lock admission are repeated for
-  every action, avoiding one-launch-per-term backlogs after large compactions
-  without creating an unbounded background query competitor.
+  every action, avoiding one-launch-per-term backlogs after large compactions.
 - Kept a published semantic accelerator as an immutable baseline while linked
-  L0 and sealed successors advance. Queries reject superseded baseline rows,
-  merge bounded post-baseline posting work, and use an exact heap/TID residual
-  for changed structured-filter membership. The stale route uses one
+  L0 and sealed successors advance. Queries revalidate candidate versions,
+  TIDs, and predicates under the statement snapshot rather than merging an
+  ever-growing post-baseline posting tail in the foreground. New or changed
+  matches can be temporarily absent. The stale route uses one
   accelerator pass with query-relative overfetch capped at 4,096 extra
   candidates, so foreground work does not grow linearly with mutation debt.
   Background maintenance can publish a replacement sealed baseline while
   active L0 continues accepting writes; checked publication preserves that
-  frontier or retries after rotation. A capacity or reader-fence deferral in
-  this opportunistic refresh falls through to L0 rotation and sealing instead
-  of blocking core convergence. Query authority changes only through a
+  frontier or retries after a conflicting publication. A capacity or
+  reader-fence deferral does not expire the serving baseline or prevent urgent
+  L0 work. Query authority changes only through a
   completed atomic publication, and delta scoring may conservatively drift
   until that replacement becomes current.
 - Scoped document lengths and TID lookup to the immutable manifest, while the
@@ -150,8 +151,10 @@ This section describes user-visible differences from that baseline.
 - Defined query visibility, semantic completeness, accelerator freshness, and
   shared residency as independent lifecycle progress axes. Committed rows do
   not wait for optional derived state; only semantic completion adds model
-  output for the matching version; accelerator refresh performs no inference
-  and cannot gate semantic completion, L0 rotation, or sealing. A successful
+  output for the matching version; accelerator refresh performs no inference.
+  Appends and urgent frontier work remain available during derived construction;
+  conflicting immutable-root publications coordinate with its build lock.
+  A successful
   active-ingress refresh requeues the preserved L0 so automatic convergence
   does not depend on a later catalog-reconciliation pass. A transient empty
   immutable baseline, such as after TID retirement while its replacement is
@@ -175,11 +178,12 @@ This section describes user-visible differences from that baseline.
   not redirect or block foreground semantic queries.
 - Made corpus-sized semantic-accelerator construction release the per-index
   maintenance lock and the worker's cross-transaction discovery reservation
-  after taking an independent non-blocking build lock. New L0 ingress can
-  therefore rotate, seal, complete, compact, and fold while the prior
-  compatible baseline and bounded delta remain queryable. A concurrent root
-  change makes checked publication lose safely instead of starving core
-  convergence. Auto-preload now warms the readable root before merely hinting
+  after taking an independent non-blocking build lock. Foreground appends,
+  semantic-completion appends, and safe active-to-pending rotation continue
+  while the prior compatible baseline remains queryable. Other immutable-root
+  publications normally defer to avoid repeated wasted builds; urgent sealing
+  wins when both L0 frontiers fill, and checked accelerator publication retries
+  safely. Auto-preload now warms the readable root before merely hinting
   that a stale accelerator should be refreshed, so optional derived work
   cannot leave query metadata cold after restart. Worker cleanup verifies that
   it still owns the cross-transaction reservation before releasing it, avoiding
@@ -231,17 +235,21 @@ This section describes user-visible differences from that baseline.
   `ii42_query(...)` markers and a PostgreSQL `CustomScan`. Ordinary SQL
   predicates define the visible subset before II-42 ranks it.
 - Added explicit filtered-hit overloads and same-root scope postings for
-  declared `INCLUDE` metadata. Unsupported predicates and unsealed linked-L0
-  state use the exact PostgreSQL predicate resolver.
+  declared `INCLUDE` metadata. Compatible serving scopes remain eligible with
+  unsealed L0. Unsupported or unavailable scopes use bounded SQL membership
+  probing or complete subset resolution as described in
+  [Query Semantics](docs/query-semantics.md).
 - Added immutable semantic posting profiles: `f32`, `fp16`, and `u8` impact
   precision plus `semantic_alpha_mass`. The exact product default is `f32`
   with alpha `1.0`; lower-precision or lower-alpha profiles are explicit
-  approximate choices.
+  approximate choices. Exact stored impacts do not make the bounded semantic
+  candidate route globally exact.
 - Added a shared ONNX Runtime 1.29/API 29 execution contract, bounded local
   runtime workers, optional compatible remote accelerators, batch document
   encoding, and model/runtime identity validation. Build and background
   semantic-completion batches use the same bounded remote-capable pipeline;
-  the local fallback retains a reserved foreground query lane.
+  the local fallback reserves a foreground query lane when reservation is
+  enabled and at least two runtime workers are configured.
 - Added bounded readiness and inspection surfaces through
   `ii42_index_options(...)`, `ii42_index_status(...)`, and
   `ii42_index_details(...)`, with `ii42_index_audit(...)` reserved for a full
@@ -251,6 +259,10 @@ This section describes user-visible differences from that baseline.
   migration, BM25 and semantic CRUD, two-phase commit, `VACUUM`, restart and
   crash recovery, physical replication, concurrent DDL, runtime ownership,
   storage convergence, cancellation, and backend-memory stability.
+- Published the frozen [II-42 Model Beta 1 checkout](https://huggingface.co/Intelligent-Internet/II-42-Model-Beta-1)
+  with an immutable download revision and checksums. The documentation now
+  separates model and plugin-system technical reports, current application
+  contracts, future planning, and dated historical evidence.
 
 ### Removed From The Public Surface
 

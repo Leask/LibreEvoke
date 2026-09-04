@@ -5,8 +5,10 @@ retrieval engines such as pgvector or VectorChord. This composition layer is a
 product capability above the unified single-index design; it does not split or
 modify an II-42 index internally.
 
-Hybrid search combines lexical BM25 candidates with semantic vector
-candidates inside PostgreSQL. The implementation is intentionally a late
+Hybrid search combines BM25 or unified SAE candidates with external vector
+candidates inside PostgreSQL. A single SAE index already combines lexical and
+sparse semantic evidence; this API is only for additional independent sources.
+The implementation is intentionally a late
 fusion layer: each source keeps its own best index access path, and
 `ii42` only combines already-retrieved candidates.
 
@@ -17,7 +19,7 @@ metadata.
 
 ## When To Use It
 
-Use hybrid composition when an application needs both:
+Use hybrid composition when an application needs these capabilities:
 
 - lexical precision from exact BM25 fields such as title, abstract, or body
 - semantic recall from vector embeddings
@@ -49,6 +51,11 @@ The output is a set of `ii42_result_hybrid_hit` rows with:
 - normalized scores
 - weighted scores
 - source ranks
+
+All candidate TIDs must refer to the same base table and SQL snapshot. TIDs can
+collide across tables and partitions, and these helpers carry no table OID or
+application document ID. For cross-table or document/chunk fusion, map each
+source hit to a stable document ID and combine it in application SQL instead.
 
 The per-source fields are part of the product contract because hybrid ranking
 is only useful
@@ -184,7 +191,7 @@ body_candidates AS (
     FROM ii42_hybrid_bm25_candidates(
         'body',
         'docs_body_bm25_idx'::regclass,
-        'how to use a computer hahhaha',
+        'how to use a computer',
         1.8,
         1000
     ) AS c
@@ -229,9 +236,10 @@ ORDER BY h.score DESC, d.id;
 ```
 
 The final `WHERE` keeps the returned rows aligned with the requested time
-window. If the time predicate is highly selective, increase each source's
-`candidate_k` or use table partitioning so PostgreSQL can restrict each
-source before retrieval.
+window, but runs after fusion's `k` cutoff and can underfill. Push the predicate
+into each source when supported. For an SAE source, use a filtered
+`ii42_query(...)` overload or planner-native query before constructing hybrid
+candidates; increasing each source's candidate budget is only a recall tradeoff.
 
 ## Filtering And Recall
 
@@ -240,8 +248,14 @@ has produced candidates can remove many candidates. If the filter is narrow,
 the final result may miss rows that would have appeared with a larger
 candidate pool.
 
-For large time-windowed knowledge bases, prefer partitioning by time. Then
-the vector and BM25 indexes operate on the relevant partitions before fusion.
+Finite source prefixes also cannot guarantee global fused top-k, even without
+filters: an omitted document can have a high combined score. Measure coverage
+as candidate budgets change.
+
+Do not concatenate TIDs from several partitions into one fusion call. A
+partition-local call is valid only when every source uses that same child
+table; cross-partition ranking needs stable document-ID aggregation outside
+the TID-keyed API.
 
 ## Optional VectorChord Smoke
 

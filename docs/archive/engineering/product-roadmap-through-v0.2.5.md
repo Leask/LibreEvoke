@@ -7,19 +7,27 @@ to the qualified v0.2.5 three-environment state. It is evidence, not the
 current planning authority. Current work is tracked in
 [`docs/product-roadmap.md`](../../product-roadmap.md).
 
-The current product design is defined by the
-[Convergent Segmented Index](../../convergent-segmented-index.md). This roadmap keeps
-only work that remains open after the qualified convergent-index milestone.
-Historical plans and issue ledgers belong under `docs/archive/` or
-`docs/research-sae/` and are not active implementation authorities.
+## Archive Guide
 
-## Active Release Candidate: v0.2.5-rc1
+Preserve the [release evidence](#historical-release-evidence),
+[correctness audit](#closed-audit-csg-beta-correctness-1),
+[planner-native implementation](#completed-plan-csg-beta-planner-native-1),
+and [Commons query ledger](#closed-plan-csg-beta-commons-query-1). These bind
+engineering decisions and measurements to their original revisions.
 
-The active current-only candidate is tag `v0.2.5-rc1`, source commit
+Unchecked tasks and the deferred-work section are historical dispositions,
+not a second live backlog. The candidate, host roles, binaries, temporary
+resources, and rollout commands below are not current operating instructions.
+Use [Convergent Segmented Index](../../convergent-segmented-index.md) for the
+implemented architecture and the [archive index](README.md) for related evidence.
+
+## Historical Release Candidate: v0.2.5-rc1
+
+The candidate recorded for this rollout was tag `v0.2.5-rc1`, source commit
 `cd77b2977c983761f55d3d0dccfd037e04a59104`, with API 29 and ONNX Runtime
-1.29.0. The Shadow package and both database nodes use the same candidate
-binary. The remaining work is bounded rollout qualification, not new query or
-storage research.
+1.29.0. The recorded Shadow package and both database nodes used the same
+candidate binary. At this point the remaining work was bounded rollout
+qualification, not new query or storage research.
 
 The generic product default remains `f32` block64 with
 `semantic_alpha_mass = 1.0`. The current Commons rollout deliberately uses
@@ -760,7 +768,7 @@ filter parameter and filtered scorer branch were removed as well.
 
 `CQ-3B` has prior bounded-algorithm evidence, but not yet the required scale
 evidence. The fixed 648-query FIQA run in
-[semantic-accelerator-bounded-execution.md](../../performance/semantic-accelerator-bounded-execution.md)
+[semantic-accelerator-bounded-execution.md](../../performance/reports/semantic-accelerator-bounded-execution.md)
 shows that a 14,400-counter weighted Space-Saving summary keeps about 1.05 MiB
 of corpus-independent state, with mean exact O@100 0.998688 and unchanged
 NDCG@10, Recall@100, and MRR@20. Its minimum O@100 is still 0.81 and its p50 is

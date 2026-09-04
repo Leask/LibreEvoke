@@ -7,7 +7,7 @@
 - 評估形態：原生單一 unified posting index
 - 對照：BM25、PPLX dense（VectorChord）
 - 固定評估版本：P2.1 / b1.125
-- 語言：繁體中文 | [English](model-technical-report.md)
+- 語言：繁體中文 | [English](technical-report-ii42-model.md)
 
 ## 摘要
 
@@ -85,6 +85,11 @@ Beta 1 保留 P2.2 工程識別與 extension 版本 v0.2.5。
 | Manifest SHA-256 | `419e3521eff91bdca149d7014dc71a5cd9538d6904854849056f4f327dd30364` |
 | Runtime ABI | `ii42_p2_unified_text_atoms_v2` |
 | ONNX Runtime | 1.29.0，由[依賴鎖定檔](../packaging/onnxruntime.version)指定 |
+
+完全相同的凍結 checkout 已以
+[II-42 Model (Beta 1)](https://huggingface.co/Intelligent-Internet/II-42-Model-Beta-1)
+發布於 Hugging Face；取得方式見[固定版本下載與校驗說明](examples/semantic-model-checkout.md#download-the-default-model)。
+此次分發不改變模型身份或實驗證據邊界。
 
 P2.2 保留 Granite sparse 母體，透過 ABI-v2 的確定性視窗處理完整 query 與
 document 文字。套件 checkout 的 lexical vocabulary 與 calibration 固定來自

@@ -15,8 +15,10 @@ LIMIT 20;
 
 The stored `sae` option selects exact BM25 or unified lexical/semantic scoring.
 Applications do not select a scorer. Semantic-enabled mutation is
-eventual-only, but queries always use the current checked page-native root and
-snapshot-visible linked L0.
+eventual-only. Every route pins checked page-native authority. Exact execution
+includes snapshot-visible linked L0; the bounded accelerator route may use a
+compatible older serving baseline and omit newer additions until convergence.
+Returned rows are still revalidated under the current statement snapshot.
 
 The two- and four-argument scalar `ii42_query(...)` overloads are planner
 markers. They are never evaluated once per row. One II42 `CustomScan` evaluates
@@ -233,9 +235,10 @@ columns; on string-array columns they match individual elements. An empty
 limited to 4,096 values so an application cannot accidentally turn one search
 call into an unbounded JSON expansion.
 
-When a same-root scope posting is available, the structured API ranks inside
-that published serving baseline for up to four times `k`, then evaluates the
-complete JSON predicate against those candidate TIDs under the statement
+When all predicates are covered by an eligible same-root scope posting, the
+structured API ranks inside that published serving baseline for up to four
+times `k`, then evaluates the complete JSON predicate against those candidate
+TIDs under the statement
 snapshot. Stale members are removed before return. Newly matching or newly
 inserted post-baseline rows may be absent until background convergence, exactly
 as for planner-native search. If current recheck cannot fill `k`, this bounded
@@ -243,10 +246,16 @@ route returns the remaining verified rows rather than materializing the complete
 current matching universe. Scope and accelerator refresh improve recall in the
 background without becoming a foreground latency barrier.
 
-When no scope posting is available, II42 may first test a bounded prefix of the
-ordinary ranked query. A successful prefix has current predicate membership;
-an insufficient prefix is discarded before the existing SQL resolver runs.
-The prefix is a bounded candidate source, not an exact resumable score iterator.
+When no eligible scope posting is available, II42 first probes the SQL
+membership resolver with a 65,536-match limit plus one overflow witness. If
+the probe completes within the limit, its TIDs supply the scoring subset. The
+limit bounds collected matches, not scanned heap rows or execution time.
+If the probe overflows, II42 may test a bounded prefix of the ordinary ranked
+query when the physical route supports it. A successful prefix has current
+predicate membership; an insufficient or unavailable prefix leads to full SQL
+membership resolution. The prefix is a bounded candidate source, not an exact
+resumable score iterator. Partially scope-backed filters can also require SQL
+resolution of the complete predicate.
 
 When no eligible same-root scope posting exists, the metadata predicate runs
 through PostgreSQL under the same statement snapshot. Add ordinary metadata
@@ -327,9 +336,10 @@ term-major resident fold. Although a resident-fold bitmap intersection is
 exact, opening its query-term cluster metadata before applying a statement-
 local bitmap performed more work than the page-native forward route on
 selective production filters. The resident fold therefore remains the
-unfiltered peak path. Predicate-defined top-k uses the same checked root and
-chooses a forward-row/transpose accelerator view or the exact filtered BMP
-path described below; it does not globally rank and then post-filter.
+unfiltered peak path. Once a scope or explicit allowed set has been resolved,
+subset top-k chooses a forward-row/transpose accelerator view or the exact
+filtered BMP path described below. This is distinct from the structured JSON
+global-prefix fallback used when a wide predicate has no eligible scope.
 
 For `auto_preload > 0`, the existing preload worker prepares a shared projection
 of this directory for large page-native generations after restart. A resident
@@ -413,12 +423,9 @@ For the current exact fallback, selected dense-membership ranks sharing one
 immutable relation payload page reuse a checked packed-reference page window.
 This removes millions of one-reference page reads without changing bounds or
 scores. It does not remove the cross-run fragmentation of the current format.
-The planned complete representation is a derived term-local bound directory
-under the same accelerator generation: exact signed bounds are merged into
-global block order, intersected with allowed blocks before posting payloads are
-opened, and discarded with the accelerator root. The canonical segment posting
-records remain the sole score authority and the existing exact path remains the
-fallback when the derived directory is absent or stale.
+Further bound-directory layout experiments are tracked in
+[Model Planning](model-planning.md#2-reduce-high-df-posting-cost-without-regressing-serving);
+they are not a shipped query route or a promise of corpus-independent latency.
 
 The filtered exact score workspace follows the same physical subset. It stores
 one 16-score block for each admitted b16 block and maps document slots through

@@ -11,7 +11,8 @@ ORDER BY score DESC
 LIMIT 20;
 ```
 
-`ii42_query(...)` is a planner marker. One II42 `CustomScan` evaluates the
+The scalar `ii42_query(...)` overload above is a planner marker. One II42
+`CustomScan` evaluates the
 ordinary relation predicate, encodes once, and ranks only the matching rows
 through the same unified root and scorer. It does not evaluate the model once
 per source row.

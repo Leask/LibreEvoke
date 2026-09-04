@@ -6,13 +6,13 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 REPORT_HEADINGS = {
-    'docs/model-technical-report.md':
+    'docs/technical-report-ii42-model.md':
         '# II-42 Model Technical Report (Beta 1)',
-    'docs/model-technical-report-zh.md':
+    'docs/technical-report-ii42-model-zh.md':
         '# II-42 模型技術報告 (Beta 1)',
-    'docs/system-technical-report.md':
+    'docs/technical-report-ii42-system.md':
         '## System Technical Report (Beta 1)',
-    'docs/system-technical-report-zh.md':
+    'docs/technical-report-ii42-system-zh.md':
         '## 系統技術報告 (Beta 1)',
 }
 

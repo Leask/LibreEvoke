@@ -1304,7 +1304,7 @@ make a 25-million-posting scan somewhat warmer.
 ## Large-Scale Build and Query Gate
 
 The bounded-execution implementation sequence is tracked in
-[Semantic Accelerator Bounded Execution](../semantic-accelerator-bounded-execution.md).
+[Semantic Accelerator Bounded Execution](semantic-accelerator-bounded-execution.md).
 It treats SeismicWave-style neighbor expansion as optional metadata inside the
 existing root-derived accelerator publication, not as another index authority
 or mutation lifecycle.

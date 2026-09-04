@@ -311,7 +311,8 @@ ii42_index_maintain_due(max_indexes integer DEFAULT 1)
 - `ii42_index_maintain(...)` may wait and performs one needed bounded action or
   returns a no-op.
 - `ii42_index_try_maintain(...)` avoids waiting on a busy publication boundary
-  and returns retryable no-op results when necessary.
+  and returns retryable no-op results when necessary. This is non-blocking lock
+  admission, not a deadline on the maintenance action once admitted.
 - `ii42_index_maintain_due(...)` uses the same native selector for a bounded
   number of automatic-policy indexes. It is revoked from `PUBLIC` and is meant
   for a trusted maintenance role.
@@ -382,6 +383,14 @@ maintained `ii42` indexes. The `ii42_hybrid_*` family combines II-42 candidates
 with externally retrieved candidates such as vector-index distances. These
 families are granted to `PUBLIC`; each II-42 source still enforces source-table
 `SELECT` through `ii42_query(...)`.
+
+Fusion hit rows are keyed by `ctid`, so both `ii42_fusion_*` and `ii42_hybrid_*`
+sources must belong to the same base table and SQL snapshot. For different
+tables or partitions, map hits to stable document IDs and aggregate in
+application SQL outside these helpers. Both families fuse finite source
+prefixes, not the complete matching universes; candidate limits can affect
+recall. See [Multi-Index Fusion](multi-index-fusion.md) and
+[Hybrid Fusion Engine](hybrid-fusion-engine.md).
 
 Composition is a product layer above single-index retrieval. It does not alter
 an index's unified posting layout, mutation lifecycle, maintenance policy, or

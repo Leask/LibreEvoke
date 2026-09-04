@@ -4,10 +4,12 @@
 
 Security fixes are developed against the current extension version declared in
 `ii42.control`. The package does not ship historical II-42 catalogs, payload
-readers, or version-to-version upgrade SQL. Deploy the current package and
-rebuild the index from its source relation; for `psql_bm25s`, follow the
-side-by-side source-table migration in
-[Migrating BM25 Indexes](docs/upgrading.md).
+readers, or version-to-version upgrade SQL. Unsupported historical formats must
+be rebuilt from their source relations. A qualified deployment of a compatible
+current-format package can retain its indexes; stop PostgreSQL before replacing
+a loaded shared-preload library and verify the catalog, binary, and model
+contract together. For `psql_bm25s`, follow the side-by-side source-table
+migration in [Migrating BM25 Indexes](docs/upgrading.md).
 
 ## Reporting A Vulnerability
 

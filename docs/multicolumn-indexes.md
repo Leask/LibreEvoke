@@ -1,4 +1,4 @@
-# Multi-Column Fusion Indexes
+# Multicolumn Indexes
 
 This page describes the current multicolumn `ii42` index feature.
 
@@ -87,7 +87,7 @@ If you need field identity inside one index, use
 the single-index field-aware mode enabled by `field_aware = true` and
 documented in [Field-Aware Indexes](field-aware-indexes.md). To combine
 independent indexes with custom weights, use the public composition APIs in
-[Multi-Field Search](multi-field-search.md).
+[Multi-Index Fusion](multi-index-fusion.md).
 
 ## Field-Aware Index
 
@@ -125,7 +125,7 @@ FROM ii42_query(
     ARRAY[3.0, 1.0]::real[],
     10
 ) AS h
-JOIN docs AS d ON d.ctid = h.ctid
+JOIN docs_text AS d ON d.ctid = h.ctid
 ORDER BY h.score DESC, d.id;
 ```
 
@@ -136,8 +136,9 @@ exact-BM25 diagnostic surfaces.
 `ii42_query(...)` searches all indexed fields with equal weight on
 `field_aware = true` indexes for token and simple raw term queries. Its public
 field-aware overload can select a field subset or custom per-field weights.
-Complex raw-query semantics such as phrases and boolean filters remain
-available on non-field-aware fused indexes.
+For BM25 indexes, complex raw-query semantics such as phrases and boolean
+filters remain available on non-field-aware fused indexes. SAE text is compiled
+by the model contract, not interpreted as the BM25 raw-query language.
 
 This is one BM25 payload with field-scoped terms, not BM25F and not
 multiple internal sub-indexes. Combined document length
@@ -173,11 +174,10 @@ example:
 
 ```sql
 SELECT d.id, h.score
-FROM ii42_query(
+FROM ii42_query_tokens(
     'docs_fused_bm25_idx'::regclass,
-    'cat AND bird',
-    10,
-    NULL
+    ARRAY['cat', 'bird']::text[],
+    10
 ) AS h
 JOIN docs AS d ON d.ctid = h.ctid
 ORDER BY h.score DESC, d.id;
@@ -281,5 +281,5 @@ For the lowest-overhead route, use one multicolumn index and
 `ii42_query(...)`. If field identity is more important than BM25F-style field
 normalization, use `field_aware = true`; the public field-aware overload can
 select fields and apply custom whole-field weights.
-See [Multi-Field Search](multi-field-search.md) and
+See [Multi-Index Fusion](multi-index-fusion.md) and
 [Field-Aware Indexes](field-aware-indexes.md).

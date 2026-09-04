@@ -8,7 +8,7 @@
 - `text`
 - `varchar`
 
-They all feed the same BM25 index core, but they reach it through two
+In BM25 mode they all feed the same index core, through two
 different input models:
 
 - pretokenized inputs owned by the application:
@@ -23,7 +23,7 @@ different input models:
 
 | Source type | Input model | Best fit | Main trade-off |
 | --- | --- | --- | --- |
-| `int4[]` | pre-encoded token IDs | highest-throughput exact retrieval | requires an external vocabulary or token-ID pipeline |
+| `int4[]` | pre-encoded token IDs | exact retrieval without text processing | requires an external vocabulary or token-ID pipeline |
 | `text[]` | pretokenized text tokens | explicit token control with strong exact performance | application must materialize tokens |
 | `varchar[]` | pretokenized text tokens | same use case as `text[]` for schemas that already use `varchar[]` | application must materialize tokens |
 | `text` | raw scalar text | easiest onboarding from ordinary PostgreSQL schemas | indexing and some verification paths pay tokenization cost inside the extension |
@@ -36,7 +36,7 @@ input.
 
 ## How `ii42` Supports Them
 
-For `int4[]`, `text[]`, and `varchar[]`, the index receives the caller's
+In BM25 mode, for `int4[]`, `text[]`, and `varchar[]`, the index receives the caller's
 token stream directly:
 
 - `int4[]` passes pre-encoded token IDs
@@ -62,6 +62,11 @@ by the SQL helpers:
 
 For the index-level scalar text parameters, see
 [Index Parameters](index-parameters.md#bm25-text-processing).
+
+SAE uses the frozen model tokenizer and normalization contract for both lexical
+and semantic atoms. Text arrays are joined into model input; they do not bypass
+model tokenization or preserve arbitrary application tokens as model IDs. See
+[Semantic Model Checkout](examples/semantic-model-checkout.md).
 
 ## Selection Guidance
 
@@ -116,7 +121,7 @@ Multicolumn fusion indexes currently support:
 
 Scalar multicolumn fusion tokenizes each indexed scalar column with the
 index text options before fusing the resulting token stream. See
-[Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md) for the
+[Multicolumn Indexes](multicolumn-indexes.md) for the
 current rules and recommended usage.
 
 The same homogeneous multicolumn text-like shapes support `sae = true`. The
@@ -140,4 +145,4 @@ Related docs:
 - [API Reference](api-reference.md)
 - [Query Semantics](query-semantics.md)
 - [Performance and Benchmarks](performance/README.md)
-- [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md)
+- [Multicolumn Indexes](multicolumn-indexes.md)

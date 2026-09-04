@@ -2,6 +2,10 @@
 
 Updated: 2026-07-26
 
+> Historical milestone. The candidate, API examples, and outstanding release
+> tasks below describe the recorded 2026-07-26 state, not current Beta 1.
+> Current contracts are linked in the document table below.
+
 ## Executive Decision
 
 The product architecture is converged on one PostgreSQL access method and one
@@ -127,7 +131,7 @@ corpora.
 
 The canonical quality and product reports are:
 
-- [Model technical report, including frozen P2.1 evidence](../../../model-technical-report-zh.md);
+- [Model technical report, including frozen P2.1 evidence](../../../technical-report-ii42-model-zh.md);
 - [P2.1 BEIR15 native full matrix](../m1900-m1999/ii42-p2.1-beir15-native-full-matrix-report.md);
 - [P2.1 MTEB10 native matrix](../m1900-m1999/ii42-p2.1-mteb10-native-matrix-report.md);
 - [P2.1 end-to-end product health audit](../m1900-m1999/ii42-p2.1-end-to-end-product-health-audit-report.md);
@@ -152,15 +156,17 @@ The remaining work is bounded:
 5. verify package fingerprints remain identical before and after maturity
    testing.
 
-The exact gates and stop conditions are maintained in the
-[Eventual SAE Release Readiness History](../../../archive/engineering/eventual-sae-release-readiness-history.md).
+The historical gate dispositions are preserved in the
+[engineering archive](../../../archive/engineering/README.md).
+Current release checks are maintained in
+[Testing and validation](../../../testing-and-validation.md).
 
 ## Canonical Engineering Documents
 
 | Document | Purpose |
 | --- | --- |
-| [Productization plan](../designs/ii42-sae-productization-plan.md) | Public contract and release engineering |
-| [P2.2 mutable design](../designs/ii42-mutable-hybrid-index-plan.md) | One base/delta/tombstone lifecycle |
+| [Convergent Segmented Index](../../../convergent-segmented-index.md) | Current storage and publication design |
+| [Maintenance lifecycle](../../../maintenance-lifecycle.md) | Current linked-L0, semantic, accelerator, and reclamation behavior |
 | [Semantic index quickstart](../../../examples/semantic-index-quickstart.md) | Minimal semantic setup |
 | [Operations guide](../../../examples/semantic-index-operations.md) | CRUD, maintenance, recovery, and diagnostics |
 | [API reference](../../../api-reference.md) | Supported SQL surfaces and privilege boundaries |

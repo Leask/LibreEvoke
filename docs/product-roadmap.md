@@ -6,8 +6,9 @@ II-42 v0.2.5 has completed the bounded current-only qualification on Shadow,
 Elm, and Mac. The package, catalog, runtime, index-root, query, restart,
 resource, and replication evidence is recorded in the
 [three-environment rollout report](performance/reports/ii42-v0.2.5-current-only-three-environment-rollout-2026-08-30.md).
-Detailed implementation and rollout history is archived in the
-[v0.2.5 engineering ledger](archive/engineering/product-roadmap-through-v0.2.5.md).
+That report is dated qualification evidence, not a live deployment inventory.
+Closed implementation and rollout ledgers are indexed separately in the
+[engineering archive](archive/engineering/README.md).
 
 The current product design authority remains the
 [Convergent Segmented Index](convergent-segmented-index.md). The generic
@@ -37,7 +38,7 @@ qualification evidence.
 ### Model Evidence and Efficiency
 
 [Model Planning](model-planning.md) is the subordinate work plan for the
-first-release prerelease model reports. It holds evidence binding, high-DF
+Beta 1 model reports. It holds evidence binding, high-DF
 posting efficiency, quality/generalization experiments, and acceptance gates.
 The roadmap remains the planning authority; the plan does not authorize an
 unreviewed model, format, default-policy, or deployment change.

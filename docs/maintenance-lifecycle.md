@@ -14,9 +14,12 @@ maintenance selector, COW publication, and reclamation rules.
 - Query backends read the checked root and snapshot-visible L0 through
   PostgreSQL shared buffers.
 - Warm markers and HOT_FOLD are disposable acceleration, never authority.
-- Routine maintenance is bounded and never scans the complete source corpus.
-- Only `CREATE INDEX`, explicit `REINDEX`, or an explicit repair rebuild
-  derives all live rows.
+- Mutation convergence uses bounded document batches, selected extents, and
+  bounded reclamation. Optional accelerator construction can scan a complete
+  sealed posting baseline and fetch its indexed `INCLUDE` values in bounded
+  snapshot batches; one action is not a constant-time operation.
+- Corpus-wide document re-encoding belongs to `CREATE INDEX`, explicit
+  `REINDEX`, or an explicit rebuild path, not automatic accelerator refresh.
 
 Unsafe or incompatible work retries or fails closed. It never publishes a
 partial root or falls back to another storage layout.
@@ -53,8 +56,10 @@ refresh yields without stopping semantic completion or L0 convergence.
 
 ## Foreground Mutation
 
-Committed automatic-policy changes append ordered records to linked L0 under
-the same root authority.
+Automatic-policy changes append transaction-tagged records to linked L0 under
+the same root authority before commit. Readers and maintenance distinguish
+committed, unresolved, and aborted records; physical append is not a grant of
+visibility.
 
 For BM25, records carry exact lexical change state required by the selected
 consistency policy. For semantic-enabled indexes, a new version carries exact
@@ -178,21 +183,24 @@ Logical retirement and physical page reuse are separate:
 - if that fence is busy, maintenance yields and returns its precisely tracked,
   never-published staging pages to the FSM.
 
-Reclamation becomes due when either 16 retired ranges accumulate or their
+Reclamation becomes due when either 8 retired ranges accumulate or their
 combined size reaches 8,192 blocks (64 MiB at the standard block size). One
 maintenance action returns at most 8,192 blocks to the FSM. This bounds the
-short reader-fence interval while a large accelerator replacement converges
-over repeated actions instead of monopolizing shared buffers. Pure reclamation
+reclaimed volume per action, not an absolute lock-duration or I/O-time limit.
+A large accelerator replacement can reclaim over repeated actions. Pure reclamation
 successors inherit a still-current accelerator by authority checksum, so page
 reuse cannot force queries back to the exact full-posting route. A small final
 manifest range remains below both thresholds.
 
-The worker never reruns a full COW write while holding the reader fence.
-Compaction, pending-L0 sealing, document patches, and large accelerator
-replacement all stage their complete immutable closure first. The relation
-fence covers only the checked root publication. Reclamation-only publication
-also prepares its bounded identity manifest first and releases the fence before
-marking or exposing returned pages through the FSM.
+Prepared-handoff paths stage their immutable closure before acquiring the
+reader fence and do not rerun that COW build after fencing. Reclamation-only
+publication similarly prepares its identity manifest first and can release
+the fence before the FSM handoff. Direct reuse-arena paths have a stronger
+requirement: the acquired fence covers every reused-page write and the
+replacement-root publication. Conditional acquisition yields to existing
+readers, but a successfully held fence can delay new readers. See
+[the reclamation implementation](../src/ii42_am_reclamation.c); the fence is
+not universally limited to a metapage exchange.
 
 Because pure reclamation changes only page ownership, not query authority,
 publication rekeys safe shared entries such as validation state, hot folds, and
@@ -362,16 +370,17 @@ is optional.
 A built-in worker may service several due indexes or several successive
 bounded actions for one index during one launch. Every action keeps its own
 transaction and repeats candidate selection and non-blocking lock admission.
-The launch stops after 256 successful actions or one second of maintenance
-work, whichever comes first, and stops immediately when an action cannot make
-progress. This avoids one-launch-per-term backlogs after a large compaction
-without turning maintenance into an unbounded query competitor.
+Between actions, the launch checks a budget of 256 successful actions or one
+second of maintenance work, whichever comes first. It also stops when an action
+cannot make progress. This is not a one-second deadline for a single admitted
+action: an accelerator build can take longer. The budget avoids repeated
+one-launch-per-term overhead without allowing an unlimited action loop.
 
 `ii42_index_status(...)` is safe for routine readiness polling and does not walk
-the full relation. Storage qualification uses the extension-owner-only
-`ii42_index_generation_audit_internal(...)` explicitly; its cost is
-proportional to index size and it should not be placed in dashboards or health
-checks.
+the full relation. Storage qualification uses `ii42_index_audit(...)`
+explicitly; its cost is proportional to index size and it should not be placed
+in dashboards or health checks. The `_internal` generation-audit helper is an
+extension implementation boundary, not the operator entrypoint.
 
 ## Qualification
 

@@ -9,20 +9,23 @@ document reached their recorded terminal states. The current product contract
 is defined by the
 [Convergent Segmented Index](../../convergent-segmented-index.md).
 
-The convergent segmented implementation supersedes the historical
-base-generation and unified-delta product shape discussed in older findings
-below. The current durable authority is one manifest lineage containing
-immutable segments and folds, linked L0, COW directories, retirements, and
-semantic state. Historical names remain in evidence and selected diagnostic
-keys only; they do not imply a second lifecycle.
+## Archive Guide
 
-Current beta contract: SAE is eventual-only. An omitted consistency option on
-`sae=true` resolves to `eventual`; explicit SAE realtime/manual definitions are
-rejected. Foreground SAE writes are lexical-first and perform no document
-inference. Queries are page-native and require neither a complete decoded
-generation nor a complete unified-delta cache. Pure BM25 retains realtime,
-eventual, and manual. Dated findings below describe the path to this contract
-and are not current API guidance.
+Preserved evidence includes the [convergence closure ledger](#eventual-convergence-closure-ledger),
+[concurrency review](#concurrency-review-disposition),
+[failure-safety closure](#post-commit-failure-safety-closure),
+[runtime/build closure](#runtime-and-build-architecture-closure), and
+[qualification matrix](#qualification-matrix). Results, counters, old commands,
+and terminal dispositions below retain their original historical context.
+
+The old base-generation and unified-delta implementation is superseded. This
+ledger does not prescribe today's query API, accelerator invalidation rules,
+worker scheduling, or deployment procedure. Use
+[Query semantics](../../query-semantics.md),
+[Maintenance lifecycle](../../maintenance-lifecycle.md), and the
+[Product roadmap](../../product-roadmap.md) for those contracts. References to
+"current" or "remaining" work in the ledger are relative to the recorded
+milestone. The [archive index](README.md) is its navigation entry point.
 
 ## Objective
 

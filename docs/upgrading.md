@@ -30,7 +30,7 @@ CREATE SCHEMA ii42_ext;
 CREATE EXTENSION ii42 WITH SCHEMA ii42_ext;
 ```
 
-The access-method name is cluster-global, so index creation still uses
+The access-method name is not schema-qualified, so index creation still uses
 `USING ii42`:
 
 ```sql
@@ -55,8 +55,14 @@ new index is derived from the source table by the current writer.
 
 ## Inventory And Rebuild Tool
 
-Generate a reviewed migration plan instead of reconstructing indexes from a
-handwritten list:
+The operator tool can inventory both access methods and generate a reviewable
+plan. It is not a neutral BM25-only migration command: its generated
+`migrate_psql_bm25s_text_like` action selects `sae = true`, eventual consistency,
+and runtime precision `fp16`. Integer-token migration remains lexical-only.
+For a BM25-preserving text migration, use the side-by-side SQL above and retain
+the original supported scoring, text, and maintenance options explicitly.
+
+Inventory and preview without executing replacement:
 
 ```bash
 python3 scripts/rebuild_ii42_indexes.py \
@@ -70,9 +76,17 @@ python3 scripts/rebuild_ii42_indexes.py \
 ```
 
 The plan records source tables, indexed keys, `INCLUDE` columns, partial
-predicates, reloptions, and relation sizes. Review it and retain it with the
-deployment evidence. Execute the reviewed plan without `--dry-run` only after
-the current package and runtime are installed consistently.
+predicates, reloptions, and relation sizes. Review the generated action and
+actual target SQL, not only the captured source definition: the runner
+preserves only supported option allowlists and may supply defaults. In
+particular, `--mode lexical-only` filters actions; it does not convert a
+semantic text migration into BM25.
+
+Execution validates a replacement, then drops the old index and renames the
+replacement transactionally. It does not retain an independent old index for
+an application rollback window. Use the manual side-by-side procedure when
+that retention is required. Remove `--dry-run` only after reviewing these
+cutover semantics and installing a coherent package/runtime on every node.
 
 ## Validate Before Cutover
 

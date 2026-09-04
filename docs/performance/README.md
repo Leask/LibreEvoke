@@ -2,11 +2,20 @@
 
 This page is the default performance entry point for `ii42`.
 
-Date: 2026-04-02
+## Current Guides And Dated Evidence
 
-Scope note (2026-07-26): the matrix below is the frozen exact-BM25
-cross-engine reference. It does not benchmark the later `sae = true` unified
-posting route. The
+- [Testing and Validation](../testing-and-validation.md): current release gates and reproduction commands.
+- [II-42 System Technical Report (Beta 1)](../technical-report-ii42-system.md): current architecture and engineering evidence.
+- [II-42 Model Technical Report (Beta 1)](../technical-report-ii42-model.md): SAE relevance experiments and their scope.
+- [Maintenance Policy Tuning](maintenance-policy-tuning.md): supported policy choices and current scheduling behavior.
+- [BM25 Page-Native Regression](reports/bm25-page-native-regression-2026-08-18.md): dated lexical regression evidence for the page-native transition.
+- [Mutable Maintenance Benchmarks](mutable-maintenance-benchmarks.md): historical lexical maintenance checkpoint.
+- [Semantic Accelerator Bounded Execution](reports/semantic-accelerator-bounded-execution.md): historical accelerator milestone, not the latest query contract.
+
+The matrix below is frozen exact-BM25 cross-engine evidence: throughput,
+construction, and storage were measured in March/April 2026; relevance was
+measured in May 2026. It does not benchmark the later `sae = true` unified
+posting route or certify the current Beta 1 binary. The
 [Enlightenment P2 report](reports/enlightenment-p2-production-qualification-2026-07-22.md)
 is dated evidence from a superseded catalog/runtime candidate, not current
 release qualification. Current lifecycle and package gates are defined in
@@ -14,12 +23,14 @@ release qualification. Current lifecycle and package gates are defined in
 from these different hardware, version, and workload surfaces into one
 like-for-like performance claim.
 
-The current planner-native Commons query qualification is documented in the
+The 2026-08-26 planner-native Commons qualification snapshot is documented in the
 [Shadow II42 0.2.5 report](reports/csg-beta-natural-search-shadow-2026-08-26.md).
-It is an API/exactness/no-regression gate on one deployment, not a replacement
+It records an API/exactness/no-regression gate on that deployment, not a replacement
 for the frozen cross-engine matrix below.
 
-The current project reference is the latest PG18 `15 x 5` BEIR matrix:
+## Frozen Lexical Cross-Engine Reference
+
+The PG18 `15 x 5` BEIR matrix compares:
 
 - upstream Python `bm25s`
 - `ii42 ids`
@@ -27,11 +38,17 @@ The current project reference is the latest PG18 `15 x 5` BEIR matrix:
 - ParadeDB `pg_search`
 - TensorChord `vchord_bm25`
 
-The exact BM25 PostgreSQL APIs remain the main anchor for
-`ii42` performance claims:
+The `ii42` labels below are normalized names for the earlier `psql_bm25s`
+implementation; raw archives preserve the original engine names and run
+provenance. Renaming a label does not rerun a benchmark against II-42.
+
+The corresponding current owner-only exact BM25 diagnostic APIs are regression
+anchors, not recommended application entrypoints:
 
 - `ii42_query_ids(...)`
 - `ii42_query_tokens(...)`
+
+Applications use the public [`ii42_query(...)` family](../api-reference.md).
 
 The published matrix on this page is intentionally based on the
 pretokenized index paths:
@@ -46,12 +63,12 @@ the type-by-type contract and trade-offs.
 
 Raw data used by this page:
 
-- `official-beir-ids-current-2026-04-02.json`
-- `official-beir-text-current-2026-04-02.json`
-- `official-beir-upstream-current-2026-04-02.json`
-- `official-beir-pg18-comparison-current-2026-04-02.json`
-- `pg18-beir-extension-matrix-current-2026-04-02.json`
-- `pg18-beir-quality-matrix-current-2026-05-06.json`
+- [Token-ID results](data/canonical/official-beir-ids-current-2026-04-02.json)
+- [Token-stream results](data/canonical/official-beir-text-current-2026-04-02.json)
+- [Upstream Python results](data/diagnostics/official-beir-upstream-current-2026-04-02.json)
+- [PG18 comparison](data/diagnostics/official-beir-pg18-comparison-current-2026-04-02.json)
+- [Complete engine matrix](data/diagnostics/pg18-beir-extension-matrix-current-2026-04-02.json)
+- [Relevance matrix](data/diagnostics/pg18-beir-quality-matrix-current-2026-05-06.json)
 
 Feature-specific local checks:
 
@@ -61,18 +78,18 @@ Feature-specific local checks:
 
 Full raw per-task archives:
 
-- `data/raw/pg18-beir-extension-matrix-2026-03-31/`
-- `data/raw/pg18-beir-psql-only-tantivy-2026-04-02/`
+- [2026-03-31 full matrix](data/raw/pg18-beir-extension-matrix-2026-03-31/)
+- [2026-04-02 lexical rerun](data/raw/pg18-beir-psql-only-tantivy-2026-04-02/)
 
 Validation status:
 
-- `75/75` dataset-engine cells in the rolled-up current matrix were
+- `75/75` dataset-engine cells in the rolled-up frozen matrix were
   checked against the backing raw archives
 - `30/75` refreshed `ii42` cells come from the
   `2026-04-02` Google Cloud rerun
 - `45/75` carried-forward upstream / `pg_search` / `vchord_bm25` cells
   remain pinned to the stable `2026-03-31` PG18 matrix
-- the current matrix and the raw archives match exactly on:
+- the frozen matrix and the raw archives match exactly on:
   - `stats`
   - `build_ms`
   - `query.count`
@@ -80,7 +97,7 @@ Validation status:
 
 ## How To Read This Section
 
-This page is intentionally based on the latest like-for-like PG18 matrix,
+This comparison is based on the frozen like-for-like PG18 matrix,
 not the older localhost desktop run.
 
 That distinction matters:
@@ -89,24 +106,23 @@ That distinction matters:
 - the 2026-03-31 files established the stable GCP PG18 `15 x 5` matrix
 - the 2026-04-02 refresh reran only `ii42 ids` and
   `ii42 text[]` on the same GCP shape
-- the refreshed 2026-04-02 matrix is the right source for current
-  cross-engine comparisons
+- the refreshed 2026-04-02 matrix is the source for the lexical
+  cross-engine comparison reproduced here
 
 The published BM25S paper QPS table is still useful as historical
-background, but it is not the headline comparison here. The current
-official cache uses larger query sets on several datasets, so the
-current ship criterion is the new same-shape matrix itself.
+background, but it is not the headline comparison here. This experiment's
+official cache uses larger query sets on several datasets. A new release
+requires fresh same-shape qualification rather than inheriting these results.
 
 ## Scope
 
-The strongest current read-performance report is based on two aligned
-GCP PG18 runs:
+The frozen read-performance comparison combines two aligned GCP PG18 runs:
 
 - the stable `2026-03-31` full `15 x 5` matrix
 - the `2026-04-02` rerun that refreshed only
   `ii42 ids` and `ii42 text[]`
 - all 15 official BEIR subsets used in the BM25S benchmark set
-- the latest local-uploaded dataset cache
+- the local-uploaded dataset cache recorded with those runs
 - `top_k = 1000`
 
 Benchmark scope:
@@ -124,8 +140,7 @@ Benchmark scope:
   - ParadeDB `pg_search` carried forward from `2026-03-31`
   - TensorChord `vchord_bm25` carried forward from `2026-03-31`
 
-For `ii42`, the benchmark configuration matched the latest tuned
-exact path:
+For the lexical extension, the recorded exact-path configuration was:
 
 - `method = 'lucene'`
 - `idf_method = 'lucene'`
@@ -254,9 +269,10 @@ Build-time trend highlights:
 - `vchord_bm25` has a more mixed build story. It beats upstream on
   `7/15` datasets, but its median build ratio is just above parity and
   it climbs sharply on several larger datasets.
-- The two `ii42` paths remain the cleanest overall trade-off:
-  both query faster than the competing PostgreSQL plugins, and both
-  build cheaper than upstream across the full suite.
+- Both lexical paths have higher suite-median query ratios than the compared
+  PostgreSQL plugins and build faster than upstream on all 15 datasets.
+  This is not a per-dataset query win: `vchord_bm25` is faster than both on
+  `webis-touche2020` in this matrix.
 
 ## Index Size Matrix
 
@@ -288,7 +304,7 @@ PostgreSQL index relation and does not report an equivalent byte count.
 
 ## Quality Matrix
 
-The quality matrix is a local PG18 relevance run over the same 15 BEIR
+The 2026-05-06 quality matrix is a local PG18 relevance run over the same 15 BEIR
 datasets. It measures `NDCG@10`, `MAP@100`, `Recall@100`, and
 `Precision@10` with `top_k = 100`.
 
@@ -403,10 +419,10 @@ Quality readout:
 
 ## Readout
 
-- `ii42 ids` is the strongest current PostgreSQL path. It beats
+- `ii42 ids` has the strongest suite-median PostgreSQL result in this snapshot. It beats
   upstream on `12/15` datasets and has the highest median ratio.
 - `ii42 text[]` is also strong. It beats upstream on `11/15`
-  datasets and now sits almost level with `ids` on the suite median,
+  datasets and sits almost level with `ids` on the suite median,
   though it still has the higher total build cost.
 - `pg_search` remains much slower on the full suite. It clears upstream
   on only `3/15` datasets and has the weakest median ratio.
@@ -422,21 +438,16 @@ Quality readout:
 
 ## Practical Conclusion
 
-- The current ship reference is the refreshed PG18 `15 x 5` matrix, not
-  the older localhost study.
-- If throughput is the priority today, the recommended path is still
-  `int4[]` plus `ii42_query_ids(...)`.
-- `text[]` remains a strong, exact, and practical alternative when the
-  token-array path is not desirable.
-- The published cross-engine matrix is still anchored to the
-  pretokenized `int4[]` and `text[]` paths.
-- The current matrix supports a simple ranking:
-  - `ii42 ids` first
-  - `ii42 text[]` second
-  - `vchord_bm25` third
-  - `pg_search` fourth
-- The PG18 matrix is the project-wide authority for current
-  cross-engine comparisons.
+- Use the public `ii42_query(...)` API and choose source types according to
+  [Supported Input Types](../input-types.md), not an owner-only diagnostic API
+  merely because it labels a benchmark series.
+- This historical comparison covers pretokenized `int4[]` and `text[]`, not
+  raw-text tokenization or the SAE runtime. Its suite-median throughput ranking
+  is token IDs, token streams, `vchord_bm25`, then `pg_search`; individual
+  workloads can have a different ordering.
+- Qualify a new package with current correctness, lifecycle, and workload
+  tests. Keep the frozen matrix as historical evidence rather than a current
+  latency or storage guarantee.
 - A small retained historical localhost comparison set for the
   `pg_bm25s` study still exists because that comparison was not
   superseded by a newer like-for-like rerun. Those files are historical

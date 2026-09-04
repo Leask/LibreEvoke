@@ -22,7 +22,9 @@ INSERT INTO docs VALUES
 
 ## 2. Enable Semantic Runtime
 
-Release packages include the default model checkout. Before starting
+Release packages include the default model checkout. Source installations must
+first [download and provision the model](semantic-model-checkout.md#download-the-default-model).
+Before starting
 PostgreSQL, enable the shared runtime:
 
 ```conf
@@ -59,7 +61,8 @@ Check readiness with:
 SELECT ii42_index_status('docs_semantic_idx'::regclass);
 ```
 
-Require `query_ready = true` before serving traffic.
+Require `query_ready = true` before serving traffic. For production warm-query
+qualification, also follow the [operations readiness checks](semantic-index-operations.md#readiness).
 
 Remove the index through the ordinary PostgreSQL lifecycle:
 
@@ -74,7 +77,7 @@ DROP INDEX docs_semantic_idx;
   other advanced index configuration.
 - [Getting Started](../getting-started.md) covers the canonical first-use
   lifecycle.
-- [Multicolumn Indexes](../multicolumn-fusion-indexes.md) and
+- [Multicolumn Indexes](../multicolumn-indexes.md) and
   [Field-Aware Indexes](../field-aware-indexes.md) cover advanced index shapes.
 - [Semantic Index Operations](semantic-index-operations.md) covers CRUD,
   eventual completion, maintenance, rebuild, replication, and teardown.

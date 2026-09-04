@@ -23,10 +23,10 @@ Use a field-aware index when:
 
 To weight independently maintained indexes at query time, keep separate field
 indexes and use the public composition helpers documented in
-[Multi-Field Search](multi-field-search.md).
+[Multi-Index Fusion](multi-index-fusion.md).
 For columns that are simply one logical document, use the default fused
 multicolumn index documented in
-[Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md).
+[Multicolumn Indexes](multicolumn-indexes.md).
 
 ## Supported Column Types
 
@@ -127,9 +127,10 @@ between independent BM25 and semantic indexes. Field names must be unique and
 belong to the index. Weights must be finite and non-negative. Passing `NULL`
 weights uses `1.0` for every selected field.
 
-The query expands each lexical token into field-scoped terms with the selected
-field weight, then uses the same shared resident-fold/page-native dispatcher as
-a single-column index. It does not materialize one corpus score array per field
+The query expands lexical and, for SAE, semantic atoms into field-scoped terms
+with the selected field weight, then uses the same route dispatcher as a
+single-column index. BM25 uses resident-fold or page-native execution; SAE can
+use the published semantic accelerator. It does not materialize one corpus score array per field
 or retain a private index snapshot in each backend when shared runtime exists.
 
 ## Owner-Only Token Diagnostics
@@ -171,19 +172,19 @@ Pass `NULL` for weights, or omit the argument, to use equal weights.
 
 ## Generic Query Behavior
 
-Owner-only exact APIs also work on field-aware indexes:
+The public `ii42_query(...)` family searches all indexed fields with equal
+weight by default. Its field-aware overload selects a field subset and optional
+weights for either BM25 or SAE indexes.
 
-- `ii42_query_tokens(...)`
-- `ii42_query(...)`
+The owner-only `ii42_query_tokens(...)` diagnostic also searches every indexed
+field with equal weight on BM25 indexes. Explicit field-aware diagnostics can
+select fields and weights; they are not the public semantic query route.
 
-On `field_aware = true` indexes, these diagnostics search every indexed field
-with equal weight for token queries and simple raw term queries. Explicit
-field-aware diagnostics can use custom weights or only a subset of fields.
-
-Complex raw-query semantics such as phrase and boolean filters remain
-available on non-field-aware fused indexes. Field-aware generic raw queries
-intentionally reject complex raw query forms instead of silently applying
-non-field-aware planning to field-scoped terms.
+For BM25, complex raw-query semantics such as phrase and boolean filters remain
+available on non-field-aware fused indexes. Field-aware BM25 generic raw queries
+reject complex forms rather than silently using non-field-aware planning.
+SAE input is model-compiled text, not the BM25 raw-query language; its tokenizer
+and normalization come from the model checkout rather than BM25 text reloptions.
 
 ## Internal Semantics
 

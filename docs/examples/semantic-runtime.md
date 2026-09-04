@@ -22,8 +22,9 @@ Each worker runs one inference request at a time. Workers execute in parallel.
 Application query requests are single-text; build and maintenance use bounded
 document batches.
 
-Document work has bounded queue occupancy and backpressure. With at least two
-healthy workers, the scheduler preserves query admission/execution capacity
+Document work has bounded queue occupancy and backpressure. With
+`ii42.runtime_reserve_query_lane = on` and at least two healthy workers,
+the scheduler preserves query admission/execution capacity
 rather than allowing one build to occupy every lane. One-worker mode is
 supported but necessarily serializes query and document inference.
 
@@ -80,9 +81,11 @@ full liveness window.
 ## Contract Handoff
 
 Query encoding returns the runtime-contract signature used for inference.
-`ii42_query(...)` opens only a root with the same signature. If the checkout
-or root changes between encoding and scoring, the query fails closed and must
-restart. Query atoms from one contract are never scored against another.
+`ii42_query(...)` opens only a root with the same signature. A runtime-contract
+change between encoding and scoring fails closed and requires a new query.
+Ordinary publication of a compatible root is not itself a contract mismatch;
+a checked compatible serving baseline may remain usable across such changes.
+Query atoms from one model contract are never scored against another.
 
 ## Product SQL
 

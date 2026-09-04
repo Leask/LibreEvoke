@@ -23,8 +23,13 @@ issue.
 
 ## Build From Source
 
-Build the extension with the PostgreSQL development files for the target
-PostgreSQL major installed:
+Install the development files for the target PostgreSQL major, a C compiler,
+`make`, `pkg-config`, ICU, OpenSSL, and Jansson. The runtime-service build also
+needs a C++17 compiler. Standalone C tests use CMake 3.20 or newer; Python
+validation uses the dependencies of the selected test/evaluation harness.
+Select the pinned ONNX Runtime SDK below **before** running the default build.
+
+With those dependencies configured, build the extension:
 
 ```bash
 make
@@ -81,6 +86,7 @@ If you need a non-`public` extension schema, choose it when creating the
 extension:
 
 ```sql
+CREATE SCHEMA ext;
 CREATE EXTENSION ii42 WITH SCHEMA ext;
 ```
 
@@ -113,12 +119,40 @@ For the full test matrix, smoke scripts, schema-placement checks, hybrid-search
 coverage, and benchmark validation gates, see
 [Testing and Validation](docs/testing-and-validation.md).
 
+## Documentation Changes
+
+- Keep [the documentation map](docs/README.md) as the entrypoint. Every current
+  guide should be reachable from it, directly or through a focused guide.
+- Keep BM25-first quickstarts short. Put complete signatures, defaults,
+  lifecycle boundaries, and deployment procedures in their canonical guides.
+- Keep `technical-report-ii42-model` and `technical-report-ii42-system` as the
+  bilingual Beta 1 reports; `technical-report-psql_bm25s` is lexical history.
+  Change both language editions together, including formulas and evidence.
+- Separate current contracts, dated experimental evidence, and future plans.
+  Preserve historical numbers and provenance; do not relabel an old run as a
+  new package qualification. Closed engineering records belong in the archive.
+- When moving a document, update incoming links and its own relative links,
+  including heading fragments, diagrams, tests, and inventory checks.
+- Run `python3 -m pytest -q` and
+  `python3 scripts/test_product_convergence_inventory.py`. Documentation tests
+  check local navigation/anchors, SQL example bindings, model/release identity,
+  bilingual report formulas, and selected source-backed architecture constants.
+
+These static checks do not execute every SQL snippet or establish performance.
+For query/API changes, also run the relevant isolated PostgreSQL regressions.
+
 ## Release Automation
 
 Release ZIPs and Docker images always carry the frozen milestone checkout.
+Download [II-42 Model (Beta 1)](https://huggingface.co/Intelligent-Internet/II-42-Model-Beta-1)
+using the [pinned public archive instructions](docs/examples/semantic-model-checkout.md#download-the-default-model).
+Public downloads require no Hugging Face login or token. The model is not
+needed for C compilation, but it is required for these complete release
+artifacts and for running SAE indexes after a source-only install.
+
 Provide it with `--model-checkout`, `II42_MILESTONE_MODEL_CHECKOUT`, or the
 ignored local path `.artifacts/ii42-milestone-model`. The builder validates
-`packaging/milestone-model.json`, every artifact digest, runtime ABI, provider,
+`packaging/milestone-model.json`, every artifact digest, runtime ABI,
 and exact file inventory before staging it under PostgreSQL's shared-data
 directory. GitHub release workflows fetch the same archive from the protected
 `II42_MILESTONE_MODEL_URL` repository variable and optionally verify
@@ -139,9 +173,14 @@ python3 scripts/build_milestone_model_archive.py \
     --output dist/ii42-p2.2-nfcorpus-v2.zip
 ```
 
-Publish the immutable ZIP, then set `II42_MILESTONE_MODEL_URL` and
-`II42_MILESTONE_MODEL_ARCHIVE_SHA256` as repository variables. Release jobs
-fail closed if the archive digest or its content-level lock does not match.
+For the current milestone, set `II42_MILESTONE_MODEL_URL` to the commit-pinned
+Hugging Face ZIP URL and `II42_MILESTONE_MODEL_ARCHIVE_SHA256` to the archive
+digest in the [download instructions](docs/examples/semantic-model-checkout.md#download-the-default-model).
+These are public repository variables, not credentials. For a future
+milestone, publish and validate its immutable ZIP before changing these
+variables. Release jobs fail closed if the archive digest or its content-level
+lock does not match. A fork must set its own release-workflow variables; the
+source-build download command does not require GitHub configuration.
 
 Current release line:
 
