@@ -8,6 +8,8 @@ on:
 
 env:
     FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    II42_MILESTONE_MODEL_URL: ${{ vars.II42_MILESTONE_MODEL_URL }}
+    II42_MILESTONE_MODEL_ARCHIVE_SHA256: ${{ vars.II42_MILESTONE_MODEL_ARCHIVE_SHA256 }}
 
 permissions:
     contents: read
@@ -30,23 +32,40 @@ jobs:
               id: version
               run: |
                   version="$(sed -n "s/^default_version = '\\(.*\\)'$/\\1/p" \
-                    psql_bm25s.control)"
+                    ii42.control)"
                   echo "version=${version}" >> "${GITHUB_OUTPUT}"
 
             - name: Install PostgreSQL toolchain
               run: ./scripts/install_postgres_apt.sh "${{ matrix.pg_major }}"
 
+            - name: Install ONNX Runtime C SDK
+              run: |
+                  prefix="${RUNNER_TEMP}/onnxruntime"
+                  ./scripts/install_onnxruntime_c.sh \
+                    --version "$(cat packaging/onnxruntime.version)" \
+                    --prefix "${prefix}"
+                  echo "PKG_CONFIG_PATH=${prefix}/lib/pkgconfig" \
+                    >> "${GITHUB_ENV}"
+                  echo "LD_LIBRARY_PATH=${prefix}/lib" \
+                    >> "${GITHUB_ENV}"
+
+            - name: Fetch frozen milestone model
+              run: |
+                  ./scripts/fetch_milestone_model_for_ci.sh \
+                    "${RUNNER_TEMP}/ii42-milestone-model"
+
             - name: Build release zip dry run
               run: |
                   ./scripts/build_release_zip.sh \
                     --version "${{ steps.version.outputs.version }}" \
+                    --onnxruntime-prefix "${RUNNER_TEMP}/onnxruntime" \
                     --pg-config /usr/lib/postgresql/${{ matrix.pg_major }}/bin/pg_config
 
             - name: Verify release zip dry run
               run: |
                   shopt -s nullglob
                   version="${{ steps.version.outputs.version }}"
-                  files=(dist/psql_bm25s-v${version}-*-pg${{ matrix.pg_major }}.zip)
+                  files=(dist/ii42-v${version}-*-pg${{ matrix.pg_major }}.zip)
                   if [ "${#files[@]}" -ne 1 ]; then
                       printf 'expected one release zip, found %s\n' \
                         "${#files[@]}" >&2
@@ -55,6 +74,16 @@ jobs:
                   checksum="${files[0]}.sha256"
                   test -s "${files[0]}"
                   test -s "${checksum}"
+                  unzip -l "${files[0]}" \
+                    | grep -q 'libonnxruntime\.so'
+                  unzip -l "${files[0]}" \
+                    | grep -q 'LICENSES/ONNXRUNTIME-LICENSE'
+                  unzip -l "${files[0]}" \
+                    | grep -q 'LICENSES/II42-LICENSE'
+                  unzip -l "${files[0]}" \
+                    | grep -q 'ii42/models/default/manifest\.json'
+                  unzip -l "${files[0]}" \
+                    | grep -q 'LICENSES/MILESTONE-MODEL-NOTICE'
                   sha256sum -c "${checksum}"
 
     docker-dry-run:
@@ -70,24 +99,29 @@ jobs:
               id: version
               run: |
                   version="$(sed -n "s/^default_version = '\\(.*\\)'$/\\1/p" \
-                    psql_bm25s.control)"
+                    ii42.control)"
                   echo "version=${version}" >> "${GITHUB_OUTPUT}"
+
+            - name: Fetch frozen milestone model
+              run: |
+                  ./scripts/fetch_milestone_model_for_ci.sh \
+                    "${RUNNER_TEMP}/ii42-milestone-model"
 
             - name: Build PostgreSQL 18 Docker image dry run
               run: |
                   ./scripts/build_release_docker_image.sh \
                     --version "${{ steps.version.outputs.version }}" \
-                    --image-tag psql_bm25s:dev-release-dry-run-pg18
+                    --image-tag ii42:dev-release-dry-run-pg18
 
             - name: Smoke test Docker image
               run: |
-                  container_name="psql-bm25s-dev-release-dry-run-pg18"
+                  container_name="ii42-dev-release-dry-run-pg18"
                   docker rm -f "${container_name}" >/dev/null 2>&1 || true
                   docker run -d \
                     --name "${container_name}" \
                     --tmpfs /var/run/postgresql:rw,mode=3775,uid=999,gid=999 \
                     -e POSTGRES_HOST_AUTH_METHOD=trust \
-                    psql_bm25s:dev-release-dry-run-pg18
+                    ii42:dev-release-dry-run-pg18
                   trap 'docker rm -f "${container_name}" >/dev/null 2>&1 || true' EXIT
                   for _ in $(seq 1 60); do
                       if docker exec "${container_name}" \
@@ -98,5 +132,20 @@ jobs:
                   done
                   docker exec "${container_name}" \
                     psql -U postgres -d postgres -Atqc \
-                    "SELECT extname FROM pg_extension WHERE extname = 'psql_bm25s';" \
-                    | grep -x 'psql_bm25s'
+                    "SELECT extname FROM pg_extension WHERE extname = 'ii42';" \
+                    | grep -x 'ii42'
+                  docker exec "${container_name}" \
+                    psql -U postgres -d postgres -Atqc \
+                    "SELECT ii42_onnxruntime_build_info();" \
+                    | grep -q '^enabled:'
+                  docker exec "${container_name}" \
+                    psql -U postgres -d postgres -Atqc \
+                    "SELECT ii42_onnxruntime_probe();" \
+                    | grep -q '^available:'
+                  docker exec "${container_name}" \
+                    psql -U postgres -d postgres -Atqc \
+                    "SELECT ii42_runtime_service_status()->>'shared_memory_available';" \
+                    | grep -x 'true'
+                  docker exec "${container_name}" \
+                    test -s \
+                    /usr/share/postgresql/18/ii42/models/default/manifest.json
