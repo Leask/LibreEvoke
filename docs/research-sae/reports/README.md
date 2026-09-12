@@ -40,11 +40,13 @@ qualify a new product model or authorize scoring the locked test.
 records TRAIN-only teacher/label conflicts and blinded human-review preparation.
 [NG-0069 breadth protocol](ng0001-ng0099/ng0069-matched-exposure-breadth-plan.zh.md)
 fixes the next matched-query-exposure comparison; teacher preparation is not
-training completion or model qualification.
+training completion or model qualification. The
+[NG-0069 execution contract](ng0001-ng0099/ng0069-execution-contract.zh.md)
+records verified preparation and the bounded three-seed training/evaluation pipeline.
 
 | Stage | Documents |
 | --- | ---: |
-| [NG0001-NG0099](ng0001-ng0099/) | 3 |
+| [NG0001-NG0099](ng0001-ng0099/) | 4 |
 | [M0100-M0199](m0100-m0199/) | 51 |
 | [M0200-M0299](m0200-m0299/) | 2 |
 | [M0300-M0399](m0300-m0399/) | 76 |

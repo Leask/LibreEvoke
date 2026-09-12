@@ -6,9 +6,9 @@
 
 三個訓練順序種子全部完成四輪訓練及第 1、2、4 輪全背景評估。較長訓練能明顯改善固定 TRAIN 上的 BM25+SAE 混合排序，但不能把這個改善等同於泛化提升：已曝光 DEV 只有較小收益，條件式 query bootstrap 區間跨零，且三個最終種子仍低於同背景的 PPLX dense。
 
-結果支持下一階段獨立測試「不同監督樣本數」而非只對原有 1,536 題增加輪數。它不證明資料廣度是唯一原因，也不證明 backbone、readout、候選池或 loss 已無瓶頸。沒有啟動第 5--8 輪或 NG-0068，沒有改動 production。
+結果支持下一階段獨立測試「不同監督樣本數」而非只對原有 1,536 題增加輪數。它不證明資料廣度是唯一原因，也不證明 backbone、readout、候選池或 loss 已無瓶頸。本輪沒有啟動第 5--8 輪，沒有改動 production；後續另以 [NG68](ng0068-supervision-and-ranking-review.zh.md) 與 [NG69](ng0069-matched-exposure-breadth-plan.zh.md) 記錄新研究。
 
-執行於 2026-09-12 05:51:45 UTC 完成；12 個 train 和 9 個 eval 階段均正常退出、資源界線未觸發。GPU 已釋放。遠端 243 個 frozen source／階段產物 SHA 核對通過。本機已獨立重算 15,552 份 query 評估記錄的指標及正例／top-100 一致性，並核對連續 optimizer 恢復鏈。**完整 checkpoint、optimizer、posting 和追蹤檔案仍在回收；全量本機 SHA 校驗尚未完成，不能稱備份收尾完成。**
+執行於 2026-09-12 05:51:45 UTC 完成；12 個 train 和 9 個 eval 階段均正常退出、資源界線未觸發。GPU 已釋放。遠端 243 個 frozen source／階段產物 SHA 核對通過。本機已獨立重算 15,552 份 query 評估記錄的指標及正例／top-100 一致性，並核對連續 optimizer 恢復鏈。**完整 348 檔、8,096,357,527 bytes 已回收，rsync exit0；全量本機 SHA、243 個 frozen 來源／階段檔，以及九組 posting 的 NNZ、CSR bytes、DF 代理重算全部通過。** 遠端來源保留；沒有以副本校驗冒充新的模型 restore 或完整 inference。
 
 ## 固定協議
 
@@ -97,11 +97,13 @@ Epoch1→4 文件 NNZ 約增加18%，query NNZ 減少約3.47%，但 DF 工作代
 
 此處工作代理是每題活躍 semantic atom 的文件頻率總和；沒有計算 block-max 跳過、cache、完整 lexical 路徑或引擎排程。CSR bytes 不是 II42 原生磁碟索引大小，compressed NPZ 傳輸大小也不是 CSR resident bytes。沒有原生查詢延遲、吞吐或總成本改善的結論。
 
-## 下一步：待凍結的新實驗，不自動開跑
+## 下一步：歷史提案與後續協議
 
 NG-0067 已準備 13,824 TRAIN（1,536 舊題加12,288新題）、1,536 新 DEV、1,536 LOCKED_TEST，三域均衡，共同背景233,009文件。資料準備與來源／ID／文字／兩種 tokenizer／全部正例審計通過；近重複檢查有 preparer fixture，但沒有獨立重做相同演算法。保留 transductive 文件重疊和無法排除上游訓練曝光的限制。新 DEV／TEST 尚未評分。
 
 下一階段應先凍結窄資料與寬資料的配對協議：相同初始化、模型、loss、候選池生成策略、共同文件背景與新 DEV。匹配更新量可比較舊1,536題×9輪與新13,824題×1輪，兩者都是13,824題次；這是新實驗提案，不是本輪已執行的 epoch5--9。另保留寬資料較充分訓練條件，避免只給寬資料一輪就判定它無效。具體種子、LR schedule、teacher生成及全背景評估預算需在下一輪開始前決定。
+
+後續已選擇成本較低、可直接重用本輪 checkpoints 的 NG69 首個對照：舊 1,536 題四輪與 6,144 不同題目一輪。上述九輪對照保留為歷史提案，沒有執行，也不是目前自動化任務。以 NG69 凍結協議為準。
 
 先區分資料廣度和訓練曝光，再考慮修改表示或成本 loss；同時改動會無法解釋收益來源。繼續報告 per-domain quality、全部正例損害與 DF 工作代理。只有在明確可行的候選上做原生引擎成本測量，不能以代理值完成成本驗收。LOCKED_TEST 必須等候選選擇協議凍結後才允許使用。
 
@@ -109,7 +111,7 @@ NG-0067 已準備 13,824 TRAIN（1,536 舊題加12,288新題）、1,536 新 DEV�
 
 外部產物單元為 `NG-0066/attempt-v2`、`NG-0066/review-v2` 與不可變的 `NG-0059` 參考資料；不要改寫 frozen v1、NG59--65 或 NG67。source-frozen manifest SHA256：`2119b161855b044f18b94082bcf6e1dabb7e446829deef076feb012e7f2d987b`。
 
-遠端348個檔案的完整回收 manifest SHA256：`440d626ca9d539db9670c2d4c7cac3d4d2fcb38b22514945f19e4cab939ca7b3`。這是來源清單指紋，**不是已驗證本機完整副本的聲明**。本機逐題及 optimizer lifecycle review SHA256：`0dde3a9b43516e91de43b46fc3c8c12f31f3221b0fd2f50b236adc451948385a`。
+遠端348個檔案的完整回收 manifest SHA256：`440d626ca9d539db9670c2d4c7cac3d4d2fcb38b22514945f19e4cab939ca7b3`。本機完成全量驗證的 `full-review.json` SHA256：`e3f5b5fff9443804ae1907626d5e7ca8150860b810ca6c9708a14f5bbba6a6ab`。先前本機逐題及 optimizer lifecycle review SHA256：`0dde3a9b43516e91de43b46fc3c8c12f31f3221b0fd2f50b236adc451948385a`；兩份證據均保留。
 
 本機分析工具不 import frozen trainer、不連線 DB、不啟動 encoder，也不讀 NG67 的 test scoring；原始九次 full-score 獨立累加和全體正例 rank audit 在遠端執行，本機重新驗證儲存記錄、來源／成果 hash 和恢復鏈，不冒充第二次本機完整推論。
 

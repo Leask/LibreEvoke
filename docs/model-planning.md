@@ -36,6 +36,10 @@ ranking teachers, and bounded current-model negative mining are separate
 controlled branches, not simultaneous changes. NG67 locked-test queries remain
 unencoded and unscored. Consult the numbered protocol for selection, replication,
 cost reporting and advancement gates before launching downstream phases.
+The [execution contract](research-sae/reports/ng0001-ng0099/ng0069-execution-contract.zh.md)
+records independently verified teacher targets, the fixed lexical extension,
+and the bounded three-seed pipeline. A completed preparation stage is not a
+quality result; all paired ranking and native cost gates still apply.
 
 ## Baseline and Scope
 
