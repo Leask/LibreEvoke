@@ -279,8 +279,18 @@ def run_controller(args):
             'controller_pid': os.getpid(), 'worker_pid': process.pid,
             'started_unix': started, 'limit_seconds': seconds,
             'physical_gpu': args.gpu if cuda_mode else None})
+        interrupted = []
+
+        def request_stop(signum, frame):
+            interrupted.append(signum)
+
+        previous = {sig: signal.signal(sig, request_stop)
+                    for sig in (signal.SIGTERM, signal.SIGINT)}
         while process.poll() is None:
             try:
+                if interrupted:
+                    error = f'preparation interrupted by signal {interrupted[0]}'
+                    break
                 parent = psutil.Process(process.pid)
                 rss = sum(p.memory_info().rss for p in [parent, *parent.children(recursive=True)])
                 peak = max(peak, rss)
@@ -315,6 +325,8 @@ def run_controller(args):
         except ProcessLookupError:
             pass
         code = process.wait()
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
     deadline = time.monotonic() + 10
     closed = False
     while time.monotonic() < deadline:
