@@ -166,3 +166,29 @@ NQ擴大到128題後出現4個top100外正例；先前32題canary的零漏召回
 | 唯讀reviewer source | `b69ce3182a0d164522ce07c750f2536217dc84e2615d48467adef6d90077234e` |
 
 初次本地複核因import在回傳目錄生成5份bytecode，被exact-inventory檢查阻止；僅將本輪新生成cache移到指定Tmp，原25份封存檔案未改動。正式reviewer在import前禁用bytecode、拒絕將輸出寫進frozen attempt，再完成上述校驗。這是審核工具的唯讀性修正，不是訓練或資料失敗。ClearML offline task正常關閉，未同步online；LOCKED_TEST仍未編碼或評分。
+
+## 9. 有界四組執行層與終局 reviewer
+
+20:59 UTC：補齊[單GPU有界調度器](../../../../scripts/ng71_pilot.py)、[全庫觀察](../../../../scripts/ng71_observation.py)及[獨立終局reviewer](../../../../scripts/review_ng71_pilot.py)。本節先凍結執行契約；只有後續真正的啟動／退出回執才能證明科學訓練已運行。原配置v2仍保持`training_enabled=false`，新run只在封存已驗證P0／CUDA證據、source、tests、protocol與全部依賴之後，產生唯一差異為啟用執行／status的新配置，不修改凍結舊attempt。
+
+```text
+common NG3 init + accepted step0 witnesses
+  -> A 0..96 -> encode A96 (all documents, pilot TRAIN only)
+  -> shared A96 witnesses -> A 96..192
+  -> B 0..96 -> B 96..192
+  -> C 0..96 -> C 96..192
+  -> D 0..96 -> D 96..192
+  -> ALL EIGHT TRAIN CHUNKS SEALED
+  -> initial / dense / BM25 observations from frozen codes
+  -> A/B/C/D step96 pilot-TRAIN observations
+  -> A/B/C/D step192 pilot + sentinel + exposed-DEV observations
+  -> independent paired review; no automatic scale or production promotion
+```
+
+全部29個phase獨立保存source/input校驗、actual-start offline ClearML、process-group退出、stdout和完整檔案SHA。GPU採用同一cooperative lock；每次GPU階段前重新檢查占用，保留CPU4、treeRSS16GiB、GPU20GiB、host available大於24GiB、free大於40GiB與每phase5400秒界線，約0.5秒檢查資源；`nvidia-smi`另有5秒timeout。STOP或建立started receipt失敗也必須關閉自有process group。不能重跑／覆蓋已存在phase，也不重啟健康工作。
+
+Terminal固定2,304題：pilot TRAIN384、未參與梯度的TRAIN sentinel384、已曝光DEV1536；step96只編碼pilot TRAIN384。所有查詢共用完整233,009文件背景；不編碼LOCKED、不重建teacher、不用目前成績調參。記錄全正例rank、top100、top10/100 entrants、相對A96 reference的pool ranks／池外新前排，及CSR、DF分布、高DF尾部、query-DF。這些仍是研究工作量代理，不是native latency。
+
+Reviewer在固定query上比較B-A、C-A、D-C、interaction、D-A、D-dense、D-init；每域等權、paired query bootstrap10,000次、seed71071。區間只對此初始化／順序有效，不冒充多seed確認。逐步重核768exposures／192updates、optimizer chain、實際token／candidate counters與參數更新。對每個fresh-forward score重新計算float64 loss／導數；float32訓練值的預設核對界線為loss `rtol=2e-6, atol=2e-7`、accumulated score gradient `rtol=2e-5, atol=2e-7`，不能看結果後再放寬。完整排序兩條累加路徑仍使用`1e-12`絕對界線。
+
+本地277項研究／文檔測試通過，包括真實subprocess group終止、receipt寫入失敗清理、terminal barrier、LOCKED拒絕、完整ties／多正例、bootstrap與成本門檻。完整step0的47,593個eligible pair target轉float32後沒有變成0.5（最小約0.50000599），不是用人工fixture替代實際manifest的精度检查。這些是啟動前檢查，尚不構成四組品質結論。

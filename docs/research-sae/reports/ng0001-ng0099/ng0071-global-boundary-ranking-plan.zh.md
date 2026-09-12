@@ -4,7 +4,7 @@
 
 本輪「強化」指有監督的排序 fine-tuning，不指 PPO、工具 agent RL 或更換生產模型。目標仍是 **BM25 + learned sparse 的完整混合方案，在前排品質、全正例召回及實際成本上勝過有競爭力的 dense 方案**。不要求語意單路取代所有 lexical 能力，也不以候選池 oracle 冒充可部署模型。
 
-配套：[機器可讀配置](ng0071-ranking-config.json)、[數學參考實作](../../../../scripts/ng71_ranking.py)、[單元測試](../../../../tests/test_ng71_ranking.py)。配置是待驗證的先驗選擇，不是經實驗證實的最佳超參數；它不是可直接啟動訓練的 pipeline。NG69 原協議、正在運行的評估和所有凍結 artifacts 不改動。
+配套：[機器可讀配置](ng0071-ranking-config.json)、[數學參考實作](../../../../scripts/ng71_ranking.py)、[單元測試](../../../../tests/test_ng71_ranking.py)。配置是待驗證的先驗選擇，不是經實驗證實的最佳超參數；它不是可直接啟動訓練的 pipeline。NG69 原協議、已封存的評估和所有凍結 artifacts 不改動。
 
 執行準備、來源選樣修正、監督飽和度與真實模型驗證見 [NG71 準備報告](ng0071-preparation-review.zh.md)。一個 disposable 工程更新不算正式 P0/P1，也不構成品質提升證據。
 
@@ -205,9 +205,9 @@ $$
 
 ClearML優先實際開始時online追蹤，先測服務可達性；不可用時記錄actual-start offline、closed、未同步，不能事後聲稱online成功。保存PID、owned-process-group退出、source/input/output SHA、optimizer chain、失敗attempt；有真實完成回執才算完成。
 
-目前已有數學參考、Torch雙端梯度／CE與pair訓練元件、完整分數向量上的有界witness選擇器和有界準備控制器。NG69 [全組審核](ng0069-final-breadth-review.zh.md)已通過；[step0全庫預演](ng0071-global-preflight-contract.zh.md)已核對完整384題TRAIN witness、score-gradient及192固定batches，lambda2 CUDA工程fixture也已完成。96-update訓練chunk、A96全庫編碼／引用元件已有實作。**四arm完整有界調度、終局評估／reviewer及native cost trial仍待完成；A96與其他科學訓練尚未執行，配置保持training disabled。** 不把零更新診斷或disposable工程更新當成正式訓練。
+目前已有數學參考、Torch雙端梯度／CE與pair訓練元件、完整分數向量上的有界witness選擇器和有界準備控制器。NG69 [全組審核](ng0069-final-breadth-review.zh.md)已通過；[step0全庫預演](ng0071-global-preflight-contract.zh.md)已核對完整384題TRAIN witness、score-gradient及192固定batches，lambda2 CUDA工程fixture也已完成。96-update訓練chunk、A96全庫編碼／引用元件、[四arm調度器](../../../../scripts/ng71_pilot.py)、[全庫觀察](../../../../scripts/ng71_observation.py)及[終局reviewer](../../../../scripts/review_ng71_pilot.py)已完成本地測試。**實際執行需另行核對phase回執；checked-in準備配置保持training disabled，新run才在完整封存後啟用。Native cost trial仍未執行。** 不把零更新診斷或disposable工程更新當成正式訓練。
 
-最新131項NG66–71／reviewer測試及134項文檔測試通過。真實49.65M基座的一個TRAIN fixture已分別在CPU和lambda2 CUDA上做前向、107組梯度VJP、一次disposable有限更新、checkpoint和optimizer重載。各裝置fixture驗證通過，不代表跨裝置逐位相同，也不替代完整四組科學實驗。沒有讀取locked test；實際推論、工程更新及封存證據詳列在[準備報告](ng0071-preparation-review.zh.md)。
+最新143項NG66–71／reviewer測試及134項文檔測試通過。真實49.65M基座的一個TRAIN fixture已分別在CPU和lambda2 CUDA上做前向、107組梯度VJP、一次disposable有限更新、checkpoint和optimizer重載。各裝置fixture驗證通過，不代表跨裝置逐位相同，也不替代完整四組科學實驗。沒有讀取locked test；實際推論、工程更新及封存證據詳列在[準備報告](ng0071-preparation-review.zh.md)。
 
 ## 9. 文獻依據與適用邊界
 

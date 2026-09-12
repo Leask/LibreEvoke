@@ -73,8 +73,9 @@ separates corpus-witness coverage from a balanced rank-sensitive objective,
 and makes cost growth and all-positive boundary harm explicit scale gates.
 Its four-arm pilot, conditional breadth expansion and later constrained-cost
 branch are a research design, not completed training. The checked-in
-configuration remains disabled pending TRAIN-only preflight and a verified
-execution pipeline; NG69's final independent review has passed. Do not modify the
+preparation configuration remains disabled. A separately frozen execution run
+may enable the unchanged science only after source/input and accepted preparation
+proofs verify; NG69's final independent review has passed. Do not modify the
 frozen NG69 comparison or inspect locked-test queries to prepare NG71.
 The [NG71 preparation review](research-sae/reports/ng0001-ng0099/ng0071-preparation-review.zh.md)
 records completed TRAIN provenance/eligibility checks and real-base CPU/CUDA VJP,
@@ -89,8 +90,11 @@ scores, head/boundary/positive ranks and uncertain witness supervision. The full
 passed independent replay. Head/boundary witnesses carry55-69%of absolute pair
 derivative mass, but teacher conflicts still mask57-65%of head cross100priority
 mass. Neither quantity is a parameter-gradient or quality guarantee. Training
-chunk and A96 reference primitives are implemented but not scientifically run;
-the full bounded scheduler and terminal evaluation/reviewer are still required.
+chunk and A96 reference primitives, the bounded four-arm scheduler and terminal
+observation/paired reviewer are implemented and locally tested. Actual scientific
+execution remains distinct from these checks: require its phase receipts, not
+just a successful test suite. All eight training chunks must seal before any
+sentinel or exposed-DEV observation; locked test remains untouched.
 
 ## Baseline and Scope
 

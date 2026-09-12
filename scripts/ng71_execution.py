@@ -32,6 +32,9 @@ def sealed(path):
         raise ValueError('phase is not sealed successfully')
     if not {'results.json', 'exit.json', 'clearml.json'} <= set(complete['files']):
         raise ValueError('phase receipts are not covered by completion hashes')
+    actual = {str(p.relative_to(path)) for p in path.rglob('*') if p.is_file()}
+    if actual != set(complete['files']) | {'complete.json'}:
+        raise ValueError('sealed phase file inventory changed')
     for name, expected in complete['files'].items():
         candidate = path / name
         if not candidate.resolve().is_relative_to(path.resolve()):
@@ -87,7 +90,7 @@ def optimizer_fingerprint(encoder, optimizer, step):
     digest = hashlib.sha256(json.dumps(layout, sort_keys=True).encode())
     for name, parameter in encoder.model.named_parameters():
         state = optimizer.state[parameter]
-        if set(state) != {'step', 'exp_avg', 'exp_avg_sq'} or int(state['step']) != step:
+        if set(state) != {'step', 'exp_avg', 'exp_avg_sq'} or float(state['step']) != step:
             raise ValueError('optimizer moment inventory or actual step changed')
         digest.update(name.encode())
         for key, raw in sorted(state.items()):
@@ -253,6 +256,20 @@ def encode_reference(base, config, output, checkpoint_phase, queries, documents)
             or len({q['query_id'] for q in queries}) != len(queries)
             or any(q['split'] != 'TRAIN' for q in queries)):
         raise ValueError('reference corpus or TRAIN-only query surface changed')
+    result = encode_checkpoint(base, config, output, checkpoint_phase, queries, documents)
+    return dict(result, reference_update=96, reference_arm='A', new_dev_inference=False)
+
+
+def encode_checkpoint(base, config, output, checkpoint_phase, queries, documents):
+    """Encode an approved surface; the controller enforces terminal barriers."""
+    prior = sealed(checkpoint_phase)
+    if (prior['arm'] not in config['arms'] or prior['cumulative_steps'] not in (96, 192)
+            or len(documents) != config['pilot']['corpus_documents']
+            or len({q['query_id'] for q in queries}) != len(queries)
+            or any(q['split'] not in ('TRAIN', 'DEV_NEW') for q in queries)):
+        raise ValueError('unapproved checkpoint or query surface')
+    if prior['cumulative_steps'] == 96 and any(q['split'] != 'TRAIN' for q in queries):
+        raise ValueError('intermediate checkpoint may only encode TRAIN')
     encoder = training.Encoder(base, config, device='cuda',
                                checkpoint=checkpoint_phase / 'checkpoint')
     if training.parameter_hash(encoder.model) != prior['model_sha256']:
@@ -290,7 +307,8 @@ def encode_reference(base, config, output, checkpoint_phase, queries, documents)
     if training.parameter_hash(encoder.model) != prior['model_sha256']:
         raise ValueError('encoding changed model parameters')
     io.write(output / 'query-ids.json', [q['query_id'] for q in queries])
-    return dict(reference_update=96, reference_arm='A', model_sha256=prior['model_sha256'], counts=counts,
+    return dict(arm=prior['arm'], update=prior['cumulative_steps'],
+                model_sha256=prior['model_sha256'], counts=counts,
                 checkpoint_complete_sha256=io.sha(checkpoint_phase / 'complete.json'),
-                locked_test_access=False, new_dev_inference=False,
+                locked_test_access=False,
                 peak_gpu_allocated_bytes=torch.cuda.max_memory_allocated())
