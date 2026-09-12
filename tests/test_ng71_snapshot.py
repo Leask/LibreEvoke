@@ -2,7 +2,9 @@ import copy
 import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -11,6 +13,20 @@ import ng71_snapshot as snapshot
 
 
 class ScoreAuditTests(unittest.TestCase):
+    def test_reference_binds_shared_A96_and_exact_TRAIN_query_identity(self):
+        result = {'reference_arm': 'A', 'reference_update': 96}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'query-ids.json').write_text('["b", "a"]')
+            with patch('ng71_execution.sealed', return_value=result):
+                _, positions = snapshot.reference_inputs(root, ['a', 'b'])
+                self.assertEqual(positions, {'b': 0, 'a': 1})
+                with self.assertRaisesRegex(ValueError, 'shared A96'):
+                    snapshot.reference_inputs(root, ['a', 'locked'])
+            with patch('ng71_execution.sealed', return_value={**result, 'reference_arm': 'D'}):
+                with self.assertRaisesRegex(ValueError, 'shared A96'):
+                    snapshot.reference_inputs(root, ['a', 'b'])
+
     def test_independent_head_and_selected_ranks_include_ties(self):
         scores = np.array([1., 1., 0., -1.])
         self.assertEqual(snapshot.verify_scores(scores, scores.copy(), 4, [0, 1, 3]), 0.)

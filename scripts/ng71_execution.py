@@ -1,0 +1,296 @@
+"""NG71 phase primitives; callers still need a frozen, bounded controller.
+
+This module launches no job. TRAIN references and terminal evaluation must be
+separated by the execution layer; a completed phase is not a complete study.
+"""
+
+import gc
+from collections import Counter
+import hashlib
+import json
+import time
+
+import numpy as np
+import torch
+from scipy import sparse
+
+import ng71_diagnostics as diagnostics
+import ng71_preflight as io
+import ng71_training as training
+
+
+def read(path):
+    return json.loads(path.read_text())
+
+
+def sealed(path):
+    complete = read(path / 'complete.json')
+    exited, tracking = read(path / 'exit.json'), read(path / 'clearml.json')
+    if (complete['passed'] is not True or exited['exit_code'] != 0
+            or exited.get('error') is not None or exited['owned_group_closed'] is not True
+            or tracking['closed'] is not True or tracking['actual_start'] is not True):
+        raise ValueError('phase is not sealed successfully')
+    if not {'results.json', 'exit.json', 'clearml.json'} <= set(complete['files']):
+        raise ValueError('phase receipts are not covered by completion hashes')
+    for name, expected in complete['files'].items():
+        candidate = path / name
+        if not candidate.resolve().is_relative_to(path.resolve()):
+            raise ValueError('phase manifest escapes its own directory')
+        if io.sha(candidate) != expected:
+            raise ValueError('sealed phase content changed: ' + name)
+    return read(path / 'results.json')
+
+
+def verify_text(record, query, documents):
+    if query['query_id'] != record['query_id'] or query['split'] != 'TRAIN':
+        raise ValueError('only the pinned TRAIN query can supply gradients')
+    if hashlib.sha256(query['query'].encode()).hexdigest() != record['query_sha256']:
+        raise ValueError('TRAIN query text changed')
+    if len(record['pool']) != len(record['document_text_sha256']):
+        raise ValueError('candidate text hash inventory changed')
+    for doc, expected in zip(record['pool'], record['document_text_sha256'], strict=True):
+        if hashlib.sha256(documents[doc]['text'].encode()).hexdigest() != expected:
+            raise ValueError('TRAIN canonical document text changed')
+
+
+def example(record, query, documents, config, arm):
+    verify_text(record, query, documents)
+    spec = config['arms'][arm]
+    if (spec['pool'] not in ('original', 'witness')
+            or spec['objective'] not in ('legacy_CE', 'balanced_soft_pair')):
+        raise ValueError('unrecognized frozen arm definition')
+    selected = diagnostics.original_record(record) if spec['pool'] == 'original' else record
+    result = dict(query=query['query'],
+                  documents=[documents[doc]['text'] for doc in selected['pool']],
+                  lexical=selected['lexical_scores'])
+    if spec['objective'] == 'legacy_CE':
+        result['target'] = diagnostics.legacy_target(selected, config['ranking']).tolist()
+    else:
+        result['pairs'] = training.prepare_pairs(selected, config['ranking'])
+    return result
+
+
+def optimizer_names(model, optimizer):
+    names = {id(value): name for name, value in model.named_parameters()}
+    groups = [[names[id(value)] for value in group['params']]
+              for group in optimizer.param_groups]
+    flattened = [name for group in groups for name in group]
+    if len(flattened) != len(set(flattened)) or set(flattened) != set(names.values()):
+        raise ValueError('optimizer must cover every parameter exactly once')
+    return groups
+
+
+def optimizer_fingerprint(encoder, optimizer, step):
+    """Preserve NG65's name-bound, complete-moment continuation checks."""
+    layout = dict(names=optimizer_names(encoder.model, optimizer),
+                  groups=optimizer.state_dict()['param_groups'])
+    digest = hashlib.sha256(json.dumps(layout, sort_keys=True).encode())
+    for name, parameter in encoder.model.named_parameters():
+        state = optimizer.state[parameter]
+        if set(state) != {'step', 'exp_avg', 'exp_avg_sq'} or int(state['step']) != step:
+            raise ValueError('optimizer moment inventory or actual step changed')
+        digest.update(name.encode())
+        for key, raw in sorted(state.items()):
+            value = raw.detach().cpu().contiguous()
+            if not torch.isfinite(value).all():
+                raise ValueError('non-finite optimizer moment')
+            if key != 'step' and (value.shape != parameter.shape or value.dtype != parameter.dtype):
+                raise ValueError('optimizer moment shape or precision changed')
+            if key == 'exp_avg_sq' and (value < 0).any():
+                raise ValueError('negative second optimizer moment')
+            digest.update(key.encode())
+            digest.update(value.numpy().tobytes())
+    return digest.hexdigest()
+
+
+def save_optimizer(path, encoder, optimizer, step):
+    fingerprint = optimizer_fingerprint(encoder, optimizer, step)
+    with path.open('xb') as stream:
+        torch.save(dict(step=step, names=optimizer_names(encoder.model, optimizer),
+                        state=optimizer.state_dict(), fingerprint=fingerprint), stream)
+    return fingerprint
+
+
+def restore_optimizer(path, encoder, optimizer, step):
+    # Keep non-capturable AdamW step scalars on CPU; moments follow parameters.
+    saved = torch.load(path, weights_only=True, map_location='cpu')
+    if saved['step'] != step or saved['names'] != optimizer_names(encoder.model, optimizer):
+        raise ValueError('optimizer update count or parameter identity changed')
+    if saved['state']['param_groups'] != optimizer.state_dict()['param_groups']:
+        raise ValueError('optimizer configuration differs from frozen continuation')
+    optimizer.load_state_dict(saved['state'])
+    actual = optimizer.state_dict()
+    if actual['param_groups'] != saved['state']['param_groups']:
+        raise ValueError('optimizer group settings changed on reload')
+    if actual['state'].keys() != saved['state']['state'].keys():
+        raise ValueError('optimizer state inventory changed')
+    for key, fields in saved['state']['state'].items():
+        if fields.keys() != actual['state'][key].keys():
+            raise ValueError('optimizer slot inventory changed')
+        for name, value in fields.items():
+            if not torch.equal(value, actual['state'][key][name].detach().cpu()):
+                raise ValueError('optimizer tensor changed on reload')
+    fingerprint = optimizer_fingerprint(encoder, optimizer, step)
+    if fingerprint != saved['fingerprint']:
+        raise ValueError('optimizer fingerprint changed on reload')
+    return fingerprint
+
+
+def projected_seconds(durations, total_steps):
+    if not durations or min(durations) <= 0 or not np.isfinite(durations).all():
+        raise ValueError('invalid stage timing samples')
+    return max(durations) * total_steps * 1.5 + 180
+
+
+def train_chunk(base, config, output, arm, start, end, records, order,
+                queries, documents, task, previous=None):
+    """A sealed 96-update chunk with fresh query and document forwards."""
+    if not config['training_enabled']:
+        raise ValueError('scientific training remains disabled')
+    if (start, end) not in ((0, 96), (96, 192)):
+        raise ValueError('unplanned training chunk')
+    if (previous is None) != (start == 0):
+        raise ValueError('optimizer continuation predecessor missing or unexpected')
+    if (len(records) != config['pilot']['train_queries']
+            or len(order) != 768
+            or Counter(order) != Counter({q: 2 for q in records})
+            or any(r['reference_update'] != start for r in records.values())):
+        raise ValueError('fixed pilot order or reference manifest incomplete')
+    prior = sealed(previous) if previous else None
+    if prior and (prior['arm'] != arm or prior['cumulative_steps'] != start):
+        raise ValueError('wrong arm or update predecessor')
+    encoder = training.Encoder(base, config, device='cuda',
+                               checkpoint=previous / 'checkpoint' if previous else None)
+    initial = training.parameter_hash(encoder.model)
+    if initial != (prior['model_sha256'] if prior else config['base']['state_sha256']):
+        raise ValueError('training initialization changed')
+    optimizer = training.make_optimizer(encoder)
+    initial_optimizer = None
+    if previous:
+        if io.sha(previous / 'optimizer.pt') != prior['optimizer_sha256']:
+            raise ValueError('predecessor optimizer file disagrees with receipt')
+        initial_optimizer = restore_optimizer(previous / 'optimizer.pt', encoder, optimizer, start)
+        if initial_optimizer != prior['optimizer_fingerprint']:
+            raise ValueError('predecessor optimizer moments disagree with receipt')
+    durations, tokens, candidate_count = [], dict(query=0, document=0), 0
+    with (output / 'progress.jsonl').open('x') as stream:
+        for step in range(start, end):
+            tick = time.monotonic()
+            ids = order[step * 4:(step + 1) * 4]
+            examples = [example(records[q], queries[q], documents, config, arm) for q in ids]
+            sizes = []
+            for item in examples:
+                qt = len(encoder.tokenizer(item['query'], truncation=True,
+                                           max_length=64)['input_ids'])
+                dt = sum(len(ids) for ids in encoder.tokenizer(
+                    item['documents'], truncation=True, max_length=256)['input_ids'])
+                tokens['query'] += qt
+                tokens['document'] += dt
+                candidate_count += len(item['documents'])
+                sizes.append((qt, dt))
+            result = training.optimizer_step(encoder, optimizer, examples)
+            for item, identity, size in zip(result['examples'], ids, sizes, strict=True):
+                item.update(query_id=identity, query_tokens=size[0], document_tokens=size[1])
+            durations.append(time.monotonic() - tick)
+            result.update(step=step + 1, seconds=durations[-1],
+                          reference_update=records[ids[0]]['reference_update'])
+            stream.write(json.dumps(result, allow_nan=False) + '\n')
+            stream.flush()
+            if torch.cuda.max_memory_allocated() > 20 * 1024 ** 3:
+                raise ValueError('training exceeded GPU allocation limit')
+            task.get_logger().report_scalar('training', 'loss',
+                float(np.mean([r['loss'] for r in result['examples']])), step + 1)
+            completed = step + 1 - start
+            if completed in (1, 24):
+                prediction = projected_seconds(durations, end - start)
+                io.write(output / f'canary-{completed}.json', dict(
+                    passed=prediction < 5100, predicted_seconds=prediction,
+                    observed_updates=completed, total_updates=end - start))
+                if prediction >= 5100:
+                    raise ValueError('training canary exceeds unchanged stage budget')
+            if completed == 1 or completed % 8 == 0:
+                print('NG71_TRAIN', arm, step + 1, end, sum(durations), flush=True)
+    final = training.parameter_hash(encoder.model)
+    if final == initial:
+        raise ValueError('training checkpoint did not change')
+    final_optimizer = save_optimizer(output / 'optimizer.pt', encoder, optimizer, end)
+    encoder.model.save_pretrained(output / 'checkpoint')
+    probes = [queries[q]['query'] for q in order[:2]]
+    with torch.no_grad():
+        query_probe = encoder.encode(probes, 'query').cpu()
+        doc_probe = encoder.encode(examples[0]['documents'][:4], 'document').cpu()
+    del encoder, optimizer
+    gc.collect()
+    torch.cuda.empty_cache()
+    encoder = training.Encoder(base, config, device='cuda', checkpoint=output / 'checkpoint')
+    optimizer = training.make_optimizer(encoder)
+    if training.parameter_hash(encoder.model) != final:
+        raise ValueError('checkpoint state changed on reload')
+    restore_optimizer(output / 'optimizer.pt', encoder, optimizer, end)
+    with torch.no_grad():
+        if (not torch.equal(query_probe, encoder.encode(probes, 'query').cpu())
+                or not torch.equal(doc_probe, encoder.encode(
+                    examples[0]['documents'][:4], 'document').cpu())):
+            raise ValueError('query/document readout changed after reload')
+    return dict(arm=arm, cumulative_steps=end, steps=end - start,
+                query_exposures=(end - start) * 4, model_sha256=final,
+                initial_model_sha256=initial, optimizer_sha256=io.sha(output / 'optimizer.pt'),
+                optimizer_fingerprint=final_optimizer,
+                initial_optimizer_fingerprint=initial_optimizer,
+                previous_complete_sha256=io.sha(previous / 'complete.json') if previous else None,
+                checkpoint_optimizer_replay_exact=True, tokens=tokens,
+                candidate_pairs=candidate_count,
+                peak_gpu_allocated_bytes=torch.cuda.max_memory_allocated())
+
+
+def encode_reference(base, config, output, checkpoint_phase, queries, documents):
+    """Full-corpus A96 reference with TRAIN pilot queries only, never DEV."""
+    prior = sealed(checkpoint_phase)
+    if prior['arm'] != 'A' or prior['cumulative_steps'] != 96:
+        raise ValueError('only the shared A96 checkpoint can refresh references')
+    if (len(documents) != config['pilot']['corpus_documents']
+            or len(queries) != config['pilot']['train_queries']
+            or len({q['query_id'] for q in queries}) != len(queries)
+            or any(q['split'] != 'TRAIN' for q in queries)):
+        raise ValueError('reference corpus or TRAIN-only query surface changed')
+    encoder = training.Encoder(base, config, device='cuda',
+                               checkpoint=checkpoint_phase / 'checkpoint')
+    if training.parameter_hash(encoder.model) != prior['model_sha256']:
+        raise ValueError('reference checkpoint state changed')
+    counts = {}
+    for role, rows, key in (('document', documents, 'text'), ('query', queries, 'query')):
+        parts, tick = [], time.monotonic()
+        batch = 96 if role == 'document' else 8
+        for start in range(0, len(rows), batch):
+            with torch.no_grad():
+                values = encoder.encode([r[key] for r in rows[start:start + batch]], role)
+            parts.append(sparse.csr_matrix(values.cpu().numpy()))
+            if torch.cuda.max_memory_allocated() > 20 * 1024 ** 3:
+                raise ValueError('reference encoding exceeded GPU limit')
+            if start == batch * 7:
+                prediction = (time.monotonic() - tick) * len(rows) / (batch * 8) * 1.5
+                io.write(output / (role + '-canary.json'), dict(
+                    passed=prediction < 4800, predicted_seconds=prediction))
+                if prediction >= 4800:
+                    raise ValueError('reference encoding canary exceeds stage budget')
+            if start % (batch * 32) == 0:
+                print('NG71_REFERENCE', role, min(start + batch, len(rows)),
+                      len(rows), time.monotonic() - tick, flush=True)
+        matrix = sparse.vstack(parts, format='csr')
+        matrix.eliminate_zeros()
+        matrix.sort_indices()
+        if (matrix.dtype != np.float32 or not matrix.has_canonical_format
+                or not (matrix.data > 0).all() or not (np.diff(matrix.indptr) > 0).all()):
+            raise ValueError('reference sparse encoding is not canonical')
+        sparse.save_npz(output / (role + '.npz'), matrix)
+        counts[role] = dict(nnz=matrix.nnz, rows=matrix.shape[0],
+                            csr_bytes=matrix.data.nbytes + matrix.indices.nbytes + matrix.indptr.nbytes)
+        del matrix, parts
+        gc.collect()
+    if training.parameter_hash(encoder.model) != prior['model_sha256']:
+        raise ValueError('encoding changed model parameters')
+    io.write(output / 'query-ids.json', [q['query_id'] for q in queries])
+    return dict(reference_update=96, reference_arm='A', model_sha256=prior['model_sha256'], counts=counts,
+                checkpoint_complete_sha256=io.sha(checkpoint_phase / 'complete.json'),
+                locked_test_access=False, new_dev_inference=False,
+                peak_gpu_allocated_bytes=torch.cuda.max_memory_allocated())

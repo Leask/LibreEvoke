@@ -222,7 +222,8 @@ def run_controller(args):
     source = Path(__file__).resolve().parent
     for name in ('ng71_preflight.py', 'ng71_training.py', 'ng71_ranking.py',
                  'ng71_data.py', 'audit_ng70_provenance.py',
-                 'ng71_snapshot.py', 'ng71_witness.py', 'ng71_diagnostics.py'):
+                 'ng71_snapshot.py', 'ng71_witness.py', 'ng71_diagnostics.py',
+                 'ng71_execution.py'):
         shutil.copy2(source / name, args.output / name)
     shutil.copy2(args.config, args.output / 'config.json')
     if witness_mode:

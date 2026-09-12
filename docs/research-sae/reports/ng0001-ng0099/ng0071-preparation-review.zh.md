@@ -1,6 +1,6 @@
 # NG-0071：排序訓練準備、監督可用性與真實基座預演
 
-日期：2026-09-12。狀態：**TRAIN 資料審核、96題全庫 step0 診斷及 CPU／lambda2 CUDA 工程預演通過；四組科學訓練尚未啟動，沒有新增泛化或成本勝出結論。**
+日期：2026-09-12。狀態：**TRAIN 資料審核、完整384題全庫 step0 manifest／score-gradient 診斷及 CPU／lambda2 CUDA 工程預演通過；四組科學訓練尚未啟動，沒有新增泛化或成本勝出結論。**
 
 本報告延續 [NG71 計劃](ng0071-global-boundary-ranking-plan.zh.md)。不修改 NG69 凍結比較、不選其最佳 seed、不推進生產模型，也沒有讀取或推論 LOCKED_TEST。新增結果的用途是判斷訓練程序能否被正確執行、監督是否可用，而非證明已超越 dense。
 
@@ -137,3 +137,32 @@ NG69的 [三seed獨立審核](ng0069-final-breadth-review.zh.md)完成後，在�
 CUDA 控制器保持4 CPU threads、treeRSS16 GiB、600秒上限；另檢查指定 GPU 總占用20 GiB上限，STOP訊號進入自有 process-group 清理。Offline ClearML 已正常封存但未同步 online；這次通過不能當作線上追蹤已恢復。相關研究及文檔測試合計 **244 passed**，`git diff --check` 通過；沒有擴大到無關的 PostgreSQL 產品測試。
 
 接下來仍需完整384題共享 manifest、實際初始 score-gradient／固定 batch 檢查、step96 reference 快照生成及四組有界控制器。96題見證迴圈實測116.58秒，因此同等工作下384題暫估8–12分鐘加驗證；這不是整個訓練流程的工期。工程 fixture 的26.83秒也不能外推為真實四組訓練速度。後續以實際 canary／進度更新估算，按下一個需要介入的階段調整 agent 觸發間隔，控制器的資源／超時監測不隨之放慢。
+
+## 8. 20:14 UTC 更新：完整384題 manifest 與獨立導數審核
+
+`pilot-step0-v1` 使用 source commit `203ee935`，啟動前11份source/config/protocol跨主機SHA相符。lambda2保持CPU4、RSS16GiB、90分鐘界線，不占GPU；worker實測506.71秒，見證／梯度診斷主迴圈467.83秒，peak treeRSS5,383,458,816 bytes。這與預估8–12分鐘相符。25份輸出共17,524,704 bytes完整回傳Mac，遠端不刪除。
+
+完整233,009文件分數／排名核對最大誤差 `1.2212453270876722e-15`；192個固定4-query batches全部有監督，保留768 exposures及全部660個正例。獨立[唯讀 reviewer](../../../../scripts/review_ng71_snapshot.py)重核全部依賴／輸出SHA、固定選樣與曝光順序，重算384題的四arm score-space loss／導數；跨Mac與lambda2最大差 `1.7763568394002505e-15`。先前96題的候選、正例、teacher分數、global rank、source及文本SHA完全相同，沒有看到結果後重抽canary。
+
+| TRAIN 域 | 全部／有eligible比較正例 | 初始rank>100正例 | 正例文本截斷 | 最終pool大小 |
+| --- | ---: | ---: | ---: | ---: |
+| FEVER | 165／165 | 15 | 100 | 78–84 |
+| HotpotQA | 260／260 | 16 | 3 | 75–82 |
+| NQ | 235／235 | 4 | 0 | 65–84 |
+
+NQ擴大到128題後出現4個top100外正例；先前32題canary的零漏召回不能外推。660個正例的證據可見性仍全部unknown，截斷不是判定標籤錯誤或證據缺失的依據。
+
+**新增witness並非只帶來容易的比較。** D的hybrid-head加rank80–120 witness分別承接FEVER68.58%、HotpotQA54.57%、NQ57.90%的絕對pair導數量。這是confidence與per-positive normalization之後、candidate相互抵消之前的score-space導數；不是參數梯度占比，也不代表同等比例的效能或召回收益。另一方面，head跨top100的未歸一化priority mass仍有64.86%、57.21%、60.84%被teacher反向／平手遮掉。監督覆蓋100%與困難對手被有效監督是不同結論。
+
+**CE與pair的更新訊號不能直接按loss數值比較。** D/C的candidate score-gradient L1為FEVER0.0834x、HotpotQA0.1574x、NQ0.1280x；D/B則為1.6147x、0.9550x、0.8087x。增加候選會重新分配per-positive分母，並不保證讓pair總梯度變大。D在score-space推升／降低正例分數的數量為161／4、260／0、233／2；soft target有時應縮小student過大的margin，不能把每個eligible pair都叫作正例提升。AdamW、自適應moment、gradient clipping及共享參數會改變實際更新，**不因此把D的LR放大10倍，也不提前宣稱它更好或更弱**。
+
+下一步保留預先凍結的四arm／溫度／LR／資料；step1／24必須看實際參數更新、clipping及fresh-forward分數，之後才做terminal品質與成本比較。這輪已補上[96-update訓練chunk及A96全庫編碼元件](../../../../scripts/ng71_execution.py)、name-bound optimizer完整moment／step／重載校驗，以及A96引用的固定TRAIN identity／全庫rank路徑；**這些元件尚未執行科學訓練，完整有界調度器、終局評估及獨立四組reviewer仍需完成後才能啟動。**
+
+| 證據 | SHA256 |
+| --- | --- |
+| `pilot-step0-v1/complete.json` | `5a736aedeff4270bec4e070640725d67236db52cdd7f82fc7684dcdc7ae5fc96` |
+| `pilot-step0-v1/source-frozen.json` | `405916fd2f7968f4b585642e80dd45467e3d59eb7c929843d21487dead92388a` |
+| `pilot-step0-v1-copy-review.json` | `c3b847295d6f32596c5863e122c6ee2691bd82d6c0f40f6eaf631d8cee445629` |
+| 唯讀reviewer source | `b69ce3182a0d164522ce07c750f2536217dc84e2615d48467adef6d90077234e` |
+
+初次本地複核因import在回傳目錄生成5份bytecode，被exact-inventory檢查阻止；僅將本輪新生成cache移到指定Tmp，原25份封存檔案未改動。正式reviewer在import前禁用bytecode、拒絕將輸出寫進frozen attempt，再完成上述校驗。這是審核工具的唯讀性修正，不是訓練或資料失敗。ClearML offline task正常關閉，未同步online；LOCKED_TEST仍未編碼或評分。

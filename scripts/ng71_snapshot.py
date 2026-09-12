@@ -170,7 +170,20 @@ def summarize(records, domains):
     return result
 
 
-def build(base, config, output, *, surface='canary'):
+def reference_inputs(reference, selected):
+    from ng71_execution import sealed
+
+    result = sealed(reference)
+    identities = read(reference / 'query-ids.json')
+    if (result['reference_update'] != 96 or result['reference_arm'] != 'A'
+            or len(identities) != len(selected)
+            or len(set(identities)) != len(identities)
+            or set(identities) != set(selected)):
+        raise ValueError('only the complete shared A96 TRAIN reference is permitted')
+    return result, {query_id: i for i, query_id in enumerate(identities)}
+
+
+def build(base, config, output, *, surface='canary', reference=None):
     from transformers import AutoTokenizer
 
     prepared = data.audit(base, config)
@@ -180,6 +193,8 @@ def build(base, config, output, *, surface='canary'):
         raise ValueError('only TRAIN canary or pilot snapshots are permitted')
     selected = prepared['selection'][surface]
     full_pilot = surface == 'pilot'
+    if reference is not None and not full_pilot:
+        raise ValueError('A96 references require the full TRAIN pilot')
     lexical = base / 'NG-0069/lexical-v1'
     queries, labels = read(lexical / 'queries.json'), read(lexical / 'labels.json')
     pools = read(lexical / 'train-pools.json')
@@ -192,12 +207,18 @@ def build(base, config, output, *, surface='canary'):
     stable_ids = [f'{i:09d}' for i in range(count)]
     lq, ld = [sparse.load_npz(lexical / f'lexical-{r}.npz').astype(np.float64)
               for r in ('query', 'document')]
-    sq, sd = [sparse.load_npz(base / RUN / 'encode-initial' / f'{r}.npz').astype(np.float64)
+    semantic_path = reference if reference is not None else base / RUN / 'encode-initial'
+    reference_result, semantic_indices = (reference_inputs(reference, selected)
+                                           if reference is not None else (None, indices))
+    reference_update = 96 if reference_result else 0
+    state_sha = reference_result['model_sha256'] if reference_result else config['base']['state_sha256']
+    sq, sd = [sparse.load_npz(semantic_path / f'{r}.npz').astype(np.float64)
               for r in ('query', 'document')]
     dq, dd = [np.load(base / RUN / 'encode-dense' / f'{r}.npy', mmap_mode='r')
               for r in ('query', 'document')]
     if (ld.shape[0] != count or sd.shape[0] != count or dd.shape != (count, 1024)
-            or any(q.shape[0] != 7872 for q in (lq, sq, dq))):
+            or any(q.shape[0] != 7872 for q in (lq, dq))
+            or sq.shape[0] != (len(selected) if reference is not None else 7872)):
         raise ValueError('full corpus/query encoding inventory changed')
     li, si = ld.T.tocsr(), sd.T.tocsr()
     dd = dd.astype(np.float64)
@@ -213,10 +234,11 @@ def build(base, config, output, *, surface='canary'):
     with (output / 'witnesses.jsonl').open('x') as stream:
         for number, query_id in enumerate(selected, 1):
             i = indices[query_id]
+            si_query = semantic_indices[query_id]
             bm25 = (lq.getrow(i) @ li).toarray().ravel()
             bm25_other = ld @ lq.getrow(i).toarray().ravel()
-            hybrid = bm25 + (sq.getrow(i) @ si).toarray().ravel()
-            hybrid_other = bm25_other + sd @ sq.getrow(i).toarray().ravel()
+            hybrid = bm25 + (sq.getrow(si_query) @ si).toarray().ravel()
+            hybrid_other = bm25_other + sd @ sq.getrow(si_query).toarray().ravel()
             vector = dq[i].astype(np.float64)
             dense = dd @ vector
             dense_other = np.einsum('ij,j->i', dd, vector, optimize=False)
@@ -232,8 +254,8 @@ def build(base, config, output, *, surface='canary'):
             for name in scores:
                 errors.append(verify_scores(scores[name], alternate[name], count, record['pool']))
             record.update(
-                domain=queries[i]['subset'], split='TRAIN', reference_update=0,
-                checkpoint_state_sha256=config['base']['state_sha256'],
+                domain=queries[i]['subset'], split='TRAIN', reference_update=reference_update,
+                checkpoint_state_sha256=state_sha,
                 query_sha256=hashlib.sha256(queries[i]['query'].encode()).hexdigest(),
                 document_text_sha256=[hashlib.sha256(documents[d]['text'].encode()).hexdigest()
                                       for d in record['pool']],
@@ -285,13 +307,17 @@ def build(base, config, output, *, surface='canary'):
             json.dump(prepared['query_order'], stream)
             stream.write('\n')
     return dict(
-        passed=True, stage='NG71_P0_step0_witness_diagnostic', queries=len(records),
+        passed=True, stage=f'NG71_TRAIN_step{reference_update}_witness_diagnostic',
+        queries=len(records),
         selection_surface=surface, **full,
         corpus_documents=count, summaries=summary, eligibility_gate_passed=eligible,
         max_independent_score_error=max(errors), global_rank_verification=True,
         tie_break='frozen_corpus_integer_document_id',
-        reused_encodings='verified_NG69_initial_and_PPLX_no_new_model_inference',
-        actual_optimizer_updates=0, reference_update=0,
+        reused_encodings=('verified_A96_and_PPLX_no_new_model_inference'
+                          if reference_result else 'verified_NG69_initial_and_PPLX_no_new_model_inference'),
+        reference_complete_sha256=data.provenance.sha(reference / 'complete.json') if reference_result else None,
+        checkpoint_state_sha256=state_sha,
+        actual_optimizer_updates=0, reference_update=reference_update,
         positive_visibility_unknown=sum(len(r['positive_visibility']) for r in records),
         positive_documents_truncated=sum(v['truncated'] for r in records
                                          for v in r['positive_visibility']),

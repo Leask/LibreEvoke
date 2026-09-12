@@ -77,15 +77,20 @@ configuration remains disabled pending TRAIN-only preflight and a verified
 execution pipeline; NG69's final independent review has passed. Do not modify the
 frozen NG69 comparison or inspect locked-test queries to prepare NG71.
 The [NG71 preparation review](research-sae/reports/ng0001-ng0099/ng0071-preparation-review.zh.md)
-records completed TRAIN provenance/eligibility checks and a real-base CPU VJP,
-update and reload fixture. Configuration v2 excludes unresolved source lineage
+records completed TRAIN provenance/eligibility checks and real-base CPU/CUDA VJP,
+update and reload fixtures. Configuration v2 excludes unresolved source lineage
 before fixed-hash selection, not difficult or teacher-disagreeing queries.
 High easy-pair saturation makes boundary-witness supervision coverage a required
 diagnostic. These checks do not constitute scientific training or quality gains.
 The [global step-zero preflight](research-sae/reports/ng0001-ng0099/ng0071-global-preflight-contract.zh.md)
 reuses verified complete-corpus encodings on TRAIN only and independently checks
-scores, head/boundary/positive ranks and uncertain witness supervision. It
-does not launch the four-arm pilot or replace CUDA validation.
+scores, head/boundary/positive ranks and uncertain witness supervision. The full
+384-query step-zero manifest, all192fixed batches and four score-space objectives
+passed independent replay. Head/boundary witnesses carry55-69%of absolute pair
+derivative mass, but teacher conflicts still mask57-65%of head cross100priority
+mass. Neither quantity is a parameter-gradient or quality guarantee. Training
+chunk and A96 reference primitives are implemented but not scientifically run;
+the full bounded scheduler and terminal evaluation/reviewer are still required.
 
 ## Baseline and Scope
 
