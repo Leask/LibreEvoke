@@ -95,13 +95,15 @@ observation/paired reviewer are implemented and locally tested. Actual scientifi
 execution remains distinct from these checks: require its phase receipts, not
 just a successful test suite. All eight training chunks must seal before any
 sentinel or exposed-DEV observation; locked test remains untouched.
-The frozen `pilot-v1` is running on lambda2. As of21:42UTC, both A and B have
-completed192updates with checkpoint/optimizer continuation and clean exits;
-the full A96 corpus encoding and shared witness snapshot have also sealed.
-C's expanded-pool first24updates passed the unchanged timing gate. B's first
-chunk had about five minutes of tracking-finalization overhead but closed
-successfully without a restart. This is execution progress, not terminal
-quality evidence; the preparation/execution report records hashes and bounds.
+The frozen `pilot-v1` is running on lambda2. By22:09UTC, all four arms had
+completed192updates/768exposures each. Independent TRAIN-only review verified
+all eight sealed chunks, optimizer chains, actual exposure order, full logged
+loss/gradient replay, finite parameter updates and unchanged timing gates.
+The first observation started only after the last training exit. Full-corpus
+evaluation is now in progress; no terminal quality or cost conclusion exists.
+The preparation/execution report records hashes and bounds. B96/C96 tracking
+finalization added about five minutes each but closed without intervention;
+these wall times must not be confused with optimizer-loop performance.
 
 ## Baseline and Scope
 

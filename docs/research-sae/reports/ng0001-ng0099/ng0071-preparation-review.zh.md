@@ -226,3 +226,29 @@ A、B各完成768 exposures／192 updates。A192 state SHA為`bbf64769f266d6c236
 排程依下一個需要介入的事件而非整個run總長度調整：A96交接已完成，C擴池canary通過，先確認D的首次canary與當前partial-copy封存；之後健康的長編碼／排序段可採30分鐘agent觸發。0.5秒資源檢查、GPU占用檢查及stage timeout保持原樣。按實測約11.2分鐘一次全庫編碼、C每update約3秒及既有同背景rank回執分開估算，剩餘流程暫約2–3.5小時，仍有D組、密度變化與tracking收尾的不確定性；不是完成或模型品質承諾。
 
 21:47 UTC補記：首批`train-A-96`、`encode-A-96`、`snapshot-96`、`train-A-192`回傳已exit0，61份檔案共1,489,994,400 bytes；Mac逐項inventory、全部SHA、退出／tracking回執及31份凍結source再核對通過。外部`pilot-v1-first-four-copy-review.json` SHA為`8944b91900edaf36143ea5864b4590269b3d0c8bb3403f5c0eec4c8ab207bdcc`。只有這四個phase完成mirror，不能推及尚未回傳的B/C/D或整個run。C首段的96次更新及checkpoint reload已返回結果，退出／tracking封存仍待確認；只讀debugger無法attach，沒有變更主機ptrace設定或聲稱取得堆疊證據。
+
+## 12. 22:09 UTC：全部四組訓練封存，進入完整觀察
+
+八個訓練chunk已全部exit0／error null／owned group closed／actual-start offline tracking closed。A/B/C/D各為384題固定TRAIN、兩輪、768 exposures及192次真實optimizer更新，合計3,072 exposures／768 updates，**不是3,072個不同query**。共同A96快照及全部source／依賴維持凍結；未重訓、調LR或更換checkpoint。
+
+在lambda2用凍結[reviewer的TRAIN審核](../../../../scripts/review_ng71_pilot.py)獨立重新校驗：八份完整inventory及全部SHA、初始／續訓model與optimizer鏈、768次曝光順序／arm、全部fresh-forward loss及四query累積後的score gradient、非零有限參數更新、token／candidate計數。35.26秒完成，沒有讀terminal品質或執行模型推論。全部loss／導數通過第9節預先固定的容差。
+
+| Arm | Clipped updates／192 | 每次parameter update L2範圍 | 最大score-gradient重算誤差 |
+| --- | ---: | ---: | ---: |
+| A 原pool＋CE | 192 | 0.007348–0.019424 | `6.8565e-08` |
+| B 原pool＋pair | 92 | 0.006364–0.019353 | `1.0647e-08` |
+| C witness＋CE | 192 | 0.007782–0.020312 | `6.9102e-08` |
+| D witness＋pair | 94 | 0.006642–0.020215 | `1.2252e-08` |
+
+這證明pair路線有實際、有限的參數更新；不能只憑step0的score-space導數較小，就說pair「沒有訓練到」或直接倍增LR。表中L2僅反映更新大小，沒有證明其方向、泛化或品質更好。A/B各處理1,787,294 document tokens／12,840 candidate entries；C/D各7,961,577／61,074，額外witness確有約4.45x文本與4.76x候選工作量，不可隱藏這項訓練成本，也不能把它當成serving成本。Worker wall A/B/C/D各259.11／559.28／994.57／714.33秒包含初始化、重載及tracking，B96/C96的額外約300秒收尾會混淆直接速度比較。
+
+C192、D96、D192的step24含餘裕預估各700.77／693.97／757.01秒，均通過原5,100秒canary門檻；實際worker各349.73／354.84／359.50秒，沒有GPU或host-memory上限放寬。最後D192於Unix`1789250795.339222`退出，首個`rank-initial`於`1789250796.5188575`才開始，終局觀察屏障時序已核對。全部八段完成不等於29個phase或最終品質審核完成。
+
+| 新封存證據 | SHA256 |
+| --- | --- |
+| `train-C-192/complete.json` | `54f2aa21071f1f3f0b127b90b2e0558f978ce5bda03a7f8e791d422a194a2449` |
+| `train-D-96/complete.json` | `cbb8e9a0c77985359ce30f36914b8aeaf3fc9fe8608c4471c78ddcd6779419c0` |
+| `train-D-192/complete.json` | `da2c84e5fe59e2987537f2fe95f02a48ee62737a0b191ab76a7435b5fce6fa0d` |
+| 外部`pilot-v1-training-audit.json` | `6c2fb1ccc44e8fb662450cda042b1b6eaa4495b8cf3dcd599c4fdf0acb0b3668` |
+
+現在按凍結順序完成initial／dense／BM25對照、step96 TRAIN及step192全surface觀察，再做完整paired reviewer。不提前比較不完整品質、不改loss，也不推論已超越dense。B/C/D六段checkpoint另起唯讀回傳，首批四段mirror仍有效，但新的傳輸尚未完成；遠端保留。首D canary已通過，agent輪詢延長至30分鐘，獨立資源／超時監測不變；剩餘編碼、排序和review暂估約2–3小時，回傳約35分鐘並行，不把傳輸進度當作SHA驗證完成。
