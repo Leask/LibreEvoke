@@ -64,7 +64,57 @@ def verify(base, run):
     assert sha(run / 'research-protocol.md') == frozen['research_protocol_sha256']
     for name, digest in frozen['files'].items():
         assert sha(base / name) == digest, name
+    if 'inherited' in frozen:
+        inherited = frozen['inherited']
+        parent = base / inherited['parent']
+        assert sha(run / 'continuation-protocol.md') == inherited['protocol_sha256']
+        for name, digest in inherited['control_files'].items():
+            assert sha(parent / name) == digest, name
+        for name in inherited['phases']:
+            link = run / name
+            assert link.is_symlink() and link.resolve() == (parent / name).resolve()
     return frozen
+
+
+def inherit_successes(base, run, parent, frozen):
+    """Reference sealed successes without copying or modifying the failed attempt."""
+    assert parent != run and parent.parent == run.parent
+    old = read(parent / 'inputs.json')
+    assert old['files'] == frozen['files'] and old['phases'] == schedule()
+    assert old['seeds'] == list(SEEDS) and 'inherited' not in old
+    controls = ['inputs.json', 'ng69_pipeline.py', 'protocol.md',
+                'research-protocol.md', 'continuation-state.json',
+                'rank-dense/exit.json', 'rank-dense/clearml.json',
+                'rank-dense/canary.json']
+    assert sha(parent / 'ng69_pipeline.py') == old['source_sha256']
+    for name, field in (('protocol.md', 'protocol_sha256'),
+                        ('research-protocol.md', 'research_protocol_sha256')):
+        assert sha(parent / name) == old[field] == frozen[field]
+    assert read(parent / 'continuation-state.json')['status'] == 'failed_preserve_attempt'
+    failure = read(parent / 'rank-dense/exit.json')
+    assert failure['exit_code'] == 1 and failure['owned_group_closed']
+    assert read(parent / 'rank-dense/clearml.json')['closed']
+    assert not read(parent / 'rank-dense/canary.json')['passed']
+    assert not (parent / 'rank-dense/complete.json').exists()
+    phases = schedule()[:14]
+    assert phases[-2:] == ['rank-bm25', 'encode-dense']
+    assert not any((run / name).exists() or (run / name).is_symlink()
+                   for name in schedule()), 'Continuation must start empty'
+    for name in phases:
+        assert not (parent / name).is_symlink()
+        completed(parent, name)
+        controls.extend(f'{name}/{file}' for file in
+                        ('complete.json', 'exit.json', 'clearml.json'))
+    inheritance = {
+        'parent': str(parent.relative_to(base)), 'phases': phases,
+        'control_files': {name: sha(parent / name) for name in controls},
+        'protocol_sha256': sha(run / 'continuation-protocol.md'),
+        'training_reexecuted': False,
+    }
+    for name in phases:
+        (run / name).symlink_to(os.path.relpath(parent / name, run),
+                               target_is_directory=True)
+    return inheritance
 
 
 def completed(run, phase):
@@ -163,11 +213,15 @@ def freeze(args):
             assert sha(path) == digest
             if '/checkpoint/' in name or name.endswith('results.json'):
                 files[str(path.relative_to(base))] = digest
-    write(args.run / 'inputs.json', {
+    frozen = {
         'files': files, 'source_sha256': sha(Path(__file__)),
         'protocol_sha256': sha(args.run / 'protocol.md'),
         'research_protocol_sha256': sha(args.run / 'research-protocol.md'),
-        'seeds': SEEDS, 'phases': schedule(), 'locked_test_scored': False})
+        'seeds': SEEDS, 'phases': schedule(), 'locked_test_scored': False}
+    if args.reuse_run is not None:
+        frozen['inherited'] = inherit_successes(
+            base, args.run, args.reuse_run.resolve(), frozen)
+    write(args.run / 'inputs.json', frozen)
 
 
 def train(args, task):
@@ -415,6 +469,11 @@ def top_independent(scores, k=100):
     return ids[np.lexsort((ids, -scores[ids]))][:k].tolist()
 
 
+def dense_alternate(documents, vector):
+    # Independent float64 reduction without a full elementwise-product temporary.
+    return np.einsum('ij,j->i', documents, vector, optimize=False)
+
+
 def rank(args, task):
     from scipy import sparse
     import metrics59 as metrics
@@ -445,9 +504,7 @@ def rank(args, task):
             if model_name == 'dense':
                 vector = q[i].astype(np.float64)
                 score = d @ vector
-                alternate = np.concatenate([
-                    np.sum(d[j:j + 2048] * vector, axis=1)
-                    for j in range(0, len(d), 2048)])
+                alternate = dense_alternate(d, vector)
             else:
                 score = (lq.getrow(i) @ li).toarray().ravel()
                 alternate = ld @ lq.getrow(i).toarray().ravel()
@@ -499,7 +556,8 @@ def rank(args, task):
 def worker(args):
     c = legacy(args.research_root)
     c.setup()
-    verify(args.research_root, args.run)
+    frozen = verify(args.research_root, args.run)
+    assert args.phase not in frozen.get('inherited', {}).get('phases', [])
     from clearml import Task
     path = args.run / args.phase
     Task.set_offline(True)
@@ -613,6 +671,7 @@ def supervise(args):
             handle = stack.enter_context(path.open('a'))
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
+            verify(args.research_root, args.run)
             for name in schedule():
                 phase(args, name)
             write(args.run / 'continuation-state.json', {
@@ -632,10 +691,13 @@ def main():
     parser.add_argument('--run', required=True, type=Path)
     parser.add_argument('--mode', choices=('freeze', 'supervise', 'worker'), required=True)
     parser.add_argument('--phase', choices=schedule())
+    parser.add_argument('--reuse-run', type=Path,
+                        help='Freeze an evaluation-only continuation of sealed successes')
     args = parser.parse_args()
     args.research_root, args.run = args.research_root.resolve(), args.run.resolve()
     assert sys.version_info[:2] == (3, 12) and not sys.flags.optimize
     assert args.run.is_dir()
+    assert args.reuse_run is None or args.mode == 'freeze'
     if args.mode == 'worker':
         assert args.phase is not None
     {'freeze': freeze, 'supervise': supervise, 'worker': worker}[args.mode](args)

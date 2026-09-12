@@ -4,6 +4,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 from scipy import sparse
@@ -25,6 +26,94 @@ lexical = load('prepare_ng69_lexical')
 
 
 class PipelineTests(unittest.TestCase):
+    def test_dense_alternate_preserves_scores_and_tied_ranks(self):
+        rng = np.random.default_rng(69069)
+        documents = rng.normal(size=(211, 1024))
+        documents[100:105] = documents[0]
+        vector = rng.normal(size=1024)
+        old = np.sum(documents * vector, axis=1)
+        actual = pipeline.dense_alternate(documents, vector)
+        np.testing.assert_allclose(actual, old, rtol=0, atol=1e-12)
+        np.testing.assert_allclose(actual, documents @ vector, rtol=0, atol=1e-12)
+        self.assertEqual(pipeline.top_independent(actual),
+                         pipeline.top_independent(old))
+
+    def inherited_fixture(self, base):
+        parent, run = base / 'old', base / 'new'
+        parent.mkdir()
+        run.mkdir()
+        for name in ('protocol.md', 'research-protocol.md'):
+            (parent / name).write_text(name)
+            (run / name).write_text(name)
+        (parent / 'ng69_pipeline.py').write_text('frozen original source')
+        (run / 'continuation-protocol.md').write_text('No retraining; same gates')
+        frozen = {'files': {}, 'phases': pipeline.schedule(),
+                  'seeds': list(pipeline.SEEDS),
+                  'source_sha256': pipeline.sha(parent / 'ng69_pipeline.py'),
+                  'protocol_sha256': pipeline.sha(parent / 'protocol.md'),
+                  'research_protocol_sha256': pipeline.sha(parent / 'research-protocol.md')}
+        pipeline.write(parent / 'inputs.json', frozen)
+        pipeline.write(parent / 'continuation-state.json', {'status': 'failed_preserve_attempt'})
+        failed = parent / 'rank-dense'
+        failed.mkdir()
+        pipeline.write(failed / 'exit.json', {'exit_code': 1, 'owned_group_closed': True})
+        pipeline.write(failed / 'clearml.json', {'closed': True})
+        pipeline.write(failed / 'canary.json', {'passed': False})
+        for name in pipeline.schedule()[:14]:
+            folder = parent / name
+            folder.mkdir()
+            pipeline.write(folder / 'results.json', {'metric': 1})
+            pipeline.write(folder / 'clearml.json', {'closed': True})
+            pipeline.write(folder / 'exit.json', {'exit_code': 0,
+                'owned_group_closed': True, 'error': None})
+            pipeline.write(folder / 'complete.json', {'passed': True, 'files': {
+                'results.json': pipeline.sha(folder / 'results.json')}})
+        return parent, run, frozen
+
+    def test_inherit_only_fourteen_successes_and_reject_changed_reference(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            parent, run, frozen = self.inherited_fixture(base)
+            before = {str(p.relative_to(parent)): pipeline.sha(p)
+                      for p in parent.rglob('*') if p.is_file()}
+            inherited = pipeline.inherit_successes(base, run, parent, frozen)
+            self.assertEqual(len(inherited['phases']), 14)
+            self.assertFalse((run / 'rank-dense').exists())
+            self.assertEqual(before, {str(p.relative_to(parent)): pipeline.sha(p)
+                                      for p in parent.rglob('*') if p.is_file()})
+            frozen.update(inherited=inherited,
+                          source_sha256=pipeline.sha(Path(pipeline.__file__)))
+            pipeline.write(run / 'inputs.json', frozen)
+            pipeline.verify(base, run)
+            # Resume skips sealed phases without spawning or touching tracking.
+            with patch.object(pipeline, 'legacy'), patch.dict(
+                    'sys.modules', lifecycle52=type('Lifecycle', (), {'stop_controller': None})):
+                args = type('Args', (), {'run': run, 'research_root': base})
+                pipeline.phase(args, 'train-59059-1')
+            (run / 'train-59059-1').unlink()
+            (run / 'train-59059-1').symlink_to(parent / 'train-59059-2')
+            with self.assertRaises(AssertionError):
+                pipeline.verify(base, run)
+
+    def test_inheritance_rejects_failed_success_or_changed_contract(self):
+        for failure in ('failed_training', 'changed_source', 'changed_protocol', 'inputs'):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as folder:
+                base = Path(folder)
+                parent, run, frozen = self.inherited_fixture(base)
+                if failure == 'failed_training':
+                    pipeline.write(parent / 'train-59059-1/exit.json', {
+                        'exit_code': 1, 'owned_group_closed': True, 'error': 'failed'})
+                elif failure == 'changed_source':
+                    (parent / 'ng69_pipeline.py').write_text('changed')
+                elif failure == 'changed_protocol':
+                    frozen['protocol_sha256'] = 'changed'
+                else:
+                    frozen['files'] = {'different': 'input'}
+                with self.assertRaises(AssertionError):
+                    pipeline.inherit_successes(base, run, parent, frozen)
+                self.assertFalse(any((run / name).is_symlink()
+                                     for name in pipeline.schedule()))
+
     def test_training_pool_identity_and_all_positive_contract(self):
         query = {'query_id': 'q1', 'split': 'TRAIN'}
         target = {'query_id': 'q1', 'pool': [2, 3, 5],

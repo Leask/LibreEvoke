@@ -190,6 +190,7 @@ def analyze(base, run):
     gate = breadth_gate(comparisons['DEV_NEW']['B_minus_A'])
     return {'stage': 'NG-0069', 'input_sha256': pipeline.sha(run / 'inputs.json'),
             'pipeline_source_sha256': frozen['source_sha256'],
+            'inherited_successes': frozen.get('inherited'),
             'audit_source_sha256': pipeline.sha(Path(__file__)),
             'audit_helper_sha256': pipeline.sha(Path(audit.__file__)),
             'quality': quality, 'comparisons': comparisons, 'rank_harm': harms,

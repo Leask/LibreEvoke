@@ -42,11 +42,13 @@ alternate = np.einsum('ij,j->i', documents, vector, optimize=False)
 
 ## 保存與繼續條件
 
-原 `pipeline-v1` 保持不可變，包含成功訓練、成功基準與失敗階段。停止後的完整 inventory 為 231 個一般檔案、8,168,895,409 bytes；Mac 完整鏡像已啟動，**尚未確認退出與全量內容 SHA，不宣稱已備份完成**。遠端來源保留。
+原 `pipeline-v1` 保持不可變，包含成功訓練、成功基準與失敗階段。停止後的完整 inventory 為 231 個一般檔案、8,168,895,409 bytes；Mac 鏡像 exit 0，全量 size/SHA、65 個 frozen inputs 與 14 個成功階段核對通過。`pipeline-v1-copy-verification.json` 保留校驗回執；失敗階段完整保存，遠端來源保留。沒有重新執行完整模型推論的 restore test。
 
 依原協議「診斷後另行授權新 attempt」的界線，本輪只完成診斷，未重啟完整 pipeline。若確認續跑，可建立獨立 evaluation attempt，明確綁定原成功階段與 checkpoint SHA，只從失敗的 dense ranking 繼續；不要重跑三組訓練或已成功的 embeddings。新 attempt 要以相同 TRAIN-only canary、原成本上限和完整排名核對重新驗收，再跑未完成的 A/B 評估。
 
 額外監督／人工複核、模型泛化與 native posting 成本仍須等待正式 A/B 結果判定，不因這次評估器成本失敗改變研究方向。
+
+後續使用者已授權繼續研究；新 [evaluation-v2 協議](ng0069-evaluation-continuation.zh.md) 明確重用成功階段，只續跑評估，不改寫這次失敗證據。
 
 ## 重現與已知界線
 
