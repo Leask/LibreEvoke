@@ -5,6 +5,8 @@ Data mode audits TRAIN without inference. Model mode exercises the real base
 on one TRAIN text fixture, including one disposable optimizer update. It does
 not estimate retrieval quality. Witness mode reuses verified full-corpus NG69
 encodings for the zero-update TRAIN P0 diagnostic after NG69 independent review.
+Pilot-witness mode extends that diagnostic to the fixed full TRAIN pilot and
+independently checks four objectives in score space, without encoder inference.
 """
 
 import argparse
@@ -163,7 +165,7 @@ def model_check(base, config, output, device='cpu'):
 
 def worker(args):
     # ClearML's import hooks must not observe a half-initialized torch package.
-    if args.mode in ('model', 'cuda-model', 'witness'):
+    if args.mode in ('model', 'cuda-model', 'witness', 'pilot-witness'):
         __import__('torch')
     from clearml import Task
 
@@ -193,7 +195,8 @@ def worker(args):
                                  device='cuda' if args.mode == 'cuda-model' else 'cpu')
         else:
             from ng71_snapshot import build
-            result = build(args.research_root, config, args.output)
+            result = build(args.research_root, config, args.output,
+                           surface='pilot' if args.mode == 'pilot-witness' else 'canary')
         write(args.output / 'results.json', result)
         receipt['outcome'] = 'passed'
     except BaseException as exc:
@@ -209,7 +212,7 @@ def worker(args):
 
 def run_controller(args):
     available = psutil.virtual_memory().available / 1024 ** 3
-    witness_mode = args.mode == 'witness'
+    witness_mode = args.mode in ('witness', 'pilot-witness')
     cuda_mode = args.mode == 'cuda-model'
     rss_gib = 16 if witness_mode or cuda_mode else 8
     seconds = 5400 if witness_mode else 600
@@ -219,7 +222,7 @@ def run_controller(args):
     source = Path(__file__).resolve().parent
     for name in ('ng71_preflight.py', 'ng71_training.py', 'ng71_ranking.py',
                  'ng71_data.py', 'audit_ng70_provenance.py',
-                 'ng71_snapshot.py', 'ng71_witness.py'):
+                 'ng71_snapshot.py', 'ng71_witness.py', 'ng71_diagnostics.py'):
         shutil.copy2(source / name, args.output / name)
     shutil.copy2(args.config, args.output / 'config.json')
     if witness_mode:
@@ -376,7 +379,7 @@ def controller(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mode', required=True,
-                        choices=('data', 'model', 'cuda-model', 'witness'))
+                        choices=('data', 'model', 'cuda-model', 'witness', 'pilot-witness'))
     parser.add_argument('--research-root', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--config', type=Path)

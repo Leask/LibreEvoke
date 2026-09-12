@@ -170,20 +170,24 @@ def summarize(records, domains):
     return result
 
 
-def build(base, config, output):
+def build(base, config, output, *, surface='canary'):
     from transformers import AutoTokenizer
 
     prepared = data.audit(base, config)
     if not prepared['eligibility_gate_passed']:
         raise ValueError('existing TRAIN eligibility gate failed')
-    selected = prepared['selection']['canary']
+    if surface not in ('canary', 'pilot'):
+        raise ValueError('only TRAIN canary or pilot snapshots are permitted')
+    selected = prepared['selection'][surface]
+    full_pilot = surface == 'pilot'
     lexical = base / 'NG-0069/lexical-v1'
     queries, labels = read(lexical / 'queries.json'), read(lexical / 'labels.json')
     pools = read(lexical / 'train-pools.json')
     indices = {q['query_id']: i for i, q in enumerate(queries)}
-    if (len(selected) != config['pilot']['preflight_train_queries']
+    expected_count = config['pilot']['train_queries' if full_pilot else 'preflight_train_queries']
+    if (len(selected) != expected_count
             or any(indices[q] >= 6144 or queries[indices[q]]['split'] != 'TRAIN' for q in selected)):
-        raise ValueError('only fixed TRAIN canary may be mined')
+        raise ValueError('only the fixed TRAIN selection may be mined')
     count = config['pilot']['corpus_documents']
     stable_ids = [f'{i:09d}' for i in range(count)]
     lq, ld = [sparse.load_npz(lexical / f'lexical-{r}.npz').astype(np.float64)
@@ -234,6 +238,7 @@ def build(base, config, output):
                 document_text_sha256=[hashlib.sha256(documents[d]['text'].encode()).hexdigest()
                                       for d in record['pool']],
                 lexical_scores=[float(bm25[d]) for d in record['pool']],
+                hybrid_scores=[float(hybrid[d]) for d in record['pool']],
                 independent_score_verification_required=False,
                 independent_score_and_rank_verification_passed=True)
             origins = {p['document_key']: p['provenance'] for p in lineage[query_id]['pairs']}
@@ -250,6 +255,12 @@ def build(base, config, output):
                     supporting_evidence_visible='unknown_no_span_judgments'))
             record['positive_visibility'] = visibility
             record['supervision'] = supervision(record, config['ranking'])
+            if full_pilot:
+                import ng71_diagnostics as diagnostics
+
+                record['arm_score_diagnostics'] = diagnostics.diagnose(record, config)
+                diagnostics.assert_close(
+                    record['arm_score_diagnostics']['A']['target'], target['target'])
             stream.write(json.dumps(record, allow_nan=False) + '\n')
             stream.flush()
             records.append(record)
@@ -263,8 +274,19 @@ def build(base, config, output):
     eligible = all(r['eligible_positive_fraction'] >=
                    config['gates']['eligible_positive_fraction_min_per_domain']
                    for r in summary.values())
+    full = {}
+    if full_pilot:
+        full['fixed_batch_audit'] = diagnostics.batch_audit(
+            records, prepared['query_order'], config)
+        full['score_space_diagnostics'] = diagnostics.summarize(records, config)
+        full['score_space_only_not_parameter_gradients'] = True
+        full['snapshot_scores_not_fresh_training_forwards'] = True
+        with (output / 'training-order.json').open('x') as stream:
+            json.dump(prepared['query_order'], stream)
+            stream.write('\n')
     return dict(
         passed=True, stage='NG71_P0_step0_witness_diagnostic', queries=len(records),
+        selection_surface=surface, **full,
         corpus_documents=count, summaries=summary, eligibility_gate_passed=eligible,
         max_independent_score_error=max(errors), global_rank_verification=True,
         tie_break='frozen_corpus_integer_document_id',
@@ -274,6 +296,6 @@ def build(base, config, output):
         positive_documents_truncated=sum(v['truncated'] for r in records
                                          for v in r['positive_visibility']),
         visibility_does_not_establish_evidence_absence=True,
-        cuda_model_preflight_passed=False, full_pilot_manifest_prepared=False,
+        cuda_model_preflight_passed=False, full_pilot_manifest_prepared=full_pilot,
         scientific_training_enabled=False, locked_test_access=False,
         seconds=time.monotonic() - started)
