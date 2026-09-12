@@ -43,10 +43,12 @@ fixes the next matched-query-exposure comparison; teacher preparation is not
 training completion or model qualification. The
 [NG-0069 execution contract](ng0001-ng0099/ng0069-execution-contract.zh.md)
 records verified preparation and the bounded three-seed training/evaluation pipeline.
+[NG-0069 dense evaluation diagnosis](ng0001-ng0099/ng0069-dense-evaluation-cost-review.zh.md)
+records the cost-canary stop and TRAIN-only CPU profiling, not a model-quality result.
 
 | Stage | Documents |
 | --- | ---: |
-| [NG0001-NG0099](ng0001-ng0099/) | 4 |
+| [NG0001-NG0099](ng0001-ng0099/) | 5 |
 | [M0100-M0199](m0100-m0199/) | 51 |
 | [M0200-M0299](m0200-m0299/) | 2 |
 | [M0300-M0399](m0300-m0399/) | 76 |

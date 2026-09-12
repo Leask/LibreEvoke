@@ -44,6 +44,12 @@ After all phases complete, [`analyze_ng69_breadth.py`](../scripts/analyze_ng69_b
 independently audits exposure/optimizer chains, all-positive rankings and sparse
 counts, and applies the predeclared new-DEV breadth gate. It reports comparisons
 against dense separately; passing the breadth gate is not product qualification.
+All three breadth seeds have completed training. Full-background evaluation
+stopped at the dense ranking cost canary, not a model correctness failure.
+The [bounded CPU diagnosis](research-sae/reports/ng0001-ng0099/ng0069-dense-evaluation-cost-review.zh.md)
+isolates allocation-heavy independent score verification and validates a smaller
+equivalent reduction. The original attempt is preserved; a separate evaluation
+continuation requires confirmation under its frozen failure policy.
 
 ## Baseline and Scope
 
