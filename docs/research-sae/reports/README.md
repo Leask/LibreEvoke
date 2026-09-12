@@ -1,6 +1,6 @@
 # SAE / II-42 Research Report Archive
 
-Updated: 2026-09-03
+Updated: 2026-09-12
 
 This directory is the canonical archive for research plans, experiment reports,
 design notes, milestone summaries, and route-closure documents. Research
@@ -30,8 +30,15 @@ belongs under the ignored `runs/` directory.
 
 ## Numbered Stages
 
+The next-generation `NG-xxxx` sequence is independent of the historical M
+sequence. [NG-0066 training-duration review](ng0001-ng0099/ng0066-training-duration-review.zh.md)
+records three completed training-order seeds, exposed-DEV limitations,
+all-positive rank harm, and the proposed data-breadth comparison. It does not
+qualify a new product model or authorize scoring the locked test.
+
 | Stage | Documents |
 | --- | ---: |
+| [NG0001-NG0099](ng0001-ng0099/) | 1 |
 | [M0100-M0199](m0100-m0199/) | 51 |
 | [M0200-M0299](m0200-m0299/) | 2 |
 | [M0300-M0399](m0300-m0399/) | 76 |
