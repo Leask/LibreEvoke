@@ -1,6 +1,6 @@
 # NG-0071：排序訓練準備、監督可用性與真實基座預演
 
-日期：2026-09-12。狀態：**TRAIN 資料審核與 CPU 工程預演通過；四組科學訓練尚未啟動，沒有新增泛化或成本勝出結論。**
+日期：2026-09-12。狀態：**TRAIN 資料審核、96題全庫 step0 診斷及 CPU／lambda2 CUDA 工程預演通過；四組科學訓練尚未啟動，沒有新增泛化或成本勝出結論。**
 
 本報告延續 [NG71 計劃](ng0071-global-boundary-ranking-plan.zh.md)。不修改 NG69 凍結比較、不選其最佳 seed、不推進生產模型，也沒有讀取或推論 LOCKED_TEST。新增結果的用途是判斷訓練程序能否被正確執行、監督是否可用，而非證明已超越 dense。
 
@@ -112,3 +112,28 @@ NG69的 [三seed獨立審核](ng0069-final-breadth-review.zh.md)完成後，在�
 **截斷並不均勻。** 166個正例配對中27個文本超過256tokens，26個來自FEVER、1個HotpotQA、NQ為0。沒有supporting-span judgments，全部166個仍將「相關證據是否可見」保留unknown，不能把27次截斷說成27個不可學正例，也不能把無截斷當作標籤一定正確。
 
 原定80%eligible-positive門檻通過，仍不直接改teacher溫度／label／窗口。下一步先補完整384題共享manifest及固定batch检查，記錄實際初始hybrid margins／confidence-weighted score梯度，完成lambda2 CUDA雙端VJP／reload及四組有界execution layer，再啟動機制對照。step96刷新、終局DEV和native成本尚未執行；不能把此zero-update成功當成完整P0/P1已完成。
+
+## 7. 19:45 UTC 更新：lambda2 CUDA 工程預演與回傳完成
+
+`cuda-model-preflight-v1` 在 lambda2 的獨立 TITAN RTX GPU0 執行，source commit `6e0fd824`。啟動前核對8份程式／配置 SHA，取得共同 GPU lock，檢查實際占用；沒有使用同事正在運行的 GPU1／2。這與第4節同樣是一個 TRAIN query、兩個文本、固定構造 target `.8`、4次 fixture exposure 和1次 disposable optimizer update，**不是四組訓練，也不是新的人類標註**。
+
+| 驗證 | CUDA 結果 |
+| --- | --- |
+| 原始 state SHA | `b61b0e54e060a49bc6fd5bbab120871fdb4aa67c31483849943c42d1d14c1e9c`，未改變共同初始化 |
+| legacy forward／VJP replay forward | 此 fixture 內 bit-exact |
+| 直接 autograd 與 VJP | 107組 gradient tensors；relative L2 0、max-abs 0 |
+| 舊 CE score gradient | max-abs `5.960464477539063e-08`，不是 bit-exact |
+| checkpoint／optimizer reload | bit-exact |
+| worker wall／peak treeRSS | 26.83秒／2,317,668,352 bytes |
+| peak GPU allocated | 1,664,449,536 bytes；不是整張 GPU 的全部占用 |
+| 結束狀態 | exit0、error null、owned group closed、actual-start offline ClearML closed |
+| Mac 回傳 | rsync exit0，23份檔案共596,006,236 bytes；完整 inventory／全部 SHA 與遠端 complete 核對通過 |
+| complete SHA | `8688c029c056cba220d40f8d034674c601076fd9b5d3ee260d7d17ac7dbf9b50` |
+| source manifest SHA | `88f9300794f399eb0380c4802ad67a865918832b86ea39abfb47792a74f7d75e` |
+| copy review SHA | `4f7ae4528d850c4fc46b8b46b0aa48f22564327dfa189368dd15f520041a35b1` |
+
+環境為 Python3.12.12、Torch2.9.1+cu128、NumPy2.2.6、Transformers5.15.1，FP32、TF32關閉。這裡的 exact 是同一 CUDA fixture 各路徑／重載之間，不是宣稱 Mac CPU 與 CUDA 跨裝置逐位相同，也不涵蓋所有候選池大小。Disposable checkpoint 不得作正式訓練初始化；遠端證據保留。
+
+CUDA 控制器保持4 CPU threads、treeRSS16 GiB、600秒上限；另檢查指定 GPU 總占用20 GiB上限，STOP訊號進入自有 process-group 清理。Offline ClearML 已正常封存但未同步 online；這次通過不能當作線上追蹤已恢復。相關研究及文檔測試合計 **244 passed**，`git diff --check` 通過；沒有擴大到無關的 PostgreSQL 產品測試。
+
+接下來仍需完整384題共享 manifest、實際初始 score-gradient／固定 batch 檢查、step96 reference 快照生成及四組有界控制器。96題見證迴圈實測116.58秒，因此同等工作下384題暫估8–12分鐘加驗證；這不是整個訓練流程的工期。工程 fixture 的26.83秒也不能外推為真實四組訓練速度。後續以實際 canary／進度更新估算，按下一個需要介入的階段調整 agent 觸發間隔，控制器的資源／超時監測不隨之放慢。

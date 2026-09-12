@@ -1,6 +1,6 @@
 # NG-0071：成熟基座上的全庫邊界排序強化
 
-日期：2026-09-12。配置 v2。狀態：**TRAIN 審核與真實基座 CPU 工程預演完成，尚未開始四組科學訓練**。
+日期：2026-09-12。配置 v2。狀態：**TRAIN 審核、96題全庫 step0 診斷及真實基座 CPU／CUDA 工程預演完成，尚未開始四組科學訓練**。
 
 本輪「強化」指有監督的排序 fine-tuning，不指 PPO、工具 agent RL 或更換生產模型。目標仍是 **BM25 + learned sparse 的完整混合方案，在前排品質、全正例召回及實際成本上勝過有競爭力的 dense 方案**。不要求語意單路取代所有 lexical 能力，也不以候選池 oracle 冒充可部署模型。
 
@@ -205,9 +205,9 @@ $$
 
 ClearML優先實際開始時online追蹤，先測服務可達性；不可用時記錄actual-start offline、closed、未同步，不能事後聲稱online成功。保存PID、owned-process-group退出、source/input/output SHA、optimizer chain、失敗attempt；有真實完成回執才算完成。
 
-目前已有數學參考、Torch雙端梯度／CE與pair訓練元件、完整分數向量上的有界witness選擇器和CPU準備控制器。NG69 [全組審核](ng0069-final-breadth-review.zh.md)已通過，新增 [step0全庫預演](ng0071-global-preflight-contract.zh.md)實作，用既有編碼核對TRAIN witness和監督。**CUDA預演、step96快照生成、四arm訓練控制器與native cost trial尚未完成／執行；配置保持training disabled。** 不把零更新診斷當成正式訓練。
+目前已有數學參考、Torch雙端梯度／CE與pair訓練元件、完整分數向量上的有界witness選擇器和有界準備控制器。NG69 [全組審核](ng0069-final-breadth-review.zh.md)已通過；[step0全庫預演](ng0071-global-preflight-contract.zh.md)已用既有編碼核對96題TRAIN witness和監督，lambda2 CUDA工程fixture也已完成。**完整384題manifest及score-gradient檢查、step96快照生成、四arm訓練控制器與native cost trial尚未完成／執行；配置保持training disabled。** 不把零更新診斷或disposable工程更新當成正式訓練。
 
-本輪99項NG66–71測試通過。真實49.65M基座的一個TRAIN fixture已做前向、107組梯度VJP、一次disposable有限更新、checkpoint和optimizer重載；CPU結果一致，不替代CUDA驗證或正式96題P0。沒有讀取locked test；實際推論與工程更新範圍詳列在準備報告。
+最新110項NG66–71測試及134項文檔測試通過。真實49.65M基座的一個TRAIN fixture已分別在CPU和lambda2 CUDA上做前向、107組梯度VJP、一次disposable有限更新、checkpoint和optimizer重載。各裝置fixture驗證通過，不代表跨裝置逐位相同，也不替代完整四組科學實驗。沒有讀取locked test；實際推論、工程更新及封存證據詳列在[準備報告](ng0071-preparation-review.zh.md)。
 
 ## 9. 文獻依據與適用邊界
 
