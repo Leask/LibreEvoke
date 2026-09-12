@@ -48,8 +48,18 @@ All three breadth seeds have completed training. Full-background evaluation
 stopped at the dense ranking cost canary, not a model correctness failure.
 The [bounded CPU diagnosis](research-sae/reports/ng0001-ng0099/ng0069-dense-evaluation-cost-review.zh.md)
 isolates allocation-heavy independent score verification and validates a smaller
-equivalent reduction. The original attempt is preserved; a separate evaluation
-continuation requires confirmation under its frozen failure policy.
+equivalent reduction. After renewed user authorization, the separate
+[evaluation-only continuation](research-sae/reports/ng0001-ng0099/ng0069-evaluation-continuation.zh.md)
+reuses all 14 sealed successes and keeps the original quality/resource gates.
+The original failed attempt remains unchanged and fully mirrored with SHA checks.
+[NG70 provenance audit](research-sae/reports/ng0001-ng0099/ng0070-supervision-provenance-plan.zh.md)
+separately resolves original versus added positive lineage on TRAIN only; it
+does not create human judgments or alter the ongoing A/B evaluation.
+Its [completed source/target review](research-sae/reports/ng0001-ng0099/ng0070-supervision-provenance-review.zh.md)
+finds that NQ has a much larger added-positive share than HotpotQA and that
+uniform multi-positive target mass reduces the original-positive label floor.
+These are lineage/optimization facts, not proven label errors. Prioritize
+trusted pair-level evidence and token visibility before arbitrary reweighting.
 
 ## Baseline and Scope
 
