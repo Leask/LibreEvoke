@@ -88,3 +88,27 @@ Generated evidence 位於本地 storage policy 下的 `development/research/NG-0
 截至 18:13 UTC，NG69 已進入第三個 order seed 的 `encode-B-66067`，其後仍需 `rank-B-66067`、完整退出與獨立三-seed reviewer。不能把這個階段當成全部完成。Direct SSH 當時不可達，經 Spark-1 跳板恢復只讀監測；未重啟健康程序。兩台 Spark 的可用 RAM 不足科學訓練門檻，沒有搶占其他工作。
 
 後續按順序推進：完成 NG69 reviewer 與 matched-background 品質／密度總結；凍結 NG71 全庫 snapshot／score 獨立核對和四 arm 有界控制器；執行96題正式 P0 witness/可見性診斷；條件通過後再做384題四組比較。成本膨脹、全正例邊界傷害及 uniform-pair 消融仍是原定准入要求。**目前沒有 NG71 超過 dense、降低原生延遲或完成整體目標的證據。**
+
+## 6. 19:26 UTC 更新：全庫 step0 見證診斷完成
+
+NG69的 [三seed獨立審核](ng0069-final-breadth-review.zh.md)完成後，在使用者指定lambda2執行 [全庫P0契約](ng0071-global-preflight-contract.zh.md)。source commit `da27650c`，啟動前10份source/config/protocol雙端SHA相符；`global-preflight-v1` 使用96題TRAIN、完整233,009文件背景，重用已驗證初始模型及PPLX編碼，**零optimizer更新、不占GPU**。
+
+| 驗證 | 結果 |
+| --- | --- |
+| 完整分數雙路、top120、每個候選／正例global rank | 通過；max score error `7.771561172376096e-16` |
+| FEVER／HotpotQA／NQ eligible positive coverage | 41/41、67/67、58/58 |
+| 已保留原pool與正例的最終pool大小 | FEVER80–84、HotpotQA75–82、NQ69–83 |
+| 封存與退出 | exit0、owned group closed、actual-start offline ClearML closed |
+| worker wall／treeRSS | 156.88秒／5,329,989,632 bytes |
+| 其中96題見證與診斷 | 116.58秒；初始化／輸入校驗等時間另計 |
+| Mac回傳 | 22份檔案、1,855,200 bytes；全部SHA重核通過，遠端不刪除 |
+| complete SHA | `e5a2051afce353e816c742cb7338cc6f939122c93de115375a398043db4cf2ac` |
+| source manifest SHA | `619f62e030a738e95c879092bf68bf1119a3470d20471eddbe772cbb438e4055` |
+
+這次的全局排名是真實全庫排名，不是80個候選的local rank。但它仍是TRAIN可行性診斷，不能推論DEV品質會增加。
+
+**覆蓋和關鍵衝突必須分開。** FEVER hybrid-head中跨top100的未歸一化metric-priority mass約61.43%被teacher反向／平手遮掉；HotpotQA約55.86%。這分別只涉及2／4題具有此跨界比較的query，不能外推為整個域一半的召回都無監督。NQ這32題的58個正例全部已在top100內，沒有head跨top100對；零mass不是證明NQ沒有邊界問題。這些mass也不是經per-positive normalization及confidence後的實際參數梯度。
+
+**截斷並不均勻。** 166個正例配對中27個文本超過256tokens，26個來自FEVER、1個HotpotQA、NQ為0。沒有supporting-span judgments，全部166個仍將「相關證據是否可見」保留unknown，不能把27次截斷說成27個不可學正例，也不能把無截斷當作標籤一定正確。
+
+原定80%eligible-positive門檻通過，仍不直接改teacher溫度／label／窗口。下一步先補完整384題共享manifest及固定batch检查，記錄實際初始hybrid margins／confidence-weighted score梯度，完成lambda2 CUDA雙端VJP／reload及四組有界execution layer，再啟動機制對照。step96刷新、終局DEV和native成本尚未執行；不能把此zero-update成功當成完整P0/P1已完成。

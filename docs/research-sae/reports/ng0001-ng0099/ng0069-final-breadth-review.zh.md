@@ -8,7 +8,7 @@
 
 29個繼承／新階段均通過complete、exit0、process-group closed、offline ClearML closed和輸出SHA。凍結在 `evaluation-v2` 內的獨立 reviewer 正常退出，核對70,848條逐題排名、所有正例、三組訓練／optimizer chain、NNZ／CSR及DF代理。最後階段用時2,197.34秒，峰值treeRSS約5.92GiB；controller與所屬tmux已退出。沒有重跑健康訓練或修改失敗attempt。
 
-結果檔 `NG-0069/paired-review-v1.json` 的遠端與Mac SHA均為 `ae0604ec64a0abd517f8f392f7effc71587500e9d2d23ab14d7e88cb469d8ae2`。pipeline SHA為 `7bb0d84e40b26586c0316f6eb561508ac5c72321d11f69a80fabf72545aba31e`，inputs SHA為 `488a1d7c8d24e7bf3b52e27a7cb2f27027657bd1fca867bf56f920f9c1e49457`。完整新增evaluation payload的Mac鏡像仍在回傳，尚不宣稱鏡像終局校驗完成；遠端原件保留。
+結果檔 `NG-0069/paired-review-v1.json` 的遠端與Mac SHA均為 `ae0604ec64a0abd517f8f392f7effc71587500e9d2d23ab14d7e88cb469d8ae2`。pipeline SHA為 `7bb0d84e40b26586c0316f6eb561508ac5c72321d11f69a80fabf72545aba31e`，inputs SHA為 `488a1d7c8d24e7bf3b52e27a7cb2f27027657bd1fca867bf56f920f9c1e49457`。19:29UTC完整鏡像已終局校驗：188份一般檔案／4,221,176,598 bytes逐檔SHA相符，14個繼承相對連結相符，Mac再次核對全部29階段與inputs通過。回執為 `NG-0069/evaluation-v2-copy-verification.json`；遠端原件保留，未重新執行模型inference restore test。
 
 ## 新 DEV 結果
 
