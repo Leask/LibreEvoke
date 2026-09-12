@@ -47,20 +47,25 @@ training completion or model qualification. The
 records verified preparation and the bounded three-seed training/evaluation pipeline.
 [NG-0069 dense evaluation diagnosis](ng0001-ng0099/ng0069-dense-evaluation-cost-review.zh.md)
 records the cost-canary stop and TRAIN-only CPU profiling, not a model-quality result.
+[NG-0069 final breadth review](ng0001-ng0099/ng0069-final-breadth-review.zh.md)
+passes the three-seed breadth gate but records the remaining dense quality gap
+and consistent representation densification. Native cost is not qualified.
 
 [NG-0071 global-boundary ranking design](ng0001-ng0099/ng0071-global-boundary-ranking-plan.zh.md)
 synthesizes the historical geometry, routing, mature-model, masking, cost and
 supervision evidence into a four-arm mature-base ranking experiment. Its
 configuration and tested objective reference do not constitute a launched
-trainer or a qualified model. It leaves the ongoing NG69 protocol unchanged.
+trainer or a qualified model. It leaves the frozen NG69 protocol unchanged.
 [NG-0071 preparation review](ng0001-ng0099/ng0071-preparation-review.zh.md)
 records TRAIN-only supervision coverage, provenance-only selection repair,
 teacher-target saturation, real-base CPU VJP/update/reload validation and the
 remaining global-snapshot/four-arm execution gates.
+[NG-0071 global preflight contract](ng0001-ng0099/ng0071-global-preflight-contract.zh.md)
+specifies the zero-update TRAIN-only full-corpus witness and supervision audit.
 
 | Stage | Documents |
 | --- | ---: |
-| [NG0001-NG0099](ng0001-ng0099/) | 11 |
+| [NG0001-NG0099](ng0001-ng0099/) | 13 |
 | [M0100-M0199](m0100-m0199/) | 51 |
 | [M0200-M0299](m0200-m0299/) | 2 |
 | [M0300-M0399](m0300-m0399/) | 76 |

@@ -27,7 +27,7 @@ separates teacher/label disagreement, missing front-rank competitors, and mixed
 original/LLM-derived supervision. Its blinded human-review sample has not yet
 received human judgments. Source-negative does not mean judged irrelevant.
 
-The active next comparison is
+The completed controlled comparison is
 [NG69 matched-exposure breadth](research-sae/reports/ng0001-ng0099/ng0069-matched-exposure-breadth-plan.zh.md):
 6,144 distinct TRAIN queries once versus 1,536 queries four times, keeping the
 model and training objective fixed. Teacher preparation comes first; neither
@@ -52,6 +52,11 @@ equivalent reduction. After renewed user authorization, the separate
 [evaluation-only continuation](research-sae/reports/ng0001-ng0099/ng0069-evaluation-continuation.zh.md)
 reuses all 14 sealed successes and keeps the original quality/resource gates.
 The original failed attempt remains unchanged and fully mirrored with SHA checks.
+The [final three-seed review](research-sae/reports/ng0001-ng0099/ng0069-final-breadth-review.zh.md)
+passes the breadth gate: new-DEV B-A nDCG +0.012425, paired95% interval
+[0.007169,0.017956], but B remains0.039682 below dense. Document NNZ grows
+2.34-2.52x versus initialization and new-DEV query-DF1.23-1.79x. Do not
+directly scale or promote this CE recipe; preserve both quality and cost findings.
 [NG70 provenance audit](research-sae/reports/ng0001-ng0099/ng0070-supervision-provenance-plan.zh.md)
 separately resolves original versus added positive lineage on TRAIN only; it
 does not create human judgments or alter the ongoing A/B evaluation.
@@ -68,8 +73,8 @@ separates corpus-witness coverage from a balanced rank-sensitive objective,
 and makes cost growth and all-positive boundary harm explicit scale gates.
 Its four-arm pilot, conditional breadth expansion and later constrained-cost
 branch are a research design, not completed training. The checked-in
-configuration remains disabled pending NG69's final independent review,
-TRAIN-only preflight and a verified execution pipeline. Do not modify the
+configuration remains disabled pending TRAIN-only preflight and a verified
+execution pipeline; NG69's final independent review has passed. Do not modify the
 frozen NG69 comparison or inspect locked-test queries to prepare NG71.
 The [NG71 preparation review](research-sae/reports/ng0001-ng0099/ng0071-preparation-review.zh.md)
 records completed TRAIN provenance/eligibility checks and a real-base CPU VJP,
@@ -77,6 +82,10 @@ update and reload fixture. Configuration v2 excludes unresolved source lineage
 before fixed-hash selection, not difficult or teacher-disagreeing queries.
 High easy-pair saturation makes boundary-witness supervision coverage a required
 diagnostic. These checks do not constitute scientific training or quality gains.
+The [global step-zero preflight](research-sae/reports/ng0001-ng0099/ng0071-global-preflight-contract.zh.md)
+reuses verified complete-corpus encodings on TRAIN only and independently checks
+scores, head/boundary/positive ranks and uncertain witness supervision. It
+does not launch the four-arm pilot or replace CUDA validation.
 
 ## Baseline and Scope
 

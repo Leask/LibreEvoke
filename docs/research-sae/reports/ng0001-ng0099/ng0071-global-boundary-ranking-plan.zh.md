@@ -199,13 +199,13 @@ $$
 
 ## 8. 資源、安全與交付
 
-按當前節點規則先檢查spark-1、spark-2，然後lambda2；僅在空閒、依賴與numerical no-op通過的節點啟動。若Spark需要新的GB10軟件棧，不能為優先序破壞凍結runtime；可用已驗證lambda2的空閒卡並記原因。每實驗一GPU，明確綁定、cooperative lock及實際utilization雙檢查；不要占NG69或同事GPU。未規劃多卡訓練；真需要時只允許0+3或1+2。
+依使用者最新指定，NG71在lambda2執行，spark-1僅作已授權的SSH跳板；僅在空閒、依賴與numerical no-op通過後啟動。每實驗一GPU，明確綁定、cooperative lock及實際utilization雙檢查；不要占同事GPU。未規劃多卡訓練；真需要時只允許0+3或1+2。
 
 沿用CPU4、treeRSS16GiB、GPU allocated20GiB的起始上限；host available大於24GiB、artifact mount free大於40GiB。P0先估實際成本，90分鐘stage上限內無法完成就重新設計分段，不能為完成靜默放寬。新輸出只有獨立NG71路徑；Mac持久artifact依本地storage policy，暫存／備份不混入研究正文。
 
 ClearML優先實際開始時online追蹤，先測服務可達性；不可用時記錄actual-start offline、closed、未同步，不能事後聲稱online成功。保存PID、owned-process-group退出、source/input/output SHA、optimizer chain、失敗attempt；有真實完成回執才算完成。
 
-目前已有數學參考、Torch雙端梯度／CE與pair訓練元件、完整分數向量上的有界witness選擇器和CPU準備控制器。**全庫snapshot生成／獨立分數核對、四arm訓練控制器、native cost trial尚未完成／執行；配置保持training disabled。** NG69全組評估與P0前置條件結束後，才凍結可執行pipeline，不立即開大訓練。
+目前已有數學參考、Torch雙端梯度／CE與pair訓練元件、完整分數向量上的有界witness選擇器和CPU準備控制器。NG69 [全組審核](ng0069-final-breadth-review.zh.md)已通過，新增 [step0全庫預演](ng0071-global-preflight-contract.zh.md)實作，用既有編碼核對TRAIN witness和監督。**CUDA預演、step96快照生成、四arm訓練控制器與native cost trial尚未完成／執行；配置保持training disabled。** 不把零更新診斷當成正式訓練。
 
 本輪99項NG66–71測試通過。真實49.65M基座的一個TRAIN fixture已做前向、107組梯度VJP、一次disposable有限更新、checkpoint和optimizer重載；CPU結果一致，不替代CUDA驗證或正式96題P0。沒有讀取locked test；實際推論與工程更新範圍詳列在準備報告。
 

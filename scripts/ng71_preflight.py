@@ -3,7 +3,8 @@
 
 Data mode audits TRAIN without inference. Model mode exercises the real base
 on one TRAIN text fixture, including one disposable optimizer update. It does
-not estimate retrieval quality or relax the NG69 final-review dependency.
+not estimate retrieval quality. Witness mode reuses verified full-corpus NG69
+encodings for the zero-update TRAIN P0 diagnostic after NG69 independent review.
 """
 
 import argparse
@@ -155,7 +156,7 @@ def model_check(base, config, output):
 
 def worker(args):
     # ClearML's import hooks must not observe a half-initialized torch package.
-    if args.mode == 'model':
+    if args.mode in ('model', 'witness'):
         __import__('torch')
     from clearml import Task
 
@@ -180,8 +181,11 @@ def worker(args):
         if args.mode == 'data':
             from ng71_data import audit
             result = audit(args.research_root, config)
-        else:
+        elif args.mode == 'model':
             result = model_check(args.research_root, config, args.output)
+        else:
+            from ng71_snapshot import build
+            result = build(args.research_root, config, args.output)
         write(args.output / 'results.json', result)
         receipt['outcome'] = 'passed'
     except BaseException as exc:
@@ -197,15 +201,26 @@ def worker(args):
 
 def controller(args):
     available = psutil.virtual_memory().available / 1024 ** 3
-    if available <= 8 or shutil.disk_usage(args.output.parent).free <= 40 * 1024 ** 3:
+    witness_mode = args.mode == 'witness'
+    rss_gib, seconds = (16, 5400) if witness_mode else (8, 600)
+    if available <= (24 if witness_mode else 8) or shutil.disk_usage(args.output.parent).free <= 40 * 1024 ** 3:
         raise ValueError('insufficient resources for bounded CPU preparation')
     args.output.mkdir(exist_ok=False)
     source = Path(__file__).resolve().parent
     for name in ('ng71_preflight.py', 'ng71_training.py', 'ng71_ranking.py',
-                 'ng71_data.py', 'audit_ng70_provenance.py'):
+                 'ng71_data.py', 'audit_ng70_provenance.py',
+                 'ng71_snapshot.py', 'ng71_witness.py'):
         shutil.copy2(source / name, args.output / name)
     shutil.copy2(args.config, args.output / 'config.json')
+    if witness_mode:
+        for name in ('ng0071-global-preflight-contract.zh.md',
+                     'ng0071-global-boundary-ranking-plan.zh.md'):
+            shutil.copy2(args.config.parent / name, args.output / name)
     dependencies = {}
+    if witness_mode:
+        from ng71_snapshot import dependencies as snapshot_dependencies
+        dependencies = snapshot_dependencies(
+            args.research_root, json.loads(args.config.read_text()))
     if args.mode == 'model':
         config = json.loads(args.config.read_text())
         for name in (config['base']['checkpoint'], config['base']['tokenizer']):
@@ -254,8 +269,8 @@ def controller(args):
                 parent = psutil.Process(process.pid)
                 rss = sum(p.memory_info().rss for p in [parent, *parent.children(recursive=True)])
                 peak = max(peak, rss)
-                if rss > 8 * 1024 ** 3 or time.time() - started > 600:
-                    error = 'CPU preparation exceeded 8 GiB RSS or 600 seconds'
+                if rss > rss_gib * 1024 ** 3 or time.time() - started > seconds:
+                    error = f'CPU preparation exceeded {rss_gib} GiB RSS or {seconds} seconds'
                     break
             except psutil.NoSuchProcess:
                 pass
@@ -283,8 +298,8 @@ def controller(args):
     receipt = dict(exit_code=code, error=error, owned_group_closed=closed,
                    elapsed_seconds=time.time() - started, peak_tree_rss_bytes=peak,
                    initial_host_available_gib=available,
-                   preparation_bounds={'cpu_threads': 4, 'tree_rss_gib': 8,
-                                       'wall_seconds': 600, 'gpu_used': False},
+                   preparation_bounds={'cpu_threads': 4, 'tree_rss_gib': rss_gib,
+                                       'wall_seconds': seconds, 'gpu_used': False},
                    scientific_training_bounds_relaxed=False)
     write(args.output / 'exit.json', receipt)
     tracking = json.loads((args.output / 'clearml.json').read_text()) if (args.output / 'clearml.json').exists() else {}
@@ -300,7 +315,7 @@ def controller(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--mode', required=True, choices=('data', 'model'))
+    parser.add_argument('--mode', required=True, choices=('data', 'model', 'witness'))
     parser.add_argument('--research-root', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--config', type=Path)
