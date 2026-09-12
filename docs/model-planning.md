@@ -40,6 +40,10 @@ The [execution contract](research-sae/reports/ng0001-ng0099/ng0069-execution-con
 records independently verified teacher targets, the fixed lexical extension,
 and the bounded three-seed pipeline. A completed preparation stage is not a
 quality result; all paired ranking and native cost gates still apply.
+After all phases complete, [`analyze_ng69_breadth.py`](../scripts/analyze_ng69_breadth.py)
+independently audits exposure/optimizer chains, all-positive rankings and sparse
+counts, and applies the predeclared new-DEV breadth gate. It reports comparisons
+against dense separately; passing the breadth gate is not product qualification.
 
 ## Baseline and Scope
 
