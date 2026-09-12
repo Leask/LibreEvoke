@@ -36,9 +36,15 @@ records three completed training-order seeds, exposed-DEV limitations,
 all-positive rank harm, and the proposed data-breadth comparison. It does not
 qualify a new product model or authorize scoring the locked test.
 
+[NG-0068 supervision review](ng0001-ng0099/ng0068-supervision-and-ranking-review.zh.md)
+records TRAIN-only teacher/label conflicts and blinded human-review preparation.
+[NG-0069 breadth protocol](ng0001-ng0099/ng0069-matched-exposure-breadth-plan.zh.md)
+fixes the next matched-query-exposure comparison; teacher preparation is not
+training completion or model qualification.
+
 | Stage | Documents |
 | --- | ---: |
-| [NG0001-NG0099](ng0001-ng0099/) | 1 |
+| [NG0001-NG0099](ng0001-ng0099/) | 3 |
 | [M0100-M0199](m0100-m0199/) | 51 |
 | [M0200-M0299](m0200-m0299/) | 2 |
 | [M0300-M0399](m0300-m0399/) | 76 |

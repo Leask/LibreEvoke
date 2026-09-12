@@ -3,7 +3,7 @@
 Status: active model follow-up plan subordinate to the
 [Product Roadmap](product-roadmap.md), the current engineering planning authority.
 
-Updated: 2026-09-03
+Updated: 2026-09-12
 
 This document owns the detailed follow-up work removed from the Beta 1 model
 technical reports ([English](technical-report-ii42-model.md),
@@ -12,6 +12,30 @@ design, frozen evaluation results, limitations, and broad future directions.
 This plan is neither a list of shipped improvements nor a new model release
 contract. It does not authorize a model replacement, index rebuild, deployment,
 or change to default approximation policy.
+
+## Active NG Research
+
+The next-generation research target is the complete BM25-plus-semantic hybrid,
+not the semantic component alone. A quality gain must survive held-out ranking
+and all-positive recall checks; a cost gain needs actual index/traversal/latency
+evidence, not only fewer nonzeros or smaller compressed artifacts.
+
+[NG66](research-sae/reports/ng0001-ng0099/ng0066-training-duration-review.zh.md)
+found large TRAIN gains but weak exposed-DEV improvement from repeated training.
+[NG68](research-sae/reports/ng0001-ng0099/ng0068-supervision-and-ranking-review.zh.md)
+separates teacher/label disagreement, missing front-rank competitors, and mixed
+original/LLM-derived supervision. Its blinded human-review sample has not yet
+received human judgments. Source-negative does not mean judged irrelevant.
+
+The active next comparison is
+[NG69 matched-exposure breadth](research-sae/reports/ng0001-ng0099/ng0069-matched-exposure-breadth-plan.zh.md):
+6,144 distinct TRAIN queries once versus 1,536 queries four times, keeping the
+model and training objective fixed. Teacher preparation comes first; neither
+preparation nor one seed qualifies the model. New human supervision, better
+ranking teachers, and bounded current-model negative mining are separate
+controlled branches, not simultaneous changes. NG67 locked-test queries remain
+unencoded and unscored. Consult the numbered protocol for selection, replication,
+cost reporting and advancement gates before launching downstream phases.
 
 ## Baseline and Scope
 
