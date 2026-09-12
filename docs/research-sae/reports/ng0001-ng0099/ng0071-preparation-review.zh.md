@@ -192,3 +192,13 @@ Terminal固定2,304題：pilot TRAIN384、未參與梯度的TRAIN sentinel384、
 Reviewer在固定query上比較B-A、C-A、D-C、interaction、D-A、D-dense、D-init；每域等權、paired query bootstrap10,000次、seed71071。區間只對此初始化／順序有效，不冒充多seed確認。逐步重核768exposures／192updates、optimizer chain、實際token／candidate counters與參數更新。對每個fresh-forward score重新計算float64 loss／導數；float32訓練值的預設核對界線為loss `rtol=2e-6, atol=2e-7`、accumulated score gradient `rtol=2e-5, atol=2e-7`，不能看結果後再放寬。完整排序兩條累加路徑仍使用`1e-12`絕對界線。
 
 本地277項研究／文檔測試通過，包括真實subprocess group終止、receipt寫入失敗清理、terminal barrier、LOCKED拒絕、完整ties／多正例、bootstrap與成本門檻。完整step0的47,593個eligible pair target轉float32後沒有變成0.5（最小約0.50000599），不是用人工fixture替代實際manifest的精度检查。這些是啟動前檢查，尚不構成四組品質結論。
+
+## 10. 21:09 UTC：正式 pilot 已啟動，首段訓練已封存
+
+`pilot-v1` 使用 source commit `16646238`；Mac封存後，以exit0傳輸到lambda2，31份source/config/test/protocol及162個依賴逐項SHA核對通過，`inputs.json` SHA為 `5c44c86e13d688972100f1eb1a85b562ba8a631bdf31a2b2e4073ef9b304fb2a`。啟動前GPU0只有1MiB／0%使用、host available110.24GiB、artifact free726.17GiB。GPU1／2另有同事工作，沒有占用。Tmux為`ii42_ng71_pilot_v1`，controller PID3370572，remote run為`NG-0071/pilot-v1`。
+
+**A0..96已真實完成**，不是新增一個準備階段：384 query exposures、6,420 candidate pairs、query tokens6,314、document tokens893,647。Worker129.31秒，exit0／error null／owned group closed，peak treeRSS2,948,599,808 bytes、GPU allocated1,869,964,288 bytes；checkpoint與named optimizer完整重载核對通過。其complete SHA為 `5051dcf34459d72ef370c1cc26725ac1934467568c4da58dfadaee2d0e9abc15`。共同初始化仍是`b61b0e54...`，A96 state為 `81d4e6dbc8aea75915fb073dc1f4c35e6d0be06c0be491cebe9e30dce11c0c20`。
+
+Step1／24成本canary均通過。另唯讀審核step1／24／96的12個實際fresh-forward TRAIN exposures，float64參考與accumulated float32 score gradient最大差 `1.649776781853518e-08`，沒有重做更新或查看DEV品質。Step80的preclip gradient norm約6.43、update L2約0.00870，顯示clipping確實生效；這不是pair組或品質結論。
+
+控制器已自動進入A96全庫編碼。初始768文件canary的含1.5x餘裕預估1,067.82秒，通過原4,800秒門檻；兩次後續觀察為12,384文件／33.22秒與21,600文件／58.65秒，約368–373文件/秒。仍需完成全部文件、query編碼、封存，再建立共用A96 witness快照；不能將canary當成全庫完成。後續四組品質、成本代理及獨立review均待終局，LOCKED未使用。Mac目前只有verified frozen controls，**不是完整輸出備份**；遠端所有產物保留，完成後再做全量回傳與完整SHA審核。
