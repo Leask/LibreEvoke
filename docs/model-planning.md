@@ -95,9 +95,12 @@ observation/paired reviewer are implemented and locally tested. Actual scientifi
 execution remains distinct from these checks: require its phase receipts, not
 just a successful test suite. All eight training chunks must seal before any
 sentinel or exposed-DEV observation; locked test remains untouched.
-The frozen `pilot-v1` has now started on lambda2: A0..96 completed96updates,
-384exposures, checkpoint/optimizer reload and clean process-group exit. A96
-full-corpus encoding is in progress. This is execution progress, not terminal
+The frozen `pilot-v1` is running on lambda2. As of21:42UTC, both A and B have
+completed192updates with checkpoint/optimizer continuation and clean exits;
+the full A96 corpus encoding and shared witness snapshot have also sealed.
+C's expanded-pool first24updates passed the unchanged timing gate. B's first
+chunk had about five minutes of tracking-finalization overhead but closed
+successfully without a restart. This is execution progress, not terminal
 quality evidence; the preparation/execution report records hashes and bounds.
 
 ## Baseline and Scope

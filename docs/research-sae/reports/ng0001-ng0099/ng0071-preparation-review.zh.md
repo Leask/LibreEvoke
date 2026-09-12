@@ -202,3 +202,27 @@ Reviewer在固定query上比較B-A、C-A、D-C、interaction、D-A、D-dense、D
 Step1／24成本canary均通過。另唯讀審核step1／24／96的12個實際fresh-forward TRAIN exposures，float64參考與accumulated float32 score gradient最大差 `1.649776781853518e-08`，沒有重做更新或查看DEV品質。Step80的preclip gradient norm約6.43、update L2約0.00870，顯示clipping確實生效；這不是pair組或品質結論。
 
 控制器已自動進入A96全庫編碼。初始768文件canary的含1.5x餘裕預估1,067.82秒，通過原4,800秒門檻；兩次後續觀察為12,384文件／33.22秒與21,600文件／58.65秒，約368–373文件/秒。仍需完成全部文件、query編碼、封存，再建立共用A96 witness快照；不能將canary當成全庫完成。後續四組品質、成本代理及獨立review均待終局，LOCKED未使用。Mac目前只有verified frozen controls，**不是完整輸出備份**；遠端所有產物保留，完成後再做全量回傳與完整SHA審核。
+
+## 11. 21:42 UTC：共用 reference 交接與 A/B 續訓通過
+
+同一`pilot-v1`、source `16646238`繼續運行，沒有重新啟動、改動凍結程式或重跑已完成更新。六個phase的完整inventory／全部SHA在lambda2重新核對通過，均為exit0、error null、owned group closed及actual-start offline ClearML closed。
+
+| 新完成 phase | Worker wall | Complete SHA256 |
+| --- | ---: | --- |
+| `encode-A-96` | 673.81秒 | `a2bddb6e765a8207a02dedd4d95a4c0b8a31adb0aa5121cd69c5018111a2d4df` |
+| `snapshot-96` | 508.26秒 | `5007bb89105fec2feab3dd09d48f856f2655706718dae67fff8d77a6af5220df` |
+| `train-A-192` | 129.80秒 | `8847c9b85f860bf96e727ffadccd3c2329503ecec2382313c693bc9e9348cbd5` |
+| `train-B-96` | 424.85秒 | `f9e80a6f033dec890d311addf8381704ffa51168305ef065bd99ef82046c1fa7` |
+| `train-B-192` | 134.43秒 | `6869916b5c5b16541fbf30d4fc1512cda6206dccc67ae3bc433bbf816dfee0ab` |
+
+A96編碼涵蓋全部233,009文件及384題pilot TRAIN，文件NNZ49,794,307、CSR399,286,496 bytes，query NNZ12,758。共用快照用同一A96模型重算全庫排名，最大雙路score誤差`1.2212453270876722e-15`；384題／192個固定batch的eligibility gate通過。這首次實際驗證了「新模型編碼全庫 → 共用見證刷新 → 同一arm optimizer續訓」交接；不是只驗證零更新的初始快照。
+
+A、B各完成768 exposures／192 updates。A192 state SHA為`bbf64769f266d6c2369023814fec4da977170bb24cad062d045b4a669e606e89`；B96為`401a68a75e1b9d6b6c768ef6e8168c28c020f9944190d008cdee3ca40a560470`，B192為`f03ff4c0a92238a235760e358600bcedf4c3955451e366793e6859d30bb2632a`。B192明確引用上述B96 complete及optimizer fingerprint `3b628b984e21dcde81860fb96d0280cce7d8eb9956d52cb77fdba2d5cb381fac`，重載通過；沒有由A或disposable fixture接續。
+
+**訓練計算完成與tracking封存分開計時。** B0..96的更新迴圈只用69.73秒，但在已寫出checkpoint／optimizer reload結果後，ClearML收尾暫未返回。當時沒有`clearml.json`／`exit.json`，因此未宣稱phase完成。它其後自行正常退出，whole worker424.85秒；B96..192只用134.43秒。已安裝SDK的`Task.close()`會先等待repo detection，明確timeout為300秒，與額外約5分鐘吻合；**未取得當時Python stack，不能把這個對應當作已證實的內部根因或deadlock**。未中止程序、改SDK或放寬界線；後续工期須包含這種追蹤開銷，不能只用optimizer-loop秒數。
+
+截至這次觀察，C0..96已完成66／96更新，前1／24次成本canary預估716.51秒，通過原5,100秒門檻；C／D尚未全部封存，不能開始sentinel／DEV觀察。四組品質、成本代理和terminal獨立review仍待後續，LOCKED未使用。最先四個已封存phase正在回傳Mac，**傳輸中的檔案不是已校驗的備份，整個run尚未完成mirror**；遠端保留。
+
+排程依下一個需要介入的事件而非整個run總長度調整：A96交接已完成，C擴池canary通過，先確認D的首次canary與當前partial-copy封存；之後健康的長編碼／排序段可採30分鐘agent觸發。0.5秒資源檢查、GPU占用檢查及stage timeout保持原樣。按實測約11.2分鐘一次全庫編碼、C每update約3秒及既有同背景rank回執分開估算，剩餘流程暫約2–3.5小時，仍有D組、密度變化與tracking收尾的不確定性；不是完成或模型品質承諾。
+
+21:47 UTC補記：首批`train-A-96`、`encode-A-96`、`snapshot-96`、`train-A-192`回傳已exit0，61份檔案共1,489,994,400 bytes；Mac逐項inventory、全部SHA、退出／tracking回執及31份凍結source再核對通過。外部`pilot-v1-first-four-copy-review.json` SHA為`8944b91900edaf36143ea5864b4590269b3d0c8bb3403f5c0eec4c8ab207bdcc`。只有這四個phase完成mirror，不能推及尚未回傳的B/C/D或整個run。C首段的96次更新及checkpoint reload已返回結果，退出／tracking封存仍待確認；只讀debugger無法attach，沒有變更主機ptrace設定或聲稱取得堆疊證據。
