@@ -6,8 +6,10 @@ This directory is the canonical archive for research plans, experiment reports,
 design notes, milestone summaries, and route-closure documents. Research
 Markdown files no longer live in the repository root.
 
-Files whose names contain `plan` or `roadmap` are historical experiment
-records. They are not active engineering TODO authorities. Current storage and
+Historical files whose names contain `plan` or `roadmap` are experiment
+records, not active engineering TODO authorities. Active NG protocols are
+explicitly linked from [Model Planning](../../model-planning.md); they govern
+research only, not production changes. Current storage and
 lifecycle behavior is defined by the
 [Convergent Segmented Index](../../convergent-segmented-index.md).
 
@@ -46,9 +48,19 @@ records verified preparation and the bounded three-seed training/evaluation pipe
 [NG-0069 dense evaluation diagnosis](ng0001-ng0099/ng0069-dense-evaluation-cost-review.zh.md)
 records the cost-canary stop and TRAIN-only CPU profiling, not a model-quality result.
 
+[NG-0071 global-boundary ranking design](ng0001-ng0099/ng0071-global-boundary-ranking-plan.zh.md)
+synthesizes the historical geometry, routing, mature-model, masking, cost and
+supervision evidence into a four-arm mature-base ranking experiment. Its
+configuration and tested objective reference do not constitute a launched
+trainer or a qualified model. It leaves the ongoing NG69 protocol unchanged.
+[NG-0071 preparation review](ng0001-ng0099/ng0071-preparation-review.zh.md)
+records TRAIN-only supervision coverage, provenance-only selection repair,
+teacher-target saturation, real-base CPU VJP/update/reload validation and the
+remaining global-snapshot/four-arm execution gates.
+
 | Stage | Documents |
 | --- | ---: |
-| [NG0001-NG0099](ng0001-ng0099/) | 5 |
+| [NG0001-NG0099](ng0001-ng0099/) | 11 |
 | [M0100-M0199](m0100-m0199/) | 51 |
 | [M0200-M0299](m0200-m0299/) | 2 |
 | [M0300-M0399](m0300-m0399/) | 76 |

@@ -1,0 +1,90 @@
+# NG-0071：排序訓練準備、監督可用性與真實基座預演
+
+日期：2026-09-12。狀態：**TRAIN 資料審核與 CPU 工程預演通過；四組科學訓練尚未啟動，沒有新增泛化或成本勝出結論。**
+
+本報告延續 [NG71 計劃](ng0071-global-boundary-ranking-plan.zh.md)。不修改 NG69 凍結比較、不選其最佳 seed、不推進生產模型，也沒有讀取或推論 LOCKED_TEST。新增結果的用途是判斷訓練程序能否被正確執行、監督是否可用，而非證明已超越 dense。
+
+## 1. 已完成的實作與驗證
+
+- [Torch 訓練元件](../../../../scripts/ng71_training.py)：balanced soft-pair loss、固定係數與 teacher target、全部正例分母、舊 CE 路徑、共享 trunk/head 的雙端梯度與 document VJP 重播、4-query accumulation、有限 AdamW 更新。無有效監督的整批不允許只做 weight decay。
+- [全庫 witness 選擇器](../../../../scripts/ng71_witness.py)：輸入必須是完整 corpus 分數向量；全庫 stable-ID tie-break、原 pool／全部正例保留、前排與 rank100 邊界採樣、來源順序去重、不跨來源補額度、溢出停止。這只是選擇器；獨立全庫分數累加核對與 snapshot manifest 綁定仍屬下一步 execution layer。
+- [資料審核](../../../../scripts/ng71_data.py)：校驗 NG59/67 TRAIN、NG69 teacher/corpus 及 NG70 provenance 的 SHA；逐項核對 pool、positive mask、document identity、文本與來源。
+- [有界準備程序](../../../../scripts/ng71_preflight.py)：source/config/dependency freeze、actual-start offline ClearML、子程序群組退出、RSS／wall limit、checkpoint/optimizer 重載與 output SHA。這不是四組 pipeline 的完成宣告。
+
+本輪 99 項 NG66–71 測試通過，包括獨立 NumPy score-space 導數、Torch autograd、CE 對照、shared-encoder VJP、全庫排序與候選邊界、正例不作負例、Unicode 來源等價及 fail-closed 檢查。沒有運行與本輪无關的完整 PostgreSQL 產品測試。
+
+## 2. TRAIN 審核：覆蓋充足不代表有用的排序比較充足
+
+固定 hash 選出的 384 題 pilot，各域 128 題；以下統計基於**原始候選池**，尚非新增全庫 witness。
+
+| 域 | 全部正例 | 有 eligible pair 的正例 | 正例覆蓋 | 完全無 eligible pair 的 query | 有效 pair 中 target > .99 |
+|---|---:|---:|---:|---:|---:|
+| FEVER | 165 | 163 | 98.79% | 0 | 87.95% |
+| HotpotQA | 260 | 258 | 99.23% | 0 | 71.19% |
+| NQ | 235 | 233 | 99.15% | 2 | 42.27% |
+
+全 6,144 條 TRAIN 中，三域正例 eligible 覆蓋亦為 99% 左右；NQ 有 11 題在原 pool 完全沒有 eligible pair。這些 query 沒有被按難度刪掉。Pilot 固定兩遍、768 exposures、192 個 4-query batches 中，没有整批完全無監督；個別無監督 query 保留零 loss 和原曝光計數。
+
+這不能被解讀為 99% 標籤已驗證正確，也不能推論 99% 召回問題可以解決。`eligible` 僅表示目前規則下至少存在 teacher 偏好正例的一個比較，可能只是容易區分的遠端負例。NQ 235 個 pilot 正例中，107 個屬於 `added_vs_original`；這是來源分類，不是 107 個錯誤標籤。
+
+**對計劃的實質修正：**P0 不能只驗收「每個正例至少有一個比較」。必須按 hybrid head、rank80–120、PPLX head、BM25 head 和 hash witness 分別報告：
+
+1. 全部正例的 eligible coverage、teacher margin、soft target／confidence 分布。
+2. 真正跨 top10／top100 邊界的 pair，有多少被 teacher 反向偏好或 provenance 問題遮掉。
+3. 被遮掉的 qrel-conditioned metric-priority mass；這是診斷代理，不是真實錯誤率。
+4. 零監督／弱監督集中在哪些原始／added 正例、長文本與原本全庫漏召回 query。
+
+目前不調 `.04` teacher temperature：三域飽和度不同，而且全庫 witness 的 margin 分布尚未觀察。若困難邊界也普遍飽和或反向，才在 TRAIN 上另凍結校準／可信 pair 標註對照；不能看到結果後只改 D 組溫度，也不能把 source-negative 或 LLM 判斷冒充人工負例。
+
+## 3. 選樣修正與失敗證據
+
+第一版未先隔離 provenance 歧義，導致固定 sentinel 中出現 2 題來源不明的 FEVER query。審核程序正常完成，但 `eligibility_gate_passed=false`，沒有拿 exit0 冒充科學准入。
+
+配置 v2 將 **NG70 已標記來源 unresolved 的 11 條 FEVER query 在固定 hash 選樣前隔離**，不按 teacher confidence、模型得分或 DEV 成績篩選。結果：384 題 pilot 與 96 題 canary 完全不變；只有 sentinel 中兩題由同一 hash 序列後續的合格 query 遞補。Pilot/sentinel 的 query ID 與正規化問題文字均不重疊。
+
+原 NG69 的 6,144 TRAIN surface 完全不改。若 P2 最終仍要求 6,144 個來源合格、分域平衡的不同 query，需要先解決／有來源地補足這 11 題並重凍結資料協議；不能把 6,133 說成 6,144，也不能用重複題湊數。
+
+另一個資料預演失敗來自兩份來源文本與 canonical corpus 文本的 NFC/NFD Unicode 表示不同。兩份上游檔案各自符合既有 SHA，對應 document key 相同，但個別文本 byte SHA 不同。目前只接受 NFC 等價，不接受 case-fold、空白折疊、fuzzy match 或內容變動。**模型依然讀取未改動的 canonical corpus 文本**，沒有為通過審核重寫任何資料。
+
+## 4. 真實模型，不只 Toy Test
+
+使用相同 NG3 checkpoint、tokenizer、RMS 與 NG59 dependency manifest，49,648,089 個參數，CPU FP32、query64/document256 輸入 token、完整非負輸出、不做 posting cap。
+
+`model-preflight-v3` 使用一個既有 TRAIN query 的兩個文本作工程 fixture，固定人工構造的 pair target `.8`，另核對 CE score gradient。它做 4 次相同 fixture exposure 和 **1 次 disposable optimizer update**；這不是人類監督資料、正式 canary 訓練、品質或泛化實驗。
+
+| 驗證 | 結果 |
+|---|---|
+| 原始模型 state SHA | `b61b0e54e060a49bc6fd5bbab120871fdb4aa67c31483849943c42d1d14c1e9c` |
+| query/doc 前向相對 NG59 公式 | bit-exact |
+| 直接 autograd 與 VJP replay | 107 組梯度 tensor，相對 L2 誤差 0，max-abs 0 |
+| 舊 CE score gradient | max-abs 誤差 0 |
+| 有限 optimizer 更新 | 非零、有限；disposable state `742fa8535d100c784e81aebc5815dfc2c3d9fb7d51d590bb759518d8b6895e03` |
+| checkpoint reload | state SHA 和 query 輸出 bit-exact |
+| optimizer reload | group 與全部 tensor bit-exact |
+| 執行完成 | exit0、owned process group closed、ClearML offline closed |
+| 資源 | 7.30 秒、peak process-tree RSS 2,603,892,736 bytes |
+
+環境：Python3.12.14、Torch2.9.1、NumPy2.2.6、Transformers5.15.1、macOS arm64。這不替代實際訓練節點的 CUDA no-op／數值檢查，也不證明所有 input shape 皆 bit-exact。
+
+實作過程修正了 `.9 * query / denominator` 的浮點運算順序；不能把它改成 `.9 * (query / denominator)` 後僅憑代數等價宣稱一致。第一個 model attempt 還遇到 ClearML import hook 在 Torch 初始化中途介入；目前先完成 Torch import，再建立 actual-start tracking，未改動既有 runtime 套件。失敗 attempt 均保留。
+
+CPU 準備使用單獨的 4 threads／8 GiB RSS／600 秒上限，無 GPU。科學訓練原本的 host available >24 GiB、RSS16 GiB、GPU20 GiB、90 分鐘 stage 上限未放寬。
+
+## 5. 證據位置與下一步
+
+Generated evidence 位於本地 storage policy 下的 `development/research/NG-0071/`，已登錄 catalog，不進 Git。主要 source/tests/本報告均留在主倉庫。
+
+| Evidence | SHA256 |
+|---|---|
+| `data-preflight-v4/complete.json` | `cc774780aef0c93e09549723a10d938923a6dbc89cbd9769dd63ed4f29a39ecf` |
+| `data-preflight-v4/source-frozen.json` | `8799fe4ec917f480af016d5c39bdeeb6be3103a8aaaa8547d4a40f0fe5aa27ec` |
+| `model-preflight-v3/complete.json` | `65c605f6d56905f4eeecf7e634760670674f15eb3e2680ce15fa39bc68c666b9` |
+| `model-preflight-v3/source-frozen.json` | `7d6cb8728221e480256ad0c9e14b7176b58fb154cb1c1c399eda5b2219a496fc` |
+
+各 attempt 只為其封存的 source/config 提供證據；不能把當前工作樹或後續 pipeline 一併當成已驗證。Data v4 與 model v3 的共同選樣／數學配置一致；model v3 另加既有 dependency-manifest anchor，沒有改變 loss 或訓練資料。
+
+獨立重新核對 data v4 的18份、model v3 的23份檔案 SHA、exit0、process-group closed 及 offline tracking closed 通過。另有71項主要文檔 navigation tests及兩份NG71報告的連結檢查通過。
+
+截至 18:13 UTC，NG69 已進入第三個 order seed 的 `encode-B-66067`，其後仍需 `rank-B-66067`、完整退出與獨立三-seed reviewer。不能把這個階段當成全部完成。Direct SSH 當時不可達，經 Spark-1 跳板恢復只讀監測；未重啟健康程序。兩台 Spark 的可用 RAM 不足科學訓練門檻，沒有搶占其他工作。
+
+後續按順序推進：完成 NG69 reviewer 與 matched-background 品質／密度總結；凍結 NG71 全庫 snapshot／score 獨立核對和四 arm 有界控制器；執行96題正式 P0 witness/可見性診斷；條件通過後再做384題四組比較。成本膨脹、全正例邊界傷害及 uniform-pair 消融仍是原定准入要求。**目前沒有 NG71 超過 dense、降低原生延遲或完成整體目標的證據。**

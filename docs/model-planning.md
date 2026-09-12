@@ -61,6 +61,23 @@ uniform multi-positive target mass reduces the original-positive label floor.
 These are lineage/optimization facts, not proven label errors. Prioritize
 trusted pair-level evidence and token visibility before arbitrary reweighting.
 
+The proposed next stage is
+[NG71 global-boundary ranking](research-sae/reports/ng0001-ng0099/ng0071-global-boundary-ranking-plan.zh.md).
+It keeps the mature NG3 initialization and complete fixed hybrid scoring,
+separates corpus-witness coverage from a balanced rank-sensitive objective,
+and makes cost growth and all-positive boundary harm explicit scale gates.
+Its four-arm pilot, conditional breadth expansion and later constrained-cost
+branch are a research design, not completed training. The checked-in
+configuration remains disabled pending NG69's final independent review,
+TRAIN-only preflight and a verified execution pipeline. Do not modify the
+frozen NG69 comparison or inspect locked-test queries to prepare NG71.
+The [NG71 preparation review](research-sae/reports/ng0001-ng0099/ng0071-preparation-review.zh.md)
+records completed TRAIN provenance/eligibility checks and a real-base CPU VJP,
+update and reload fixture. Configuration v2 excludes unresolved source lineage
+before fixed-hash selection, not difficult or teacher-disagreeing queries.
+High easy-pair saturation makes boundary-witness supervision coverage a required
+diagnostic. These checks do not constitute scientific training or quality gains.
+
 ## Baseline and Scope
 
 The current package binds P2.2 ABI-v2 through

@@ -1,0 +1,323 @@
+#!/usr/bin/env python3
+"""Bounded NG71 preparation, not a scientific four-arm training launch.
+
+Data mode audits TRAIN without inference. Model mode exercises the real base
+on one TRAIN text fixture, including one disposable optimizer update. It does
+not estimate retrieval quality or relax the NG69 final-review dependency.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+import psutil
+
+
+def sha(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def write(path, value):
+    with path.open('x') as stream:
+        json.dump(value, stream, indent=2, allow_nan=False)
+        stream.write('\n')
+
+
+def model_check(base, config, output):
+    import numpy as np
+    import torch
+    import transformers
+
+    import ng71_training as training
+    from ng71_data import ANCHORS
+
+    torch.set_num_threads(4)
+    torch.set_num_interop_threads(1)
+    torch.manual_seed(71001)
+    torch.backends.cuda.matmul.allow_tf32 = False
+    torch.backends.cudnn.allow_tf32 = False
+    for name in ('NG-0059/data/train.jsonl',):
+        if sha(base / name) != ANCHORS[name]:
+            raise ValueError('TRAIN fixture changed')
+    with (base / 'NG-0059/data/train.jsonl').open() as stream:
+        row = json.loads(next(stream))
+    documents = [next(c['text'] for c in row['candidates'] if c['label'] == label)
+                 for label in ('positive', 'negative')]
+    encoder = training.Encoder(base, config)
+    initial = training.parameter_hash(encoder.model)
+    # Fixed preference is a gradient fixture, not a fabricated human judgment.
+    pairs = {'indices': [[0, 1]], 'targets': [.8], 'coefficients': [.6],
+             'candidate_count': 2, 'student_temperature': 1.,
+             'supervised_positives': 1}
+    example = dict(query=row['query'], documents=documents,
+                   lexical=[.01, .02], pairs=pairs)
+
+    def legacy_forward(texts, role):
+        tokens = encoder.tokenizer(
+            texts, truncation=True, padding=True,
+            max_length=64 if role == 'query' else 256,
+            return_tensors='pt')
+        hidden = encoder.model.base_model(**tokens).last_hidden_state
+        value = encoder.model.lm_head(hidden).relu().log1p()
+        value = value.masked_fill(~tokens['attention_mask'].bool()[..., None], 0).amax(1)
+        return .9 * value / (value @ encoder.rms)[:, None] if role == 'query' else value
+
+    with torch.no_grad():
+        for role, texts in (('query', [row['query']]), ('document', documents)):
+            if not torch.equal(encoder.encode(texts, role), legacy_forward(texts, role)):
+                raise ValueError('real base forward differs from NG59 formula')
+    encoder.model.zero_grad(set_to_none=True)
+    direct = training.backward_query(encoder, **example, accumulation=1, replay=False)
+    gradients = {n: p.grad.clone() for n, p in encoder.model.named_parameters() if p.grad is not None}
+    encoder.model.zero_grad(set_to_none=True)
+    replay = training.backward_query(encoder, **example, accumulation=1, replay=True)
+    if direct['scores'] != replay['scores'] or direct['loss'] != replay['loss']:
+        raise ValueError('real base objective changed during replay')
+    actual = {n: p.grad for n, p in encoder.model.named_parameters() if p.grad is not None}
+    if actual.keys() != gradients.keys():
+        raise ValueError('real base gradient coverage changed')
+    errors = []
+    error_squared = reference_squared = 0.
+    for name, gradient in gradients.items():
+        delta = (gradient - actual[name]).double()
+        errors.append(float(delta.abs().max()))
+        error_squared += float(delta.square().sum())
+        reference_squared += float(gradient.double().square().sum())
+    relative = (error_squared / reference_squared) ** .5
+    if not np.isfinite(relative) or relative > 1e-5:
+        raise ValueError('real base VJP gradient error exceeds frozen 1e-5 relative L2')
+    del gradients, actual
+    ce_example = {k: v for k, v in example.items() if k != 'pairs'}
+    ce_example['target'] = [.9, .1]
+    encoder.model.zero_grad(set_to_none=True)
+    ce = training.backward_query(encoder, **ce_example, accumulation=1)
+    ce_scores = torch.tensor(ce['scores'], dtype=torch.float32)
+    expected_ce_gradient = ce_scores.softmax(-1) - torch.tensor(ce_example['target'])
+    observed_ce_gradient = torch.tensor(ce['score_gradient'])
+    if not torch.allclose(observed_ce_gradient, expected_ce_gradient, rtol=1e-6, atol=1e-8):
+        raise ValueError('legacy CE score gradient changed')
+    optimizer = training.make_optimizer(encoder)
+    updated = training.optimizer_step(encoder, optimizer, [example] * 4)
+    with torch.no_grad():
+        probe = encoder.encode([row['query']], 'query').clone()
+    after = training.parameter_hash(encoder.model)
+    if initial == after:
+        raise ValueError('canary weights did not change')
+    checkpoint = output / 'disposable-engineering-checkpoint'
+    encoder.model.save_pretrained(checkpoint)
+    optimizer_state = optimizer.state_dict()
+    torch.save(optimizer_state, output / 'optimizer.pt')
+    reloaded = training.Encoder(base, config, checkpoint=checkpoint)
+    restored = training.make_optimizer(reloaded)
+    restored.load_state_dict(torch.load(output / 'optimizer.pt', weights_only=True))
+    if training.parameter_hash(reloaded.model) != after:
+        raise ValueError('checkpoint state changed on reload')
+    with torch.no_grad():
+        if not torch.equal(probe, reloaded.encode([row['query']], 'query')):
+            raise ValueError('checkpoint readout changed on reload')
+    restored_state = restored.state_dict()
+    if restored_state['param_groups'] != optimizer_state['param_groups']:
+        raise ValueError('optimizer groups changed on reload')
+    for key, fields in optimizer_state['state'].items():
+        for name, value in fields.items():
+            if not torch.equal(value, restored_state['state'][key][name]):
+                raise ValueError('optimizer tensor changed on reload')
+    return {
+        'passed': True, 'purpose': 'engineering_fixture_not_scientific_training',
+        'query_id': row['query_id'], 'documents': 2, 'actual_optimizer_updates': 1,
+        'unique_train_queries': 1, 'repeated_fixture_exposures': 4,
+        'artificial_fixed_pair_target': .8, 'quality_claim_allowed': False,
+        'initial_state_sha256': initial, 'disposable_state_sha256': after,
+        'trainable_parameters': sum(p.numel() for p in encoder.model.parameters()),
+        'legacy_forward_bit_exact': True, 'vjp_forward_bit_exact': True,
+        'vjp_gradient_relative_l2': relative,
+        'vjp_gradient_max_abs': max(errors), 'gradient_tensors_checked': len(errors),
+        'gradient_tolerance_predeclared': 1e-5,
+        'checkpoint_reload_bit_exact': True, 'optimizer_reload_bit_exact': True,
+        'legacy_ce_score_gradient_max_abs': float(
+            (expected_ce_gradient - observed_ce_gradient).abs().max()),
+        'runtime': {'python': platform.python_version(), 'torch': torch.__version__,
+                    'numpy': np.__version__, 'transformers': transformers.__version__,
+                    'platform': platform.platform(), 'device': 'cpu', 'tf32': False},
+        'update': updated, 'locked_test_access': False,
+        'scientific_training_enabled': False,
+    }
+
+
+def worker(args):
+    # ClearML's import hooks must not observe a half-initialized torch package.
+    if args.mode == 'model':
+        __import__('torch')
+    from clearml import Task
+
+    source = json.loads((args.output / 'source-frozen.json').read_text())
+    for name, expected in source['files'].items():
+        if sha(args.output / name) != expected:
+            raise ValueError('frozen source changed: ' + name)
+    config = json.loads((args.output / 'config.json').read_text())
+    Task.set_offline(True)
+    task = Task.init(
+        project_name='II42-NG', task_name='NG-0071/' + args.output.name,
+        task_type=Task.TaskTypes.testing, reuse_last_task_id=False,
+        auto_connect_frameworks=False, auto_connect_arg_parser=False,
+        auto_connect_streams=False, auto_resource_monitoring=False)
+    receipt = dict(task_id=task.id, actual_start=True, post_hoc=False,
+                   offline=True, remote_synced=False, closed=False,
+                   reason='online auth endpoint returned HTTP 401 at preflight')
+    write(args.output / 'clearml-start.json', receipt)
+    task.connect({'mode': args.mode, 'source_sha256': sha(args.output / 'source-frozen.json'),
+                  'scientific_training_enabled': False})
+    try:
+        if args.mode == 'data':
+            from ng71_data import audit
+            result = audit(args.research_root, config)
+        else:
+            result = model_check(args.research_root, config, args.output)
+        write(args.output / 'results.json', result)
+        receipt['outcome'] = 'passed'
+    except BaseException as exc:
+        receipt['outcome'] = 'failed'
+        task.mark_failed(status_reason=type(exc).__name__,
+                         status_message=str(exc), force=True)
+        raise
+    finally:
+        task.close()
+        receipt['closed'] = True
+        write(args.output / 'clearml.json', receipt)
+
+
+def controller(args):
+    available = psutil.virtual_memory().available / 1024 ** 3
+    if available <= 8 or shutil.disk_usage(args.output.parent).free <= 40 * 1024 ** 3:
+        raise ValueError('insufficient resources for bounded CPU preparation')
+    args.output.mkdir(exist_ok=False)
+    source = Path(__file__).resolve().parent
+    for name in ('ng71_preflight.py', 'ng71_training.py', 'ng71_ranking.py',
+                 'ng71_data.py', 'audit_ng70_provenance.py'):
+        shutil.copy2(source / name, args.output / name)
+    shutil.copy2(args.config, args.output / 'config.json')
+    dependencies = {}
+    if args.mode == 'model':
+        config = json.loads(args.config.read_text())
+        for name in (config['base']['checkpoint'], config['base']['tokenizer']):
+            for path in sorted((args.research_root / name).glob('*')):
+                if path.is_file():
+                    dependencies[str(path.relative_to(args.research_root))] = sha(path)
+        for name in (config['base']['rms'], 'NG-0002/checkpoint_io.py'):
+            dependencies[name] = sha(args.research_root / name)
+        legacy = args.research_root / config['base']['legacy_dependencies']
+        if sha(legacy) != config['base']['legacy_dependencies_sha256']:
+            raise ValueError('historical dependency manifest changed')
+        expected = {str((legacy.parent / p).resolve().relative_to(args.research_root)): digest
+                    for p, digest in json.loads(legacy.read_text())['files'].items()}
+        for name, digest in dependencies.items():
+            if name in expected and digest != expected[name]:
+                raise ValueError('historical model/tokenizer/RMS dependency changed: ' + name)
+        required = [config['base']['rms'], 'NG-0002/checkpoint_io.py',
+                    config['base']['checkpoint'] + '/model.safetensors',
+                    config['base']['tokenizer'] + '/tokenizer.json',
+                    config['base']['tokenizer'] + '/tokenizer_config.json']
+        if any(name not in expected or name not in dependencies for name in required):
+            raise ValueError('required historical model dependency missing')
+        dependencies[config['base']['legacy_dependencies']] = sha(legacy)
+    write(args.output / 'dependencies.json', dependencies)
+    write(args.output / 'source-frozen.json', {
+        'mode': args.mode, 'scientific_training_enabled': False,
+        'files': {p.name: sha(p) for p in args.output.iterdir() if p.is_file()}})
+    env = dict(os.environ)
+    for key in list(env):
+        if key.startswith(('CLEARML_TASK_', 'TRAINS_TASK_', 'CLEARML_PROC_', 'TRAINS_PROC_')):
+            env.pop(key)
+    env.update(CLEARML_OFFLINE_MODE='1', CLEARML_CACHE_DIR=str(args.output / 'tracking-cache'),
+               OMP_NUM_THREADS='4', OPENBLAS_NUM_THREADS='4', VECLIB_MAXIMUM_THREADS='4',
+               HF_HUB_OFFLINE='1', TOKENIZERS_PARALLELISM='false', CUDA_VISIBLE_DEVICES='')
+    started = time.time()
+    peak = 0
+    error = None
+    with (args.output / 'stdout.log').open('x') as log:
+        process = subprocess.Popen([
+            sys.executable, str(args.output / 'ng71_preflight.py'), '--worker',
+            '--mode', args.mode, '--research-root', str(args.research_root),
+            '--output', str(args.output)], env=env, stdout=log,
+            stderr=subprocess.STDOUT, start_new_session=True)
+        while process.poll() is None:
+            try:
+                parent = psutil.Process(process.pid)
+                rss = sum(p.memory_info().rss for p in [parent, *parent.children(recursive=True)])
+                peak = max(peak, rss)
+                if rss > 8 * 1024 ** 3 or time.time() - started > 600:
+                    error = 'CPU preparation exceeded 8 GiB RSS or 600 seconds'
+                    break
+            except psutil.NoSuchProcess:
+                pass
+            time.sleep(.5)
+        if error:
+            os.killpg(process.pid, signal.SIGTERM)
+            try:
+                process.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                pass
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        code = process.wait()
+    deadline = time.monotonic() + 10
+    closed = False
+    while time.monotonic() < deadline:
+        try:
+            os.killpg(process.pid, 0)
+        except ProcessLookupError:
+            closed = True
+            break
+        time.sleep(.1)
+    receipt = dict(exit_code=code, error=error, owned_group_closed=closed,
+                   elapsed_seconds=time.time() - started, peak_tree_rss_bytes=peak,
+                   initial_host_available_gib=available,
+                   preparation_bounds={'cpu_threads': 4, 'tree_rss_gib': 8,
+                                       'wall_seconds': 600, 'gpu_used': False},
+                   scientific_training_bounds_relaxed=False)
+    write(args.output / 'exit.json', receipt)
+    tracking = json.loads((args.output / 'clearml.json').read_text()) if (args.output / 'clearml.json').exists() else {}
+    passed = code == 0 and error is None and closed and tracking.get('closed') is True
+    write(args.output / 'complete.json', {
+        'passed': passed,
+        'files': {str(p.relative_to(args.output)): sha(p)
+                  for p in sorted(args.output.rglob('*')) if p.is_file()}})
+    print(json.dumps(receipt), flush=True)
+    if not passed:
+        raise SystemExit('Preparation failed; preserve this attempt')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--mode', required=True, choices=('data', 'model'))
+    parser.add_argument('--research-root', type=Path, required=True)
+    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--config', type=Path)
+    parser.add_argument('--worker', action='store_true')
+    args = parser.parse_args()
+    args.output = args.output.resolve()
+    args.research_root = args.research_root.resolve(strict=True)
+    if args.worker:
+        for name, expected in json.loads((args.output / 'dependencies.json').read_text()).items():
+            if sha(args.research_root / name) != expected:
+                raise ValueError('model dependency changed: ' + name)
+        worker(args)
+    else:
+        if args.config is None:
+            parser.error('--config required for the controller')
+        controller(args)
+
+
+if __name__ == '__main__':
+    main()
