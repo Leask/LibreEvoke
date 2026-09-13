@@ -112,6 +112,14 @@ training sweep before that diagnosis. Uniform-pair ablation remains necessary
 before attributing future gains to rank weights. Locked test is untouched.
 Tracking finalization sometimes added about five minutes and closed naturally;
 worker wall time must not be confused with optimizer-loop or serving latency.
+The next bounded step is the frozen
+[NG72 TRAIN cross-code diagnosis](research-sae/reports/ng0001-ng0099/ng0072-retention-diagnosis-plan.zh.md).
+It reuses initial/D192 encodings for four query/document combinations, requires
+exact existing TRAIN rank parity, and decomposes fixed-pair margin changes.
+It performs no model inference, optimizer updates, DEV or locked-test scoring;
+its counterfactual attribution is not a deployable mixed-version model or a
+causal training result. Runtime evidence must be recorded separately from this
+pre-execution protocol.
 
 ## Baseline and Scope
 
