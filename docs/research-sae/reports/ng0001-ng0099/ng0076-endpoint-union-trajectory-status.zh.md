@@ -24,6 +24,18 @@
 
 輪詢縮為5分鐘，按剩餘updates、保存／reload、tracking closure、checksum、mirror及CPU audit重估。若無observer仍不匹配，不盲目放寬或反覆重放：**優先直接讀原已封存D96 checkpoint**，用原initial／D96／D192三個真實狀態在完整端點聯集定位前半／後半變化。這只需新增一次D96的有界forward，不需要optimizer replay；若需進一步細分時間，再設新且可重現的計算契約。這是下一步設計方向，D96新觀察尚未執行。
 
+### 對照終端：06:30 UTC
+
+無observer程序已完成96步／384 exposures，**全部trace欄位除耗時外逐值一致**，不是僅落在tolerance內；原model SHA與AdamW fingerprint亦完全一致。`historical_replay_qualified=true`，但`overall_goal_qualified=false`。前80步原observer的微差因此不能當成「相同配置必然無法重現」；observer相關執行路徑是主要嫌疑，但單次對照未定位kernel或證明普遍決定性。
+
+- 完整worker392.037576秒；實際update304.733902秒；peak tree RSS2,807,754,752 bytes，peak GPU allocated1,896,107,008 bytes。exit0／error null／owned group closed，ClearML actual-start／closed／passed，仍為offline且未remote-sync。
+- 原／control model SHA256 `92e574071092f08f6288a980ac27a1f0e17b82b0274acac40d3cf8cc228abd49`；optimizer fingerprint `f7726f77dcec15d17c888a6b48ff03168d43fae1fd8d428fc888580d9e820540`。
+- phase complete SHA256 `836fecdee2ed0a0044dde2e4d6b7104554164520b0886b7f9fbbc895bff158ad`；remote完整inventory54files／600,682,490 bytes，SHA256 `df0bb53d56102dd526bcbcf5675b5616099c0f8aa998d042ac58bd5894f21d94`。controller已終端且GPU0重新1MiB／0%，無後续phase。
+- Mac完整checkpoint／optimizer／raw-trace mirror於06:39 UTC完成：54個檔案／600,682,490 bytes exact inventory一致，609 dependencies／30 source entries重新核對。Mac另以原始JSON除`seconds`外的整體相等檢查确认96步完全一致，並對照原model與optimizer指紋；不把重跑同一numeric helper稱為第二套獨立數學實作。
+- 傳輸加核驗308.564784秒；`no-observer-control-v1-final-mirror/verified.json`保存結果，`control-versus-observer-first80.json`保存與失敗observer的逐項差異。來源未刪除、沒有執行災難還原測試。最终研究／文件測試333 passed／3.06秒，`git diff --check`通過。
+
+下一步收斂為[原始D96中點、重用文件快取](ng0076-authentic-midpoint-plan.zh.md)。新查確認D96已有233,009份文件編碼，但query cache不含這24題sentinel。因此只需補24題query forward及2個固定parity controls，再用舊完整document CSR做CPU全庫排序，比重編2,974份文件或反覆重放更小。它仍是待凍結新診斷，未執行；原完整checkpoint與runtime重現問題保留，不因本次對照成功而刪除失敗現場。
+
 ## 已完成：CPU 準備與端點驗證
 
 本輪已實際完成 CPU 準備，不只是計畫。後續 controller／observer 亦已實作、凍結並提交 lambda2，見下面 05:47 UTC 執行紀錄；沒有新的科學模型訓練、部署、LOCKED_TEST 推論或效果認定。

@@ -176,13 +176,20 @@ by one, despite all first80 numeric comparisons remaining within the frozen
 tolerance. The full failed run is mirrored and hash verified; no D192 phase
 started. The [independent no-observer control](research-sae/reports/ng0001-ng0099/ng0076-replay-control-plan.zh.md)
 tests historical reproducibility without changing loss, data or backend
-settings. It is separately frozen and running on lambda2 GPU0 (27/96
-updates at 06:26 UTC); 333 local tests and 41 remote frozen fixtures pass.
-Procedure completion is not historical endpoint qualification. If replay
-remains ambiguous, first observe the preserved original D96 checkpoint
-directly between the already known initial/D192 states, instead of repeatedly
-replaying or weakening exact gates. This forward-only fallback is not yet run.
-Terminal historical parity and independent reduction remain pending. Any retention
+settings. It completed all96 updates with every non-timing trace value,
+model SHA and optimizer fingerprint exactly matching original D96; 333 local
+tests and 41 remote frozen fixtures pass. The observer-related execution path
+is now the main suspect, not an identified kernel cause or universal
+determinism claim. The complete54-file/600,682,490-byte result mirror,
+609dependencies/30source entries and full non-timing raw JSON equality are
+verified onMac; source retained, not a disaster-restore test.
+The next [authentic-midpoint diagnostic](research-sae/reports/ng0001-ng0099/ng0076-authentic-midpoint-plan.zh.md)
+reuses original D96's complete document CSR and adds only the missing24
+sentinel query encodings plus2 fixed parity controls. It is not yet run.
+Do not repeatedly replay or weaken exact gates when the original checkpoint
+and document outputs already exist. The13-point historical trajectory is
+still incomplete; this independent midpoint diagnosis is a smaller route
+to the scientific question. Any retention
 control follows that evidence and remains a separately fixed, bounded comparison.
 
 ## Baseline and Scope
