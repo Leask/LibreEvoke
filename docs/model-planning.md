@@ -168,10 +168,13 @@ keeps the cohort, includes both complete endpoint top100 sets and all gold,
 and plans bounded observation of the original D trajectory. Intermediate
 union ranks are not full-corpus quality. Its [preparation status](research-sae/reports/ng0001-ng0099/ng0076-endpoint-union-trajectory-status.zh.md)
 now records verified endpoint top100/gold-cutoff parity for 24 queries,
-2,974 unique documents and 5,226 gold/rival pairs. The historical GPU replay
-is not implemented or launched yet; implement and test the read-only observer
-before creating a separate execution manifest. Any retention control follows
-that evidence and remains a separately fixed, bounded comparison.
+2,974 unique documents and 5,226 gold/rival pairs. The read-only observer and
+historical replay controller are now implemented and separately frozen;
+318 local tests and 26 remote frozen fixtures passed. The lambda2 controller
+has started its first bounded replay phase. Step0/16/32 real-model observer
+canaries and the first40 historical update comparisons passed; terminal
+historical parity and independent reduction remain pending. Any retention
+control follows that evidence and remains a separately fixed, bounded comparison.
 
 ## Baseline and Scope
 

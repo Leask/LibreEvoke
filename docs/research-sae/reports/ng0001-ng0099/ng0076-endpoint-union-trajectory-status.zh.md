@@ -4,7 +4,7 @@
 
 ## 已完成：CPU 準備與端點驗證
 
-本輪已實際完成 CPU 準備，不只是計畫。歷史 GPU trajectory replay 的 controller／observer 尚未實作或啟動；沒有新的科學模型訓練、部署、LOCKED_TEST 推論或效果認定。
+本輪已實際完成 CPU 準備，不只是計畫。後續 controller／observer 亦已實作、凍結並提交 lambda2，見下面 05:47 UTC 執行紀錄；沒有新的科學模型訓練、部署、LOCKED_TEST 推論或效果認定。
 
 固定 NG75 原本 hash 選定的 24 題 TRAIN sentinel。每題包含 initial top100、D192 top100 和全部 gold 的完整聯集，不依終局勝負篩選。準備結果：
 
@@ -32,11 +32,34 @@
 - CPU 準備限制：4 threads、RSS 8 GiB、host available floor 12 GiB、disk free floor 40 GiB、900 秒。這不是放寬歷史 GPU replay 的限制。
 - 所有 frozen dependencies 和 source/payload 在準備前後驗證；NG75 全部終端輸出、獨立 Mac reduction、NG72 diagnosis 的封存證據亦驗證。未刪除來源。沒有聲稱災難還原驗證或獨立第二份 NG76 備份已完成。
 
-## 下一步啟動條件
+## 已實作與啟動：05:47 UTC 快照
+
+- 實作 commit：`700244efc67a46023a085d8dcd8c521398c06668`。optional observer hook 預設不啟用，原 loss／optimizer／update 路徑不複製；只讀觀察器會核對 model、完整 optimizer state、梯度、模式、requires-grad 與 RNG 前後一致。
+- 研究與文件測試 **318 passed / 3.01 秒**；remote frozen CPU fixtures **26 passed / 5.76 秒**。小模型連續8步有／無 observer 的實際 updates、model SHA 和 AdamW moments 完全一致；參數／moment／梯度／模式／RNG 故意污染均被拒絕。這不代替大型模型的實際歷史 replay 驗證。
+- 新 frozen execution unit：`NG-0076/historical-trajectory-v1`，539 dependencies、26 source/payload entries，初始27檔案、3,274,575 bytes；`inputs.json` SHA256 `b53a8a6fea1710b260855626e9baced73ed7ddef81dfb15802a33c47b3135822`。
+- 凍結程序 exit 0、error null、owned group closed；14.623268秒、peak tree RSS223,674,368 bytes。回執 `historical-trajectory-v1-preparation/complete.json` SHA256 `fdb8a43018276f0d51e49de5704f8e4c1fc754cb5812e55187cde4fff2ad67f6`。
+- 遠端先驗539個依賴，16個缺少、0個內容不符；只補齊缺少依賴並新增 execution unit。rsync exit0，43個檔案／6,396,909 bytes、0刪除、不覆寫既有目的檔案。remote 和 Mac 再驗 frozen hashes 通過。這是輸入同步，不是已完成 trajectory 結果備份。
+- remote fixtures 獨立程序 exit0、error null、owned group closed，7.626513秒、peak RSS680,841,216 bytes；前後 frozen inputs 皆驗證。fixtures complete SHA256 `b8d03a7b928be4b3a8289e537731bcb5d2cdd65f3b73b94acada8077974539bc`，該回執已複製回 Mac 並核對。
+- lambda2 的 `ii42_ng76_historical_trajectory_v1` tmux 已提交；controller log 已進入 `replay-D-96`。GPU0在啟動核驗時1MiB／0%，沒有移除他人工作；host available 約112GiB、free disk 約711GiB。單GPU與每段1800秒獨立資源guard不變。
+- **此快照尚未取得 step0／首16步 canary，不宣稱歷史192步已完成或新模型品質有提升。** 下一步先讀實際phase回執、原始step trace與observer canary，健康載入／checksum／tracking closure不重啟。
+
+## 實機 Canary：05:50 UTC 更新
+
+首段 worker 已實際執行，不只停在 tmux／manifest：controller PID3468205、worker PID3468299，段開始於05:45:38 UTC。以下 PID 僅作該時刻證據，後續操作仍需重新核對身份。
+
+- step0 完整24題／2,974文件觀察9.6700秒，初始端點scores／top100和gold cutoff parity通過；model、optimizer、梯度、模式和RNG前後一致。
+- step16、32觀察分別12.6615／12.6358秒；均完成只讀狀態檢查。`NG71_TRAIN D 40` 已輸出，表示前40個原歷史更新逐步通過loss／scores／score-gradient／update norm／identity及readout計數核對。
+- step0／16／32的完整首段預測為1,046.75／1,005.59／964.01秒，包含360秒收尾保留，均低於1,740秒canary門檻；每段1,800秒外層guard不變。這是有裕量的預測，不是承諾完成時間。
+- 採樣worker RSS1,867,153,408 bytes，host available約110GiB；沒有觀察到資源門檻觸發。GPU0仍由既有controller單獨協調，不重啟健康重放。
+- **尚未取得D96／D192終端model+moments精確匹配，也沒有完成軌跡reduction或新的模型品質結論。** 初始輸入與canary回執的Mac副本不是全程結果備份。
+
+依實測observer與update時間，整個後續流程暫估25–35分鐘量級，包含兩段重放、checksum、可能較慢的tracking closure、review和Mac核驗；輪詢改為10分鐘，剩餘工作縮短後再調整。
+
+## 後續驗證條件
 
 1. 實作只讀 observer，於原 D 歷史步數 0、16、…、192 保存同版 query/document codes 和固定池分數；small-model 測試必須證明 observer 不改變 model、optimizer、RNG 和原始 updates。
 2. 建立獨立的 execution manifest，凍結實作與測試。不要修改目前 `prepared.json` 中仍為 false 的 scientific-training／trajectory-replay flags。
 3. 在 lambda2 新查空閒 GPU 和 host 資源後，以原始 D 配置重放兩段 96 updates。先做 step0 與首 16 步 canary，沿計畫估算完整時間及收尾；每段 1800 秒上限不變。
 4. 每步匹配舊數值 trace，段末匹配原 D96／D192 model SHA 與 optimizer fingerprint；任何差異保留 attempt 並停止解釋。只有回執、封存、獨立 reduction 全部完成，才宣稱軌跡完成。
 
-目前應繼續實作與驗證 observer，不應等待不存在的 GPU job。輪詢在這個可行動的準備階段縮短到 5 分鐘；啟動後依實測全流程剩餘時間重新調整。最後重跑 NG70–76 相關研究與三組文件測試為 **295 passed / 3.22 秒**，`git diff --check` 通過；沒有改動產品程式。
+以上實作、凍結及首段canary已完成，歷史終端 parity、封存與獨立 reduction 仍待完成。不得將舊計畫的「未啟動」文字用作重複派發理由。沒有改動產品程式。

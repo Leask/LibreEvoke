@@ -1,6 +1,6 @@
 # NG-0076：完整端點 Top-100 聯集與訓練軌跡
 
-2026-09-13 UTC。接續 [NG75終局](ng0075-parameter-update-diagnosis-review.zh.md)。CPU輸入準備與端點驗證已完成，見[執行狀態](ng0076-endpoint-union-trajectory-status.zh.md)；**歷史訓練replay尚未啟動，不是新loss訓練或模型發布。** 凍結 artifact 中的原始計畫保留不改。
+2026-09-13 UTC。接續 [NG75終局](ng0075-parameter-update-diagnosis-review.zh.md)。CPU輸入準備與端點驗證已完成，有界歷史replay controller已啟動，見[執行狀態](ng0076-endpoint-union-trajectory-status.zh.md)；**歷史一致性與整條軌跡尚待驗證，不是新loss訓練或模型發布。** 凍結 artifact 中的原始計畫保留不改。
 
 ## 改變的不是 Loss，而是觀察範圍
 
