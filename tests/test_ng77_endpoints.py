@@ -30,7 +30,8 @@ def test_good_exposed_train_gate_does_not_authorize_scale_or_claim_holdout():
                                       'native_cost_evaluated', 'independent_holdout'))
 
 
-@pytest.mark.parametrize('bad', ['mean', 'ndcg_ci', 'recall_ci', 'domain_z', 'domain_initial', 'doc', 'df'])
+@pytest.mark.parametrize('bad', ['mean', 'ndcg_ci', 'recall_ci', 'domain_z', 'domain_initial',
+                                 'domain_recall_z', 'domain_recall_initial', 'doc', 'df'])
 def test_every_preregistered_gate_blocks_advancement(bad):
     rows, doc, df = comparisons(), 1., 1.
     z, initial = rows.values()
@@ -40,6 +41,8 @@ def test_every_preregistered_gate_blocks_advancement(bad):
         z['ci95']['ndcg10'][0] = 0.
     elif bad == 'recall_ci':
         z['ci95']['recall100'][0] = -.0021
+    elif bad.startswith('domain_recall'):
+        (z if bad.endswith('_z') else initial)['domains']['hotpotqa']['recall100'] = -.0051
     elif bad.startswith('domain'):
         (z if bad == 'domain_z' else initial)['domains']['nq']['ndcg10'] = -.0051
     elif bad == 'doc':
@@ -118,3 +121,44 @@ def test_independent_query_df_and_bytes_audit_rejects_tampered_counters():
         counts['query_df_by_surface']['TRAIN_SENTINEL']['mean'] += 1
         with pytest.raises(ValueError, match='query-DF'):
             review.audit_counts(None, Path('/r'), 'K-96', queries, counts)
+
+
+def test_coordinate_product_review_preserves_duplicate_order_and_float64():
+    query = sparse.csr_matrix(np.array([[1e-5, 2., 0., .125]], dtype=np.float32))
+    documents = sparse.csr_matrix(np.array([[3., 4., 5., 8.], [7., 0., 3., 16.]], dtype=np.float32))
+    got = review.coordinate_scores(query, documents, [1, 0, 1])
+    expected = np.array([np.sum(query.toarray().astype(np.float64)[0]
+                               * documents.toarray()[i].astype(np.float64)) for i in (1, 0, 1)])
+    np.testing.assert_array_equal(got, expected)
+    assert got.dtype == np.float64
+
+
+def test_head_review_rejects_non_train_before_reading_any_codes():
+    query = dict(query_id='q', lexical_index=0, split='LOCKED_TEST')
+    with patch.object(review, 'read', return_value=[query] * 768), \
+            patch.object(review.sparse, 'load_npz') as load:
+        with pytest.raises(ValueError, match='frozen TRAIN'):
+            review.check_head_scores(Path('/b'), Path('/r'), lambda: None)
+        load.assert_not_called()
+
+
+def test_mirror_review_rejects_wrong_inventory_before_loading_results():
+    with patch.object(review, 'sha', return_value='wrong'), \
+            patch.object(review, 'read') as load, \
+            patch.object(review.psutil, 'virtual_memory', return_value=SimpleNamespace(available=32 * 1024 ** 3)):
+        with pytest.raises(ValueError, match='mirror inventory'):
+            review.review_mirror(Path('/b'), Path('/r'))
+        load.assert_not_called()
+
+
+def test_cached_head_score_tampering_is_rejected():
+    queries = [dict(query_id=str(i), lexical_index=i, split='TRAIN') for i in range(768)]
+    codes = sparse.csr_matrix(np.ones((768, 2), dtype=np.float32))
+    records = [dict(query_id=str(i), split='TRAIN', top100=list(range(100)),
+                    top100_scores=[4.] * 100) for i in range(768)]
+    records[0]['top100_scores'][0] = 4.001
+    with patch.object(review, 'read', return_value=queries), \
+            patch.object(review, 'rows', return_value=records), \
+            patch.object(review.sparse, 'load_npz', return_value=codes):
+        with pytest.raises(AssertionError):
+            review.check_head_scores(Path('/b'), Path('/r'), lambda: None)

@@ -5,8 +5,16 @@ initialization/order and exposed TRAIN queries, not independent generalization.
 """
 
 from collections import defaultdict
+import argparse
+import json
+from pathlib import Path
+import resource
+import signal
+import sys
+import time
 
 import numpy as np
+import psutil
 from scipy import sparse
 
 import analyze_ng66_learning_curves as metrics
@@ -16,6 +24,7 @@ import ng77_pilot as training
 from review_ng71_pilot import paired
 from review_ng75_displacement import require, read, sha
 from review_ng77_training import rows
+from review_ng75_displacement import compare, verify
 
 
 MODELS = ('initial', 'dense', 'bm25', 'Z-96', 'K-96')
@@ -166,3 +175,122 @@ def review(base, run):
         trusted_transfer=trusted_transfer(base, run, rankings, queries), outside_pool=outside,
         quality_gate_is_not_execution_pass=True, independent_holdout=False,
         native_cost_evaluated=False, locked_test_access=False, training_updates=0)
+
+
+def coordinate_scores(query, documents, identities):
+    """Independent coordinate-product reduction, not the producer's sparse dot."""
+    selected = documents[identities].astype(np.float64)
+    return np.asarray(selected.multiply(query.astype(np.float64)).sum(axis=1)).ravel()
+
+
+def check_head_scores(base, run, guard):
+    queries = read(run / 'endpoint-queries.json')
+    indices = [q['lexical_index'] for q in queries]
+    require(len(queries) == 768 and all(q['split'] == 'TRAIN' for q in queries),
+            'head review must use the frozen TRAIN surface')
+    lexical = base / 'NG-0069/lexical-v1'
+    lq, ld = [sparse.load_npz(lexical / f'lexical-{r}.npz') for r in ('query', 'document')]
+    checked, errors = {}, {}
+    for model in MODELS:
+        guard()
+        sq, sd, dq, dd = None, None, None, None
+        if model == 'dense':
+            root = base / 'NG-0069/evaluation-v2/encode-dense'
+            dq = np.load(root / 'query.npy', mmap_mode='r')
+            dd = np.load(root / 'document.npy', mmap_mode='r')
+        elif model != 'bm25':
+            root = (base / 'NG-0069/evaluation-v2/encode-initial' if model == 'initial'
+                    else run / ('encode-' + model))
+            sq, sd = [sparse.load_npz(root / f'{r}.npz') for r in ('query', 'document')]
+        records = rows(run / ('rank-' + model) / 'rankings.jsonl')
+        require(len(records) == len(queries), 'head rows incomplete')
+        largest = 0.
+        for i, (q, row) in enumerate(zip(queries, records, strict=True)):
+            guard()
+            require(row['query_id'] == q['query_id'] and row['split'] == 'TRAIN',
+                    'head row identity differs')
+            ids, index = row['top100'], indices[i]
+            require(len(ids) == len(set(ids)) == 100, 'head IDs incomplete')
+            if model == 'dense':
+                score = np.sum(dd[ids].astype(np.float64) * dq[index].astype(np.float64), axis=1)
+            else:
+                score = coordinate_scores(lq.getrow(index), ld, ids)
+                if sq is not None:
+                    score += coordinate_scores(sq.getrow(index if model == 'initial' else i), sd, ids)
+            np.testing.assert_allclose(score, row['top100_scores'], rtol=0, atol=1e-12)
+            largest = max(largest, float(np.max(abs(score - row['top100_scores']))))
+        checked[model], errors[model] = len(records) * 100, largest
+    return dict(checked_head_scores=checked, max_head_score_errors=errors,
+                independent_full_corpus_rerank=False, new_model_inference=False)
+
+
+def review_mirror(base, run):
+    import ng77_endpoints as endpoint
+    import review_ng77_training as actual_training
+
+    started, peak = time.monotonic(), 0
+
+    def guard():
+        nonlocal peak
+        peak = max(peak, psutil.Process().memory_info().rss)
+        require(peak < 16 * 1024 ** 3 and psutil.virtual_memory().available >= 24 * 1024 ** 3
+                and time.monotonic() - started < 900, 'bounded local review stopped')
+
+    guard()
+    inventory_path = run.with_name(run.name + '-remote-inventory.json')
+    require(sha(inventory_path) == 'dd8e23dc862f57ef0e54779c4e89df170973a928525ec7c258469b08c2f19454',
+            'endpoint mirror inventory changed')
+    inventory = read(inventory_path)
+    require(sha(run / 'inputs.json') == '46fed531851ee1b9d7a49f7ef9ed32436aec1e55fe52d293e4d7759cdc1400d7'
+            and sha(run / 'review/complete.json') == 'ab4ead031c36d890379d01a8f46bf3e4f8debde8db012675fff86cbd8aa4ae3a',
+            'endpoint identity changed')
+    verify(run, inventory['files'], exact=True)
+    manifest = endpoint.verify(base, run)
+    require(read(run / 'controller-exit.json')['status'] == 'all_phases_complete',
+            'endpoint controller not closed')
+    observed = execution.sealed(run / 'review')
+    training_result = actual_training.review(base, base / endpoint.TRAIN)
+    training_error = compare(training_result, execution.sealed(run / 'audit-training'))
+    guard()
+    reduced = review(base, run)
+    reduction_error = compare(reduced, observed)
+    heads = check_head_scores(base, run, guard)
+    verify(run, inventory['files'], exact=True)
+    endpoint.verify(base, run)
+    guard()
+    usage = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    high_water = int(usage if sys.platform == 'darwin' else usage * 1024)
+    require(high_water < 16 * 1024 ** 3, 'local review RSS high-water exceeded')
+    sources = {Path(m.__file__).name: sha(Path(m.__file__)) for m in list(sys.modules.values())
+               if getattr(m, '__file__', None) and Path(m.__file__).suffix == '.py'
+               and Path(m.__file__).resolve().parent == Path(__file__).resolve().parent}
+    return dict(passed=True, exact_mirror_files=len(inventory['files']),
+        exact_mirror_bytes=sum((run / p).stat().st_size for p in inventory['files']),
+        dependencies=len(manifest['dependencies']), frozen_sources=len(manifest['source']),
+        imported_review_sources=sources, training_reduction_error=training_error,
+        endpoint_reduction_error=reduction_error, **heads, decision=reduced['decision'],
+        peak_rss_bytes=max(peak, high_water), elapsed_seconds=time.monotonic() - started,
+        locked_test_access=False, dev_access=False, training_updates=0,
+        actual_parameter_vjp_recomputed=False, native_cost_evaluated=False)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--research-root', type=Path, required=True)
+    parser.add_argument('--run', type=Path, required=True)
+    parser.add_argument('--output', type=Path, required=True)
+    args = parser.parse_args()
+    require(not args.output.exists() and args.output.parent.resolve() == args.run.parent.resolve(),
+            'new review output must remain outside frozen run')
+
+    def timeout(signum, frame):
+        raise TimeoutError('local review exceeded 900 seconds')
+
+    signal.signal(signal.SIGALRM, timeout)
+    signal.alarm(900)
+    result = review_mirror(args.research_root, args.run)
+    with args.output.open('x') as stream:
+        json.dump(result, stream, indent=2, allow_nan=False)
+        stream.write('\n')
+    signal.alarm(0)
+    print(json.dumps(result, allow_nan=False))

@@ -93,10 +93,16 @@ Both training arms have now closed. The separate
 [TRAIN-only endpoint protocol](ng0001-ng0099/ng0077-endpoint-protocol.zh.md)
 requires full mirrored training evidence, independent actual-loss/gradient
 review, fresh768-query encodings and unchanged full-corpus quality gates.
+The [NG-0077 final retention review](ng0001-ng0099/ng0077-final-retention-review.zh.md)
+records completed execution but failed quality gates: K-Z sentinel nDCG
++0.001364 with an interval crossing zero, continued HotpotQA/NQ harm, and
+strong pilot fitting without reliable transfer. Lower semantic NNZ/query-DF
+are not a total native-cost result. The next step is a TRAIN-only boundary
+coverage audit, not lambda tuning or automatic expansion of the failed pilot.
 
 | Stage | Documents |
 | --- | ---: |
-| [NG0001-NG0099](ng0001-ng0099/) | 37 |
+| [NG0001-NG0099](ng0001-ng0099/) | 38 |
 | [M0100-M0199](m0100-m0199/) | 51 |
 | [M0200-M0299](m0200-m0299/) | 2 |
 | [M0300-M0399](m0300-m0399/) | 76 |

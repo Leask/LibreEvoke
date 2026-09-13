@@ -243,7 +243,23 @@ parameter hash; K produces a different model. The
 adds independent Decimal/NumPy actual-loss review before fresh768-query,
 full233,009-document ranking. Identical Z document cache may be reused only
 with complete pinned provenance; no old384-query endpoint cache is reused.
-There is not yet a new ranking-quality or native-cost result.
+The [final NG77 review](research-sae/reports/ng0001-ng0099/ng0077-final-retention-review.zh.md)
+now records all nine endpoint phases closed, with failed predeclared quality
+gates. K-Z TRAIN_SENTINEL nDCG is +0.001364 (95% [-0.000187, +0.003210]),
+below the +0.005 minimum, with no Recall change. K-initial NQ nDCG is
+-0.038196 and HotpotQA -0.014044; HotpotQA Recall -0.011719 also fails its
+floor. Strong pilot fitting (+0.042852 macro nDCG versus initial) did not
+transfer; K remains 0.064044 below dense on sentinel nDCG. The old trusted
+anchor nonpositive-margin count falls only in net from 217 to 201, while
+the anchor top10 displacement count stays 28. Document NNZ 0.803210x and
+query-DF 0.298127x are only semantic cost proxies, not a native total-cost win.
+Do not scale K, sweep lambda, drop NQ or repeat NG72's crossed-code diagnosis.
+Next reuse the sealed TRAIN endpoints to contrast actual repaired/new/persistent
+front-rank displacements with old pool, trusted-anchor and existing supervision
+coverage. This is a bounded read-only decision audit, not new training or a
+held-out claim. Use it to choose one controlled refresh, supervision-breadth or
+human-judgment branch, rather than adding all three. Any new training protocol
+must be frozen separately; no automatic192-step or DEV continuation is allowed.
 
 ## Baseline and Scope
 

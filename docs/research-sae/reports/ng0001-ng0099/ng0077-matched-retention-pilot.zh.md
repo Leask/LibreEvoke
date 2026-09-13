@@ -2,6 +2,8 @@
 
 2026-09-13 UTC。接續[retention設計及歷史依據](ng0077-trusted-margin-retention-plan.zh.md)與[已完成的CUDA准入](ng0077-context-qualified-canary.zh.md)。本輪只比較原D排序訓練與加入單側保留項，完整目標仍是BM25＋semantic超過dense且native總成本更低，並非只提高anchor上的一致性。
 
+終局狀態：兩臂及獨立TRAIN終端執行均已完成，品質門檻失敗；[最終審核](ng0077-final-retention-review.zh.md)記錄全部比較、限制及下一個有界問題。本文件保留事前選擇，不因結果改動gates。
+
 ## 固定比較
 
 - Z：原D objective＋lambda0；K：原D objective＋lambda1，T=1。兩臂均計算相同45,175 anchors的keep bookkeeping，只有其loss係數不同，不掃lambda。

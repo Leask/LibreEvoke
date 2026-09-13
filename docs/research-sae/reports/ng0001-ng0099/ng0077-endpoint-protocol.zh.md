@@ -2,6 +2,8 @@
 
 2026-09-13 UTC。延續[事前凍結的96步研究協議](ng0077-matched-retention-pilot.zh.md)。本文件只落實執行／核對細節，不重新選query、lambda、checkpoint、品質floor或cost ceiling。目標仍是BM25＋semantic的整體排名／召回與總native成本；目前只是TRAIN探索，不是產品升級或獨立held-out證據。
 
+終局狀態：11:03 UTC九個phase全部完成，但事前品質門檻失敗；見[最終結果與下一步](ng0077-final-retention-review.zh.md)。以下保留事前協議及當時的時間戳快照，不代表程序仍在執行。
+
 ## 訓練已退出，品質尚未計算
 
 lambda2上的Z與K各完成96次AdamW更新、384個不同TRAIN query曝光，全部660 positives及45,175 anchors不變。每臂實際曝光6,314 query tokens、3,953,027 document tokens、30,493 candidate documents。Z用361.06秒，K用362.07秒；兩臂exit0／error=null／owned group closed，actual-start ClearML均已closed，沒有GPU observer。controller於09:41 UTC完成，GPU0已釋放。
