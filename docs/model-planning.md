@@ -157,10 +157,17 @@ native total-cost win from U's 0.957938x doc NNZ / 0.350651x query-DF proxies.
 The next [NG75 design](research-sae/reports/ng0001-ng0099/ng0075-parameter-update-diagnosis-plan.zh.md)
 measures actual AdamW displacement against fixed TRAIN pair-margin Jacobians
 and finite changes, rather than treating raw score gradients as parameter
-causality. Its CPU fixtures and identity-only preparation are complete; see
-the [execution status](research-sae/reports/ng0001-ng0099/ng0075-parameter-update-diagnosis-status.zh.md)
-for frozen manifests and actual CUDA canaries, not just design intent. Any retention control
-follows the diagnosis and remains a separately fixed, bounded comparison.
+causality. The [completed NG75 review](research-sae/reports/ng0001-ng0099/ng0075-parameter-update-diagnosis-review.zh.md)
+confirms all 388 local direction predictions and independent numerical
+reduction, but the two initial rivals cover only 1 of 60 known endpoint lost
+comparisons on the same 24 TRAIN sentinel queries. Local NQ mean margins
+improve while those queries' endpoint front-rank quality worsens. Do not
+interpret this as either solved interference or evidence to sweep retention
+weights. The next [NG76 protocol](research-sae/reports/ng0001-ng0099/ng0076-endpoint-union-trajectory-plan.zh.md)
+keeps the cohort, includes both complete endpoint top100 sets and all gold,
+and plans bounded observation of the original D trajectory. Intermediate
+union ranks are not full-corpus quality. Any retention control follows that
+evidence and remains a separately fixed, bounded comparison.
 
 ## Baseline and Scope
 

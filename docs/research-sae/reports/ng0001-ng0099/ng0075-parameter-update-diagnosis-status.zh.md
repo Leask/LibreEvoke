@@ -2,6 +2,8 @@
 
 2026-09-13 UTC。對應 [固定方案](ng0075-parameter-update-diagnosis-plan.zh.md)。
 
+**終局：五個phase於04:49:39 UTC全部完成，完整Mac mirror及另一套獨立reduction通過。** 最新結論見 [NG75終局審核](ng0075-parameter-update-diagnosis-review.zh.md)：388/388局部方向匹配，但兩個initial rivals只涵蓋同24題NG72已知60個lost comparisons中的1個。下面保留啟動／canary歷史，不再代表pending狀態。下一步為 [NG76完整端點聯集／軌跡](ng0076-endpoint-union-trajectory-plan.zh.md)，不是增加loss或宣稱NQ已修好。
+
 ## 執行前檢查
 
 - NG74 的四臂參照／uniform 對照、完整 mirror 和獨立終端 reduction 已完成；本輪不重跑 NG74，也不擴大失敗的訓練設定。
