@@ -267,6 +267,18 @@ pools. Per-positive full-corpus DCG/Recall accounting must reproduce NG77;
 pair transitions and supervision coverage are descriptive, not additive causal
 credit. CPU-only bounded execution and independent artifact verification remain
 separate from protocol readiness. No new training is authorized by this audit.
+The [completed NG78 review](research-sae/reports/ng0001-ng0099/ng0078-boundary-coverage-review.zh.md)
+finds17 strict-anchor repairs,1new loss and200persistent losses. On harmed NQ
+Pilot positives,34of40 persistent top10 reversals were already trusted in-pool
+pairs; only1was outside. Golds whose reversals were all trusted account for
+78.53%of gross positive DCG loss, versus1.65%with any outside-pool reversal.
+These are descriptive partitions, not causal percentages. NQ/HotpotQA Sentinel
+original golds account for80.66%/97.16%of gross loss, so do not simply erase
+added evaluation positives. Prioritize a separately frozen matched-exposure
+query-supervision breadth comparison under the same ranking objective, not
+candidate-K expansion or a retention-weight sweep. Preserve exposed sentinel
+exclusion from training, all domains/golds, exact cost reporting and unchanged
+quality floors. NG78 is closed and mirrored; no new training is running.
 
 ## Baseline and Scope
 

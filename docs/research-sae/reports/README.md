@@ -103,10 +103,15 @@ The [NG-0078 boundary-coverage protocol](ng0001-ng0099/ng0078-boundary-coverage-
 fixes all768 TRAIN identities and complete endpoint heads before new reductions;
 it distinguishes actual positive DCG loss from noncausal pair/coverage counts.
 No new model inference, training, DEV or locked-test scoring is performed.
+The [completed NG-0078 review](ng0001-ng0099/ng0078-boundary-coverage-review.zh.md)
+finds that most measured NQ Pilot front-rank harm already involves trusted
+in-pool pairs, while cross-query original-positive harm remains substantial.
+It prioritizes controlled query-supervision breadth, not a larger candidate K
+or another retention-weight sweep. Full CPU closure and Mac mirroring passed.
 
 | Stage | Documents |
 | --- | ---: |
-| [NG0001-NG0099](ng0001-ng0099/) | 39 |
+| [NG0001-NG0099](ng0001-ng0099/) | 40 |
 | [M0100-M0199](m0100-m0199/) | 51 |
 | [M0200-M0299](m0200-m0299/) | 2 |
 | [M0300-M0399](m0300-m0399/) | 76 |
