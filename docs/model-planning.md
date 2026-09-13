@@ -144,10 +144,21 @@ balancing, 384 TRAIN queries and 192 updates, changing only rank weights to 1.
 Keep the failed NQ floor, untouched locked test and actual-total-cost goal.
 This control now has a frozen [NG74 protocol](research-sae/reports/ng0001-ng0099/ng0074-uniform-control-plan.zh.md)
 and a separate [execution status](research-sae/reports/ng0001-ng0099/ng0074-uniform-control-status.zh.md).
-The bounded lambda2 GPU0 controller passed its CUDA engineering preflight and
-started U training; the first24-update cost canary passed and at least85/192
-updates were observed. Scientific training and the full-corpus terminal
-comparison are not complete; no quality improvement is claimed from progress.
+The bounded lambda2 GPU0 controller has completed all six phases, including
+192 U updates and full-corpus terminal comparison. The
+[NG74 review](research-sae/reports/ng0001-ng0099/ng0074-uniform-control-review.zh.md)
+finds U-D exposed-DEV nDCG +0.000414 (95% [-0.002499, 0.003420]), but NQ
+-0.007319; U-A NQ -0.014862 still fails the unchanged -0.005 domain floor.
+Uniform weighting improves TRAIN more than sentinel/DEV and does not repair
+generalization. Full 109-file Mac mirroring and independent terminal reduction
+passed, with maximum numeric difference 1.39e-17 from the sealed remote review.
+Do not launch a weight sweep, expand the failed pilot or claim a
+native total-cost win from U's 0.957938x doc NNZ / 0.350651x query-DF proxies.
+The next [NG75 design](research-sae/reports/ng0001-ng0099/ng0075-parameter-update-diagnosis-plan.zh.md)
+measures actual AdamW displacement against fixed TRAIN pair-margin Jacobians
+and finite changes, rather than treating raw score gradients as parameter
+causality. It is not launched or frozen for execution. Any retention control
+follows the diagnosis and remains a separately fixed, bounded comparison.
 
 ## Baseline and Scope
 

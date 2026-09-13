@@ -1,5 +1,7 @@
 # NG-0074：Uniform Pair 對照執行狀態
 
+03:55 UTC結案更新：六個phase已在lambda2封存，controller於03:29:50正常結束；沒有殘留本次worker。完整109檔／2,138,731,280bytes已mirror至Mac，全部SHA與獨立terminal reduction通過。U未通過原NQ門檻，詳見[結果與審核](ng0074-uniform-control-review.zh.md)，不擴大或部署。以下保留啟動與首段觀察，不代表仍在訓練。
+
 2026-09-13 02:51 UTC。**CUDA engineering fixture已正式封存；U科學訓練已在lambda2 GPU0執行至少85／192次更新，首24步成本canary通過。完整訓練、全庫編碼和品質比較尚未完成。**
 
 ## 凍結與預檢

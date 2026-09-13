@@ -1,6 +1,6 @@
 # SAE / II-42 Research Report Archive
 
-Updated: 2026-09-12
+Updated: 2026-09-13
 
 This directory is the canonical archive for research plans, experiment reports,
 design notes, milestone summaries, and route-closure documents. Research
@@ -62,10 +62,19 @@ teacher-target saturation, real-base CPU VJP/update/reload validation and the
 remaining global-snapshot/four-arm execution gates.
 [NG-0071 global preflight contract](ng0001-ng0099/ng0071-global-preflight-contract.zh.md)
 specifies the zero-update TRAIN-only full-corpus witness and supervision audit.
+[NG-0071 final pilot review](ng0001-ng0099/ng0071-final-pilot-review.zh.md)
+records the failed NQ floor despite macro improvement and lower cost proxies.
+[NG-0072 cross-code diagnosis](ng0001-ng0099/ng0072-retention-diagnosis-review.zh.md)
+and [NG-0073 actual-gradient replay](ng0001-ng0099/ng0073-gradient-replay-review.zh.md)
+separate representation drift from direct score-gradient requests.
+[NG-0074 uniform control](ng0001-ng0099/ng0074-uniform-control-review.zh.md)
+does not repair NQ generalization; its completion and mirror status are explicit.
+[NG-0075 parameter-update diagnosis](ng0001-ng0099/ng0075-parameter-update-diagnosis-plan.zh.md)
+is the next bounded design, not a launched training run or qualified model.
 
 | Stage | Documents |
 | --- | ---: |
-| [NG0001-NG0099](ng0001-ng0099/) | 13 |
+| [NG0001-NG0099](ng0001-ng0099/) | 22 |
 | [M0100-M0199](m0100-m0199/) | 51 |
 | [M0200-M0299](m0200-m0299/) | 2 |
 | [M0300-M0399](m0300-m0399/) | 76 |
