@@ -107,6 +107,27 @@ def rank(base, config, run, output, model, *, training_phases=None,
     terminal = train_only or not model.endswith('-96')
     queries = surface_queries(base, execution.read(run / 'selection.json'), terminal,
                               include_dev=not train_only)
+    return _rank_surface(base, config, run, output, model, queries,
+                         witness_source, stage_limit_seconds)
+
+
+def rank_fixed_surface(base, config, run, output, model, queries, training_run,
+                       *, witness_source, stage_limit_seconds=1800):
+    """The separately frozen NG79 endpoint, never a generic split override."""
+    phases = [f'train-{arm}-{step}' for step in (96, 192, 288, 384) for arm in ('R', 'B')]
+    training_closed(training_run, phases)
+    execution.validate_fixed_terminal_surface(queries)
+    if (model not in ('initial', 'dense', 'bm25', 'R-384', 'B-384')
+            or stage_limit_seconds != 1800 or type(stage_limit_seconds) is not int
+            or config['pilot']['updates'] != 384 or set(config['arms']) != {'R', 'B'}
+            or config['pilot']['corpus_documents'] != 233009):
+        raise ValueError('unapproved fixed terminal ranking')
+    return _rank_surface(base, config, run, output, model, queries,
+                         witness_source, stage_limit_seconds)
+
+
+def _rank_surface(base, config, run, output, model, queries, witness_source, stage_limit_seconds):
+    """Shared unchanged dual-score full-background ranking and cost counters."""
     lexical = base / 'NG-0069/lexical-v1'
     labels = execution.read(lexical / 'labels.json')
     lq, ld = [sparse.load_npz(lexical / f'lexical-{r}.npz').astype(np.float64)

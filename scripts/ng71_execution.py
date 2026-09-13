@@ -339,6 +339,42 @@ def encode_checkpoint(base, config, output, checkpoint_phase, queries, documents
         raise ValueError('unapproved checkpoint or query surface')
     if prior['cumulative_steps'] == 96 and any(q['split'] != 'TRAIN' for q in queries):
         raise ValueError('intermediate checkpoint may only encode TRAIN')
+    return _encode_validated_checkpoint(base, config, output, checkpoint_phase, queries,
+        documents, prior, document_cache=document_cache, stage_limit_seconds=stage_limit_seconds)
+
+
+def validate_fixed_terminal_surface(queries):
+    """Only the predeclared NG79 TRAIN-only1920-query observation surface."""
+    expected = {'TRAIN_PILOT': 384, 'TRAIN_SENTINEL': 384, 'TRAIN_ADDED': 1152}
+    if (len(queries) != 1920 or len({q['query_id'] for q in queries}) != 1920
+            or any(q['split'] != 'TRAIN' for q in queries)
+            or Counter(q['surface'] for q in queries) != Counter(expected)):
+        raise ValueError('fixed terminal TRAIN observation surface changed')
+    for surface, count in expected.items():
+        if Counter(q['subset'] for q in queries if q['surface'] == surface) != Counter(
+                {d: count // 3 for d in ('fever', 'hotpotqa', 'nq')}):
+            raise ValueError('fixed terminal domain coverage changed')
+
+
+def encode_fixed_terminal_checkpoint(base, config, output, checkpoint_phase, queries,
+                                     documents, *, stage_limit_seconds=1800):
+    """A fresh384-step encoding; old96/192 endpoint guards remain unchanged."""
+    validate_fixed_terminal_surface(queries)
+    prior = sealed(checkpoint_phase)
+    if (stage_limit_seconds != 1800 or type(stage_limit_seconds) is not int
+            or config['pilot']['updates'] != 384 or set(config['arms']) != {'R', 'B'}
+            or prior['arm'] not in config['arms'] or prior['cumulative_steps'] != 384
+            or prior['steps'] != 96 or prior['query_exposures'] != 384
+            or len(documents) != config['pilot']['corpus_documents']
+            or len(documents) != 233009):
+        raise ValueError('unapproved fixed terminal checkpoint or corpus')
+    return _encode_validated_checkpoint(base, config, output, checkpoint_phase, queries,
+        documents, prior, document_cache=None, stage_limit_seconds=stage_limit_seconds)
+
+
+def _encode_validated_checkpoint(base, config, output, checkpoint_phase, queries,
+                                  documents, prior, *, document_cache, stage_limit_seconds):
+    """Shared unchanged canonical batching, encoding, canary and save engine."""
     cached = None
     if document_cache is not None:
         cached = sealed(document_cache)

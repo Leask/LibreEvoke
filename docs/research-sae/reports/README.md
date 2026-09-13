@@ -118,10 +118,14 @@ The [NG-0079 execution contract](ng0001-ng0099/ng0079-training-execution.zh.md)
 records closed witness preparation, independent scalar review and the frozen
 eight-phase training graph. Both fresh96 prefixes must reproduce the historical
 model and optimizer state exactly before either arm continues to384 updates.
+The separate [NG79 terminal evaluation contract](ng0001-ng0099/ng0079-endpoint-protocol.zh.md)
+fixes1920 TRAIN-only queries, fresh384 encodings, independent actual-loss and
+endpoint review, and the unchanged79079-bootstrap/domain/cost gates. It does not
+claim that a new endpoint job or quality result already exists.
 
 | Stage | Documents |
 | --- | ---: |
-| [NG0001-NG0099](ng0001-ng0099/) | 42 |
+| [NG0001-NG0099](ng0001-ng0099/) | 43 |
 | [M0100-M0199](m0100-m0199/) | 51 |
 | [M0200-M0299](m0200-m0299/) | 2 |
 | [M0300-M0399](m0300-m0399/) | 76 |
