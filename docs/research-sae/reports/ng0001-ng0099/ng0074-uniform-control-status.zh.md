@@ -25,6 +25,8 @@ Mac凍結 controls 經rsync exit0傳至lambda2，遠端逐檔source/dependency v
 
 首1／24步canary已通過；96步checkpoint+optimizer restore／封存、192步終局、完整233,009文件encoding/ranking和獨立review尚待完成。不因preflight或loss下降宣稱模型改善。LOCKED_TEST不使用，無production變更。Preflight完整產物正在回傳Mac，尚不能宣稱整輪已mirror。其餘訓練／encoding／ranking／review與tracking關閉暫估還需約40–60分鐘，回傳另计；agent輪詢改為30分鐘，獨立資源／timeout檢查保持原頻率。
 
+本次觀察後preflight回傳已完成：rsync exit0，Mac核對全部13檔／595,909,431bytes、21份source及已知complete SHA，sealed lifecycle通過。外部回執 `NG-0074/uniform-v1-preflight-copy-review.json`。遠端來源保留，未在Mac重新inference restore；整輪NG74仍未完成或全量mirror。
+
 | 凍結產物 | SHA256 |
 |---|---|
 | inputs.json | `7465eca9d3d4decced2ea58d7a483bd0507d8f0f3c8d51ed5b5aed4c616706f2` |
