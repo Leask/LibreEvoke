@@ -154,10 +154,13 @@ def diagnose(record, config):
     original = original_record(record)
     result = {}
     for arm, spec in config['arms'].items():
+        if spec['pool'] not in ('original', 'witness'):
+            raise ValueError('unknown candidate pool definition')
         selected = original if spec['pool'] == 'original' else record
         result[arm] = objective(selected, config['ranking'], spec['objective'])
-    if result['A']['pool'] != result['B']['pool'] or result['C']['pool'] != result['D']['pool']:
-        raise ValueError('paired arm candidate identities changed')
+    if {'A', 'B', 'C', 'D'} <= set(result):
+        if result['A']['pool'] != result['B']['pool'] or result['C']['pool'] != result['D']['pool']:
+            raise ValueError('paired arm candidate identities changed')
     return result
 
 
@@ -169,7 +172,8 @@ def batch_audit(records, order, config):
     batch_size = config['optimizer']['queries_per_update']
     if len(order) != config['pilot']['updates'] * batch_size:
         raise ValueError('fixed update count changed')
-    empty = {arm: [] for arm in ('B', 'D')}
+    empty = {arm: [] for arm, spec in config['arms'].items()
+             if spec['objective'] in ('balanced_soft_pair', 'uniform_soft_pair')}
     for start in range(0, len(order), batch_size):
         for arm in empty:
             if not any(lookup[q]['arm_score_diagnostics'][arm]['eligible_pairs']

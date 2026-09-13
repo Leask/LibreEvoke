@@ -13,6 +13,25 @@ import ng71_snapshot as snapshot
 
 
 class ScoreAuditTests(unittest.TestCase):
+    def test_external_selection_keeps_early_safety_guards(self):
+        for prepared, surface, message in (
+            ({'eligibility_gate_passed': False}, 'pilot', 'eligibility'),
+            ({'eligibility_gate_passed': True}, 'LOCKED_TEST', 'TRAIN'),
+            ({'eligibility_gate_passed': True, 'selection': {'pilot': []}}, 'pilot', 'unique'),
+            ({'eligibility_gate_passed': True, 'selection': {'pilot': ['a', 'a']}}, 'pilot', 'unique'),
+        ):
+            with self.assertRaisesRegex(ValueError, message):
+                snapshot.build_prepared(None, {}, None, prepared, surface=surface)
+
+    def test_default_build_still_uses_original_data_audit(self):
+        prepared = {'selection': 'fixture'}
+        with patch.object(snapshot.data, 'audit', return_value=prepared) as audit:
+            with patch.object(snapshot, 'build_prepared', return_value='ok') as builder:
+                self.assertEqual(snapshot.build('base', 'config', 'out'), 'ok')
+        audit.assert_called_once_with('base', 'config')
+        builder.assert_called_once_with('base', 'config', 'out', prepared,
+                                        surface='canary', reference=None)
+
     def test_reference_binds_shared_A96_and_exact_TRAIN_query_identity(self):
         result = {'reference_arm': 'A', 'reference_update': 96}
         with tempfile.TemporaryDirectory() as directory:
@@ -59,6 +78,8 @@ class SupervisionTests(unittest.TestCase):
     def setUp(self):
         path = (Path(__file__).resolve().parents[1]
                 / 'docs/research-sae/reports/ng0001-ng0099/ng0071-ranking-config.json')
+        if not path.exists():
+            path = Path(__file__).resolve().parent / 'ng0071-ranking-config.json'
         self.config = json.loads(path.read_text())['ranking']
         self.row = dict(pool=[0, 1, 2, 3], original_pool=[0, 1, 2],
                         positive_mask=[True, True, False, False],

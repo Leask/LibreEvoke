@@ -14,6 +14,8 @@ class SnapshotDerivativeTests(unittest.TestCase):
     def setUp(self):
         path = (Path(__file__).resolve().parents[1]
                 / 'docs/research-sae/reports/ng0001-ng0099/ng0071-ranking-config.json')
+        if not path.exists():
+            path = Path(__file__).resolve().parent / 'ng0071-ranking-config.json'
         self.config = json.loads(path.read_text())
         self.row = dict(
             query_id='train-1', domain='nq', pool=[1, 2, 3, 4],
@@ -35,6 +37,25 @@ class SnapshotDerivativeTests(unittest.TestCase):
         self.assertEqual(result['D']['sources']['hybrid_head']['eligible_pairs'], 0)
         self.assertEqual(result['D']['score_gradient'][3], 0.)
         self.assertNotEqual(result['C']['score_gradient'][3], 0.)
+
+    def test_D_only_preserves_original_math_and_zero_batch_guard(self):
+        expected = diagnostics.diagnose(self.row, self.config)['D']
+        config = copy.deepcopy(self.config)
+        config['arms'] = {'D': config['arms']['D']}
+        result = diagnostics.diagnose(self.row, config)
+        self.assertEqual(result, {'D': expected})
+        config['pilot'].update(train_queries=1, epochs=4, updates=1)
+        row = {**self.row, 'arm_score_diagnostics': result}
+        self.assertTrue(diagnostics.batch_audit([row], ['train-1'] * 4, config)['passed'])
+        result['D']['eligible_pairs'] = 0
+        with self.assertRaisesRegex(ValueError, 'unsupervised optimizer batch'):
+            diagnostics.batch_audit([row], ['train-1'] * 4, config)
+
+    def test_unknown_pool_is_not_silently_witness(self):
+        config = copy.deepcopy(self.config)
+        config['arms']['D']['pool'] = 'typo'
+        with self.assertRaisesRegex(ValueError, 'unknown candidate pool'):
+            diagnostics.diagnose(self.row, config)
 
     def test_unjudged_teacher_conflict_is_not_a_hard_negative(self):
         row = copy.deepcopy(self.row)

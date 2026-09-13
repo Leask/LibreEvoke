@@ -184,14 +184,25 @@ def reference_inputs(reference, selected):
 
 
 def build(base, config, output, *, surface='canary', reference=None):
-    from transformers import AutoTokenizer
-
     prepared = data.audit(base, config)
+    return build_prepared(base, config, output, prepared, surface=surface, reference=reference)
+
+
+def build_prepared(base, config, output, prepared, *, surface='pilot', reference=None):
+    """Reuse scoring for a caller-verified frozen TRAIN selection.
+
+    The caller binds selection/provenance hashes. Corpus/teacher identity,
+    TRAIN bounds, all positives and independent scores remain checked here.
+    """
     if not prepared['eligibility_gate_passed']:
         raise ValueError('existing TRAIN eligibility gate failed')
     if surface not in ('canary', 'pilot'):
         raise ValueError('only TRAIN canary or pilot snapshots are permitted')
     selected = prepared['selection'][surface]
+    if not selected or len(set(selected)) != len(selected):
+        raise ValueError('unique nonempty TRAIN selection required')
+    from transformers import AutoTokenizer
+
     full_pilot = surface == 'pilot'
     if reference is not None and not full_pilot:
         raise ValueError('A96 references require the full TRAIN pilot')
@@ -281,8 +292,9 @@ def build(base, config, output, *, surface='canary', reference=None):
                 import ng71_diagnostics as diagnostics
 
                 record['arm_score_diagnostics'] = diagnostics.diagnose(record, config)
-                diagnostics.assert_close(
-                    record['arm_score_diagnostics']['A']['target'], target['target'])
+                if 'A' in record['arm_score_diagnostics']:
+                    diagnostics.assert_close(
+                        record['arm_score_diagnostics']['A']['target'], target['target'])
             stream.write(json.dumps(record, allow_nan=False) + '\n')
             stream.flush()
             records.append(record)

@@ -279,6 +279,16 @@ query-supervision breadth comparison under the same ranking objective, not
 candidate-K expansion or a retention-weight sweep. Preserve exposed sentinel
 exclusion from training, all domains/golds, exact cost reporting and unchanged
 quality floors. NG78 is closed and mirrored; no new training is running.
+The [NG79 query-breadth protocol](research-sae/reports/ng0001-ng0099/ng0079-query-breadth-plan.zh.md)
+now specifies 384 distinct queries repeated four times versus 1,536 distinct
+queries once, both 384 updates from fresh common NG3 initialization. Preserve
+the first384 exposure prefix and every update's domain sequence; use static
+initial witnesses and the original D objective. Preparation is CPU-only cached
+full-corpus scoring, not new encoder inference or training. The already-exposed
+TRAIN_SENTINEL stays ID/text-disjoint from gradients; no DEV/LOCKED access,
+retention sweep or automatic scaling. Actual token/document work is reported,
+not falsely equated by matched query exposure. The training controller and
+endpoint review must be separately implemented and frozen before execution.
 
 ## Baseline and Scope
 

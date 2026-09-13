@@ -108,10 +108,16 @@ finds that most measured NQ Pilot front-rank harm already involves trusted
 in-pool pairs, while cross-query original-positive harm remains substantial.
 It prioritizes controlled query-supervision breadth, not a larger candidate K
 or another retention-weight sweep. Full CPU closure and Mac mirroring passed.
+The [NG-0079 breadth protocol](ng0001-ng0099/ng0079-query-breadth-plan.zh.md)
+fixes 384 queries repeated four times versus 1,536 distinct queries once,
+with the original D objective and static initial witnesses. Both arms start
+fresh from common NG3; query exposure and per-update domain sequences match,
+but actual token/document work must still be measured. CPU preparation is
+not a training result, and exposed TRAIN_SENTINEL is not an independent holdout.
 
 | Stage | Documents |
 | --- | ---: |
-| [NG0001-NG0099](ng0001-ng0099/) | 40 |
+| [NG0001-NG0099](ng0001-ng0099/) | 41 |
 | [M0100-M0199](m0100-m0199/) | 51 |
 | [M0200-M0299](m0200-m0299/) | 2 |
 | [M0300-M0399](m0300-m0399/) | 76 |
