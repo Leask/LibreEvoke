@@ -28,4 +28,6 @@
 
 本地只讀身份準備沒有挑選 final D/U 表現，也沒有改寫既有凍結目錄。完成後還需全部exit/seal/SHA核對、Mac完整mirror與獨立terminal reduction，才可稱本輪診斷完成。ClearML為真實啟動的offline task，並未聲稱已同步線上server。
 
+04:38 UTC補記：D1現已正常退出並封存，exit0／error null／owned group closed，完整phase395.20秒、peak tree RSS2,201,198,592 bytes；controller已自動進入U1。前述04:34「D1尚待關閉」是歷史快照，不再代表最新狀態。仍須等餘下三個case及review完成，不能提前判定科學結論。
+
 若 canary 或 replay 不符預註冊界線，保存 attempt 並分析原因，不縮小分母、不調大 timeout、不自動重試同一目錄。即使本輪所有診斷完成，也不能把局部 margin 變化宣稱為全庫 Recall/nDCG 或192步最終回退的因果比例。
