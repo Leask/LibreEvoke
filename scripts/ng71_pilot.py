@@ -254,7 +254,7 @@ def phase(args, name, stopped):
     started = time.monotonic()
     with (output / 'stdout.log').open('x') as log:
         process = subprocess.Popen([
-            sys.executable, '-B', str(args.run / 'ng71_pilot.py'), 'worker',
+            sys.executable, '-B', str(args.run / getattr(args, 'worker_script', 'ng71_pilot.py')), 'worker',
             '--research-root', str(args.research_root), '--run', str(args.run), '--phase', name],
             env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         try:

@@ -60,7 +60,7 @@ def example(record, query, documents, config, arm):
     verify_text(record, query, documents)
     spec = config['arms'][arm]
     if (spec['pool'] not in ('original', 'witness')
-            or spec['objective'] not in ('legacy_CE', 'balanced_soft_pair')):
+            or spec['objective'] not in ('legacy_CE', 'balanced_soft_pair', 'uniform_soft_pair')):
         raise ValueError('unrecognized frozen arm definition')
     selected = diagnostics.original_record(record) if spec['pool'] == 'original' else record
     result = dict(query=query['query'],
@@ -69,7 +69,8 @@ def example(record, query, documents, config, arm):
     if spec['objective'] == 'legacy_CE':
         result['target'] = diagnostics.legacy_target(selected, config['ranking']).tolist()
     else:
-        result['pairs'] = training.prepare_pairs(selected, config['ranking'])
+        result['pairs'] = training.prepare_pairs(
+            selected, config['ranking'], uniform=spec['objective'] == 'uniform_soft_pair')
     return result
 
 

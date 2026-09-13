@@ -14,9 +14,12 @@ import ng71_snapshot as snapshot
 TRAIN_PHASES = [f'train-{arm}-{step}' for arm in 'ABCD' for step in (96, 192)]
 
 
-def training_closed(run):
+def training_closed(run, phases=None):
     results = {}
-    for name in TRAIN_PHASES:
+    selected = TRAIN_PHASES if phases is None else phases
+    if not selected or len(set(selected)) != len(selected):
+        raise ValueError('training barrier must contain unique nonempty phases')
+    for name in selected:
         result = execution.sealed(run / name)
         _, arm, step = name.split('-')
         if (result['arm'] != arm or result['cumulative_steps'] != int(step)
@@ -89,9 +92,9 @@ def sparse_counts(query, document, queries):
     return result
 
 
-def rank(base, config, run, output, model):
-    # Even cached DEV evaluation must wait for all four fixed terminal models.
-    training_closed(run)
+def rank(base, config, run, output, model, *, training_phases=None, witness_source=None):
+    # Cached DEV also waits for the caller's fixed terminal barrier (NG71: four arms).
+    training_closed(run, training_phases)
     terminal = not model.endswith('-96')
     queries = surface_queries(base, execution.read(run / 'selection.json'), terminal)
     lexical = base / 'NG-0069/lexical-v1'
@@ -127,7 +130,7 @@ def rank(base, config, run, output, model):
         si = sd.T.tocsr()
     witnesses = {}
     if model not in ('initial', 'dense', 'bm25'):
-        source = run / 'snapshot-96'
+        source = run / 'snapshot-96' if witness_source is None else witness_source
         with (source / 'witnesses.jsonl').open() as stream:
             witnesses = {r['query_id']: r for line in stream if (r := json.loads(line))}
     started, errors = time.monotonic(), []

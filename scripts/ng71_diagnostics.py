@@ -110,7 +110,8 @@ def objective(record, config, name):
         expected_gradient = np.exp(scores - logsum) - target
         eligible_pairs = supervised = None
         detail['target'] = target.tolist()
-    elif name == 'balanced_soft_pair':
+    elif name in ('balanced_soft_pair', 'uniform_soft_pair'):
+        uniform = name == 'uniform_soft_pair'
         params = {key: config[key] for key in (
             'ndcg_cutoff', 'recall_cutoff', 'recall_weight', 'pair_floor',
             'teacher_temperature', 'student_temperature')}
@@ -119,8 +120,9 @@ def objective(record, config, name):
             np.asarray(record['global_ranks']), np.asarray(record['teacher_scores']),
             np.asarray(record['judged_negative_mask']),
             total_positives=record['total_positives'],
-            corpus_size=record['corpus_size'], rank_scope=record['rank_scope'], **params)
-        pairs = training.prepare_pairs(record, config)
+            corpus_size=record['corpus_size'], rank_scope=record['rank_scope'],
+            metric_weights=not uniform, **params)
+        pairs = training.prepare_pairs(record, config, uniform=uniform)
         loss = training.pair_loss(variable, pairs)
         expected_loss, expected_gradient = audit['loss'], audit['gradient']
         eligible_pairs = audit['eligible_pairs']

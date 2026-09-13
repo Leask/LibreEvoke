@@ -61,13 +61,14 @@ def advancement(comparison, doc_ratio, query_df_ratio, gates):
                 native_cost_evaluated=False)
 
 
-def audit_training(base, run, config, phases):
+def audit_training(base, run, config, phases, *, arms='ABCD', witness_source=None):
     order = pipeline.read(run / 'training-order.json')
     snapshots = {}
-    for start, folder in ((0, base / 'NG-0071/pilot-step0-v1'), (96, run / 'snapshot-96')):
+    source = run / 'snapshot-96' if witness_source is None else witness_source
+    for start, folder in ((0, base / 'NG-0071/pilot-step0-v1'), (96, source)):
         snapshots[start] = {r['query_id']: r for r in pipeline.rows(folder / 'witnesses.jsonl')}
     totals = {}
-    for arm in 'ABCD':
+    for arm in arms:
         seen, previous = [], None
         totals[arm] = dict(updates=0, query_tokens=0, document_tokens=0,
                            candidate_pairs=0, worker_seconds=0., clipped_updates=0,

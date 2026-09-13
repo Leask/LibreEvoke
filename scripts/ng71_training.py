@@ -69,6 +69,7 @@ def prepare_pairs(record: dict, config: dict, *, uniform: bool = False) -> dict:
         'total_positives': record['total_positives'],
         'supervised_positives': audit['supervised_positives'],
         'unresolved_pairs': audit['unresolved_pairs'],
+        'uniform': uniform,
     }
 
 
@@ -215,7 +216,8 @@ def backward_query(encoder, query, documents, lexical, pairs=None, target=None,
         'documents': len(documents),
         'query_nnz': int((query_code > 0).sum()),
         'document_nnz': int((codes > 0).sum()),
-        'objective': 'balanced_soft_pair' if pairs is not None else 'legacy_CE',
+        'objective': ('uniform_soft_pair' if pairs.get('uniform', False)
+                      else 'balanced_soft_pair') if pairs is not None else 'legacy_CE',
         'eligible_pairs': len(pairs['indices']) if pairs is not None else None,
         'supervised_positives': pairs['supervised_positives'] if pairs is not None else None,
         'vjp_replay_exact': replay,
