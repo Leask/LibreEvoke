@@ -2,7 +2,25 @@
 
 2026-09-13 UTC。對應 [NG76 計畫](ng0076-endpoint-union-trajectory-plan.zh.md) 和 [NG75 終局](ng0075-parameter-update-diagnosis-review.zh.md)。
 
-## 最新狀態：歷史重放第80步失敗，現場已保存
+## 最新狀態：原始 D96 中點、全庫排名與獨立審核完成
+
+07:17 UTC，兩個remote phase均已封存，完整Mac mirror與獨立CSC/count review通過。26 query forwards、0 document forwards／optimizer updates；24題全庫5,592,216個混合分數獨立重算最大差0，全部排名／gold／5,226對margin／per-query及domain彙總通過。參見[完整中點結論](ng0076-authentic-midpoint-review.zh.md)。
+
+同8題NQ的nDCG為0.753529→0.695181→0.702839，Recall@100始終1；前排退化在前96步已存在，不能只歸給後半程witness，但沒有識別因果batch／域。原13點歷史observer仍失敗且保留。NG77已整理為[可信margin保留準備方案](ng0077-trusted-margin-retention-plan.zh.md)，不是已啟動新訓練。
+
+Remote query／rank elapsed83.497945／102.514604秒，均exit0／error null／group closed／actual-start offline ClearML closed passed。controller於07:10:45終端，GPU0重新空閒。完整run加fixtures73檔案／51,434,330 bytes；全678 dependencies／36 source再驗，來源未刪。Mac獨立review12.859026秒、RSS1,198,522,368 bytes，exit0／group closed，proof SHA `a39d2b0a3133095b09bec4c23663150d16c39cf148a2b132dd9369f99dded977`。下方提交／載入描述均為歷史快照。
+
+### 中點提交：07:07 UTC
+
+07:07 UTC，新 `authentic-midpoint-v1` 已在lambda2 GPU0提交，tmux `ii42_ng76_authentic_midpoint_v1`。它只新增26個query forwards、重用233,009份原D96文件CSR；沒有document forward、optimizer更新、DEV或LOCKED_TEST推論。完整24題TRAIN全庫排名與獨立CSC/count review尚未取得，不宣稱新科學結論。原失敗observer和已完成control均不重啟。
+
+- source commit `608af42acdb967026daa0d72dd81052cc59d43a1`，local研究／文件測試358 passed；remote frozen fixtures66 passed／3.02秒。
+- manifest `eb62acf84b654536523e7953473d28326549eca4347abeaf31c0f7971c70ac28`，678 dependencies／36 source-payload entries，37個初始檔案／3,367,850 bytes。remote依賴審核0缺少、0不符；只傳新增unit，rsync exit0／0刪除／不覆寫既有檔案。
+- CPU freeze14.439750秒、peak RSS244,252,672 bytes，exit0／error null／group closed；complete SHA `299cf6c8b9d2303f7da64391fee34da8c8ad478028f82c0d551fbba4b22e2d5f`。
+- remote fixture程序含兩次全依賴核驗49.464921秒、peak RSS680,656,896 bytes，exit0／error null／group closed；complete SHA `a62482619e8b560b6ac16fa556f2d32d5dfdfebd2987002e0c0659cd5371d9a6`。
+- 新查GPU0為1MiB／0%，host available120,206,692,352 bytes、free disk761,826,574,336 bytes；GPU1／2同事工作未干預。query段1800秒／RSS16GiB，CPU排名段900秒／RSS8GiB，其他安全底線不變。按載入／SHA／tracking收尾／mirror／independent review整體估時，維持5分鐘輪詢。
+
+## 歷史重放第80步失敗，現場已保存
 
 05:51:54 UTC，`replay-D-96` 因 exact readout-count 不符退出1，controller停止；沒有啟動第二段。第80步第0個example的document NNZ是17,779，歷史值17,780。GPU0已釋放，沒有OOM、host/disk或時間guard觸發。前80步numeric tolerance均通過，但這不能替代exact readout與終端model/moments gate；**NG76整條歷史軌跡未完成**。
 

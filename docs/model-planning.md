@@ -185,12 +185,24 @@ determinism claim. The complete54-file/600,682,490-byte result mirror,
 verified onMac; source retained, not a disaster-restore test.
 The next [authentic-midpoint diagnostic](research-sae/reports/ng0001-ng0099/ng0076-authentic-midpoint-plan.zh.md)
 reuses original D96's complete document CSR and adds only the missing24
-sentinel query encodings plus2 fixed parity controls. It is not yet run.
+sentinel query encodings plus2 fixed parity controls. Its [completed review](research-sae/reports/ng0001-ng0099/ng0076-authentic-midpoint-review.zh.md)
+records 26 query forwards, zero document forwards/optimizer updates,
+full-corpus rankings and independent CSC/count verification of all5,592,216
+scores with zero difference. The complete73-file/51,434,330-byte run/fixture
+mirror and678dependencies/36source entries are verified. These8 NQ queries
+already lose0.058349 nDCG byD96, partially recover0.007658 byD192, while
+Recall@100 stays1 throughout. This rules out a solely second-half onset,
+not identifies a causal batch/domain. Across all24 queries,307 middle top100
+positions are absent from the endpoint union; pair counts are not nDCG weights.
 Do not repeatedly replay or weaken exact gates when the original checkpoint
 and document outputs already exist. The13-point historical trajectory is
 still incomplete; this independent midpoint diagnosis is a smaller route
-to the scientific question. Any retention
-control follows that evidence and remains a separately fixed, bounded comparison.
+to the scientific question. The next [NG77 preparation plan](research-sae/reports/ng0001-ng0099/ng0077-trusted-margin-retention-plan.zh.md)
+tests one-sided trusted baseline-margin retention fromstep0 on the same mature
+base. First audit TRAIN-only anchor provenance/head/cutoff coverage and stable
+loss/gradient math, then freeze one matched control/intervention. No new
+training config is frozen or job launched yet; no weight sweep, sentinel
+anchors, native-cost win or held-out qualification is implied.
 
 ## Baseline and Scope
 
