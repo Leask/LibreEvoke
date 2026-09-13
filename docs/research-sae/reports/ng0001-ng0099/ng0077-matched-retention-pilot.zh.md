@@ -1,0 +1,36 @@
+# NG-0077：可信排序保留的配對 96 步實驗
+
+2026-09-13 UTC。接續[retention設計及歷史依據](ng0077-trusted-margin-retention-plan.zh.md)與[已完成的CUDA准入](ng0077-context-qualified-canary.zh.md)。本輪只比較原D排序訓練與加入單側保留項，完整目標仍是BM25＋semantic超過dense且native總成本更低，並非只提高anchor上的一致性。
+
+## 固定比較
+
+- Z：原D objective＋lambda0；K：原D objective＋lambda1，T=1。兩臂均計算相同45,175 anchors的keep bookkeeping，只有其loss係數不同，不掃lambda。
+- 同一NG3 seed3003 checkpoint096、shared trunk＋MLM head、PPLX teacher、BM25 0.1＋semantic 0.9／RMS。模型、tokenizer、全部parents及source在新unit逐檔綁定SHA。
+- 每臂384原TRAIN_PILOT queries各一次，全部660 query-positive關係保留，原D候選pool／順序不變；96次AdamW、batch4、microquery1／microdocument4，query64／document256是輸入token上限，不是posting cap。
+- trunk LR5e-6、head LR2e-5、weight decay0.01、betas0.9／0.999、eps1e-8、clip1、FP32／TF32 false、eval/dropout off保持原契約。共享encoder的document VJP完整replay，不以detach冒充凍結文件encoder。
+- 沒有GPU observer插在optimizer updates之間，沒有pool refresh、DF刪除、模型重置、第二epoch、DEV或LOCKED_TEST。新增execution hook只注入已綁定query ID的loss callback並讀取其scalar receipt；lambda0保留原FP32 loss物件。
+
+## 分階段執行與證據
+
+新`matched-retention-96-v1`先凍結**整個研究的比較、768題TRAIN終端身份及以下判定規則**，但其執行圖只包含`train-Z-96`、`train-K-96`。兩臂在同一空閒GPU依序執行，各自從原base開始；Z的完整closure是K啟動前提。這不是把兩臂串成192步，也不在Z品質出來後選擇K的參數。
+
+每臂保存96次真實finite updates、384個query身份與score／score-gradient／D及keep components、query/document tokens與曝光量、完整model和AdamW moments、重載bit-exact證明、actual-start且closed的ClearML，以及exit／error／owned group closure。共享`ng71_pilot`的有界supervisor，不另造一套資源管理。CPU4、GPU20GiB、tree RSS16GiB、host free24GiB、disk free40GiB、每phase1800秒；不因失敗放寬或重跑。
+
+兩個training process退出並封存後，才能進入另行凍結的encoding／ranking執行單元。預定編碼全部233,009份文件及384 TRAIN_PILOT＋384互斥TRAIN_SENTINEL，共768題，計算完整hybrid top100和全部gold ranks。使用明確`include_dev=false`的選擇器，不使用舊terminal預設附带1536 DEV的路徑。
+
+舊D96文檔cache只在Z終端model SHA精確等於`92e574071092f08f6288a980ac27a1f0e17b82b0274acac40d3cf8cc228abd49`時可重用；否則兩臂均重新編碼。即使doc cache匹配，768題的終端query仍須按新凍結身份完整產生，不混用舊384題cache。新encoding controller必須在任何新終端品質計算前凍結，不以training loss挑checkpoint或變更以下gate。
+
+## 事前判定
+
+主要探索准入surface是完整384題TRAIN_SENTINEL，TRAIN_PILOT另列，不把已看過的sentinel稱獨立held-out。固定query-paired、逐域stratified bootstrap，seed71071、10,000次；比較K−Z、K−initial、K−dense，同時呈現Z−initial、Z−dense及BM25基線。
+
+1. K−Z macro nDCG@10至少+0.005，95%下界嚴格大於0；Recall@100的95%下界至少-0.002。
+2. 三域各自nDCG@10及all-positive Recall@100相對Z與initial都不得低於-0.005；NQ不得刪除，控制臂自身退化亦完整顯示。
+3. K相對initial的document NNZ及sentinel query-DF工作量proxy皆不超過1.25倍。這些是風險上限，**不是native延遲／bytes勝出**。
+4. 即使上述通過，也不自動延長192步、不自動進DEV、不宣告超dense。先完成逐query／domain、原可信pair保留／新競爭者／錯誤transfer分析，再決定下一個有界實驗。既有1536 DEV已曝光；最終宣稱仍需要未曝光的獨立驗證及完整native總成本。
+
+若keep讓anchor變好而廣泛TRAIN前排沒有變好，優先分析有限pool之外的競爭與shared-parameter transfer，不反覆換lambda，也不把未知／teacher反對的pair改為negative。
+
+## 時間與限制
+
+舊96步程序354.84秒、全庫編碼662.93秒僅作起點。這次CUDA無更新body24.74秒，但完整phase373.40秒，其中ClearML repository自動偵測出現超時警告後仍正常offline closure；此tracking開銷必須納入預估，不能只看GPU計算。先估兩臂training與closure約15–25分鐘，完整endpoint、mirror及audit約60–90分鐘，隨實際phase估時修正輪詢。沒有可宣稱的新模型品質提升。

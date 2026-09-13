@@ -1,6 +1,6 @@
 # NG-0077：从 Step 0 保留可信排序，而非限制所有變化
 
-2026-09-13 UTC。接續[NG76原始中點結果](ng0076-authentic-midpoint-review.zh.md)。[CPU準備與獨立審核已完成](ng0077-trusted-margin-preparation-review.zh.md)：原384 TRAIN題／660 positives有45,175個可信anchors，初始top10可信比較全部在既有pool，穩定loss與fixtures通過。**尚未凍結training config或啟動新訓練。** 第一個無optimizer CUDA canary在首題document cache value parity退出，尚未測到loss/VJP；[獨立batch上下文診斷](ng0077-batch-context-diagnostic.zh.md)檢查padding關聯，不放寬失敗gate。固定科學比較仍為lambda0對lambda1，但必須先解除這個數值／比對契約問題。
+2026-09-13 UTC。接續[NG76原始中點結果](ng0076-authentic-midpoint-review.zh.md)。[CPU準備與獨立審核已完成](ng0077-trusted-margin-preparation-review.zh.md)：原384 TRAIN題／660 positives有45,175個可信anchors，初始top10可信比較全部在既有pool，穩定loss與fixtures通過。第一個canary的跨batch比較失敗仍保留；[上下文診斷](ng0077-batch-context-diagnostic.zh.md)之後，獨立凍結的[上下文正確CUDA gate](ng0077-context-qualified-canary.zh.md)已完成12題score/noise與三域shared VJP准入、closure／mirror及CPU核對。下一步是[固定lambda0／1的96步配對實驗](ng0077-matched-retention-pilot.zh.md)，不是宣稱已有品質提升。
 
 ## 假說與範圍
 

@@ -29,7 +29,9 @@ def training_closed(run, phases=None):
     return results
 
 
-def surface_queries(base, selection, terminal):
+def surface_queries(base, selection, terminal, *, include_dev=True):
+    if type(terminal) is not bool or type(include_dev) is not bool:
+        raise ValueError('observation boundary flags must be explicit booleans')
     rows = execution.read(base / 'NG-0069/lexical-v1/queries.json')
     if len(rows) != 7872 or len({q['query_id'] for q in rows}) != len(rows):
         raise ValueError('frozen lexical query universe changed')
@@ -37,8 +39,9 @@ def surface_queries(base, selection, terminal):
     wanted = [(q, 'TRAIN_PILOT') for q in selection['pilot']]
     if terminal:
         wanted += [(q, 'TRAIN_SENTINEL') for q in selection['sentinel']]
-        wanted += [(q['query_id'], 'DEV_NEW') for q in rows if q['split'] == 'DEV_NEW']
-    expected = 2304 if terminal else 384
+        if include_dev:
+            wanted += [(q['query_id'], 'DEV_NEW') for q in rows if q['split'] == 'DEV_NEW']
+    expected = (2304 if include_dev else 768) if terminal else 384
     if len(wanted) != expected or len({q for q, _ in wanted}) != expected:
         raise ValueError('observation surface count or identity overlap changed')
     result = []
@@ -92,11 +95,15 @@ def sparse_counts(query, document, queries):
     return result
 
 
-def rank(base, config, run, output, model, *, training_phases=None, witness_source=None):
+def rank(base, config, run, output, model, *, training_phases=None,
+         witness_source=None, train_only=False):
     # Cached DEV also waits for the caller's fixed terminal barrier (NG71: four arms).
     training_closed(run, training_phases)
-    terminal = not model.endswith('-96')
-    queries = surface_queries(base, execution.read(run / 'selection.json'), terminal)
+    if type(train_only) is not bool:
+        raise ValueError('TRAIN-only observation flag must be boolean')
+    terminal = train_only or not model.endswith('-96')
+    queries = surface_queries(base, execution.read(run / 'selection.json'), terminal,
+                              include_dev=not train_only)
     lexical = base / 'NG-0069/lexical-v1'
     labels = execution.read(lexical / 'labels.json')
     lq, ld = [sparse.load_npz(lexical / f'lexical-{r}.npz').astype(np.float64)

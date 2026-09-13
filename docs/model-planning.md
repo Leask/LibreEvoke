@@ -218,12 +218,24 @@ and bit-exact failed values for78 documents inpool groups. Bothcontexts match
 the original forward formula; parameters/RNG are unchanged. This identifies
 an invalid cross-context equivalence premise inthis canary, notthe historical
 NQ quality-regression cause. Bothunits'75files/1,211,947bytes and211dependencies
-are verified onMac/lambda2. The next separately frozen canary must compare
-same-context implementation parity and actual unchanged-D-pool score/noise/VJP
-as distinct contracts, preserving all numerical limits and CPU anchors. The
-old gate remains failed; no scientific training config is frozen or training
-authorized by this diagnostic. No sentinel anchors, weight sweep, native-cost
-win or held-out qualification is implied.
+are verified onMac/lambda2. The separately frozen
+[context-qualified canary](research-sae/reports/ng0001-ng0099/ng0077-context-qualified-canary.zh.md)
+now passes all12 unchanged D pools, same-context raw-code parity, original
+score/noise limits and three-domain shared-VJP fixtures. Mean keep/D gradient
+noise is2.9393e-7, below the unchanged1e-3 ceiling. All111files/7,309,388bytes,
+process and ClearML closure, parents/source, and independent CPU raw-code,
+scalar-score and noise review pass. Cross-context value equivalence still
+fails inall12diagnostics and the original canary remains failed.
+The [matched96-update protocol](research-sae/reports/ng0001-ng0099/ng0077-matched-retention-pilot.zh.md)
+fixes lambda0/1, unchanged384 TRAIN exposures/all660positives, and the
+768TRAIN-only endpoint identities/gates before either new outcome.
+Execution is staged: close both training processes first, then freeze a
+separate full-corpus endpoint controller before any new quality calculation.
+Do not call the old terminal selector with its default DEV inclusion.
+No GPU observer, sentinel anchors, weight sweep, automatic192/DEV, native-cost
+win or held-out qualification is implied. ClearML auto repository detection
+added substantial closure overhead: canary body24.74s versus phase373.40s;
+budget and polling must follow full phase time, not only model forwards.
 
 ## Baseline and Scope
 

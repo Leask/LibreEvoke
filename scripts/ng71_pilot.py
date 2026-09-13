@@ -307,11 +307,23 @@ def phase(args, name, stopped, *, cuda=None, limit_seconds=5400, rss_limit_gib=1
 
 
 def supervise(args):
-    import fcntl
-
     verify(args.research_root, args.run)
     if io.sha(Path(__file__)) != read(args.run / 'inputs.json')['source']['ng71_pilot.py']:
         raise ValueError('executing controller differs from frozen source')
+    supervise_graph(args, schedule(), 'ng71_pilot.py')
+
+
+def supervise_graph(args, phases, worker_script, *, limit_seconds=5400):
+    """Execute a caller-verified frozen graph using the existing resource guard."""
+    import fcntl
+
+    if (not phases or len(set(phases)) != len(phases)
+            or any(not isinstance(n, str) or not n.replace('-', '').isalnum() for n in phases)):
+        raise ValueError('phase graph must contain safe, unique names')
+    if (Path(worker_script).name != worker_script
+            or worker_script not in read(args.run / 'inputs.json')['source']):
+        raise ValueError('worker must be a frozen source file')
+    args.worker_script = worker_script
     stopped = []
     previous = {sig: signal.signal(sig, lambda value, frame: stopped.append(value))
                 for sig in (signal.SIGTERM, signal.SIGINT)}
@@ -324,9 +336,9 @@ def supervise(args):
             pid=os.getpid(), gpu=args.gpu, started_unix=time.time()))
         completed = []
         try:
-            for name in schedule():
+            for name in phases:
                 print('NG71_PHASE_START', name, flush=True)
-                phase(args, name, stopped)
+                phase(args, name, stopped, limit_seconds=limit_seconds)
                 completed.append(name)
                 print('NG71_PHASE_COMPLETE', name, flush=True)
             io.write(args.run / 'controller-exit.json', dict(

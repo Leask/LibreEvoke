@@ -84,11 +84,15 @@ training. The completed [batch-context diagnosis](ng0001-ng0099/ng0077-batch-con
 recovers exact cached values inoriginal corpus batches and exact failed values
 incandidate-pool batches. It preserves the failed gate; the separately frozen
 [context-correct score/noise/VJP canary](ng0001-ng0099/ng0077-context-qualified-canary.zh.md)
-is required before any scientific training.
+has now passed all12 queries and shared-VJP fixtures, with closed/mirrored
+receipts and an independent CPU raw-code/score review. The next
+[matched96-update study](ng0001-ng0099/ng0077-matched-retention-pilot.zh.md)
+fixes lambda0/1 and a768-query TRAIN-only endpoint before outcomes; its first
+execution stage is training-only, not a new quality or native-cost result.
 
 | Stage | Documents |
 | --- | ---: |
-| [NG0001-NG0099](ng0001-ng0099/) | 35 |
+| [NG0001-NG0099](ng0001-ng0099/) | 36 |
 | [M0100-M0199](m0100-m0199/) | 51 |
 | [M0200-M0299](m0200-m0299/) | 2 |
 | [M0300-M0399](m0300-m0399/) | 76 |

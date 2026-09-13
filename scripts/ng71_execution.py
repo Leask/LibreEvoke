@@ -147,7 +147,8 @@ def projected_seconds(durations, total_steps):
 
 
 def train_chunk(base, config, output, arm, start, end, records, order,
-                queries, documents, task, previous=None, *, observer=None):
+                queries, documents, task, previous=None, *, observer=None,
+                loss_transforms=None, stage_limit_seconds=5400):
     """A sealed 96-update chunk with fresh query and document forwards."""
     if not config['training_enabled']:
         raise ValueError('scientific training remains disabled')
@@ -160,6 +161,15 @@ def train_chunk(base, config, output, arm, start, end, records, order,
             or Counter(order) != Counter({q: 2 for q in records})
             or any(r['reference_update'] != start for r in records.values())):
         raise ValueError('fixed pilot order or reference manifest incomplete')
+    if (type(stage_limit_seconds) is not int
+            or not 300 < stage_limit_seconds <= 5400):
+        raise ValueError('invalid bounded training stage duration')
+    if loss_transforms is not None:
+        if (observer is not None or not isinstance(loss_transforms, dict)
+                or set(loss_transforms) != set(records)
+                or any(not callable(t) or not hasattr(t, 'last')
+                       for t in loss_transforms.values())):
+            raise ValueError('loss transforms need complete identity-bound traces and no observer')
     prior = sealed(previous) if previous else None
     if prior and (prior['arm'] != arm or prior['cumulative_steps'] != start):
         raise ValueError('wrong arm or update predecessor')
@@ -184,6 +194,9 @@ def train_chunk(base, config, output, arm, start, end, records, order,
             tick = time.monotonic()
             ids = order[step * 4:(step + 1) * 4]
             examples = [example(records[q], queries[q], documents, config, arm) for q in ids]
+            if loss_transforms is not None:
+                for identity, item in zip(ids, examples, strict=True):
+                    item['loss_transform'] = loss_transforms[identity]
             sizes = []
             for item in examples:
                 qt = len(encoder.tokenizer(item['query'], truncation=True,
@@ -197,6 +210,9 @@ def train_chunk(base, config, output, arm, start, end, records, order,
             result = training.optimizer_step(encoder, optimizer, examples)
             for item, identity, size in zip(result['examples'], ids, sizes, strict=True):
                 item.update(query_id=identity, query_tokens=size[0], document_tokens=size[1])
+                if loss_transforms is not None:
+                    # Read scalar receipts only; no extra model forward between updates.
+                    item['objective_components'] = dict(loss_transforms[identity].last)
             durations.append(time.monotonic() - tick)
             result.update(step=step + 1, seconds=durations[-1],
                           reference_update=records[ids[0]]['reference_update'])
@@ -211,10 +227,11 @@ def train_chunk(base, config, output, arm, start, end, records, order,
             completed = step + 1 - start
             if completed in (1, 24):
                 prediction = projected_seconds(durations, end - start)
+                threshold = stage_limit_seconds - 300
                 io.write(output / f'canary-{completed}.json', dict(
-                    passed=prediction < 5100, predicted_seconds=prediction,
+                    passed=prediction < threshold, predicted_seconds=prediction,
                     observed_updates=completed, total_updates=end - start))
-                if prediction >= 5100:
+                if prediction >= threshold:
                     raise ValueError('training canary exceeds unchanged stage budget')
             if completed == 1 or completed % 8 == 0:
                 print('NG71_TRAIN', arm, step + 1, end, sum(durations), flush=True)
