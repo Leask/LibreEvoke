@@ -120,10 +120,17 @@ It performs no model inference, optimizer updates, DEV or locked-test scoring;
 its counterfactual attribution is not a deployable mixed-version model or a
 causal training result. Runtime evidence must be recorded separately from this
 pre-execution protocol.
-The [NG72 execution record](research-sae/reports/ng0001-ng0099/ng0072-retention-diagnosis-review.zh.md)
-records the actual CPU-only start and passed cost canary on lambda2. It is still
-running; full closure, independent attribution review and output mirroring are
-pending. No further training or quality conclusion is authorized by that start.
+The [completed NG72 review](research-sae/reports/ng0001-ng0099/ng0072-retention-diagnosis-review.zh.md)
+records successful CPU-only closure, independent margin/metric audit and a full
+19-file mirror. HotpotQA sentinel query drift offsets useful document updates;
+NQ sentinel loses front-rank quality from either side. Around 70% of negative
+margin change in the fixed lost-pair groups comes from weights on surviving
+matching support, not disappearance of that support. Average margins and even
+NQ Recall@100 improve while nDCG drops. Do not freeze one role globally or treat
+NNZ control as the main remedy. Next audit existing TRAIN pair-gradient direction
+and supervision coverage before selecting a minimal one-sided margin-retention
+control, with a uniform-pair ablation. No new model is qualified or deployed;
+the diagnostic mixed codes are not a deployment policy.
 
 ## Baseline and Scope
 
