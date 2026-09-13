@@ -18,6 +18,8 @@ class ExecutionBoundaryTests(unittest.TestCase):
     def setUp(self):
         path = (Path(__file__).resolve().parents[1]
                 / 'docs/research-sae/reports/ng0001-ng0099/ng0071-ranking-config.json')
+        if not path.exists():
+            path = Path(__file__).resolve().parent / 'ng0071-ranking-config.json'
         self.config = json.loads(path.read_text())
         self.documents = [{'text': 'positive'}, {'text': 'original'}, {'text': 'witness'}]
         digest = lambda text: hashlib.sha256(text.encode()).hexdigest()

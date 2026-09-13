@@ -162,6 +162,49 @@ def train_chunk(base, config, output, arm, start, end, records, order,
             or Counter(order) != Counter({q: 2 for q in records})
             or any(r['reference_update'] != start for r in records.values())):
         raise ValueError('fixed pilot order or reference manifest incomplete')
+    return _train_validated_chunk(base, config, output, arm, start, end, records, order,
+        queries, documents, task, previous, observer=observer,
+        loss_transforms=loss_transforms, stage_limit_seconds=stage_limit_seconds)
+
+
+def train_fixed_reference_chunk(base, config, output, arm, start, end, records, order,
+                                queries, documents, task, previous=None, *, stage_limit_seconds=1800):
+    """A frozen TRAIN schedule with a static initial reference, not NG71 refresh."""
+    pilot = config['pilot']
+    if not config['training_enabled']:
+        raise ValueError('scientific training remains disabled')
+    if (type(start) is not int or type(end) is not int or start < 0 or start % 96
+            or end != start + 96 or end > pilot['updates']
+            or pilot['updates'] != 384 or config['optimizer']['queries_per_update'] != 4):
+        raise ValueError('unplanned fixed-reference chunk')
+    if (previous is None) != (start == 0):
+        raise ValueError('optimizer continuation predecessor missing or unexpected')
+    if ((pilot['train_queries'], pilot['epochs']) not in ((384, 4), (1536, 1))
+            or len(records) != pilot['train_queries'] or len(order) != 1536
+            or Counter(order) != Counter({q: pilot['epochs'] for q in records})
+            or set(queries) != set(records)):
+        raise ValueError('fixed TRAIN breadth exposure manifest changed')
+    for identity, record in records.items():
+        if (record['query_id'] != identity or queries[identity]['query_id'] != identity
+                or record['split'] != 'TRAIN' or queries[identity]['split'] != 'TRAIN'
+                or record['reference_update'] != 0
+                or record['checkpoint_state_sha256'] != config['base']['state_sha256']
+                or type(record['total_positives']) is not int or record['total_positives'] <= 0
+                or record['total_positives'] != len(record['positive_ids'])
+                or len(set(record['positive_ids'])) != record['total_positives']
+                or len(record['pool']) != len(set(record['pool']))
+                or any(type(yes) is not bool for yes in record['positive_mask'])
+                or set(record['positive_ids']) != {
+                    d for d, yes in zip(record['pool'], record['positive_mask'], strict=True) if yes}):
+            raise ValueError('TRAIN identity, all-positive or static reference changed')
+    return _train_validated_chunk(base, config, output, arm, start, end, records, order,
+        queries, documents, task, previous, stage_limit_seconds=stage_limit_seconds)
+
+
+def _train_validated_chunk(base, config, output, arm, start, end, records, order,
+                           queries, documents, task, previous, *, observer=None,
+                           loss_transforms=None, stage_limit_seconds=5400):
+    """Shared unchanged forward/update/reload engine behind validated schedules."""
     if (type(stage_limit_seconds) is not int
             or not 300 < stage_limit_seconds <= 5400):
         raise ValueError('invalid bounded training stage duration')

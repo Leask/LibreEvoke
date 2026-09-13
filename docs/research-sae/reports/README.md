@@ -114,10 +114,14 @@ with the original D objective and static initial witnesses. Both arms start
 fresh from common NG3; query exposure and per-update domain sequences match,
 but actual token/document work must still be measured. CPU preparation is
 not a training result, and exposed TRAIN_SENTINEL is not an independent holdout.
+The [NG-0079 execution contract](ng0001-ng0099/ng0079-training-execution.zh.md)
+records closed witness preparation, independent scalar review and the frozen
+eight-phase training graph. Both fresh96 prefixes must reproduce the historical
+model and optimizer state exactly before either arm continues to384 updates.
 
 | Stage | Documents |
 | --- | ---: |
-| [NG0001-NG0099](ng0001-ng0099/) | 41 |
+| [NG0001-NG0099](ng0001-ng0099/) | 42 |
 | [M0100-M0199](m0100-m0199/) | 51 |
 | [M0200-M0299](m0200-m0299/) | 2 |
 | [M0300-M0399](m0300-m0399/) | 76 |
