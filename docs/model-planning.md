@@ -208,10 +208,15 @@ Original D directly shrinks892 trusted NQ margins atinitial score level,
 including40 top10-rival pairs; this is not actual-update causal attribution.
 Stable one-sided loss, lambda0 FP32 parity and independent scalar audit pass;
 the full32-file/72,828,023-byte preparation is verified onMac andlambda2.
-The next fixed choice is lambda0 versuslambda1 withT1, first requiring a
-12-query no-optimizer CUDA canary. No training config is frozen or newGPU job
-launched yet; no sentinel anchors, weight sweep, native-cost win or held-out
-qualification is implied.
+The fixed scientific choice remains lambda0 versuslambda1 withT1. The first
+12-query no-optimizer CUDA canary stopped on query1: document support was
+identical but558 values across34 documents exceeded the frozen tolerance.
+All34 had different dynamic padding from their original corpus-cache groups.
+The [batch-context diagnostic](research-sae/reports/ng0001-ng0099/ng0077-batch-context-diagnostic.zh.md)
+tests this association with the same model and original four-document groups,
+without relaxing the failed gate or authorizing training. No scientific
+training config is frozen; no sentinel anchors, weight sweep, native-cost
+win or held-out qualification is implied.
 
 ## Baseline and Scope
 

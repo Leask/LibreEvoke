@@ -2,6 +2,8 @@
 
 2026-09-13 UTC。在[CPU準備與獨立審核](ng0077-trusted-margin-preparation-review.zh.md)完成後，先驗證真實基座、FP32 forward與新loss的梯度鏈。**本協議沒有optimizer update，不是新模型訓練、品質評估或係數搜尋。**
 
+執行結果：首題document cache的support相同，但值未通過以下原定閾值，因此attempt保持失敗，後續loss/VJP未執行。見[batch上下文診斷](ng0077-batch-context-diagnostic.zh.md)；下列凍結協議不因結果而放寬。
+
 ## 固定輸入與測試
 
 使用原始首輪384 TRAIN_PILOT query順序，每域取最早4題，共12題；不按分數或NG76案例選取。所有canonical text、原始D pool、initial模型、CPU CSR、PPLX supervision、RMS、BM25 .1＋semantic .9及input limits保留並SHA綁定。沒有sentinel、DEV或LOCKED_TEST inference。

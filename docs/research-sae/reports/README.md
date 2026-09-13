@@ -78,11 +78,14 @@ The [NG-0077 trusted-margin plan](ng0001-ng0099/ng0077-trusted-margin-retention-
 has a [completed CPU anchor and numerical review](ng0001-ng0099/ng0077-trusted-margin-preparation-review.zh.md):
 45,175 anchors retain all660 positive denominators, with complete trusted
 initial-top10 coverage in the existing pools. No new training run or qualified
-model is implied; the next gate is the [no-optimizer CUDA canary](ng0001-ng0099/ng0077-cuda-canary-protocol.zh.md).
+model is implied. The [no-optimizer CUDA canary](ng0001-ng0099/ng0077-cuda-canary-protocol.zh.md)
+stopped at its first document-cache value comparison, before loss/VJP or
+training. A [batch-context diagnosis](ng0001-ng0099/ng0077-batch-context-diagnostic.zh.md)
+preserves the failed gate and tests the changed-padding explanation separately.
 
 | Stage | Documents |
 | --- | ---: |
-| [NG0001-NG0099](ng0001-ng0099/) | 33 |
+| [NG0001-NG0099](ng0001-ng0099/) | 34 |
 | [M0100-M0199](m0100-m0199/) | 51 |
 | [M0200-M0299](m0200-m0299/) | 2 |
 | [M0300-M0399](m0300-m0399/) | 76 |
