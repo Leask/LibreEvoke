@@ -157,7 +157,9 @@ native total-cost win from U's 0.957938x doc NNZ / 0.350651x query-DF proxies.
 The next [NG75 design](research-sae/reports/ng0001-ng0099/ng0075-parameter-update-diagnosis-plan.zh.md)
 measures actual AdamW displacement against fixed TRAIN pair-margin Jacobians
 and finite changes, rather than treating raw score gradients as parameter
-causality. It is not launched or frozen for execution. Any retention control
+causality. Its CPU fixtures and identity-only preparation are complete; see
+the [execution status](research-sae/reports/ng0001-ng0099/ng0075-parameter-update-diagnosis-status.zh.md)
+for frozen manifests and actual CUDA canaries, not just design intent. Any retention control
 follows the diagnosis and remains a separately fixed, bounded comparison.
 
 ## Baseline and Scope

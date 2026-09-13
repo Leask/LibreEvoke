@@ -232,7 +232,11 @@ def terminate_group(process):
     return False
 
 
-def phase(args, name, stopped):
+def phase(args, name, stopped, *, cuda=None, limit_seconds=5400):
+    if type(limit_seconds) is not int or not 0 < limit_seconds <= 5400:
+        raise ValueError('phase timeout must not relax the existing maximum')
+    if cuda is not None and type(cuda) is not bool:
+        raise ValueError('explicit CUDA phase flag must be boolean')
     if stopped:
         raise ValueError('controller stopped before phase launch')
     if (psutil.virtual_memory().available <= 24 * 1024 ** 3
@@ -240,7 +244,7 @@ def phase(args, name, stopped):
         raise ValueError('insufficient host memory or artifact space')
     output = args.run / name
     output.mkdir(exist_ok=False)
-    cuda = name.startswith(('train-', 'encode-'))
+    cuda = name.startswith(('train-', 'encode-')) if cuda is None else cuda
     if cuda and gpu_state(args.gpu)[0] >= 100:
         raise ValueError('reserved GPU was occupied between phases; do not evict')
     env = {k: v for k, v in os.environ.items() if not k.startswith(
@@ -260,7 +264,7 @@ def phase(args, name, stopped):
         try:
             io.write(output / 'started.json', dict(
                 worker_pid=process.pid, controller_pid=os.getpid(), started_unix=time.time(),
-                physical_gpu=args.gpu if cuda else None, limit_seconds=5400))
+                physical_gpu=args.gpu if cuda else None, limit_seconds=limit_seconds))
             while process.poll() is None:
                 if stopped:
                     raise ValueError('controller stop requested')
@@ -270,8 +274,8 @@ def phase(args, name, stopped):
                     peak = max(peak, rss)
                 except psutil.NoSuchProcess:
                     rss = 0
-                if rss > 16 * 1024 ** 3 or time.monotonic() - started > 5400:
-                    raise ValueError('worker exceeded 16 GiB RSS or 5400 seconds')
+                if rss > 16 * 1024 ** 3 or time.monotonic() - started > limit_seconds:
+                    raise ValueError('worker exceeded RSS or phase time bound')
                 if (psutil.virtual_memory().available <= 24 * 1024 ** 3
                         or shutil.disk_usage(args.run).free <= 40 * 1024 ** 3):
                     raise ValueError('host memory or artifact space crossed safety floor')

@@ -1,6 +1,6 @@
 # NG-0075：從 Score 梯度到實際參數更新的診斷設計
 
-2026-09-13 UTC。**設計階段，未凍結執行 manifest、未啟動 GPU replay 或新訓練。**前置 [NG74](ng0074-uniform-control-review.zh.md) 的完整 mirror／獨立審核已通過；下一步實作和測試以下最小診斷。不是擴大未通過品質門檻的 pilot。
+2026-09-13 UTC。**診斷實作／預演階段，執行 manifest 和實際狀態另見 [本輪 status](ng0075-parameter-update-diagnosis-status.zh.md)；未因本方案啟動新科學模型訓練。**前置 [NG74](ng0074-uniform-control-review.zh.md) 的完整 mirror／獨立審核已通過。不是擴大未通過品質門檻的 pilot。
 
 ## 為什麼不是再換權重
 
@@ -39,6 +39,10 @@ query/document 共用 trunk 和 MLM head，因此同一 margin 的 Jacobian 可�
 5. 單張空閒 GPU，預計沿用 lambda2 via spark-1；啟動前再核對 occupancy。CPU4、RSS16GiB、GPU20GiB、host available24GiB、disk free40GiB，單 case1800秒。先一個 probe、再八個 probes 做 wall/RSS canary，包含載入、replay、Jacobian、核對和tracking關閉；若全 case 預測不能留出安全餘裕則停下，不縮小分母或放寬界線以過關。每個 case 最多128個 sentinel gold/rival pairs；準備若超出，先根據身份／數量修訂資源協議並重新凍結，不根據輸贏刪 pair。
 
 執行前仍需 small-model chain-rule／實際 optimizer displacement／no-update／tied-parameter／frozen-input／TRAIN-only fixtures。正式 source/config/probe manifest 和依賴 SHA 必須先入 Git/外部 catalog；每個 phase保留 exit、資源、owned group closure、ClearML actual-start/closed 和獨立 reviewer。預演通過不等於NG75科學診斷完成。
+
+實作入口為 `scripts/ng75_update_diagnosis.py`，數學量測為 `scripts/ng75_update_math.py`。預先固定 replay 的 score／loss／gradient／update norm 容忍度為 `rtol=2e-5, atol=2e-7`，重新計算的位移 L2 對本次 optimizer 記錄則為 `rtol=0, atol=1e-12`。雙路 Jacobian 逐參數之和與完整 derivative、雙路投影之和與直接投影，同樣採前述 `2e-5/2e-7` 容忍度；記錄最大絕對差和 relative L2，不以 tolerance 隱藏實際 residual。
+
+同一參數狀態的重複 forward 必須 bit-exact；margin 方向的數值底線預先固定為 `max(1e-7, 10 * no_update_error)`，不依結果調整。canary 的全 phase 估時為「自 worker 啟動至完成載入/replay 的時間 + 最慢已測 pair 時間 × 完整 pair 數 × 1.5 + 360 秒關閉／hash reserve」，必須小於1740秒，外層1800秒仍獨立執行。輸出同時保留 pair-weighted 和 query-balanced 的 mean change，防止多 gold 題的數量淹沒其他題；這仍不是 nDCG／Recall 指標。
 
 step1的D/U有共同初始化；step97的兩組各自累積了不同參數和optimizer history。後者是各自真實軌跡上的局部診斷，不是相同state下只替換weight的因果對照；不得把它的組間差值全歸因於當步weight。
 
