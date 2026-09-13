@@ -3,7 +3,7 @@
 Status: active model follow-up plan subordinate to the
 [Product Roadmap](product-roadmap.md), the current engineering planning authority.
 
-Updated: 2026-09-12
+Updated: 2026-09-13
 
 This document owns the detailed follow-up work removed from the Beta 1 model
 technical reports ([English](technical-report-ii42-model.md),
@@ -66,13 +66,13 @@ uniform multi-positive target mass reduces the original-positive label floor.
 These are lineage/optimization facts, not proven label errors. Prioritize
 trusted pair-level evidence and token visibility before arbitrary reweighting.
 
-The proposed next stage is
+The latest completed pilot is
 [NG71 global-boundary ranking](research-sae/reports/ng0001-ng0099/ng0071-global-boundary-ranking-plan.zh.md).
 It keeps the mature NG3 initialization and complete fixed hybrid scoring,
 separates corpus-witness coverage from a balanced rank-sensitive objective,
 and makes cost growth and all-positive boundary harm explicit scale gates.
-Its four-arm pilot, conditional breadth expansion and later constrained-cost
-branch are a research design, not completed training. The checked-in
+Its four-arm pilot has completed; conditional breadth expansion and the later
+constrained-cost branch remain unexecuted. The checked-in
 preparation configuration remains disabled. A separately frozen execution run
 may enable the unchanged science only after source/input and accepted preparation
 proofs verify; NG69's final independent review has passed. Do not modify the
@@ -95,15 +95,23 @@ observation/paired reviewer are implemented and locally tested. Actual scientifi
 execution remains distinct from these checks: require its phase receipts, not
 just a successful test suite. All eight training chunks must seal before any
 sentinel or exposed-DEV observation; locked test remains untouched.
-The frozen `pilot-v1` is running on lambda2. By22:09UTC, all four arms had
-completed192updates/768exposures each. Independent TRAIN-only review verified
-all eight sealed chunks, optimizer chains, actual exposure order, full logged
-loss/gradient replay, finite parameter updates and unchanged timing gates.
-The first observation started only after the last training exit. Full-corpus
-evaluation is now in progress; no terminal quality or cost conclusion exists.
-The preparation/execution report records hashes and bounds. B96/C96 tracking
-finalization added about five minutes each but closed without intervention;
-these wall times must not be confused with optimizer-loop performance.
+The frozen `pilot-v1` completed all 29 phases on lambda2 at 00:44 UTC on September 13.
+Each arm completed 192 updates / 768 exposures. The
+[final four-arm review](research-sae/reports/ng0001-ng0099/ng0071-final-pilot-review.zh.md)
+records full-background rankings, paired metrics, optimizer/loss audits and
+cost proxies. D-A exposed-DEV nDCG is +0.008494 (95% [0.004117, 0.012889]) and
+Recall +0.006994, but NQ nDCG -0.007544 violates the predeclared -0.005 domain
+floor. The pilot quality gate failed; do not proceed to P2 or drop that domain.
+D still trails dense by 0.045361 nDCG and 0.012668 Recall. Document NNZ is 0.9604x
+initialization and query-DF 0.3706x, not a native latency or total-cost result.
+Changing the loss alone hurt; the witness/objective interaction helped, while
+NQ TRAIN gains did not transfer to sentinel/DEV. Next, use only frozen TRAIN
+codes to separate query-side, document-side and interaction margin drift, with
+NG70 provenance and unchanged full-corpus scoring. Do not launch another
+training sweep before that diagnosis. Uniform-pair ablation remains necessary
+before attributing future gains to rank weights. Locked test is untouched.
+Tracking finalization sometimes added about five minutes and closed naturally;
+worker wall time must not be confused with optimizer-loop or serving latency.
 
 ## Baseline and Scope
 
