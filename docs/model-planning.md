@@ -120,6 +120,10 @@ It performs no model inference, optimizer updates, DEV or locked-test scoring;
 its counterfactual attribution is not a deployable mixed-version model or a
 causal training result. Runtime evidence must be recorded separately from this
 pre-execution protocol.
+The [NG72 execution record](research-sae/reports/ng0001-ng0099/ng0072-retention-diagnosis-review.zh.md)
+records the actual CPU-only start and passed cost canary on lambda2. It is still
+running; full closure, independent attribution review and output mirroring are
+pending. No further training or quality conclusion is authorized by that start.
 
 ## Baseline and Scope
 
