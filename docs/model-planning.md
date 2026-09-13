@@ -212,10 +212,17 @@ The fixed scientific choice remains lambda0 versuslambda1 withT1. The first
 12-query no-optimizer CUDA canary stopped on query1: document support was
 identical but558 values across34 documents exceeded the frozen tolerance.
 All34 had different dynamic padding from their original corpus-cache groups.
-The [batch-context diagnostic](research-sae/reports/ng0001-ng0099/ng0077-batch-context-diagnostic.zh.md)
-tests this association with the same model and original four-document groups,
-without relaxing the failed gate or authorizing training. No scientific
-training config is frozen; no sentinel anchors, weight sweep, native-cost
+The completed [batch-context diagnostic](research-sae/reports/ng0001-ng0099/ng0077-batch-context-diagnostic.zh.md)
+recovers bit-exact cache values for228 documents inoriginal corpus groups
+and bit-exact failed values for78 documents inpool groups. Bothcontexts match
+the original forward formula; parameters/RNG are unchanged. This identifies
+an invalid cross-context equivalence premise inthis canary, notthe historical
+NQ quality-regression cause. Bothunits'75files/1,211,947bytes and211dependencies
+are verified onMac/lambda2. The next separately frozen canary must compare
+same-context implementation parity and actual unchanged-D-pool score/noise/VJP
+as distinct contracts, preserving all numerical limits and CPU anchors. The
+old gate remains failed; no scientific training config is frozen or training
+authorized by this diagnostic. No sentinel anchors, weight sweep, native-cost
 win or held-out qualification is implied.
 
 ## Baseline and Scope

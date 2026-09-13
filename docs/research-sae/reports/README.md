@@ -80,8 +80,10 @@ has a [completed CPU anchor and numerical review](ng0001-ng0099/ng0077-trusted-m
 initial-top10 coverage in the existing pools. No new training run or qualified
 model is implied. The [no-optimizer CUDA canary](ng0001-ng0099/ng0077-cuda-canary-protocol.zh.md)
 stopped at its first document-cache value comparison, before loss/VJP or
-training. A [batch-context diagnosis](ng0001-ng0099/ng0077-batch-context-diagnostic.zh.md)
-preserves the failed gate and tests the changed-padding explanation separately.
+training. The completed [batch-context diagnosis](ng0001-ng0099/ng0077-batch-context-diagnostic.zh.md)
+recovers exact cached values inoriginal corpus batches and exact failed values
+incandidate-pool batches. It preserves the failed gate and requires a separately
+frozen, context-correct score/noise/VJP canary before any scientific training.
 
 | Stage | Documents |
 | --- | ---: |
