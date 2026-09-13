@@ -147,7 +147,7 @@ def projected_seconds(durations, total_steps):
 
 
 def train_chunk(base, config, output, arm, start, end, records, order,
-                queries, documents, task, previous=None):
+                queries, documents, task, previous=None, *, observer=None):
     """A sealed 96-update chunk with fresh query and document forwards."""
     if not config['training_enabled']:
         raise ValueError('scientific training remains disabled')
@@ -177,6 +177,8 @@ def train_chunk(base, config, output, arm, start, end, records, order,
         if initial_optimizer != prior['optimizer_fingerprint']:
             raise ValueError('predecessor optimizer moments disagree with receipt')
     durations, tokens, candidate_count = [], dict(query=0, document=0), 0
+    if observer is not None:
+        observer(start, encoder, optimizer, None)
     with (output / 'progress.jsonl').open('x') as stream:
         for step in range(start, end):
             tick = time.monotonic()
@@ -200,6 +202,8 @@ def train_chunk(base, config, output, arm, start, end, records, order,
                           reference_update=records[ids[0]]['reference_update'])
             stream.write(json.dumps(result, allow_nan=False) + '\n')
             stream.flush()
+            if observer is not None:
+                observer(step + 1, encoder, optimizer, result)
             if torch.cuda.max_memory_allocated() > 20 * 1024 ** 3:
                 raise ValueError('training exceeded GPU allocation limit')
             task.get_logger().report_scalar('training', 'loss',

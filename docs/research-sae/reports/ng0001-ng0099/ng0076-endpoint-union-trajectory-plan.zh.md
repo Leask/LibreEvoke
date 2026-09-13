@@ -36,6 +36,16 @@ CPU準備／獨立reduction另以RSS8GiB、host floor12GiB、disk40GiB、900秒�
 
 ## 決策界線
 
+### 執行實作
+
+[ng76_trajectory.py](../../../../scripts/ng76_trajectory.py) 以獨立 execution manifest 承接準備產物。[ng76_trajectory_observer.py](../../../../scripts/ng76_trajectory_observer.py) 使用原 `ng71_execution.train_chunk` 新增的 optional observer hook；預設 `None` 不改變既有訓練。原始 frozen NG71 source 不修改。只增加初始化後與每次原 update 完成後的觀察呼叫，不複製 loss／optimizer 迴圈，也不使用 monkeypatch 替換訓練。
+
+每個觀察點保存 sparse codes、固定池分數、model／完整 optimizer state／梯度／training mode／requires-grad／Python、NumPy、Torch RNG 的前後一致指紋。step0 或段首觀察後先估算整段觀察與歷史訓練時間；首16步及後續觀察以實際最慢 update／observation 重估，包含360秒收尾保留。段末保存並 reload 實際 replay checkpoint+moments，再對原 D96／D192 全狀態核對；96邊界另驗 codes 和分數一致。失敗前的原始 update trace 先落盤，避免觀察器中止時丟失現場。
+
+這些是觀測隔離和 replay 一致性的檢查，不是數值誤差必然不會發生的承諾；任何不符仍保留獨立 attempt。新實作不得因舊訓練函數保留自己的較長 canary 而放寬外層每段1800秒或觀察器1740秒預測門檻。
+
+### 科學決策
+
 - 若正確相對次序在特定階段持續流失，再考慮獨立凍結的D versus D+trusted baseline-margin retention。anchor從允許參訓的TRAIN另選，不從sentinel挑loss；兩組匹配資料與計算曝光，不能把更多監督的收益混作retention效果。
 - 若主要是新競爭者滲入／固定witness陳舊而不是既有對比持續受壓，優先修監督候選覆蓋；若觀察不足則明確補足範圍。不要因本輪可測線性就直接安裝PCGrad，或因沒有看到單步crossing就否定長程干擾。
 - 後續品質仍以完整BM25+semantic、三域最低線、全部正例、未曝光holdout和native total cost為準。NG75／76均不是已超越dense的新模型，沒有新retention係數得到效果認定。
