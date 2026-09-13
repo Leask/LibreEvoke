@@ -13,6 +13,19 @@
 
 ## 當前界線
 
-本次狀態尚是實作／CPU預演完成，**不是科學結果、不是實際 CUDA replay 已通過**。正式 manifest SHA、source commit、remote canary 和獨立 reviewer 結果在產生後補記。本地只讀身份準備沒有挑選 final D/U 表現，也沒有改寫既有凍結目錄。
+04:34 UTC，正式 run `NG-0075/actual-displacement-v1` 已在 lambda2 GPU0 啟動，tmux `ii42_ng75_actual_displacement_v1`。GPU1當時有其他工作，本輪未占用或干預它；啟動前GPU0為1MiB/0%，主機可用111.76GiB、磁碟可用712.55GiB。
+
+- source commit：`66d2ad663488cf385f5d9617ebc1332c19ae9301`。
+- manifest：`93087ed7480f320b762d296f9f1e36cf7fa891546cab8b36a6181c14f87aa822`，407項依賴、27項source/payload；本機和遠端SHA核對通過。
+- 本地 CPU-only 準備正常退出，16.59秒／peak RSS590,544,896 bytes，owned process group已關閉。其專用限制為CPU4／RSS8GiB／host floor12GiB／disk floor40GiB／900秒，沒有降低遠端實際模型phase的安全限制。
+- 另從既有 initial ranking／全部 gold labels 重算 pair身份和標量 BM25 dot，全部吻合，最大lexical margin差`2.22e-16`。input audit SHA：`3cdee3581b2205adadef486517b2fc26697fcb30e1fa966c77867a0c4fefbfad`。
+- 28個凍結檔案（2,720,644 bytes）rsync退出0，沒有刪除；遠端NG75 CPU fixtures再跑16 passed（6.61秒）。這只是初始輸入同步，不是終端結果備份已完成。
+- 第一個D1實際更新已核對原始trace：gradient norm`2.08439040184021`、實際update L2`0.02021542711196222`。初始化SHA和既有NG3完全一致，更新後另記SHA；不宣稱舊紀錄曾保存該步的完整參數SHA。
+- D1的102個probes已輸出，forward重複bit-exact，雙路Jacobian核對通過，最大chain absolute差`4.47e-7`、relative L2`2.83e-8`；GPU allocated peak2,320,772,608 bytes。數值驗證是按預定absolute+relative容忍度，不是只拿absolute差和atol比較。
+- 第1/8 pair canary均通過，whole-phase保守估時438.85秒，含52.14秒setup、1.5倍最慢pair時間外推與360秒closure/hash預留。pair計算約16秒，不能用這16秒代替完整phase時間。
+
+**D1的results已寫出，但此快照尚未產生完整phase seal，ClearML關閉／terminal process狀態仍待核對；其餘三個case和終端review未完成。** 尚不報告跨題干擾的科學結論，不以單個case的局部margin取代終端四case比較。完整流程預計25–35分鐘，輪詢改為10分鐘；獨立資源guard維持0.5秒，健康工作不重啟。
+
+本地只讀身份準備沒有挑選 final D/U 表現，也沒有改寫既有凍結目錄。完成後還需全部exit/seal/SHA核對、Mac完整mirror與獨立terminal reduction，才可稱本輪診斷完成。ClearML為真實啟動的offline task，並未聲稱已同步線上server。
 
 若 canary 或 replay 不符預註冊界線，保存 attempt 並分析原因，不縮小分母、不調大 timeout、不自動重試同一目錄。即使本輪所有診斷完成，也不能把局部 margin 變化宣稱為全庫 Recall/nDCG 或192步最終回退的因果比例。
