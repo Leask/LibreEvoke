@@ -82,12 +82,13 @@ model is implied. The [no-optimizer CUDA canary](ng0001-ng0099/ng0077-cuda-canar
 stopped at its first document-cache value comparison, before loss/VJP or
 training. The completed [batch-context diagnosis](ng0001-ng0099/ng0077-batch-context-diagnostic.zh.md)
 recovers exact cached values inoriginal corpus batches and exact failed values
-incandidate-pool batches. It preserves the failed gate and requires a separately
-frozen, context-correct score/noise/VJP canary before any scientific training.
+incandidate-pool batches. It preserves the failed gate; the separately frozen
+[context-correct score/noise/VJP canary](ng0001-ng0099/ng0077-context-qualified-canary.zh.md)
+is required before any scientific training.
 
 | Stage | Documents |
 | --- | ---: |
-| [NG0001-NG0099](ng0001-ng0099/) | 34 |
+| [NG0001-NG0099](ng0001-ng0099/) | 35 |
 | [M0100-M0199](m0100-m0199/) | 51 |
 | [M0200-M0299](m0200-m0299/) | 2 |
 | [M0300-M0399](m0300-m0399/) | 76 |

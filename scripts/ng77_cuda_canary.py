@@ -31,6 +31,35 @@ PARITY = dict(rtol=2e-5, atol=2e-7, exact_support=True,
               keep_noise_relative_to_D_max=.001, vjp_relative_l2_max=1e-5,
               lipschitz_roundoff_atol=1e-12)
 DOMAINS = ('fever', 'hotpotqa', 'nq')
+CONTEXT_PROTOCOL = 'NG77_context_qualified_cuda_canary_v2'
+CONTEXT_RUN = 'NG-0077/batch-context-diagnostic-v1'
+CONTEXT_COMPLETE = 'acaf688396078a64519f3f1a4f5949c98309231607a3d799a1e785c5930963bb'
+CONTEXT_INPUTS = 'be201ffa3ae5d7a6c6694bdd734a1b4580fd32414645ba0671b3322afb999237'
+
+
+def corpus_groups(pool, total=233009):
+    require(pool and len(pool) == len(set(pool))
+            and all(type(i) is int and 0 <= i < total for i in pool), 'invalid context pool')
+    return [list(range(start, min(start + 4, total)))
+            for start in sorted({i // 4 * 4 for i in pool})]
+
+
+def accepted_context(base):
+    root = base / CONTEXT_RUN
+    require(io.sha(root / 'inputs.json') == CONTEXT_INPUTS
+            and io.sha(root / 'context/complete.json') == CONTEXT_COMPLETE,
+            'context diagnosis identity changed')
+    manifest = execution.read(root / 'inputs.json')
+    verify_files(base, manifest['dependencies'])
+    verify_files(root, manifest['source'])
+    result = execution.sealed(root / 'context')
+    require(result['model_and_rng_unchanged'] and result['old_formula_bit_exact_in_each_context']
+            and result['original_canary_still_failed'] and not result['training_authorized']
+            and all(result['audits'][k]['parity']['passed']
+                    and result['audits'][k]['parity']['max_abs_error'] == 0
+                    for k in ('corpus_vs_cache', 'pool_vs_failed')), 'context diagnosis not qualified')
+    return dict(manifest['dependencies']) | {
+        str(p.relative_to(base)): io.sha(p) for p in root.rglob('*') if p.is_file()}
 
 
 def select_canary(selection, order, records):
@@ -51,7 +80,7 @@ def select_canary(selection, order, records):
 
 def verify(base, run):
     m = execution.read(run / 'inputs.json')
-    require(m['protocol'] == 'NG77_no_optimizer_cuda_canary_v1'
+    require(m['protocol'] in ('NG77_no_optimizer_cuda_canary_v1', CONTEXT_PROTOCOL)
             and m['phases'] == ['canary'] and m['optimizer_updates'] == 0
             and m['training_enabled'] is False and m['parity'] == PARITY
             and m['locked_test_access'] is False, 'canary protocol changed')
@@ -62,6 +91,12 @@ def verify(base, run):
     selection = execution.read(base / 'NG-0071/pilot-v1/selection.json')
     order = execution.read(base / 'NG-0071/pilot-v1/training-order.json')
     require(m['query_ids'] == select_canary(selection, order, records), 'canary identities changed')
+    if m['protocol'] == CONTEXT_PROTOCOL:
+        require(m['corpus_contexts'] == {q: corpus_groups(records[q]['pool']) for q in m['query_ids']}
+                and m['comparison_contract'] == 'same_context_cache_and_actual_pool_score_noise_vjp',
+                'context comparison or corpus group identity changed')
+        require(m['dependencies'].get(f'{CONTEXT_RUN}/context/complete.json') == CONTEXT_COMPLETE,
+                'missing accepted context proof')
     config = execution.read(run / 'config.json')
     expected = dict(execution.read(base / 'NG-0071/pilot-v1/config.json'), training_enabled=False)
     require(config == expected, 'base, optimizer or calibration changed')
@@ -71,7 +106,8 @@ def verify(base, run):
 def freeze(base, run):
     parent = base / PARENT
     require(io.sha(parent / 'inputs.json') == PARENT_SHA, 'wrong CPU preparation')
-    dependencies = dict(execution.read(parent / 'inputs.json')['dependencies'])
+    dependencies = accepted_context(base)
+    dependencies.update(execution.read(parent / 'inputs.json')['dependencies'])
     for name, digest in (('preparation-v1-procedure-v1', PROCEDURE_SHA),
                          ('preparation-v1-review-v1', REVIEW_SHA)):
         path = base / 'NG-0077' / name
@@ -100,12 +136,16 @@ def freeze(base, run):
         shutil.copy2(path, run / path.name)
     plan = source.parent / 'docs/research-sae/reports/ng0001-ng0099/ng0077-cuda-canary-protocol.zh.md'
     shutil.copy2(plan, run / plan.name)
+    context_plan = plan.with_name('ng0077-context-qualified-canary.zh.md')
+    shutil.copy2(context_plan, run / context_plan.name)
     io.write(run / 'config.json', dict(execution.read(base / 'NG-0071/pilot-v1/config.json'), training_enabled=False))
-    io.write(run / 'inputs.json', dict(protocol='NG77_no_optimizer_cuda_canary_v1',
+    io.write(run / 'inputs.json', dict(protocol=CONTEXT_PROTOCOL,
         dependencies=dependencies, source={p.name: io.sha(p) for p in run.iterdir() if p.is_file()},
         phases=['canary'], query_ids=ids, optimizer_updates=0, training_enabled=False,
         locked_test_access=False, parity=PARITY, synthetic_vjp_fixture='first anchor of first query per domain',
         synthetic_fixture_documents=2, synthetic_fixture_margin_increase=1.,
+        corpus_contexts={q: corpus_groups(records[q]['pool']) for q in ids},
+        comparison_contract='same_context_cache_and_actual_pool_score_noise_vjp',
         maximum_wall_seconds=1800, maximum_gpu_gib=20, maximum_tree_rss_gib=16))
     verify(base, run)
     print('NG77_CANARY_FROZEN', io.sha(run / 'inputs.json'), flush=True)
@@ -129,6 +169,41 @@ def code_parity(actual, expected):
             actual=float(actual[r, c]), expected=float(expected[r, c])) for r, c in zip(rows[:32], columns[:32])]
         details['total_support_differences'] = len(rows)
     return details
+
+
+def legacy_documents(encoder, texts):
+    """Original NG59 formula in the unchanged candidate microbatch context."""
+    tokens = encoder.tokenizer(texts, truncation=True, padding=True,
+                               max_length=256, return_tensors='pt').to(encoder.device)
+    hidden = encoder.model.base_model(**tokens).last_hidden_state
+    values = encoder.model.lm_head(hidden).relu().log1p()
+    return values.masked_fill(~tokens['attention_mask'].bool()[..., None], 0).amax(1)
+
+
+def context_controls(encoder, documents, pool, groups, actual, expected, output, index):
+    import torch
+
+    require(groups == corpus_groups(pool), 'wrong cache batch context')
+    with torch.no_grad():
+        legacy = torch.cat([legacy_documents(encoder, [documents[j]['text'] for j in pool[s:s + 4]])
+                            for s in range(0, len(pool), 4)])
+    exact = torch.equal(actual, legacy)
+    io.write(output / f'formula-{index:02d}.json', dict(pool=pool, bit_exact=exact))
+    require(exact, 'actual candidate-pool formula differs from original D')
+    ids, parts = [], []
+    with torch.no_grad():
+        for group in groups:
+            values = encoder.encode([documents[j]['text'] for j in group], 'document')
+            ids.extend(group)
+            parts.append(sparse.csr_matrix(values.cpu().numpy()))
+    matrix = sparse.vstack(parts, format='csr')
+    sparse.save_npz(output / f'corpus-documents-{index:02d}.npz', matrix)
+    io.write(output / f'corpus-ids-{index:02d}.json', ids)
+    # All companions participate in identity parity, but never the loss pool.
+    parity = code_parity(matrix, expected[ids])
+    return dict(document=parity, pool_formula_bit_exact=True,
+                cache_context_documents=len(ids), actual_training_pool_unchanged=True,
+                cross_context_diagnostic=code_parity(sparse.csr_matrix(actual.cpu().numpy()), expected[pool]))
 
 
 def score_noise(scores, baseline, pairs, anchors):
@@ -234,6 +309,9 @@ def canary(base, run):
     records = {r['query_id']: r for r in pipeline.rows(base / 'NG-0071/pilot-step0-v1/witnesses.jsonl')}
     anchors = execution.read(base / PARENT / 'audit/anchors.json')
     needed = {d for q in m['query_ids'] for d in records[q]['pool']}
+    context_qualified = m['protocol'] == CONTEXT_PROTOCOL
+    if context_qualified:
+        needed.update(j for groups in m['corpus_contexts'].values() for group in groups for j in group)
     documents = {}
     with (base / 'NG-0067/data/documents.jsonl').open() as stream:
         for index, line in enumerate(stream):
@@ -263,6 +341,9 @@ def canary(base, run):
             sparse.save_npz(output / f'documents-{i:02d}.npz', da)
             parity = dict(query_id=identity, domain=r['domain'], pool=r['pool'],
                           query=code_parity(qa, expected_q[i]), document=code_parity(da, expected_d[r['pool']]))
+            if context_qualified:
+                parity.update(context_controls(encoder, documents, r['pool'], m['corpus_contexts'][identity],
+                                               d, expected_d, output, i))
             io.write(output / f'parity-{i:02d}.json', parity)
             require(parity['query']['passed'] and parity['document']['passed'], 'cached code/support parity failed')
             row = score_noise(scores, r['hybrid_scores'], original.prepare_pairs(r, config['ranking']), anchors[identity])
@@ -299,6 +380,7 @@ def canary(base, run):
         initial_keep_to_D_ratio=K / D, max_score_error=max(r['max_score_error'] for r in results),
         vjp=vjp, model_and_rng_unchanged=True, body_seconds=time.monotonic() - started,
         peak_gpu_allocated_bytes=torch.cuda.max_memory_allocated(), training_enabled=False,
+        context_qualified_comparison=context_qualified, original_failed_attempt_relabelled=False,
         locked_test_scored=False, quality_evaluation=False,
         runtime=dict(torch=torch.__version__, numpy=np.__version__, transformers=transformers.__version__,
                      gpu=torch.cuda.get_device_name(), tf32=False))
