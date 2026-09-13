@@ -34,3 +34,13 @@
 ## 時間與限制
 
 舊96步程序354.84秒、全庫編碼662.93秒僅作起點。這次CUDA無更新body24.74秒，但完整phase373.40秒，其中ClearML repository自動偵測出現超時警告後仍正常offline closure；此tracking開銷必須納入預估，不能只看GPU計算。先估兩臂training與closure約15–25分鐘，完整endpoint、mirror及audit約60–90分鐘，隨實際phase估時修正輪詢。沒有可宣稱的新模型品質提升。
+
+## 09:31 UTC：已開始真實配對訓練
+
+程式／協議commit `f60d7a91ad35e4fa79187ab49b457fd4e7c82a95`；新inputs SHA `16f9bf709176a88d46627ea56e24466820430d352a1008d080b488ab65691e97`，365 dependencies／25 source entries，全部在Mac及lambda2驗證。主工作樹相關NG70–77／文檔測試513 passed；遠端只用新frozen sources的35個fixtures全部通過。沒有push或production部署。
+
+lambda2 GPU0的`train-Z-96`於09:29 UTC啟動。09:31快照已有33/96次真實更新；每次VJP replay及lambda0 components檢查通過。第1／24次估時636.63／689.03秒，低於新1800秒phase對應的1500秒預估門檻；最新一次update L2為0.00776435、gradient norm0.433761、2.862秒。GPU0為2,584MiB／85%，worker RSS2,127,507,456 bytes；GPU1／2同事工作未動。這是資源及執行進度，不是模型品質結論。
+
+controller PID3492304，Z worker PID3492321，tmux `ii42_ng77_matched_96_v1`。actual-start ClearML `offline-514cfebdd6e946be9807c4e9f328b6e8`目前仍開啟；Z尚未closure，K依序等待，兩臂都沒有新終端品質評估。控制器健康，不重啟。凍結manifest的`actual_training_started=false`表示凍結時的狀態，後續真實狀態以`started.json`／`progress.jsonl`／`exit.json`為準，不修改immutable inputs。
+
+原始資料單元：Mac `development/research/NG-0077/matched-retention-96-v1`，lambda2 `/home/huoju/leask/research/NG-0077/matched-retention-96-v1`。完成後仍需兩臂closure、完整mirror及實際loss／gradient／曝光審核，再以已凍結的768題身份和gates建下一個endpoint執行單元，不能把此啟動紀錄當成研究完成。
