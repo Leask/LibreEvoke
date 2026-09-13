@@ -132,6 +132,17 @@ and supervision coverage before selecting a minimal one-sided margin-retention
 control, with a uniform-pair ablation. No new model is qualified or deployed;
 the diagnostic mixed codes are not a deployment policy.
 
+The [NG73 actual-gradient replay](research-sae/reports/ng0001-ng0099/ng0073-gradient-replay-review.zh.md)
+is now complete. In NQ pilot lost pairs, only 4 of 238 exposures directly
+requested margin shrink, versus 143 expansion, 61 ineligible and 30 absent;
+shrink contributes only 0.00915% of supervised absolute pair-derivative mass.
+This does not explain untrained sentinel drift or establish parameter-level
+causality. Do not install a one-sided soft-target floor as the presumed fix.
+The next controlled test is the previously required uniform-pair ablation:
+same mature base, witness snapshots, teacher targets/confidence, positive
+balancing, 384 TRAIN queries and 192 updates, changing only rank weights to 1.
+Keep the failed NQ floor, untouched locked test and actual-total-cost goal.
+
 ## Baseline and Scope
 
 The current package binds P2.2 ABI-v2 through
