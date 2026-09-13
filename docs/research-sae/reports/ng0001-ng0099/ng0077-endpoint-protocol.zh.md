@@ -65,3 +65,11 @@ python -B "$RUN/ng77_endpoints.py" supervise --research-root "$RESEARCH_ROOT" --
 新`train-endpoints-v1` inputs SHA `46fed531851ee1b9d7a49f7ef9ed32436aec1e55fe52d293e4d7759cdc1400d7`，460 dependencies／31 source entries，Mac及lambda2驗證通過。相關NG70–77與architecture／navigation／published-model文檔回歸544 passed（3.29秒），remote凍結sources的39個fixtures通過（7.79秒）；不是新增PostgreSQL產品回歸。代碼只本地提交，沒有push或production變更。
 
 啟動前舊controller及Z／K worker均已不存在，GPU0為1MiB／0%，host available121,483,956,224bytes、disk free756,796,506,112bytes。新tmux `ii42_ng77_train_endpoints_v1`的controller PID3498598於10:08:46 UTC啟動，第一phase是CPU `audit-training`，worker PID3498644。10:09快照仍在input核對，尚未有ClearML-start／exit，也尚未進入encoding或新品質計算；程序存活，不重啟。下一個需觀察的證據是actual-loss audit成功封存，然後768題新query及全庫K編碼／排名。
+
+## 10:12 UTC：實際訓練算術審核通過
+
+`audit-training`已於10:11 UTC成功退出並封存：135.134秒，peak RSS1,056,993,280bytes，exit0／error=null／owned group closed；actual-start ClearML `offline-512c6babe8634d3e8c753f51fd76ad56`正常關閉。两臂全部768個真實exposures的score gradients與独立reference通過：Z最大誤差1.22525e-8，K為9.53593e-9；keep scalar與Decimal最大誤差分別1.32273e-17／1.38778e-17。全部positive／順序／曝光／重載與closure checks通過；Z完整parameter及optimizer fingerprint和歷史D96相同。
+
+這只能說明本輪真的按已凍結的D＋keep objective執行。Z／K的mean keep loss為0.000328012／0.000308749，mean keep score-gradient L1為0.00322935／0.00311423，mean D L1為0.121793／0.122022；不同訓練trajectory上的平均值不是獨立品質A/B，也不是調lambda的許可。
+
+控制器已進入`encode-Z-96`（GPU0，worker3498892，ClearML `offline-72359407191443a38b251a9f72f49637`），新768題query的canary預估9.88秒且通過。仍未有任何新品質排名結果；後續保持原K全庫編碼與五模型完整TRAIN endpoint，不在看到training scalar後變更gates。
