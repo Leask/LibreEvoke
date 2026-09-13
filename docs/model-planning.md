@@ -199,10 +199,19 @@ and document outputs already exist. The13-point historical trajectory is
 still incomplete; this independent midpoint diagnosis is a smaller route
 to the scientific question. The next [NG77 preparation plan](research-sae/reports/ng0001-ng0099/ng0077-trusted-margin-retention-plan.zh.md)
 tests one-sided trusted baseline-margin retention fromstep0 on the same mature
-base. First audit TRAIN-only anchor provenance/head/cutoff coverage and stable
-loss/gradient math, then freeze one matched control/intervention. No new
-training config is frozen or job launched yet; no weight sweep, sentinel
-anchors, native-cost win or held-out qualification is implied.
+base. Its [completed CPU preparation and independent review](research-sae/reports/ng0001-ng0099/ng0077-trusted-margin-preparation-review.zh.md)
+verify 45,175 trusted anchors across all384 pilot queries/660 positives. All
+trusted initial top10 comparisons already occur in D's forward pools;
+rank11–100 coverage is only37–42%, and future outside-pool rivals remain a
+limitation. Thus the first intervention can leave pools/data unchanged.
+Original D directly shrinks892 trusted NQ margins atinitial score level,
+including40 top10-rival pairs; this is not actual-update causal attribution.
+Stable one-sided loss, lambda0 FP32 parity and independent scalar audit pass;
+the full32-file/72,828,023-byte preparation is verified onMac andlambda2.
+The next fixed choice is lambda0 versuslambda1 withT1, first requiring a
+12-query no-optimizer CUDA canary. No training config is frozen or newGPU job
+launched yet; no sentinel anchors, weight sweep, native-cost win or held-out
+qualification is implied.
 
 ## Baseline and Scope
 

@@ -75,11 +75,14 @@ qualifies local displacement measurements but identifies missing rival coverage.
 uses original checkpoints/cached documents and independent full-corpus ranking
 to locate early NQ front-rank loss despite perfect Recall@100 on8 TRAIN queries.
 The [NG-0077 trusted-margin plan](ng0001-ng0099/ng0077-trusted-margin-retention-plan.zh.md)
-is the next preparation protocol, not a launched training run or qualified model.
+has a [completed CPU anchor and numerical review](ng0001-ng0099/ng0077-trusted-margin-preparation-review.zh.md):
+45,175 anchors retain all660 positive denominators, with complete trusted
+initial-top10 coverage in the existing pools. No new training run or qualified
+model is implied; the next gate is the no-optimizer CUDA canary.
 
 | Stage | Documents |
 | --- | ---: |
-| [NG0001-NG0099](ng0001-ng0099/) | 31 |
+| [NG0001-NG0099](ng0001-ng0099/) | 32 |
 | [M0100-M0199](m0100-m0199/) | 51 |
 | [M0200-M0299](m0200-m0299/) | 2 |
 | [M0300-M0399](m0300-m0399/) | 76 |
