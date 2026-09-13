@@ -166,8 +166,12 @@ interpret this as either solved interference or evidence to sweep retention
 weights. The next [NG76 protocol](research-sae/reports/ng0001-ng0099/ng0076-endpoint-union-trajectory-plan.zh.md)
 keeps the cohort, includes both complete endpoint top100 sets and all gold,
 and plans bounded observation of the original D trajectory. Intermediate
-union ranks are not full-corpus quality. Any retention control follows that
-evidence and remains a separately fixed, bounded comparison.
+union ranks are not full-corpus quality. Its [preparation status](research-sae/reports/ng0001-ng0099/ng0076-endpoint-union-trajectory-status.zh.md)
+now records verified endpoint top100/gold-cutoff parity for 24 queries,
+2,974 unique documents and 5,226 gold/rival pairs. The historical GPU replay
+is not implemented or launched yet; implement and test the read-only observer
+before creating a separate execution manifest. Any retention control follows
+that evidence and remains a separately fixed, bounded comparison.
 
 ## Baseline and Scope
 
