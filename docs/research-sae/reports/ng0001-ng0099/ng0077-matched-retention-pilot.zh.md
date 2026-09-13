@@ -44,3 +44,9 @@ lambda2 GPU0的`train-Z-96`於09:29 UTC啟動。09:31快照已有33/96次真實�
 controller PID3492304，Z worker PID3492321，tmux `ii42_ng77_matched_96_v1`。actual-start ClearML `offline-514cfebdd6e946be9807c4e9f328b6e8`目前仍開啟；Z尚未closure，K依序等待，兩臂都沒有新終端品質評估。控制器健康，不重啟。凍結manifest的`actual_training_started=false`表示凍結時的狀態，後續真實狀態以`started.json`／`progress.jsonl`／`exit.json`為準，不修改immutable inputs。
 
 原始資料單元：Mac `development/research/NG-0077/matched-retention-96-v1`，lambda2 `/home/huoju/leask/research/NG-0077/matched-retention-96-v1`。完成後仍需兩臂closure、完整mirror及實際loss／gradient／曝光審核，再以已凍結的768題身份和gates建下一個endpoint執行單元，不能把此啟動紀錄當成研究完成。
+
+## 09:41 UTC：兩臂訓練完成
+
+Z、K均完成96/96次更新，controller狀態`all_phases_complete`。每臂384題、6,314 query tokens、3,953,027 document tokens、30,493候選文件曝光完全一致。Z／K phase為361.056／362.066秒，峰值tree RSS為3,045,031,936／3,063,808,000bytes；最大GPU allocation兩臂均1,896,107,008bytes。兩phaseexit0／error=null／owned group closed，兩個ClearML offline task已closed（K：`offline-2fcce9232f694185a220988199788928`）。
+
+Z終端parameter SHA與歷史D96相同；K已產生不同parameter SHA。這是控制一致性和真實訓練完成，不是排序提升。後續使用[獨立TRAIN endpoint協議](ng0077-endpoint-protocol.zh.md)完成全量訓練receipt審核、768題終端觀測、全庫排名、可信關係transfer及成本proxy驗證，不啟動192步或DEV。

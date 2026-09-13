@@ -8,6 +8,7 @@ import gc
 from collections import Counter
 import hashlib
 import json
+import shutil
 import time
 
 import numpy as np
@@ -282,9 +283,12 @@ def encode_reference(base, config, output, checkpoint_phase, queries, documents)
     return dict(result, reference_update=96, reference_arm='A', new_dev_inference=False)
 
 
-def encode_checkpoint(base, config, output, checkpoint_phase, queries, documents):
+def encode_checkpoint(base, config, output, checkpoint_phase, queries, documents,
+                      *, document_cache=None, stage_limit_seconds=5400):
     """Encode an approved surface; the controller enforces terminal barriers."""
     prior = sealed(checkpoint_phase)
+    if type(stage_limit_seconds) is not int or not 600 < stage_limit_seconds <= 5400:
+        raise ValueError('encoding stage budget must not relax existing bounds')
     if (prior['arm'] not in config['arms'] or prior['cumulative_steps'] not in (96, 192)
             or len(documents) != config['pilot']['corpus_documents']
             or len({q['query_id'] for q in queries}) != len(queries)
@@ -292,12 +296,25 @@ def encode_checkpoint(base, config, output, checkpoint_phase, queries, documents
         raise ValueError('unapproved checkpoint or query surface')
     if prior['cumulative_steps'] == 96 and any(q['split'] != 'TRAIN' for q in queries):
         raise ValueError('intermediate checkpoint may only encode TRAIN')
+    cached = None
+    if document_cache is not None:
+        cached = sealed(document_cache)
+        if (cached['model_sha256'] != prior['model_sha256']
+                or cached['counts']['document']['rows'] != len(documents)):
+            raise ValueError('document cache does not match checkpoint or corpus')
     encoder = training.Encoder(base, config, device='cuda',
                                checkpoint=checkpoint_phase / 'checkpoint')
     if training.parameter_hash(encoder.model) != prior['model_sha256']:
         raise ValueError('reference checkpoint state changed')
     counts = {}
     for role, rows, key in (('document', documents, 'text'), ('query', queries, 'query')):
+        if role == 'document' and cached is not None:
+            # The caller additionally pins corpus/tokenizer/source provenance.
+            shutil.copyfile(document_cache / 'document.npz', output / 'document.npz')
+            if io.sha(output / 'document.npz') != io.sha(document_cache / 'document.npz'):
+                raise ValueError('cached document copy changed')
+            counts[role] = dict(cached['counts'][role])
+            continue
         parts, tick = [], time.monotonic()
         batch = 96 if role == 'document' else 8
         for start in range(0, len(rows), batch):
@@ -309,8 +326,8 @@ def encode_checkpoint(base, config, output, checkpoint_phase, queries, documents
             if start == batch * 7:
                 prediction = (time.monotonic() - tick) * len(rows) / (batch * 8) * 1.5
                 io.write(output / (role + '-canary.json'), dict(
-                    passed=prediction < 4800, predicted_seconds=prediction))
-                if prediction >= 4800:
+                    passed=prediction < stage_limit_seconds - 600, predicted_seconds=prediction))
+                if prediction >= stage_limit_seconds - 600:
                     raise ValueError('reference encoding canary exceeds stage budget')
             if start % (batch * 32) == 0:
                 print('NG71_REFERENCE', role, min(start + batch, len(rows)),
@@ -332,5 +349,7 @@ def encode_checkpoint(base, config, output, checkpoint_phase, queries, documents
     return dict(arm=prior['arm'], update=prior['cumulative_steps'],
                 model_sha256=prior['model_sha256'], counts=counts,
                 checkpoint_complete_sha256=io.sha(checkpoint_phase / 'complete.json'),
+                reused_document_complete_sha256=(io.sha(document_cache / 'complete.json')
+                                                  if document_cache is not None else None),
                 locked_test_access=False,
                 peak_gpu_allocated_bytes=torch.cuda.max_memory_allocated())

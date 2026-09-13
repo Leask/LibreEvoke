@@ -96,9 +96,12 @@ def sparse_counts(query, document, queries):
 
 
 def rank(base, config, run, output, model, *, training_phases=None,
-         witness_source=None, train_only=False):
+         witness_source=None, train_only=False, training_run=None,
+         stage_limit_seconds=5400):
     # Cached DEV also waits for the caller's fixed terminal barrier (NG71: four arms).
-    training_closed(run, training_phases)
+    training_closed(run if training_run is None else training_run, training_phases)
+    if type(stage_limit_seconds) is not int or not 300 < stage_limit_seconds <= 5400:
+        raise ValueError('ranking stage budget must not relax existing bounds')
     if type(train_only) is not bool:
         raise ValueError('TRAIN-only observation flag must be boolean')
     terminal = train_only or not model.endswith('-96')
@@ -173,8 +176,8 @@ def rank(base, config, run, output, model, *, training_phases=None,
             if number == 15:
                 prediction = (time.monotonic() - started) * len(queries) / 16 * 1.5
                 io.write(output / 'canary.json', dict(
-                    passed=prediction < 5100, predicted_seconds=prediction))
-                if prediction >= 5100:
+                    passed=prediction < stage_limit_seconds - 300, predicted_seconds=prediction))
+                if prediction >= stage_limit_seconds - 300:
                     raise ValueError('full-background ranking exceeds stage budget')
     return dict(model=model, queries=len(queries), counts=counts,
                 max_independent_score_error=max(errors),

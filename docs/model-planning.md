@@ -236,6 +236,14 @@ No GPU observer, sentinel anchors, weight sweep, automatic192/DEV, native-cost
 win or held-out qualification is implied. ClearML auto repository detection
 added substantial closure overhead: canary body24.74s versus phase373.40s;
 budget and polling must follow full phase time, not only model forwards.
+Both96-update training arms have now closed in361.06/362.07seconds, with
+identical query/token/document exposure counts. Z recovers the historicalD96
+parameter hash; K produces a different model. The
+[separate endpoint protocol](research-sae/reports/ng0001-ng0099/ng0077-endpoint-protocol.zh.md)
+adds independent Decimal/NumPy actual-loss review before fresh768-query,
+full233,009-document ranking. Identical Z document cache may be reused only
+with complete pinned provenance; no old384-query endpoint cache is reused.
+There is not yet a new ranking-quality or native-cost result.
 
 ## Baseline and Scope
 

@@ -89,10 +89,14 @@ receipts and an independent CPU raw-code/score review. The next
 [matched96-update study](ng0001-ng0099/ng0077-matched-retention-pilot.zh.md)
 fixes lambda0/1 and a768-query TRAIN-only endpoint before outcomes; its first
 execution stage is training-only, not a new quality or native-cost result.
+Both training arms have now closed. The separate
+[TRAIN-only endpoint protocol](ng0001-ng0099/ng0077-endpoint-protocol.zh.md)
+requires full mirrored training evidence, independent actual-loss/gradient
+review, fresh768-query encodings and unchanged full-corpus quality gates.
 
 | Stage | Documents |
 | --- | ---: |
-| [NG0001-NG0099](ng0001-ng0099/) | 36 |
+| [NG0001-NG0099](ng0001-ng0099/) | 37 |
 | [M0100-M0199](m0100-m0199/) | 51 |
 | [M0200-M0299](m0200-m0299/) | 2 |
 | [M0300-M0399](m0300-m0399/) | 76 |
