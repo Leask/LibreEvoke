@@ -12,6 +12,18 @@
 
 `historical-trajectory-v1` 保持immutable失敗。下一步只移除週期觀察的96步獨立對照，區分量測副作用與歷史數值重現問題，不改loss、不放寬gate、不重跑同一attempt。以下05:47／05:50紀錄是歷史快照，不是目前仍在執行。
 
+## 獨立無 Observer 對照：06:26 UTC
+
+- 新 source commit `36a3f081c5a8d2c43a303fe5b4e99c47f813026a`；local研究／文件測試333 passed，remote frozen fixtures41 passed。失敗attempt和原gate未修改，沒有放大資料或新loss。
+- `NG-0076/no-observer-control-v1` inputs SHA256 `5831092424a3f68c8bb309322ef0bb94d04729209aaf9d8d3fd9d9bb4f79671d`；609 dependencies、30 source/payload entries，31個初始檔案、3,308,513 bytes。609包含原539依賴與完整失敗現場／inventory，不是擴大訓練集合。
+- CPU凍結程序exit0／error null／group closed，13.985690秒，peak RSS231,424,000 bytes；complete SHA256 `27f088ca0b26b4fd07ae2679a1a1fdf19552ab81282b4c847f686633e8d21629`。
+- remote fixtures41 passed／5.85秒；完整程序7.773285秒、peak RSS681,254,912 bytes，exit0／error null／group closed；complete SHA256 `4ee5213d76583fce1a78b490fd7cc58e66221d36a4120c3c86b9e832ad0f891b`。前後frozen inputs核對，fixture完整回執與launch快照已mirror並驗SHA。這不是完整control結果備份。
+- `ii42_ng76_no_observer_control_v1` 的單一 `control-D-96` worker於06:23:36 UTC啟動。controller PID3472930、worker3473018只作時刻證據；後續需查新identity。GPU0原1MiB／0%，host available約112GiB、free約711GiB，無移除他人GPU工作。
+- **實際完成27／96更新**，累計update84.28秒；首步／第24步canary通過，舊函數保守段估計704.01秒，外層1800秒guard仍獨立有效。ClearML已actual-start，offline，尚未closed。不能從步數推斷終端parity或程序完成。
+- Torch2.9.1+cu128／Transformers5.15.1與NG71原preflight記錄一致，NG71原D96同樣使用GPU0；這排除明顯版本號／GPU型號差異，並不證明相同CUDA kernel選擇。
+
+輪詢縮為5分鐘，按剩餘updates、保存／reload、tracking closure、checksum、mirror及CPU audit重估。若無observer仍不匹配，不盲目放寬或反覆重放：**優先直接讀原已封存D96 checkpoint**，用原initial／D96／D192三個真實狀態在完整端點聯集定位前半／後半變化。這只需新增一次D96的有界forward，不需要optimizer replay；若需進一步細分時間，再設新且可重現的計算契約。這是下一步設計方向，D96新觀察尚未執行。
+
 ## 已完成：CPU 準備與端點驗證
 
 本輪已實際完成 CPU 準備，不只是計畫。後續 controller／observer 亦已實作、凍結並提交 lambda2，見下面 05:47 UTC 執行紀錄；沒有新的科學模型訓練、部署、LOCKED_TEST 推論或效果認定。

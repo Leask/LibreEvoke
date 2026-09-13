@@ -176,7 +176,12 @@ by one, despite all first80 numeric comparisons remaining within the frozen
 tolerance. The full failed run is mirrored and hash verified; no D192 phase
 started. The [independent no-observer control](research-sae/reports/ng0001-ng0099/ng0076-replay-control-plan.zh.md)
 tests historical reproducibility without changing loss, data or backend
-settings. Procedure completion is not historical endpoint qualification.
+settings. It is separately frozen and running on lambda2 GPU0 (27/96
+updates at 06:26 UTC); 333 local tests and 41 remote frozen fixtures pass.
+Procedure completion is not historical endpoint qualification. If replay
+remains ambiguous, first observe the preserved original D96 checkpoint
+directly between the already known initial/D192 states, instead of repeatedly
+replaying or weakening exact gates. This forward-only fallback is not yet run.
 Terminal historical parity and independent reduction remain pending. Any retention
 control follows that evidence and remains a separately fixed, bounded comparison.
 
