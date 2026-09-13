@@ -260,6 +260,13 @@ coverage. This is a bounded read-only decision audit, not new training or a
 held-out claim. Use it to choose one controlled refresh, supervision-breadth or
 human-judgment branch, rather than adding all three. Any new training protocol
 must be frozen separately; no automatic192-step or DEV continuation is allowed.
+The new [NG78 boundary-coverage protocol](research-sae/reports/ng0001-ng0099/ng0078-boundary-coverage-plan.zh.md)
+freezes that read-only audit before new reductions. It uses all768 TRAIN
+identities, all1,371 golds, and the complete three endpoint heads plus original
+pools. Per-positive full-corpus DCG/Recall accounting must reproduce NG77;
+pair transitions and supervision coverage are descriptive, not additive causal
+credit. CPU-only bounded execution and independent artifact verification remain
+separate from protocol readiness. No new training is authorized by this audit.
 
 ## Baseline and Scope
 

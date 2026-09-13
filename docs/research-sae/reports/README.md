@@ -99,10 +99,14 @@ records completed execution but failed quality gates: K-Z sentinel nDCG
 strong pilot fitting without reliable transfer. Lower semantic NNZ/query-DF
 are not a total native-cost result. The next step is a TRAIN-only boundary
 coverage audit, not lambda tuning or automatic expansion of the failed pilot.
+The [NG-0078 boundary-coverage protocol](ng0001-ng0099/ng0078-boundary-coverage-plan.zh.md)
+fixes all768 TRAIN identities and complete endpoint heads before new reductions;
+it distinguishes actual positive DCG loss from noncausal pair/coverage counts.
+No new model inference, training, DEV or locked-test scoring is performed.
 
 | Stage | Documents |
 | --- | ---: |
-| [NG0001-NG0099](ng0001-ng0099/) | 38 |
+| [NG0001-NG0099](ng0001-ng0099/) | 39 |
 | [M0100-M0199](m0100-m0199/) | 51 |
 | [M0200-M0299](m0200-m0299/) | 2 |
 | [M0300-M0399](m0300-m0399/) | 76 |
