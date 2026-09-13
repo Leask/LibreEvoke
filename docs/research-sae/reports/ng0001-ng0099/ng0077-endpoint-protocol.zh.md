@@ -57,3 +57,11 @@ python -B "$RUN/ng77_endpoints.py" supervise --research-root "$RESEARCH_ROOT" --
 ```
 
 啟動前必須確認GPU0真的空閒，維持lambda2經spark-1跳轉的既有SSH路徑，不動其他GPU工作。直到endpoint／review／完整mirrors均完成，這輪研究都仍未完成。
+
+## 10:09 UTC：獨立終端執行已啟動
+
+程式／tests／協議commit `4fff32dc28138ed7d688fbe194637f796f0bc1f7`。Mac的訓練全鏡像62files／1,195,418,073bytes已完成exact inventory與逐檔SHA核對，原365 dependencies／25 source entries重驗通過。傳輸本身約580秒，這項成本已納入後續完成時間，沒有刪除或覆蓋remote產物。
+
+新`train-endpoints-v1` inputs SHA `46fed531851ee1b9d7a49f7ef9ed32436aec1e55fe52d293e4d7759cdc1400d7`，460 dependencies／31 source entries，Mac及lambda2驗證通過。相關NG70–77與architecture／navigation／published-model文檔回歸544 passed（3.29秒），remote凍結sources的39個fixtures通過（7.79秒）；不是新增PostgreSQL產品回歸。代碼只本地提交，沒有push或production變更。
+
+啟動前舊controller及Z／K worker均已不存在，GPU0為1MiB／0%，host available121,483,956,224bytes、disk free756,796,506,112bytes。新tmux `ii42_ng77_train_endpoints_v1`的controller PID3498598於10:08:46 UTC啟動，第一phase是CPU `audit-training`，worker PID3498644。10:09快照仍在input核對，尚未有ClearML-start／exit，也尚未進入encoding或新品質計算；程序存活，不重啟。下一個需觀察的證據是actual-loss audit成功封存，然後768題新query及全庫K編碼／排名。
