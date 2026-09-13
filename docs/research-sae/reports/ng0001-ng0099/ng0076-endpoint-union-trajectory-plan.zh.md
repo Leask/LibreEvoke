@@ -1,6 +1,6 @@
 # NG-0076：完整端點 Top-100 聯集與訓練軌跡
 
-2026-09-13 UTC。接續 [NG75終局](ng0075-parameter-update-diagnosis-review.zh.md)。CPU輸入準備與端點驗證已完成，有界歷史replay controller已啟動，見[執行狀態](ng0076-endpoint-union-trajectory-status.zh.md)；**歷史一致性與整條軌跡尚待驗證，不是新loss訓練或模型發布。** 凍結 artifact 中的原始計畫保留不改。
+2026-09-13 UTC。接續 [NG75終局](ng0075-parameter-update-diagnosis-review.zh.md)。CPU輸入準備與端點驗證已完成，但第一個有界歷史replay在第80步readout-count gate失敗，見[執行狀態](ng0076-endpoint-union-trajectory-status.zh.md)及[獨立無observer對照](ng0076-replay-control-plan.zh.md)；**歷史一致性與整條軌跡尚未完成，不是新loss訓練或模型發布。** 凍結 artifact 中的原始計畫和失敗現場保留不改；下面是原方案，不是繞過失敗繼續啟動第二段的授權。
 
 ## 改變的不是 Loss，而是觀察範圍
 

@@ -171,9 +171,13 @@ now records verified endpoint top100/gold-cutoff parity for 24 queries,
 2,974 unique documents and 5,226 gold/rival pairs. The read-only observer and
 historical replay controller are now implemented and separately frozen;
 318 local tests and 26 remote frozen fixtures passed. The lambda2 controller
-has started its first bounded replay phase. Step0/16/32 real-model observer
-canaries and the first40 historical update comparisons passed; terminal
-historical parity and independent reduction remain pending. Any retention
+stopped its first bounded replay at step80: one document-NNZ count differs
+by one, despite all first80 numeric comparisons remaining within the frozen
+tolerance. The full failed run is mirrored and hash verified; no D192 phase
+started. The [independent no-observer control](research-sae/reports/ng0001-ng0099/ng0076-replay-control-plan.zh.md)
+tests historical reproducibility without changing loss, data or backend
+settings. Procedure completion is not historical endpoint qualification.
+Terminal historical parity and independent reduction remain pending. Any retention
 control follows that evidence and remains a separately fixed, bounded comparison.
 
 ## Baseline and Scope

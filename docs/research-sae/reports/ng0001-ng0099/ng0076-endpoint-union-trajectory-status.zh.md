@@ -2,6 +2,16 @@
 
 2026-09-13 UTC。對應 [NG76 計畫](ng0076-endpoint-union-trajectory-plan.zh.md) 和 [NG75 終局](ng0075-parameter-update-diagnosis-review.zh.md)。
 
+## 最新狀態：歷史重放第80步失敗，現場已保存
+
+05:51:54 UTC，`replay-D-96` 因 exact readout-count 不符退出1，controller停止；沒有啟動第二段。第80步第0個example的document NNZ是17,779，歷史值17,780。GPU0已釋放，沒有OOM、host/disk或時間guard觸發。前80步numeric tolerance均通過，但這不能替代exact readout與終端model/moments gate；**NG76整條歷史軌跡未完成**。
+
+只讀CPU trace審核顯示最早update norm微差在69步、scores／loss／score gradient差異在74步；身份與token數無差異。尚未識別因果機制，不能直接歸因模型品質、GPU nondeterminism或observer。詳見[失敗診斷與無observer對照計畫](ng0076-replay-control-plan.zh.md)。
+
+失敗worker完整elapsed376.079546秒、peak tree RSS2,413,801,472 bytes，owned group closed；ClearML actual-start／closed／failed，offline未remote-sync。failed `complete.json` 的37個檔案SHA已核對。完整run在remote與Mac的69檔案／24,852,998 bytes exact inventory一致，539個parent dependencies和26個frozen source/payload重新核對通過；來源未刪除，不是災難還原測試。remote failed inventory SHA256：`b3f3a3cf288833b624a1e387912ec2b819636c9249fbaa72217b807515ef08cb`。
+
+`historical-trajectory-v1` 保持immutable失敗。下一步只移除週期觀察的96步獨立對照，區分量測副作用與歷史數值重現問題，不改loss、不放寬gate、不重跑同一attempt。以下05:47／05:50紀錄是歷史快照，不是目前仍在執行。
+
 ## 已完成：CPU 準備與端點驗證
 
 本輪已實際完成 CPU 準備，不只是計畫。後續 controller／observer 亦已實作、凍結並提交 lambda2，見下面 05:47 UTC 執行紀錄；沒有新的科學模型訓練、部署、LOCKED_TEST 推論或效果認定。
