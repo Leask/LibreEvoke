@@ -289,6 +289,15 @@ TRAIN_SENTINEL stays ID/text-disjoint from gradients; no DEV/LOCKED access,
 retention sweep or automatic scaling. Actual token/document work is reported,
 not falsely equated by matched query exposure. The training controller and
 endpoint review must be separately implemented and frozen before execution.
+Preparation source/protocol commit is `9514f58525dd116e608a8dafba8339c387806aca`;
+the immutable `NG-0079/static-witnesses-v1` input manifest is
+`f6e0430ea6de939f48c76c153f2f45362d4b7a07761a33a1550e2a647d2fe87c`.
+Both hosts verified 653 dependencies and 32 source files; local581 related tests
+and remote28 frozen fixtures passed. CPU witness preparation started on lambda2
+at 2026-09-13 12:57:31 UTC. The first16 queries took18.92seconds, projecting
+45.4minutes with the1.5x safety margin, below the frozen85-minute canary limit;
+the phase hard limit remains90minutes including tracking/closure. This is a
+running preparation, not completed training or improved retrieval evidence.
 
 ## Baseline and Scope
 
