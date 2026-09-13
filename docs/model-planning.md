@@ -278,7 +278,7 @@ added evaluation positives. Prioritize a separately frozen matched-exposure
 query-supervision breadth comparison under the same ranking objective, not
 candidate-K expansion or a retention-weight sweep. Preserve exposed sentinel
 exclusion from training, all domains/golds, exact cost reporting and unchanged
-quality floors. NG78 is closed and mirrored; no new training is running.
+quality floors. NG78 is closed and mirrored; it did not itself launch training.
 The [NG79 query-breadth protocol](research-sae/reports/ng0001-ng0099/ng0079-query-breadth-plan.zh.md)
 now specifies 384 distinct queries repeated four times versus 1,536 distinct
 queries once, both 384 updates from fresh common NG3 initialization. Preserve
@@ -287,17 +287,28 @@ initial witnesses and the original D objective. Preparation is CPU-only cached
 full-corpus scoring, not new encoder inference or training. The already-exposed
 TRAIN_SENTINEL stays ID/text-disjoint from gradients; no DEV/LOCKED access,
 retention sweep or automatic scaling. Actual token/document work is reported,
-not falsely equated by matched query exposure. The training controller and
-endpoint review must be separately implemented and frozen before execution.
+not falsely equated by matched query exposure. Training and endpoint evaluation
+have separate frozen execution contracts.
 Preparation source/protocol commit is `9514f58525dd116e608a8dafba8339c387806aca`;
 the immutable `NG-0079/static-witnesses-v1` input manifest is
 `f6e0430ea6de939f48c76c153f2f45362d4b7a07761a33a1550e2a647d2fe87c`.
-Both hosts verified 653 dependencies and 32 source files; local581 related tests
-and remote28 frozen fixtures passed. CPU witness preparation started on lambda2
-at 2026-09-13 12:57:31 UTC. The first16 queries took18.92seconds, projecting
-45.4minutes with the1.5x safety margin, below the frozen85-minute canary limit;
-the phase hard limit remains90minutes including tracking/closure. This is a
-running preparation, not completed training or improved retrieval evidence.
+Preparation closed at2026-09-13 13:29:40UTC, with exit0, closed offline tracking
+and a verified48-file mirror. The independent CPU reviewer checks selection,
+all2,680 positives and scalar D supervision; original384 witness records match
+exactly. A Mac mathematical replay stopped safely at the24GiB RAM floor, so
+lambda2 performed that review; Mac verified every file and dependency SHA.
+The [NG79 training execution contract](research-sae/reports/ng0001-ng0099/ng0079-training-execution.zh.md)
+uses the unchanged forward/update/reload engine behind a separately guarded
+fixed-reference schedule. Committed source regression616tests and68frozen
+fixtures passed on lambda2. The training-only eight-phase graph started there
+on GPU0 at14:08:06UTC; at14:11:11UTC the first arm was47/96updates, with both
+startup canaries passing. Both fresh96 prefixes must reproduce the historical
+model and complete optimizer state before either arm continues. This is not a
+passed prefix or quality gate yet. Input manifest for
+`NG-0079/matched-breadth-384-v1` is
+`fab3122d21c270dda659bef84e9e35bcaebe5d5a2ada1b8bc448437f97ef7068`.
+No terminal encoding/ranking, DEV or locked-test phase is in this graph;
+the384-step endpoint implementation and independent review are still pending.
 
 ## Baseline and Scope
 

@@ -58,4 +58,14 @@ R/B 採相同 D loss，沒有 loss transform 或 GPU observer。每段 worker �
 - Independent review inventory：`e2bb37e1adadb3cbbc52e411f6e17df654a7c0fcd79c2e55b0f6ea7888df264b`。
 - Reviewer source：`de57c031d533eb489147487c8213cd5be8bf1e790208bf3ce96b9f6f7c44e253`。
 
-新 training unit 的 source/input SHA 在 freeze 後另記錄，不把本文件當作已啟動／已完成訓練的回執。
+## 實際啟動與測試回執
+
+執行來源 commit 為 `a497f2793977c65d2bb1835b641f738d219a9e98`。新的 `NG-0079/matched-breadth-384-v1` input SHA 為 `fab3122d21c270dda659bef84e9e35bcaebe5d5a2ada1b8bc448437f97ef7068`，714 個 dependencies、38 個 frozen source/config 檔案在兩端通過 SHA 驗證。沒有修改已封存的 preparation、NG71/77 或正在執行的 source snapshot。
+
+lambda2 對已提交 source archive 執行 NG70–79 與主要文件回歸：**616 passed，11.80 秒**；另在實際 frozen unit 中執行 **68 passed，8.52 秒**。全部有界 subprocess 都 exit0、error=null、owned group closed。source-validation 的 8 個根層 archive／回執檔案已完整鏡像核對，inventory SHA 為 `db776379cc30884b7c81d398a38e65ac226aef9d8441ad242a9fb0b65d46d8c5`；遠端解壓 source tree 可由同一 SHA-pinned archive 重建，不混稱為額外完整鏡像。
+
+2026-09-13 14:08:06 UTC，控制器在 lambda2 **GPU0** 的 `ii42_ng79_breadth_v1` 啟動；controller3553574、首段 worker3553622。啟動前 GPU0 空閒且 cooperative lock 可取得，GPU1 的其他任務沒有被更動。14:11:11 UTC 的首段 R 完成47/96updates，compute137.91秒，reference0；first/24-update canary 均預測652.71秒，低於1500秒門檻。tree RSS 約2.43GB、host available 約110.6GiB、GPU0 約2.52GiB，未跨資源門檻。
+
+actual-start offline ClearML `offline-30e0372ad53c481bb0c64526259d8be3` 尚開啟，**沒有宣稱遠端同步或完整關閉**。啟動觀察的 SHA 為 `7371372693e8bd28e4691efc9a0cf12c8da2f67dbbd1b5ed5638b354b1b6222c`。47個update不是96段完成，更不是通過共同prefix或terminal384品質門檻；以各段最終回執為準。
+
+按目前每update約2.93秒，整張圖加上初始化、序列化、完整SHA檢查和tracking封存，暫估約50–70分鐘。首次後續檢查提前到約15分鐘，以覆蓋兩個新鮮96段的 exact-prefix barrier；若兩段均通過，再按剩餘完整階段的actual時間放長輪詢。所有terminal inference、full-corpus ranking和獨立review仍需另外凍結，當前沒有新的retrieval品質或native總成本結果。
