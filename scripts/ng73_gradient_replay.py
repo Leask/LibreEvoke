@@ -359,9 +359,9 @@ def supervise(base, run):
             process = subprocess.Popen([sys.executable, '-B', str(run / Path(__file__).name),
                                         'worker', '--research-root', str(base), '--run', str(run)],
                                        stdout=log, stderr=subprocess.STDOUT, env=env, start_new_session=True)
-            write(output / 'started.json', dict(worker_pid=process.pid, controller_pid=os.getpid(),
-                                                started_unix=time.time(), limit_seconds=900, gpu=None))
             try:
+                write(output / 'started.json', dict(worker_pid=process.pid, controller_pid=os.getpid(),
+                                                    started_unix=time.time(), limit_seconds=900, gpu=None))
                 while process.poll() is None:
                     try:
                         root = psutil.Process(process.pid)

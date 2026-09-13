@@ -142,6 +142,12 @@ The next controlled test is the previously required uniform-pair ablation:
 same mature base, witness snapshots, teacher targets/confidence, positive
 balancing, 384 TRAIN queries and 192 updates, changing only rank weights to 1.
 Keep the failed NQ floor, untouched locked test and actual-total-cost goal.
+This control now has a frozen [NG74 protocol](research-sae/reports/ng0001-ng0099/ng0074-uniform-control-plan.zh.md)
+and a separate [execution status](research-sae/reports/ng0001-ng0099/ng0074-uniform-control-status.zh.md).
+The bounded lambda2 GPU0 controller passed its CUDA engineering preflight and
+started U training; the first24-update cost canary passed and at least85/192
+updates were observed. Scientific training and the full-corpus terminal
+comparison are not complete; no quality improvement is claimed from progress.
 
 ## Baseline and Scope
 

@@ -34,6 +34,8 @@
 
 外部產物：`NG-0073/actual-gradients-v1`，研究來源 commit `8c4f44bb`。重要程式、協議和結論在本倉庫；未刪除任何既有研究。
 
+完成後的控制器review另補上「started receipt寫入失敗也必須關閉已啟動worker」的finally保護和失敗fixture。這是後續來源的生命週期修正；沒有改動已封存v1來源、重跑實驗或改寫上述結果。
+
 | 證據 | SHA256 |
 |---|---|
 | inputs.json | `9890fc6a951d61868f83a096bcb94fe54852d3a07cc1432e963ceb9d3e784098` |

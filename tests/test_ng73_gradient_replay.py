@@ -2,7 +2,10 @@ import copy
 import json
 from pathlib import Path
 import sys
+import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock, patch
 
 import numpy as np
 
@@ -106,6 +109,28 @@ class GradientReplayTests(unittest.TestCase):
         self.assertEqual(replay.direction(-1e-3), 'expand')
         with self.assertRaises(ValueError):
             replay.direction(float('nan'))
+
+    def test_started_receipt_failure_still_closes_owned_worker(self):
+        process = SimpleNamespace(pid=12345, returncode=-15, wait=Mock(return_value=-15))
+        original_write = replay.write
+
+        def failing_start(path, value):
+            if path.name == 'started.json':
+                raise OSError('receipt unavailable')
+            original_write(path, value)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            run = Path(temporary)
+            with (patch.object(replay, 'verify'),
+                  patch.object(replay, 'write', side_effect=failing_start),
+                  patch.object(replay.subprocess, 'Popen', return_value=process),
+                  patch.object(replay.os, 'killpg', side_effect=ProcessLookupError) as kill):
+                with self.assertRaisesRegex(ValueError, 'replay failed'):
+                    replay.supervise(run, run)
+            process.wait.assert_called_once_with(timeout=10)
+            self.assertEqual(kill.call_count, 2)
+            self.assertFalse(replay.read(run / 'audit/complete.json')['passed'])
+            self.assertIn('receipt unavailable', replay.read(run / 'audit/exit.json')['error'])
 
 
 if __name__ == '__main__':
