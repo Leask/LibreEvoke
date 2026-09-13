@@ -232,11 +232,13 @@ def terminate_group(process):
     return False
 
 
-def phase(args, name, stopped, *, cuda=None, limit_seconds=5400):
+def phase(args, name, stopped, *, cuda=None, limit_seconds=5400, rss_limit_gib=16):
     if type(limit_seconds) is not int or not 0 < limit_seconds <= 5400:
         raise ValueError('phase timeout must not relax the existing maximum')
     if cuda is not None and type(cuda) is not bool:
         raise ValueError('explicit CUDA phase flag must be boolean')
+    if type(rss_limit_gib) is not int or not 0 < rss_limit_gib <= 16:
+        raise ValueError('RSS limit must not relax the existing maximum')
     if stopped:
         raise ValueError('controller stopped before phase launch')
     if (psutil.virtual_memory().available <= 24 * 1024 ** 3
@@ -264,7 +266,8 @@ def phase(args, name, stopped, *, cuda=None, limit_seconds=5400):
         try:
             io.write(output / 'started.json', dict(
                 worker_pid=process.pid, controller_pid=os.getpid(), started_unix=time.time(),
-                physical_gpu=args.gpu if cuda else None, limit_seconds=limit_seconds))
+                physical_gpu=args.gpu if cuda else None, limit_seconds=limit_seconds,
+                rss_limit_bytes=rss_limit_gib * 1024 ** 3))
             while process.poll() is None:
                 if stopped:
                     raise ValueError('controller stop requested')
@@ -274,7 +277,7 @@ def phase(args, name, stopped, *, cuda=None, limit_seconds=5400):
                     peak = max(peak, rss)
                 except psutil.NoSuchProcess:
                     rss = 0
-                if rss > 16 * 1024 ** 3 or time.monotonic() - started > limit_seconds:
+                if rss > rss_limit_gib * 1024 ** 3 or time.monotonic() - started > limit_seconds:
                     raise ValueError('worker exceeded RSS or phase time bound')
                 if (psutil.virtual_memory().available <= 24 * 1024 ** 3
                         or shutil.disk_usage(args.run).free <= 40 * 1024 ** 3):
