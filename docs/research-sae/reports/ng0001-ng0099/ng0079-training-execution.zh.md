@@ -69,3 +69,45 @@ lambda2 對已提交 source archive 執行 NG70–79 與主要文件回歸：**6
 actual-start offline ClearML `offline-30e0372ad53c481bb0c64526259d8be3` 尚開啟，**沒有宣稱遠端同步或完整關閉**。啟動觀察的 SHA 為 `7371372693e8bd28e4691efc9a0cf12c8da2f67dbbd1b5ed5638b354b1b6222c`。47個update不是96段完成，更不是通過共同prefix或terminal384品質門檻；以各段最終回執為準。
 
 按目前每update約2.93秒，整張圖加上初始化、序列化、完整SHA檢查和tracking封存，暫估約50–70分鐘。首次後續檢查提前到約15分鐘，以覆蓋兩個新鮮96段的 exact-prefix barrier；若兩段均通過，再按剩餘完整階段的actual時間放長輪詢。所有terminal inference、full-corpus ranking和獨立review仍需另外凍結，當前沒有新的retrieval品質或native總成本結果。
+
+## 後續封存：2026-09-13 15:21 UTC
+
+以上啟動回執是歷史觀察；目前八個 training phases 已全部安全關閉，controller 於 **15:14:17 UTC** 寫入 `all_phases_complete`，原 tmux/controller 已退出。每段 exit0、error=null、owned group closed、actual-start offline ClearML closed，沒有遠端 tracking 同步聲明。兩臂 fresh96 的完整 prefix gate 都已通過，後續依序恢復各自的模型及 optimizer moments。
+
+| Phase | 完整 worker 秒數 |
+| --- | ---: |
+| R96 | 665.9894 |
+| B96 | 387.0662 |
+| R192 | 383.3668 |
+| B192 | 379.6438 |
+| R288 | 380.8937 |
+| B288 | 692.2766 |
+| R384 | 692.9499 |
+| B384 | 379.1576 |
+
+完整 graph 約66分鐘，符合原50–70分鐘粗估；這包含訓練、初始化、checkpoint/optimizer reload、hash 和 tracking 封存，不把這些秒數冒充純 GPU compute。WAN 鏡像另計，並以已關閉 phase 為單位提前搬運，沒有複製仍在寫入的 trace，也沒有因保存較慢而重啟健康工作。最大 phase tree RSS 為3,175,862,272 bytes，未跨越原資源限制。
+
+全量 **179檔、4,779,845,422 bytes** 已經 no-delete/no-overwrite 傳回 Mac，兩次有回執的後續 rsync 均 exit0，逐檔 SHA 和 exact inventory 相符。遠端 inventory SHA：`e60d294e5f36ea1443eabc4edb1b6bf0d2ae895d654d43cc6eaa6373c0daccff`；Mac mirror receipt SHA：`660fda75c656cd413bdb37b6b7b368768357758e54dcee06194d5e84d481018b`。Mac 做的是檔案核驗，不是參數 VJP 或數學重跑。
+
+terminal384 模型 state fingerprint：R `d16c0ec840c70289b254ee7af71c3601f3d53d83264290f7ded3ae261302204c`；B `a0b174bf3b664f0bccdcd90343e8e4386d6b07aa8279d5a0ba4ae1764252084a`。模型已產生不代表品質較好；目前仍沒有新的 terminal nDCG、Recall 或實際 native 總成本結果。
+
+下一階段按另行凍結的 [endpoint contract](ng0079-endpoint-protocol.zh.md) 執行。來源 `fd885dd9536b7214963c3cd737382762417891b7` 的 NG70–79／三組文件回歸為 **659 passed，12.47秒**，完整 source-validation 根層 archive／回執也已 SHA 鏡像。實際 flat frozen endpoint unit 的 **111 fixtures passed，9.21秒**，CPU procedure10.89秒、peak RSS690,393,088 bytes、exit0/error-null/group-closed，未使用 GPU。endpoint input `b95b74c0e7cedd4343c7b870c2b92e8ff32a39157fba6e6df590172e84158a94` 綁定895dependencies／45source及config檔案。先獨立稽核全部實際 loss、曝光和 optimizer chain，再進行新 encoding；原定品質、domain、Recall、NNZ、DF gate 一律不变。
+
+## 實際訓練稽核與 endpoint 啟動
+
+endpoint controller3574825 於15:25:57 UTC在 `ii42_ng79_endpoints_v1` 啟動。首段獨立 CPU audit 於15:30:02 UTC安全關閉，245.47秒、peak tree RSS1,069,420,544 bytes，exit0/error-null/group-closed，actual-start offline ClearML已關閉。全3,072次 query exposure、原 D scalar loss、score gradient、all-positive supervision、固定順序和同臂 optimizer chain 通過。最大 score-gradient 誤差為2.10e-8，使用原 tolerance，沒有放寬。
+
+| 實際工作 | R：重複 | B：廣度 |
+| --- | ---: | ---: |
+| 不同 TRAIN queries | 384 | 1,536 |
+| Query exposures / updates | 1,536 / 384 | 1,536 / 384 |
+| Query tokens | 25,256 | 25,774 |
+| Document tokens | 15,812,108 | 15,736,972 |
+| Query-document exposures | 121,972 | 121,916 |
+| 更新迴圈 compute 秒數 | 1,185.38 | 1,189.34 |
+
+兩臂實際 document work 和更新時間相近，query tokens並不完全相同；這支持本輪比較的曝光控制，**不構成排序品質優勢**。獨立 audit 沒有重新計算 parameter VJP 或獨立載入 optimizer tensor；這兩項仍分別依赖原 frozen worker 的 exact VJP/readout 與 optimizer reload 證據，不能混稱。
+
+15:33:57 UTC，R384 正在 GPU0 新編碼完整233,009文件，已觀察到33,888行；document canary預測1,073.21秒，小於原1,200秒門檻。tree RSS約2.10GB，host available約100.5GiB，GPU0約1.05GiB。actual-start offline tracking仍開啟，編碼尚未封存；不能把行數或 canary當作 endpoint完成。觀察SHA為 `e41948d5d34720cc6de9b0cf40523cf9eed19e70aaa39c3d6d7a1675942b2a20`，audit complete SHA為 `8d306e1ec75ec8b431646bb5fdd709d6e322df0e1f2d0ecd3c850375002c671c`。
+
+剩餘兩臂 encoding、五種 full-corpus排名與独立review，暫估還需約60–90分鐘，最終output mirror另計；維持30分鐘檢查，在看到實際後續canary/完整退出碼後再調整。沒有開啟DEV或LOCKED_TEST，沒有中途選checkpoint，也没有追加訓練或修改生產服務。

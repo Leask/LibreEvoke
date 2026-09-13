@@ -300,15 +300,32 @@ lambda2 performed that review; Mac verified every file and dependency SHA.
 The [NG79 training execution contract](research-sae/reports/ng0001-ng0099/ng0079-training-execution.zh.md)
 uses the unchanged forward/update/reload engine behind a separately guarded
 fixed-reference schedule. Committed source regression616tests and68frozen
-fixtures passed on lambda2. The training-only eight-phase graph started there
-on GPU0 at14:08:06UTC; at14:11:11UTC the first arm was47/96updates, with both
-startup canaries passing. Both fresh96 prefixes must reproduce the historical
-model and complete optimizer state before either arm continues. This is not a
-passed prefix or quality gate yet. Input manifest for
+fixtures passed on lambda2. The training-only eight-phase graph ran on GPU0
+from 14:08:06 UTC to 15:14:17 UTC on 2026-09-13. All eight phases closed with exit0,
+closed process groups and closed actual-start offline tracking, not remote
+ClearML synchronization. Both fresh96 prefixes exactly reproduced the historical
+model and complete optimizer state before same-arm continuation. The entire
+179-file, 4,779,845,422-byte output was mirrored and SHA-verified on Mac;
+inventory `e60d294e5f36ea1443eabc4edb1b6bf0d2ae895d654d43cc6eaa6373c0daccff`.
+This is execution evidence, not a quality gate. Input manifest for
 `NG-0079/matched-breadth-384-v1` is
 `fab3122d21c270dda659bef84e9e35bcaebe5d5a2ada1b8bc448437f97ef7068`.
-No terminal encoding/ranking, DEV or locked-test phase is in this graph;
-the384-step endpoint implementation and independent review are still pending.
+No terminal encoding/ranking, DEV or locked-test phase is in that training graph.
+The separately frozen [terminal384 endpoint contract](research-sae/reports/ng0001-ng0099/ng0079-endpoint-protocol.zh.md)
+uses unchanged shared encoding/ranking engines behind narrow 384-step guards, an
+independent actual-loss/optimizer-chain audit before inference, and independent
+all-positive endpoint/cost-proxy review. Source `fd885dd9` passed 659 related tests;
+the actual frozen endpoint unit passed 111 fixtures on lambda2. Its input SHA is
+`b95b74c0e7cedd4343c7b870c2b92e8ff32a39157fba6e6df590172e84158a94`.
+Only terminal384 is observed, on the original 384 Pilot/384 Sentinel plus 1,152
+added TRAIN queries against all 233,009 documents. Preserve the original
+768-query batch prefix, all frozen domain/Recall/NNZ/DF gates and seed79079.
+The endpoint controller started at 15:25:57 UTC on lambda2. Its independent
+actual-loss/exposure/optimizer-chain audit closed successfully in 245.47 seconds;
+all 3,072 query exposures passed. R384 fresh encoding is now running on GPU0;
+the document canary predicted 1,073.21 seconds, below the 1,200-second gate.
+No new terminal quality or actual total-native-cost result exists yet;
+execution success is not proof of a breadth advantage or permission to expand.
 
 ## Baseline and Scope
 
