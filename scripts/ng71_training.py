@@ -186,7 +186,7 @@ def make_optimizer(encoder: Encoder) -> torch.optim.Optimizer:
 
 
 def backward_query(encoder, query, documents, lexical, pairs=None, target=None,
-                   *, accumulation=4, replay=True):
+                   *, accumulation=4, replay=True, loss_transform=None):
     if type(accumulation) is not int or accumulation < 1:
         raise ValueError('invalid accumulation')
     if (pairs is None) == (target is None):
@@ -201,6 +201,11 @@ def backward_query(encoder, query, documents, lexical, pairs=None, target=None,
     scores = (leaf @ query_code.T).ravel() + lexical
     scores.retain_grad()
     loss = pair_loss(scores, pairs) if pairs is not None else legacy_loss(scores, target)
+    if loss_transform is not None:
+        loss = loss_transform(scores, loss)
+        if (not isinstance(loss, torch.Tensor) or loss.ndim != 0
+                or not loss.requires_grad or not torch.isfinite(loss)):
+            raise ValueError('loss transform must return a finite differentiable scalar')
     (loss / accumulation).backward()
     if replay:
         if leaf.grad is None or not torch.isfinite(leaf.grad).all():
