@@ -1,6 +1,6 @@
 # II-42
 
-**The fastest PostgreSQL BM25 engine, now with SAE semantic postings in the
+**The fastest PostgreSQL BM25 engine, now support Sparse Semantic Retrieval in the
 same index.**
 
 <img width="1500" height="600" alt="commons-banner-github" src="docs/banner.png" />
