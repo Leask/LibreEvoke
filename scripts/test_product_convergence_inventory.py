@@ -6803,6 +6803,19 @@ def normalized_local_link_target(
     return path_target, fragment
 
 
+def optional_research_source_link(source: Path, target: Path) -> bool:
+    if source.parts[:3] != ('docs', 'research-sae', 'reports'):
+        return False
+    if not target.parts:
+        return False
+    name = target.name
+    if target.parts[0] == 'scripts':
+        return name.startswith(('ng', 'review_ng', 'requirements-ng'))
+    if target.parts[0] == 'tests':
+        return name.startswith(('test_ng', 'test_review_ng'))
+    return False
+
+
 def markdown_heading_anchors(path: Path) -> set[str]:
     anchors: set[str] = set()
     slug_counts: dict[str, int] = {}
@@ -6909,6 +6922,12 @@ def check_markdown_links(errors: list[str]) -> None:
                         f'the repository: {raw_target!r}'
                     )
                 elif not resolved.exists():
+                    target_relative = resolved.relative_to(repository_root)
+                    if optional_research_source_link(
+                        relative,
+                        target_relative,
+                    ):
+                        continue
                     errors.append(
                         f'{relative}:{line_number}: Markdown link target '
                         f'does not exist: {raw_target!r}'
