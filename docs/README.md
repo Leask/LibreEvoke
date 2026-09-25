@@ -11,9 +11,9 @@ The `sae` reloption is the current SQL/catalog name. In prose, the current
 product retrieval path is SSR; SAE is reserved for encoder/vocabulary
 mechanisms, historical experiment names, and literal API or GUC names.
 
-Both modes share `ii42_index_status(...)` and common maintenance functions.
+Both modes share `evoke_index_status(...)` and common maintenance functions.
 PostgreSQL `DROP INDEX` owns teardown for both modes. BM25 keeps its ordinary
-index-scan surface. Semantic ranking uses one overloaded `ii42_query(...)`
+index-scan surface. Semantic ranking uses one overloaded `evoke_query(...)`
 family for both ordinary ranked table SQL and explicit hit rows. The current
 implementation is page-native v3.
 SSR is eventual-only and lexical-first; shared workers complete semantic
@@ -34,11 +34,11 @@ postings without creating a second index or mutation lifecycle.
 
 ## Understand
 
-- [System technical report](technical-report-ii42-system.md)
-  ([Traditional Chinese](technical-report-ii42-system-zh.md)): overall Beta 1
+- [System technical report](technical-report-evoke-system.md)
+  ([Traditional Chinese](technical-report-evoke-system-zh.md)): overall Beta 1
   design, COW storage, model integration, accelerators, lifecycle, and evidence.
-- [Model technical report](technical-report-ii42-model.md)
-  ([Traditional Chinese](technical-report-ii42-model-zh.md)): Beta 1 model design,
+- [Model technical report](technical-report-evoke-model.md)
+  ([Traditional Chinese](technical-report-evoke-model-zh.md)): Beta 1 model design,
   current package identity, frozen evaluation evidence, and limits.
 - [Architecture](architecture-and-design.md): product boundaries, storage,
   query, mutation, maintenance, and process ownership.

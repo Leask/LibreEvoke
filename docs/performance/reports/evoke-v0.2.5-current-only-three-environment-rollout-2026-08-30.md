@@ -31,10 +31,10 @@ predicates, `field_aware` choices, and preload priorities were preserved.
 Package paths:
 
 - Shadow:
-  `/data/ii42-builds/ii42-release-e836e0d8-v1/src/dist/ii42-v0.2.5-linux-x86_64-pg18.zip`
+  `/data/evoke-builds/evoke-release-e836e0d8-v1/src/dist/evoke-v0.2.5-linux-x86_64-pg18.zip`
 - Elm:
-  `/home/leask/ii42-builds/ii42-release-7d5a1e8f-v1/dist/ii42-v0.2.5-linux-x86_64-pg18.zip`
-- Mac: `dist/ii42-v0.2.5-darwin-arm64-pg18.zip`
+  `/home/leask/evoke-builds/evoke-release-7d5a1e8f-v1/dist/evoke-v0.2.5-linux-x86_64-pg18.zip`
+- Mac: `dist/evoke-v0.2.5-darwin-arm64-pg18.zip`
 
 All three targets report extension and catalog version 0.2.5. Installed
 libraries match their qualified package artifacts. No package-contract or model
@@ -69,7 +69,7 @@ removed separately.
 - `commons.data_policy_wa_chunks__content__bm25_idx`
 - `commons.data_pubmed__title_abstract__field_aware_bm25_idx`
 - `commons.sys_chunks__content__bm25_idx`
-- `ii42_cf_eval.pubmed_250k_ii42_idx`
+- `evoke_cf_eval.pubmed_250k_evoke_idx`
 
 The PubMed accelerator publication finished successfully. All ten roots have
 active postings, matching contracts and signatures, healthy lightweight
@@ -77,25 +77,25 @@ payload checks, and ready/current generation state.
 
 ### Mac: 19/19
 
-- `ii42_beir15.docs_arguana_bm25_idx`
-- `ii42_beir15.docs_fiqa_bm25_idx`
-- `ii42_beir15.docs_nfcorpus_bm25_idx`
-- `ii42_beir15.docs_scifact_bm25_idx`
-- `ii42_broad10.docs_arguana_bm25_idx`
-- `ii42_shared15.docs_arguana_bm25_idx`
-- `ii42_shared15.docs_climate_fever_bm25_idx`
-- `ii42_shared15.docs_cqadupstack_bm25_idx`
-- `ii42_shared15.docs_dbpedia_entity_bm25_idx`
-- `ii42_shared15.docs_fever_bm25_idx`
-- `ii42_shared15.docs_fiqa_bm25_idx`
-- `ii42_shared15.docs_hotpotqa_bm25_idx`
-- `ii42_shared15.docs_msmarco_bm25_idx`
-- `ii42_shared15.docs_nfcorpus_bm25_idx`
-- `ii42_shared15.docs_nq_bm25_idx`
-- `ii42_shared15.docs_quora_bm25_idx`
-- `ii42_shared15.docs_scidocs_bm25_idx`
-- `ii42_shared15.docs_scifact_bm25_idx`
-- `ii42_shared15.docs_webis_touche2020_bm25_idx`
+- `evoke_beir15.docs_arguana_bm25_idx`
+- `evoke_beir15.docs_fiqa_bm25_idx`
+- `evoke_beir15.docs_nfcorpus_bm25_idx`
+- `evoke_beir15.docs_scifact_bm25_idx`
+- `evoke_broad10.docs_arguana_bm25_idx`
+- `evoke_shared15.docs_arguana_bm25_idx`
+- `evoke_shared15.docs_climate_fever_bm25_idx`
+- `evoke_shared15.docs_cqadupstack_bm25_idx`
+- `evoke_shared15.docs_dbpedia_entity_bm25_idx`
+- `evoke_shared15.docs_fever_bm25_idx`
+- `evoke_shared15.docs_fiqa_bm25_idx`
+- `evoke_shared15.docs_hotpotqa_bm25_idx`
+- `evoke_shared15.docs_msmarco_bm25_idx`
+- `evoke_shared15.docs_nfcorpus_bm25_idx`
+- `evoke_shared15.docs_nq_bm25_idx`
+- `evoke_shared15.docs_quora_bm25_idx`
+- `evoke_shared15.docs_scidocs_bm25_idx`
+- `evoke_shared15.docs_scifact_bm25_idx`
+- `evoke_shared15.docs_webis_touche2020_bm25_idx`
 
 All nineteen roots have active postings, matching contracts and signatures,
 healthy lightweight payload checks, and ready/current generation state.
@@ -123,7 +123,7 @@ user's retain-or-delete decision.
 - Commit `e836e0d8` was packaged from an exact source archive and deployed
   standby first, then primary. PostgreSQL was stopped before each
   shared-preload library replacement. Rollback copies are retained under
-  `/data/ii42-builds/ii42-release-e836e0d8-v1/rollback-predeploy` on both
+  `/data/evoke-builds/evoke-release-e836e0d8-v1/rollback-predeploy` on both
   nodes. Both nodes now
   report the package hashes above, extension 0.2.5,
   `enabled:api=29`, and `available:linked:version=1.29.0`. Existing indexes
@@ -227,14 +227,14 @@ No environment has material memory or disk pressure blocking qualification.
   files.
 - Mac's installed historical version and upgrade SQL scripts are expected
   extension upgrade support, not stale rollout artifacts.
-- Temporary Azure storage account `ii42deploy20260827` was deleted from
+- Temporary Azure storage account `evokedeploy20260827` was deleted from
   `ii-commons-east-group` and a subsequent account listing returned no match.
 - The Azure runtime fleet was deliberately retained, but Shadow no longer
-  dispatches to it because `ii42.runtime_accelerators=[]` after bulk rebuilds.
+  dispatches to it because `evoke.runtime_accelerators=[]` after bulk rebuilds.
 
 The Mac qualification scope is the declared `postgres` target. Historical
 benchmark databases with older extension catalogs and a separate alpha test
-cluster under `/Volumes/Betty/Tmp/ii42-alpha-mass-pubmed-full/data` are outside
+cluster under `/Volumes/Betty/Tmp/evoke-alpha-mass-pubmed-full/data` are outside
 this rollout and were left untouched. These do not block the target's
 qualification.
 
