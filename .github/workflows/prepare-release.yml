@@ -162,6 +162,24 @@ jobs:
                     test -s \
                     /usr/share/postgresql/18/evoke/models/default/manifest.json
 
+            - name: Verify Docker archive dry run
+              run: |
+                  shopt -s nullglob
+                  version="${{ steps.version.outputs.version }}"
+                  files=(dist/evoke-v${version}-docker-pg18-*.tar.gz)
+                  if [ "${#files[@]}" -ne 1 ]; then
+                      printf 'expected one Docker archive, found %s\n' \
+                        "${#files[@]}" >&2
+                      exit 1
+                  fi
+                  checksum="${files[0]}.sha256"
+                  test -s "${files[0]}"
+                  test -s "${checksum}"
+                  (
+                      cd dist
+                      sha256sum -c "$(basename "${checksum}")"
+                  )
+
             - name: Upload verified Docker archive artifact
               uses: actions/upload-artifact@v7
               with:
