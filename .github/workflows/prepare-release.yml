@@ -89,6 +89,15 @@ jobs:
                       sha256sum -c "$(basename "${checksum}")"
                   )
 
+            - name: Upload verified release zip artifact
+              uses: actions/upload-artifact@v4
+              with:
+                  name: evoke-v${{ steps.version.outputs.version }}-pg${{ matrix.pg_major }}
+                  path: |
+                      dist/evoke-v${{ steps.version.outputs.version }}-*-pg${{ matrix.pg_major }}.zip
+                      dist/evoke-v${{ steps.version.outputs.version }}-*-pg${{ matrix.pg_major }}.zip.sha256
+                  if-no-files-found: error
+
     docker-dry-run:
         runs-on: ubuntu-24.04
 
@@ -152,3 +161,12 @@ jobs:
                   docker exec "${container_name}" \
                     test -s \
                     /usr/share/postgresql/18/evoke/models/default/manifest.json
+
+            - name: Upload verified Docker archive artifact
+              uses: actions/upload-artifact@v4
+              with:
+                  name: evoke-v${{ steps.version.outputs.version }}-docker-pg18
+                  path: |
+                      dist/evoke-v${{ steps.version.outputs.version }}-docker-pg18-*.tar.gz
+                      dist/evoke-v${{ steps.version.outputs.version }}-docker-pg18-*.tar.gz.sha256
+                  if-no-files-found: error
