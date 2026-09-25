@@ -609,15 +609,15 @@ ANN 索引，為 RAG 檢索及上述排序品質、規模效率與評估覆蓋�
 ## 13. 可重現資料
 
 - [當前套件模型鎖定檔](../packaging/milestone-model.json)
-- [P2 b1.125 產品化報告](research-sae/reports/m1900-m1999/ii42-p2-b1125-productization-report.md)
-- [P2.1 BEIR15 完整矩陣](research-sae/reports/m1900-m1999/ii42-p2.1-beir15-native-full-matrix-report.md)
-- [P2.1 MTEB10 完整矩陣](research-sae/reports/m1900-m1999/ii42-p2.1-mteb10-native-matrix-report.md)
-- [MTEB10 VectorChord 修復報告](research-sae/reports/m1900-m1999/ii42-p2.1-mteb10-vectorchord-repair-report.md)
-- [M1914 固定 support 校準報告](research-sae/reports/m1900-m1999/ii42-m1914-granite-fixed-support-calibration-report.md)
-- [M1930b 單索引 additive closure](research-sae/reports/m1900-m1999/ii42-m1930b-one-index-additive-closure-report.md)
-- [M1931 query-local calibration](research-sae/reports/m1900-m1999/ii42-m1931-query-local-source-calibration-report.md)
-- [M1933 semantic budget frontier](research-sae/reports/m1900-m1999/ii42-m1933-semantic-budget-frontier-report.md)
-- [M1934 unseen transfer](research-sae/reports/m1900-m1999/ii42-m1934-fixed-budget-unseen-transfer-report.md)
+- [P2 b1.125 產品化報告](research-sae/reports/m1900-m1999/evoke-p2-b1125-productization-report.md)
+- [P2.1 BEIR15 完整矩陣](research-sae/reports/m1900-m1999/evoke-p2.1-beir15-native-full-matrix-report.md)
+- [P2.1 MTEB10 完整矩陣](research-sae/reports/m1900-m1999/evoke-p2.1-mteb10-native-matrix-report.md)
+- [MTEB10 VectorChord 修復報告](research-sae/reports/m1900-m1999/evoke-p2.1-mteb10-vectorchord-repair-report.md)
+- [M1914 固定 support 校準報告](research-sae/reports/m1900-m1999/evoke-m1914-granite-fixed-support-calibration-report.md)
+- [M1930b 單索引 additive closure](research-sae/reports/m1900-m1999/evoke-m1930b-one-index-additive-closure-report.md)
+- [M1931 query-local calibration](research-sae/reports/m1900-m1999/evoke-m1931-query-local-source-calibration-report.md)
+- [M1933 semantic budget frontier](research-sae/reports/m1900-m1999/evoke-m1933-semantic-budget-frontier-report.md)
+- [M1934 unseen transfer](research-sae/reports/m1900-m1999/evoke-m1934-fixed-budget-unseen-transfer-report.md)
 - BEIR15 JSON：`runs/evoke-p2-beir15-native-full-v1/evoke_p2_1_beir15_native_full_matrix.json`
 - MTEB10 JSON：`runs/evoke-p2-mteb10-native-v1/evoke_p2_1_mteb10_native_matrix.json`
 - ClearML M1914 task：`72d822802e104fa09a0e555c1a93533a`

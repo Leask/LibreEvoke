@@ -255,7 +255,7 @@ def connection_dsn(args: argparse.Namespace) -> str:
         f'port={args.port}',
         f'user={args.user}',
         f'dbname={args.database}',
-        'application_name=ii42_cq3e_finalizer',
+        'application_name=evoke_cq3e_finalizer',
     ])
 
 
@@ -366,7 +366,7 @@ def main() -> int:
     command = psql_command(args)
     environment = {
         **os.environ,
-        'PGAPPNAME': 'ii42_cq3e_postbuild_equivalence',
+        'PGAPPNAME': 'evoke_cq3e_postbuild_equivalence',
     }
     process = subprocess.run(
         command,

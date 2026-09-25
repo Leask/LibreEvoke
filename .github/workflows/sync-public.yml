@@ -59,7 +59,7 @@ jobs:
                   source_short_sha="$(git rev-parse --short=12 HEAD)"
                   source_version="$(sed -n \
                     "s/^default_version = '\\(.*\\)'$/\\1/p" \
-                    ii42.control)"
+                    evoke.control)"
                   {
                       echo "sha=${source_sha}"
                       echo "short_sha=${source_short_sha}"
