@@ -32,7 +32,7 @@ def test_release_zip_carries_project_and_runtime_licenses() -> None:
     ).read_text(encoding='utf-8')
 
     assert (REPO_ROOT / 'LICENSE').is_file()
-    assert 'II42-LICENSE' in script
+    assert 'EVOKE-LICENSE' in script
     assert 'ONNXRUNTIME-LICENSE' in script
     assert 'MODEL-LICENSE' in script
     assert 'MILESTONE-MODEL-NOTICE' in script
@@ -177,7 +177,7 @@ def test_docker_release_records_git_provenance() -> None:
         in dockerfile
     )
     assert (
-        'io.ii42.git-tree-state="${II42_GIT_TREE_STATE}"'
+        'io.evoke.git-tree-state="${II42_GIT_TREE_STATE}"'
         in dockerfile
     )
 

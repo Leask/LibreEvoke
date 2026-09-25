@@ -1505,11 +1505,11 @@ ii42_checkout_validate_manifest_shape(
         "AND $1->'schema_version' = '1'::jsonb "
         "AND NULLIF($1->>'model_id', '') IS NOT NULL "
         "AND ($2 IS NULL OR $1->>'model_id' = $2) "
-        "AND $1->>'api_version' = 'ii42_model_v1' "
+        "AND $1->>'api_version' = 'evoke_model_v1' "
         "AND NOT ($1 ? 'runtime_parameters') "
         "AND NULLIF($1->>'encoder_type', '') IS NOT NULL "
         "AND $1->>'runtime' = 'onnxruntime' "
-        "AND $1->>'runtime_abi' = 'ii42_p2_unified_text_atoms_v2' "
+        "AND $1->>'runtime_abi' = 'evoke_p2_unified_text_atoms_v2' "
         "AND $1->>'model_format' = 'onnx' "
         "AND jsonb_typeof($1->'latent_dims') = 'number' "
         "AND jsonb_typeof($1->'index_compatibility') = 'object' "
@@ -1597,12 +1597,12 @@ ii42_checkout_validate_manifest_shape(
                 errmsg("invalid ii42 model manifest"),
                 errdetail(
                     "manifest.json must use schema_version=1, "
-                    "api_version=ii42_model_v1, and contain model_id, "
+                    "api_version=evoke_model_v1, and contain model_id, "
                     "encoder_type, runtime, latent_dims, and no "
                     "runtime_parameters field. It must contain "
                     "index_compatibility.atom_space/scoring. Manifests must "
                     "use runtime=onnxruntime, "
-                    "runtime_abi=ii42_p2_unified_text_atoms_v2, "
+                    "runtime_abi=evoke_p2_unified_text_atoms_v2, "
                     "model_format=onnx, provide the current runtime IO, "
                     "tokenizer/compiler artifacts, query and document "
                     "encoder artifacts, and "
@@ -4869,7 +4869,7 @@ ii42_p2_query_atoms_json(
         "runtime_abi",
         ""
     );
-    if (strcmp(runtime_abi, "ii42_p2_unified_text_atoms_v2") != 0)
+    if (strcmp(runtime_abi, "evoke_p2_unified_text_atoms_v2") != 0)
     {
         ereport(
             ERROR,
@@ -4877,7 +4877,7 @@ ii42_p2_query_atoms_json(
                 errmsg("unsupported II-42 ONNX runtime ABI"),
                 errdetail(
                     "runtime_abi=%s; expected "
-                    "ii42_p2_unified_text_atoms_v2",
+                    "evoke_p2_unified_text_atoms_v2",
                     runtime_abi
                 )
             )
@@ -4898,7 +4898,7 @@ ii42_p2_query_atoms_json(
         runtime_precision,
         manifest,
         encoder_path,
-        "ii42_p2_unified_text_atoms_v2"
+        "evoke_p2_unified_text_atoms_v2"
     );
 }
 
@@ -4962,7 +4962,7 @@ ii42_onnxruntime_atoms_batch_json(
         "runtime_abi",
         ""
     );
-    if (strcmp(runtime_abi, "ii42_p2_unified_text_atoms_v2") != 0)
+    if (strcmp(runtime_abi, "evoke_p2_unified_text_atoms_v2") != 0)
     {
         ereport(
             ERROR,
@@ -4970,7 +4970,7 @@ ii42_onnxruntime_atoms_batch_json(
                 errmsg("unsupported II-42 ONNX runtime ABI"),
                 errdetail(
                     "runtime_abi=%s; expected "
-                    "ii42_p2_unified_text_atoms_v2",
+                    "evoke_p2_unified_text_atoms_v2",
                     runtime_abi
                 )
             )
@@ -4997,7 +4997,7 @@ ii42_onnxruntime_atoms_batch_json(
         runtime_precision,
         manifest,
         encoder_path,
-        "ii42_p2_unified_text_atoms_v2",
+        "evoke_p2_unified_text_atoms_v2",
         document_mode
     );
 }

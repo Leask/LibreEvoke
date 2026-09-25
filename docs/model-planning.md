@@ -3,7 +3,7 @@
 Status: active model follow-up plan subordinate to the
 [Product Roadmap](product-roadmap.md), the current engineering planning authority.
 
-Updated: 2026-09-13
+Updated: 2026-09-20
 
 This document owns the detailed follow-up work removed from the Beta 1 model
 technical reports ([English](technical-report-ii42-model.md),
@@ -15,10 +15,274 @@ or change to default approximation policy.
 
 ## Active NG Research
 
+September 20: [NG87 terminal review](research-sae/reports/ng0001-ng0099/ng0087-terminal-review.zh.md)
+confirms both 8192-update arms and all candidate profiles are complete.
+A/PPLX improves exposed-validation hybrid nDCG from 0.670314 to 0.693741,
+B/RankT5 to 0.684901, while candidate document NNZ grows 5.44x and 2.79x.
+Both fail the frozen cost screen; these are not full-background results.
+The requested [NG88 follow-up design](research-sae/reports/ng0001-ng0099/ng0088-quality-retention-cost-plan.zh.md)
+first checks full-background transfer, then conditionally compares frozen-A
+retention with PPLX continuation at the same actual output budget. Historical
+compression and DF-mask failures remain explicit. Its
+[first-stage execution](research-sae/reports/ng0001-ng0099/ng0088-execution.zh.md)
+is now frozen and [running](research-sae/reports/ng0001-ng0099/ng0088-progress.zh.md)
+sequentially on Lambda2 physical GPU 0 only. No new optimizer updates,
+locked-test access, deployment or polling have been started. Earlier launch
+records below are history; their GPU assignments do not override GPU 0 only.
+
+September 18 follow-up: the user authorized
+[NG87 clean-base full-std teacher A/B](research-sae/reports/ng0001-ng0099/ng0087-clean-base-teacher-ab.zh.md).
+Both arms restart from the mature base with empty optimizer state, reuse sealed
+NG85 inputs/targets, and train two complete epochs with the corrected derivative.
+One matched order seed is admitted first. The terminal update 8192 is fixed;
+all 2048 exposed validation queries are evaluated, with earlier checkpoints
+restricted to a nested monitoring panel. No alpha/cost sweep, failure retry,
+second seed, full-corpus inference or product change is automatically launched.
+See [NG87 execution](research-sae/reports/ng0001-ng0099/ng0087-progress.zh.md).
+The earlier NG85/86 records below remain historical, not current launch instructions.
+
+September 18: [NG86 prospective std-gradient intervention](research-sae/reports/ng0001-ng0099/ng0086-std-gradient-intervention.zh.md)
+is now authorized as a separate, bounded two-arm protocol. NG85 observational
+replay completed with a finite, nonempty query activating only zero-RMS
+coordinates at update 2840. Its drift prevents a bit-exact replay claim; the old
+intervention gate is not relaxed. NG86 freezes the same B/2048 model/optimizer,
+RankT5 targets, order and readout in both arms; only student-std differentiation
+changes. Fixed checkpoints 2560/2816/3072 and a 640-query candidate panel
+(128 fit, 512 exposed validation) separate ranking, support and stability.
+Step 2816 is the primary matched comparison; no endpoint or automatic scale-up
+is claimed before execution and sealed review.
+The [NG86 execution record](research-sae/reports/ng0001-ng0099/ng0086-progress.zh.md)
+now records both terminal training phases: the control captured the same kind
+of finite zero-support failure at update 2847, whereas full-std completed 3072.
+Full-std's three 640-query profiles finished, but the control profile stopped
+at its conservative ETA gate after 16 base/fit rows. Its 2560/2816 checkpoints
+exist; the primary paired ranking comparison and 512-query base/start anchors
+were initially missing. Same-order training telemetry shows substantially less support
+and scale drift; historical 64-query overlap shows partial ranking recovery,
+not restoration beyond the base or dense. Next recommended work is a separate
+bounded read-only evaluation continuation, not retraining, changing the frozen
+attempt or selecting the best checkpoint after seeing results. The user has
+now authorized the [evaluation-only continuation](research-sae/reports/ng0001-ng0099/ng0086-evaluation-continuation.zh.md).
+It runs in a new immutable unit, retains the 1800-second worker cap, separates
+model-load and per-row timing, and checks raw-score parity against existing
+outputs before completing the original panel. The [completed paired review](research-sae/reports/ng0001-ng0099/ng0086-evaluation-results.zh.md)
+now reports primary-step nDCG 0.656405 versus control 0.599128, a descriptive
+paired delta +0.057277 with interval [+0.037804,+0.076601]. The base is 0.647473;
+the smaller gain over base has an interval crossing zero, and document NNZ is
+still 2.75x base. Dense's matched-candidate 0.745786 remains higher. The next
+recommended design returns to clean-base PPLX/RankT5 training with the corrected
+derivative shared by both arms, rather than another rescue of the damaged
+checkpoint or alpha/cost sweep. It requires a new bounded protocol; no training
+or second seed was started. Recurring polling remains paused.
+
+September16 update: the user has separately authorized
+[NG85 fixed-budget student A/B](research-sae/reports/ng0001-ng0099/ng0085-student-ab.zh.md).
+This does not revise NG84's inconclusive gate. NG85 freezes16,384 four-domain
+TRAIN queries, identical student-visible teacher inputs and candidate banks,
+two complete epochs and two order seeds per arm. The objective compares PPLX
+and RankT5 soft supervision of the same complete hybrid score. Explicit judged
+negatives are absent; reliable-negative loss and cost regularization are both
+zero in this quality contrast, not silently fabricated or coefficient-swept.
+Validation remains previously exposed research data; locked test and production
+remain untouched. The bounded campaign stops after training, before independent
+full-background endpoint review and native-cost qualification. Old polling stays
+paused. The NG84 history below is retained rather than retroactively rewritten.
+The [NG85 execution record](research-sae/reports/ng0001-ng0099/ng0085-progress.zh.md)
+records the first data-integrity stop and the new immutable attempt. FiQA empty
+evidence is quarantined before model scoring, not relabeled or silently dropped
+from an already evaluated score table.
+After v2 stopped at GPU admission, the user authorized the v3 resource queue:
+verified prepare/dense/bank outputs are reused without scientific changes.
+Independent jobs use available single GPUs, at most two concurrently; pre-start
+resource contention waits, while real computation failures still stop the run.
+The original teacher/student budgets and endpoint gates remain unchanged.
+The first real teacher canary then exceeded its frozen time budget. The v4
+continuation additionally uses FP32 length-grouped teacher batches, admitted
+only after raw-score parity and a 22.58% canary time reduction. Unsorted batch8
+was slower and rejected. No model/loss/data/exposure or budget gate was relaxed;
+teacher scoring subsequently completed all four shards (993,661 pairs).
+Student B/85001 stopped after update 2,839 at query RMS normalization;
+A/85001 was stopped by the matched-stage guard. No endpoint is complete.
+The authorized [NG85 bounded loss diagnosis](research-sae/reports/ng0001-ng0099/ng0085-loss-diagnosis.zh.md)
+replays B from its exact 2,048-step checkpoint and profiles five predetermined
+checkpoints on a fixed, previously exposed candidate panel. It changes neither
+the frozen objective nor the original attempt. Zero-support RMS dimensions,
+scale-gradient interactions and actual ranking changes must be distinguished
+before any new loss treatment or larger campaign is admitted.
+The candidate panel completed and shows quality/support drift, not improvement.
+Strict replay matched 740 updates exactly in its recorded statistics, then
+stopped at update 2789 on a small gradient-norm mismatch before the original
+failure. Its failed receipt is preserved. The separate observational replay
+subsequently captured the same-step zero-support failure without changing the
+objective. Its complete artifacts are verified; the new NG86 intervention is
+not a relabeling of that non-bit-exact run as an exact control.
+Matched-context teacher ablation is not the product dense baseline: endpoint
+review must also compare normal original-text model inputs and full-text BM25,
+without handicapping dense through the shared-prefix preparation.
+
+Latest direction review, September14:
+[NG research route review](research-sae/reports/designs/ng-research-route-review-20260914.zh.md).
+The user first requested a historical reassessment, then explicitly authorized
+the next exploration. [NG84 execution protocol](research-sae/reports/ng0001-ng0099/ng0084-task-ranking-execution.zh.md)
+now freezes a bounded TRAIN-only ranking-teacher admission on Lambda2. The
+matched training arms remain conditional on teacher signal and a frozen
+multi-source data/training manifest; preparation is not a trained model result.
+The [NG84 terminal review](research-sae/reports/ng0001-ng0099/ng0084-progress.zh.md)
+has now closed all384 TRAIN-panel queries and replayed raw scores with a second
+metric implementation. RankT5 macro nDCG0.825959 versus PPLX0.818364 gives
+delta+0.007595, but the paired95% interval[-0.011516,+0.026883] crosses zero.
+The frozen decision is `inconclusive_do_not_auto_launch`; no two-arm training,
+teacher sweep, or adaptive sample extension was launched. HotpotQA/NQ gains
+and FEVER losses are disclosed, not used for post-hoc teacher routing.
+Canonical FiQA TRAIN preparation has separately completed:5,500 queries,
+57,638 documents and14,166 known-positive memberships, with no test-qrel access
+or RLHN relabels promoted to human truth. Historical exposure, matched-context
+targets and independent validation are still pending. No NG84 GPU job remains
+active; earlier polling stays paused. This stops at the admission decision,
+not at a completed sparse-training or product-quality conclusion.
+NG75-NG78 already investigated actual front-rank competitor coverage; withdraw
+the repeated coverage audit as the next main research direction. A new operator
+bank may need a narrow differential check, but this is not a new mechanism or
+an automatic prerequisite to further research. The review recommends one bounded,
+adequately trained task-ranking-supervision comparison on a mature sparse base,
+with explicit generalization and native-cost decisions. This recommendation is
+now instantiated by the NG84 staged protocol, not permission to reopen failed
+weight/mask/projection sweeps, relax historical gates, or resume old polling.
+The chronological records below retain their original evidence;
+their superseded next-step proposals do not override this review.
+
 The next-generation research target is the complete BM25-plus-semantic hybrid,
 not the semantic component alone. A quality gain must survive held-out ranking
 and all-positive recall checks; a cost gain needs actual index/traversal/latency
 evidence, not only fewer nonzeros or smaller compressed artifacts.
+
+On September14 the user clarified that the quality target is **overall hybrid
+superiority to dense**, not superiority in every individual domain. Fix task
+weights before evaluation; disclose domain losses without imposing an
+every-domain-win veto. Report dense-plus-BM25 as a separate strong comparator.
+This changes forward research selection, not frozen historical results.
+The proposed next stage is
+[NG81 overall hybrid quality/cost](research-sae/reports/ng0001-ng0099/ng0081-overall-hybrid-quality-cost-plan.zh.md):
+fair TRAIN-only fusion calibration first, then matched geometry/boundary/cost
+training and a separate joint-mask diagnostic. Historical M550/M1951 fusion
+gains, M1329 rank-fusion failure, M1518 DF-FLOPS failure and NG71's lower-cost
+direction are explicitly reviewed, not proposed as new discoveries. The user
+then authorized new exploration. The bounded
+[NG81-A execution contract](research-sae/reports/ng0001-ng0099/ng0081-fusion-execution.zh.md)
+starts with fixed-endpoint calibration/evaluation only; new gradient training
+remains conditional and polling stays paused. Broader supervision and
+independent qualification follow measured evidence.
+The [NG81-A execution progress](research-sae/reports/ng0001-ng0099/ng0081-fusion-progress.zh.md)
+now records all eight phases closed, complete new-run mirroring and verified
+inventories/hashes. All models select lexical alpha0.1. S z-score nDCG0.787832
+remains below dense0.822175; its gain over S's historical profile has a paired
+interval crossing zero. P calibration improves its own profile but still trails
+dense. S semantic support touches99.9992% of the corpus on average despite no
+exactly universal feature. This closes the bounded calibration control, not the
+model-quality target. Do not reopen a finer fusion sweep: the next conditional
+diagnostic is joint-mask ranking utility versus matched-work DF masking, before
+freezing new training. No NG81 job or new gradient training remains active;
+polling remains paused. These are exposed diagnostic results, not independent
+qualification or native latency measurements.
+
+The user then requested a careful Potion/Tokenlearn review and new parallel
+exploration. [NG82's frozen review and protocol](research-sae/reports/ng0001-ng0099/ng0082-potion-review-and-execution.zh.md)
+separate static-encoder speed from posting selectivity and distinguish the
+historical MSE recipe from current cosine-loss code. Two bounded CPU diagnostics
+have [completed and been reviewed](research-sae/reports/ng0001-ng0099/ng0082-progress.zh.md): joint
+teacher-margin utility masks versus DF controls, and ordinary PCA versus
+query-weighted asymmetric teacher score compression. Neither updates model
+weights or accesses locked test data. No arm passes the predeclared joint gates:
+DF90 masking saves only10.1% logical work with stable quality; utility-half
+improves its TRAIN joint surrogate but loses0.041762 diagnostic nDCG. The
+query-weighted256 target retains94.213% of its second-order objective but
+pure nDCG falls to0.781213 from dense0.822175. Weighted-versus-PCA intervals
+cross zero. New training remains conditional; polling remains paused.
+The next plan separates same-TRAIN full-corpus proxy diagnosis, matched-capacity
+boundary-weighting controls, and multi-source supervision preparation before
+testing passage-level warm-up versus direct ranking on the mature base.
+Do not expand individual-utility masks or a PCA/whitening grid. M401/M409 and
+NG53's nonadditive-mask failure remain explicit negative controls.
+
+The user authorized [NG83](research-sae/reports/ng0001-ng0099/ng0083-ranking-causality-protocol.zh.md).
+Its [same-TRAIN replay has completed](research-sae/reports/ng0001-ng0099/ng0083-progress.zh.md):
+utility-half improves joint pair loss but reduces TRAIN nDCG from0.762049 to0.683540,
+with paired interval entirely below zero. The surrogate mismatch exists in-sample;
+it is not only a query-generalization failure. Do not expand this pruning recipe.
+The [matched score-operator control](research-sae/reports/ng0001-ng0099/ng0083-operator-execution.zh.md)
+has closed its common12,288-query bank, both3,072-update fits and independently
+reviewed full-corpus ranking. Boundary hybrid0.805811 versus field0.804562 has
+a paired interval crossing zero; the predeclared SAE-transfer gate fails.
+Both pure operators improve over PCA initialization, while global score MSE
+worsens; candidate-conditioned ranking and global reconstruction are different
+objectives. Boundary's TRAIN margin gain does not transfer to diagnostic margins.
+No lambda sweep or immediate SAE transfer is authorized by these results. The
+original next-step proposal asked whether actual top-rank competitors were
+represented in the supervision bank. The latest direction review above withdraws
+that as a new mainline because NG75-NG78 already addressed this failure family;
+it does not retroactively change NG83's frozen result or transfer gate.
+The [supervision inventory](research-sae/reports/ng0001-ng0099/ng0083-supervision-readiness.zh.md)
+separates same-domain scale, source/intent diversity, positive-only labels and
+publication-use restrictions. No new data download or locked-test scoring occurred.
+All NG83 workers are closed, new artifacts mirrored/verified, and polling paused.
+
+The completed first-wave execution record is the
+[NG80 bottleneck campaign](research-sae/reports/ng0001-ng0099/ng0080-bottleneck-campaign.zh.md)
+and its [execution ledger](research-sae/reports/ng0001-ng0099/ng0080-execution-ledger.zh.md).
+The user authorized parallel small experiments on September13. Readout,
+full-trunk adaptation, sparse score-field training, supervision quality/breadth,
+input visibility and high-DF utility are distinct questions. Do not infer a
+capacity limit from failed linear probing or infer native speed from NNZ.
+The first wave uses 12,288 TRAIN queries and 1,536 gradient-excluded diagnostic
+queries from the historically exposed three-domain TRAIN corpus. This is not
+an independent holdout or a new multi-domain generalization claim.
+The F/D training graphs have now closed. Their separately frozen
+[terminal diagnostic](research-sae/reports/ng0001-ng0099/ng0080-dense-endpoints.zh.md)
+must pass the exposure/serialized-moment audit before fresh full-background
+ranking. Do not translate a training-loss change into a retrieval-quality gain.
+The [completed F/D review](research-sae/reports/ng0001-ng0099/ng0080-dense-control-review.zh.md)
+finds full-trunk nDCG0.666245 versus frozen-trunk0.500623 on the fixed
+TRAIN_DIAGNOSTIC; PPLX remains0.822175. This supports adaptation in this
+dense-readout setting, not sparse transfer or independent product qualification.
+The [actual sparse preflight](research-sae/reports/ng0001-ng0099/ng0080-sparse-preflight.zh.md)
+pins TRAIN-only scale, unchanged serving RMS, fresh document VJP and discarded
+S/P optimizer canaries before a separate full-training launch. Runtime v4 has
+closed calibration and both 16-update canaries, including real gradient and
+reload checks; this is execution readiness, not a retrieval-quality result.
+The separately frozen [full S/P training](research-sae/reports/ng0001-ng0099/ng0080-sparse-training.zh.md)
+has closed all 3,072 updates per arm from the common original parent, with fresh
+document VJP and complete optimizer continuation. Training is not terminal
+retrieval qualification; the execution ledger tracks verified phase closure.
+The separate [S/P terminal review](research-sae/reports/ng0001-ng0099/ng0080-sparse-terminal-review.zh.md)
+checks all scalar derivatives, identities, exposures, checkpoint parameters and
+serialized moments before endpoint evaluation. It is not an independent full
+parameter-gradient replay, and does not change either frozen training run.
+The [full-corpus S/P endpoint protocol](research-sae/reports/ng0001-ng0099/ng0080-sparse-endpoints.zh.md)
+requires that audit before fresh initial/S/P encoding, and compares fixed
+student hybrids against PPLX and a separately TRAIN-calibrated dense hybrid.
+Available GPUs, not an assumption that earlier slots remain free, govern
+execution.
+The first actual endpoint audit failed because it reconstructed a different
+FP64 target rather than the frozen FP32 CUDA target. The failed unit is
+preserved. Three scalar-only CUDA probes reproduce recorded loss/gradients
+exactly; the revised audit preserves the original tolerance and training.
+Its 285 CPU tests pass; the full two-arm scalar/exposure/checkpoint audit has
+now closed with the original tolerances. Fresh full-corpus initial/S/P encoding
+also closed. Lexical preparation aborted at Python shutdown after a ClearML
+repository-discovery thread error; its failed exit is not accepted despite
+written results. A new V3 continuation explicitly disables that discovery and
+reuses only the four sealed audit/encoding phases. It does not rerun training,
+relax closure gates, or change any scoring/calibration method. Its fresh lexical
+preparation, TRAIN calibration, four full-corpus ranking phases and independent
+terminal review have all closed successfully. The
+[completed S/P endpoint review](research-sae/reports/ng0001-ng0099/ng0080-sparse-endpoint-review.zh.md)
+finds S hybrid nDCG0.786079 versus original0.770716 and dense0.822175.
+The gain is concentrated in FEVER, with HotpotQA/NQ point-estimate regressions;
+P has no macro gain whose paired interval excludes zero. S document NNZ is4.02x
+and total lexical-plus-semantic literal DF-work is7.57x the original, not a
+measured native latency ratio. No model is promoted. Independent transfer,
+joint-mask utility, diverse supervision, context controls and native total cost
+remain unqualified. The user paused polling; no new gradient training is active.
 
 [NG66](research-sae/reports/ng0001-ng0099/ng0066-training-duration-review.zh.md)
 found large TRAIN gains but weak exposed-DEV improvement from repeated training.
@@ -66,7 +330,7 @@ uniform multi-positive target mass reduces the original-positive label floor.
 These are lineage/optimization facts, not proven label errors. Prioritize
 trusted pair-level evidence and token visibility before arbitrary reweighting.
 
-The latest completed pilot is
+The earlier completed global-boundary pilot is
 [NG71 global-boundary ranking](research-sae/reports/ng0001-ng0099/ng0071-global-boundary-ranking-plan.zh.md).
 It keeps the mature NG3 initialization and complete fixed hybrid scoring,
 separates corpus-witness coverage from a balanced rank-sensitive objective,
@@ -322,10 +586,13 @@ added TRAIN queries against all 233,009 documents. Preserve the original
 768-query batch prefix, all frozen domain/Recall/NNZ/DF gates and seed79079.
 The endpoint controller started at 15:25:57 UTC on lambda2. Its independent
 actual-loss/exposure/optimizer-chain audit closed successfully in 245.47 seconds;
-all 3,072 query exposures passed. R384 fresh encoding is now running on GPU0;
-the document canary predicted 1,073.21 seconds, below the 1,200-second gate.
-No new terminal quality or actual total-native-cost result exists yet;
-execution success is not proof of a breadth advantage or permission to expand.
+all 3,072 query exposures passed. All nine endpoint phases subsequently closed
+at 17:10:49 UTC. The terminal review reports B-R Sentinel macro nDCG +0.008210
+with an interval crossing zero; B remains 0.051403 below dense and NQ remains
+below initialization. B document NNZ is 1.584837x initialization. Thus execution
+passed, but the predeclared quality/cost gate did not. Native total cost remains
+unqualified. The [post-NG79 synthesis](research-sae/reports/designs/ng-teacher-geometry-supervision-reset.zh.md)
+keeps these results distinct from the newly authorized NG80 hypotheses.
 
 ## Baseline and Scope
 

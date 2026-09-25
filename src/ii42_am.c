@@ -7451,7 +7451,7 @@ ii42_am_semantic_builder_load_contract(
         runtime_signature = computed_runtime_signature;
     }
     if (runtime_abi == NULL ||
-        strcmp(runtime_abi, "ii42_p2_unified_text_atoms_v2") != 0)
+        strcmp(runtime_abi, "evoke_p2_unified_text_atoms_v2") != 0)
     {
         ereport(
             ERROR,
