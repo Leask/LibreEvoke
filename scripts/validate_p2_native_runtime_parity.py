@@ -75,7 +75,7 @@ def main() -> int:
         or manifest.get('runtime_abi') != 'evoke_p2_unified_text_atoms_v2'
     ):
         raise ValueError(
-            '--model-path must use the current II-42 model contract'
+            '--model-path must use the current Evoke model contract'
         )
     rows = read_rows(args.expected_jsonl)
     atom_mismatches: list[dict[str, Any]] = []

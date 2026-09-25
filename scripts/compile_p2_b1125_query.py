@@ -85,7 +85,7 @@ def load_contract(checkout: Path) -> dict[str, Any]:
         manifest.get('schema_version') != 1
         or manifest.get('api_version') != 'evoke_model_v1'
     ):
-        raise ValueError('checkout is not a current II-42 model contract')
+        raise ValueError('checkout is not a current Evoke model contract')
     supported_checkout = (
         manifest.get('model_format') == 'offline_p2_m1934_compiler'
         or (

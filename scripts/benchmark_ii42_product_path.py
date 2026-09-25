@@ -120,7 +120,7 @@ def summarize_process_rss(
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description='Benchmark II-42 BM25 and semantic-enabled index paths.',
+        description='Benchmark Evoke BM25 and semantic-enabled index paths.',
     )
     parser.add_argument('--pg-bin', type=Path, default=DEFAULT_PG_BIN)
     parser.add_argument(
@@ -1553,7 +1553,7 @@ def main() -> int:
             != 'evoke_p2_unified_text_atoms_v2'
         ):
             raise ValueError(
-                '--model-path must use the current II-42 model contract'
+                '--model-path must use the current Evoke model contract'
             )
     if not 0 <= args.onnxruntime_intra_op_threads <= 256:
         raise ValueError(

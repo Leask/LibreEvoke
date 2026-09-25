@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package the frozen M1934 b1.125 route as an II-42 P2 checkout."""
+"""Package the frozen M1934 b1.125 route as an Evoke P2 checkout."""
 
 from __future__ import annotations
 

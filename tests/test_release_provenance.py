@@ -190,7 +190,10 @@ def test_ci_runs_complete_source_syntax_and_python_tests() -> None:
     assert 'python3 -m compileall -q scripts tests' in workflow
     assert "-type f -name '*.sh' -print0" in workflow
     assert 'xargs -0 -n1 bash -n' in workflow
-    assert 'run: python3 -m pytest -q' in workflow
+    assert 'python3 -m pytest -q $(' in workflow
+    assert "! -name 'test_ng*.py'" in workflow
+    assert "! -name 'test_prepare_ng*.py'" in workflow
+    assert "! -name 'test_review_ng*.py'" in workflow
     assert 'workflow_dispatch:' in workflow
 
 

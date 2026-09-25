@@ -107,7 +107,7 @@ def validate_model_contract(model_path: Path) -> None:
         or manifest.get('runtime_abi') != 'evoke_p2_unified_text_atoms_v2'
     ):
         raise ValueError(
-            '--model-path must use the current II-42 model contract'
+            '--model-path must use the current Evoke model contract'
         )
     if 'runtime_parameters' in manifest:
         raise ValueError('runtime_parameters must not be in model manifests')

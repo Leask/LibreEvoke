@@ -373,7 +373,7 @@ def run_smoke(args: argparse.Namespace) -> dict[str, Any]:
         ):
             raise ValueError(
                 'empty/unlogged lifecycle smoke requires the current '
-                'II-42 model contract: '
+                'Evoke model contract: '
                 f'{manifest_path}'
             )
         system_libdir = pg_config_value(args.pg_bin, '--pkglibdir')

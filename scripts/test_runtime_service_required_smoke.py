@@ -370,7 +370,7 @@ def main() -> None:
             != 'evoke_p2_unified_text_atoms_v2'
         ):
             raise ValueError(
-                '--model-path must use the current II-42 model contract'
+                '--model-path must use the current Evoke model contract'
             )
 
         run([str(initdb), '-D', str(data_dir), '-A', 'trust'])

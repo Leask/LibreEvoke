@@ -103,7 +103,7 @@ def validate_source(source: Path) -> dict[str, Any]:
         or manifest.get('runtime_abi') != RUNTIME_ABI
     ):
         raise ValueError(
-            'source checkout must use the current II-42 model contract',
+            'source checkout must use the current Evoke model contract',
         )
     runtime_output = manifest.get('runtime_output')
     if not isinstance(runtime_output, dict):

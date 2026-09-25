@@ -111,7 +111,7 @@ def load_manifest(model_path: Path) -> dict[str, Any]:
         or manifest.get('runtime_abi')
         != 'evoke_p2_unified_text_atoms_v2'
     ):
-        raise ValueError('model is not a current II-42 model contract')
+        raise ValueError('model is not a current Evoke model contract')
     return manifest
 
 
