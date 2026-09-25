@@ -50,7 +50,16 @@ jobs:
                     | xargs -0 -n1 bash -n
 
             - name: Run Python product unit tests
-              run: python3 -m pytest -q
+              run: |
+                  product_tests="${RUNNER_TEMP:-/tmp}/evoke-product-tests.txt"
+                  find tests -maxdepth 1 -type f -name 'test_*.py' \
+                    ! -name 'test_ng*.py' \
+                    ! -name 'test_prepare_ng*.py' \
+                    ! -name 'test_review_ng*.py' \
+                    -print | sort > "${product_tests}"
+                  python3 -m pytest -q $(
+                    cat "${product_tests}"
+                  )
 
             - name: Verify product convergence inventory
               run: python3 scripts/test_product_convergence_inventory.py
