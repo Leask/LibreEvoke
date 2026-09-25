@@ -61,6 +61,10 @@ This section describes user-visible differences from that baseline.
 - Documented the source-preserving migration route from `psql_bm25s` and the
   legacy beta `ii42` access method to the current `evoke` package. The route
   rebuilds from source tables instead of reinterpreting old physical pages.
+- Updated the published Hugging Face model card and frozen checkout contract
+  to use Evoke model identifiers, `evoke_model_v1`, the
+  `evoke_p2_unified_text_atoms_v2` runtime ABI, and
+  Sparse Semantic Retrieval (SSR) wording.
 - Made the overloaded `evoke_query(...)` family the recommended application
   retrieval surface. Explicit-`k` overloads return hit rows; scalar overloads
   support planner-native ranked SQL. Owner-only exact BM25 diagnostic

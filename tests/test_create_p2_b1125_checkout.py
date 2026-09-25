@@ -78,6 +78,9 @@ def test_create_p2_b1125_checkout_artifacts(tmp_path: Path) -> None:
     assert scoring['query_compiler']['semantic_encoder']['pooling'] == (
         'relu_log1p_masked_max'
     )
+    assert scoring['query_compiler']['lexical_encoder']['tokenizer'] == (
+        'evoke_plain_query_v1'
+    )
 
     assert atom_space['lexical']['start'] == 0
     assert atom_space['lexical']['end_exclusive'] == 3
@@ -196,6 +199,10 @@ def test_create_p2_b1125_native_runtime_checkout(tmp_path: Path) -> None:
         'method': 'column_rms_over_all_documents',
         'runtime_artifact': 'calibration/query_calibration_rms.f32',
     }
+    contract = read_json(output / 'provenance/p2_contract.json')
+    assert contract['query_calibration_runtime']['path'] == (
+        'calibration/query_calibration_rms.f32'
+    )
 
 
 def test_create_p2_b1125_runtime_requires_calibration(tmp_path: Path) -> None:

@@ -20,9 +20,9 @@ From the Evoke repository root, download the immutable archive and validate it:
 
 ```bash
 model_repo='Intelligent-Internet/Evoke-Model-Beta-1'
-model_revision='ee17e24a5f8eede1c9ac098b1f8bf637c32d9f07'
+model_revision='1bcccd7bb028a09b1c5897fc361e7a54ad01c965'
 model_archive='evoke-p2.2-nfcorpus-v2.zip'
-model_sha256='ab5cd4b2a1fec10c70113d2997c6ce070caa34cf7a74c114b7ab48d81643cd98'
+model_sha256='b202ca7e80b219a2540bf75365a3df8b81cf638b6c8c2207ed4ea8ba93f212d1'
 model_url="https://huggingface.co/${model_repo}/resolve/${model_revision}/${model_archive}"
 
 python3 scripts/fetch_milestone_model.py \
