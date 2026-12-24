@@ -2,6 +2,10 @@
 
 日期：2026-09-20。協議：[全背景與固定預算](ng0088-execution.zh.md)，研究設計：[品質保留／成本](ng0088-quality-retention-cost-plan.zh.md)。
 
+## 續跑終局（2026-12-24 封存核對）
+
+`continuation-v1` 已完成 23 個 phase，包含 A/B full ranks、固定預算消融、baseline 與 terminal review。詳見[終態研究報告](ng0088-terminal-review.zh.md)。原 controller 的失敗與下列啟動快照均保留，不代表續跑結果。沒有啟動 R/P 訓練或產品驗收。
+
 ## 存檔狀態（2026-10-10 核對）
 
 原 `full-background-v1` 已於 **2026-09-20 07:54:23 UTC** 停止，不是仍在運行。2026-10-10 只讀重新核對了遠端 `controller-exit.json`：`passed=false`，僅 `encode-base-0`、`encode-base-1` 完成，原因為 `ResourceBusy: resources busy; no worker started`。Base 共 290,609 篇文件編碼完成；query 編碼、完整排名、A/B 與 terminal review 均未完成。不能用此 attempt 宣稱 NG88 品質／成本結果。

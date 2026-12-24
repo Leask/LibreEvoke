@@ -38,18 +38,19 @@ completed research findings, failed/incomplete attempts, proposed work, and
 source-only prototypes. M229's retained sidecar milestone is not a product
 promotion; M230/M231 retain the unsuccessful unified-encoder compression work.
 
-Latest completed NG work: [NG87 terminal review](ng0001-ng0099/ng0087-terminal-review.zh.md).
+The [NG87 terminal review](ng0001-ng0099/ng0087-terminal-review.zh.md) records
+the last completed clean-base training comparison.
 Both clean-base, full-std arms completed their frozen 8192-update endpoints;
 candidate quality improved, but document NNZ grew 5.44x/2.79x and both cost
 screens failed. The [original protocol](ng0001-ng0099/ng0087-clean-base-teacher-ab.zh.md)
 and [execution record](ng0001-ng0099/ng0087-progress.zh.md) remain preserved.
-The next [NG88 quality-retention/cost design](ng0001-ng0099/ng0088-quality-retention-cost-plan.zh.md)
-now has a frozen [first-stage protocol](ng0001-ng0099/ng0088-execution.zh.md)
-and a [stopped, partial full-background evaluation](ng0001-ng0099/ng0088-progress.zh.md).
-Only the two Base document shards finished before resource admission stopped
-the GPU 0-only controller. The equal-budget training comparison remains conditional;
-no optimizer updates or product qualification are implied. Earlier records
-below are preserved history.
+The [NG88 full-background evaluation](ng0001-ng0099/ng0088-terminal-review.zh.md)
+completed its 23-phase continuation after the original controller stopped at
+resource admission. Arm A improved nDCG@10 over Base but stayed behind the
+matched-context dense baselines and increased posting work. The [execution
+record](ng0001-ng0099/ng0088-progress.zh.md) preserves the original stop. The
+equal-budget training comparison remains conditional; no optimizer updates or
+product qualification are implied. Earlier records below are preserved history.
 
 The newly authorized [NG85 student A/B protocol](ng0001-ng0099/ng0085-student-ab.zh.md)
 fixes four-domain16k TRAIN supervision, matched visible text, two teachers and
