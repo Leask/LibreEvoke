@@ -1,190 +1,104 @@
-name: Release Branch Dry Run
+name: Prepare Release
 
 on:
-    push:
-        branches:
-            - release
+    workflow_run:
+        workflows: [CI]
+        types: [completed]
     workflow_dispatch:
 
 env:
     FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-    EVOKE_MILESTONE_MODEL_URL: ${{ vars.EVOKE_MILESTONE_MODEL_URL }}
-    EVOKE_MILESTONE_MODEL_ARCHIVE_SHA256: ${{ vars.EVOKE_MILESTONE_MODEL_ARCHIVE_SHA256 }}
 
 permissions:
-    contents: read
+    actions: write
+    contents: write
+
+concurrency:
+    group: prepare-public-release
+    cancel-in-progress: false
 
 jobs:
-    package-dry-run:
+    prepare-release:
         runs-on: ubuntu-24.04
-        strategy:
-            fail-fast: false
-            matrix:
-                pg_major: [17, 18]
+        if: >-
+            github.event_name == 'workflow_dispatch' ||
+            (
+              github.event.workflow_run.conclusion == 'success' &&
+              github.event.workflow_run.event == 'push' &&
+              github.event.workflow_run.head_branch == 'main' &&
+              github.event.workflow_run.head_repository.full_name == github.repository
+            )
 
         steps:
             - name: Checkout
               uses: actions/checkout@v5
               with:
                   fetch-depth: 0
+                  ref: ${{ github.event.workflow_run.head_sha || 'main' }}
 
-            - name: Read extension version
+            - name: Verify candidate and read reviewed version
               id: version
+              env:
+                  GH_TOKEN: ${{ github.token }}
               run: |
-                  version="$(sed -n "s/^default_version = '\\(.*\\)'$/\\1/p" \
-                    evoke.control)"
-                  echo "version=${version}" >> "${GITHUB_OUTPUT}"
-
-            - name: Install PostgreSQL toolchain
-              run: ./scripts/install_postgres_apt.sh "${{ matrix.pg_major }}"
-
-            - name: Install ONNX Runtime C SDK
-              run: |
-                  prefix="${RUNNER_TEMP}/onnxruntime"
-                  ./scripts/install_onnxruntime_c.sh \
-                    --version "$(cat packaging/onnxruntime.version)" \
-                    --prefix "${prefix}"
-                  echo "PKG_CONFIG_PATH=${prefix}/lib/pkgconfig" \
-                    >> "${GITHUB_ENV}"
-                  echo "LD_LIBRARY_PATH=${prefix}/lib" \
-                    >> "${GITHUB_ENV}"
-
-            - name: Fetch frozen milestone model
-              run: |
-                  ./scripts/fetch_milestone_model_for_ci.sh \
-                    "${RUNNER_TEMP}/evoke-milestone-model"
-
-            - name: Build release zip dry run
-              run: |
-                  ./scripts/build_release_zip.sh \
-                    --version "${{ steps.version.outputs.version }}" \
-                    --onnxruntime-prefix "${RUNNER_TEMP}/onnxruntime" \
-                    --pg-config /usr/lib/postgresql/${{ matrix.pg_major }}/bin/pg_config
-
-            - name: Verify release zip dry run
-              run: |
-                  shopt -s nullglob
-                  version="${{ steps.version.outputs.version }}"
-                  files=(dist/evoke-v${version}-*-pg${{ matrix.pg_major }}.zip)
-                  if [ "${#files[@]}" -ne 1 ]; then
-                      printf 'expected one release zip, found %s\n' \
-                        "${#files[@]}" >&2
-                      exit 1
+                  source_sha="$(git rev-parse HEAD)"
+                  main_sha="$(git ls-remote origin refs/heads/main | cut -f1)"
+                  if [ "${source_sha}" != "${main_sha}" ]; then
+                      echo 'Newer source is on main; do not publish an older run.'
+                      exit 0
                   fi
-                  checksum="${files[0]}.sha256"
-                  test -s "${files[0]}"
-                  test -s "${checksum}"
-                  unzip -l "${files[0]}" \
-                    | grep -q 'libonnxruntime\.so'
-                  unzip -l "${files[0]}" \
-                    | grep -q 'LICENSES/ONNXRUNTIME-LICENSE'
-                  unzip -l "${files[0]}" \
-                    | grep -q 'LICENSES/EVOKE-LICENSE'
-                  unzip -l "${files[0]}" \
-                    | grep -q 'evoke/models/default/manifest\.json'
-                  unzip -l "${files[0]}" \
-                    | grep -q 'LICENSES/MILESTONE-MODEL-NOTICE'
-                  (
-                      cd dist
-                      sha256sum -c "$(basename "${checksum}")"
-                  )
-
-            - name: Upload verified release zip artifact
-              uses: actions/upload-artifact@v7
-              with:
-                  name: evoke-v${{ steps.version.outputs.version }}-pg${{ matrix.pg_major }}
-                  path: |
-                      dist/evoke-v${{ steps.version.outputs.version }}-*-pg${{ matrix.pg_major }}.zip
-                      dist/evoke-v${{ steps.version.outputs.version }}-*-pg${{ matrix.pg_major }}.zip.sha256
-                  if-no-files-found: error
-
-    docker-dry-run:
-        runs-on: ubuntu-24.04
-
-        steps:
-            - name: Checkout
-              uses: actions/checkout@v5
-              with:
-                  fetch-depth: 0
-
-            - name: Read extension version
-              id: version
-              run: |
-                  version="$(sed -n "s/^default_version = '\\(.*\\)'$/\\1/p" \
-                    evoke.control)"
+                  conclusion="$(gh run list --workflow CI --branch main \
+                    --commit "${source_sha}" --limit 1 --json conclusion \
+                    --jq '.[0].conclusion')"
+                  test "${conclusion}" = success
+                  version="$(sed -n \
+                    "s/^default_version = '\\(.*\\)'$/\\1/p" evoke.control)"
+                  [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+                  test -s "sql/evoke--${version}.sql"
                   echo "version=${version}" >> "${GITHUB_OUTPUT}"
 
-            - name: Fetch frozen milestone model
+            - name: Tag the tested source without changing its version
+              if: steps.version.outputs.version != ''
+              id: tag
+              env:
+                  VERSION: ${{ steps.version.outputs.version }}
+                  GH_TOKEN: ${{ github.token }}
               run: |
-                  ./scripts/fetch_milestone_model_for_ci.sh \
-                    "${RUNNER_TEMP}/evoke-milestone-model"
-
-            - name: Build PostgreSQL 18 Docker image dry run
-              run: |
-                  ./scripts/build_release_docker_image.sh \
-                    --version "${{ steps.version.outputs.version }}" \
-                    --image-tag evoke:dev-release-dry-run-pg18
-
-            - name: Smoke test Docker image
-              run: |
-                  container_name="evoke-dev-release-dry-run-pg18"
-                  docker rm -f "${container_name}" >/dev/null 2>&1 || true
-                  docker run -d \
-                    --name "${container_name}" \
-                    --tmpfs /var/run/postgresql:rw,mode=3775,uid=999,gid=999 \
-                    -e POSTGRES_HOST_AUTH_METHOD=trust \
-                    evoke:dev-release-dry-run-pg18
-                  trap 'docker rm -f "${container_name}" >/dev/null 2>&1 || true' EXIT
-                  for _ in $(seq 1 60); do
-                      if docker exec "${container_name}" \
-                          pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then
-                          break
+                  tag_name="v${VERSION}"
+                  if git rev-parse --verify "refs/tags/${tag_name}" >/dev/null 2>&1; then
+                      if [ "$(git rev-parse "${tag_name}^{commit}")" != "$(git rev-parse HEAD)" ]; then
+                          if git merge-base --is-ancestor "${tag_name}" HEAD &&
+                              [ "$(gh release view "${tag_name}" \
+                                --json isDraft --jq '.isDraft')" = false ] &&
+                              git diff --quiet "${tag_name}^{commit}" HEAD -- . \
+                                ':(exclude,glob)**/*.md' \
+                                ':(exclude)docs/' \
+                                ':(exclude)tests/' \
+                                ':(exclude).github/'; then
+                              echo 'Only docs, tests, or workflow metadata changed; keep the published release unchanged.'
+                              exit 0
+                          fi
+                          echo "${tag_name} already identifies different source; review a new version." >&2
+                          exit 1
                       fi
-                      sleep 1
-                  done
-                  docker exec "${container_name}" \
-                    psql -U postgres -d postgres -Atqc \
-                    "SELECT extname FROM pg_extension WHERE extname = 'evoke';" \
-                    | grep -x 'evoke'
-                  docker exec "${container_name}" \
-                    psql -U postgres -d postgres -Atqc \
-                    "SELECT evoke_onnxruntime_build_info();" \
-                    | grep -q '^enabled:'
-                  docker exec "${container_name}" \
-                    psql -U postgres -d postgres -Atqc \
-                    "SELECT evoke_onnxruntime_probe();" \
-                    | grep -q '^available:'
-                  docker exec "${container_name}" \
-                    psql -U postgres -d postgres -Atqc \
-                    "SELECT evoke_runtime_service_status()->>'shared_memory_available';" \
-                    | grep -x 'true'
-                  docker exec "${container_name}" \
-                    test -s \
-                    /usr/share/postgresql/18/evoke/models/default/manifest.json
-
-            - name: Verify Docker archive dry run
-              run: |
-                  shopt -s nullglob
-                  version="${{ steps.version.outputs.version }}"
-                  files=(dist/evoke-v${version}-docker-pg18-*.tar.gz)
-                  if [ "${#files[@]}" -ne 1 ]; then
-                      printf 'expected one Docker archive, found %s\n' \
-                        "${#files[@]}" >&2
-                      exit 1
+                      if gh release view "${tag_name}" >/dev/null 2>&1; then
+                          echo 'This version is already published.'
+                          exit 0
+                      fi
+                  else
+                      git config user.name 'github-actions[bot]'
+                      git config user.email \
+                        '41898282+github-actions[bot]@users.noreply.github.com'
+                      git tag -a "${tag_name}" -m "Evoke ${VERSION} (Beta)"
+                      git push origin "refs/tags/${tag_name}"
                   fi
-                  checksum="${files[0]}.sha256"
-                  test -s "${files[0]}"
-                  test -s "${checksum}"
-                  (
-                      cd dist
-                      sha256sum -c "$(basename "${checksum}")"
-                  )
+                  echo "publish=true" >> "${GITHUB_OUTPUT}"
 
-            - name: Upload verified Docker archive artifact
-              uses: actions/upload-artifact@v7
-              with:
-                  name: evoke-v${{ steps.version.outputs.version }}-docker-pg18
-                  path: |
-                      dist/evoke-v${{ steps.version.outputs.version }}-docker-pg18-*.tar.gz
-                      dist/evoke-v${{ steps.version.outputs.version }}-docker-pg18-*.tar.gz.sha256
-                  if-no-files-found: error
+            - name: Dispatch Release workflow
+              if: steps.tag.outputs.publish == 'true'
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              run: |
+                  gh workflow run Release \
+                    --ref main \
+                    -f tag_name="v${{ steps.version.outputs.version }}"

@@ -1,4 +1,4 @@
-name: Release Dry Run
+name: Release
 
 on:
     push:
@@ -7,8 +7,8 @@ on:
     workflow_dispatch:
         inputs:
             tag_name:
-                description: Release tag to validate without publishing
-                required: false
+                description: Reviewed release tag to publish
+                required: true
                 default: ''
                 type: string
 
@@ -20,8 +20,18 @@ env:
 permissions:
     contents: read
 
+concurrency:
+    group: release-${{ inputs.tag_name || github.ref_name }}
+    cancel-in-progress: false
+
 jobs:
-    package-dry-run:
+    validate:
+        uses: ./.github/workflows/ci.yml
+        with:
+            source_ref: ${{ inputs.tag_name || github.ref }}
+
+    build-release-assets:
+        needs: validate
         runs-on: ubuntu-24.04
         strategy:
             fail-fast: false
@@ -74,14 +84,14 @@ jobs:
                   ./scripts/fetch_milestone_model_for_ci.sh \
                     "${RUNNER_TEMP}/evoke-milestone-model"
 
-            - name: Build release zip dry run
+            - name: Build release zip
               run: |
                   ./scripts/build_release_zip.sh \
                     --version "${{ steps.version.outputs.version }}" \
                     --onnxruntime-prefix "${RUNNER_TEMP}/onnxruntime" \
                     --pg-config /usr/lib/postgresql/${{ matrix.pg_major }}/bin/pg_config
 
-            - name: Verify release zip dry run
+            - name: Verify release zip
               run: |
                   shopt -s nullglob
                   version="${{ steps.version.outputs.version }}"
@@ -109,7 +119,22 @@ jobs:
                       sha256sum -c "$(basename "${checksum}")"
                   )
 
-    docker-dry-run:
+            - name: Upload release artifacts
+              uses: actions/upload-artifact@v6
+              with:
+                  name: release-pg${{ matrix.pg_major }}
+                  path: |
+                      dist/*.zip
+                      dist/*.zip.sha256
+                  if-no-files-found: error
+
+    build-docker-release-image:
+        needs: validate
+        outputs:
+            image_digest: ${{ steps.publish.outputs.image_digest }}
+        permissions:
+            contents: read
+            packages: write
         runs-on: ubuntu-24.04
 
         steps:
@@ -132,21 +157,21 @@ jobs:
                   ./scripts/fetch_milestone_model_for_ci.sh \
                     "${RUNNER_TEMP}/evoke-milestone-model"
 
-            - name: Build PostgreSQL 18 Docker image dry run
+            - name: Build PostgreSQL 18 Docker image
               run: |
                   ./scripts/build_release_docker_image.sh \
                     --version "${{ steps.version.outputs.version }}" \
-                    --image-tag evoke:dev-tag-release-dry-run-pg18
+                    --image-tag evoke:release-pg18
 
             - name: Smoke test Docker image
               run: |
-                  container_name="evoke-dev-tag-release-dry-run-pg18"
+                  container_name="evoke-release-pg18"
                   docker rm -f "${container_name}" >/dev/null 2>&1 || true
                   docker run -d \
                     --name "${container_name}" \
                     --tmpfs /var/run/postgresql:rw,mode=3775,uid=999,gid=999 \
                     -e POSTGRES_HOST_AUTH_METHOD=trust \
-                    evoke:dev-tag-release-dry-run-pg18
+                    evoke:release-pg18
                   trap 'docker rm -f "${container_name}" >/dev/null 2>&1 || true' EXIT
                   for _ in $(seq 1 60); do
                       if docker exec "${container_name}" \
@@ -174,3 +199,94 @@ jobs:
                   docker exec "${container_name}" \
                     test -s \
                     /usr/share/postgresql/18/evoke/models/default/manifest.json
+
+            - name: Verify portable Docker archive checksum
+              run: |
+                  archive="$(find dist -maxdepth 1 -name '*.tar.gz' -print -quit)"
+                  test -s "${archive}"
+                  gzip -t "${archive}"
+                  (
+                      cd dist
+                      sha256sum "$(basename "${archive}")" > "$(basename "${archive}").sha256"
+                      sha256sum -c "$(basename "${archive}").sha256"
+                  )
+
+            - name: Upload Docker archive
+              uses: actions/upload-artifact@v6
+              with:
+                  name: release-docker-pg18
+                  path: |
+                      dist/*.tar.gz
+                      dist/*.tar.gz.sha256
+                  if-no-files-found: error
+
+            - name: Log in to GitHub Container Registry
+              env:
+                  GHCR_TOKEN: ${{ github.token }}
+              run: |
+                  export DOCKER_CONFIG="${RUNNER_TEMP}/docker-ghcr"
+                  mkdir -p "${DOCKER_CONFIG}"
+                  printf '%s' "${GHCR_TOKEN}" | docker login ghcr.io \
+                    --username "${GITHUB_ACTOR}" --password-stdin
+                  echo "DOCKER_CONFIG=${DOCKER_CONFIG}" >> "${GITHUB_ENV}"
+
+            - name: Publish Docker image to GitHub Packages
+              id: publish
+              run: |
+                  ./scripts/publish_docker_image.sh \
+                    --source-tag evoke:release-pg18 \
+                    --target-image "ghcr.io/${GITHUB_REPOSITORY,,}" \
+                    --tag "pg18-v${{ steps.version.outputs.version }}"
+                  image="ghcr.io/${GITHUB_REPOSITORY,,}"
+                  digest="$(docker buildx imagetools inspect \
+                    "${image}:pg18-v${{ steps.version.outputs.version }}" \
+                    --format '{{.Manifest.Digest}}')"
+                  [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]
+                  echo "image_digest=${digest}" >> "${GITHUB_OUTPUT}"
+
+    publish-release:
+        runs-on: ubuntu-24.04
+        needs: [build-release-assets, build-docker-release-image]
+        permissions:
+            actions: read
+            contents: write
+        steps:
+            - name: Download release artifacts
+              uses: actions/download-artifact@v6
+              with:
+                  pattern: release-*
+                  path: release-assets
+                  merge-multiple: true
+
+            - name: Verify checksums and publish release assets
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  GH_REPO: ${{ github.repository }}
+                  TAG_NAME: ${{ inputs.tag_name || github.ref_name }}
+              run: |
+                  cd release-assets
+                  shopt -s nullglob
+                  checksums=(*.sha256)
+                  test "${#checksums[@]}" -eq 3
+                  for checksum in "${checksums[@]}"; do
+                      sha256sum -c "${checksum}"
+                  done
+                  assets=(*.zip *.tar.gz *.sha256)
+                  test "${#assets[@]}" -eq 6
+                  if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
+                      gh release upload "${TAG_NAME}" "${assets[@]}" --clobber
+                  else
+                      gh release create "${TAG_NAME}" "${assets[@]}" \
+                        --title "Evoke ${TAG_NAME} (Beta)" \
+                        --generate-notes --verify-tag --latest=false
+                  fi
+
+    promote-release:
+        needs: [publish-release, build-docker-release-image]
+        permissions:
+            contents: write
+            packages: write
+        uses: ./.github/workflows/promote-release.yml
+        with:
+            tag_name: ${{ inputs.tag_name || github.ref_name }}
+            image_digest: ${{ needs.build-docker-release-image.outputs.image_digest }}

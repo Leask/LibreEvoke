@@ -1,9 +1,15 @@
-# Evoke
+# LibreEvoke
 
 **The fastest PostgreSQL BM25 engine, now with Sparse Semantic Retrieval
 (SSR) postings in the same index.**
 
 <img width="1500" height="600" alt="commons-banner-github" src="docs/banner.png" />
+
+LibreEvoke is the community continuation of Evoke. This repository preserves
+the original public release history alongside the development and research
+history. The PostgreSQL extension and its SQL interfaces still use `evoke`.
+The historical binaries and container URLs below identify the original Evoke
+release, not newly built LibreEvoke artifacts.
 
 Evoke leads the measured PostgreSQL BM25 engines in the project's published,
 like-for-like PostgreSQL 18 BEIR comparison. Its default path is an exact,

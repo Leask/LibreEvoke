@@ -191,84 +191,28 @@ Current release line:
   - Docker image based on official `postgres:18`
 - validated artifact formats:
   - `.zip`
-  - a PostgreSQL 18 Docker archive and the container image
-    `ghcr.io/intelligent-internet/evoke`
+  - a PostgreSQL 18 Docker archive and a versioned container image
 
-Automation model in this development repository:
+LibreEvoke uses the community repository's workflows on `main`. Historical
+branches preserve the original development automation for reproducibility;
+do not use those branches to sync or publish to the former upstream repository.
 
-- pushes and pull requests build and test on GitHub Actions
-- a manual `CI` dispatch runs the same full matrix for a candidate commit
-- release-branch pushes build PostgreSQL 17/18 ZIP packages and a PostgreSQL
-  18 Docker image as a dry run
-- tag pushes or manual dispatches repeat the same release dry run
-- a successful release-branch dry run can sync the validated source tree to
-  the public [Intelligent-Internet/Evoke](https://github.com/Intelligent-Internet/Evoke) repository
-- this development repository does not publish release artifacts; the public
-  repository builds and publishes them using its separately maintained workflows
+1. Build and test the candidate with `CI`. For changes requiring a release,
+   review the install catalog and bump the version with
+   `scripts/bump_extension_version.py` before merging. Packages ship the
+   current install SQL, not transitions between Evoke beta versions.
+2. On a successful push build of `main`, `Prepare Release` checks the exact
+   current commit and version, then creates or verifies its tag. It does not
+   move a published tag. Documentation-only updates do not rebuild published
+   artifacts when the existing release meets the workflow's reuse checks.
+3. `Release` builds the PostgreSQL ZIPs and the PG18 container for the reviewed
+   tag. Container publishing targets `ghcr.io/leask/libreevoke`, not the
+   original upstream image. `Promote Release` verifies the artifacts and
+   versioned image before updating release metadata and moving aliases.
 
-Current workflows:
-
-- `CI`
-  - runs on push to `main`, push to `release`, pull requests, and manual
-    dispatch
-  - builds and tests PostgreSQL `17` and `18`
-  - builds and smoke-tests the PostgreSQL `18` Docker image without publishing
-    it
-- `Release Dry Run`
-  - runs on tag push matching `v*` or manual dispatch
-  - rebuilds and validates packages without publishing them
-- `Release Branch Dry Run`
-  - runs on pushes to `release` or manual dispatch
-  - validates the same package and Docker surfaces before public sync
-- `Sync Public Repository`
-  - runs only after a successful release-branch dry run and matching CI
-  - targets `Intelligent-Internet/Evoke` and requires
-    `PUBLIC_REPO_SYNC_TOKEN` with write access to that repository
-  - remains disabled unless the repository variable
-    `PUBLIC_REPO_SYNC_ENABLED` is exactly `true`
-  - copies the source tree into public `main` as a normal new commit, keeping
-    public history and its existing `.github/workflows/`; development history
-    is not imported and the push is not forced
-
-The current release practice is:
-
-1. Merge validated changes to `main`.
-2. Review the complete current install catalog, then bump its version with
-   `scripts/bump_extension_version.py`. The package contains only that current
-   install SQL; it does not carry transitions between Evoke beta versions.
-3. Fast-forward or merge `main` into `release` and require CI plus the
-   release-branch dry run to pass.
-4. Validate public-repository access and the sync enable variable before source
-   sync. Sync waits for successful CI and dry-run results for the same release
-   commit, then appends a public snapshot commit without rewriting history.
-5. Public `CI` validates the snapshot. `Prepare Release` tags the exact tested
-   version from `evoke.control` and dispatches public `Release`; it does not
-   automatically bump the catalog or rewrite existing tags. A changed release
-   requires a newly reviewed version, not reuse of an already published tag.
-   Documentation, tests, and workflow-only follow-ups can sync without a version
-   bump: if the existing tag is an ancestor and its release is already published,
-   `Prepare Release` leaves that tag and its assets unchanged. The exemption
-   covers Markdown files, `docs/`, `tests/`, and `.github/`; changes to extension
-   code, SQL, build scripts, model locks, or license/notice files still require
-   a new version. Updated online documentation does not rewrite documentation
-   inside previously published archives.
-6. Public `Release` repeats CI for the tag, builds PostgreSQL 17/18 Linux ZIPs
-   with the pinned ORT SDK and model, smoke-tests the PostgreSQL 18 Docker image,
-   and publishes ZIPs, the Docker archive, and checksums as GitHub Release assets.
-   The image is first pushed to `ghcr.io/intelligent-internet/evoke` with the
-   versioned tag `pg18-v<version>`. Only after all assets are published does
-   `Promote Release` verify the complete asset inventory, source commit, and
-   image digest, then point `pg18` and `latest` at the same manifest and set
-   GitHub Latest. The Beta designation describes product maturity; this default
-   channel does not use GitHub's pre-release flag, which cannot be Latest.
-   Existing releases can use the manual `Promote Release` workflow with an
-   explicit release tag and reviewed image digest. Promotion changes only
-   aliases and release metadata: it does not build, upload, replace assets, or
-   move the source tag. It rejects promotion of an older published release.
-
-The public workflow files are intentionally excluded from source sync. Changes
-to those files must be reviewed and committed in the public repository as well;
-copying the development dry-run workflows over them would disable publishing.
+Historical tags are source references, not a promise that LibreEvoke has
+rebuilt or republished the original binary assets. Do not dispatch a release
+for a historical tag as part of importing its history.
 
 Detailed benchmark evidence and release-readiness checks should link to
 [Performance and Benchmarks](docs/performance/README.md) and
