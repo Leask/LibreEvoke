@@ -38,6 +38,7 @@ if [ -z "$version" ]; then
 fi
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "${repo_root}/scripts/release_identity.sh"
 if [ -z "$model_checkout" ]; then
     model_checkout="${EVOKE_MILESTONE_MODEL_CHECKOUT:-}"
 fi
@@ -93,10 +94,11 @@ arch="$(uname -m)"
 os_name="$(uname -s | tr '[:upper:]' '[:lower:]')"
 
 if [ -z "$image_tag" ]; then
-    image_tag="evoke:pg18-v${version}"
+    image_tag="${LIBEVOKE_SLUG}:pg18-v${version}"
 fi
 
-package_name="evoke-v${version}-docker-pg18-${os_name}-${arch}"
+package_name="${LIBEVOKE_SLUG}-v${version}-docker-pg18-${os_name}-${arch}"
+source_url="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-Leask/LibreEvoke}"
 dist_dir="${repo_root}/dist"
 archive_path="${dist_dir}/${package_name}.tar.gz"
 checksum_path="${archive_path}.sha256"
@@ -108,6 +110,7 @@ docker build \
     --pull \
     --build-context "evoke_milestone_model=${model_checkout}" \
     --build-arg "EVOKE_VERSION=${version}" \
+    --build-arg "LIBEVOKE_SOURCE_URL=${source_url}" \
     --build-arg "ONNXRUNTIME_VERSION=${onnxruntime_version}" \
     --build-arg "EVOKE_GIT_COMMIT=${git_commit}" \
     --build-arg "EVOKE_GIT_TREE_STATE=${git_tree_state}" \

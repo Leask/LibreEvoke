@@ -193,24 +193,25 @@ Current release line:
   - `.zip`
   - a PostgreSQL 18 Docker archive and a versioned container image
 
-LibreEvoke uses the community repository's workflows on `main`. Historical
-branches preserve the original development automation for reproducibility;
-do not use those branches to sync or publish to the former upstream repository.
+LibEvoke uses the community repository's workflows on `main`. The former
+upstream sync workflow is not part of community publication. Historical tags
+preserve their original source and workflows for reproducibility.
 
 1. Build and test the candidate with `CI`. For changes requiring a release,
    review the install catalog and bump the version with
    `scripts/bump_extension_version.py` before merging. Packages ship the
    current install SQL, not transitions between Evoke beta versions.
 2. On a successful push build of `main`, `Prepare Release` checks the exact
-   current commit and version, then creates or verifies its tag. It does not
+   current commit and version, then creates or verifies `libevoke-vX.Y.Z`. It does not
    move a published tag. Documentation-only updates do not rebuild published
    artifacts when the existing release meets the workflow's reuse checks.
 3. `Release` builds the PostgreSQL ZIPs and the PG18 container for the reviewed
-   tag. Container publishing targets `ghcr.io/leask/libreevoke`, not the
-   original upstream image. `Promote Release` verifies the artifacts and
+   tag. Artifacts use the `libevoke-` prefix, and images publish to
+   `ghcr.io/leask/libevoke`, not the original upstream image.
+   `Promote Release` verifies the artifacts and
    versioned image before updating release metadata and moving aliases.
 
-Historical tags are source references, not a promise that LibreEvoke has
+Historical upstream tags are source references, not a promise that LibEvoke has
 rebuilt or republished the original binary assets. Do not dispatch a release
 for a historical tag as part of importing its history.
 

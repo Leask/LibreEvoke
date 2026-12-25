@@ -29,11 +29,11 @@ def test_promotion_rejects_incomplete_or_invalid_release_assets() -> None:
     )
     assert match is not None
     predicate = match.group(1)
-    tag = 'v0.2.5'
+    tag = 'libevoke-v0.2.5'
     archives = [
-        f'evoke-{tag}-linux-x86_64-pg17.zip',
-        f'evoke-{tag}-linux-x86_64-pg18.zip',
-        f'evoke-{tag}-docker-pg18-linux-x86_64.tar.gz',
+        f'{tag}-linux-x86_64-pg17.zip',
+        f'{tag}-linux-x86_64-pg18.zip',
+        f'{tag}-docker-pg18-linux-x86_64.tar.gz',
     ]
     release = {
         'draft': False,
@@ -55,7 +55,7 @@ def test_promotion_rejects_incomplete_or_invalid_release_assets() -> None:
         return result.returncode == 0
 
     assert valid(release)
-    for field, value in (('draft', True), ('tag_name', 'v0.4.14')):
+    for field, value in (('draft', True), ('tag_name', 'libevoke-v0.4.14')):
         bad = copy.deepcopy(release)
         bad[field] = value
         assert not valid(bad)
@@ -91,9 +91,10 @@ def test_public_promotion_only_moves_aliases_after_identity_checks() -> None:
     assert 'test "${digest}" = "${EXPECTED_DIGEST}"' in workflow
     assert 'org.opencontainers.image.revision' in workflow
     assert 'org.opencontainers.image.source' in workflow
-    assert 'io.evoke.git-tree-state' in workflow
+    assert 'io.libevoke.git-tree-state' in workflow
+    assert workflow.count('libevoke_registry_image "${GITHUB_REPOSITORY_OWNER}"') == 2
     assert '--prefer-index=false' in workflow
-    assert 'for tag in "pg18-${TAG_NAME}" pg18 latest;' in workflow
+    assert 'for tag in "pg18-v${version}" pg18 latest;' in workflow
     assert '--prerelease=false --latest' in workflow
     assert '.assets | map({id,name,digest,size}) | sort_by(.id)' in workflow
     assert workflow.index('test "${digest}"') < workflow.index(

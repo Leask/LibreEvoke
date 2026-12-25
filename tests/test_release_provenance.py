@@ -32,7 +32,8 @@ def test_release_zip_carries_project_and_runtime_licenses() -> None:
     ).read_text(encoding='utf-8')
 
     assert (REPO_ROOT / 'LICENSE').is_file()
-    assert 'EVOKE-LICENSE' in script
+    assert 'LIBEVOKE-LICENSE' in script
+    assert 'PostgreSQL extension: evoke' in script
     assert 'ONNXRUNTIME-LICENSE' in script
     assert 'MODEL-LICENSE' in script
     assert 'MILESTONE-MODEL-NOTICE' in script
@@ -177,9 +178,40 @@ def test_docker_release_records_git_provenance() -> None:
         in dockerfile
     )
     assert (
-        'io.evoke.git-tree-state="${EVOKE_GIT_TREE_STATE}"'
+        'io.libevoke.git-tree-state="${EVOKE_GIT_TREE_STATE}"'
         in dockerfile
     )
+    assert 'LIBEVOKE_SOURCE_URL=${source_url}' in script
+    assert 'org.opencontainers.image.source="${LIBEVOKE_SOURCE_URL}"' in dockerfile
+
+
+def test_community_release_identity_is_distinct_from_upstream() -> None:
+    helper = REPO_ROOT / 'scripts/release_identity.sh'
+    result = subprocess.run(
+        ['bash', '-eu', '-c', '''
+source "$1"
+printf '%s\n' "$LIBEVOKE_NAME" "$LIBEVOKE_SLUG"
+libevoke_tag_version libevoke-v0.2.6
+libevoke_registry_image Leask
+if libevoke_tag_version v0.2.6; then
+    exit 1
+fi
+''', '_', str(helper)],
+        check=True, capture_output=True, text=True,
+    )
+    assert result.stdout.splitlines() == [
+        'LibEvoke', 'libevoke', '0.2.6', 'ghcr.io/leask/libevoke',
+    ]
+    for name in ('zip', 'docker_image'):
+        script = (REPO_ROOT / f'scripts/build_release_{name}.sh').read_text()
+        assert 'source "${repo_root}/scripts/release_identity.sh"' in script
+        assert 'package_name="${LIBEVOKE_SLUG}-v${version}-' in script
+    release = (REPO_ROOT / '.github/workflows/release.yml').read_text()
+    prepare = (REPO_ROOT / '.github/workflows/prepare-release.yml').read_text()
+    assert "'libevoke-v*'" in release
+    assert 'tag_name="${LIBEVOKE_SLUG}-v${VERSION}"' in prepare
+    assert 'libevoke_tag_version "${TAG_NAME}"' in release
+    assert 'libevoke_registry_image "${GITHUB_REPOSITORY_OWNER}"' in release
 
 
 def test_ci_runs_complete_source_syntax_and_python_tests() -> None:

@@ -187,7 +187,7 @@ def inspect_package_metadata(
 ) -> tuple[list[dict[str, Any]], list[str]]:
     paths = {
         'README.md': package_root / 'README.md',
-        'EVOKE-LICENSE': package_root / 'LICENSES/EVOKE-LICENSE',
+        'LIBEVOKE-LICENSE': package_root / 'LICENSES/LIBEVOKE-LICENSE',
         'ONNXRUNTIME-LICENSE': (
             package_root / 'LICENSES/ONNXRUNTIME-LICENSE'
         ),
@@ -208,7 +208,7 @@ def inspect_package_metadata(
 
     expected = {
         'README.md': REPO_ROOT / 'README.md',
-        'EVOKE-LICENSE': REPO_ROOT / 'LICENSE',
+        'LIBEVOKE-LICENSE': REPO_ROOT / 'LICENSE',
     }
     for artifact in artifacts:
         expected_path = expected.get(str(artifact['name']))

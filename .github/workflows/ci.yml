@@ -187,14 +187,14 @@ jobs:
                     --pg-config \
                     /usr/lib/postgresql/${{ matrix.pg_major }}/bin/pg_config
                   archive="$(
-                    find dist -maxdepth 1 -type f -name '*.zip' -print -quit
+                    find dist -maxdepth 1 -type f -name 'libevoke-*.zip' -print -quit
                   )"
                   test -n "${archive}"
                   (
                     cd dist
                     sha256sum -c "$(basename "${archive}").sha256"
                   )
-                  extract_root="${RUNNER_TEMP}/evoke-release"
+                  extract_root="${RUNNER_TEMP}/libevoke-release"
                   mkdir -p "${extract_root}"
                   unzip -q "${archive}" -d "${extract_root}"
                   find "${extract_root}" -type l \
@@ -203,6 +203,8 @@ jobs:
                   grep -F "Git commit: $(git rev-parse HEAD)" \
                     "${extract_root}"/*/BUILD-INFO.txt
                   grep -F 'Git tree: clean' \
+                    "${extract_root}"/*/BUILD-INFO.txt
+                  grep -Fx 'Project: LibEvoke' \
                     "${extract_root}"/*/BUILD-INFO.txt
                   find "${extract_root}" -path \
                     '*/evoke/models/default/manifest.json' -print -quit \
@@ -243,17 +245,17 @@ jobs:
               run: |
                   ./scripts/build_release_docker_image.sh \
                     --version "${{ steps.version.outputs.version }}" \
-                    --image-tag evoke:ci-pg18
+                    --image-tag libevoke:ci-pg18
 
             - name: Smoke test Docker image
               run: |
-                  container_name="evoke-ci-pg18"
+                  container_name="libevoke-ci-pg18"
                   docker rm -f "${container_name}" >/dev/null 2>&1 || true
                   docker run -d \
                     --name "${container_name}" \
                     --tmpfs /var/run/postgresql:rw,mode=3775,uid=999,gid=999 \
                     -e POSTGRES_HOST_AUTH_METHOD=trust \
-                    evoke:ci-pg18
+                    libevoke:ci-pg18
                   trap 'docker rm -f "${container_name}" >/dev/null 2>&1 || true' EXIT
                   for _ in $(seq 1 60); do
                       if docker exec "${container_name}" \

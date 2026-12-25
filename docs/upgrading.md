@@ -1,4 +1,4 @@
-# Upgrade Or Migrate To Evoke
+# Upgrade Or Migrate To LibEvoke
 
 ## Upgrade 0.2.5 To 0.2.6
 
@@ -13,7 +13,7 @@ or extra application-role grants are required.
    stop PostgreSQL, and install the complete `0.2.6` package on the primary
    and every physical standby before restarting. Do not change the PostgreSQL
    major version as part of this patch upgrade.
-3. As an administrator, run the following in every database containing Evoke
+3. As an administrator, run the following in every database containing LibEvoke
    on the primary. Physical standbys replay the catalog change through WAL.
 
 ```sql
@@ -31,16 +31,16 @@ add support for historical experimental catalogs or retired storage formats.
 
 ## Migrate From Earlier Products
 
-Evoke supports source-preserving migrations from `psql_bm25s` and from the
+LibEvoke supports source-preserving migrations from `psql_bm25s` and from the
 legacy beta `ii42` package: keep the table as the authority and rebuild a
-current Evoke index from that table.
+current LibEvoke index from that table.
 
-The public package and repository names are Evoke. The installed SQL extension,
+The community package name is LibEvoke. The installed SQL extension,
 access method, function namespace, GUC namespace, and on-disk compatibility
 identity remain `evoke` for this release, so migration SQL still creates
 `CREATE EXTENSION evoke` and `USING evoke` indexes.
 
-Except for the reviewed published-patch path above, Evoke does not ship
+Except for the reviewed published-patch path above, LibEvoke does not ship
 experimental beta-to-beta `ALTER EXTENSION` scripts, retired physical
 format readers, compatibility aliases, or a chain of intermediate catalog
 transitions. A current package installs one current catalog. An unsupported
@@ -53,12 +53,12 @@ Migrate side by side so the old index remains available until the new index is
 validated:
 
 1. Keep the source table, old extension, and old index online.
-2. Install the current Evoke package on the primary and every physical standby.
+2. Install the current LibEvoke package on the primary and every physical standby.
 3. Create the `evoke` extension in a separate schema. The two extensions define
    some same-signature operators and cannot coexist in one schema.
 4. Build a new `USING evoke` index over the same source columns.
 5. Compare representative results, CRUD behavior, and operational readiness.
-6. Switch application queries to Evoke.
+6. Switch application queries to LibEvoke.
 7. Drop the old extension only after the rollback window closes.
 
 ## Install Beside `psql_bm25s`
@@ -133,7 +133,7 @@ cutover semantics and installing a coherent package/runtime on every node.
 
 ## Validate Before Cutover
 
-Check the new index through the Evoke schema:
+Check the new index through the extension schema:
 
 ```sql
 SELECT evoke_ext.evoke_index_status(
@@ -169,10 +169,10 @@ DROP EXTENSION psql_bm25s;
 DROP EXTENSION ii42;
 ```
 
-Dropping the old extension must not alter source rows or the current Evoke
+Dropping the old extension must not alter source rows or the current LibEvoke
 index.
 
-When removing a current Evoke index directly, use the ordinary PostgreSQL
+When removing a current LibEvoke index directly, use the ordinary PostgreSQL
 lifecycle:
 
 ```sql
@@ -220,7 +220,7 @@ Package files, ONNX Runtime, model checkout, and PostgreSQL major must match on
 the primary and every physical standby. WAL replicates relation and catalog
 changes; it does not install host files.
 
-When replacing an Evoke binary loaded through `shared_preload_libraries`:
+When replacing the `evoke` binary loaded through `shared_preload_libraries`:
 
 1. stop new maintenance admission and allow active work to drain;
 2. stop PostgreSQL;

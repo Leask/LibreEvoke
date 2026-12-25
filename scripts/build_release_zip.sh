@@ -73,6 +73,7 @@ else
 fi
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "${repo_root}/scripts/release_identity.sh"
 if [ -z "$model_checkout" ]; then
     model_checkout="${EVOKE_MILESTONE_MODEL_CHECKOUT:-}"
 fi
@@ -174,7 +175,7 @@ pg_version="$("$pg_config" --version | awk '{print $2}')"
 pg_major="${pg_version%%.*}"
 pg_version_text="$("$pg_config" --version)"
 pg_sharedir="$("$pg_config" --sharedir)"
-package_name="evoke-v${version}-${os_name}-${arch}-pg${pg_major}"
+package_name="${LIBEVOKE_SLUG}-v${version}-${os_name}-${arch}-pg${pg_major}"
 dist_dir="${repo_root}/dist"
 stage_dir="${dist_dir}/${package_name}"
 zip_path="${dist_dir}/${package_name}.zip"
@@ -283,13 +284,15 @@ if [ -z "$runtime_license" ]; then
     exit 1
 fi
 cp "$runtime_license" "${stage_dir}/LICENSES/ONNXRUNTIME-LICENSE"
-cp "$project_license" "${stage_dir}/LICENSES/EVOKE-LICENSE"
+cp "$project_license" "${stage_dir}/LICENSES/LIBEVOKE-LICENSE"
 cp "$project_license" "${stage_dir}/LICENSES/MODEL-LICENSE"
 cp "${repo_root}/packaging/MILESTONE-MODEL-NOTICE" \
     "${stage_dir}/LICENSES/MILESTONE-MODEL-NOTICE"
 
 cat >"${stage_dir}/BUILD-INFO.txt" <<EOF
 Package: ${package_name}
+Project: ${LIBEVOKE_NAME}
+PostgreSQL extension: evoke
 Version: ${version}
 Operating system: ${os_name}
 Architecture: ${arch}

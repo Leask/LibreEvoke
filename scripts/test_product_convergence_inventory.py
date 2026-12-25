@@ -957,7 +957,7 @@ def check_install_contract(errors: list[str]) -> None:
         'EVOKE_ONNXRUNTIME_PREFIX',
         'scripts/install_onnxruntime_c.sh',
         'onnxruntime_pkg_config_path',
-        'EVOKE-LICENSE',
+        'LIBEVOKE-LICENSE',
         'ONNXRUNTIME-LICENSE',
         'validate_milestone_model_checkout.py',
         'evoke/models/default',
@@ -988,8 +988,9 @@ def check_install_contract(errors: list[str]) -> None:
             )
     for required_label in (
         'org.opencontainers.image.revision="${EVOKE_GIT_COMMIT}"',
-        'io.evoke.git-tree-state="${EVOKE_GIT_TREE_STATE}"',
-        'io.evoke.milestone-model.id="${EVOKE_MODEL_ID}"',
+        'org.opencontainers.image.source="${LIBEVOKE_SOURCE_URL}"',
+        'io.libevoke.git-tree-state="${EVOKE_GIT_TREE_STATE}"',
+        'io.libevoke.milestone-model.id="${EVOKE_MODEL_ID}"',
     ):
         if required_label not in dockerfile:
             errors.append(
@@ -1055,20 +1056,12 @@ def check_install_contract(errors: list[str]) -> None:
         errors.append('README Docker build version does not match control')
 
     if SYNC_PUBLIC_WORKFLOW_PATH.is_file():
-        sync_public = SYNC_PUBLIC_WORKFLOW_PATH.read_text(encoding='utf-8')
-        if 'PUBLIC_REPOSITORY: Intelligent-Internet/Evoke\n' not in sync_public:
-            errors.append('public repository sync targets the wrong repository')
-        if "vars.PUBLIC_REPO_SYNC_ENABLED == 'true'" not in sync_public:
-            errors.append('public repository sync lacks an explicit enable gate')
-        if 'PUBLIC_REPO_SYNC_TOKEN' not in sync_public:
-            errors.append('public repository sync lacks an explicit token')
-    else:
-        # The public snapshot keeps its own publishing workflows, not sync.
-        release = (REPO_ROOT / '.github/workflows/release.yml').read_text(
-            encoding='utf-8'
-        )
-        if 'publish-release:' not in release or 'gh release create' not in release:
-            errors.append('public repository lacks its release publisher')
+        errors.append('community repository must not mirror to upstream')
+    release = (REPO_ROOT / '.github/workflows/release.yml').read_text(
+        encoding='utf-8'
+    )
+    if 'publish-release:' not in release or 'gh release create' not in release:
+        errors.append('community repository lacks its release publisher')
 
 
 def check_active_scripts(errors: list[str]) -> None:

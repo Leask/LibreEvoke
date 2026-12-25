@@ -1,6 +1,6 @@
-# Evoke Documentation
+# LibEvoke Documentation
 
-Evoke exposes one PostgreSQL access method and one product lifecycle. The index
+LibEvoke exposes one PostgreSQL access method, `evoke`, and one product lifecycle. The index
 contract is selected at `CREATE INDEX` time:
 
 - `sae = false` (default): exact BM25;
@@ -62,8 +62,8 @@ postings without creating a second index or mutation lifecycle.
 - [Semantic query API](examples/semantic-query-api.md): how the
   unified application route dispatches.
 - [Multi-index fusion](multi-index-fusion.md): public composition of separate
-  Evoke indexes.
-- [Hybrid search](hybrid-search.md): public composition of Evoke and external
+  LibEvoke indexes.
+- [Hybrid search](hybrid-search.md): public composition of LibEvoke and external
   vector candidates.
 - [Hybrid fusion engine](hybrid-fusion-engine.md): normalization, fusion, and
   execution contract.
@@ -82,7 +82,7 @@ postings without creating a second index or mutation lifecycle.
   L0, COW publication, compaction, fold, and reclamation.
 - [Connection memory](connection-memory.md): build, query, worker, and backend
   memory controls.
-- [Migration](upgrading.md): `psql_bm25s` to Evoke and BM25 to semantic mode.
+- [Migration](upgrading.md): `psql_bm25s` to LibEvoke and BM25 to semantic mode.
 
 ## Develop
 

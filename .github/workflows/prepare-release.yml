@@ -64,7 +64,8 @@ jobs:
                   VERSION: ${{ steps.version.outputs.version }}
                   GH_TOKEN: ${{ github.token }}
               run: |
-                  tag_name="v${VERSION}"
+                  source ./scripts/release_identity.sh
+                  tag_name="${LIBEVOKE_SLUG}-v${VERSION}"
                   if git rev-parse --verify "refs/tags/${tag_name}" >/dev/null 2>&1; then
                       if [ "$(git rev-parse "${tag_name}^{commit}")" != "$(git rev-parse HEAD)" ]; then
                           if git merge-base --is-ancestor "${tag_name}" HEAD &&
@@ -89,16 +90,18 @@ jobs:
                       git config user.name 'github-actions[bot]'
                       git config user.email \
                         '41898282+github-actions[bot]@users.noreply.github.com'
-                      git tag -a "${tag_name}" -m "Evoke ${VERSION} (Beta)"
+                      git tag -a "${tag_name}" -m "${LIBEVOKE_NAME} ${VERSION} (Beta)"
                       git push origin "refs/tags/${tag_name}"
                   fi
+                  echo "tag_name=${tag_name}" >> "${GITHUB_OUTPUT}"
                   echo "publish=true" >> "${GITHUB_OUTPUT}"
 
             - name: Dispatch Release workflow
               if: steps.tag.outputs.publish == 'true'
               env:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  TAG_NAME: ${{ steps.tag.outputs.tag_name }}
               run: |
                   gh workflow run Release \
                     --ref main \
-                    -f tag_name="v${{ steps.version.outputs.version }}"
+                    -f tag_name="${TAG_NAME}"

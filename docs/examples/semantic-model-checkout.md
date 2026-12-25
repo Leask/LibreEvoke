@@ -16,7 +16,8 @@ P2.2 ABI-v2 content pinned by
 new model revision. The model weights are intentionally excluded from Git.
 Public downloads do not require an account, token, or model-access approval.
 
-From the Evoke repository root, download the immutable archive and validate it:
+From the LibEvoke repository root, download the immutable upstream archive and
+validate it:
 
 ```bash
 model_repo='Intelligent-Internet/Evoke-Model-Beta-1'

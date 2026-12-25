@@ -1,4 +1,4 @@
-# Evoke aarch64 GPU direct runtime image
+# LibEvoke aarch64 GPU direct runtime image
 
 This image is the Spark accelerator shape: it runs only the direct
 `evoke-runtime-server` process. It does not start PostgreSQL, does not install
@@ -40,7 +40,7 @@ docker build \
     --build-context evoke_gpu_rootfs=/tmp/evoke-gpu-rootfs \
     --build-context evoke_onnxruntime_headers=/path/to/onnxruntime-1.29.0 \
     --build-context evoke_milestone_model=/path/to/evoke-milestone-model \
-    -t evoke-runtime-gpu:direct-cuda13 \
+    -t libevoke-runtime-gpu:direct-cuda13 \
     .
 ```
 
@@ -51,7 +51,7 @@ the runtime libraries in `evoke_gpu_rootfs`.
 Run the image with NVIDIA container runtime:
 
 ```bash
-docker run -d --name evoke-runtime-gpu --gpus all --ipc=host \
+docker run -d --name libevoke-runtime-gpu --gpus all --ipc=host \
     -p 18042:8042 \
     -e EVOKE_CHECKOUT_SIGNATURE="$CHECKOUT_SIGNATURE" \
     -e EVOKE_HTTP_WORKER_COUNT=8 \
@@ -59,7 +59,7 @@ docker run -d --name evoke-runtime-gpu --gpus all --ipc=host \
     -e EVOKE_MAX_BATCH_SIZE=128 \
     -e EVOKE_MAX_DELAY_MS=5 \
     -e EVOKE_MAX_REQUEST_BYTES=67108864 \
-    evoke-runtime-gpu:direct-cuda13
+    libevoke-runtime-gpu:direct-cuda13
 ```
 
 `EVOKE_CHECKOUT_SIGNATURE` is required. The direct service intentionally has no

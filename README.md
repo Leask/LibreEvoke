@@ -1,23 +1,23 @@
-# LibreEvoke
+# LibEvoke
 
 **The fastest PostgreSQL BM25 engine, now with Sparse Semantic Retrieval
 (SSR) postings in the same index.**
 
-<img width="1500" height="600" alt="commons-banner-github" src="docs/banner.png" />
+<img width="1500" height="600" alt="LibEvoke banner" src="docs/banner.png" />
 
-LibreEvoke is the community continuation of Evoke. This repository preserves
+LibEvoke is the community continuation of Evoke. This repository preserves
 the original public release history alongside the development and research
 history. The PostgreSQL extension and its SQL interfaces still use `evoke`.
-The historical binaries and container URLs below identify the original Evoke
-release, not newly built LibreEvoke artifacts.
+Community releases use `libevoke-vX.Y.Z` Git tags and `libevoke-` package names;
+the original upstream tags and artifacts are unchanged.
 
-Evoke leads the measured PostgreSQL BM25 engines in the project's published,
+The underlying engine leads the measured PostgreSQL BM25 engines in the published,
 like-for-like PostgreSQL 18 BEIR comparison. Its default path is an exact,
 high-throughput, PostgreSQL-native BM25 access method. See the
 [PG18 15 x 5 benchmark](docs/performance/README.md) for the measured engines,
 datasets, query shapes, and reproducibility boundary behind this claim.
 
-On top of that BM25 foundation, Evoke fuses Sparse Semantic Retrieval (SSR)
+On top of that BM25 foundation, LibEvoke fuses Sparse Semantic Retrieval (SSR)
 postings with lexical evidence inside one page-native PostgreSQL index. For
 AI-era RAG, this provides a more convenient, precise, and integrated retrieval
 solution: exact lexical ranking and semantic recall through one SQL interface,
@@ -116,7 +116,7 @@ Project support, contribution, conduct, and security policies are defined in
   run document inference.
 - Shared-runtime model execution; application backends do not own model
   sessions or index-sized semantic state.
-- Public multi-index fusion and Evoke/vector hybrid composition above the
+- Public multi-index fusion and sparse/vector hybrid composition above the
   single-index product path.
 
 ## Semantic Retrieval Model
@@ -149,29 +149,31 @@ is required.
 
 ### Release package
 
-Download the [v0.2.6 Beta release](https://github.com/Intelligent-Internet/Evoke/releases/tag/v0.2.6).
-Linux x86-64 ZIPs are available for PostgreSQL 17 and 18, each with a SHA-256
-checksum file. They include ONNX Runtime 1.29.0 and the frozen default model;
-no separate model checkout is needed to install a release package.
+Download a published community build from
+[LibEvoke Releases](https://github.com/Leask/LibreEvoke/releases).
+Community release ZIPs target Linux x86-64 and PostgreSQL 17 or 18, with a
+SHA-256 checksum for each. They include ONNX Runtime 1.29.0 and the frozen
+default model; no separate model checkout is needed. If a community package
+is not yet available for your target, use the source build below.
 
 Install only a package matching the target operating system, architecture,
 PostgreSQL major, and dependency ABI. Verify the checksum and compare
 `BUILD-INFO.txt` with the target `pg_config` directories before copying files.
 For a fresh installation, copy the package before starting PostgreSQL. When
 replacing an installation loaded through `shared_preload_libraries`, first
-quiesce Evoke maintenance and stop PostgreSQL; never overwrite `evoke` or its
+quiesce index maintenance and stop PostgreSQL; never overwrite `evoke` or its
 bundled ONNX Runtime beneath a running postmaster. Follow the complete
 [deployment boundary](docs/upgrading.md#deployment-boundary), including the
 required restart and installed-package validation.
 
 ```bash
-shasum -a 256 -c evoke-*.zip.sha256
-unzip evoke-*.zip
-sudo rsync -a evoke-*/ /
+shasum -a 256 -c libevoke-*.zip.sha256
+unzip libevoke-*.zip
+sudo rsync -a libevoke-*/ /
 ```
 
 On Linux, use `sha256sum -c`. Then create the extension in each database that
-will own Evoke indexes:
+will own LibEvoke indexes:
 
 ```sql
 CREATE EXTENSION evoke;
@@ -179,7 +181,7 @@ CREATE EXTENSION evoke;
 
 This ordinary installation is sufficient. A separate extension schema is
 optional and is mainly useful for custom schema placement or a side-by-side
-[`psql_bm25s` migration](docs/upgrading.md). Evoke is intentionally not
+[`psql_bm25s` migration](docs/upgrading.md). The extension is intentionally not
 relocatable after creation.
 
 Existing published `0.2.5` installations can [upgrade to `0.2.6` without
@@ -187,28 +189,26 @@ rebuilding indexes](docs/upgrading.md#upgrade-025-to-026).
 
 ### Docker
 
-The public PostgreSQL 18 image includes Evoke, ONNX Runtime 1.29.0, and the
-frozen default model. No registry login or separate model download is required.
-The published platform is `linux/amd64`; other architectures need emulation
-or a source build. Pin the versioned tag for reproducible deployment;
-`ghcr.io/intelligent-internet/evoke:pg18` and
-`ghcr.io/intelligent-internet/evoke:latest` are moving aliases for the same
-published PostgreSQL 18 image. GitHub Latest points to this release as well;
-the Beta 1 designation describes its product maturity, not a separate GitHub
-pre-release channel.
+The community PostgreSQL 18 image at `ghcr.io/leask/libevoke` includes
+LibEvoke, ONNX Runtime 1.29.0, and the frozen default model. Published images
+target `linux/amd64`; other architectures need emulation or a source build.
+Use the versioned tag from an existing community release for reproducible
+deployment. The `pg18` and `latest` aliases move only after release
+verification. Beta describes the extension's maturity, not a separate
+GitHub pre-release channel.
 
 ```bash
-docker pull ghcr.io/intelligent-internet/evoke:pg18-v0.2.6
+docker pull ghcr.io/leask/libevoke:pg18-v0.2.6
 
 read -r -s -p 'PostgreSQL password: ' POSTGRES_PASSWORD
 printf '\n'
 export POSTGRES_PASSWORD
 docker run -d \
-    --name evoke-pg18 \
+    --name libevoke-pg18 \
     -e POSTGRES_PASSWORD \
     -p 127.0.0.1:5432:5432 \
-    -v evoke-pg18-data:/var/lib/postgresql \
-    ghcr.io/intelligent-internet/evoke:pg18-v0.2.6
+    -v libevoke-pg18-data:/var/lib/postgresql \
+    ghcr.io/leask/libevoke:pg18-v0.2.6
 unset POSTGRES_PASSWORD
 ```
 
@@ -226,7 +226,7 @@ checkout path:
 ```bash
 scripts/build_release_docker_image.sh \
     --version 0.2.6 \
-    --image-tag evoke:local-pg18
+    --image-tag libevoke:local-pg18
 ```
 
 ### Source build
@@ -332,8 +332,8 @@ runtime, model, field, filter, preload, and lifecycle configuration.
 | Maintain | `evoke_index_maintain(index)` |
 | Maintain if not busy | `evoke_index_try_maintain(index)` |
 | Maintain due indexes | `evoke_index_maintain_due(max_indexes)` |
-| Compose Evoke indexes | `evoke_fusion_query(...)` |
-| Compose Evoke and vector candidates | `evoke_hybrid_fuse_candidates(...)` |
+| Compose LibEvoke indexes | `evoke_fusion_query(...)` |
+| Compose LibEvoke and vector candidates | `evoke_hybrid_fuse_candidates(...)` |
 
 Exact-BM25 rowset and token-level diagnostic helpers remain extension-owner
 surfaces. Runtime inspection and control have separate privileges described in
@@ -414,5 +414,5 @@ and current data, not a documentation-only refresh.
 
 ## License
 
-Evoke is licensed under the [Apache License 2.0](LICENSE). Release packages
+LibEvoke is licensed under the [Apache License 2.0](LICENSE). Release packages
 also include required third-party notices under `LICENSES/`.

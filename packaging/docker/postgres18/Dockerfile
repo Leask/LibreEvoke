@@ -70,15 +70,16 @@ ARG EVOKE_GIT_TREE_STATE
 ARG EVOKE_MODEL_ID
 ARG EVOKE_MODEL_MANIFEST_SHA256
 
-LABEL org.opencontainers.image.title='Evoke PostgreSQL 18'
-LABEL org.opencontainers.image.description='PostgreSQL 18 image with Evoke preinstalled'
+ARG LIBEVOKE_SOURCE_URL=https://github.com/Leask/LibreEvoke
+LABEL org.opencontainers.image.title='LibEvoke PostgreSQL 18'
+LABEL org.opencontainers.image.description='PostgreSQL 18 image with LibEvoke preinstalled'
 LABEL org.opencontainers.image.version="${EVOKE_VERSION}"
-LABEL org.opencontainers.image.source='https://github.com/Intelligent-Internet/Evoke'
+LABEL org.opencontainers.image.source="${LIBEVOKE_SOURCE_URL}"
 LABEL org.opencontainers.image.revision="${EVOKE_GIT_COMMIT}"
 LABEL org.opencontainers.image.onnxruntime.version="${ONNXRUNTIME_VERSION}"
-LABEL io.evoke.git-tree-state="${EVOKE_GIT_TREE_STATE}"
-LABEL io.evoke.milestone-model.id="${EVOKE_MODEL_ID}"
-LABEL io.evoke.milestone-model.manifest-sha256="${EVOKE_MODEL_MANIFEST_SHA256}"
+LABEL io.libevoke.git-tree-state="${EVOKE_GIT_TREE_STATE}"
+LABEL io.libevoke.milestone-model.id="${EVOKE_MODEL_ID}"
+LABEL io.libevoke.milestone-model.manifest-sha256="${EVOKE_MODEL_MANIFEST_SHA256}"
 
 COPY --from=build /tmp/evoke-stage/ /
 COPY --from=build /usr/local/lib/ /usr/local/lib/

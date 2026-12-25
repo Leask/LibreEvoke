@@ -3,11 +3,11 @@ name: Release
 on:
     push:
         tags:
-            - 'v*'
+            - 'libevoke-v*'
     workflow_dispatch:
         inputs:
             tag_name:
-                description: Reviewed release tag to publish
+                description: Reviewed libevoke-vX.Y.Z release tag to publish
                 required: true
                 default: ''
                 type: string
@@ -47,19 +47,15 @@ jobs:
 
             - name: Resolve version
               id: version
+              env:
+                  TAG_NAME: ${{ inputs.tag_name || github.ref_name }}
               run: |
-                  if [ "${{ github.event_name }}" = 'workflow_dispatch' ] &&
-                     [ -n "${{ inputs.tag_name }}" ]; then
-                      tag_version="${{ inputs.tag_name }}"
-                      tag_version="${tag_version#v}"
-                  else
-                      tag_version="${GITHUB_REF_NAME#v}"
-                  fi
+                  source ./scripts/release_identity.sh
+                  tag_version="$(libevoke_tag_version "${TAG_NAME}")"
                   control_version="$(sed -n \
                     "s/^default_version = '\\(.*\\)'$/\\1/p" \
                     evoke.control)"
-                  if [ -n "${tag_version}" ] &&
-                     [ "${tag_version}" != "${control_version}" ]; then
+                  if [ "${tag_version}" != "${control_version}" ]; then
                       echo "tag version ${tag_version} does not match control version ${control_version}" >&2
                       exit 1
                   fi
@@ -95,7 +91,7 @@ jobs:
               run: |
                   shopt -s nullglob
                   version="${{ steps.version.outputs.version }}"
-                  files=(dist/evoke-v${version}-*-pg${{ matrix.pg_major }}.zip)
+                  files=(dist/libevoke-v${version}-*-pg${{ matrix.pg_major }}.zip)
                   if [ "${#files[@]}" -ne 1 ]; then
                       printf 'expected one release zip, found %s\n' \
                         "${#files[@]}" >&2
@@ -109,7 +105,7 @@ jobs:
                   unzip -l "${files[0]}" \
                     | grep -q 'LICENSES/ONNXRUNTIME-LICENSE'
                   unzip -l "${files[0]}" \
-                    | grep -q 'LICENSES/EVOKE-LICENSE'
+                    | grep -q 'LICENSES/LIBEVOKE-LICENSE'
                   unzip -l "${files[0]}" \
                     | grep -q 'evoke/models/default/manifest\.json'
                   unzip -l "${files[0]}" \
@@ -122,10 +118,10 @@ jobs:
             - name: Upload release artifacts
               uses: actions/upload-artifact@v6
               with:
-                  name: release-pg${{ matrix.pg_major }}
+                  name: libevoke-release-pg${{ matrix.pg_major }}
                   path: |
-                      dist/*.zip
-                      dist/*.zip.sha256
+                      dist/libevoke-*.zip
+                      dist/libevoke-*.zip.sha256
                   if-no-files-found: error
 
     build-docker-release-image:
@@ -146,10 +142,15 @@ jobs:
 
             - name: Resolve version
               id: version
+              env:
+                  TAG_NAME: ${{ inputs.tag_name || github.ref_name }}
               run: |
+                  source ./scripts/release_identity.sh
+                  tag_version="$(libevoke_tag_version "${TAG_NAME}")"
                   control_version="$(sed -n \
                     "s/^default_version = '\\(.*\\)'$/\\1/p" \
                     evoke.control)"
+                  test "${tag_version}" = "${control_version}"
                   echo "version=${control_version}" >> "${GITHUB_OUTPUT}"
 
             - name: Fetch frozen milestone model
@@ -161,17 +162,17 @@ jobs:
               run: |
                   ./scripts/build_release_docker_image.sh \
                     --version "${{ steps.version.outputs.version }}" \
-                    --image-tag evoke:release-pg18
+                    --image-tag libevoke:release-pg18
 
             - name: Smoke test Docker image
               run: |
-                  container_name="evoke-release-pg18"
+                  container_name="libevoke-release-pg18"
                   docker rm -f "${container_name}" >/dev/null 2>&1 || true
                   docker run -d \
                     --name "${container_name}" \
                     --tmpfs /var/run/postgresql:rw,mode=3775,uid=999,gid=999 \
                     -e POSTGRES_HOST_AUTH_METHOD=trust \
-                    evoke:release-pg18
+                    libevoke:release-pg18
                   trap 'docker rm -f "${container_name}" >/dev/null 2>&1 || true' EXIT
                   for _ in $(seq 1 60); do
                       if docker exec "${container_name}" \
@@ -202,7 +203,7 @@ jobs:
 
             - name: Verify portable Docker archive checksum
               run: |
-                  archive="$(find dist -maxdepth 1 -name '*.tar.gz' -print -quit)"
+                  archive="$(find dist -maxdepth 1 -name 'libevoke-*.tar.gz' -print -quit)"
                   test -s "${archive}"
                   gzip -t "${archive}"
                   (
@@ -214,10 +215,10 @@ jobs:
             - name: Upload Docker archive
               uses: actions/upload-artifact@v6
               with:
-                  name: release-docker-pg18
+                  name: libevoke-release-docker-pg18
                   path: |
-                      dist/*.tar.gz
-                      dist/*.tar.gz.sha256
+                      dist/libevoke-*.tar.gz
+                      dist/libevoke-*.tar.gz.sha256
                   if-no-files-found: error
 
             - name: Log in to GitHub Container Registry
@@ -233,11 +234,12 @@ jobs:
             - name: Publish Docker image to GitHub Packages
               id: publish
               run: |
+                  source ./scripts/release_identity.sh
+                  image="$(libevoke_registry_image "${GITHUB_REPOSITORY_OWNER}")"
                   ./scripts/publish_docker_image.sh \
-                    --source-tag evoke:release-pg18 \
-                    --target-image "ghcr.io/${GITHUB_REPOSITORY,,}" \
+                    --source-tag libevoke:release-pg18 \
+                    --target-image "${image}" \
                     --tag "pg18-v${{ steps.version.outputs.version }}"
-                  image="ghcr.io/${GITHUB_REPOSITORY,,}"
                   digest="$(docker buildx imagetools inspect \
                     "${image}:pg18-v${{ steps.version.outputs.version }}" \
                     --format '{{.Manifest.Digest}}')"
@@ -254,7 +256,7 @@ jobs:
             - name: Download release artifacts
               uses: actions/download-artifact@v6
               with:
-                  pattern: release-*
+                  pattern: libevoke-release-*
                   path: release-assets
                   merge-multiple: true
 
@@ -271,13 +273,13 @@ jobs:
                   for checksum in "${checksums[@]}"; do
                       sha256sum -c "${checksum}"
                   done
-                  assets=(*.zip *.tar.gz *.sha256)
+                  assets=(libevoke-*.zip libevoke-*.tar.gz libevoke-*.sha256)
                   test "${#assets[@]}" -eq 6
                   if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
                       gh release upload "${TAG_NAME}" "${assets[@]}" --clobber
                   else
                       gh release create "${TAG_NAME}" "${assets[@]}" \
-                        --title "Evoke ${TAG_NAME} (Beta)" \
+                        --title "LibEvoke ${TAG_NAME#libevoke-v} (Beta)" \
                         --generate-notes --verify-tag --latest=false
                   fi
 

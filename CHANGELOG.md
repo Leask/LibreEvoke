@@ -13,6 +13,14 @@ library, SQL namespace, and configuration namespace changed from
 `psql_bm25s` to `evoke`. Intermediate Evoke tags belong to the development of
 the second generation; they are not separate product baselines in this file.
 
+## LibEvoke community distribution
+
+Community artifacts use the `libevoke-` prefix and
+`ghcr.io/leask/libevoke` registry namespace. Community tags use
+`libevoke-vX.Y.Z`; upstream tags and releases below retain their original names.
+The distribution rename does not change the `evoke` PostgreSQL extension, SQL
+and GUC namespaces, on-disk index format, or frozen model contract.
+
 ## [Evoke 0.2.6] - 2026-10-10
 
 Patch release of Beta 1. ONNX Runtime 1.29.0, the frozen default model,
