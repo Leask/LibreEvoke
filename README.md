@@ -3,7 +3,7 @@
 **The fastest PostgreSQL BM25 engine, now with Sparse Semantic Retrieval
 (SSR) postings in the same index.**
 
-<img width="1500" height="600" alt="LibEvoke banner" src="docs/banner.png" />
+<img width="360" height="360" alt="Historical mascot: a squirrel riding a blue elephant" src="docs/logo.png" />
 
 LibEvoke is the community continuation of Evoke. This repository preserves
 the original public release history alongside the development and research
