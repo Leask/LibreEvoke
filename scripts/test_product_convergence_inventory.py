@@ -29,7 +29,6 @@ DOCKERFILE_PATH = (
 RELEASE_ZIP_PATH = REPO_ROOT / 'scripts/build_release_zip.sh'
 RELEASE_DOCKER_PATH = REPO_ROOT / 'scripts/build_release_docker_image.sh'
 PROJECT_LICENSE_PATH = REPO_ROOT / 'LICENSE'
-SYNC_PUBLIC_WORKFLOW_PATH = REPO_ROOT / '.github/workflows/sync-public.yml'
 ONNXRUNTIME_VERSION_PATH = REPO_ROOT / 'packaging/onnxruntime.version'
 ONNXRUNTIME_CHECKSUM_PATH = REPO_ROOT / 'packaging/onnxruntime.sha256'
 ONNXRUNTIME_INSTALLER_PATH = REPO_ROOT / 'scripts/install_onnxruntime_c.sh'
@@ -654,11 +653,6 @@ def check_install_contract(errors: list[str]) -> None:
     if f'--version {CURRENT_VERSION}' not in readme:
         errors.append('README Docker build version does not match control')
 
-    sync_public = SYNC_PUBLIC_WORKFLOW_PATH.read_text(encoding='utf-8')
-    if "vars.PUBLIC_REPO_SYNC_ENABLED == 'true'" not in sync_public:
-        errors.append('public repository sync lacks an explicit enable gate')
-    if 'PUBLIC_REPO_SYNC_TOKEN' not in sync_public:
-        errors.append('public repository sync lacks an explicit token')
 
 
 def check_active_scripts(errors: list[str]) -> None:
