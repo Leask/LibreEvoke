@@ -62,6 +62,11 @@ impact head improved the reduced query budget on ESCI, but residual
 distillation did not separate reliably from shuffled supervision.
 Keep the reranker offline only. Test whether judged boundary pairs
 can be corrected by a shared encoder without breaking good margins.
+[L1.10](research-sae/reports/l1-10-boundary.zh.md) found that the
+boundary loss drove both sides near their lower scale limit. A fixed
+BM25 coefficient change recovered similar gains without training.
+Require a separately calibrated reference and a shuffled-teacher
+control before crediting an encoder with improved discrimination.
 L1 is a research series, not a package version or model migration.
 Keep historical NG IDs.
 
