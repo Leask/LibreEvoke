@@ -70,9 +70,15 @@ control before crediting an encoder with improved discrimination.
 The [L1.11 crossed-preference study](research-sae/reports/l1-11-cross.zh.md)
 found substantial label-aware query reweighting headroom on fixed postings,
 but neither crossed loss nor query-only distillation transferred reliably.
-Keep the reference frozen. Tying atoms by token lowered the FIT upper
-bound by 8.49 points. Separate token-wide corrections from within-token
-residuals and test atom geometry against shuffled directions.
+Tying atoms by token lowered the FIT upper bound by 8.49 points.
+The [L1.12 atom-direction screen](research-sae/reports/l1-12-atom.zh.md)
+found no CAL win over shuffled columns. Even on identical queries,
+teacher gains shrank with disjoint products at matched supervision counts.
+The [L1.13 three-pool screen](research-sae/reports/l1-13-consensus.zh.md)
+rejected the same-sign intersection as a distillation target. Jointly
+solving the two sets of constraints was more promising. Test whether the
+per-atom magnitude allocation transfers to new queries before training a
+student. Keep the reference frozen.
 L1 is a research series, not a package version or model migration.
 Keep historical NG IDs.
 
