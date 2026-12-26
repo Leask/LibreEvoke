@@ -67,6 +67,12 @@ boundary loss drove both sides near their lower scale limit. A fixed
 BM25 coefficient change recovered similar gains without training.
 Require a separately calibrated reference and a shuffled-teacher
 control before crediting an encoder with improved discrimination.
+The [L1.11 crossed-preference study](research-sae/reports/l1-11-cross.zh.md)
+found substantial label-aware query reweighting headroom on fixed postings,
+but neither crossed loss nor query-only distillation transferred reliably.
+Keep the reference frozen. Tying atoms by token lowered the FIT upper
+bound by 8.49 points. Separate token-wide corrections from within-token
+residuals and test atom geometry against shuffled directions.
 L1 is a research series, not a package version or model migration.
 Keep historical NG IDs.
 
