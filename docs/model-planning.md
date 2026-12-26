@@ -76,9 +76,13 @@ found no CAL win over shuffled columns. Even on identical queries,
 teacher gains shrank with disjoint products at matched supervision counts.
 The [L1.13 three-pool screen](research-sae/reports/l1-13-consensus.zh.md)
 rejected the same-sign intersection as a distillation target. Jointly
-solving the two sets of constraints was more promising. Test whether the
-per-atom magnitude allocation transfers to new queries before training a
-student. Keep the reference frozen.
+solving the two sets of constraints was more promising.
+The [L1.14 allocation study](research-sae/reports/l1-14-share.zh.md)
+learned some correction shares but did not reliably beat allocating
+by original strength at matched signs and budget. The full FIT follow-up
+did not establish a ranking gain. Keep the reference frozen. Test whether
+fixed-budget atom swaps selected in one pool improve net ranking in
+another before training any further allocation head.
 L1 is a research series, not a package version or model migration.
 Keep historical NG IDs.
 
