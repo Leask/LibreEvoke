@@ -34,7 +34,34 @@ score distributions predicted change magnitude, not reliable net gain.
 and atom evidence. It beat the locked two-score control by .01035 nDCG@10
 on ESCI judged lists but lost .00947 against the original blend on
 retrieved WANDS candidates. Keep the feature study, not the weights.
-Check shortlist normalization and missing judgments before scaling.
+[L1.5](research-sae/reports/l1-5-shift.zh.md) retrained on retrieved
+slates with incomplete judgments. A penalty on gap changes recovered
+most of the WANDS loss but did not clear the locked advancement rules.
+Compare the direction of corrections at matched starting margins and
+matched score-change magnitude before scaling. Blind review packets
+are prepared, not adjudicated.
+[L1.6](research-sae/reports/l1-6-pairs.zh.md) matched initial gaps
+and projected pair preferences. It did not beat the equal-amplitude
+control or transfer reliably to held-out TREC passage pools. Separate
+partial relevance from exact answers, and measure the discounted
+gain of actual crossings. Keep the original ranking in production.
+[L1.7](research-sae/reports/l1-7-utility.zh.md) tested ordinal gain,
+exchange sensitivity and selective distillation. The primary arm
+trailed XA even after matching FIT inversion counts. Separate ordering
+among judged documents from the slots they occupy. D and XA often
+propose the same first move. Check whether new text evidence can
+detect shared errors before training another correction or selector.
+[L1.8](research-sae/reports/l1-8-signals.zh.md) found useful joint
+text evidence on product lists but a loss on judged passage pools.
+Better teacher-margin imitation did not reliably improve ranking.
+Test compact contextual alignment and out-of-fold residual supervision
+before adding a mandatory reranker or changing the posting format.
+[L1.9](research-sae/reports/l1-9-encoder.zh.md) kept inference to
+independent sparse encoding and a single hybrid retrieval. A contextual
+impact head improved the reduced query budget on ESCI, but residual
+distillation did not separate reliably from shuffled supervision.
+Keep the reranker offline only. Test whether judged boundary pairs
+can be corrected by a shared encoder without breaking good margins.
 L1 is a research series, not a package version or model migration.
 Keep historical NG IDs.
 
