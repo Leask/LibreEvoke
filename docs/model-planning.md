@@ -3,7 +3,7 @@
 Status: active model follow-up plan subordinate to the
 [Product Roadmap](product-roadmap.md), the current engineering planning authority.
 
-Updated: 2026-10-10
+Updated: 2026-12-25
 
 This document owns the detailed follow-up work removed from the Beta 1 model
 technical reports ([English](technical-report-evoke-model.md),
@@ -13,7 +13,22 @@ This plan is neither a list of shipped improvements nor a new model release
 contract. It does not authorize a model replacement, index rebuild, deployment,
 or change to default approximation policy.
 
-## Active NG Research
+## L1: Libre 01
+
+The [L1 research plan](research-sae/reports/designs/l1-libre-01.zh.md)
+starts with offline retrieval baselines. The
+[L1.0 report](research-sae/reports/l1-0-frozen-retrieval.zh.md)
+compares frozen sparse retrieval and BM25 fusion on the full background.
+Most validation queries also occur in published training data. Establish
+a separate evaluation source before L1.1 training. L1 is a research
+series, not a package version or model migration. Keep historical NG IDs.
+
+## NG Research History
+
+December 24 archival review: the [NG88 continuation](research-sae/reports/ng0001-ng0099/ng0088-terminal-review.zh.md)
+completed all 23 phases. The original admission stop remains recorded.
+Full-background evaluation is complete on the exposed panel; equal-budget
+training, independent validation and native cost qualification are not.
 
 October 10 archival review: the [workspace research snapshot](research-sae/reports/milestones/research-workspace-archive-2026-10-10.md)
 preserves NG80-NG88 implementation/tests and the M217-M231 reports, plus M233
@@ -29,13 +44,11 @@ Both fail the frozen cost screen; these are not full-background results.
 The requested [NG88 follow-up design](research-sae/reports/ng0001-ng0099/ng0088-quality-retention-cost-plan.zh.md)
 first checks full-background transfer, then conditionally compares frozen-A
 retention with PPLX continuation at the same actual output budget. Historical
-compression and DF-mask failures remain explicit. Its
+compression and DF-mask failures remain explicit. The original
 [first-stage execution](research-sae/reports/ng0001-ng0099/ng0088-execution.zh.md)
-remains frozen but [stopped at resource admission](research-sae/reports/ng0001-ng0099/ng0088-progress.zh.md)
-after its two Base document-encoding phases. Full-background rankings and the
-conditional equal-budget training are incomplete. No new optimizer updates,
-locked-test access, deployment or polling have been started. Earlier launch
-records below are history; their GPU assignments do not override GPU 0 only.
+[stopped at resource admission](research-sae/reports/ng0001-ng0099/ng0088-progress.zh.md)
+after its two Base document-encoding phases, before the continuation above.
+Earlier launch records below are history, not current resource assignments.
 
 September 18 follow-up: the user authorized
 [NG87 clean-base full-std teacher A/B](research-sae/reports/ng0001-ng0099/ng0087-clean-base-teacher-ab.zh.md).
