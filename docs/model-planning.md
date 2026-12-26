@@ -19,9 +19,24 @@ The [L1 research plan](research-sae/reports/designs/l1-libre-01.zh.md)
 starts with offline retrieval baselines. The
 [L1.0 report](research-sae/reports/l1-0-frozen-retrieval.zh.md)
 compares frozen sparse retrieval and BM25 fusion on the full background.
-Most validation queries also occur in published training data. Establish
-a separate evaluation source before L1.1 training. L1 is a research
-series, not a package version or model migration. Keep historical NG IDs.
+Most validation queries also occur in published training data. The
+[L1.1 design](research-sae/reports/designs/l1-1-text.md) and
+[text experiment report](research-sae/reports/l1-1-text.zh.md) separate
+the regression panel from later UK written answers. Keep WeMM 9B as an
+offline teacher. [L1.2](research-sae/reports/l1-2-rank.zh.md) tested
+candidate-only rescoring under a [fixed protocol](research-sae/reports/designs/l1-2-rank.md).
+Token evidence and centered distillation did not clear the transfer and
+retention gates. [L1.3](research-sae/reports/l1-3-select.zh.md) then
+tested selective reranking on new graded judgments under a
+[locked protocol](research-sae/reports/designs/l1-3-select.md). Two
+score distributions predicted change magnitude, not reliable net gain.
+[L1.4](research-sae/reports/l1-4-evidence.zh.md) combined term, numeric
+and atom evidence. It beat the locked two-score control by .01035 nDCG@10
+on ESCI judged lists but lost .00947 against the original blend on
+retrieved WANDS candidates. Keep the feature study, not the weights.
+Check shortlist normalization and missing judgments before scaling.
+L1 is a research series, not a package version or model migration.
+Keep historical NG IDs.
 
 ## NG Research History
 
