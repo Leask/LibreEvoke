@@ -108,9 +108,15 @@ cross-fitted correction predicted a gain. Neither batch established
 ordinary non-inferiority under linked resampling or reliable dual gains.
 Strict challenges contained only about 16% of sign-reachable rescues.
 With the largest linked block excluded, direct dual supervision within
-challenges averaged fewer than one distinct query per fold. Keep the
-reference frozen. Next, measure independent near-boundary disagreements
-and partner-sensitive labels before training a larger correction head.
+challenges averaged fewer than one distinct query per fold.
+The [L1.20 margin study](research-sae/reports/l1-20-margin.zh.md)
+expanded direct supervision but neither preserved ordinary ranking
+under the specified test nor reliably improved dual ranking. Screening
+by sign-crossing slack yielded 19.54% more distinct informative
+query/product pairs than minimum absolute gap, without adding linked
+groups. Keep the reference frozen. Next, budget first by linked group,
+then acquire family-disjoint crossing witnesses within each intent.
+Test transfer against a single witness at equal annotation cost.
 Treat missing evidence separately from a demonstrated reason not to move.
 L1 is a research series, not a package version or model migration.
 Keep historical NG IDs.
