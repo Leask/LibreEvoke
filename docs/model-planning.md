@@ -85,9 +85,15 @@ did not establish a ranking gain. The
 found a small same-query transfer effect, not a reliable gain over
 within-token permutation. Abstention reduced damage but also removed
 useful moves. A continuous equal-cap diagnostic left room for multiple
-moves, not evidence that they transfer. Keep the reference frozen.
-Test small, jointly gated moves against one move and no action on
-unseen products at the same transport cap before distilling anything.
+moves, not evidence that they transfer. The
+[L1.16 joint study](research-sae/reports/l1-16-joint.zh.md)
+found no reliable advantage for spreading the same mass across pairs.
+A second pair helped under a common cap but spent more. A hindsight
+single move with a flexible step could preserve most observed wins;
+this does not show that the step is predictable. Keep the reference
+frozen. Next, propose one direction, select its step or abstain on
+disjoint product families, then evaluate on a third pool before
+considering distillation.
 L1 is a research series, not a package version or model migration.
 Keep historical NG IDs.
 
