@@ -80,9 +80,14 @@ solving the two sets of constraints was more promising.
 The [L1.14 allocation study](research-sae/reports/l1-14-share.zh.md)
 learned some correction shares but did not reliably beat allocating
 by original strength at matched signs and budget. The full FIT follow-up
-did not establish a ranking gain. Keep the reference frozen. Test whether
-fixed-budget atom swaps selected in one pool improve net ranking in
-another before training any further allocation head.
+did not establish a ranking gain. The
+[L1.15 exchange study](research-sae/reports/l1-15-exchange.zh.md)
+found a small same-query transfer effect, not a reliable gain over
+within-token permutation. Abstention reduced damage but also removed
+useful moves. A continuous equal-cap diagnostic left room for multiple
+moves, not evidence that they transfer. Keep the reference frozen.
+Test small, jointly gated moves against one move and no action on
+unseen products at the same transport cap before distilling anything.
 L1 is a research series, not a package version or model migration.
 Keep historical NG IDs.
 
