@@ -102,10 +102,16 @@ found more reachable wins for selected endpoints than random ones,
 but the learned sign did not reliably beat the original direction.
 Silence is uninformative; even separately witnessed losses in both
 directions did not establish a transferable reason to stay put.
-Keep the reference frozen. Next, test corrections to the proposal
-at matched reversal rates without sacrificing ordinary preferences.
-Keep the decision not to act under uncertainty separate from labels
-claiming that zero movement is optimal.
+The [L1.19 residual study](research-sae/reports/l1-19-residual.zh.md)
+kept the proposal unless a second product pool challenged it and a
+cross-fitted correction predicted a gain. Neither batch established
+ordinary non-inferiority under linked resampling or reliable dual gains.
+Strict challenges contained only about 16% of sign-reachable rescues.
+With the largest linked block excluded, direct dual supervision within
+challenges averaged fewer than one distinct query per fold. Keep the
+reference frozen. Next, measure independent near-boundary disagreements
+and partner-sensitive labels before training a larger correction head.
+Treat missing evidence separately from a demonstrated reason not to move.
 L1 is a research series, not a package version or model migration.
 Keep historical NG IDs.
 
