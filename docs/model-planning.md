@@ -96,10 +96,16 @@ found no reliable transfer of learned activation or dose. Under one
 shared decision per query and fold, adding a half step to no move
 or a full step bought three additional hindsight wins in the repeat
 panel; allowing the opposite sign bought another 528. These are
-bounds, not learned gains. Keep the reference frozen. Test whether
-the sign of a fixed atom pair is predictable on disjoint product
-families against matched sign and endpoint controls before adding
-more step sizes or distilling a policy.
+bounds, not learned gains. The
+[L1.18 sign study](research-sae/reports/l1-18-sign.zh.md)
+found more reachable wins for selected endpoints than random ones,
+but the learned sign did not reliably beat the original direction.
+Silence is uninformative; even separately witnessed losses in both
+directions did not establish a transferable reason to stay put.
+Keep the reference frozen. Next, test corrections to the proposal
+at matched reversal rates without sacrificing ordinary preferences.
+Keep the decision not to act under uncertainty separate from labels
+claiming that zero movement is optimal.
 L1 is a research series, not a package version or model migration.
 Keep historical NG IDs.
 
