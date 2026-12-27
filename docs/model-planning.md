@@ -90,10 +90,16 @@ moves, not evidence that they transfer. The
 found no reliable advantage for spreading the same mass across pairs.
 A second pair helped under a common cap but spent more. A hindsight
 single move with a flexible step could preserve most observed wins;
-this does not show that the step is predictable. Keep the reference
-frozen. Next, propose one direction, select its step or abstain on
-disjoint product families, then evaluate on a third pool before
-considering distillation.
+this does not show that the step is predictable. The
+[L1.17 step study](research-sae/reports/l1-17-step.zh.md)
+found no reliable transfer of learned activation or dose. Under one
+shared decision per query and fold, adding a half step to no move
+or a full step bought three additional hindsight wins in the repeat
+panel; allowing the opposite sign bought another 528. These are
+bounds, not learned gains. Keep the reference frozen. Test whether
+the sign of a fixed atom pair is predictable on disjoint product
+families against matched sign and endpoint controls before adding
+more step sizes or distilling a policy.
 L1 is a research series, not a package version or model migration.
 Keep historical NG IDs.
 
