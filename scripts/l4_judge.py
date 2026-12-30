@@ -56,11 +56,16 @@ def validate(folder, pins, cache_revision=None):
 
 
 def logits(tasks, *, instruction=TASK):
+    base = BASE / 'L1/models/Qwen/Qwen3-Reranker-0.6B' / REV
+    validate(base, PINS)
+    return offline_logits(tasks, instruction, base, 32)
+
+
+def offline_logits(tasks, instruction, base, batch_size):
+    """Use a locally verified snapshot with a common prompt and scoring rule."""
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
-    base = BASE / 'L1/models/Qwen/Qwen3-Reranker-0.6B' / REV
-    validate(base, PINS)
     opts = dict(local_files_only=True, trust_remote_code=False)
     tok = AutoTokenizer.from_pretrained(base, padding_side='left', **opts)
     model, info = AutoModelForCausalLM.from_pretrained(
@@ -81,13 +86,13 @@ def logits(tasks, *, instruction=TASK):
     check(len(seq[order[-1]]) <= 2048, 'Context')
     start = time.monotonic()
     with torch.inference_mode():
-        for i in range(0, len(seq), 32):
-            group = order[i:i + 32]
+        for i in range(0, len(seq), batch_size):
+            group = order[i:i + batch_size]
             batch = tok.pad({'input_ids': [seq[k] for k in group]},
                             return_tensors='pt', padding=True).to('cuda')
             pred = model(**batch, use_cache=False, logits_to_keep=1).logits[:, -1].float()
             scores[group] = (pred[:, yes] - pred[:, no]).cpu().numpy()
-            if not i % 2048:
+            if not i % 512:
                 print('pairs', i, len(tasks), round(time.monotonic() - start, 2))
     check(np.isfinite(scores).all() and scores.std() > 0, 'Teacher collapse')
     return scores, dict(tokens=sum(map(len, seq)), peak=torch.cuda.max_memory_allocated(),
