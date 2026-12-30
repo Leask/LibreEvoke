@@ -8,6 +8,7 @@ from l4_ps_encode import questions
 from l4_ps_eval import report
 from l4_ps_fit import fit
 from l4_ps_gate import inputs, model, objective, read, schedule, templates
+from l4_ps_margins import margins
 from l4_response import judge_links
 
 
@@ -75,3 +76,13 @@ def test_ceiling_can_fail_and_constant_movement_is_not_polarity():
     assert separation(base, rows).tolist() == [[.5, 0., 2.5, 2.5]]
     base[1] = [-2., -1.]
     assert separation(base, rows).tolist() == [[1., 2.5, 0., 2.5]]
+
+
+def test_correct_direction_can_still_lose_to_common_gap():
+    rows = questions([dict(group='A', claim='A', sides=[[0], [1]], dev=True)])
+    s = np.array([[4., 1.], [2., 1.], [0., 0.]])
+    assert margins(s, rows).tolist() == [[1., 1., 0., 0., 1., 4.]]
+    s[1] = [1., 1.]
+    assert margins(s, rows)[0, 1] == 1.
+    s[1] = [0., 1.]
+    assert margins(s, rows)[0, 2] == 1.
