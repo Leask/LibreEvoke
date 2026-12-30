@@ -32,6 +32,7 @@ belongs under the ignored `runs/` directory.
 
 ## L4 Directional Retrieval
 
+- [L4.14: 8B teacher evidence, abstention failure and repair feasibility](l4-14-abstain.zh.md)
 - [Independent signed postings: capacity, interference and stopping decision](l4-13-independent.zh.md)
 - [Paired human judgments, offline teacher controls and encoder limits](l4-9-direction-review.zh.md)
 - [Incomplete judgments and opposite-stance displacement](l4-5-disagreement-review.zh.md)
