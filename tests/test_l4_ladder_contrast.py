@@ -3,6 +3,17 @@
 import numpy as np
 
 from l4_ladder_contrast import estimate, first, grouped
+from l4_ladder_readout import contrast, top
+
+
+def test_readout_uses_exactly_three_and_compares_only_eligible_rows():
+    c = np.array([[-3, 2, 1, 5]], np.int8)
+    assert top(c, np.array([[3, 2, 0, 1]])).tolist() == [[-3, 0, 1, 5]]
+    a, b = np.array([[True, False, False], [True, True, False]])
+    summary = contrast(a, b, b, np.array([0, 0, 1]), 2,
+                       np.array([[0, 0], [0, 1], [1, 1]]))
+    assert summary == dict(shared=1, left=0, right=1, neither=0,
+                           diff=[-.5, -.5, -.5, 1])
 
 
 def test_depth_adds_alternatives_not_a_fourth_posting():
