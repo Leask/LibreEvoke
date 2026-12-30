@@ -4,6 +4,7 @@ import torch
 
 from l4_kp_eval import frozen
 from l4_ps_encode import questions
+from l4_ps_eval import report
 from l4_ps_fit import fit
 from l4_ps_gate import inputs, model, objective, read, schedule, templates
 from l4_response import judge_links
@@ -53,3 +54,14 @@ def test_no_lookup_oracle_and_compiled_replay(arm):
     rows[2]['dev'] = True
     with pytest.raises(ValueError, match='Fit only'):
         schedule(rows, qi, di, scores['F'], arm, 41203)
+
+
+def test_retention_is_mandatory_and_zero_lift_does_not_pass():
+    baseline = np.full((32, 7), .5)
+    values = {k: baseline for k in ('H', 'X', 'T', 'F', 'sae')}
+    assert not report(values)['gate']['primary']
+    values['H'] = baseline.copy()
+    values['H'][:, [0, 5]] += .1
+    assert report(values)['passed']
+    values['H'][:, 2] -= .003
+    assert not report(values)['passed']
