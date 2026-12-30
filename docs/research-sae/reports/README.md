@@ -32,6 +32,7 @@ belongs under the ignored `runs/` directory.
 
 ## L4 Directional Retrieval
 
+- [L4.17: document switches, interference, actual posting cost and transfer failure](l4-17-switch.zh.md)
 - [L4.16: multi-view posting sets, structured choice and activation spill](l4-16-sets.zh.md)
 - [L4.15: competitive gaps, shared document feasibility and repair attrition](l4-15-repair.zh.md)
 - [L4.14: 8B teacher evidence, abstention failure and repair feasibility](l4-14-abstain.zh.md)
