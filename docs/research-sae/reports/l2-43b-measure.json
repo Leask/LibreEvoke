@@ -1,0 +1,152 @@
+{
+  "receipt": "db6cb8230cf9cd3c7337a28dc4c359e92a15d4f570d99ca8f7f4daf7881ea6e8",
+  "code": {
+    "l2-39a-marginal.md": "6aaf1c83f926c41df631ef7c7289b52c3c8b1192a9b68a19ef9777da924f3fd8",
+    "l2-39b-price.md": "80276a9ae24819f03f9a0e532787744a399d258d2e854357ed7ac95686fadff1",
+    "l2-39c-accounting.md": "81ada1166213017f3bebda14dc0dad8eef1483a2a561a41ec868621818c3e814",
+    "l2-42a-frontier.md": "7fc767f9a332f83cb99b6346757f6eb7ef4c87ee3a35ae7c8f6d99243d72d17e",
+    "l2-43a-dense.md": "ec1c253104e6da920b7ffd2da8eccd9d7baa21ca2790770d1b58de170f775deb",
+    "l2-43b-measure.md": "3e12e36b41b0f4bbc0132496b197f3259c583774f3d1f98546d511c78f8279fb",
+    "l2_channel_account.py": "473a064c4f232c761a40966a52a7d988a3aad066225397a521cb01d92f0358b9",
+    "l2_fiqa.py": "79b65fac100423d95b320ad5c7d7f551e0d545f919f0a2c39121138a2204d2f4",
+    "l2_fiqa_run.py": "dd99f010d970d1477bc60b53d9c8f401673772cf723d15b2f6c2ea51e39037bd",
+    "l2_fitdense.py": "88b493c3ed5a33a040ddbb17c0a7aa862754ebc149e33ef66ed04adfab666349",
+    "l2_frontier.py": "d0e696ca69449a54bedc3311d02fedbc20140aa3ce1bc0a01871c494ad3bc542",
+    "l2_keepprice.py": "13cfc38721e7c4b76056427d220213275d695da219da01a3668f8e38a355f60e",
+    "l2_keepprice_run.py": "39dd804bfc2d4c089d0887e049636e7f7863de2da8a8578d3eb6a6bb930262a1",
+    "l2_marginal.py": "815cf7ddbf5d6bd58d4b24b9cb327e2114e3f8ecb1f205e17e4e0b7098063eb5",
+    "l2_marginal_run.py": "867f5b1a7cce958f50302d3400f34046b3ce6af5947426019a4eac1b7e58a76d",
+    "l2_measure.cc": "47a47c0157bad25bd660c74557d4a94c599b425fdc6b64a6807b1bc61878a2f3",
+    "l2_measure.py": "c8959667213fea34bf80dd0c23447daf3db82d2c9291a8073362238c52be3971",
+    "l2_measure_pin.json": "fe0a015dbcaadd7b6cc1309d2ab8bf7f4e1696e0d07f1d5a78846cf566c49841",
+    "test_l2_channel_account.py": "6a14349627243d5204bc16ff12570600890f82f3238b4197b08c2bb5eae49b3b",
+    "test_l2_fiqa.py": "244449b4625c51c31a9d05a81c164182fa373f42a338221c731675f052e5496a",
+    "test_l2_fitdense.py": "cadaa3dc79f69029e5389d49d8b3d185ee54f5f5af5c86fb23c2106e0daa0c4a",
+    "test_l2_frontier.py": "62211764fb609668ef9f37cf2aee79aa1dc5b7bb1c21ed4c27e942a997b319d5",
+    "test_l2_keepprice.py": "ffed1fd61f81ff71ff550d2d97d653661617579a5da2d00c17ee0b5fb6b43673",
+    "test_l2_marginal.py": "334bf6cb8b0c1bb6dd9234c03615fda73752f763b9867b626b234bbfe70cb602",
+    "test_l2_measure.py": "5454372794272d1964e518c0c5685f323837090640cec91cf1f8db5917a9525b"
+  },
+  "dense": "edfb4eb88eb60239a15fd61d0ba06835f80b31e5c9065f7c5f6befe2cd2f6d17",
+  "deps": {
+    "l11_metrics": "fba2344da5eb0f88512b04d0932e48b5dfb9a79d961b01936c2a7a2fde1829a8",
+    "l12_witness": "f8a11a88e8a724cac42a903f41eb46deca6bdf631032b0e2f6f1fbb51601cd8c",
+    "l13_data": "0b9febc623f2a10ce04b0cf90834efc6fe4b49e4d21377b1abf7fb6c5963b9af",
+    "l1_encode": "3017e96ead32cb7fc6befcd16b90f9f9b24730f3f43b38ad44bc3923a67e128b"
+  },
+  "files": {
+    "engine.so": "973e6015d8e286ba8f37f0dcc1454509a8919b1b4aeaa249b441c9442e5d229a",
+    "timings.npz": "2f6e911671361fee3793eb4aa7674a646639562b9f19ff1e7cf05b0d01db1e17"
+  },
+  "lock": "e0809ef80bc2897fd057edd8bce237268fc591d8e306a5455af79d14f30886c5",
+  "machine": {
+    "compiler": "14.2.0",
+    "core": 15,
+    "flags": [
+      "-std=c++17",
+      "-O3",
+      "-Wall",
+      "-Wextra",
+      "-Werror",
+      "-mavx2",
+      "-mf16c",
+      "-mfma",
+      "-shared",
+      "-fPIC"
+    ],
+    "model": "Intel(R) Core(TM) i9-9900K CPU @ 3.60GHz"
+  },
+  "run": "c4301",
+  "seconds": 81.35437783697853,
+  "seed": 23901,
+  "stage": "L2.43b-retrieval",
+  "summary": {
+    "documents": 57600,
+    "ordered": true,
+    "queries": 3096
+  },
+  "table": {
+    "All": {
+      "changes": 0,
+      "drift": [
+        0,
+        0
+      ],
+      "faster_fraction": 1,
+      "index_bytes": 95842552,
+      "max_error": 1.6322672991009313e-7,
+      "mean_us": 840.6640190568477,
+      "ndcg_recall": [
+        0.7585127181622282,
+        0.9404321573116098
+      ],
+      "p50_p95_us": [
+        841.1445000000001,
+        1105.1905000000002
+      ],
+      "p95": 764941.75,
+      "visits": 556722.3427002584
+    },
+    "Anchor": {
+      "changes": 0,
+      "drift": [
+        0,
+        0
+      ],
+      "faster_fraction": 1,
+      "index_bytes": 66431724,
+      "max_error": 1.4156103134155273e-7,
+      "mean_us": 740.0745797803618,
+      "ndcg_recall": [
+        0.7954286899097347,
+        0.9414299886146736
+      ],
+      "p50_p95_us": [
+        741.9805,
+        961.6395
+      ],
+      "p95": 534551.75,
+      "visits": 410948.34916020674
+    },
+    "Q64": {
+      "changes": 0,
+      "drift": [
+        0,
+        0
+      ],
+      "faster_fraction": 1,
+      "index_bytes": 66431724,
+      "max_error": 1.4761462807655334e-7,
+      "mean_us": 749.5712067183463,
+      "ndcg_recall": [
+        0.7947745187771939,
+        0.9414299886146736
+      ],
+      "p50_p95_us": [
+        751.318,
+        972.03075
+      ],
+      "p95": 550409.5,
+      "visits": 424570.1149870801
+    },
+    "Rounded": {
+      "changes": 0,
+      "drift": [
+        0,
+        0
+      ],
+      "faster_fraction": 0,
+      "index_bytes": 117964800,
+      "max_error": 1.3717185953776578e-7,
+      "mean_us": 6742.470163759689,
+      "ndcg_recall": [
+        0.5902257814959081,
+        0.8576917603411431
+      ],
+      "p50_p95_us": [
+        6623.7564999999995,
+        7598.08525
+      ]
+    }
+  }
+}

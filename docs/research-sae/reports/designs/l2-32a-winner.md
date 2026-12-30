@@ -1,0 +1,17 @@
+# L2.32: separate the read route from token-conditioned importance
+
+[Series](l2-series.md) · [L2.31](../l2-31a-drift.zh.md) · [L2.29](../l2-29a-dissent.zh.md) · [L1.181](../l1-181-tokenreach.zh.md) · [L2.5](../l2-5a-cut.zh.md)
+
+One prospective mechanism screen. No exit/entry decisions, input edits, teacher, new texts, routing during optimization, index rebuild, or coefficient sweeps. The earlier 64-coefficient guard on aggregate posting statistics failed. Unlike learning token-only slot actions, a position may change its relative preference between *two of its own atoms*. Use the frozen final mSlideOn output, not the source of a hypothetical alternative activation.
+
+## Input and readout
+
+Keep the complete Weight route and FP16 document codes of s2401. The original b01 batches of 16 queries are encoded once to collect **new** intermediate witnesses. Verify shape and every frozen query code against b01, first 32 then all original 1,536 JP TRAIN. At each retained query posting i take the earliest actual pooling winner among the selected 32 per position (before FP16 value rounding), including any special/role winners, and the 128-D unit vector h entering the sparse head there. Report special share. Let e be the unit-normalized atom column of W_enc pulled back through the transpose of the bias-free lift weight. This is a fixed coordinate descriptor, not the full nonlinear derivative through the MLP.
+
+With unit vectors h and e, frozen weight w, learn one shared 128 x 128 matrix A. Compute z_i = h_i' A e_i; subtract the w-weighted average z for that query; emit w_i times (1 + z_i - average). Round to FP16, require identical positive support and report rounding. Before rounding the total mass is constant and relative changes are bounded by twice the Frobenius radius .125. With the original lexical offset this gives an affine score, so per-query average strict graded logistic loss is convex in A. Optimize the unrounded loss by full-batch conditional gradient for 64 updates, initial A=0, exact linear subproblem and step 2/(k+2), k from 0. Report the final first-order gap rather than assume convergence. Only the training head changes. A deployment could retain winners alongside the original max, applying a small query-only map; no online reranker or candidate feature. No runtime claim.
+
+## Fixed controls and gate
+
+Historic JP A+B 398 lists, 7,055 titles and 34,828 strict pairs, original order, normalize within each query. No unknown negatives. Require initial loss and gradient checks. Controls have identical schedules: Static (all h the same unit vector), Context (one normalized average of retained h per query), Shuffle (randomly permute h within query, seed 23201), Reverse (reverse every human pair), Winner (true assignment and labels, sole candidate). The last two share features. Include unchanged Weight and zero in all scoring. Inspect both training and the **entire** remaining 1,138 lists and pool of 18,810 titles. Do not open other splits.
+
+Require Winner to improve fit strict accuracy by .002 vs Weight, beat Shuffle on fit strict, and on the remainder improve list nDCG@10 by .001 with paired 95% lower bound >0 vs Weight (seed 22001, 4,096 draws) and positive point differences vs every control and zero. Require strict and known E@100 changes >= −.002 vs both unchanged baselines, exact posting sets, per-query work and no empty semantic query. Stop this readout if it fails. Only a pass justifies separate replication. No claim of independence, generalization or latency from TRAIN.

@@ -1,0 +1,68 @@
+{
+  "stage": "L2.73-posthoc-replay",
+  "parent": "6fac009e0aabed7267e177165b39fe09768e0c895fd8c07151552ce50e94ea03",
+  "inputs": {
+    "depth": "ed2c58302a4c9dfaaf4787ae0bcaecd51b22b3e14cf78487fc320cf43a85f46e",
+    "panel": "e8ae88c05f3ed301e0de7a218024b6ad739f00ee408190db3534d7ec56a48228",
+    "teacher": "2b3739f77ec75b3b910a891bc775e0d153ba23d5793207a705384415af8f97a4"
+  },
+  "post_training": true,
+  "precision_decimals": 9,
+  "arms": {
+    "Hybrid": {
+      "human": 0.383255268,
+      "teacher": 0.66377538,
+      "wrong": 1.245725312,
+      "half_variance": 0.718112159,
+      "covariance": 0.554336779,
+      "mean_pearson": 0.440084055,
+      "linear_human_delta": 0,
+      "human_remainder": 0,
+      "pair_concordance": 0.624394402
+    },
+    "Human": {
+      "human": 0.383106853,
+      "teacher": 0.663966536,
+      "wrong": 1.245437078,
+      "half_variance": 0.717910437,
+      "covariance": 0.553943902,
+      "mean_pearson": 0.439778174,
+      "linear_human_delta": -0.000149333,
+      "human_remainder": 9.18e-7,
+      "pair_concordance": 0.624170388
+    },
+    "Final": {
+      "human": 0.383145928,
+      "teacher": 0.649915249,
+      "wrong": 1.231373716,
+      "half_variance": 0.705176714,
+      "covariance": 0.555261465,
+      "mean_pearson": 0.445492036,
+      "linear_human_delta": -0.000278411,
+      "human_remainder": 0.000169071,
+      "pair_concordance": 0.626850966
+    },
+    "Wrong": {
+      "human": 0.3831035,
+      "teacher": 0.648342526,
+      "wrong": 1.226449141,
+      "half_variance": 0.700737593,
+      "covariance": 0.552395066,
+      "mean_pearson": 0.444364999,
+      "linear_human_delta": -0.000433376,
+      "human_remainder": 0.000281607,
+      "pair_concordance": 0.626475077
+    },
+    "Depth": {
+      "human": 0.38350686,
+      "teacher": 0.645827191,
+      "wrong": 1.229703518,
+      "half_variance": 0.703883696,
+      "covariance": 0.558056505,
+      "mean_pearson": 0.448784331,
+      "linear_human_delta": -0.000034421,
+      "human_remainder": 0.000286014,
+      "pair_concordance": 0.628046975
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "run": "k4001",
+  "error": "ValueError: Tokenizer",
+  "failure_sha256": "14f6ad04f6455a8a8fc471e34daaf2f1ee90f5826823244296d976cca53f29ba",
+  "lock_sha256": "b7ee09c79032dc57176bdda1256db5ec8cf14d3603a3153d744af1a4542e9d81",
+  "superseded_by": "k4002"
+}

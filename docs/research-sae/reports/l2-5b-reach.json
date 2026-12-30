@@ -1,0 +1,144 @@
+{
+  "receipt": "a11b7336bdedc6829ca214fa7b24d434c3120f9e4b9c11a2c7f4fcce123d505c",
+  "checks": {
+    "available": true,
+    "realization": false,
+    "selection": true
+  },
+  "choices": {
+    "actions": 3184,
+    "added_only": 533,
+    "best": 0.008158492498032958,
+    "best_loss": 0.003575506212463376,
+    "both": 235,
+    "can_gain": 55,
+    "cleaner": 1296,
+    "down": 55,
+    "harmful": 164,
+    "helpful": 139,
+    "removed_only": 528,
+    "uniform": -0.000548923699679745,
+    "uniform_better": 0.0010794559234746277,
+    "up": 103,
+    "weak": 0
+  },
+  "code": {
+    "l2-3a-angle.md": "f001c90657448493b279e504f7beb81a0a5e9d3ab74009fdf847549cac81e5e5",
+    "l2-3b-exposure.md": "84780af2d37055c3566dd88ac38cf21a01ccf092929f386916b64f9184467866",
+    "l2-4a-bank.md": "5e298383ef58152937c81d71754f10ccd0a6653390d45900783634138e85e46f",
+    "l2-4b-role.md": "07aeee69a6ab952f56bc87c7838658b859214ae321b45c8447bd199da4cdd641",
+    "l2-5a-cut.md": "fa014da61a7c99807ca6888637b02d1304323e5c25a62314a38187c834280349",
+    "l2-5b-reach.md": "19c391a67044ecf7232d09daf65c2f8cb5112bc92fbd94db4dc5de679482fa33",
+    "l2_angle.py": "167448c1e5a7a8b11aba349b93b4bf99b912eda2ca5b28442840b848b3750a07",
+    "l2_angle_parent.py": "6c21caa1f0276162fad07db83b6b8cacae8e99cd76a39fe44be0fa49b30c7d40",
+    "l2_angle_run.py": "ea0eae60c1dfd359976f80a9ecdf7d0e43e078a514673b1cb554a5750f132755",
+    "l2_bank.py": "56eeacdcf3ef2af129cffa6907cefd4f8f230e0e09d8f354689aa32cc96dcca0",
+    "l2_bank_chain.py": "ebfa17444333fbe8752198d33c967e8fb38468941634f925c20a575823423edb",
+    "l2_bank_eval.py": "740e64d9c335f29c6418645395459bc852a9ff7cdac8530e943eeb511a878da3",
+    "l2_bank_judge.py": "225589a3683fda337fe55d33cbf035d07e3a4bca52d1f6ee1f8ee7acf5f165ea",
+    "l2_bank_loss.py": "ef7352fdbd560eff98bd15301234480b3dc358f3958c43d11102acd8fb285b51",
+    "l2_bank_run.py": "a10078ae85bc860915dc15d24a6aafff315e793d56c367a11ccf84955dc011eb",
+    "l2_bank_train.py": "2274ac49af8d77f54be2352f71f41bd7be4d1c4d6df205688229c6465006344c",
+    "l2_budget.py": "b9080d5b414abb541394910100463202d890ddb6c70153cf5ef969f719a984ed",
+    "l2_cut.py": "bdd65e5cd79a20c91b525a3a4e676848b36096575b08f14276c3af5bd40b745d",
+    "l2_cut_eval.py": "b709191a3352c92ef0f69c69df4d7591ccb5385aacd65556aaea2bdc3dbf633b",
+    "l2_cut_run.py": "0a3c5e2a86e7df8084cceb675c1107ec91e97c728333ac027be66ee9e77605d0",
+    "l2_dense.py": "0c60a6cedc19f1351458cb100aaa7f169cb4dfd3c6f649ef8562b961b190ead1",
+    "l2_exposure.py": "da63213d58455af63ac4b3806be24983a6cd1824a3dcf764ab4e613887c007c8",
+    "l2_exposure_run.py": "4d240a594ddfadafe1f7f98ba06967a004d36f9fcb6a03d8d0e2791ac3939499",
+    "l2_factor.py": "fc0a0443da39e445793332327f7a7cbf2b3cd68033643a059d7dd5d4889b20b9",
+    "l2_factor_run.py": "a0d43ac89c9f2dfc83456561f09049f869d0b0ecfb0ae7d8731669740fb258ce",
+    "l2_fit.py": "260b5d1db107ea64bf6a63b64c8fbe98544fe05a7a8d3834e9bcc85a9bad021e",
+    "l2_jp_replay.py": "894d713597cd148be1fdf1b5c677c366f28eea23cfdd542d86629c10641f4e30",
+    "l2_local.py": "378b5ea320e0ef9b454d195176efde6bc46900ca5a1edb02756dc413d75b9c20",
+    "l2_local_run.py": "41fd20bbb13d76bd52dcbb1c65a0333e286c2aa8a67b98d51717a61ddd240ffe",
+    "l2_metrics.py": "84e5202420190caecdc3b4ae8f041650a7b8ba92299bec4e6dc3ddb757e3c611",
+    "l2_pool.py": "e29b478981b337d86383c46bd6cbedcbb0b9dfbe59b314e3c56bf6d6f0401e08",
+    "l2_probe.py": "7c088e11fcbcef50b49560605ff79f2a14dadd911a6d187d9f8aaf408c893f3b",
+    "l2_probe_run.py": "3e7cd89c3fe6d7525faacb65198856dfcac084409eb340fec27bcc9508686643",
+    "l2_reach.py": "594c79c73b15e6b64e16217d98d767fb1b8c94c40af35bfa3b493d961930419c",
+    "l2_reach_run.py": "23084955fbe8773aab2b11bbf530912dfaaacf9022f9345e5f24b51a7e173aea",
+    "l2_role.py": "53a937c5e47916d3ffb7a2547dbacdc0e33f978378ddca3d665fda24496d8d76",
+    "l2_role_eval.py": "15b360c0d35cae6621c2a0fc971e97bc93c461a586489d82e060476f0c007f14",
+    "l2_role_run.py": "8e72caedd6888e626bd4b00e5e5a400797b3d9ff2b7569375fcb7c7b0536d818",
+    "l2_screen.py": "c209345083e3049ba2d85485b1f0030b28fe9a38b567c7b507c36db746a2ae87",
+    "test_l2_angle.py": "07dc34f268b582c4597795cd2672f6847a8436e2380eb6e77ac0e78dbeead451",
+    "test_l2_angle_parent.py": "801f85b2d2748e9bd27f76fef77f5c511c47c956b0168e36c53148261d268b5b",
+    "test_l2_bank.py": "46703f8bb422150dbc3138f1629973176ba1117724f3a3ce17b21335f75ed633",
+    "test_l2_bank_chain.py": "bbdc8eaf694c2e544175c75491178e4ab8eefc1bc8fcc03c2a42da5dda117924",
+    "test_l2_bank_eval.py": "85555146813bbfafae36eca52716a82cebf94b54cf1f7cc913ac03762022faf0",
+    "test_l2_bank_loss.py": "891f58d54bbbb4eb5e68f28a982965c6cd3891180d1100769d310e328d25d93f",
+    "test_l2_cut.py": "765a54c8bc1fc9cbf734254a3f545ecbbbe12e24becd0453ff310647625d209d",
+    "test_l2_cut_eval.py": "38ff94d595466a5a57c23cac2a2473936d281fb6ee9523fd244120d7b68d5f54",
+    "test_l2_exposure.py": "f78b2331d84c245a545d5a73b794483b6563f414cbf6b17bc7328f9984655e09",
+    "test_l2_reach.py": "2fca22f9da61c76e065b09561f073cd59ff6d9a39cbd851058047c7abbb47255",
+    "test_l2_role.py": "7cd6ffc27aaa0e92a2fd8d7491d7aeccea4f54720afe712d4f0e3749677b67f0",
+    "test_l2_role_eval.py": "892c69c2472084748315acab272bf649a0548fd1f696f68c08aba75ecc3412a2"
+  },
+  "elapsed": 42.98301815800369,
+  "evaluation": "4f02dfb0e0d56c2b8f2c2d57ae592104dade8977bff589ab69541af7cb52c68e",
+  "final": {
+    "C": {
+      "harmful": 5,
+      "helpful": 3,
+      "higher": 31,
+      "lower": 49,
+      "moved": 94,
+      "ranking": 0.001282036903315767
+    },
+    "Exchange": {
+      "harmful": 6,
+      "helpful": 4,
+      "higher": 32,
+      "lower": 48,
+      "moved": 95,
+      "ranking": 0.0006750121315315445
+    },
+    "Shuffled": {
+      "harmful": 5,
+      "helpful": 4,
+      "higher": 31,
+      "lower": 56,
+      "moved": 104,
+      "ranking": 0.0008410421059248885
+    }
+  },
+  "fit": {
+    "C": {
+      "better": 4,
+      "ci": [
+        -0.0015255645569851074,
+        0.000022239580138763494
+      ],
+      "mean": -0.0006070247717842226,
+      "worse": 6
+    },
+    "Shuffled": {
+      "better": 3,
+      "ci": [
+        -0.0007024228643677678,
+        0.00019266797420926945
+      ],
+      "mean": -0.00016602997439334405,
+      "worse": 4
+    }
+  },
+  "gap": {
+    "better": 55,
+    "ci": [
+      0.0015615120281866697,
+      0.007364079860554134
+    ],
+    "mean": 0.00412442991214312,
+    "worse": 25
+  },
+  "lock": "8e95b3efc9b9cfc0ce6b1a0cc1e18c9280e91798ece2b90d314903c70a54db41",
+  "peak_bytes": 1983397376,
+  "source": "e8c3733a9a92d00faa1661bc095ca375e7aed9f1794745993d4f615e705d0464",
+  "trace": "7955908a60e5d58e7b70487e1a58aff8a105c76d6f38891e1e94965b97b5aa77",
+  "weights": {
+    "C": "1ee4df06afe7acf4cfbee65fcbdaf02ed2251581742c39b6206ab320fba3289d",
+    "Exchange": "864184c7cfdc864c7b8fda13901c812afff7b091c7116f5b65202f9fbb5fafa4",
+    "Shuffled": "fdfc072f8e9dfc73a4a2e81524930bf8956f6f6a8fcb35ac9089700ca96c39bf"
+  }
+}

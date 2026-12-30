@@ -1,0 +1,44 @@
+{
+  "receipt": "b8f35a45c4570cd8b342e5b58057a2334e802208a654ee7245b62e02d5ddc52b",
+  "code": {
+    "l2-72-window.md": "acfee1bc0d3dd2be62f7829670ed95ff767ce0531b2f3101b37acad0bf465beb",
+    "l2_bn_supply.py": "2815c0b352cba3a0829678fa44b08d4d58466f81520de7547666580b1f6c888d",
+    "l2_evidence_supply.py": "950fe3211a71c0d6bbbe5fbd0f0fc9861ad08fd7f2b85a37028a10a6eb7d67b2",
+    "l2_fiqa.py": "79b65fac100423d95b320ad5c7d7f551e0d545f919f0a2c39121138a2204d2f4",
+    "l2_fiqa_run.py": "dd99f010d970d1477bc60b53d9c8f401673772cf723d15b2f6c2ea51e39037bd",
+    "l2_rank_credit.py": "71b9f34df8e9a9860cb8fc9fe93482644cb747a75422f4a9b4de27fc75382860",
+    "l2_rank_credit_run.py": "5fc1fb6c731fc20a1cff2b5373cf2d543a89c1017240b38d94417d7340adba9b",
+    "l2_sw_supply.py": "4afa03b335320b709336aaef59d947dc380e5e9c8984aa972c91f69ff208efda",
+    "l2_teacher_panel.py": "dba281ddaa7347c79a351e119d6785b623fa5effc8eb5930f6e3878105021f9a",
+    "l2_tile_audit.py": "5f6edddb7722e8ddb9881369063848c92bbafc8969cc0782facd80e10ff8bdc2",
+    "l2_tile_replay.py": "f6b9665168fea785dc7e9ab6e880d0ae41b47049544d348015089f9317a5e77c",
+    "l2_window.py": "b2f3cdf3e7f20d18fc13d74dd386f3954d31dab633d8783f8a9c69c9e6093e7e",
+    "l2_window_eval.py": "bad95ee53dfa2dc8acb0127c541e299f3bab125b87eeff81734048056cd1ac58",
+    "l2_window_run.py": "ab94051f5934aee11cff8c26c6aa49859e6c9cb964dfafe6daf8a3fa02d63229",
+    "test_l2_window.py": "b5ba9d667dc6b60f0a032e2d43c7c2af2499f91e3f2574d8b4367cb3b00b0c05"
+  },
+  "deps": {
+    "l11_metrics": "fba2344da5eb0f88512b04d0932e48b5dfb9a79d961b01936c2a7a2fde1829a8",
+    "l12_witness": "f8a11a88e8a724cac42a903f41eb46deca6bdf631032b0e2f6f1fbb51601cd8c",
+    "l13_data": "0b9febc623f2a10ce04b0cf90834efc6fe4b49e4d21377b1abf7fb6c5963b9af",
+    "l1_encode": "3017e96ead32cb7fc6befcd16b90f9f9b24730f3f43b38ad44bc3923a67e128b"
+  },
+  "domain": "FiQA",
+  "files": {
+    "curve.npz": "c9317f76b925eef72ca2cbaa80db330f10602974c6fe7124edb31e75ddb8d255"
+  },
+  "inputs": {
+    "hybrid": "f367bf7fbc00aae1aa1ecb3b4e7d54841db53f773b5aa96d92a9ffeff3ce61a0",
+    "source": "967b5c187bec464eef9725e3354786f53e526990352a10145febed32b4efc3e4"
+  },
+  "lock": "f295a54fe8d5a6f6f2c53da776235385349c02b70061ab9a0bdfd85633346f30",
+  "peak_kib": 663060,
+  "run": "w7202",
+  "seconds": 17.30660119903041,
+  "seed": 23901,
+  "stage": "L2.72a-curves",
+  "summary": {
+    "groups": 3095,
+    "n": 3096
+  }
+}

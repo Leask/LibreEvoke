@@ -1,0 +1,135 @@
+{
+  "receipt": "3a42d048cca59a85320e2f9b02b335a84f7801d3a682f71d3c0fcf053dfd2b6f",
+  "arms": {
+    "Flat": {
+      "digest": "bac8694bbc90488dea322579a0ca9c71bba347343e50c03acc86f980c42c31f2",
+      "logical_bytes": 16519815.04604811,
+      "mean": 5.740561721649484,
+      "p50": 5.761585,
+      "p95": 7.2048773,
+      "size": 508500304
+    },
+    "Heap": {
+      "digest": "bac8694bbc90488dea322579a0ca9c71bba347343e50c03acc86f980c42c31f2",
+      "logical_bytes": 16519815.04604811,
+      "mean": 3.597848468728522,
+      "p50": 3.611326,
+      "p95": 4.673252,
+      "size": 508500304
+    },
+    "Tile16": {
+      "digest": "fad1b00eb4df08bb2bae547147fe867379c647612c6317198ccc3470d8fdee26",
+      "logical_bytes": 11020402.457731958,
+      "mean": 2.7769216116838487,
+      "p50": 2.774442,
+      "p95": 3.6416125999999993,
+      "size": 361253608
+    },
+    "Tile32": {
+      "digest": "3f8d675df55904c6d0beece0dc520ce51ed747bffbab63db901040de88523cbc",
+      "logical_bytes": 16526813.083161512,
+      "mean": 3.2190075903780064,
+      "p50": 3.21633,
+      "p95": 4.249907799999999,
+      "size": 530460900
+    }
+  },
+  "checks": {
+    "checked_scores": 587334030,
+    "max_abs_error": 1.0601888789096847e-7,
+    "order_hash": "ce4d9c57db35989f8688b2f4b6147a0b84500327e885114975473e79de9cad0e",
+    "rows": 1455,
+    "total_visits": 4005913730
+  },
+  "code": {
+    "l2-67-tile.md": "16d82adb84723e3aed73a1d7cbe6661049170954201dd8d91fc44b0da766902a",
+    "l2_fiqa.py": "79b65fac100423d95b320ad5c7d7f551e0d545f919f0a2c39121138a2204d2f4",
+    "l2_fiqa_run.py": "dd99f010d970d1477bc60b53d9c8f401673772cf723d15b2f6c2ea51e39037bd",
+    "l2_measure.cc": "47a47c0157bad25bd660c74557d4a94c599b425fdc6b64a6807b1bc61878a2f3",
+    "l2_tile.cc": "b717894ed8cdd5edfdf2006dd921c59e335b6709caed131f74846d7949d238f6",
+    "l2_tile_audit.py": "5f6edddb7722e8ddb9881369063848c92bbafc8969cc0782facd80e10ff8bdc2",
+    "test_l2_tile_audit.py": "399e948278c940054b0de027b722db69b0b573e75d733061e8d1906f1bd32fb7"
+  },
+  "compiler": "14.2.0",
+  "cost_gate": true,
+  "cpu": "Intel(R) Core(TM) i9-9900K CPU @ 3.60GHz",
+  "flags": [
+    "-std=c++17",
+    "-O3",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-mavx2",
+    "-mf16c",
+    "-mfma",
+    "-shared",
+    "-fPIC"
+  ],
+  "fraction": 0.7104294828504173,
+  "keys": 219606,
+  "lock": "5639c8c2afa6daef5504f02db6b61970b2a63c2d09f6e40fc525b78dc90e2b9e",
+  "mean_visits": 2753205.3127147765,
+  "p95_visits": 3612958.6999999997,
+  "parent": "8e5cfb351cdb4c7ee756fe35d0dc1e3ea6f793b5a1609a234d823f2457ea2409",
+  "pin": 15,
+  "postings": 84603646,
+  "ratios": {
+    "Flat": {
+      "mean": {
+        "ci": [
+          0.4795259274422778,
+          0.48800175366591886
+        ],
+        "ratio": 0.48373691396979396
+      },
+      "p95": {
+        "ci": [
+          0.49667196702861593,
+          0.5133112321715079
+        ],
+        "ratio": 0.5054371432529461
+      }
+    },
+    "Heap": {
+      "mean": {
+        "ci": [
+          0.7693252476806813,
+          0.7744789601857162
+        ],
+        "ratio": 0.7718283957259633
+      },
+      "p95": {
+        "ci": [
+          0.7700966688924051,
+          0.7899900255701723
+        ],
+        "ratio": 0.7792459298150409
+      }
+    },
+    "Tile32": {
+      "mean": {
+        "ci": [
+          0.8600330297106071,
+          0.8653604839283567
+        ],
+        "ratio": 0.8626638905681351
+      },
+      "p95": {
+        "ci": [
+          0.8455741822189579,
+          0.8702500995992735
+        ],
+        "ratio": 0.8568686125379003
+      }
+    }
+  },
+  "run": "k6701",
+  "seconds": 35.739911406999454,
+  "seed": 26701,
+  "source": "fca32af4f00dc1c0326ba07e8cb54b64c0ecf9aacc469ea7c1ea4037b03c9b31",
+  "speed_from_ids": true,
+  "stage": "L2.67-fit-cpu",
+  "tiles": 25,
+  "times": "543ddcc369be377852e92952ce2fec444c4cba17a7cb7cdb27ae3746454c682b",
+  "width": 16384
+}

@@ -1,0 +1,110 @@
+{
+  "receipt": "4cafe750632e1cba506676710ee52b724150514012c73cb8d3f798aec4fb2159",
+  "code": {
+    "l2-37a-supply.md": "6d725dfe4f247fa8c26659fed05f9273d0cf7894d0cb6cb5aab5323891126a96",
+    "l2_supply.py": "200cda16b090ad8745d6d0d32492dd3a4e03dcf6c9681775c166b981e081a879",
+    "l2_supply_grades.py": "88509f17a52b57f0f6abc2b339f4deeccc0aeaed2e19f467c147861a4db51baf",
+    "l2_supply_measure.py": "402ee8e27d6fbda8ba74053b913824b30c626ce5154665497467516489a77b44",
+    "l2_supply_run.py": "9a4c6b43a8e85b6ab6b39ffa55134f2735c4c7ac2c18453f88fd7e34872c1a25",
+    "test_l2_supply.py": "ec57ae4e150c28e8af21865a7e7bb6f8d7496ac845580fcfc8114202352d4899",
+    "test_l2_supply_grades.py": "cc8d6207ea6712a2358abd5591100327030832b1218b15e7ebaaa0f0e19f8072"
+  },
+  "grades": "9afa03a722c6e7c63e7164c64605852dee1829ba2e8c8a5a64c7fdcf1d033e89",
+  "lock": "41d439c81bf80484ae181b43da43ec2d988838839bdd9554675d876e430c99a9",
+  "parent": "b68789131f8d9530bc7e656165e8b85514be70e80aa2bcbd087dffc19e52fc97",
+  "pilot": "dd434ed351a3717e4c24f5564bc79240159a1dedd1c5c694f354ea64d865d992",
+  "roster": "72b83efacb042cd2e12a6bec12f62d35fd861c9b07870d6dd76038d7a101360d",
+  "run": "j3701",
+  "seconds": 12.084141554951202,
+  "seed": 23701,
+  "source": {
+    "examples": "4a735b693b4a424a6fc67f5be6e4c811495c488bbf66d02a602d308b2744263a",
+    "products": "25124442d064d64b26f74082d6fa09438d679efc0c183cf28d19064a2b65a265"
+  },
+  "stage": "L2.37b",
+  "summary": {
+    "eligible_for_design": false,
+    "groups": {
+      "256": {
+        "disjoint_pairs": 447,
+        "exact_vs_lower": 148,
+        "filtered": 238,
+        "grades": {
+          "C": 27,
+          "E": 2666,
+          "I": 246,
+          "S": 364
+        },
+        "intact": 18,
+        "lists": 256,
+        "pair_kish": 72.41655655251918,
+        "strict_lists": 148,
+        "strict_pairs": 4905
+      },
+      "1024": {
+        "disjoint_pairs": 1789,
+        "exact_vs_lower": 600,
+        "filtered": 956,
+        "grades": {
+          "C": 136,
+          "E": 10159,
+          "I": 801,
+          "S": 1725
+        },
+        "intact": 68,
+        "lists": 1024,
+        "pair_kish": 280.42485274477264,
+        "strict_lists": 601,
+        "strict_pairs": 18139
+      },
+      "2048": {
+        "disjoint_pairs": 3525,
+        "exact_vs_lower": 1202,
+        "filtered": 1907,
+        "grades": {
+          "C": 293,
+          "E": 20051,
+          "I": 1544,
+          "S": 3538
+        },
+        "intact": 141,
+        "lists": 2048,
+        "pair_kish": 560.4290580305305,
+        "strict_lists": 1206,
+        "strict_pairs": 35635
+      },
+      "readout": {
+        "disjoint_pairs": 1829,
+        "exact_vs_lower": 597,
+        "filtered": 946,
+        "grades": {
+          "C": 177,
+          "E": 10373,
+          "I": 840,
+          "S": 1717
+        },
+        "intact": 78,
+        "lists": 1024,
+        "pair_kish": 299.4069600651605,
+        "strict_lists": 602,
+        "strict_pairs": 19335
+      },
+      "train": {
+        "disjoint_pairs": 24020,
+        "exact_vs_lower": 8144,
+        "filtered": 12763,
+        "grades": {
+          "C": 2056,
+          "E": 134090,
+          "I": 10831,
+          "S": 23047
+        },
+        "intact": 839,
+        "lists": 13602,
+        "pair_kish": 3811.7821239485393,
+        "strict_lists": 8185,
+        "strict_pairs": 246685
+      }
+    }
+  }
+}

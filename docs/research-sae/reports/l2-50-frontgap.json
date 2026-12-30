@@ -1,0 +1,455 @@
+{
+  "receipt": "b24d78ca2bec9f5545513cc22ffc3fa9af15937189f28c06704ba2cdafe3eeb5",
+  "code": {
+    "l2-39a-marginal.md": "6aaf1c83f926c41df631ef7c7289b52c3c8b1192a9b68a19ef9777da924f3fd8",
+    "l2-39b-price.md": "80276a9ae24819f03f9a0e532787744a399d258d2e854357ed7ac95686fadff1",
+    "l2-39c-accounting.md": "81ada1166213017f3bebda14dc0dad8eef1483a2a561a41ec868621818c3e814",
+    "l2-40a-addition.md": "561770bdca7cbcba1fe9fb2b7b976229fe57eca695da5c773be9a52280032292",
+    "l2-40b-token.md": "c14f460d798d3a5d468494904e18a9e0f7b4c1f576c2024b0411efe0e330e872",
+    "l2-44-background.md": "c4625cd82d305a49290a889ad74361de160060235177702eb42cace0c498daab",
+    "l2-45-mass.md": "2ba7645d0e8b831eaf5aeead3f183ee70eb31baa23eb92de1e9c622203a11bf4",
+    "l2-46-numeric.md": "4949abc302bc23a21f07d9edcb612319f0c8c3ff30eeba6a78983524fda54e9a",
+    "l2-46-refresh.md": "35b0e0a42ec5afa9286dcea2c5ef8ee3f29c3ac73529f547001e10d249971aae",
+    "l2-47-withdraw.md": "87287125b779ee16377024935c89f597c99df0e00e3789c77c40604666d5eea5",
+    "l2-48-nolex.md": "83409c8b85adaa8fbfee8dc506ce22a3fae5aef144f9be58cfb381325addca87",
+    "l2-49-feedback.md": "36ee5a7453c0855a96fd253edf43ada902af81f939093ba6a7cbe3270b517a83",
+    "l2-50-frontgap.md": "6d0a49ed4a817eba131bc3c31212da80468a352b5d1843f83525e08d26956250",
+    "l2_account_background.py": "b6dfb6b5b197a27b1009412c968abde89a22e2b220c6148da1c3ddec5a1bcfd7",
+    "l2_addition.py": "f7a8a149af96b49be708f25f52eff187e634ab25a3379bd1896c2ce03b644d4d",
+    "l2_background.py": "47b121c498f1988daeaed4166a116731f986291c84be78cbeb99500143dd9e51",
+    "l2_background_data.py": "4b5ccd869ac33d3f67808ae110ea54ea8e262a0e4f04b1272864e8a6a26749fe",
+    "l2_background_pins.json": "bde752f2ebdace7689a0191333670d543f0b36de1d712a6686abd5824d3d8758",
+    "l2_background_run.py": "ece2fd1a69587168daaf3c0614fc382d6aa8c8994e75947aa8272c729f1fc924",
+    "l2_channel_account.py": "473a064c4f232c761a40966a52a7d988a3aad066225397a521cb01d92f0358b9",
+    "l2_feedback.py": "92c921f9b68b9a7874aab931805773d0170bf10dc0d48c741f734b19db60b2bc",
+    "l2_feedback_run.py": "f0f341f866a15017c24756ff0e43721d142e6f6e36ed6a50ef09f7eff952de84",
+    "l2_fiqa.py": "79b65fac100423d95b320ad5c7d7f551e0d545f919f0a2c39121138a2204d2f4",
+    "l2_fiqa_run.py": "dd99f010d970d1477bc60b53d9c8f401673772cf723d15b2f6c2ea51e39037bd",
+    "l2_fit_tokens.py": "4a634a0b6b71a60aae5975ee2ef433065fa1cd2acb26b4a7ce2359f2466f3b5c",
+    "l2_frontgap.py": "6e225d43f77de1ea29a10d595484e4b68370bb2eb4a9a15c2bd6dffc9012687a",
+    "l2_frontgap_run.py": "978d7d4195c530f918a2b9f5750cd82b1fc22c1d33d04701dd40ee7fdc2b5691",
+    "l2_frontier.py": "d0e696ca69449a54bedc3311d02fedbc20140aa3ce1bc0a01871c494ad3bc542",
+    "l2_frontier_teacher.py": "56086c3a19802a2d97983584b4870b27627ff6072caeaa533e269dc233d86f80",
+    "l2_keepprice.py": "13cfc38721e7c4b76056427d220213275d695da219da01a3668f8e38a355f60e",
+    "l2_keepprice_run.py": "39dd804bfc2d4c089d0887e049636e7f7863de2da8a8578d3eb6a6bb930262a1",
+    "l2_marginal.py": "815cf7ddbf5d6bd58d4b24b9cb327e2114e3f8ecb1f205e17e4e0b7098063eb5",
+    "l2_marginal_run.py": "867f5b1a7cce958f50302d3400f34046b3ce6af5947426019a4eac1b7e58a76d",
+    "l2_nolex.py": "4f610988521e03cc9f00ea8316fc6d2f9d49a7c0c937cb6e2c31385c48329930",
+    "l2_refresh.py": "7b75bdeafdaed208bee761e1f84ce19294f38770600cbde784fc404e89d35f33",
+    "l2_withdraw.py": "cc51e5fc1f06c2119dfe6ed9f5cafcabddef7ef30f0c982c8441747ec9f36769",
+    "l2_word_context.py": "fe474a0f76b417fb9c1a9f83e89db1e847462ff8127acb355a9be92a3c051f1a",
+    "test_l2_account_background.py": "375ef9fa62ebde8f3f56dcb62ac183f12d5edafe40a736d46b6ebb104e5ed5f1",
+    "test_l2_addition.py": "1dd48c6190bec4c735b0148cb560c9004005bb27f77f2e01c68fe316d5574bb5",
+    "test_l2_background.py": "0c0374bba06d7ebb7312ab2a52ed47a2a6195b5a7968a07b0e1bc9ebc34b445d",
+    "test_l2_background_run.py": "687f8588d20b8d441d9d6fb467497981f608bbd911b20583dde7d82718a4ebe8",
+    "test_l2_channel_account.py": "6a14349627243d5204bc16ff12570600890f82f3238b4197b08c2bb5eae49b3b",
+    "test_l2_feedback.py": "ac71a9343f5d1ab5a3096dbbbba0dcbfa5ba54aeac00af67742ba37acb2b8e4d",
+    "test_l2_fiqa.py": "244449b4625c51c31a9d05a81c164182fa373f42a338221c731675f052e5496a",
+    "test_l2_fit_tokens.py": "ed9e4d26e4c36e2e9100e9a234a50fd83e27770dc13b74d00893cba673b9be7d",
+    "test_l2_frontgap.py": "c27264f7ed286a39536408a06f89e2cc4308514f39e808ab79ae8690c318a65c",
+    "test_l2_keepprice.py": "ffed1fd61f81ff71ff550d2d97d653661617579a5da2d00c17ee0b5fb6b43673",
+    "test_l2_marginal.py": "334bf6cb8b0c1bb6dd9234c03615fda73752f763b9867b626b234bbfe70cb602",
+    "test_l2_nolex.py": "8accbdf99624fd9843411dac51d3e9402c50911fd519b1379c99a5804f8f1331",
+    "test_l2_refresh.py": "f36bf1f4b3d472ffe0ae7774c12db09a5497fe81466946cfcf950105ce93a27a",
+    "test_l2_withdraw.py": "ead3e45d1f92c4f16093e765bd533a0144df51825be3e3d94606a108ffc34c0f",
+    "test_l2_word_context.py": "c4f2b6ebbc2942cba9ab9fd959cf8af9740f2b0ebff2e8f0ce5a01d7288f3c37"
+  },
+  "costs": {
+    "Cut": {
+      "count": 5529578,
+      "mean": 270614.7700258398,
+      "p95": 359496.25
+    },
+    "Original": {
+      "count": 11050108,
+      "mean": 410948.34916020674,
+      "p95": 534551.75
+    },
+    "WordCut": {
+      "count": 10377772,
+      "mean": 416388.7635658915,
+      "p95": 596835
+    },
+    "WordOriginal": {
+      "count": 15898302,
+      "mean": 556722.3427002584,
+      "p95": 764941.75
+    }
+  },
+  "delta": {
+    "Cut": {
+      "ndcg": {
+        "better": 265,
+        "ci": [
+          -0.0017517058280500574,
+          0.00157195011823577
+        ],
+        "mean": -0.00008448592505795716,
+        "worse": 310
+      },
+      "recall": {
+        "better": 2,
+        "ci": [
+          -0.00032299741602067185,
+          0.00032299741602067185
+        ],
+        "mean": 0,
+        "worse": 2
+      }
+    },
+    "Original": {
+      "ndcg": {
+        "better": 518,
+        "ci": [
+          -0.013946835632569784,
+          -0.006694186757204638
+        ],
+        "mean": -0.010417561298583232,
+        "worse": 712
+      },
+      "recall": {
+        "better": 6,
+        "ci": [
+          -0.0035289927292033603,
+          -0.00017972536348949918
+        ],
+        "mean": -0.001744186046511628,
+        "worse": 15
+      }
+    },
+    "Point": {
+      "ndcg": {
+        "better": 220,
+        "ci": [
+          -0.0023667237878117193,
+          0.0006696367600771386
+        ],
+        "mean": -0.0008547164884647768,
+        "worse": 261
+      },
+      "recall": {
+        "better": 1,
+        "ci": [
+          -0.0012919896640826874,
+          0.0006998277347114556
+        ],
+        "mean": -0.0002691645133505599,
+        "worse": 3
+      }
+    },
+    "Sham": {
+      "ndcg": {
+        "better": 261,
+        "ci": [
+          -0.0023927714440047996,
+          0.0010019456122911212
+        ],
+        "mean": -0.000678466439259084,
+        "worse": 315
+      },
+      "recall": {
+        "better": 2,
+        "ci": [
+          -0.0004359057152082661,
+          0.0002583979328165375
+        ],
+        "mean": -0.00008074935400516796,
+        "worse": 3
+      }
+    },
+    "WordCut": {
+      "ndcg": {
+        "better": 232,
+        "ci": [
+          -0.004699769245012369,
+          -0.001355520081024127
+        ],
+        "mean": -0.0030125210530377662,
+        "worse": 386
+      },
+      "recall": {
+        "better": 4,
+        "ci": [
+          -0.0004199814341711437,
+          0.0006943325821399471
+        ],
+        "mean": 0.00010766580534022396,
+        "worse": 4
+      }
+    },
+    "WordOriginal": {
+      "ndcg": {
+        "better": 520,
+        "ci": [
+          -0.015318298238435403,
+          -0.008641881636081586
+        ],
+        "mean": -0.012009224641991131,
+        "worse": 742
+      },
+      "recall": {
+        "better": 11,
+        "ci": [
+          -0.0022639138827365572,
+          0.0003739944782822689
+        ],
+        "mean": -0.0008563276731881383,
+        "worse": 16
+      }
+    },
+    "WordPoint": {
+      "ndcg": {
+        "better": 158,
+        "ci": [
+          -0.006312856230659132,
+          -0.0033196816863029733
+        ],
+        "mean": -0.004850891678717053,
+        "worse": 399
+      },
+      "recall": {
+        "better": 4,
+        "ci": [
+          -0.00036565340785044674,
+          0.00026967077208167606
+        ],
+        "mean": -0.000020635946023542938,
+        "worse": 3
+      }
+    },
+    "WordSham": {
+      "ndcg": {
+        "better": 236,
+        "ci": [
+          -0.004650351448328959,
+          -0.0012437610952327034
+        ],
+        "mean": -0.0029223558985052665,
+        "worse": 385
+      },
+      "recall": {
+        "better": 4,
+        "ci": [
+          -0.00014534883720930232,
+          0.0008236103390482785
+        ],
+        "mean": 0.0002960809646856159,
+        "worse": 2
+      }
+    }
+  },
+  "deps": {
+    "l11_metrics": "fba2344da5eb0f88512b04d0932e48b5dfb9a79d961b01936c2a7a2fde1829a8",
+    "l12_witness": "f8a11a88e8a724cac42a903f41eb46deca6bdf631032b0e2f6f1fbb51601cd8c",
+    "l13_data": "0b9febc623f2a10ce04b0cf90834efc6fe4b49e4d21377b1abf7fb6c5963b9af",
+    "l1_encode": "3017e96ead32cb7fc6befcd16b90f9f9b24730f3f43b38ad44bc3923a67e128b"
+  },
+  "diagnostics": {
+    "Gap": {
+      "clipped": 13,
+      "range": [
+        -0.5,
+        0.5
+      ],
+      "rms": 0.1880936424476631
+    },
+    "Point": {
+      "clipped": 11,
+      "range": [
+        -0.5,
+        0.5
+      ],
+      "rms": 0.2151793412430798
+    },
+    "Sham": {
+      "clipped": 10,
+      "range": [
+        -0.5,
+        0.5
+      ],
+      "rms": 0.12486754073128414
+    },
+    "examples": [
+      619,
+      619,
+      619,
+      619,
+      620
+    ],
+    "groups": [
+      4335,
+      4,
+      2,
+      1,
+      58408,
+      838,
+      57,
+      15,
+      175380,
+      4030,
+      226,
+      23,
+      213687,
+      3681,
+      104,
+      9,
+      11483,
+      459,
+      57,
+      12,
+      123397,
+      39867,
+      5768,
+      1004,
+      345007,
+      235116,
+      39857,
+      4942,
+      275808,
+      253942,
+      42072,
+      3609,
+      12365,
+      2193,
+      562,
+      164,
+      54122,
+      89052,
+      50840,
+      16584,
+      66518,
+      349618,
+      349774,
+      129661,
+      21403,
+      243751,
+      330155,
+      126438,
+      5449,
+      3472,
+      3543,
+      6455,
+      8933,
+      37697,
+      73285,
+      117133,
+      5390,
+      89324,
+      305080,
+      562301,
+      710,
+      29350,
+      181013,
+      414043
+    ],
+    "width": [
+      11,
+      13,
+      17
+    ]
+  },
+  "files": {
+    "freeze.json": "36f97c20c3eb2630eb58fba90da86f2022706188c17dc351bee7f4981f741475",
+    "metrics.npz": "8c8a7109597d6b57749532e4a280002dde16575cd1f7925030b36faaad769c3b",
+    "models.npz": "6904bc0cd4678610c0c7fb02505698f46c64c6050c2dc94f528a95c76a550cba"
+  },
+  "lock": "edbe6048a6a245673e486bd792110e4d8dde7b48cf81c6f778a452adc9735a2e",
+  "parent": "049ca44af8b4e7a1253e6ac830a341a8c05548b52628e0e2c1c6d676d45b1953",
+  "rmse": {
+    "Cut": [
+      0.010723003282535355,
+      0.010626266549317094
+    ],
+    "Gap": [
+      0.012188461388367712,
+      0.010145744846971245
+    ],
+    "Original": [
+      0,
+      0
+    ],
+    "Point": [
+      0.008250927561606993,
+      0.01105909725412007
+    ],
+    "Sham": [
+      0.010625923006611271,
+      0.010650394294946674
+    ],
+    "WordCut": [
+      0.010723003282535355,
+      0.010657473918033938
+    ],
+    "WordGap": [
+      0.012188461388367712,
+      0.010173483395856487
+    ],
+    "WordOriginal": [
+      0,
+      0
+    ],
+    "WordPoint": [
+      0.008250927561606993,
+      0.011148425647309673
+    ],
+    "WordSham": [
+      0.010625923006611271,
+      0.01067948893723665
+    ]
+  },
+  "run": "g5001",
+  "seconds": 136.28722555900458,
+  "seed": 23901,
+  "stage": "L2.50-front-gap",
+  "summary": {
+    "budget": true,
+    "documents": 57600,
+    "gains": false,
+    "gap": true,
+    "guard": false,
+    "queries": 3096,
+    "replicate": false
+  },
+  "table": {
+    "Cut": {
+      "ndcg": 0.7850956145362089,
+      "recall": 0.9396858025681621
+    },
+    "Gap": {
+      "ndcg": 0.7850111286111513,
+      "recall": 0.9396858025681619
+    },
+    "Original": {
+      "ndcg": 0.7954286899097347,
+      "recall": 0.9414299886146736
+    },
+    "Point": {
+      "ndcg": 0.7858658450996158,
+      "recall": 0.9399549670815126
+    },
+    "Sham": {
+      "ndcg": 0.7856895950504099,
+      "recall": 0.9397665519221673
+    },
+    "WordCut": {
+      "ndcg": 0.7495160145732751,
+      "recall": 0.9394681638330814
+    },
+    "WordGap": {
+      "ndcg": 0.7465034935202376,
+      "recall": 0.9395758296384217
+    },
+    "WordOriginal": {
+      "ndcg": 0.7585127181622282,
+      "recall": 0.9404321573116098
+    },
+    "WordPoint": {
+      "ndcg": 0.7513543851989534,
+      "recall": 0.9395964655844453
+    },
+    "WordSham": {
+      "ndcg": 0.749425849418742,
+      "recall": 0.9392797486737362
+    }
+  }
+}

@@ -1,0 +1,578 @@
+{
+  "receipt": "3d3e733731f344a0ddc5ea1364d9bc02fe0743ab3e24363962a01a1f07cab2d1",
+  "code": {
+    "l2-28a-conflict.md": "5bdde3fcc8dc0fd0c42878521107ea45b6a496749c4f8b7bb852719219abbde3",
+    "l2_conflict.py": "42c30e4cd54de4d6f06318bc30f844ed7ea9e1a44283c3e80877c3c6f3e9d275",
+    "l2_conflict_run.py": "69d7dfaf016b8fd9cc814df08ef14985e0bb4e928c514d7b210d2afa944feadf",
+    "l2_metrics.py": "84e5202420190caecdc3b4ae8f041650a7b8ba92299bec4e6dc3ddb757e3c611",
+    "l2_screen.py": "c209345083e3049ba2d85485b1f0030b28fe9a38b567c7b507c36db746a2ae87",
+    "test_l2_conflict.py": "7c5346f66163f205f2efce40461f935d3b339ed082a1c53e6abb9a3e8426dbd7"
+  },
+  "elapsed": 0.3820951690431684,
+  "lock": "d018c6a4907555c089025d5c1b2dd7cd505a4803b0141f64f4f534aca5602fb0",
+  "pairs": {
+    "A": 14967,
+    "B": 19861
+  },
+  "parent": "2a6d4fc5bad01ae13b0acf622815748713658aaaac3fed0e75f28a8dd2d1e1d7",
+  "stats": {
+    "A": {
+      "Aligned": {
+        "after": 1.1316071603780622,
+        "all_damage": 0.032808738172643334,
+        "all_net": -0.00009183916579712927,
+        "all_rescue": 0.03290057733844046,
+        "all_right_damage": 0.018714126114960213,
+        "all_right_rescue": 0.025161808362447875,
+        "all_right_share": 0.5704006663250607,
+        "all_tie_damage": 0,
+        "all_tie_rescue": 0,
+        "all_wrong_damage": 0.014094612057683122,
+        "all_wrong_rescue": 0.007738768975992588,
+        "before": 1.3865519899939747,
+        "close_damage": 0.031136752469579212,
+        "close_net": 0.000520046798066581,
+        "close_rescue": 0.030616705671512628,
+        "close_right_damage": 0.017535588403376132,
+        "close_right_rescue": 0.023541415538201868,
+        "close_right_share": 0.5631797478079483,
+        "close_tie_damage": 0,
+        "close_tie_rescue": 0,
+        "close_wrong_damage": 0.013601164066203078,
+        "close_wrong_rescue": 0.007075290133310759,
+        "correct_benefit": 0.17657841814317615,
+        "damage_difference": {
+          "better": 54,
+          "ci": [
+            -0.0006307022346486537,
+            0.009911036129073389
+          ],
+          "mean": 0.004619514057277092,
+          "worse": 42
+        },
+        "error_change": {
+          "better": 62,
+          "ci": [
+            -0.34539654529626795,
+            -0.16270301015678265
+          ],
+          "mean": -0.25494482961591247,
+          "worse": 137
+        },
+        "loss": -0.00009183916579712927,
+        "penalty": 0.27875016103778477,
+        "signal": 0.5336949906536973
+      },
+      "Interaction": {
+        "after": 1.239695010060875,
+        "all_damage": 0.026335463137457937,
+        "all_net": 0.0001386495122503325,
+        "all_rescue": 0.026196813625207604,
+        "all_right_damage": 0.01871789172306702,
+        "all_right_rescue": 0.018676907153089086,
+        "all_right_share": 0.7107485304271656,
+        "all_tie_damage": 0,
+        "all_tie_rescue": 0,
+        "all_wrong_damage": 0.007617571414390917,
+        "all_wrong_rescue": 0.007519906472118517,
+        "before": 1.3865519899939747,
+        "close_damage": 0.025312238873058987,
+        "close_net": 0.0002659991755069719,
+        "close_rescue": 0.025046239697552018,
+        "close_right_damage": 0.0177928822560947,
+        "close_right_rescue": 0.0176338225436825,
+        "close_right_share": 0.7029359332979631,
+        "close_tie_damage": 0,
+        "close_tie_rescue": 0,
+        "close_wrong_damage": 0.007519356616964288,
+        "close_wrong_rescue": 0.007412417153869519,
+        "correct_benefit": 0.10173568957168357,
+        "damage_difference": {
+          "better": 63,
+          "ci": [
+            0.005831420541034689,
+            0.01664209608539587
+          ],
+          "mean": 0.011100320308676102,
+          "worse": 19
+        },
+        "error_change": {
+          "better": 77,
+          "ci": [
+            -0.23985544915072043,
+            -0.05774424115363709
+          ],
+          "mean": -0.14685697993309985,
+          "worse": 122
+        },
+        "loss": 0.0001386495122503325,
+        "penalty": 0.1869776834157254,
+        "signal": 0.3338346633488253
+      },
+      "Prior": {
+        "after": 1.3248592496790303,
+        "all_damage": 0.02982881585013553,
+        "all_net": 0.006216092063020916,
+        "all_rescue": 0.02361272378711461,
+        "all_right_damage": 0.016718320263309897,
+        "all_right_rescue": 0.017239762365224804,
+        "all_right_share": 0.5604754928021702,
+        "all_tie_damage": 0,
+        "all_tie_rescue": 0,
+        "all_wrong_damage": 0.013110495586825633,
+        "all_wrong_rescue": 0.006372961421889809,
+        "before": 1.3865519899939747,
+        "close_damage": 0.029358238003667117,
+        "close_net": 0.006272080120799317,
+        "close_rescue": 0.023086157882867803,
+        "close_right_damage": 0.01632465018653694,
+        "close_right_rescue": 0.016755723387512644,
+        "close_right_share": 0.5560500662368716,
+        "close_tie_damage": 0,
+        "close_tie_rescue": 0,
+        "close_wrong_damage": 0.013033587817130175,
+        "close_wrong_rescue": 0.006330434495355158,
+        "correct_benefit": 0.028061504326624943,
+        "damage_difference": {
+          "better": 42,
+          "ci": [
+            -0.0022082272349725827,
+            0.009272339553339027
+          ],
+          "mean": 0.0036078246764842683,
+          "worse": 43
+        },
+        "error_change": {
+          "better": 78,
+          "ci": [
+            -0.13257433892349552,
+            0.01165329660252895
+          ],
+          "mean": -0.061692740314944323,
+          "worse": 121
+        },
+        "loss": 0.006216092063020916,
+        "penalty": 0.1910752537108724,
+        "signal": 0.2527679940258167
+      },
+      "Shuffle": {
+        "after": 1.3565887594991763,
+        "all_damage": 0.03401312190182003,
+        "all_net": 0.005854219048477456,
+        "all_rescue": 0.02815890285334257,
+        "all_right_damage": 0.0203175992602233,
+        "all_right_rescue": 0.01938700399871784,
+        "all_right_share": 0.5973459101716891,
+        "all_tie_damage": 0,
+        "all_tie_rescue": 0,
+        "all_wrong_damage": 0.013695522641596725,
+        "all_wrong_rescue": 0.008771898854624727,
+        "before": 1.3865519899939747,
+        "close_damage": 0.03236278140160982,
+        "close_net": 0.006634113313196097,
+        "close_rescue": 0.025728668088413727,
+        "close_right_damage": 0.01901336968835895,
+        "close_right_rescue": 0.018178445874029916,
+        "close_right_share": 0.587507280428411,
+        "close_tie_damage": 0,
+        "close_tie_rescue": 0,
+        "close_wrong_damage": 0.013349411713250874,
+        "close_wrong_rescue": 0.007550222214383811,
+        "correct_benefit": -0.0012322873534421647,
+        "damage_difference": {
+          "better": 52,
+          "ci": [
+            0.00004121237991547417,
+            0.013482142693874145
+          ],
+          "mean": 0.0066220766186265755,
+          "worse": 48
+        },
+        "error_change": {
+          "better": 91,
+          "ci": [
+            -0.10444911356415354,
+            0.0439326835357909
+          ],
+          "mean": -0.029963230494798123,
+          "worse": 108
+        },
+        "loss": 0.005854219048477456,
+        "penalty": 0.22738723073331865,
+        "signal": 0.2573504612281168
+      }
+    },
+    "B": {
+      "Aligned": {
+        "after": 0.8862552554456976,
+        "all_damage": 0.04289522057398508,
+        "all_net": 0.015328255730799357,
+        "all_rescue": 0.027566964843185725,
+        "all_right_damage": 0.022732088631160028,
+        "all_right_rescue": 0.019007603297109568,
+        "all_right_share": 0.529944556222809,
+        "all_tie_damage": 0,
+        "all_tie_rescue": 0,
+        "all_wrong_damage": 0.02016313194282505,
+        "all_wrong_rescue": 0.008559361546076158,
+        "before": 1.043613855772477,
+        "close_damage": 0.038488879259981415,
+        "close_net": 0.011819388742588428,
+        "close_rescue": 0.026669490517392987,
+        "close_right_damage": 0.020090503157732417,
+        "close_right_rescue": 0.018405921199912797,
+        "close_right_share": 0.5219820255618978,
+        "close_tie_damage": 0,
+        "close_tie_rescue": 0,
+        "close_wrong_damage": 0.018398376102248995,
+        "close_wrong_rescue": 0.008263569317480188,
+        "correct_benefit": 0.09596000582572205,
+        "damage_difference": {
+          "better": 59,
+          "ci": [
+            -0.005253247061726021,
+            0.010651431726113684
+          ],
+          "mean": 0.0025689566883349744,
+          "worse": 53
+        },
+        "error_change": {
+          "better": 64,
+          "ci": [
+            -0.22856727618323894,
+            -0.08652860789944415
+          ],
+          "mean": -0.15735860032677929,
+          "worse": 135
+        },
+        "loss": 0.015328255730799357,
+        "penalty": 0.24955090244750142,
+        "signal": 0.40690950277428073
+      },
+      "Interaction": {
+        "after": 0.9719485618120232,
+        "all_damage": 0.0355333236852861,
+        "all_net": 0.013627252848527295,
+        "all_rescue": 0.0219060708367588,
+        "all_right_damage": 0.01993331852362296,
+        "all_right_rescue": 0.012716548422316797,
+        "all_right_share": 0.5609753452891066,
+        "all_tie_damage": 0,
+        "all_tie_rescue": 0,
+        "all_wrong_damage": 0.015600005161663138,
+        "all_wrong_rescue": 0.009189522414442005,
+        "before": 1.043613855772477,
+        "close_damage": 0.03348753318161293,
+        "close_net": 0.011967528246230014,
+        "close_rescue": 0.02152000493538292,
+        "close_right_damage": 0.018720899697444015,
+        "close_right_rescue": 0.012446256730208787,
+        "close_right_share": 0.5590408704013808,
+        "close_tie_damage": 0,
+        "close_tie_rescue": 0,
+        "close_wrong_damage": 0.01476663348416892,
+        "close_wrong_rescue": 0.009073748205174132,
+        "correct_benefit": 0.022574397635697636,
+        "damage_difference": {
+          "better": 62,
+          "ci": [
+            -0.0017024282761332655,
+            0.010969934905099293
+          ],
+          "mean": 0.00433331336195982,
+          "worse": 44
+        },
+        "error_change": {
+          "better": 79,
+          "ci": [
+            -0.13153341836379828,
+            -0.01246611673832994
+          ],
+          "mean": -0.07166529396045392,
+          "worse": 120
+        },
+        "loss": 0.013627252848527295,
+        "penalty": 0.17420528161798446,
+        "signal": 0.24587057557843836
+      },
+      "Prior": {
+        "after": 0.9934619462744014,
+        "all_damage": 0.031649136689379055,
+        "all_net": 0.010830673125158279,
+        "all_rescue": 0.02081846356422078,
+        "all_right_damage": 0.016796567709427855,
+        "all_right_rescue": 0.014937710762670933,
+        "all_right_share": 0.5307117181197715,
+        "all_tie_damage": 0,
+        "all_tie_rescue": 0,
+        "all_wrong_damage": 0.014852568979951202,
+        "all_wrong_rescue": 0.005880752801549847,
+        "before": 1.043613855772477,
+        "close_damage": 0.029541645526519944,
+        "close_net": 0.009470457020954493,
+        "close_rescue": 0.020071188505565454,
+        "close_right_damage": 0.015331102727242866,
+        "close_right_rescue": 0.014419953430553818,
+        "close_right_share": 0.5189657669367105,
+        "close_tie_damage": 0,
+        "close_tie_rescue": 0,
+        "close_wrong_damage": 0.01421054279927708,
+        "close_wrong_rescue": 0.005651235075011635,
+        "correct_benefit": 0.03748794528932445,
+        "damage_difference": {
+          "better": 45,
+          "ci": [
+            -0.0052197920728762935,
+            0.010051522183577901
+          ],
+          "mean": 0.0019439987294766533,
+          "worse": 47
+        },
+        "error_change": {
+          "better": 83,
+          "ci": [
+            -0.10290751837099615,
+            0.00206889935177678
+          ],
+          "mean": -0.05015190949807552,
+          "worse": 116
+        },
+        "loss": 0.010830673125158279,
+        "penalty": 0.16714459374365728,
+        "signal": 0.2172965032417328
+      },
+      "Shuffle": {
+        "after": 1.0931139548475275,
+        "all_damage": 0.03041485558335233,
+        "all_net": 0.0031274564603485083,
+        "all_rescue": 0.027287399123003823,
+        "all_right_damage": 0.01659623923271548,
+        "all_right_rescue": 0.01868087747723287,
+        "all_right_share": 0.5456622730702522,
+        "all_tie_damage": 0,
+        "all_tie_rescue": 0,
+        "all_wrong_damage": 0.01381861635063685,
+        "all_wrong_rescue": 0.008606521645770953,
+        "before": 1.043613855772477,
+        "close_damage": 0.02954297381819794,
+        "close_net": 0.0038141146082363584,
+        "close_rescue": 0.02572885920996158,
+        "close_right_damage": 0.01585449390632167,
+        "close_right_rescue": 0.017502562507408063,
+        "close_right_share": 0.5366586994216401,
+        "close_tie_damage": 0,
+        "close_tie_rescue": 0,
+        "close_wrong_damage": 0.01368847991187627,
+        "close_wrong_rescue": 0.008226296702553516,
+        "correct_benefit": -0.03288602092486197,
+        "damage_difference": {
+          "better": 55,
+          "ci": [
+            -0.00267993124571001,
+            0.007969010427219654
+          ],
+          "mean": 0.0027776228820786293,
+          "worse": 44
+        },
+        "error_change": {
+          "better": 103,
+          "ci": [
+            -0.010667974155553595,
+            0.11294655675947295
+          ],
+          "mean": 0.04950009907505082,
+          "worse": 96
+        },
+        "loss": 0.0031274564603485083,
+        "penalty": 0.2179959161719833,
+        "signal": 0.16849581709693243
+      }
+    },
+    "pooled": {
+      "Aligned": {
+        "after": 1.00893120791188,
+        "all_damage": 0.03785197937331421,
+        "all_net": 0.007618208282501115,
+        "all_rescue": 0.0302337710908131,
+        "all_right_damage": 0.02072310737306012,
+        "all_right_rescue": 0.022084705829778728,
+        "all_right_share": 0.5474775088689283,
+        "all_tie_damage": 0,
+        "all_tie_rescue": 0,
+        "all_wrong_damage": 0.017128872000254088,
+        "all_wrong_rescue": 0.008149065261034372,
+        "before": 1.2150829228832258,
+        "close_damage": 0.034812815864780314,
+        "close_net": 0.006169717770327506,
+        "close_rescue": 0.028643098094452805,
+        "close_right_damage": 0.018813045780554274,
+        "close_right_rescue": 0.02097366836905733,
+        "close_right_share": 0.5404057475163103,
+        "close_tie_damage": 0,
+        "close_tie_rescue": 0,
+        "close_wrong_damage": 0.015999770084226036,
+        "close_wrong_rescue": 0.007669429725395474,
+        "correct_benefit": 0.1362692119844491,
+        "damage_difference": {
+          "better": 113,
+          "ci": [
+            -0.0009162527212650708,
+            0.008448694811091057
+          ],
+          "mean": 0.003594235372806033,
+          "worse": 95
+        },
+        "error_change": {
+          "better": 126,
+          "ci": [
+            -0.2644891518908815,
+            -0.14734355331388693
+          ],
+          "mean": -0.20615171497134585,
+          "worse": 272
+        },
+        "loss": 0.007618208282501115,
+        "penalty": 0.2641505317426431,
+        "signal": 0.4703022467139889
+      },
+      "Interaction": {
+        "after": 1.105821785936449,
+        "all_damage": 0.030934393411372017,
+        "all_net": 0.006882951180388815,
+        "all_rescue": 0.024051442230983204,
+        "all_right_damage": 0.01932560512334499,
+        "all_right_rescue": 0.01569672778770294,
+        "all_right_share": 0.6247287563182203,
+        "all_tie_damage": 0,
+        "all_tie_rescue": 0,
+        "all_wrong_damage": 0.011608788288027028,
+        "all_wrong_rescue": 0.00835471444328026,
+        "before": 1.2150829228832258,
+        "close_damage": 0.02939988602733596,
+        "close_net": 0.006116763710868493,
+        "close_rescue": 0.023283122316467467,
+        "close_right_damage": 0.018256890976769358,
+        "close_right_rescue": 0.015040039636945644,
+        "close_right_share": 0.6209850936086668,
+        "close_tie_damage": 0,
+        "close_tie_rescue": 0,
+        "close_wrong_damage": 0.011142995050566604,
+        "close_wrong_rescue": 0.008243082679521825,
+        "correct_benefit": 0.06215504360369059,
+        "damage_difference": {
+          "better": 125,
+          "ci": [
+            0.0037130028961415715,
+            0.012049844632598436
+          ],
+          "mean": 0.00771681683531796,
+          "worse": 63
+        },
+        "error_change": {
+          "better": 156,
+          "ci": [
+            -0.16657453459890065,
+            -0.05643141176018792
+          ],
+          "mean": -0.10926113694677689,
+          "worse": 242
+        },
+        "loss": 0.006882951180388815,
+        "penalty": 0.18059148251685495,
+        "signal": 0.28985261946363183
+      },
+      "Prior": {
+        "after": 1.1591605979767161,
+        "all_damage": 0.030738976269757294,
+        "all_net": 0.008523382594089596,
+        "all_rescue": 0.022215593675667698,
+        "all_right_damage": 0.016757443986368876,
+        "all_right_rescue": 0.01608873656394787,
+        "all_right_share": 0.5451529627828164,
+        "all_tie_damage": 0,
+        "all_tie_rescue": 0,
+        "all_wrong_damage": 0.013981532283388417,
+        "all_wrong_rescue": 0.006126857111719827,
+        "before": 1.2150829228832258,
+        "close_damage": 0.029449941765093534,
+        "close_net": 0.007871268570876905,
+        "close_rescue": 0.02157867319421663,
+        "close_right_damage": 0.015827876456889906,
+        "close_right_rescue": 0.015587838409033232,
+        "close_right_share": 0.537450178446546,
+        "close_tie_damage": 0,
+        "close_tie_rescue": 0,
+        "close_wrong_damage": 0.013622065308203628,
+        "close_wrong_rescue": 0.005990834785183397,
+        "correct_benefit": 0.0327747248079747,
+        "damage_difference": {
+          "better": 87,
+          "ci": [
+            -0.0017258982116578289,
+            0.0077323987583852016
+          ],
+          "mean": 0.002775911702980461,
+          "worse": 90
+        },
+        "error_change": {
+          "better": 161,
+          "ci": [
+            -0.10133648614347332,
+            -0.009082840513594185
+          ],
+          "mean": -0.05592232490650992,
+          "worse": 237
+        },
+        "loss": 0.008523382594089596,
+        "penalty": 0.1791099237272648,
+        "signal": 0.2350322486337747
+      },
+      "Shuffle": {
+        "after": 1.2248513571733521,
+        "all_damage": 0.03221398874258618,
+        "all_net": 0.004490837754412982,
+        "all_rescue": 0.02772315098817319,
+        "all_right_damage": 0.018456919246469392,
+        "all_right_rescue": 0.019033940737975354,
+        "all_right_share": 0.5729473426576869,
+        "all_tie_damage": 0,
+        "all_tie_rescue": 0,
+        "all_wrong_damage": 0.013757069496116789,
+        "all_wrong_rescue": 0.00868921025019784,
+        "before": 1.2150829228832258,
+        "close_damage": 0.03095287760990388,
+        "close_net": 0.005224113960716228,
+        "close_rescue": 0.025728763649187653,
+        "close_right_damage": 0.01743393179734031,
+        "close_right_rescue": 0.01784050419071899,
+        "close_right_share": 0.5632410665353466,
+        "close_tie_damage": 0,
+        "close_tie_rescue": 0,
+        "close_wrong_damage": 0.013518945812563571,
+        "close_wrong_rescue": 0.007888259458468664,
+        "correct_benefit": -0.01705915413915206,
+        "damage_difference": {
+          "better": 107,
+          "ci": [
+            0.000606078351388251,
+            0.009134319373164255
+          ],
+          "mean": 0.004699849750352603,
+          "worse": 92
+        },
+        "error_change": {
+          "better": 194,
+          "ci": [
+            -0.03876433352081592,
+            0.05807565290450595
+          ],
+          "mean": 0.009768434290126346,
+          "worse": 204
+        },
+        "loss": 0.004490837754412982,
+        "penalty": 0.22269157345265098,
+        "signal": 0.2129231391625246
+      }
+    }
+  }
+}

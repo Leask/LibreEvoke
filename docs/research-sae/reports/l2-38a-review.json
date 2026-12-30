@@ -1,0 +1,32 @@
+{
+  "receipt": "f2ffd6cc75fc59bb9f5ad29dd2d20259a0c8176225392ac8dfe602769797c033",
+  "bootstrap_seed": 23801,
+  "code": {
+    "l2_supply.py": "200cda16b090ad8745d6d0d32492dd3a4e03dcf6c9681775c166b981e081a879",
+    "l2_supply_run.py": "9a4c6b43a8e85b6ab6b39ffa55134f2735c4c7ac2c18453f88fd7e34872c1a25",
+    "l2_wordorder_review.py": "163f78ede35b8374cf5b59783bf54c4b5f87c8eb5d512b324f2cdc7225b08dcf",
+    "test_l2_wordorder_review.py": "5f4ad86ca27a4735a896f40ddf35f6584112041590cab9ade5a045519baeb4e8"
+  },
+  "lock": "56c423825cb137e56e878da3cd93910d34f730e8790831787822b07e38d6f07b",
+  "parent": "0d73599e533a435ebe8535f39647f568ee33052309febd057036c302f30be573",
+  "run": "v3801",
+  "seconds": 2.3218338179867715,
+  "seed": 23701,
+  "source": {
+    "examples": "4a735b693b4a424a6fc67f5be6e4c811495c488bbf66d02a602d308b2744263a",
+    "products": "25124442d064d64b26f74082d6fa09438d679efc0c183cf28d19064a2b65a265"
+  },
+  "stage": "L2.38a-review",
+  "summary": {
+    "arms": 12,
+    "ndcg": {
+      "count": 2048,
+      "intervals": 11
+    },
+    "strict": {
+      "count": 1206,
+      "intervals": 11
+    },
+    "titles": 25426
+  }
+}

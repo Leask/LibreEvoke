@@ -1,0 +1,46 @@
+{
+  "receipt": "af6bf7cc97015db44cda67c4a5dcaa3fdf7c2318ae3ef17ac16b9e08839a985e",
+  "code": {
+    "l2-39a-marginal.md": "6aaf1c83f926c41df631ef7c7289b52c3c8b1192a9b68a19ef9777da924f3fd8",
+    "l2-39b-price.md": "80276a9ae24819f03f9a0e532787744a399d258d2e854357ed7ac95686fadff1",
+    "l2-39c-accounting.md": "81ada1166213017f3bebda14dc0dad8eef1483a2a561a41ec868621818c3e814",
+    "l2-42a-frontier.md": "7fc767f9a332f83cb99b6346757f6eb7ef4c87ee3a35ae7c8f6d99243d72d17e",
+    "l2_channel_account.py": "473a064c4f232c761a40966a52a7d988a3aad066225397a521cb01d92f0358b9",
+    "l2_fiqa.py": "79b65fac100423d95b320ad5c7d7f551e0d545f919f0a2c39121138a2204d2f4",
+    "l2_fiqa_run.py": "dd99f010d970d1477bc60b53d9c8f401673772cf723d15b2f6c2ea51e39037bd",
+    "l2_frontier.py": "d0e696ca69449a54bedc3311d02fedbc20140aa3ce1bc0a01871c494ad3bc542",
+    "l2_frontier_review.py": "581344b69b43b7e2cae32e311c2f6df523a458401c111d19202fa381cce589c5",
+    "l2_frontier_teacher.py": "56086c3a19802a2d97983584b4870b27627ff6072caeaa533e269dc233d86f80",
+    "l2_keepprice.py": "13cfc38721e7c4b76056427d220213275d695da219da01a3668f8e38a355f60e",
+    "l2_keepprice_run.py": "39dd804bfc2d4c089d0887e049636e7f7863de2da8a8578d3eb6a6bb930262a1",
+    "l2_marginal.py": "815cf7ddbf5d6bd58d4b24b9cb327e2114e3f8ecb1f205e17e4e0b7098063eb5",
+    "l2_marginal_run.py": "867f5b1a7cce958f50302d3400f34046b3ce6af5947426019a4eac1b7e58a76d",
+    "test_l2_channel_account.py": "6a14349627243d5204bc16ff12570600890f82f3238b4197b08c2bb5eae49b3b",
+    "test_l2_fiqa.py": "244449b4625c51c31a9d05a81c164182fa373f42a338221c731675f052e5496a",
+    "test_l2_frontier.py": "62211764fb609668ef9f37cf2aee79aa1dc5b7bb1c21ed4c27e942a997b319d5",
+    "test_l2_frontier_review.py": "57ecbd0497a3df357148a1a0f7633a236ef4b72db46003f72850df929e50ef7d",
+    "test_l2_frontier_teacher.py": "1600dbcf036a3b180cbc2833b819f44b632a5777f45d3303deb62769846004ff",
+    "test_l2_keepprice.py": "ffed1fd61f81ff71ff550d2d97d653661617579a5da2d00c17ee0b5fb6b43673",
+    "test_l2_marginal.py": "334bf6cb8b0c1bb6dd9234c03615fda73752f763b9867b626b234bbfe70cb602"
+  },
+  "deps": {
+    "l11_metrics": "fba2344da5eb0f88512b04d0932e48b5dfb9a79d961b01936c2a7a2fde1829a8",
+    "l12_witness": "f8a11a88e8a724cac42a903f41eb46deca6bdf631032b0e2f6f1fbb51601cd8c",
+    "l13_data": "0b9febc623f2a10ce04b0cf90834efc6fe4b49e4d21377b1abf7fb6c5963b9af",
+    "l1_encode": "3017e96ead32cb7fc6befcd16b90f9f9b24730f3f43b38ad44bc3923a67e128b"
+  },
+  "lock": "851dcbd6f05148b70ca50088837f068f5dfce64437f08411ad9e911913508ce2",
+  "pool": "6d2918e42138f3f84e38d834d863016b246eaeff7d2a2f10a37d351e8b9a7839",
+  "run": "v4201",
+  "seconds": 0.7819586609839462,
+  "seed": 23901,
+  "stage": "L2.42a-review",
+  "summary": {
+    "pairs": 42085,
+    "passed": false,
+    "queries": 3096,
+    "shards": 97,
+    "verified": true
+  },
+  "teacher": "db906ecfd95ad56024a0c9b306e25174f1c70a7c3daf778bb2cd0f4ef07ac07e"
+}

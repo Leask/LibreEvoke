@@ -1,0 +1,386 @@
+{
+  "receipt": "8a9a7bc1b47e838be8799c6eb83806b82cb222e6dae0aecb5beab8b4f35d7da2",
+  "code": {
+    "l2-73-depth.md": "6436dcb4a7fa377bd0d6357fc3854d6959c804a4726fc9105a8bc320fb0a0474",
+    "l2-74-shape.md": "a76a6f39c63b44a4f50dad5b20924c59344919684551189848d061a9cc42b338",
+    "l2-75-fit.md": "c31894674f505063034e89745f2a44e9c4cb67b6fe0c8f56f167ce1aa3f44c6b",
+    "l2-75-projection.md": "d217dd2135a77bef203289cbe760d631bad89b0474ec9b955c9e1e4e57266dfd",
+    "l2_answer_metrics.py": "12ea64a49a18375f190a4631f37a0da3b5d786483ef55d800fcb8c43d7cbce69",
+    "l2_answer_prior.py": "0fd45434acccdc7d492422b2e8db54146cc24e332f408fdb8fb820004f1d4496",
+    "l2_antique.py": "070801891759b9c2d2b89c9f17c001bf3de089e0cbd98dd14dba962503059e0d",
+    "l2_antique_encode.py": "d2ce8d54548ec3c06692140c50ac97ad2ca193efe7ddb733427ee0e91670508e",
+    "l2_bn_supply.py": "2815c0b352cba3a0829678fa44b08d4d58466f81520de7547666580b1f6c888d",
+    "l2_depth_extract.py": "a3fd5834c965d9a622de3a6cb3d151cae3e53f171844982430db8d63692a4fd2",
+    "l2_depth_kd.py": "d2a6972261646fa410a2f8f20aa2013c8938b9b168e750778f29b1808111e699",
+    "l2_depth_student.py": "71e7c8457b6220ba1a098d7ecde4caa7d32e63808c43692d0073a23645541312",
+    "l2_evidence_supply.py": "950fe3211a71c0d6bbbe5fbd0f0fc9861ad08fd7f2b85a37028a10a6eb7d67b2",
+    "l2_fiqa.py": "79b65fac100423d95b320ad5c7d7f551e0d545f919f0a2c39121138a2204d2f4",
+    "l2_fiqa_run.py": "dd99f010d970d1477bc60b53d9c8f401673772cf723d15b2f6c2ea51e39037bd",
+    "l2_guard.py": "4eb05cdde88dab414a04ef9aaead1b093dc0466bcd1f570a81f3d54788248aac",
+    "l2_guard_eval.py": "460455efa2d74aaceab86de5c97379d2fffed78521404d8ffc71af40ee01d424",
+    "l2_metrics.py": "84e5202420190caecdc3b4ae8f041650a7b8ba92299bec4e6dc3ddb757e3c611",
+    "l2_projection.py": "512e3a45a3be38786f1ad132c462b3dd31efc4db8a955f3151b7636858abbbe3",
+    "l2_projection_fit.py": "b8b686a8a932accf0487ba827ec1fecaf54c46c220c31cd85f02fcc85f571d0a",
+    "l2_projection_trace.py": "13170d5718016aba57f6307ad6c6bc5b2885ac55aaebe0266379afff41700e89",
+    "l2_screen.py": "c209345083e3049ba2d85485b1f0030b28fe9a38b567c7b507c36db746a2ae87",
+    "l2_shape.py": "fa47bed9b15c4c1fb235e3e8620ddfddc70b0efbaac883c3caba692b66b4f687",
+    "l2_shape_eval.py": "b58aca31bbe0d6ac5207d5c5cebddcc8ec87c4525d615d41d4c97d55c1cf664d",
+    "l2_shape_fit.py": "b21cd3cfacc53dd0e1f44d33f60e58f7e08218f0ac8abc39e920ec0e44a51ada",
+    "l2_sw_encode.py": "771662aa7018cdb4eab238d9cdcf1bd3d4404ef4f4fd6d27fb06adac9ecc2c27",
+    "l2_sw_supply.py": "4afa03b335320b709336aaef59d947dc380e5e9c8984aa972c91f69ff208efda",
+    "l2_teacher_panel.py": "dba281ddaa7347c79a351e119d6785b623fa5effc8eb5930f6e3878105021f9a",
+    "test_l2_depth_kd.py": "79775b5bf93ebe56bc6009276c1b3630af63d7a05b8c94baecd9fb4e02894d5d",
+    "test_l2_projection.py": "dd53f0b20903dae3d6b1f902da95656f20f208dd027944ae8bc94c0acff8309f",
+    "test_l2_projection_trace.py": "46f47aaa0f62d86c58f2b9fa6388300718650ffa1e1ccaa6570f25d7dcac1bc0",
+    "test_l2_shape.py": "852039caf7537d139392b64bf2c592bf95f21f76b6683de2b587897afb1eab49"
+  },
+  "deps": {
+    "l11_metrics": "fba2344da5eb0f88512b04d0932e48b5dfb9a79d961b01936c2a7a2fde1829a8",
+    "l12_witness": "f8a11a88e8a724cac42a903f41eb46deca6bdf631032b0e2f6f1fbb51601cd8c",
+    "l13_data": "0b9febc623f2a10ce04b0cf90834efc6fe4b49e4d21377b1abf7fb6c5963b9af",
+    "l1_encode": "3017e96ead32cb7fc6befcd16b90f9f9b24730f3f43b38ad44bc3923a67e128b"
+  },
+  "files": {
+    "matrices.npz": "d691a60b7d6cfd3a38c914abf719414565a89208be736224953c448d379603c8"
+  },
+  "fits": [
+    {
+      "Human": {
+        "alignment": -0.007615298246137492,
+        "gap": 0.00020134277492531893,
+        "human": -0.027550325178437418,
+        "norm": 0.2499725759149652,
+        "pre_human": -0.027550325178437418,
+        "retained": 1,
+        "steps": 32
+      },
+      "Mean": {
+        "alignment": 0.013704000724906185,
+        "gap": 0.0009742309536519754,
+        "human": -0.007480523469418243,
+        "norm": 0.24770166824978718,
+        "pre_human": -0.007480523469418243,
+        "retained": 1,
+        "steps": 32
+      },
+      "MeanAnchor": {
+        "alignment": -0.001449267796540088,
+        "gap": 0.0010398843512923399,
+        "human": -0.011172182960570376,
+        "norm": 0.24503260749665337,
+        "pre_human": -0.011172182960570376,
+        "retained": 1,
+        "steps": 32
+      },
+      "Scramble": {
+        "alignment": 0.024134288800352177,
+        "gap": 0.0003873107531988969,
+        "human": -0.014867037975149044,
+        "norm": 0.24997987956665535,
+        "pre_human": -0.014867037975149044,
+        "retained": 1,
+        "steps": 32
+      },
+      "ScrambleAnchor": {
+        "alignment": -0.004956083564018887,
+        "gap": 0.0008646346327195552,
+        "human": -0.022396924962917453,
+        "norm": 0.24791684513992585,
+        "pre_human": -0.022396924962917453,
+        "retained": 1,
+        "steps": 32
+      },
+      "Token": {
+        "alignment": 0.029309455816639685,
+        "gap": 0.0006886782574772002,
+        "human": -0.01716457334702065,
+        "norm": 0.24997295352360682,
+        "pre_human": -0.01716457334702065,
+        "retained": 1,
+        "steps": 32
+      },
+      "Wrong": {
+        "alignment": 0.0026929959849605334,
+        "gap": 0.0003723834226237358,
+        "human": -0.022348818323551622,
+        "norm": 0.249988267484908,
+        "pre_human": -0.022348818323551622,
+        "retained": 1,
+        "steps": 32
+      }
+    },
+    {
+      "Human": {
+        "alignment": -0.002971853057543883,
+        "gap": 0.0002214890141287309,
+        "human": -0.026378195759103773,
+        "norm": 0.24998249143173953,
+        "pre_human": -0.026378195759103773,
+        "retained": 1,
+        "steps": 32
+      },
+      "Mean": {
+        "alignment": 0.01584593190323147,
+        "gap": 0.00102042339432073,
+        "human": -0.007672453485771447,
+        "norm": 0.247012620048244,
+        "pre_human": -0.007672453485771447,
+        "retained": 1,
+        "steps": 32
+      },
+      "MeanAnchor": {
+        "alignment": 0.000044810974436315654,
+        "gap": 0.0010731058170911616,
+        "human": -0.011049315515759162,
+        "norm": 0.24591991495138477,
+        "pre_human": -0.011049315515759162,
+        "retained": 1,
+        "steps": 32
+      },
+      "Scramble": {
+        "alignment": 0.026469140753743958,
+        "gap": 0.00037866179757760723,
+        "human": -0.01514668917325912,
+        "norm": 0.24997316297126304,
+        "pre_human": -0.01514668917325912,
+        "retained": 1,
+        "steps": 32
+      },
+      "ScrambleAnchor": {
+        "alignment": -0.0026907879131274903,
+        "gap": 0.0008424984338846525,
+        "human": -0.021997694489933384,
+        "norm": 0.24737949380580415,
+        "pre_human": -0.021997694489933384,
+        "retained": 1,
+        "steps": 32
+      },
+      "Token": {
+        "alignment": 0.03397855146923001,
+        "gap": 0.0006812918550729653,
+        "human": -0.017686573398150718,
+        "norm": 0.2499813986370216,
+        "pre_human": -0.017686573398150718,
+        "retained": 1,
+        "steps": 32
+      },
+      "Wrong": {
+        "alignment": 0.008076800243054905,
+        "gap": 0.00020409012725204254,
+        "human": -0.021320535456973322,
+        "norm": 0.2499875001039957,
+        "pre_human": -0.021320535456973322,
+        "retained": 1,
+        "steps": 32
+      }
+    },
+    {
+      "Human": {
+        "alignment": -0.00548588166880537,
+        "gap": 0.0005190626959993955,
+        "human": -0.024181491466100158,
+        "norm": 0.24807929408286994,
+        "pre_human": -0.024181491466100158,
+        "retained": 1,
+        "steps": 32
+      },
+      "Mean": {
+        "alignment": 0.015663928521574833,
+        "gap": 0.0009071286265420488,
+        "human": -0.006455059762171811,
+        "norm": 0.24837744137507858,
+        "pre_human": -0.006455059762171811,
+        "retained": 1,
+        "steps": 32
+      },
+      "MeanAnchor": {
+        "alignment": -0.00019811633182997834,
+        "gap": 0.0010994488822540433,
+        "human": -0.009548268504173285,
+        "norm": 0.2395143829006664,
+        "pre_human": -0.009548268504173285,
+        "retained": 1,
+        "steps": 32
+      },
+      "Scramble": {
+        "alignment": 0.02688633838002541,
+        "gap": 0.0003680613848168455,
+        "human": -0.013142538690878058,
+        "norm": 0.24997634378576356,
+        "pre_human": -0.013142538690878058,
+        "retained": 1,
+        "steps": 32
+      },
+      "ScrambleAnchor": {
+        "alignment": -0.001926294790784877,
+        "gap": 0.0009036013389596932,
+        "human": -0.019391361535520735,
+        "norm": 0.24701076241815492,
+        "pre_human": -0.019391361535520735,
+        "retained": 1,
+        "steps": 32
+      },
+      "Token": {
+        "alignment": 0.03336556479895425,
+        "gap": 0.0007598802839082023,
+        "human": -0.01529010560507843,
+        "norm": 0.24996076370637443,
+        "pre_human": -0.01529010560507843,
+        "retained": 1,
+        "steps": 32
+      },
+      "Wrong": {
+        "alignment": 0.0051368468264465506,
+        "gap": 0.000212279396888463,
+        "human": -0.01924485789409519,
+        "norm": 0.24998498589358886,
+        "pre_human": -0.01924485789409519,
+        "retained": 1,
+        "steps": 32
+      }
+    },
+    {
+      "Human": {
+        "alignment": -0.0037296944700555557,
+        "gap": 0.00042463696003306047,
+        "human": -0.025021856070762183,
+        "norm": 0.24997767345102478,
+        "pre_human": -0.025021856070762183,
+        "retained": 1,
+        "steps": 32
+      },
+      "Mean": {
+        "alignment": 0.01596504257413156,
+        "gap": 0.0019228931319801245,
+        "human": -0.006976942412625531,
+        "norm": 0.24847997155792612,
+        "pre_human": -0.006976942412625531,
+        "retained": 1,
+        "steps": 32
+      },
+      "MeanAnchor": {
+        "alignment": 0.00037739854891183366,
+        "gap": 0.0010046981527122776,
+        "human": -0.010148314931282543,
+        "norm": 0.24358876501322715,
+        "pre_human": -0.010148314931282543,
+        "retained": 1,
+        "steps": 32
+      },
+      "Scramble": {
+        "alignment": 0.027339497133082924,
+        "gap": 0.00037257612039906724,
+        "human": -0.01361591932929429,
+        "norm": 0.24997839082348314,
+        "pre_human": -0.01361591932929429,
+        "retained": 1,
+        "steps": 32
+      },
+      "ScrambleAnchor": {
+        "alignment": -0.001919557151316198,
+        "gap": 0.000523232975532191,
+        "human": -0.02000564801522603,
+        "norm": 0.24643448502144147,
+        "pre_human": -0.02000564801522603,
+        "retained": 1,
+        "steps": 32
+      },
+      "Token": {
+        "alignment": 0.03431403191501026,
+        "gap": 0.0007308208549586789,
+        "human": -0.016002159563734353,
+        "norm": 0.249974859127638,
+        "pre_human": -0.016002159563734353,
+        "retained": 1,
+        "steps": 32
+      },
+      "Wrong": {
+        "alignment": 0.006056204307293811,
+        "gap": 0.00036733111509760043,
+        "human": -0.019822638032843343,
+        "norm": 0.24998712320856134,
+        "pre_human": -0.019822638032843343,
+        "retained": 1,
+        "steps": 32
+      }
+    },
+    {
+      "Human": {
+        "alignment": -0.0038567530489241886,
+        "gap": 0.0002234168851467212,
+        "human": -0.026779263324147318,
+        "norm": 0.24998116824410244,
+        "pre_human": -0.026779263324147318,
+        "retained": 1,
+        "steps": 32
+      },
+      "Mean": {
+        "alignment": 0.015372931237251808,
+        "gap": 0.0008526063192836118,
+        "human": -0.007974813098175215,
+        "norm": 0.2485966680983737,
+        "pre_human": -0.007974813098175215,
+        "retained": 1,
+        "steps": 32
+      },
+      "MeanAnchor": {
+        "alignment": 0.0003165466810878259,
+        "gap": 0.0010311010572716848,
+        "human": -0.011086175295271505,
+        "norm": 0.24564339569270205,
+        "pre_human": -0.011086175295271505,
+        "retained": 1,
+        "steps": 32
+      },
+      "Scramble": {
+        "alignment": 0.025756188596838703,
+        "gap": 0.0003829316846822884,
+        "human": -0.01516549925005295,
+        "norm": 0.24997832691671068,
+        "pre_human": -0.01516549925005295,
+        "retained": 1,
+        "steps": 32
+      },
+      "ScrambleAnchor": {
+        "alignment": -0.002489837151923968,
+        "gap": 0.0008925600844063474,
+        "human": -0.021846614267321873,
+        "norm": 0.24791682398504944,
+        "pre_human": -0.021846614267321873,
+        "retained": 1,
+        "steps": 32
+      },
+      "Token": {
+        "alignment": 0.03311971140846248,
+        "gap": 0.00042583315678578496,
+        "human": -0.017754038427593766,
+        "norm": 0.24998000301109155,
+        "pre_human": -0.017754038427593766,
+        "retained": 1,
+        "steps": 32
+      },
+      "Wrong": {
+        "alignment": 0.009842273737845297,
+        "gap": 0.0003945798611694094,
+        "human": -0.020952072017441647,
+        "norm": 0.2499904989746796,
+        "pre_human": -0.020952072017441647,
+        "retained": 1,
+        "steps": 32
+      }
+    }
+  ],
+  "lock": "423280c9f5172684a782e2b170748924b0676f831b03da4e0a68702e89addc5c",
+  "model_seed": 27501,
+  "parent": "70e4f055c9f6446f603aa86926c73e1fb64745a6a9fefe736fdc57d3f8dd2c14",
+  "run": "p7502",
+  "seconds": 26.01469059602823,
+  "seed": 23901,
+  "stage": "L2.75b-project",
+  "summary": {
+    "peak": 207887872,
+    "trajectories": 35
+  },
+  "torch": "2.9.1+cu128",
+  "training_folds": "7db539c547826bfe9ba35d11d3defc1aea61fbf192adfb64351afa0f7716a35b"
+}

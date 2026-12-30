@@ -1,0 +1,150 @@
+{
+  "budget": "617fef293f3afc848b78acdeb809cb41a89d7b297aa4bc6106fea3f850b740b6",
+  "code": {
+    "l2-3b-exposure.md": "84780af2d37055c3566dd88ac38cf21a01ccf092929f386916b64f9184467866",
+    "l2_angle_parent.py": "6c21caa1f0276162fad07db83b6b8cacae8e99cd76a39fe44be0fa49b30c7d40",
+    "l2_budget.py": "b9080d5b414abb541394910100463202d890ddb6c70153cf5ef969f719a984ed",
+    "l2_dense.py": "0c60a6cedc19f1351458cb100aaa7f169cb4dfd3c6f649ef8562b961b190ead1",
+    "l2_exposure.py": "da63213d58455af63ac4b3806be24983a6cd1824a3dcf764ab4e613887c007c8",
+    "l2_exposure_run.py": "4d240a594ddfadafe1f7f98ba06967a004d36f9fcb6a03d8d0e2791ac3939499",
+    "l2_local.py": "378b5ea320e0ef9b454d195176efde6bc46900ca5a1edb02756dc413d75b9c20",
+    "l2_local_run.py": "41fd20bbb13d76bd52dcbb1c65a0333e286c2aa8a67b98d51717a61ddd240ffe",
+    "l2_metrics.py": "84e5202420190caecdc3b4ae8f041650a7b8ba92299bec4e6dc3ddb757e3c611",
+    "l2_pool.py": "e29b478981b337d86383c46bd6cbedcbb0b9dfbe59b314e3c56bf6d6f0401e08",
+    "l2_probe.py": "7c088e11fcbcef50b49560605ff79f2a14dadd911a6d187d9f8aaf408c893f3b",
+    "l2_probe_run.py": "3e7cd89c3fe6d7525faacb65198856dfcac084409eb340fec27bcc9508686643",
+    "l2_screen.py": "c209345083e3049ba2d85485b1f0030b28fe9a38b567c7b507c36db746a2ae87",
+    "test_l2_exposure.py": "f78b2331d84c245a545d5a73b794483b6563f414cbf6b17bc7328f9984655e09"
+  },
+  "dense": "346d92fbb95810acbe66ea9f766295d70cec7bc855f40d6361a9c319143ddcec",
+  "documents": 25865,
+  "known_e_100_changes": {
+    "dense_mix-dense": {
+      "better": 134,
+      "ci": [
+        0.010668415662946268,
+        0.018442998837687862
+      ],
+      "mean": 0.014400019792012601,
+      "worse": 27
+    },
+    "hybrid-dense": {
+      "better": 148,
+      "ci": [
+        -0.0347523282054735,
+        -0.015967860747584276
+      ],
+      "mean": -0.02539133219998122,
+      "worse": 355
+    },
+    "hybrid-dense_mix": {
+      "better": 90,
+      "ci": [
+        -0.04813899064216084,
+        -0.03184739148168215
+      ],
+      "mean": -0.03979135199199382,
+      "worse": 362
+    },
+    "hybrid-lexical": {
+      "better": 320,
+      "ci": [
+        0.03457924228130767,
+        0.050494114497674755
+      ],
+      "mean": 0.042418197285992214,
+      "worse": 180
+    },
+    "hybrid-sparse": {
+      "better": 259,
+      "ci": [
+        0.02504875785472406,
+        0.03430458486020999
+      ],
+      "mean": 0.029617325463647256,
+      "worse": 26
+    }
+  },
+  "lists": 1536,
+  "postings": {
+    "lexical": 821818,
+    "sparse": 8377195
+  },
+  "rates": {
+    "dense": {
+      "count_e_10": 5.48828125,
+      "irrelevant_10": 0.026822916666666734,
+      "known_e_100": 0.8622228728135535,
+      "unknown_10": 0.31425781250000034,
+      "unknown_100": 0.8711718750000008
+    },
+    "dense_mix": {
+      "count_e_10": 5.766927083333333,
+      "irrelevant_10": 0.030208333333333396,
+      "known_e_100": 0.876622892605566,
+      "unknown_10": 0.2774739583333336,
+      "unknown_100": 0.8688151041666671
+    },
+    "hybrid": {
+      "count_e_10": 5.599609375,
+      "irrelevant_10": 0.031705729166666745,
+      "known_e_100": 0.8368315406135719,
+      "unknown_10": 0.29843750000000085,
+      "unknown_100": 0.8774804687500027
+    },
+    "lexical": {
+      "count_e_10": 5.220881376981979,
+      "irrelevant_10": 0.030362519425976273,
+      "known_e_100": 0.7944133433275792,
+      "unknown_10": 0.34656014606417956,
+      "unknown_100": 0.885828339964659
+    },
+    "sparse": {
+      "count_e_10": 5.208333333333333,
+      "irrelevant_10": 0.02675781250000007,
+      "known_e_100": 0.8072142151499249,
+      "unknown_10": 0.3556640625000005,
+      "unknown_100": 0.8837825520833372
+    }
+  },
+  "reached": {
+    "both": {
+      "max": 14411,
+      "mean": 2829.4622395833335,
+      "p95": 8268.5
+    },
+    "hybrid": {
+      "max": 25865,
+      "mean": 25756.450520833332,
+      "p95": 25865
+    },
+    "lexical": {
+      "max": 14411,
+      "mean": 2832.9205729166665,
+      "p95": 8268.5
+    },
+    "sparse": {
+      "max": 25865,
+      "mean": 25752.9921875,
+      "p95": 25865
+    }
+  },
+  "visits": {
+    "hybrid": {
+      "max": 421325,
+      "mean": 221826.958984375,
+      "p95": 337908
+    },
+    "lexical": {
+      "max": 25403,
+      "mean": 3752.3463541666665,
+      "p95": 11573.75
+    },
+    "sparse": {
+      "max": 417101,
+      "mean": 218074.61263020834,
+      "p95": 331797.5
+    }
+  },
+  "with_e": 1516
+}

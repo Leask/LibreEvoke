@@ -1,0 +1,5 @@
+# L2.40c: audit the fixed decisions, not another selector
+
+After [L2.40b](l2-40b-token.md) failed quality and work, retire that rule. With only FIT receipts f3901, i4001, u4001, no new ranking, model, readout or alternative threshold, account for why it failed. Verify the connected-component folds, per-action feasibility, predicted argmax with no-op, full-score changes and visits for all three trained rules. Count Token's fit-only observed regret vs the feasible one-word/no-op oracle.
+
+Let b=max(0,best material gain), y=actual gain, w=observed extra visits. Split mean b−y into missed opportunity on abstentions, b−max(y,0) on acting queries, and max(−y,0) when acting. Ignore |gain|<=1e-8 for this decomposition only. Split actions by outcome and by word DF relative to 57,600 (<1%, 1–<10%, >=10%). Include all feasible, best-action and chosen histograms, including work and gain/harm mass. A zero observed nDCG delta need not imply zero recall or zero true relevance. These summaries are conditional on prior choices, not independent replication. No new gate or threshold tuning.

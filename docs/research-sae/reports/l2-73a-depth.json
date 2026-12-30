@@ -1,0 +1,47 @@
+{
+  "receipt": "ed2c58302a4c9dfaaf4787ae0bcaecd51b22b3e14cf78487fc320cf43a85f46e",
+  "code": {
+    "l2-73-depth.md": "6436dcb4a7fa377bd0d6357fc3854d6959c804a4726fc9105a8bc320fb0a0474",
+    "l2_antique.py": "070801891759b9c2d2b89c9f17c001bf3de089e0cbd98dd14dba962503059e0d",
+    "l2_antique_encode.py": "d2ce8d54548ec3c06692140c50ac97ad2ca193efe7ddb733427ee0e91670508e",
+    "l2_bn_supply.py": "2815c0b352cba3a0829678fa44b08d4d58466f81520de7547666580b1f6c888d",
+    "l2_depth_extract.py": "a3fd5834c965d9a622de3a6cb3d151cae3e53f171844982430db8d63692a4fd2",
+    "l2_depth_kd.py": "d2a6972261646fa410a2f8f20aa2013c8938b9b168e750778f29b1808111e699",
+    "l2_depth_student.py": "71e7c8457b6220ba1a098d7ecde4caa7d32e63808c43692d0073a23645541312",
+    "l2_evidence_supply.py": "950fe3211a71c0d6bbbe5fbd0f0fc9861ad08fd7f2b85a37028a10a6eb7d67b2",
+    "l2_fiqa.py": "79b65fac100423d95b320ad5c7d7f551e0d545f919f0a2c39121138a2204d2f4",
+    "l2_fiqa_run.py": "dd99f010d970d1477bc60b53d9c8f401673772cf723d15b2f6c2ea51e39037bd",
+    "l2_metrics.py": "84e5202420190caecdc3b4ae8f041650a7b8ba92299bec4e6dc3ddb757e3c611",
+    "l2_screen.py": "c209345083e3049ba2d85485b1f0030b28fe9a38b567c7b507c36db746a2ae87",
+    "l2_sw_encode.py": "771662aa7018cdb4eab238d9cdcf1bd3d4404ef4f4fd6d27fb06adac9ecc2c27",
+    "l2_sw_supply.py": "4afa03b335320b709336aaef59d947dc380e5e9c8984aa972c91f69ff208efda",
+    "l2_teacher_panel.py": "dba281ddaa7347c79a351e119d6785b623fa5effc8eb5930f6e3878105021f9a",
+    "test_l2_depth_kd.py": "79775b5bf93ebe56bc6009276c1b3630af63d7a05b8c94baecd9fb4e02894d5d"
+  },
+  "deps": {
+    "l11_metrics": "fba2344da5eb0f88512b04d0932e48b5dfb9a79d961b01936c2a7a2fde1829a8",
+    "l12_witness": "f8a11a88e8a724cac42a903f41eb46deca6bdf631032b0e2f6f1fbb51601cd8c",
+    "l13_data": "0b9febc623f2a10ce04b0cf90834efc6fe4b49e4d21377b1abf7fb6c5963b9af",
+    "l1_encode": "3017e96ead32cb7fc6befcd16b90f9f9b24730f3f43b38ad44bc3923a67e128b"
+  },
+  "encoder": "b4650afa9ab7e570fe2a19a5f0f93916d21a049076111e5e1e5ca21f0cefa6d6",
+  "files": {
+    "depth.npz": "9d586dddccb90b8d961aba4900869fae68e722725716b29054265b3f4890d952"
+  },
+  "lock": "a9d4ca70a6ed3ec6ee3715ce263d8b16d6ceb5c93584cd2014cf83e7da512b42",
+  "model_seed": 27301,
+  "parent": "e8ae88c05f3ed301e0de7a218024b6ad739f00ee408190db3534d7ec56a48228",
+  "run": "d7301",
+  "seconds": 14.700840862002224,
+  "seed": 23901,
+  "stage": "L2.73a-depth",
+  "summary": {
+    "atoms": 33984,
+    "instrumented": 1.6011003099847585,
+    "peak": 1621085696,
+    "postprocess": 0.3641778698656708,
+    "projection_min": 0.9999998211860657,
+    "query_min": 0.9880324098041425,
+    "rows": 531
+  }
+}

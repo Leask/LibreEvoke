@@ -1,0 +1,172 @@
+{
+  "budget": "617fef293f3afc848b78acdeb809cb41a89d7b297aa4bc6106fea3f850b740b6",
+  "code": {
+    "l2-3c-cap.md": "2d71daea1084f1535d218cf17223aff29fb255ca2400b6c08e484c884e972728",
+    "l2_angle_parent.py": "6c21caa1f0276162fad07db83b6b8cacae8e99cd76a39fe44be0fa49b30c7d40",
+    "l2_budget.py": "b9080d5b414abb541394910100463202d890ddb6c70153cf5ef969f719a984ed",
+    "l2_cap.py": "ba6f1942f0b094d10fd10470556e91c72a62a4d52ffc2da7d2dd3f7ebe7d999d",
+    "l2_cap_run.py": "e4b66425f379e6d97d65c22227a6ca5abf62bb91c7e632c0959d5cc9dae79a6c",
+    "l2_dense.py": "0c60a6cedc19f1351458cb100aaa7f169cb4dfd3c6f649ef8562b961b190ead1",
+    "l2_exposure.py": "da63213d58455af63ac4b3806be24983a6cd1824a3dcf764ab4e613887c007c8",
+    "l2_local.py": "378b5ea320e0ef9b454d195176efde6bc46900ca5a1edb02756dc413d75b9c20",
+    "l2_local_run.py": "41fd20bbb13d76bd52dcbb1c65a0333e286c2aa8a67b98d51717a61ddd240ffe",
+    "l2_metrics.py": "84e5202420190caecdc3b4ae8f041650a7b8ba92299bec4e6dc3ddb757e3c611",
+    "l2_pool.py": "e29b478981b337d86383c46bd6cbedcbb0b9dfbe59b314e3c56bf6d6f0401e08",
+    "l2_probe.py": "7c088e11fcbcef50b49560605ff79f2a14dadd911a6d187d9f8aaf408c893f3b",
+    "l2_probe_run.py": "3e7cd89c3fe6d7525faacb65198856dfcac084409eb340fec27bcc9508686643",
+    "l2_screen.py": "c209345083e3049ba2d85485b1f0030b28fe9a38b567c7b507c36db746a2ae87",
+    "test_l2_cap.py": "9808e18e9672c315a5994f45411dcd962649e9a77d84846b6f8257130ec679e4"
+  },
+  "contrasts": {
+    "B": {
+      "accuracy": 0.7397967010725824,
+      "centered_rms": 0.13683242666473383,
+      "ndcg": 0.8893060121237695
+    },
+    "B-H": {
+      "accuracy": {
+        "better": 267,
+        "ci": [
+          -0.0002987920138308014,
+          0.004431857237534065
+        ],
+        "mean": 0.0018696091058111738,
+        "worse": 202
+      },
+      "ndcg": {
+        "better": 189,
+        "ci": [
+          0.0007843942548153703,
+          0.003495171797889259
+        ],
+        "mean": 0.0020726201329911297,
+        "worse": 162
+      }
+    },
+    "B-base": {
+      "accuracy": {
+        "better": 272,
+        "ci": [
+          -0.0030920703277654005,
+          0.001735191063683989
+        ],
+        "mean": -0.0006949217670361282,
+        "worse": 313
+      },
+      "ndcg": {
+        "better": 231,
+        "ci": [
+          -0.0002753335839607428,
+          0.0026689042003632006
+        ],
+        "mean": 0.0011666816512174135,
+        "worse": 261
+      }
+    },
+    "H": {
+      "accuracy": 0.7379270919667712,
+      "centered_rms": 0.19781212913833207,
+      "ndcg": 0.8872333919907783
+    },
+    "H-base": {
+      "accuracy": {
+        "better": 291,
+        "ci": [
+          -0.0061956348248767635,
+          0.0008342773185227282
+        ],
+        "mean": -0.002564530872847302,
+        "worse": 370
+      },
+      "ndcg": {
+        "better": 258,
+        "ci": [
+          -0.002853414247145593,
+          0.001014748483088716
+        ],
+        "mean": -0.0009059384817737163,
+        "worse": 314
+      }
+    },
+    "base": {
+      "accuracy": 0.7404916228396186,
+      "centered_rms": 0,
+      "ndcg": 0.8881393304725522
+    }
+  },
+  "frontier": {
+    "base": 334962605,
+    "cap": 3727,
+    "next": 167504362,
+    "predicted": 167479152
+  },
+  "gates": {
+    "B": {
+      "accuracy": false,
+      "contrast": true,
+      "exposure": true,
+      "nonempty": true,
+      "order": true,
+      "work": true
+    },
+    "H": {
+      "accuracy": false,
+      "exposure": false,
+      "nonempty": true,
+      "order": false,
+      "work": true
+    }
+  },
+  "mean_constant": 0.02593194290033296,
+  "reach": {
+    "B": {
+      "known_e_100": 0.8356113239140914,
+      "touched": {
+        "max": 25635,
+        "mean": 24385.208984375,
+        "p95": 25254.25
+      },
+      "unknown_10": 0.3029296875000008,
+      "visits": {
+        "max": 174056,
+        "mean": 112240.818359375,
+        "p95": 148158.25
+      }
+    },
+    "H": {
+      "known_e_100": 0.8318610906088743,
+      "touched": {
+        "max": 25635,
+        "mean": 24385.208984375,
+        "p95": 25254.25
+      },
+      "unknown_10": 0.309895833333334,
+      "visits": {
+        "max": 174056,
+        "mean": 112240.818359375,
+        "p95": 148158.25
+      }
+    },
+    "base": {
+      "known_e_100": 0.8368315406135719,
+      "touched": {
+        "max": 25865,
+        "mean": 25756.450520833332,
+        "p95": 25865
+      },
+      "unknown_10": 0.29843750000000085,
+      "visits": {
+        "max": 421325,
+        "mean": 221826.958984375,
+        "p95": 337908
+      }
+    }
+  },
+  "stats": {
+    "columns": 456,
+    "empty": 0,
+    "hard_sse": 5486.946807288634,
+    "implicit_sse": 2943.4040230361834,
+    "retained": 6666291
+  }
+}

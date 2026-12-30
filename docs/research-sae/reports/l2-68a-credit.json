@@ -1,0 +1,68 @@
+{
+  "receipt": "d25b27762a582401781f16ac721a995a93fa0ee087472f547b1d485980a47ab6",
+  "arms": {
+    "Grade": {
+      "docs": 15490,
+      "effective": 875.7229220330114,
+      "keys": 7589,
+      "lost": 0.25046269765165186,
+      "mass": 34223,
+      "postings": 198531,
+      "questions": 1455
+    },
+    "Rank": {
+      "docs": 3152,
+      "effective": 886.2461133182129,
+      "keys": 6118,
+      "lost": 0.25009070342139694,
+      "mass": 280.77666704505054,
+      "postings": 55794,
+      "questions": 1180
+    },
+    "Shuffle": {
+      "docs": 3031,
+      "effective": 843.9231315264656,
+      "keys": 6020,
+      "lost": 0.24468149153909702,
+      "mass": 246.83692475504395,
+      "postings": 53522,
+      "questions": 1163
+    }
+  },
+  "code": {
+    "l2-68a-credit.md": "b1ad9c34c940b2d4b718fccae893ecb7161b0c6d4e9236a8214e4106e3305a62",
+    "l2_fiqa.py": "79b65fac100423d95b320ad5c7d7f551e0d545f919f0a2c39121138a2204d2f4",
+    "l2_fiqa_run.py": "dd99f010d970d1477bc60b53d9c8f401673772cf723d15b2f6c2ea51e39037bd",
+    "l2_rank_credit.py": "71b9f34df8e9a9860cb8fc9fe93482644cb747a75422f4a9b4de27fc75382860",
+    "l2_rank_credit_run.py": "5fc1fb6c731fc20a1cff2b5373cf2d543a89c1017240b38d94417d7340adba9b",
+    "l2_tile_audit.py": "5f6edddb7722e8ddb9881369063848c92bbafc8969cc0782facd80e10ff8bdc2",
+    "test_l2_rank_credit.py": "28cf667fb7fc64edb8419a97d1fe2850f17721ea5b34953ad597326435c065c6"
+  },
+  "data": "12164e1393e8388ff67f03f1355b62f7c201d9b18d3cd37469e48f847bc429d2",
+  "lock": "eea675b581e566698ab33e53b3e4cfc6bf02155282f1893a930efff67e7e727e",
+  "parent": "8e5cfb351cdb4c7ee756fe35d0dc1e3ea6f793b5a1609a234d823f2457ea2409",
+  "payload": "fc05ec84a1f85f7becf85c91165d06575ffb65644f7840dee4ff416419c589e3",
+  "run": "k6801",
+  "seconds": 41.140150144987274,
+  "seed": 26801,
+  "source": "fca32af4f00dc1c0326ba07e8cb54b64c0ecf9aacc469ea7c1ea4037b03c9b31",
+  "stage": "L2.68a-rank-credit",
+  "storage": {
+    "flat_bytes": 305304802,
+    "postings": 50737729,
+    "tiled_bytes": 225789940
+  },
+  "summary": {
+    "audited": 78,
+    "contestable": 16235,
+    "contestable_keys": 21705,
+    "judged": 16263,
+    "negative": 282,
+    "original": 72568343,
+    "positive": 3152,
+    "protected": 12917312,
+    "ready": true,
+    "semantic": 38702426,
+    "zero": 12829
+  }
+}

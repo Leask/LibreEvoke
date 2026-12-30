@@ -1,0 +1,55 @@
+{
+  "receipt": "b68789131f8d9530bc7e656165e8b85514be70e80aa2bcbd087dffc19e52fc97",
+  "banks": "32b81cafdb2f553f0f521c5766ebb8ba2be615128d30ec4ad959c3dfe347806d",
+  "catalog": {
+    "blocked_families": 1279158,
+    "components": 1506885,
+    "records": 1814924,
+    "usable_families": 227727,
+    "usable_products": 246697
+  },
+  "code": {
+    "l2-37a-supply.md": "6d725dfe4f247fa8c26659fed05f9273d0cf7894d0cb6cb5aab5323891126a96",
+    "l2_supply.py": "200cda16b090ad8745d6d0d32492dd3a4e03dcf6c9681775c166b981e081a879",
+    "l2_supply_run.py": "9a4c6b43a8e85b6ab6b39ffa55134f2735c4c7ac2c18453f88fd7e34872c1a25",
+    "test_l2_supply.py": "ec57ae4e150c28e8af21865a7e7bb6f8d7496ac845580fcfc8114202352d4899"
+  },
+  "deps": {
+    "l113_split": "81aac9de85b95116a79e4ee32c3432356e14370f78e5e6c0876cf418f83d6876",
+    "l122_catalog": "ba245961dbb81a265dd0abf72b590626ff190135d02d768984dd679d9d1106c9",
+    "l13_data": "0b9febc623f2a10ce04b0cf90834efc6fe4b49e4d21377b1abf7fb6c5963b9af",
+    "l14_data": "e2b9048c85452e3defad410692b2231cbcd0e2d46dcc0f04bbe21cd36d47295c",
+    "l1_encode": "3017e96ead32cb7fc6befcd16b90f9f9b24730f3f43b38ad44bc3923a67e128b"
+  },
+  "edges": 27552,
+  "graph_queries": 24654,
+  "inventory": "e028ccf6d7f20ba3161b7111f83e93cbb91e6e26e54d3dcfe6cdb74a09ad82f3",
+  "locales": "e59d2a4be24042da63022d844819eeea051947064f5da6afd637c8111ce3c4f0",
+  "lock": "4d8dba8ac44b171af876e9baa5ba2ab0f90b7d01c95c36ac4bb6614c9dc0acd8",
+  "pilot": "373a071c822c28f8e05086f9a19d28fad274ac83b190781f839ae05bc370244e",
+  "queries": {
+    "blocked_products": 1504699,
+    "blocked_queries": 103795,
+    "candidate_keys": 26760,
+    "candidate_queries": 26857,
+    "queries": 130652
+  },
+  "roster": "72b83efacb042cd2e12a6bec12f62d35fd861c9b07870d6dd76038d7a101360d",
+  "run": "i3701",
+  "seconds": 251.72986103099538,
+  "seed": 23701,
+  "source": {
+    "examples": "4a735b693b4a424a6fc67f5be6e4c811495c488bbf66d02a602d308b2744263a",
+    "products": "25124442d064d64b26f74082d6fa09438d679efc0c183cf28d19064a2b65a265"
+  },
+  "stage": "L2.37a",
+  "summary": {
+    "depleted": 311,
+    "duplicate": 24,
+    "eligible_for_grades": true,
+    "intact": 917,
+    "lists": 14626,
+    "pairs": 183131,
+    "short": 11896
+  }
+}

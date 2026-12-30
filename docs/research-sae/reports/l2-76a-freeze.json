@@ -1,0 +1,133 @@
+{
+  "receipt": "5092abef2534bc76fadec50cbe7b63643e4d4b6cbcc8db3c94fc8b4edc81f7ea",
+  "alpha": 0.0009079402016867726,
+  "code": {
+    "l2-73-depth.md": "6436dcb4a7fa377bd0d6357fc3854d6959c804a4726fc9105a8bc320fb0a0474",
+    "l2-74-shape.md": "a76a6f39c63b44a4f50dad5b20924c59344919684551189848d061a9cc42b338",
+    "l2-75-fit.md": "c31894674f505063034e89745f2a44e9c4cb67b6fe0c8f56f167ce1aa3f44c6b",
+    "l2-75-projection.md": "d217dd2135a77bef203289cbe760d631bad89b0474ec9b955c9e1e4e57266dfd",
+    "l2-76-transfer.md": "95c6a8f4592de38f507f6aa1e6aafbce5e62941849ccdfe5f9cb0eb50a910282",
+    "l2_answer_metrics.py": "12ea64a49a18375f190a4631f37a0da3b5d786483ef55d800fcb8c43d7cbce69",
+    "l2_answer_prior.py": "0fd45434acccdc7d492422b2e8db54146cc24e332f408fdb8fb820004f1d4496",
+    "l2_antique.py": "070801891759b9c2d2b89c9f17c001bf3de089e0cbd98dd14dba962503059e0d",
+    "l2_antique_encode.py": "d2ce8d54548ec3c06692140c50ac97ad2ca193efe7ddb733427ee0e91670508e",
+    "l2_bn_supply.py": "2815c0b352cba3a0829678fa44b08d4d58466f81520de7547666580b1f6c888d",
+    "l2_depth_extract.py": "a3fd5834c965d9a622de3a6cb3d151cae3e53f171844982430db8d63692a4fd2",
+    "l2_depth_kd.py": "d2a6972261646fa410a2f8f20aa2013c8938b9b168e750778f29b1808111e699",
+    "l2_depth_student.py": "71e7c8457b6220ba1a098d7ecde4caa7d32e63808c43692d0073a23645541312",
+    "l2_evidence_supply.py": "950fe3211a71c0d6bbbe5fbd0f0fc9861ad08fd7f2b85a37028a10a6eb7d67b2",
+    "l2_fiqa.py": "79b65fac100423d95b320ad5c7d7f551e0d545f919f0a2c39121138a2204d2f4",
+    "l2_fiqa_run.py": "dd99f010d970d1477bc60b53d9c8f401673772cf723d15b2f6c2ea51e39037bd",
+    "l2_guard.py": "4eb05cdde88dab414a04ef9aaead1b093dc0466bcd1f570a81f3d54788248aac",
+    "l2_guard_eval.py": "460455efa2d74aaceab86de5c97379d2fffed78521404d8ffc71af40ee01d424",
+    "l2_hi_freeze.py": "156f47304e0f151a95aa440dfe3a8389f568eaa1568faf79593ce5b7aa3d1af3",
+    "l2_metrics.py": "84e5202420190caecdc3b4ae8f041650a7b8ba92299bec4e6dc3ddb757e3c611",
+    "l2_projection.py": "512e3a45a3be38786f1ad132c462b3dd31efc4db8a955f3151b7636858abbbe3",
+    "l2_projection_eval.py": "db166b692363f4c7fe890461d686bb729195d4ac8616809621bce62af8f78ec5",
+    "l2_projection_fit.py": "b8b686a8a932accf0487ba827ec1fecaf54c46c220c31cd85f02fcc85f571d0a",
+    "l2_projection_trace.py": "13170d5718016aba57f6307ad6c6bc5b2885ac55aaebe0266379afff41700e89",
+    "l2_screen.py": "c209345083e3049ba2d85485b1f0030b28fe9a38b567c7b507c36db746a2ae87",
+    "l2_shape.py": "fa47bed9b15c4c1fb235e3e8620ddfddc70b0efbaac883c3caba692b66b4f687",
+    "l2_shape_eval.py": "b58aca31bbe0d6ac5207d5c5cebddcc8ec87c4525d615d41d4c97d55c1cf664d",
+    "l2_shape_fit.py": "b21cd3cfacc53dd0e1f44d33f60e58f7e08218f0ac8abc39e920ec0e44a51ada",
+    "l2_sw_encode.py": "771662aa7018cdb4eab238d9cdcf1bd3d4404ef4f4fd6d27fb06adac9ecc2c27",
+    "l2_sw_supply.py": "4afa03b335320b709336aaef59d947dc380e5e9c8984aa972c91f69ff208efda",
+    "l2_teacher_panel.py": "dba281ddaa7347c79a351e119d6785b623fa5effc8eb5930f6e3878105021f9a",
+    "test_l2_depth_kd.py": "79775b5bf93ebe56bc6009276c1b3630af63d7a05b8c94baecd9fb4e02894d5d",
+    "test_l2_hi_freeze.py": "aa00847d88e38a2acc90c82545cb434c5f8da3575e003cc4b30e152476940980",
+    "test_l2_projection.py": "dd53f0b20903dae3d6b1f902da95656f20f208dd027944ae8bc94c0acff8309f",
+    "test_l2_projection_eval.py": "e7d590a76a18769bff5ac8af219a99d57bdee22f22a5b7535177ab053ee66418",
+    "test_l2_projection_trace.py": "46f47aaa0f62d86c58f2b9fa6388300718650ffa1e1ccaa6570f25d7dcac1bc0",
+    "test_l2_shape.py": "852039caf7537d139392b64bf2c592bf95f21f76b6683de2b587897afb1eab49"
+  },
+  "deps": {
+    "l11_metrics": "fba2344da5eb0f88512b04d0932e48b5dfb9a79d961b01936c2a7a2fde1829a8",
+    "l12_witness": "f8a11a88e8a724cac42a903f41eb46deca6bdf631032b0e2f6f1fbb51601cd8c",
+    "l13_data": "0b9febc623f2a10ce04b0cf90834efc6fe4b49e4d21377b1abf7fb6c5963b9af",
+    "l1_encode": "3017e96ead32cb7fc6befcd16b90f9f9b24730f3f43b38ad44bc3923a67e128b"
+  },
+  "files": {
+    "freeze.npz": "54ab94912f144a4abbe50933a76a07b534f26fe4b317cefd1d1fdda8d4b4833c"
+  },
+  "fits": {
+    "Human": {
+      "alignment": -0.005405720199715303,
+      "gap": 0.0008442878994058068,
+      "human": -0.022613521513121182,
+      "norm": 0.24791533249802658,
+      "pre_human": -0.022613521513121182,
+      "retained": 1,
+      "steps": 32
+    },
+    "Mean": {
+      "alignment": 0.01573991318234602,
+      "gap": 0.0009395041321044303,
+      "human": -0.006024578389841884,
+      "norm": 0.2477322212066681,
+      "pre_human": -0.006024578389841828,
+      "retained": 1,
+      "steps": 32
+    },
+    "MeanAnchor": {
+      "alignment": -0.00032910643464023615,
+      "gap": 0.0020961070465163583,
+      "human": -0.00915530680166321,
+      "norm": 0.24379527118197744,
+      "pre_human": -0.00915530680166321,
+      "retained": 1,
+      "steps": 32
+    },
+    "Scramble": {
+      "alignment": 0.026593617172880224,
+      "gap": 0.00039254681711560355,
+      "human": -0.011610087278525083,
+      "norm": 0.2499785369921117,
+      "pre_human": -0.011610087278525083,
+      "retained": 1,
+      "steps": 32
+    },
+    "ScrambleAnchor": {
+      "alignment": -0.00336940725190793,
+      "gap": 0.0005077711640798141,
+      "human": -0.018203996015597523,
+      "norm": 0.24643644963380548,
+      "pre_human": -0.018203996015597523,
+      "retained": 1,
+      "steps": 32
+    },
+    "Token": {
+      "alignment": 0.033832315148945025,
+      "gap": 0.0007263147929473206,
+      "human": -0.013556588644255685,
+      "norm": 0.24996922891951798,
+      "pre_human": -0.013556588644255685,
+      "retained": 1,
+      "steps": 32
+    },
+    "Wrong": {
+      "alignment": 0.007028197855150076,
+      "gap": 0.0003762111760966374,
+      "human": -0.018121721165823834,
+      "norm": 0.24998539210485318,
+      "pre_human": -0.018121721165823834,
+      "retained": 1,
+      "steps": 32
+    }
+  },
+  "lock": "f98d0941884d60f22e830a0058b167221a3ecde14d6e7a9482d0d0ca145828bf",
+  "model_seed": 27501,
+  "parent": "965b97618b7d0bf736d46900ff4b676839cf7d48302dc84c1287f3717ea76871",
+  "run": "h7601",
+  "seconds": 12.544868061027955,
+  "seed": 23901,
+  "source_bank": "6fac009e0aabed7267e177165b39fe09768e0c895fd8c07151552ce50e94ea03",
+  "stage": "L2.76a-transfer-freeze",
+  "summary": {
+    "documents": 3530,
+    "peak": 228006400,
+    "questions": 531,
+    "ready": true,
+    "trajectories": 7
+  },
+  "torch": "2.9.1+cu128"
+}

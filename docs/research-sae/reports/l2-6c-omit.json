@@ -1,0 +1,169 @@
+{
+  "receipt": "167d9e55393e9da014925ead077e6d33aa4abf0bc3d0879e9996f244f5ecccfe",
+  "audit": "ee32437945ba8d4cbcb4943790a89631914325706ad8f5edb1878fdb84fdca43",
+  "changes": {
+    "all": {
+      "broken": 2001,
+      "corrected": 3107,
+      "damage": 2001,
+      "gain": 3107
+    },
+    "dense": {
+      "broken": 9851,
+      "corrected": 11701,
+      "damage": 9850.5,
+      "gain": 11697
+    },
+    "neither": {
+      "broken": 1995,
+      "corrected": 2429,
+      "damage": 1995,
+      "gain": 2429
+    },
+    "one": {
+      "broken": 2620,
+      "corrected": 3502,
+      "damage": 1990,
+      "gain": 2755.5
+    },
+    "shuffled": {
+      "broken": 1860,
+      "corrected": 1754,
+      "damage": 1860,
+      "gain": 1754
+    },
+    "zero": {
+      "broken": 0,
+      "corrected": 0,
+      "damage": 0,
+      "gain": 0
+    }
+  },
+  "checks": {
+    "identity": true,
+    "lower": true,
+    "primary": true
+  },
+  "code": {
+    "l2-3a-angle.md": "f001c90657448493b279e504f7beb81a0a5e9d3ab74009fdf847549cac81e5e5",
+    "l2-3b-exposure.md": "84780af2d37055c3566dd88ac38cf21a01ccf092929f386916b64f9184467866",
+    "l2-4a-bank.md": "5e298383ef58152937c81d71754f10ccd0a6653390d45900783634138e85e46f",
+    "l2-4b-role.md": "07aeee69a6ab952f56bc87c7838658b859214ae321b45c8447bd199da4cdd641",
+    "l2-6b-project.md": "51c135911602ec5ff8c9e0af8433c1fc54b3a228980078a7c83da6a70a4f10b2",
+    "l2-6c-omit.md": "dff59e5fbbd3081775c80ab4b449508b1eb883b7d0f612af38b6aedc052e696d",
+    "l2_angle.py": "167448c1e5a7a8b11aba349b93b4bf99b912eda2ca5b28442840b848b3750a07",
+    "l2_angle_parent.py": "6c21caa1f0276162fad07db83b6b8cacae8e99cd76a39fe44be0fa49b30c7d40",
+    "l2_angle_run.py": "ea0eae60c1dfd359976f80a9ecdf7d0e43e078a514673b1cb554a5750f132755",
+    "l2_bank.py": "56eeacdcf3ef2af129cffa6907cefd4f8f230e0e09d8f354689aa32cc96dcca0",
+    "l2_bank_chain.py": "ebfa17444333fbe8752198d33c967e8fb38468941634f925c20a575823423edb",
+    "l2_bank_eval.py": "740e64d9c335f29c6418645395459bc852a9ff7cdac8530e943eeb511a878da3",
+    "l2_bank_judge.py": "225589a3683fda337fe55d33cbf035d07e3a4bca52d1f6ee1f8ee7acf5f165ea",
+    "l2_bank_loss.py": "ef7352fdbd560eff98bd15301234480b3dc358f3958c43d11102acd8fb285b51",
+    "l2_bank_run.py": "a10078ae85bc860915dc15d24a6aafff315e793d56c367a11ccf84955dc011eb",
+    "l2_bank_train.py": "2274ac49af8d77f54be2352f71f41bd7be4d1c4d6df205688229c6465006344c",
+    "l2_budget.py": "b9080d5b414abb541394910100463202d890ddb6c70153cf5ef969f719a984ed",
+    "l2_dense.py": "0c60a6cedc19f1351458cb100aaa7f169cb4dfd3c6f649ef8562b961b190ead1",
+    "l2_exposure.py": "da63213d58455af63ac4b3806be24983a6cd1824a3dcf764ab4e613887c007c8",
+    "l2_exposure_run.py": "4d240a594ddfadafe1f7f98ba06967a004d36f9fcb6a03d8d0e2791ac3939499",
+    "l2_factor.py": "fc0a0443da39e445793332327f7a7cbf2b3cd68033643a059d7dd5d4889b20b9",
+    "l2_factor_run.py": "a0d43ac89c9f2dfc83456561f09049f869d0b0ecfb0ae7d8731669740fb258ce",
+    "l2_fit.py": "260b5d1db107ea64bf6a63b64c8fbe98544fe05a7a8d3834e9bcc85a9bad021e",
+    "l2_jp_replay.py": "894d713597cd148be1fdf1b5c677c366f28eea23cfdd542d86629c10641f4e30",
+    "l2_local.py": "378b5ea320e0ef9b454d195176efde6bc46900ca5a1edb02756dc413d75b9c20",
+    "l2_local_run.py": "41fd20bbb13d76bd52dcbb1c65a0333e286c2aa8a67b98d51717a61ddd240ffe",
+    "l2_metrics.py": "84e5202420190caecdc3b4ae8f041650a7b8ba92299bec4e6dc3ddb757e3c611",
+    "l2_omit.py": "bfb150192369834433455f0f5b0e54bcfa706106a24d52afe6c93b9f3da010ce",
+    "l2_omit_run.py": "316114e344a7c15ed7191105a9fa2efaef8f7047bbcd68f5626bb8e95bea716a",
+    "l2_pool.py": "e29b478981b337d86383c46bd6cbedcbb0b9dfbe59b314e3c56bf6d6f0401e08",
+    "l2_probe.py": "7c088e11fcbcef50b49560605ff79f2a14dadd911a6d187d9f8aaf408c893f3b",
+    "l2_probe_run.py": "3e7cd89c3fe6d7525faacb65198856dfcac084409eb340fec27bcc9508686643",
+    "l2_project.py": "6c1a7e7a43e7804d443300e2376035e122dd503767d972f2f66bc66e4de8b3b9",
+    "l2_project_run.py": "ecd445043c01e56186781989209d4a3583c60579a2c0bcfd6cb0b02592d67727",
+    "l2_role.py": "53a937c5e47916d3ffb7a2547dbacdc0e33f978378ddca3d665fda24496d8d76",
+    "l2_role_eval.py": "15b360c0d35cae6621c2a0fc971e97bc93c461a586489d82e060476f0c007f14",
+    "l2_role_run.py": "8e72caedd6888e626bd4b00e5e5a400797b3d9ff2b7569375fcb7c7b0536d818",
+    "l2_screen.py": "c209345083e3049ba2d85485b1f0030b28fe9a38b567c7b507c36db746a2ae87",
+    "test_l2_angle.py": "07dc34f268b582c4597795cd2672f6847a8436e2380eb6e77ac0e78dbeead451",
+    "test_l2_angle_parent.py": "801f85b2d2748e9bd27f76fef77f5c511c47c956b0168e36c53148261d268b5b",
+    "test_l2_bank.py": "46703f8bb422150dbc3138f1629973176ba1117724f3a3ce17b21335f75ed633",
+    "test_l2_bank_chain.py": "bbdc8eaf694c2e544175c75491178e4ab8eefc1bc8fcc03c2a42da5dda117924",
+    "test_l2_bank_eval.py": "85555146813bbfafae36eca52716a82cebf94b54cf1f7cc913ac03762022faf0",
+    "test_l2_bank_loss.py": "891f58d54bbbb4eb5e68f28a982965c6cd3891180d1100769d310e328d25d93f",
+    "test_l2_exposure.py": "f78b2331d84c245a545d5a73b794483b6563f414cbf6b17bc7328f9984655e09",
+    "test_l2_omit.py": "c9f2bfbd7c676d860a0cf1d3c3153eff5fc9822c6d2146c24da7c726c0f29a73",
+    "test_l2_project.py": "72c9d7bb70a29e8e89eb9808d3f122a992b236b73b89f6418f5d0883d6324aae",
+    "test_l2_role.py": "7cd6ffc27aaa0e92a2fd8d7491d7aeccea4f54720afe712d4f0e3749677b67f0",
+    "test_l2_role_eval.py": "892c69c2472084748315acab272bf649a0548fd1f696f68c08aba75ecc3412a2"
+  },
+  "elapsed": 42.480441989027895,
+  "eligible": true,
+  "gaps": {
+    "all": {
+      "better": 462,
+      "ci": [
+        0.012172578281290609,
+        0.01939041421185591
+      ],
+      "mean": 0.015720653917625015,
+      "worse": 237
+    },
+    "dense": {
+      "better": 533,
+      "ci": [
+        0.0163791000014407,
+        0.03615143076121928
+      ],
+      "mean": 0.026461290012261503,
+      "worse": 405
+    },
+    "identity": {
+      "better": 403,
+      "ci": [
+        0.0037298639917085746,
+        0.009970607476557931
+      ],
+      "mean": 0.006776805063224247,
+      "worse": 295
+    },
+    "neither": {
+      "better": 357,
+      "ci": [
+        0.0011032419507827822,
+        0.006757601894247888
+      ],
+      "mean": 0.0038515859443293645,
+      "worse": 290
+    },
+    "one": {
+      "better": 459,
+      "ci": [
+        0.006527139472774679,
+        0.012042463767981657
+      ],
+      "mean": 0.009241312466743184,
+      "worse": 310
+    },
+    "shuffled": {
+      "better": 281,
+      "ci": [
+        -0.0048327728125809296,
+        -0.001024528117453354
+      ],
+      "mean": -0.002925219118894883,
+      "worse": 330
+    }
+  },
+  "pairs": 104400,
+  "parent": "91ba0684b025e98b3eccacb086eed7c51a24575918808fe94221d64c2632e9b5",
+  "rows": 1181,
+  "short": 0,
+  "stats": {
+    "all": 0.7562122767572436,
+    "dense": 0.7669529128518799,
+    "neither": 0.7443432087839479,
+    "one": 0.7497329353063618,
+    "shuffled": 0.7375664037207237,
+    "zero": 0.7404916228396186
+  },
+  "uninformative": 355
+}

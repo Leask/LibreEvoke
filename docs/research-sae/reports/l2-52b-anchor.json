@@ -1,0 +1,155 @@
+{
+  "receipt": "420b3a97c3fa3ef0d9c02d95cb05ee154ee0d9f2546fafd796b03df31a785fa4",
+  "code": {
+    "l2-51-supply.md": "389e2fe64f94708b24c4d0c865f921ac6a255c0b7d811a6a06e814c4f175f0f2",
+    "l2-52a-views.md": "b7bfd68732e287ba38897e3bf94898d5075a3381c0a0d4c9f07ed616a6d41e39",
+    "l2-52b-anchor.md": "b6bf766ac3c2f53cfbc963f6f9f0de97b3281b95dc56a14a6c312b5dde6a4c07",
+    "l2_evidence_supply.py": "950fe3211a71c0d6bbbe5fbd0f0fc9861ad08fd7f2b85a37028a10a6eb7d67b2",
+    "l2_fiqa.py": "79b65fac100423d95b320ad5c7d7f551e0d545f919f0a2c39121138a2204d2f4",
+    "l2_fiqa_run.py": "dd99f010d970d1477bc60b53d9c8f401673772cf723d15b2f6c2ea51e39037bd",
+    "l2_marginal.py": "815cf7ddbf5d6bd58d4b24b9cb327e2114e3f8ecb1f205e17e4e0b7098063eb5",
+    "l2_view_anchor.py": "5023cab5bdaf8a1cd125f5120acb3abdfcd0b1df4b240b1fb4a5e832c55dd49d",
+    "l2_views.py": "00f265c3f80ff542b390fc4539ef6f9ad1f6d07b520c9c4a076c3d8e74fdd4ac",
+    "test_l2_evidence_supply.py": "bf62ce02734853edd3b270d1be70ccf0925a2ffc33a4c823dd5d2dbeb6e168aa",
+    "test_l2_fiqa.py": "244449b4625c51c31a9d05a81c164182fa373f42a338221c731675f052e5496a",
+    "test_l2_marginal.py": "334bf6cb8b0c1bb6dd9234c03615fda73752f763b9867b626b234bbfe70cb602",
+    "test_l2_view_anchor.py": "87a95c6a806e4e56a1ad95642324d380ae63067d6191977ca8753b8aeeb53fba",
+    "test_l2_views.py": "ca4219c9e8501aacf83f5d44a537dd5658115180c5a0dd9b9b7cd78888d52f9b"
+  },
+  "deps": {
+    "l11_metrics": "fba2344da5eb0f88512b04d0932e48b5dfb9a79d961b01936c2a7a2fde1829a8",
+    "l12_witness": "f8a11a88e8a724cac42a903f41eb46deca6bdf631032b0e2f6f1fbb51601cd8c",
+    "l13_data": "0b9febc623f2a10ce04b0cf90834efc6fe4b49e4d21377b1abf7fb6c5963b9af",
+    "l1_encode": "3017e96ead32cb7fc6befcd16b90f9f9b24730f3f43b38ad44bc3923a67e128b"
+  },
+  "files": {
+    "anchors.npz": "5679d7c18eda3a0ef299d018e060a3d6df2349aa6de70638716858d9b1d2d745"
+  },
+  "lock": "a9ce7e2ae5efd16854cd1b1b2b804a15262f539016e5f23e0b17864316f526a5",
+  "parent": "6d48e5abf30dd370fedaca39f449f7e1a7678d501d39f1e6d8770b0b8e58ffb4",
+  "run": "a5201",
+  "seconds": 63.041892659966834,
+  "seed": 23901,
+  "stage": "L2.52b-anchors",
+  "summary": {
+    "alpha": [
+      0.0010336579283954951,
+      0.0010260793719025598,
+      0.0010261700510988435,
+      0.001025907682830576,
+      0.0010288954305290525
+    ],
+    "docs": 233009,
+    "n": 2474,
+    "paired": 1706,
+    "temperature": [
+      0.005932613212744139,
+      0.04019421193896998,
+      0.12561804719709987
+    ],
+    "visits": [
+      1396452.9110751818,
+      1937205.0999999999
+    ]
+  },
+  "table": {
+    "Ordinary": {
+      "Hybrid": [
+        0.8279538684160385,
+        0.9729702818627449
+      ],
+      "Lexical": [
+        0.6200603477443705,
+        0.8992465606034079
+      ],
+      "Semantic": [
+        0.8290962274250336,
+        0.9713107638888889
+      ]
+    },
+    "Ordinary-fever": {
+      "Hybrid": [
+        0.9224557895568122,
+        0.9841452205882352
+      ],
+      "Lexical": [
+        0.6524744508650568,
+        0.9524209814133987
+      ],
+      "Semantic": [
+        0.9257121743707191,
+        0.9843749999999999
+      ]
+    },
+    "Ordinary-hotpotqa": {
+      "Hybrid": [
+        0.8846161581488136,
+        0.951171875
+      ],
+      "Lexical": [
+        0.7823016357696116,
+        0.9023437499999999
+      ],
+      "Semantic": [
+        0.8828997957254824,
+        0.9459635416666666
+      ]
+    },
+    "Ordinary-nq": {
+      "Hybrid": [
+        0.6767896575424951,
+        0.9835937500000002
+      ],
+      "Lexical": [
+        0.4254049565984453,
+        0.8429749503968252
+      ],
+      "Semantic": [
+        0.6786767121789039,
+        0.9835937500000002
+      ]
+    },
+    "Paired": {
+      "Hybrid": [
+        0.9510527866874927,
+        0.9976553341148886
+      ],
+      "Lexical": [
+        0.6349384518453353,
+        0.9645369284876905
+      ],
+      "Semantic": [
+        0.9542709712368679,
+        0.9976553341148886
+      ]
+    },
+    "Paired-fever": {
+      "Hybrid": [
+        0.9778133107947045,
+        1
+      ],
+      "Lexical": [
+        0.6594117060043836,
+        0.9821192052980132
+      ],
+      "Semantic": [
+        0.9802982834939957,
+        1
+      ]
+    },
+    "Paired-nq": {
+      "Hybrid": [
+        0.7448875244329385,
+        0.9795918367346939
+      ],
+      "Lexical": [
+        0.44639450398735486,
+        0.8290816326530612
+      ],
+      "Semantic": [
+        0.7537544329293862,
+        0.9795918367346939
+      ]
+    }
+  }
+}

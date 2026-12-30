@@ -1,0 +1,28 @@
+{
+  "code": {
+    "l2_order_parts.py": "d2aa0c73f52eab1cf302ecd2b663fd331a8bcd93ebff457f4d292eaa2258ee26"
+  },
+  "parent": "7753b9e139b3c3c6d5b4b91dc4b3cb4fcd7c652219835bc52ab5008fe64c2099",
+  "values": {
+    "zero": {
+      "between": 0.19363689877823045,
+      "within": 0.469529624328631
+    },
+    "C": {
+      "between": 0.18213048378862892,
+      "within": 0.4474510124888923
+    },
+    "Order": {
+      "between": 0.16564943103196772,
+      "within": 0.4112383657776437
+    },
+    "Permute": {
+      "between": 0.16349350373757235,
+      "within": 0.4083067095206188
+    },
+    "Grade": {
+      "between": 0.1637332736005865,
+      "within": 0.4076027435505405
+    }
+  }
+}

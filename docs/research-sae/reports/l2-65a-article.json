@@ -1,0 +1,72 @@
+{
+  "receipt": "f3a5ee70a75911954e83638ecebea485501ea0b37d5b9bac380359c40a066ead",
+  "code": {
+    "l2-65a-article.md": "bdbaa4dbe6cac7a64e8c0962a5ddd8fd1ff96a23771950717ce959214b551e28",
+    "l2_evidence_supply.py": "950fe3211a71c0d6bbbe5fbd0f0fc9861ad08fd7f2b85a37028a10a6eb7d67b2",
+    "l2_fiqa.py": "79b65fac100423d95b320ad5c7d7f551e0d545f919f0a2c39121138a2204d2f4",
+    "l2_fiqa_run.py": "dd99f010d970d1477bc60b53d9c8f401673772cf723d15b2f6c2ea51e39037bd",
+    "l2_sw_supply.py": "4afa03b335320b709336aaef59d947dc380e5e9c8984aa972c91f69ff208efda",
+    "test_l2_evidence_supply.py": "bf62ce02734853edd3b270d1be70ccf0925a2ffc33a4c823dd5d2dbeb6e168aa",
+    "test_l2_fiqa.py": "244449b4625c51c31a9d05a81c164182fa373f42a338221c731675f052e5496a",
+    "test_l2_sw_supply.py": "542d456e0de7433b8d427f2519fdeb884d801f2778be348bc490563bba04f955"
+  },
+  "deps": {
+    "l11_metrics": "fba2344da5eb0f88512b04d0932e48b5dfb9a79d961b01936c2a7a2fde1829a8",
+    "l12_witness": "f8a11a88e8a724cac42a903f41eb46deca6bdf631032b0e2f6f1fbb51601cd8c",
+    "l13_data": "0b9febc623f2a10ce04b0cf90834efc6fe4b49e4d21377b1abf7fb6c5963b9af",
+    "l1_encode": "3017e96ead32cb7fc6befcd16b90f9f9b24730f3f43b38ad44bc3923a67e128b"
+  },
+  "files": {
+    "docs.jsonl.gz": "1a604a6571cd74061ba2778082bfff7eddc734c9076e11c5bad04125a39fd246",
+    "qrels.tsv": "d6226421c0cbc08eb96c009a2f050c2b14e4382dfdd0e7e34a9d9b3f8859f738",
+    "roles.json": "dbe48e3e1964ff27dd58418cd22b94ba877145f1af705f12d3d83c96e75a686a",
+    "topics.tsv": "c8cb240fef83497fe156bc98c967c5e08570d018635b23685e36f5d97d68693c"
+  },
+  "groups": {
+    "fit": 1135,
+    "readout": 378,
+    "unused": 379
+  },
+  "lock": "d3e3842f72620cffac6ddc4bef1490669d6dbdf4631e4863c31bb7e657f20965",
+  "origins": {
+    "docs.jsonl.gz": [
+      "miracl-corpus/resolve/d921ec7e349ce0d28daf30b2da9da5ee698bef0d/miracl-corpus-v1.0-sw/docs-0.jsonl.gz",
+      10199394,
+      "1a604a6571cd74061ba2778082bfff7eddc734c9076e11c5bad04125a39fd246"
+    ],
+    "qrels.tsv": [
+      "miracl/resolve/5be20db9509754dadad47689368639fcec739c00/miracl-v1.0-sw/qrels/qrels.miracl-v1.0-sw-train.tsv",
+      166752,
+      "c078bf2f22913e88d207f711cecf0d32abe80586"
+    ],
+    "topics.tsv": [
+      "miracl/resolve/5be20db9509754dadad47689368639fcec739c00/miracl-v1.0-sw/topics/topics.miracl-v1.0-sw-train.tsv",
+      84980,
+      "7bd11f31e51d4378c8b7f1ab81d78029c552fcd5"
+    ]
+  },
+  "passages": 131924,
+  "queries": {
+    "fit": 1138,
+    "readout": 379,
+    "unused": 384
+  },
+  "run": "j6501",
+  "seconds": 1.754196503025014,
+  "seed": 23901,
+  "stage": "L2.65a-article-supervision",
+  "summary": {
+    "both": 236,
+    "kept": 2292,
+    "lost": 242,
+    "missing": 0,
+    "negatives": 1634,
+    "outside": 225,
+    "outside_pairs": 1109,
+    "pairs": 1583,
+    "positives": 658,
+    "ready": false,
+    "removed": 3290,
+    "unusable": 902
+  }
+}

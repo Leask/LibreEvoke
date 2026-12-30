@@ -1,0 +1,17 @@
+# L2.19a: learn document list lengths under one traffic budget
+
+[Series](l2-series.md) · [L2.3c](../l2-3bc-cost.zh.md) · [L2.16a](../l2-16a-gap.zh.md) · [L2.18a](../l2-18a-curve.zh.md) · [L1.37](../l1-37-transpose.zh.md)
+
+**Before new scores.** Do not optimize the collapsed unit-margin objective again. Ask whether the ranking retained by the L2.3c tail-mean representation is limited by assigning the same maximum DF to unrelated atoms. This is an unsupervised compression experiment, not new relevance labels. Historical exposed JP and ES b01 FIT only, using **the same query workload to design and assess the index**. This is intentionally favorable, not out-of-sample. It cannot demonstrate generalization. Preserve Q64, D348/271 inputs, entire lexical channel, frozen scales, and both original pools. No DEV, seals, teacher calls, training of the backbone or extra rank stage.
+
+## Optimization
+
+For a nonnegative document column d on N documents, allow only top k positive entries, keeping equal impacts together. Approximate the rest by their mean b including implicit zeros. Store d−b on retained entries, apply no constant at search time. For fixed k, this minimizes tail variance for this support. Write E_j(k) = sum of squared omitted entries minus (sum omitted)^2/(N−k), zero for empty tail. Let f_j be query frequency and m_j the average squared impact conditional on use. Neglecting cross-column covariances gives the diagonal approximation to the total squared score error, sum f_j m_j E_j(k). This is not a bound on ranking errors.
+
+With price p per visit, minimize m_j E_j(k) + p k independently over **all** admissible cut points per used column. Ties favor the shorter list. Larger p cannot increase the optimal length (add the two optimality inequalities). Find the smallest feasible price to double precision by bisection. It is the exact penalized solution; a discrete budget may leave slack. Report the feasible cost, unused fraction and dual lower bound for the constrained diagonal objective. At f=0 retain the reference cap, not a deletion of unseen-query features. Fit before rounding, check positivity and report actual FP16 ranking.
+
+Controls: zero original; Cap exact L2.3c ceiling + background at half semantic visits, recompute independently per market; Equal sets m=1; Sham uses a single permutation of m across used columns (seed 21901 per market). Energy uses true m. All variable allocations target the actual total semantic visits of Cap. No reassignment at query time. Keep all rows, including empty if any. Check brute force small examples, cap replay on JP, all arm work and numerical decomposition. Report both the diagonal error and realized list-centered score RMS; lower reconstruction error alone never advances an arm.
+
+## Decision
+
+Only Energy eligible. In each market require actual semantic spend within 1% below Cap for every allocated arm and never above, no empty documents, total count <=90%, mean/p95 visits <=60%, mean distinct touched <=90% of frozen, known-E@100 delta >=−.002, and lower paired 95% bounds for both list nDCG@10 and strict accuracy >=−.002 vs frozen. Require positive nDCG change over Cap in both markets, a two-market mean >=+.001 vs each of Cap, Equal and Sham, and smaller list-centered RMS than Cap in each. Paired slate bootstrap 4096 samples, seed 22001. Failure ends diagonal allocations here, not a license to retune price, targets or choose another arm. If error and ranking diverge, focus on discriminative evidence between competitors rather than further reconstruction.

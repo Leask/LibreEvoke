@@ -1,0 +1,121 @@
+{
+  "receipt": "8e5cfb351cdb4c7ee756fe35d0dc1e3ea6f793b5a1609a234d823f2457ea2409",
+  "code": {
+    "l2-64a-judgments.md": "684e4f31ca0d1fc9be09a8056077e3962ce364955c4057b9684a335075a1a10c",
+    "l2-64b-pass.md": "251a7f1eb7e5ed937c8bfd7dafdf56ea7e89c3444a47f83240a722f25018e68d",
+    "l2-64c-prior.md": "bff6a75dd26e55c6c1826d9b87789a96f2c74362bdb695106ff7b452ef033c7b",
+    "l2_answer_fit.py": "ca356af92012dc7ca17b0d4296b4b3ce9e2105a96070fb672cd3e419c144a464",
+    "l2_answer_prior.py": "0fd45434acccdc7d492422b2e8db54146cc24e332f408fdb8fb820004f1d4496",
+    "l2_antique.py": "070801891759b9c2d2b89c9f17c001bf3de089e0cbd98dd14dba962503059e0d",
+    "l2_antique_encode.py": "d2ce8d54548ec3c06692140c50ac97ad2ca193efe7ddb733427ee0e91670508e",
+    "l2_evidence_supply.py": "950fe3211a71c0d6bbbe5fbd0f0fc9861ad08fd7f2b85a37028a10a6eb7d67b2",
+    "l2_fiqa.py": "79b65fac100423d95b320ad5c7d7f551e0d545f919f0a2c39121138a2204d2f4",
+    "l2_fiqa_run.py": "dd99f010d970d1477bc60b53d9c8f401673772cf723d15b2f6c2ea51e39037bd",
+    "test_l2_answer_prior.py": "f972e229f93346686ad392625ebd554c1f5278c411e94ea0d06d27e0a874d838",
+    "test_l2_antique.py": "6108eca118f4268db9c8c3a72a0e700e3f0c11c344eed7b262ef087d5086e4d4",
+    "test_l2_antique_encode.py": "6e84a3ebe49577592d547f8c656ed7631993d2b0518cd0a0567daa8c9460802c",
+    "test_l2_evidence_supply.py": "bf62ce02734853edd3b270d1be70ccf0925a2ffc33a4c823dd5d2dbeb6e168aa",
+    "test_l2_fiqa.py": "244449b4625c51c31a9d05a81c164182fa373f42a338221c731675f052e5496a"
+  },
+  "deps": {
+    "l11_metrics": "fba2344da5eb0f88512b04d0932e48b5dfb9a79d961b01936c2a7a2fde1829a8",
+    "l12_witness": "f8a11a88e8a724cac42a903f41eb46deca6bdf631032b0e2f6f1fbb51601cd8c",
+    "l13_data": "0b9febc623f2a10ce04b0cf90834efc6fe4b49e4d21377b1abf7fb6c5963b9af",
+    "l1_encode": "3017e96ead32cb7fc6befcd16b90f9f9b24730f3f43b38ad44bc3923a67e128b"
+  },
+  "files": {
+    "ld.npz": "ca8195e43cfd7426cad9506ce41868ce41c06009db5a60628ab63559d2903141",
+    "lq.npz": "001dc3d22667b6e2826d2d8555073e268385d7d53adec7fc136898056933ec14",
+    "priors.npz": "77693ba64bb5adb6edf1e9b3fe2777bbcc880983a75d119e690f6c8fe7f666bf"
+  },
+  "fits": {
+    "Blind": {
+      "clipped": 196521,
+      "excluded": 30,
+      "factor": [
+        0.9048374180359595,
+        0.9048374180359595,
+        1.032110878212988,
+        1.1051709180756477,
+        1.1051709180756477
+      ],
+      "gradient": 3.210263192819987e-8,
+      "initial": 0.6931471805599405,
+      "loss": 0.448600445385203,
+      "norm": 6.952744980285977,
+      "questions": 1374,
+      "steps": 43,
+      "strict": 91074
+    },
+    "Length": {
+      "clipped": 8074,
+      "excluded": 30,
+      "factor": [
+        0.94300075842095,
+        0.9474004892102469,
+        0.9912619756100508,
+        1.0797873893458332,
+        1.1051709180756477
+      ],
+      "gradient": 2.0876863757700315e-10,
+      "initial": 1.2213948856863583,
+      "loss": 1.2096740386320588,
+      "norm": 2.3522374793148364,
+      "questions": 1374,
+      "steps": 9,
+      "strict": 91074
+    },
+    "Relative": {
+      "clipped": 140180,
+      "excluded": 30,
+      "factor": [
+        0.9048374180359595,
+        0.9048374180359595,
+        1.019592949922531,
+        1.1051709180756477,
+        1.1051709180756477
+      ],
+      "gradient": 5.002052526467595e-9,
+      "initial": 1.2213948856863583,
+      "loss": 1.1266952669211827,
+      "norm": 10.121917469867627,
+      "questions": 1374,
+      "steps": 27,
+      "strict": 91074
+    },
+    "Shuffle": {
+      "clipped": 332592,
+      "excluded": 12,
+      "factor": [
+        0.9048374180359595,
+        0.9048374180359595,
+        0.9048374180359595,
+        1.1051709180756477,
+        1.1051709180756477
+      ],
+      "gradient": 8.880305392509197e-9,
+      "initial": 3.5234251907771155,
+      "loss": 2.7532280334933934,
+      "norm": 17.65080851945286,
+      "questions": 1374,
+      "steps": 38,
+      "strict": 91074
+    }
+  },
+  "lock": "587ed589a65818f9c1c4a82037f203bdac0b50864959df169cf231686f503cf3",
+  "parent": "fca32af4f00dc1c0326ba07e8cb54b64c0ecf9aacc469ea7c1ea4037b03c9b31",
+  "rms": [
+    0.2826745611526811,
+    20.00555136260589
+  ],
+  "run": "j6403",
+  "seconds": 45.846555366995744,
+  "seed": 23901,
+  "stage": "L2.64c-answer-prior",
+  "summary": {
+    "alpha": 0.0014129806073780733,
+    "lexical": 12035303,
+    "questions": 1455,
+    "semantic": 72568343
+  }
+}

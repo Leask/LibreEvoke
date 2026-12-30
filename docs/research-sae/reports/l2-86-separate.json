@@ -1,0 +1,662 @@
+{
+  "aggregate": {
+    "Band": {
+      "mean": [
+        0.037041948185407056,
+        0.024648818588318046,
+        -0.005041005539645915
+      ],
+      "missing_exposures": [
+        0,
+        0,
+        0
+      ],
+      "undefined": [
+        0,
+        0,
+        0
+      ]
+    },
+    "BandAgreement": {
+      "mean": [
+        0.04523433667252212,
+        0.10269171626350092
+      ],
+      "missing_exposures": [
+        0,
+        0
+      ],
+      "undefined": [
+        0,
+        0
+      ]
+    },
+    "BaseAgreement": {
+      "mean": [
+        0.6242312744306772,
+        0.5046700506944778
+      ],
+      "missing_exposures": [
+        0,
+        0
+      ],
+      "undefined": [
+        0,
+        0
+      ]
+    },
+    "Energy": {
+      "mean": [
+        0.4319351966943902,
+        0.302912902327125,
+        0.2651519009784847
+      ],
+      "missing_exposures": [
+        0,
+        0,
+        0
+      ],
+      "undefined": [
+        0,
+        0,
+        0
+      ]
+    },
+    "Frozen": {
+      "mean": [
+        0.11820966855033592,
+        0.0005981134474325026,
+        0.42125693502239203
+      ],
+      "missing_exposures": [
+        0,
+        0,
+        0
+      ],
+      "undefined": [
+        0,
+        0,
+        0
+      ]
+    },
+    "WrongBand": {
+      "mean": [
+        -0.001499354954449215,
+        0.00018381416028101199,
+        -0.0013429922155260702
+      ],
+      "missing_exposures": [
+        0,
+        0,
+        0
+      ],
+      "undefined": [
+        0,
+        0,
+        0
+      ]
+    },
+    "WrongBandAgreement": {
+      "mean": [
+        -0.0023971076189421192,
+        -0.0021326156857064127
+      ],
+      "missing_exposures": [
+        0,
+        0
+      ],
+      "undefined": [
+        0,
+        0
+      ]
+    },
+    "paired": {
+      "mean": [
+        0.04763144429146429,
+        0.10482433194920728
+      ],
+      "missing_exposures": [
+        0,
+        0
+      ],
+      "undefined": [
+        0,
+        0
+      ]
+    }
+  },
+  "code": {
+    "l2-73-depth.md": "6436dcb4a7fa377bd0d6357fc3854d6959c804a4726fc9105a8bc320fb0a0474",
+    "l2-74-shape.md": "a76a6f39c63b44a4f50dad5b20924c59344919684551189848d061a9cc42b338",
+    "l2-75-fit.md": "c31894674f505063034e89745f2a44e9c4cb67b6fe0c8f56f167ce1aa3f44c6b",
+    "l2-75-matched.md": "b47f1fe889289d0b76222c3a27af6106c0b17fa0d352433e54d0df12e27db285",
+    "l2-75-projection.md": "d217dd2135a77bef203289cbe760d631bad89b0474ec9b955c9e1e4e57266dfd",
+    "l2-77-budget.md": "7cc85700a508358bd531d8af1121ddbff77d59abc3baaa14a801a21c0c53d3d0",
+    "l2-77-refit.md": "03fd00004b7e240eea36fb90850c275169d14fb1bae031ec316f2de8ef069ddc",
+    "l2-79-reduce.md": "e502a29105d805fa85c5fc6d72b4971f229f65fe8e4b7788a914a79502a31e3a",
+    "l2-82-box.md": "b2c05717894f652afbe740c69d605a7dcd67f5e077b39b24d4f0f421c40f2dcf",
+    "l2-82-ray.md": "ace20f847437c2ab1007ba3190c92a97c35ebcf96b1416940282a0a5c8f3ac78",
+    "l2-83-frontier.md": "1ddca5532191adb63d97cb19f6cb33a255f320931fb9842a1fe16187421b95db",
+    "l2-84-mine.md": "25e2a582a78390419790f8f9270b303315a66184d8d745ce259ca3239e07079c",
+    "l2-85-band.md": "d8925f30bebdbbacaf865450f2a86ac0f9e24a9799a73e1954acbdead65bee10",
+    "l2-86-separate.md": "ed08cba6811d35a9edd3d18593d0efea5134ed5084b274c185309a10525a13d5",
+    "l2_answer_metrics.py": "12ea64a49a18375f190a4631f37a0da3b5d786483ef55d800fcb8c43d7cbce69",
+    "l2_answer_prior.py": "0fd45434acccdc7d492422b2e8db54146cc24e332f408fdb8fb820004f1d4496",
+    "l2_antique.py": "070801891759b9c2d2b89c9f17c001bf3de089e0cbd98dd14dba962503059e0d",
+    "l2_antique_encode.py": "d2ce8d54548ec3c06692140c50ac97ad2ca193efe7ddb733427ee0e91670508e",
+    "l2_bn_supply.py": "2815c0b352cba3a0829678fa44b08d4d58466f81520de7547666580b1f6c888d",
+    "l2_depth_extract.py": "a3fd5834c965d9a622de3a6cb3d151cae3e53f171844982430db8d63692a4fd2",
+    "l2_depth_kd.py": "d2a6972261646fa410a2f8f20aa2013c8938b9b168e750778f29b1808111e699",
+    "l2_depth_student.py": "71e7c8457b6220ba1a098d7ecde4caa7d32e63808c43692d0073a23645541312",
+    "l2_evidence_supply.py": "950fe3211a71c0d6bbbe5fbd0f0fc9861ad08fd7f2b85a37028a10a6eb7d67b2",
+    "l2_fiqa.py": "79b65fac100423d95b320ad5c7d7f551e0d545f919f0a2c39121138a2204d2f4",
+    "l2_fiqa_run.py": "dd99f010d970d1477bc60b53d9c8f401673772cf723d15b2f6c2ea51e39037bd",
+    "l2_guard.py": "4eb05cdde88dab414a04ef9aaead1b093dc0466bcd1f570a81f3d54788248aac",
+    "l2_guard_eval.py": "460455efa2d74aaceab86de5c97379d2fffed78521404d8ffc71af40ee01d424",
+    "l2_metrics.py": "84e5202420190caecdc3b4ae8f041650a7b8ba92299bec4e6dc3ddb757e3c611",
+    "l2_projection.py": "512e3a45a3be38786f1ad132c462b3dd31efc4db8a955f3151b7636858abbbe3",
+    "l2_projection_audit.py": "4eb0ce946ab0479c068bf1a33c70edce39d67902e40fb4ea9603706fdd212222",
+    "l2_projection_band.py": "97230b39d46582c7121ea467c67c62f941ce29dba019e2998a257c7241b63100",
+    "l2_projection_band_eval.py": "e8f530f5d997c42d1a94aee29aea802f01e0fa52daa8f49fca5211b459457435",
+    "l2_projection_bounds.py": "37b55a6c5c19b9a421ad1603312aadb91b26e90e5758c869b27ba7a2700c99bf",
+    "l2_projection_box.py": "574d5ea1f18a1cfd2dd41dcb1b5f074fae9c11dbac67ff078f7d028b870ccfa0",
+    "l2_projection_budget.py": "63a9b24b50e740d736492110dc45efd9a46a15d7552e2261f24350a11d2a1cb6",
+    "l2_projection_eval.py": "db166b692363f4c7fe890461d686bb729195d4ac8616809621bce62af8f78ec5",
+    "l2_projection_exposure.py": "2054a1b1aaaa9a570100773795bd21d969a93f0e33e24571703a3b1acb499448",
+    "l2_projection_fit.py": "b8b686a8a932accf0487ba827ec1fecaf54c46c220c31cd85f02fcc85f571d0a",
+    "l2_projection_frontier.py": "f93892fdc0ca812b89e3af46b8823c4ee8a24d5677151e57911fb62ca93a5b19",
+    "l2_projection_match.py": "65747ababff34b6a4736d49c9575b8d743ce712695fef97e8e0d1ee5f44cb7f9",
+    "l2_projection_mine.py": "1032dad03def03b2eb1ca6269648fb84152cff28d0b0f491bc4d959a01457f0c",
+    "l2_projection_probe.py": "30a583516a46aef54ef85f827dc33475571123202ab0820d407b60a008db2776",
+    "l2_projection_ray.py": "7458dc5949ad8322aacb5aa50b71dc295a9dea254e7f7ec628f24f8ff1878e33",
+    "l2_projection_reduce.py": "a165801fabfcc01afee51af9198fa770e777b8a9ef6ffc4cd6e4e16fd86aef1f",
+    "l2_projection_refit.py": "14393e770b8cff25ad65a035c907008a1cdec1bbec935c12752ed4ed270f7294",
+    "l2_projection_save.py": "96bad7cc59c5581d39e7a19496d7488b085839d1c0a5509d7d61d7a6753d3248",
+    "l2_projection_separate.py": "95281cb0c080ff56b8e4e8ee6a5cc8552303aeb602140c07bb540b5b324760eb",
+    "l2_projection_slate.py": "fafa92ff0e4767674747eccd95cbad5d75eafc1226314863bd2996e075b6db68",
+    "l2_projection_slots.py": "aa408b1b82330c91997818bb693e0b6b93791894210fcc36c212c78bdd56bfe6",
+    "l2_projection_teacher.py": "38a02929ce0f2ab0c68e264ab2fea75d17da7683d0c93d4e75d36906637ff06f",
+    "l2_projection_trace.py": "13170d5718016aba57f6307ad6c6bc5b2885ac55aaebe0266379afff41700e89",
+    "l2_screen.py": "c209345083e3049ba2d85485b1f0030b28fe9a38b567c7b507c36db746a2ae87",
+    "l2_shape.py": "fa47bed9b15c4c1fb235e3e8620ddfddc70b0efbaac883c3caba692b66b4f687",
+    "l2_shape_eval.py": "b58aca31bbe0d6ac5207d5c5cebddcc8ec87c4525d615d41d4c97d55c1cf664d",
+    "l2_shape_fit.py": "b21cd3cfacc53dd0e1f44d33f60e58f7e08218f0ac8abc39e920ec0e44a51ada",
+    "l2_sw_encode.py": "771662aa7018cdb4eab238d9cdcf1bd3d4404ef4f4fd6d27fb06adac9ecc2c27",
+    "l2_sw_supply.py": "4afa03b335320b709336aaef59d947dc380e5e9c8984aa972c91f69ff208efda",
+    "l2_teacher_dense.py": "43dba5f0f9846984b7844a8fb6eecb9ef8340e16b77b865804551a4f18bab9e6",
+    "l2_teacher_panel.py": "dba281ddaa7347c79a351e119d6785b623fa5effc8eb5930f6e3878105021f9a",
+    "test_l2_depth_kd.py": "79775b5bf93ebe56bc6009276c1b3630af63d7a05b8c94baecd9fb4e02894d5d",
+    "test_l2_projection.py": "dd53f0b20903dae3d6b1f902da95656f20f208dd027944ae8bc94c0acff8309f",
+    "test_l2_projection_band.py": "38ebcd4bf712f8535230f1b6ae62440c18280ed9389406debac51f3ca19d8590",
+    "test_l2_projection_box.py": "cbb834c28f106a7caf3b1b2e57a25e0ad8a46aca3e864fe7072f64a120e32756",
+    "test_l2_projection_budget.py": "b4e3d29cd283d6f4fa6d77ac25f750d6de3fd71fe23d8e9466298aff8f18b55f",
+    "test_l2_projection_eval.py": "e7d590a76a18769bff5ac8af219a99d57bdee22f22a5b7535177ab053ee66418",
+    "test_l2_projection_match.py": "d9bb7323f65f46cfc894db026e68f3ab156edfd603854e1221871c1ea6b94411",
+    "test_l2_projection_mine.py": "ba3709dccd844243410013045bdffb3571da00d74569a6d1f1392ce44d83a45e",
+    "test_l2_projection_ray.py": "241c6de2f1d7ea6e1c2f1552a1c4a9cb33ef187ea58f2928b201abe30fd13a59",
+    "test_l2_projection_reduce.py": "f1d5ec9220fd30dd177080a2c9c6183fcf5ca5d5c791e3043e8f85aa6550dfc1",
+    "test_l2_projection_refit.py": "6f451e76f1bdeda35bc6b4004dca043c497c4df9d9d8b5b081916ad9d4c7b87f",
+    "test_l2_projection_separate.py": "79c7d7a47f3c75e489dfaf1cfa2f164d611e4055732c34a10a16449ff279b76d",
+    "test_l2_projection_slots.py": "54c4a1a815770c9288bc074fd4d9466a61ee25abf43f527e8c4ea44bf8cb5954",
+    "test_l2_projection_teacher.py": "c6a70ea291b51b9d41c0338d4172ac26be69424a5c0fb8a243f2dcb7d9f66572",
+    "test_l2_projection_trace.py": "46f47aaa0f62d86c58f2b9fa6388300718650ffa1e1ccaa6570f25d7dcac1bc0",
+    "test_l2_shape.py": "852039caf7537d139392b64bf2c592bf95f21f76b6683de2b587897afb1eab49"
+  },
+  "exposures": 2124,
+  "folds": [
+    {
+      "Band": {
+        "mean": [
+          0.03409242680330373,
+          0.02466033189843827,
+          -0.004427354021369505
+        ],
+        "undefined": [
+          0,
+          0,
+          0
+        ]
+      },
+      "BandAgreement": {
+        "mean": [
+          0.04228155884995507,
+          0.10199563315892403
+        ],
+        "undefined": [
+          0,
+          0
+        ]
+      },
+      "BaseAgreement": {
+        "mean": [
+          0.6274078735267693,
+          0.5116264666243856
+        ],
+        "undefined": [
+          0,
+          0
+        ]
+      },
+      "Energy": {
+        "mean": [
+          0.42194187462699556,
+          0.3051482556448502,
+          0.27290986972815445
+        ],
+        "undefined": [
+          0,
+          0,
+          0
+        ]
+      },
+      "Frozen": {
+        "mean": [
+          0.11669068141123902,
+          0.0009591510818822432,
+          0.4285708856907546
+        ],
+        "undefined": [
+          0,
+          0,
+          0
+        ]
+      },
+      "WrongBand": {
+        "mean": [
+          -0.008285888733945899,
+          -0.004123495640259003,
+          -0.001690190502886797
+        ],
+        "undefined": [
+          0,
+          0,
+          0
+        ]
+      },
+      "WrongBandAgreement": {
+        "mean": [
+          -0.01242468685587443,
+          -0.027987726295162475
+        ],
+        "undefined": [
+          0,
+          0
+        ]
+      },
+      "paired": {
+        "mean": [
+          0.05470624570582947,
+          0.1299833594540864
+        ],
+        "undefined": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "Band": {
+        "mean": [
+          0.0393917856646731,
+          0.02550937336859368,
+          -0.005220702200490062
+        ],
+        "undefined": [
+          0,
+          0,
+          0
+        ]
+      },
+      "BandAgreement": {
+        "mean": [
+          0.04765463832591866,
+          0.10367820069204152
+        ],
+        "undefined": [
+          0,
+          0
+        ]
+      },
+      "BaseAgreement": {
+        "mean": [
+          0.6225574229691874,
+          0.5016190476190479
+        ],
+        "undefined": [
+          0,
+          0
+        ]
+      },
+      "Energy": {
+        "mean": [
+          0.43879774922949416,
+          0.29818488865113224,
+          0.2630173621193739
+        ],
+        "undefined": [
+          0,
+          0,
+          0
+        ]
+      },
+      "Frozen": {
+        "mean": [
+          0.11807978308047104,
+          0.0004136923158384872,
+          0.4197152726647841
+        ],
+        "undefined": [
+          0,
+          0,
+          0
+        ]
+      },
+      "WrongBand": {
+        "mean": [
+          0.000011298235201491398,
+          0.0008212955639113379,
+          -0.0012379238509460343
+        ],
+        "undefined": [
+          0,
+          0,
+          0
+        ]
+      },
+      "WrongBandAgreement": {
+        "mean": [
+          0.00038886142692371096,
+          0.0020202669303015304
+        ],
+        "undefined": [
+          0,
+          0
+        ]
+      },
+      "paired": {
+        "mean": [
+          0.04726577689899487,
+          0.1016579337617399
+        ],
+        "undefined": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "Band": {
+        "mean": [
+          0.036013959018268545,
+          0.023691391890560166,
+          -0.004962283666770301
+        ],
+        "undefined": [
+          0,
+          0,
+          0
+        ]
+      },
+      "BandAgreement": {
+        "mean": [
+          0.04380738177623994,
+          0.104046414946069
+        ],
+        "undefined": [
+          0,
+          0
+        ]
+      },
+      "BaseAgreement": {
+        "mean": [
+          0.6270318009556762,
+          0.5026981380787611
+        ],
+        "undefined": [
+          0,
+          0
+        ]
+      },
+      "Energy": {
+        "mean": [
+          0.4279070998503215,
+          0.30664262581855106,
+          0.2654502743311273
+        ],
+        "undefined": [
+          0,
+          0,
+          0
+        ]
+      },
+      "Frozen": {
+        "mean": [
+          0.12101506411291223,
+          0.0005953986612929253,
+          0.4191787180302889
+        ],
+        "undefined": [
+          0,
+          0,
+          0
+        ]
+      },
+      "WrongBand": {
+        "mean": [
+          -0.00044274700664683327,
+          0.0011701045681341566,
+          -0.001473707251031418
+        ],
+        "undefined": [
+          0,
+          0,
+          0
+        ]
+      },
+      "WrongBandAgreement": {
+        "mean": [
+          -0.0011216015818091916,
+          0.003667376452843579
+        ],
+        "undefined": [
+          0,
+          0
+        ]
+      },
+      "paired": {
+        "mean": [
+          0.044928983358048985,
+          0.10037903849322531
+        ],
+        "undefined": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "Band": {
+        "mean": [
+          0.037485343263970704,
+          0.02510972683488815,
+          -0.005433731327875206
+        ],
+        "undefined": [
+          0,
+          0,
+          0
+        ]
+      },
+      "BandAgreement": {
+        "mean": [
+          0.045888779041028185,
+          0.10275201845444057
+        ],
+        "undefined": [
+          0,
+          0
+        ]
+      },
+      "BaseAgreement": {
+        "mean": [
+          0.6223583786455756,
+          0.5041604877245017
+        ],
+        "undefined": [
+          0,
+          0
+        ]
+      },
+      "Energy": {
+        "mean": [
+          0.440277422160496,
+          0.3010637229706761,
+          0.25865885486882784
+        ],
+        "undefined": [
+          0,
+          0,
+          0
+        ]
+      },
+      "Frozen": {
+        "mean": [
+          0.12068385672956959,
+          0.0006449383067261333,
+          0.41564977243381585
+        ],
+        "undefined": [
+          0,
+          0,
+          0
+        ]
+      },
+      "WrongBand": {
+        "mean": [
+          -0.0007742954932078883,
+          0.000723897614869668,
+          -0.001157711159224949
+        ],
+        "undefined": [
+          0,
+          0,
+          0
+        ]
+      },
+      "WrongBandAgreement": {
+        "mean": [
+          -0.001828472565496789,
+          -0.00009620137647819849
+        ],
+        "undefined": [
+          0,
+          0
+        ]
+      },
+      "paired": {
+        "mean": [
+          0.04771725160652494,
+          0.10284821983091874
+        ],
+        "undefined": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "Band": {
+        "mean": [
+          0.03821928612650841,
+          0.024273296039251598,
+          -0.005159512595799114
+        ],
+        "undefined": [
+          0,
+          0,
+          0
+        ]
+      },
+      "BandAgreement": {
+        "mean": [
+          0.046532377656945116,
+          0.10098467622343059
+        ],
+        "undefined": [
+          0,
+          0
+        ]
+      },
+      "BaseAgreement": {
+        "mean": [
+          0.6218083704069861,
+          0.5032624814631738
+        ],
+        "undefined": [
+          0,
+          0
+        ]
+      },
+      "Energy": {
+        "mean": [
+          0.43072832390566085,
+          0.3035302782052812,
+          0.2657413978890579
+        ],
+        "undefined": [
+          0,
+          0,
+          0
+        ]
+      },
+      "Frozen": {
+        "mean": [
+          0.11457538333010232,
+          0.0003782363717390698,
+          0.4231872355880078
+        ],
+        "undefined": [
+          0,
+          0,
+          0
+        ]
+      },
+      "WrongBand": {
+        "mean": [
+          0.0019788899115777657,
+          0.0023171338481593976,
+          -0.001156245250687888
+        ],
+        "undefined": [
+          0,
+          0,
+          0
+        ]
+      },
+      "WrongBandAgreement": {
+        "mean": [
+          0.0029767671774592157,
+          0.011672370305588294
+        ],
+        "undefined": [
+          0,
+          0
+        ]
+      },
+      "paired": {
+        "mean": [
+          0.04355561047948592,
+          0.08931230591784219
+        ],
+        "undefined": [
+          0,
+          0
+        ]
+      }
+    }
+  ],
+  "parent": "d00c1e71bdc1dbbcd173b43f5db4f1820d538c982466410e1d2896eb46d8f831",
+  "route": "PositiveLink",
+  "rows": 531,
+  "seconds": 13.37903086800361
+}

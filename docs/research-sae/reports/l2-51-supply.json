@@ -1,0 +1,124 @@
+{
+  "receipt": "2b136e0c713002fe04e98dcae77b22c613479e53187607080cadf593bba33dcc",
+  "code": {
+    "l2-51-supply.md": "389e2fe64f94708b24c4d0c865f921ac6a255c0b7d811a6a06e814c4f175f0f2",
+    "l2_evidence_supply.py": "950fe3211a71c0d6bbbe5fbd0f0fc9861ad08fd7f2b85a37028a10a6eb7d67b2",
+    "l2_fiqa.py": "79b65fac100423d95b320ad5c7d7f551e0d545f919f0a2c39121138a2204d2f4",
+    "l2_fiqa_run.py": "dd99f010d970d1477bc60b53d9c8f401673772cf723d15b2f6c2ea51e39037bd",
+    "test_l2_evidence_supply.py": "bf62ce02734853edd3b270d1be70ccf0925a2ffc33a4c823dd5d2dbeb6e168aa",
+    "test_l2_fiqa.py": "244449b4625c51c31a9d05a81c164182fa373f42a338221c731675f052e5496a"
+  },
+  "deps": {
+    "l11_metrics": "fba2344da5eb0f88512b04d0932e48b5dfb9a79d961b01936c2a7a2fde1829a8",
+    "l12_witness": "f8a11a88e8a724cac42a903f41eb46deca6bdf631032b0e2f6f1fbb51601cd8c",
+    "l13_data": "0b9febc623f2a10ce04b0cf90834efc6fe4b49e4d21377b1abf7fb6c5963b9af",
+    "l1_encode": "3017e96ead32cb7fc6befcd16b90f9f9b24730f3f43b38ad44bc3923a67e128b"
+  },
+  "documents": "16a008e102028b2cd04872dc24bfc60e0f2f9e508a563748020df81499a5b961",
+  "domains": {
+    "fever": {
+      "components": 1901,
+      "exact": 4095,
+      "largest": 28,
+      "multiple": 1015,
+      "normalized": 4095,
+      "positive_texts": 3590,
+      "repeated": {
+        "components": 1004,
+        "distinct_links": 3608,
+        "texts": 1282
+      },
+      "rows": 4096,
+      "sole": {
+        "components": 755,
+        "distinct_links": 2070,
+        "texts": 800
+      }
+    },
+    "hotpotqa": {
+      "components": 3788,
+      "exact": 4050,
+      "largest": 6,
+      "multiple": 4096,
+      "normalized": 4050,
+      "positive_texts": 8199,
+      "repeated": {
+        "components": 262,
+        "distinct_links": 651,
+        "texts": 314
+      },
+      "rows": 4096,
+      "sole": {
+        "components": 0,
+        "distinct_links": 0,
+        "texts": 0
+      }
+    },
+    "nq": {
+      "components": 3855,
+      "exact": 2866,
+      "largest": 7,
+      "multiple": 1345,
+      "normalized": 2866,
+      "positive_texts": 7098,
+      "repeated": {
+        "components": 196,
+        "distinct_links": 471,
+        "texts": 216
+      },
+      "rows": 4096,
+      "sole": {
+        "components": 98,
+        "distinct_links": 216,
+        "texts": 98
+      }
+    }
+  },
+  "lock": "94ec2d1c4dcc715ed19826eaa59b32121b4b1f9a213bfbc0cd7157793090cd6d",
+  "overall": {
+    "components": 9544,
+    "largest": 28,
+    "multiple": 6456,
+    "positive_texts": 18887,
+    "repeated": {
+      "components": 1462,
+      "distinct_links": 4730,
+      "texts": 1812
+    },
+    "rows": 12288,
+    "sole": {
+      "components": 853,
+      "distinct_links": 2286,
+      "texts": 898
+    }
+  },
+  "public": {
+    "fever": [
+      109735,
+      "781faa9b2e8681321d5fef34e439c97fc2c71038357f973824bae3ba7cd7bc06"
+    ],
+    "hotpotqa": [
+      83982,
+      "9907d25bfbd2dd5fbdb759116ebebd6f28794b61acb0d51f441710cb0d74fbe6"
+    ],
+    "nq": [
+      114030,
+      "5ea1af12026243478627108a6644c1a50a5ca2d4bede3c27f3a4413a4f3e36bc"
+    ]
+  },
+  "run": "e5101",
+  "seconds": 1.7090388569631614,
+  "seed": 23901,
+  "stage": "L2.51-evidence-supply",
+  "summary": {
+    "cross_domain": 0,
+    "cross_rows": 0,
+    "pilot": true,
+    "rows": 12288
+  },
+  "training": {
+    "labels": "ec681fe479c4f551445bd26d5474d3c0404406df0c0ccfdf47f1579cca1fb0c1",
+    "queries": "bd20960ea03f8f7121ba836dd226a405d32d78254c5e0551688dbe448049f0b4",
+    "selection": "f445a4746edb117decbf39be921436589008f6b30a4fca916796576d3bf33372"
+  }
+}

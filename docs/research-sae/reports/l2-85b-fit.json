@@ -1,0 +1,202 @@
+{
+  "receipt": "0a21df1ad06d10df8a72397f08fab44c06c13f1f4cff9d13829e54c7cb86073a",
+  "anchor": "8a9a7bc1b47e838be8799c6eb83806b82cb222e6dae0aecb5beab8b4f35d7da2",
+  "code": {
+    "l2-73-depth.md": "6436dcb4a7fa377bd0d6357fc3854d6959c804a4726fc9105a8bc320fb0a0474",
+    "l2-74-shape.md": "a76a6f39c63b44a4f50dad5b20924c59344919684551189848d061a9cc42b338",
+    "l2-75-fit.md": "c31894674f505063034e89745f2a44e9c4cb67b6fe0c8f56f167ce1aa3f44c6b",
+    "l2-75-matched.md": "b47f1fe889289d0b76222c3a27af6106c0b17fa0d352433e54d0df12e27db285",
+    "l2-75-projection.md": "d217dd2135a77bef203289cbe760d631bad89b0474ec9b955c9e1e4e57266dfd",
+    "l2-77-budget.md": "7cc85700a508358bd531d8af1121ddbff77d59abc3baaa14a801a21c0c53d3d0",
+    "l2-77-refit.md": "03fd00004b7e240eea36fb90850c275169d14fb1bae031ec316f2de8ef069ddc",
+    "l2-79-reduce.md": "e502a29105d805fa85c5fc6d72b4971f229f65fe8e4b7788a914a79502a31e3a",
+    "l2-82-box.md": "b2c05717894f652afbe740c69d605a7dcd67f5e077b39b24d4f0f421c40f2dcf",
+    "l2-82-ray.md": "ace20f847437c2ab1007ba3190c92a97c35ebcf96b1416940282a0a5c8f3ac78",
+    "l2-83-frontier.md": "1ddca5532191adb63d97cb19f6cb33a255f320931fb9842a1fe16187421b95db",
+    "l2-84-mine.md": "25e2a582a78390419790f8f9270b303315a66184d8d745ce259ca3239e07079c",
+    "l2-85-band.md": "d8925f30bebdbbacaf865450f2a86ac0f9e24a9799a73e1954acbdead65bee10",
+    "l2_answer_metrics.py": "12ea64a49a18375f190a4631f37a0da3b5d786483ef55d800fcb8c43d7cbce69",
+    "l2_answer_prior.py": "0fd45434acccdc7d492422b2e8db54146cc24e332f408fdb8fb820004f1d4496",
+    "l2_antique.py": "070801891759b9c2d2b89c9f17c001bf3de089e0cbd98dd14dba962503059e0d",
+    "l2_antique_encode.py": "d2ce8d54548ec3c06692140c50ac97ad2ca193efe7ddb733427ee0e91670508e",
+    "l2_bn_supply.py": "2815c0b352cba3a0829678fa44b08d4d58466f81520de7547666580b1f6c888d",
+    "l2_depth_extract.py": "a3fd5834c965d9a622de3a6cb3d151cae3e53f171844982430db8d63692a4fd2",
+    "l2_depth_kd.py": "d2a6972261646fa410a2f8f20aa2013c8938b9b168e750778f29b1808111e699",
+    "l2_depth_student.py": "71e7c8457b6220ba1a098d7ecde4caa7d32e63808c43692d0073a23645541312",
+    "l2_evidence_supply.py": "950fe3211a71c0d6bbbe5fbd0f0fc9861ad08fd7f2b85a37028a10a6eb7d67b2",
+    "l2_fiqa.py": "79b65fac100423d95b320ad5c7d7f551e0d545f919f0a2c39121138a2204d2f4",
+    "l2_fiqa_run.py": "dd99f010d970d1477bc60b53d9c8f401673772cf723d15b2f6c2ea51e39037bd",
+    "l2_guard.py": "4eb05cdde88dab414a04ef9aaead1b093dc0466bcd1f570a81f3d54788248aac",
+    "l2_guard_eval.py": "460455efa2d74aaceab86de5c97379d2fffed78521404d8ffc71af40ee01d424",
+    "l2_metrics.py": "84e5202420190caecdc3b4ae8f041650a7b8ba92299bec4e6dc3ddb757e3c611",
+    "l2_projection.py": "512e3a45a3be38786f1ad132c462b3dd31efc4db8a955f3151b7636858abbbe3",
+    "l2_projection_band.py": "97230b39d46582c7121ea467c67c62f941ce29dba019e2998a257c7241b63100",
+    "l2_projection_band_eval.py": "e8f530f5d997c42d1a94aee29aea802f01e0fa52daa8f49fca5211b459457435",
+    "l2_projection_bounds.py": "37b55a6c5c19b9a421ad1603312aadb91b26e90e5758c869b27ba7a2700c99bf",
+    "l2_projection_box.py": "574d5ea1f18a1cfd2dd41dcb1b5f074fae9c11dbac67ff078f7d028b870ccfa0",
+    "l2_projection_budget.py": "63a9b24b50e740d736492110dc45efd9a46a15d7552e2261f24350a11d2a1cb6",
+    "l2_projection_eval.py": "db166b692363f4c7fe890461d686bb729195d4ac8616809621bce62af8f78ec5",
+    "l2_projection_exposure.py": "2054a1b1aaaa9a570100773795bd21d969a93f0e33e24571703a3b1acb499448",
+    "l2_projection_fit.py": "b8b686a8a932accf0487ba827ec1fecaf54c46c220c31cd85f02fcc85f571d0a",
+    "l2_projection_frontier.py": "f93892fdc0ca812b89e3af46b8823c4ee8a24d5677151e57911fb62ca93a5b19",
+    "l2_projection_match.py": "65747ababff34b6a4736d49c9575b8d743ce712695fef97e8e0d1ee5f44cb7f9",
+    "l2_projection_mine.py": "1032dad03def03b2eb1ca6269648fb84152cff28d0b0f491bc4d959a01457f0c",
+    "l2_projection_probe.py": "30a583516a46aef54ef85f827dc33475571123202ab0820d407b60a008db2776",
+    "l2_projection_ray.py": "7458dc5949ad8322aacb5aa50b71dc295a9dea254e7f7ec628f24f8ff1878e33",
+    "l2_projection_reduce.py": "a165801fabfcc01afee51af9198fa770e777b8a9ef6ffc4cd6e4e16fd86aef1f",
+    "l2_projection_refit.py": "14393e770b8cff25ad65a035c907008a1cdec1bbec935c12752ed4ed270f7294",
+    "l2_projection_save.py": "96bad7cc59c5581d39e7a19496d7488b085839d1c0a5509d7d61d7a6753d3248",
+    "l2_projection_slate.py": "fafa92ff0e4767674747eccd95cbad5d75eafc1226314863bd2996e075b6db68",
+    "l2_projection_slots.py": "aa408b1b82330c91997818bb693e0b6b93791894210fcc36c212c78bdd56bfe6",
+    "l2_projection_teacher.py": "38a02929ce0f2ab0c68e264ab2fea75d17da7683d0c93d4e75d36906637ff06f",
+    "l2_projection_trace.py": "13170d5718016aba57f6307ad6c6bc5b2885ac55aaebe0266379afff41700e89",
+    "l2_screen.py": "c209345083e3049ba2d85485b1f0030b28fe9a38b567c7b507c36db746a2ae87",
+    "l2_shape.py": "fa47bed9b15c4c1fb235e3e8620ddfddc70b0efbaac883c3caba692b66b4f687",
+    "l2_shape_eval.py": "b58aca31bbe0d6ac5207d5c5cebddcc8ec87c4525d615d41d4c97d55c1cf664d",
+    "l2_shape_fit.py": "b21cd3cfacc53dd0e1f44d33f60e58f7e08218f0ac8abc39e920ec0e44a51ada",
+    "l2_sw_encode.py": "771662aa7018cdb4eab238d9cdcf1bd3d4404ef4f4fd6d27fb06adac9ecc2c27",
+    "l2_sw_supply.py": "4afa03b335320b709336aaef59d947dc380e5e9c8984aa972c91f69ff208efda",
+    "l2_teacher_dense.py": "43dba5f0f9846984b7844a8fb6eecb9ef8340e16b77b865804551a4f18bab9e6",
+    "l2_teacher_panel.py": "dba281ddaa7347c79a351e119d6785b623fa5effc8eb5930f6e3878105021f9a",
+    "test_l2_depth_kd.py": "79775b5bf93ebe56bc6009276c1b3630af63d7a05b8c94baecd9fb4e02894d5d",
+    "test_l2_projection.py": "dd53f0b20903dae3d6b1f902da95656f20f208dd027944ae8bc94c0acff8309f",
+    "test_l2_projection_band.py": "38ebcd4bf712f8535230f1b6ae62440c18280ed9389406debac51f3ca19d8590",
+    "test_l2_projection_box.py": "cbb834c28f106a7caf3b1b2e57a25e0ad8a46aca3e864fe7072f64a120e32756",
+    "test_l2_projection_budget.py": "b4e3d29cd283d6f4fa6d77ac25f750d6de3fd71fe23d8e9466298aff8f18b55f",
+    "test_l2_projection_eval.py": "e7d590a76a18769bff5ac8af219a99d57bdee22f22a5b7535177ab053ee66418",
+    "test_l2_projection_match.py": "d9bb7323f65f46cfc894db026e68f3ab156edfd603854e1221871c1ea6b94411",
+    "test_l2_projection_mine.py": "ba3709dccd844243410013045bdffb3571da00d74569a6d1f1392ce44d83a45e",
+    "test_l2_projection_ray.py": "241c6de2f1d7ea6e1c2f1552a1c4a9cb33ef187ea58f2928b201abe30fd13a59",
+    "test_l2_projection_reduce.py": "f1d5ec9220fd30dd177080a2c9c6183fcf5ca5d5c791e3043e8f85aa6550dfc1",
+    "test_l2_projection_refit.py": "6f451e76f1bdeda35bc6b4004dca043c497c4df9d9d8b5b081916ad9d4c7b87f",
+    "test_l2_projection_slots.py": "54c4a1a815770c9288bc074fd4d9466a61ee25abf43f527e8c4ea44bf8cb5954",
+    "test_l2_projection_teacher.py": "c6a70ea291b51b9d41c0338d4172ac26be69424a5c0fb8a243f2dcb7d9f66572",
+    "test_l2_projection_trace.py": "46f47aaa0f62d86c58f2b9fa6388300718650ffa1e1ccaa6570f25d7dcac1bc0",
+    "test_l2_shape.py": "852039caf7537d139392b64bf2c592bf95f21f76b6683de2b587897afb1eab49"
+  },
+  "deps": {
+    "l11_metrics": "fba2344da5eb0f88512b04d0932e48b5dfb9a79d961b01936c2a7a2fde1829a8",
+    "l12_witness": "f8a11a88e8a724cac42a903f41eb46deca6bdf631032b0e2f6f1fbb51601cd8c",
+    "l13_data": "0b9febc623f2a10ce04b0cf90834efc6fe4b49e4d21377b1abf7fb6c5963b9af",
+    "l1_encode": "3017e96ead32cb7fc6befcd16b90f9f9b24730f3f43b38ad44bc3923a67e128b"
+  },
+  "files": {
+    "matrices.npz": "0620821805ac9cec2513b5b895b82a2b1d084d1bf69c9aa2d2e586fb3210307a"
+  },
+  "fits": [
+    {
+      "Band": {
+        "alignment": 0.0543254046803725,
+        "gap": 0.0007351012110274591,
+        "human": -0.009512674852625913,
+        "norm": 0.24995262313470543,
+        "pre_human": -0.009512674852625913,
+        "retained": 1.0,
+        "steps": 32
+      },
+      "WrongBand": {
+        "alignment": -0.01409957487709168,
+        "gap": 0.00040926572009592193,
+        "human": -0.023715989585605557,
+        "norm": 0.2499888428132475,
+        "pre_human": -0.023715989585605557,
+        "retained": 1.0,
+        "steps": 32
+      }
+    },
+    {
+      "Band": {
+        "alignment": 0.059680456832776674,
+        "gap": 0.0007105025493326948,
+        "human": -0.011871150917091788,
+        "norm": 0.24996591790956948,
+        "pre_human": -0.011871150917091788,
+        "retained": 1.0,
+        "steps": 32
+      },
+      "WrongBand": {
+        "alignment": -0.00040533005183318593,
+        "gap": 0.00038872878160949476,
+        "human": -0.02219852628351604,
+        "norm": 0.24998740058894703,
+        "pre_human": -0.02219852628351604,
+        "retained": 1.0,
+        "steps": 32
+      }
+    },
+    {
+      "Band": {
+        "alignment": 0.05474306724205835,
+        "gap": 0.0007208370231601228,
+        "human": -0.010104746838164369,
+        "norm": 0.2499704831230452,
+        "pre_human": -0.010104746838164369,
+        "retained": 1.0,
+        "steps": 32
+      },
+      "WrongBand": {
+        "alignment": -0.0007463496895441235,
+        "gap": 0.00023980624536945223,
+        "human": -0.01977839628437389,
+        "norm": 0.24998599264334795,
+        "pre_human": -0.01977839628437389,
+        "retained": 1.0,
+        "steps": 32
+      }
+    },
+    {
+      "Band": {
+        "alignment": 0.05716133877098373,
+        "gap": 0.0007807902213181937,
+        "human": -0.011139120691612603,
+        "norm": 0.24997905151935895,
+        "pre_human": -0.011139120691612603,
+        "retained": 1.0,
+        "steps": 32
+      },
+      "WrongBand": {
+        "alignment": -0.0012081090375631875,
+        "gap": 0.0003936813583418122,
+        "human": -0.021013860466689627,
+        "norm": 0.24998060647483888,
+        "pre_human": -0.021013860466689627,
+        "retained": 1.0,
+        "steps": 32
+      }
+    },
+    {
+      "Band": {
+        "alignment": 0.05733306956996076,
+        "gap": 0.0007271552178854774,
+        "human": -0.012320016972834413,
+        "norm": 0.24996991062398974,
+        "pre_human": -0.012320016972834413,
+        "retained": 1.0,
+        "steps": 32
+      },
+      "WrongBand": {
+        "alignment": 0.003139778509049229,
+        "gap": 0.00039675419897165114,
+        "human": -0.022337137563120557,
+        "norm": 0.2499881725042491,
+        "pre_human": -0.022337137563120557,
+        "retained": 1.0,
+        "steps": 32
+      }
+    }
+  ],
+  "lock": "6c481872fb34260bfed12dae9933fecc2b2e771e94b52c9769cf515c157dbc65",
+  "model_seed": 27501,
+  "parent": "b3b8a90897269a5f47203282c76d50d6ff6ae3fc38716a53c7597bb3b97f0219",
+  "run": "w8504",
+  "seconds": 20.373088711989112,
+  "seed": 23901,
+  "stage": "L2.85b-Band-fit",
+  "summary": {
+    "fits": 10,
+    "peak": 207887872,
+    "peak_kib": 2614320,
+    "ready": true
+  },
+  "torch": "2.9.1+cu128"
+}

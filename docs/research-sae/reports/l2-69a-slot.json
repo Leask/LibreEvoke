@@ -1,0 +1,135 @@
+{
+  "receipt": "8718d7d34048a01cd6ed6f25db4a0eeb7c8e50f199ac80f1cceb123fa18174f8",
+  "arms": {
+    "Cut": {
+      "ndcg": 0.3950675684590545,
+      "recall": 0.5779207738426129
+    },
+    "Oracle": {
+      "accepted": 113,
+      "benefit": 271,
+      "effective": 47.13418221965572,
+      "flat": 1618,
+      "flipped": 1906,
+      "harm": 17,
+      "isolated": 0.0016648092823545433,
+      "keys": 103,
+      "ndcg": 0.39673237774140896,
+      "preferred": 70150,
+      "proposed": 113,
+      "recall": 0.5779207738426129,
+      "selected_losses": 0,
+      "selected_sum": 2.4222975058258602,
+      "selected_wins": 113,
+      "spill_losses": 0,
+      "spill_sum": 0,
+      "spill_wins": 0,
+      "wrong_or_tied": 28122
+    },
+    "Permuted": {
+      "accepted": 147,
+      "benefit": 403,
+      "effective": 59.54706911327291,
+      "flat": 1623,
+      "flipped": 2052,
+      "harm": 26,
+      "isolated": 0.002279003203165871,
+      "keys": 131,
+      "ndcg": 0.39502495203022747,
+      "preferred": 72770,
+      "proposed": 147,
+      "recall": 0.5779207738426129,
+      "selected_losses": 44,
+      "selected_sum": -0.06909144590696946,
+      "selected_wins": 42,
+      "spill_losses": 0,
+      "spill_sum": 0.007084541963736091,
+      "spill_wins": 1,
+      "wrong_or_tied": 39797
+    }
+  },
+  "audit": {
+    "actions": 64,
+    "questions": 32
+  },
+  "code": {
+    "l2-68a-credit.md": "b1ad9c34c940b2d4b718fccae893ecb7161b0c6d4e9236a8214e4106e3305a62",
+    "l2-69a-slot.md": "b73bf488c572672145e1132bc0c9a29229691678cb942d5cc25d360018bb176c",
+    "l2_fiqa.py": "79b65fac100423d95b320ad5c7d7f551e0d545f919f0a2c39121138a2204d2f4",
+    "l2_fiqa_run.py": "dd99f010d970d1477bc60b53d9c8f401673772cf723d15b2f6c2ea51e39037bd",
+    "l2_rank_credit.py": "71b9f34df8e9a9860cb8fc9fe93482644cb747a75422f4a9b4de27fc75382860",
+    "l2_rank_credit_run.py": "5fc1fb6c731fc20a1cff2b5373cf2d543a89c1017240b38d94417d7340adba9b",
+    "l2_slot_swap.py": "01a4dd7198ff1f9493fa5b6f649b88cb2e77bce664f0fe9001d03fe56730d58a",
+    "l2_slot_swap_run.py": "4f84d3dcd37904e855aabf4993efdb665e30960807bb427740fc72bcd90d12b2",
+    "l2_tile_audit.py": "5f6edddb7722e8ddb9881369063848c92bbafc8969cc0782facd80e10ff8bdc2",
+    "test_l2_rank_credit.py": "28cf667fb7fc64edb8419a97d1fe2850f17721ea5b34953ad597326435c065c6",
+    "test_l2_slot_swap.py": "2391aa7715f0473af0776b215c135a3140d1604b0b04fc7ed52715e5f6da4272"
+  },
+  "data": "12164e1393e8388ff67f03f1355b62f7c201d9b18d3cd37469e48f847bc429d2",
+  "documents": 403666,
+  "judgments": 16263,
+  "lexical": 12035303,
+  "lock": "0796dbd1d020f1484ce7940c8365ad3ae7a4db1c5e98dd9250e0e384b779c83f",
+  "mean_visits": 1884816.428178694,
+  "p95": 2553714,
+  "paired": {
+    "Cut": {
+      "ndcg": {
+        "ci": [
+          0.001226236256901248,
+          0.002145027858291322
+        ],
+        "losses": 0,
+        "mean": 0.0016648092823545433,
+        "wins": 113
+      },
+      "recall": {
+        "ci": [
+          0,
+          0
+        ],
+        "losses": 0,
+        "mean": 0,
+        "wins": 0
+      }
+    },
+    "Permuted": {
+      "ndcg": {
+        "ci": [
+          0.0011207835608568449,
+          0.00234946109468492
+        ],
+        "losses": 10,
+        "mean": 0.001707425711181508,
+        "wins": 114
+      },
+      "recall": {
+        "ci": [
+          0,
+          0
+        ],
+        "losses": 0,
+        "mean": 0,
+        "wins": 0
+      }
+    }
+  },
+  "parent": "8e5cfb351cdb4c7ee756fe35d0dc1e3ea6f793b5a1609a234d823f2457ea2409",
+  "payload": "bfd62ea56d93eb8b00e3641153bdc53f9694c4dab59744726535c171b88ab5aa",
+  "peak_kib": 3871760,
+  "questions": 1455,
+  "run": "k6901",
+  "seconds": 81.99032164900564,
+  "seed": 26901,
+  "semantic": 38702426,
+  "source": "fca32af4f00dc1c0326ba07e8cb54b64c0ecf9aacc469ea7c1ea4037b03c9b31",
+  "stage": "L2.69a-judged-slots",
+  "summary": {
+    "advance": false,
+    "control": false,
+    "improvement": false,
+    "recall": true,
+    "retained": true,
+    "supply": false
+  }
+}

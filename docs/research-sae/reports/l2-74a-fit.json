@@ -1,0 +1,299 @@
+{
+  "receipt": "7db539c547826bfe9ba35d11d3defc1aea61fbf192adfb64351afa0f7716a35b",
+  "code": {
+    "l2-73-depth.md": "6436dcb4a7fa377bd0d6357fc3854d6959c804a4726fc9105a8bc320fb0a0474",
+    "l2-74-shape.md": "a76a6f39c63b44a4f50dad5b20924c59344919684551189848d061a9cc42b338",
+    "l2_answer_metrics.py": "12ea64a49a18375f190a4631f37a0da3b5d786483ef55d800fcb8c43d7cbce69",
+    "l2_answer_prior.py": "0fd45434acccdc7d492422b2e8db54146cc24e332f408fdb8fb820004f1d4496",
+    "l2_antique.py": "070801891759b9c2d2b89c9f17c001bf3de089e0cbd98dd14dba962503059e0d",
+    "l2_antique_encode.py": "d2ce8d54548ec3c06692140c50ac97ad2ca193efe7ddb733427ee0e91670508e",
+    "l2_bn_supply.py": "2815c0b352cba3a0829678fa44b08d4d58466f81520de7547666580b1f6c888d",
+    "l2_depth_extract.py": "a3fd5834c965d9a622de3a6cb3d151cae3e53f171844982430db8d63692a4fd2",
+    "l2_depth_kd.py": "d2a6972261646fa410a2f8f20aa2013c8938b9b168e750778f29b1808111e699",
+    "l2_depth_student.py": "71e7c8457b6220ba1a098d7ecde4caa7d32e63808c43692d0073a23645541312",
+    "l2_evidence_supply.py": "950fe3211a71c0d6bbbe5fbd0f0fc9861ad08fd7f2b85a37028a10a6eb7d67b2",
+    "l2_fiqa.py": "79b65fac100423d95b320ad5c7d7f551e0d545f919f0a2c39121138a2204d2f4",
+    "l2_fiqa_run.py": "dd99f010d970d1477bc60b53d9c8f401673772cf723d15b2f6c2ea51e39037bd",
+    "l2_guard.py": "4eb05cdde88dab414a04ef9aaead1b093dc0466bcd1f570a81f3d54788248aac",
+    "l2_guard_eval.py": "460455efa2d74aaceab86de5c97379d2fffed78521404d8ffc71af40ee01d424",
+    "l2_metrics.py": "84e5202420190caecdc3b4ae8f041650a7b8ba92299bec4e6dc3ddb757e3c611",
+    "l2_screen.py": "c209345083e3049ba2d85485b1f0030b28fe9a38b567c7b507c36db746a2ae87",
+    "l2_shape.py": "fa47bed9b15c4c1fb235e3e8620ddfddc70b0efbaac883c3caba692b66b4f687",
+    "l2_shape_eval.py": "b58aca31bbe0d6ac5207d5c5cebddcc8ec87c4525d615d41d4c97d55c1cf664d",
+    "l2_shape_fit.py": "b21cd3cfacc53dd0e1f44d33f60e58f7e08218f0ac8abc39e920ec0e44a51ada",
+    "l2_sw_encode.py": "771662aa7018cdb4eab238d9cdcf1bd3d4404ef4f4fd6d27fb06adac9ecc2c27",
+    "l2_sw_supply.py": "4afa03b335320b709336aaef59d947dc380e5e9c8984aa972c91f69ff208efda",
+    "l2_teacher_panel.py": "dba281ddaa7347c79a351e119d6785b623fa5effc8eb5930f6e3878105021f9a",
+    "test_l2_depth_kd.py": "79775b5bf93ebe56bc6009276c1b3630af63d7a05b8c94baecd9fb4e02894d5d",
+    "test_l2_shape.py": "852039caf7537d139392b64bf2c592bf95f21f76b6683de2b587897afb1eab49"
+  },
+  "deps": {
+    "l11_metrics": "fba2344da5eb0f88512b04d0932e48b5dfb9a79d961b01936c2a7a2fde1829a8",
+    "l12_witness": "f8a11a88e8a724cac42a903f41eb46deca6bdf631032b0e2f6f1fbb51601cd8c",
+    "l13_data": "0b9febc623f2a10ce04b0cf90834efc6fe4b49e4d21377b1abf7fb6c5963b9af",
+    "l1_encode": "3017e96ead32cb7fc6befcd16b90f9f9b24730f3f43b38ad44bc3923a67e128b"
+  },
+  "files": {
+    "weights.npz": "a57d1239d244745fbbc15dad99c5e20fc5ed3ad89a298dc6f5834037c5ad7d64"
+  },
+  "folds": [
+    {
+      "arms": {
+        "Center": {
+          "human_delta": 2.120525977034049e-13,
+          "kkt": 6.063080480950498e-7,
+          "norm": 0.12815132385930306,
+          "objective": 1.1054291023921405,
+          "shape_delta": -0.006901351254715249,
+          "steps": 8
+        },
+        "Free": {
+          "human_delta": 0.0002644681323906717,
+          "kkt": 2.8767279884715886e-7,
+          "norm": 0.07236817220641238,
+          "objective": 0.9364137205842199,
+          "shape_delta": -0.005796314238484479,
+          "steps": 6
+        },
+        "Human": {
+          "human_delta": -0.0002583043333870272,
+          "kkt": 9.212322219143826e-7,
+          "norm": 0.015899870486056684,
+          "objective": 0.4069694392197854,
+          "shape_delta": 0.0005081075106257993,
+          "steps": 4
+        },
+        "Shape": {
+          "human_delta": 4.335420911161236e-14,
+          "kkt": 2.0949176493975703e-7,
+          "norm": 0.07039972202646458,
+          "objective": 0.9365452957977223,
+          "shape_delta": -0.005259755149088163,
+          "steps": 6
+        },
+        "Wrong": {
+          "human_delta": 8.881784197001252e-16,
+          "kkt": 3.5402874131571216e-9,
+          "norm": 0.025239897076892778,
+          "objective": 1.4368418507143728,
+          "shape_delta": -0.00003576751410871992,
+          "steps": 4
+        }
+      },
+      "bank": 2830,
+      "held": 107,
+      "pairs": 4038,
+      "train": 424
+    },
+    {
+      "arms": {
+        "Center": {
+          "human_delta": -0.00002122695413653286,
+          "kkt": 8.369185546680519e-7,
+          "norm": 0.1323675755294057,
+          "objective": 1.094877991835621,
+          "shape_delta": -0.007879980628639704,
+          "steps": 7
+        },
+        "Free": {
+          "human_delta": 0.00010264241724361467,
+          "kkt": 4.4110708884378615e-7,
+          "norm": 0.07438113712662325,
+          "objective": 0.9493187323922422,
+          "shape_delta": -0.006013255032541243,
+          "steps": 6
+        },
+        "Human": {
+          "human_delta": -0.00035690826670298215,
+          "kkt": 2.284815324280305e-8,
+          "norm": 0.018767454423250028,
+          "objective": 0.4046488150793997,
+          "shape_delta": 0.0003746960152826162,
+          "steps": 4
+        },
+        "Shape": {
+          "human_delta": 9.720002580593246e-14,
+          "kkt": 1.648581724754107e-7,
+          "norm": 0.07389005738014158,
+          "objective": 0.9493343084063566,
+          "shape_delta": -0.005858630110975982,
+          "steps": 6
+        },
+        "Wrong": {
+          "human_delta": -0.0003617171734299207,
+          "kkt": 6.475759926744042e-7,
+          "norm": 0.025180718324147373,
+          "objective": 1.418203664686429,
+          "shape_delta": -0.000683574810151244,
+          "steps": 4
+        }
+      },
+      "bank": 2815,
+      "held": 106,
+      "pairs": 4070,
+      "train": 425
+    },
+    {
+      "arms": {
+        "Center": {
+          "human_delta": 1.1712852909795402e-14,
+          "kkt": 9.526566226261859e-8,
+          "norm": 0.12192788747664397,
+          "objective": 1.0700272376315398,
+          "shape_delta": -0.006461358203918799,
+          "steps": 9
+        },
+        "Free": {
+          "human_delta": 0.0003359501862022496,
+          "kkt": 3.0473307265186303e-7,
+          "norm": 0.07166138877625555,
+          "objective": 0.9384925043576041,
+          "shape_delta": -0.005806555251575252,
+          "steps": 6
+        },
+        "Human": {
+          "human_delta": -0.00008063281648840182,
+          "kkt": 3.4375914078579814e-7,
+          "norm": 0.008942563442265421,
+          "objective": 0.39252212242802914,
+          "shape_delta": 0.000375653054331071,
+          "steps": 4
+        },
+        "Shape": {
+          "human_delta": 1.887379141862766e-15,
+          "kkt": 3.937383252271588e-8,
+          "norm": 0.0636757991782915,
+          "objective": 0.9390629977329584,
+          "shape_delta": -0.004359738069846797,
+          "steps": 8
+        },
+        "Wrong": {
+          "human_delta": -0.000027209413354545298,
+          "kkt": 7.533081657425869e-9,
+          "norm": 0.027956641761088665,
+          "objective": 1.413968098172321,
+          "shape_delta": 0.0003624731545772697,
+          "steps": 4
+        }
+      },
+      "bank": 2781,
+      "held": 106,
+      "pairs": 4032,
+      "train": 425
+    },
+    {
+      "arms": {
+        "Center": {
+          "human_delta": 2.1055379662016094e-13,
+          "kkt": 3.843879445972448e-7,
+          "norm": 0.13096275367204305,
+          "objective": 1.0421320513275754,
+          "shape_delta": -0.008272135355652188,
+          "steps": 8
+        },
+        "Free": {
+          "human_delta": 0.000027813741871163256,
+          "kkt": 4.588862286509575e-7,
+          "norm": 0.07684918849628584,
+          "objective": 0.9084550601029948,
+          "shape_delta": -0.006392071326290272,
+          "steps": 6
+        },
+        "Human": {
+          "human_delta": -0.000301637324100823,
+          "kkt": 1.7747572387181527e-8,
+          "norm": 0.01719855189441569,
+          "objective": 0.3521390351401092,
+          "shape_delta": 0.0001685031998502895,
+          "steps": 5
+        },
+        "Shape": {
+          "human_delta": 9.681699886243678e-13,
+          "kkt": 6.113365733874729e-7,
+          "norm": 0.07663200046233405,
+          "objective": 0.90845656930908,
+          "shape_delta": -0.006346081240462875,
+          "steps": 6
+        },
+        "Wrong": {
+          "human_delta": -0.0005637452353206562,
+          "kkt": 7.962171067683874e-9,
+          "norm": 0.04195787757396303,
+          "objective": 1.3815710690135166,
+          "shape_delta": -0.00041080078884381255,
+          "steps": 4
+        }
+      },
+      "bank": 2856,
+      "held": 106,
+      "pairs": 4220,
+      "train": 425
+    },
+    {
+      "arms": {
+        "Center": {
+          "human_delta": -0.0006824133383752651,
+          "kkt": 5.274099874476236e-7,
+          "norm": 0.14110586359540306,
+          "objective": 1.0567325538662327,
+          "shape_delta": -0.009308765215945813,
+          "steps": 8
+        },
+        "Free": {
+          "human_delta": -0.0002177219649264761,
+          "kkt": 3.8519958982984006e-7,
+          "norm": 0.0799501465841397,
+          "objective": 0.9311036286580564,
+          "shape_delta": -0.006638887525767356,
+          "steps": 6
+        },
+        "Human": {
+          "human_delta": -0.00022694035096715304,
+          "kkt": 4.2233074497790615e-7,
+          "norm": 0.014989006867221467,
+          "objective": 0.3808098294336145,
+          "shape_delta": -0.0001516876357229302,
+          "steps": 4
+        },
+        "Shape": {
+          "human_delta": -0.0002177219649264761,
+          "kkt": 3.8519958982984006e-7,
+          "norm": 0.0799501465841397,
+          "objective": 0.9311036286580564,
+          "shape_delta": -0.006638887525767356,
+          "steps": 6
+        },
+        "Wrong": {
+          "human_delta": -0.0004504986195148497,
+          "kkt": 1.853374714459948e-7,
+          "norm": 0.06210912413519536,
+          "objective": 1.42977873364309,
+          "shape_delta": -0.0016785375816857906,
+          "steps": 4
+        }
+      },
+      "bank": 2838,
+      "held": 106,
+      "pairs": 4092,
+      "train": 425
+    }
+  ],
+  "lock": "a3fc4def5cfaf27d05870e5aa01078125d0953f49e3e54be84c68cc1d86ebb96",
+  "parent": "6fac009e0aabed7267e177165b39fe09768e0c895fd8c07151552ce50e94ea03",
+  "peak_kib": 512476,
+  "run": "a7401",
+  "seconds": 9.55936329299584,
+  "seed": 23901,
+  "stage": "L2.74a-angular-training",
+  "summary": {
+    "groups": 243,
+    "held": [
+      107,
+      106,
+      106,
+      106,
+      106
+    ],
+    "largest": 58
+  }
+}

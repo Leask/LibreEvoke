@@ -1,0 +1,115 @@
+{
+  "receipt": "d5191b12e21a1aed64a007cc96e81561f412753fb5697eacd56aa7e32fbeb089",
+  "checks": {
+    "replay": true
+  },
+  "code": {
+    "l2-16a-gap.md": "710994495fec8eb5a0c61d0da95d78afb44b8ade03de884a88d9b60b807cd799",
+    "l2-19a-allocate.md": "2167a8e69afca03ef29064b774533c72931684d9ec6ecf1bf1226923647e30db",
+    "l2-3a-angle.md": "f001c90657448493b279e504f7beb81a0a5e9d3ab74009fdf847549cac81e5e5",
+    "l2-3b-exposure.md": "84780af2d37055c3566dd88ac38cf21a01ccf092929f386916b64f9184467866",
+    "l2_allocate.py": "b4cf7ca2687c3a8c4dcf33f9a3d7cdab26f07c9005142ada55d50d8618966f34",
+    "l2_allocate_run.py": "03db5eba92e5138665b010f0a5252d9dd5ee5d659c32bf2e1bf699f06ce5c147",
+    "l2_angle.py": "167448c1e5a7a8b11aba349b93b4bf99b912eda2ca5b28442840b848b3750a07",
+    "l2_angle_parent.py": "6c21caa1f0276162fad07db83b6b8cacae8e99cd76a39fe44be0fa49b30c7d40",
+    "l2_angle_run.py": "ea0eae60c1dfd359976f80a9ecdf7d0e43e078a514673b1cb554a5750f132755",
+    "l2_budget.py": "b9080d5b414abb541394910100463202d890ddb6c70153cf5ef969f719a984ed",
+    "l2_cap.py": "ba6f1942f0b094d10fd10470556e91c72a62a4d52ffc2da7d2dd3f7ebe7d999d",
+    "l2_decompose.py": "c3b2277596c2d06237ece4b28195167f76087fee87002882cc75610b5cf81ee9",
+    "l2_decompose_run.py": "015f1d195892fdefcbb15e34056b5e87a409d52c79fcfc3c9cfd962f5dca319e",
+    "l2_dense.py": "0c60a6cedc19f1351458cb100aaa7f169cb4dfd3c6f649ef8562b961b190ead1",
+    "l2_exposure.py": "da63213d58455af63ac4b3806be24983a6cd1824a3dcf764ab4e613887c007c8",
+    "l2_exposure_run.py": "4d240a594ddfadafe1f7f98ba06967a004d36f9fcb6a03d8d0e2791ac3939499",
+    "l2_factor.py": "fc0a0443da39e445793332327f7a7cbf2b3cd68033643a059d7dd5d4889b20b9",
+    "l2_factor_run.py": "a0d43ac89c9f2dfc83456561f09049f869d0b0ecfb0ae7d8731669740fb258ce",
+    "l2_gap.py": "415356b7dfcbf774184eed9ecf4d5331991ead24a1791d635bcdeaae5fc64cea",
+    "l2_gap_run.py": "c0791860b0b9af6fa673a915b7f7de327a209fbee5dc2ddd7f89c902b9d5dad7",
+    "l2_local.py": "378b5ea320e0ef9b454d195176efde6bc46900ca5a1edb02756dc413d75b9c20",
+    "l2_local_run.py": "41fd20bbb13d76bd52dcbb1c65a0333e286c2aa8a67b98d51717a61ddd240ffe",
+    "l2_metrics.py": "84e5202420190caecdc3b4ae8f041650a7b8ba92299bec4e6dc3ddb757e3c611",
+    "l2_pool.py": "e29b478981b337d86383c46bd6cbedcbb0b9dfbe59b314e3c56bf6d6f0401e08",
+    "l2_probe.py": "7c088e11fcbcef50b49560605ff79f2a14dadd911a6d187d9f8aaf408c893f3b",
+    "l2_probe_run.py": "3e7cd89c3fe6d7525faacb65198856dfcac084409eb340fec27bcc9508686643",
+    "l2_screen.py": "c209345083e3049ba2d85485b1f0030b28fe9a38b567c7b507c36db746a2ae87",
+    "test_l2_allocate.py": "e869f85c892567a66a32a863843701a0dd02aa9a90f2595560267e9850fe0afa",
+    "test_l2_angle.py": "07dc34f268b582c4597795cd2672f6847a8436e2380eb6e77ac0e78dbeead451",
+    "test_l2_angle_parent.py": "801f85b2d2748e9bd27f76fef77f5c511c47c956b0168e36c53148261d268b5b",
+    "test_l2_cap.py": "9808e18e9672c315a5994f45411dcd962649e9a77d84846b6f8257130ec679e4",
+    "test_l2_decompose.py": "2eec14956645d1952b798ad7cd79559de819cb463c3cb02cf9ac01344760e6e3",
+    "test_l2_exposure.py": "f78b2331d84c245a545d5a73b794483b6563f414cbf6b17bc7328f9984655e09",
+    "test_l2_gap.py": "12fe81371110f72a5c35686b86c599c90c0c87782b6afd3426edbb98d2862627"
+  },
+  "elapsed": 20.894817191001493,
+  "markets": {
+    "es": {
+      "Cap": {
+        "pool": 0.06618883762912199,
+        "pool_cross": 0.03715325057725788,
+        "pool_diag": 0.029035587051864115,
+        "slate": 0.016469854981986994,
+        "slate_cross": 0.003718384998137694,
+        "slate_diag": 0.0127514699838493
+      },
+      "Energy": {
+        "pool": 0.038742249283402704,
+        "pool_cross": 0.0209119385755977,
+        "pool_diag": 0.017830310707805004,
+        "slate": 0.02546493784431818,
+        "slate_cross": 0.011417139955873876,
+        "slate_diag": 0.014047797888444305
+      },
+      "Equal": {
+        "pool": 0.043645639871853104,
+        "pool_cross": 0.021408308768822503,
+        "pool_diag": 0.0222373311030306,
+        "slate": 0.031194260742932713,
+        "slate_cross": 0.014315762470855125,
+        "slate_diag": 0.01687849827207759
+      },
+      "Sham": {
+        "pool": 0.059472666256015654,
+        "pool_cross": 0.028294287668143018,
+        "pool_diag": 0.031178378587872636,
+        "slate": 0.05304869365050868,
+        "slate_cross": 0.021250872093549956,
+        "slate_diag": 0.031797821556958726
+      }
+    },
+    "jp": {
+      "Cap": {
+        "pool": 0.062357666472222885,
+        "pool_cross": 0.030837845627156753,
+        "pool_diag": 0.03151982084506613,
+        "slate": 0.01872311436326293,
+        "slate_cross": 0.004081098606834076,
+        "slate_diag": 0.014642015756428853
+      },
+      "Energy": {
+        "pool": 0.03100516476028549,
+        "pool_cross": 0.013833553321419334,
+        "pool_diag": 0.017171611438866155,
+        "slate": 0.04517530832081485,
+        "slate_cross": 0.027983553036379668,
+        "slate_diag": 0.017191755284435183
+      },
+      "Equal": {
+        "pool": 0.034857233728114535,
+        "pool_cross": 0.014257403489903196,
+        "pool_diag": 0.02059983023821134,
+        "slate": 0.046727778868243995,
+        "slate_cross": 0.028402153934065685,
+        "slate_diag": 0.01832562493417831
+      },
+      "Sham": {
+        "pool": 0.046282254081355965,
+        "pool_cross": 0.017873515384012644,
+        "pool_diag": 0.02840873869734332,
+        "slate": 0.05210245292735688,
+        "slate_cross": 0.027815448394003295,
+        "slate_diag": 0.024287004533353584
+      }
+    }
+  },
+  "parent": "0761ecffb33098d281c4bec854426af3fbd6fbaeb16e0074f692f7019058f9f5",
+  "scores": "0dc488487b85b6bb96df0e9c9cb19d069ace0deb95112dde20fbe2134d3bee03"
+}

@@ -1,0 +1,73 @@
+{
+  "receipt": "9359cd351ff355c3da733ee93c10f4be968715a7f715a80efbb7e11d1dd4efe9",
+  "code": {
+    "l2-51-supply.md": "389e2fe64f94708b24c4d0c865f921ac6a255c0b7d811a6a06e814c4f175f0f2",
+    "l2-52a-views.md": "b7bfd68732e287ba38897e3bf94898d5075a3381c0a0d4c9f07ed616a6d41e39",
+    "l2-52b-anchor.md": "b6bf766ac3c2f53cfbc963f6f9f0de97b3281b95dc56a14a6c312b5dde6a4c07",
+    "l2-52c-partner.md": "325de9ffc8a4e4c150ac769c376e2e19b3695d29fb72c0318adfd3050dd5f7ef",
+    "l2-52d-audit.md": "ab08f68b1c8de8d07382c94d41edc918f72a8cc45bdca568dceccc83fb791bc7",
+    "l2-54a-disjoint.md": "d2187958be69a398c5ce39d8e0d44978e11e793c6e955c3dee098e2ab06cdff7",
+    "l2_disjoint.py": "80a0cf8a666a9fd7e12ef8a7b1ac5dc01cce7c80ae57b94a7f161766d26f19d2",
+    "l2_evidence_supply.py": "950fe3211a71c0d6bbbe5fbd0f0fc9861ad08fd7f2b85a37028a10a6eb7d67b2",
+    "l2_fiqa.py": "79b65fac100423d95b320ad5c7d7f551e0d545f919f0a2c39121138a2204d2f4",
+    "l2_fiqa_run.py": "dd99f010d970d1477bc60b53d9c8f401673772cf723d15b2f6c2ea51e39037bd",
+    "l2_marginal.py": "815cf7ddbf5d6bd58d4b24b9cb327e2114e3f8ecb1f205e17e4e0b7098063eb5",
+    "l2_partner.py": "ba094b3df5e6718edbe077ad9895c5debf71b92e5f16feacb3923ac8187c4492",
+    "l2_partner_audit.py": "9910107bb3953699fef6983201213ff549b2b0234c1c23a3b36cbc93fecfcf97",
+    "l2_partner_evaluate.py": "98cd949ed296acbe04f3102a03c7d93443babaf7e178c7c436cc787b53402594",
+    "l2_partner_fit.py": "f839345ed5673d7fa425dc565f611509b2fabfbd7d55d9b1719c8e39cdb40b92",
+    "l2_partner_metrics.py": "f30edc884df46c457a4bdebed1d095b5c0e9af59a46a39e248137e3dd2467c2a",
+    "l2_partner_mine.py": "2afd40e4a183c5403a910113c0ad8e68ba8cc2284e6a20da90d71a8823b77d3e",
+    "l2_view_anchor.py": "5023cab5bdaf8a1cd125f5120acb3abdfcd0b1df4b240b1fb4a5e832c55dd49d",
+    "l2_views.py": "00f265c3f80ff542b390fc4539ef6f9ad1f6d07b520c9c4a076c3d8e74fdd4ac",
+    "test_l2_disjoint.py": "b2852482b4906384073e339ef643c466c610db27723b15adc44a79ed48543d36",
+    "test_l2_evidence_supply.py": "bf62ce02734853edd3b270d1be70ccf0925a2ffc33a4c823dd5d2dbeb6e168aa",
+    "test_l2_fiqa.py": "244449b4625c51c31a9d05a81c164182fa373f42a338221c731675f052e5496a",
+    "test_l2_marginal.py": "334bf6cb8b0c1bb6dd9234c03615fda73752f763b9867b626b234bbfe70cb602",
+    "test_l2_partner.py": "617f1de6e1df2c3b0a05468847855cd40cffd4e03efe7be36454d83fbb276cd6",
+    "test_l2_partner_readout.py": "02a420d1c208b473b38fe8590924434cfa722fcf696e06deae99fbe48991f255",
+    "test_l2_view_anchor.py": "87a95c6a806e4e56a1ad95642324d380ae63067d6191977ca8753b8aeeb53fba",
+    "test_l2_views.py": "ca4219c9e8501aacf83f5d44a537dd5658115180c5a0dd9b9b7cd78888d52f9b"
+  },
+  "deps": {
+    "l11_metrics": "fba2344da5eb0f88512b04d0932e48b5dfb9a79d961b01936c2a7a2fde1829a8",
+    "l12_witness": "f8a11a88e8a724cac42a903f41eb46deca6bdf631032b0e2f6f1fbb51601cd8c",
+    "l13_data": "0b9febc623f2a10ce04b0cf90834efc6fe4b49e4d21377b1abf7fb6c5963b9af",
+    "l1_encode": "3017e96ead32cb7fc6befcd16b90f9f9b24730f3f43b38ad44bc3923a67e128b"
+  },
+  "files": {
+    "lq.npz": "3772a8fefdf78fae92ed23619504847e199d33ed5d03aebde3845754d709baee",
+    "q.npz": "e83f86fc64e5db4db2fe8afec614a6828c2df478f43ffa98971832020693121b",
+    "roles.json": "250a4f773d8840caae4bbe2f4db9850843536ed87a2c87007df539a338095179",
+    "tokens.npz": "1f84dbb5a1a3428658c4e7dd295d14e44653133b90036bbd4ed206a873113412",
+    "win.npz": "7873f5694d443d7a7b780c8e9ba702118873267fe6e2191fb879d8407fe32750"
+  },
+  "lock": "d2dcbc143a7d193e56e8c62959bcad2a2d469a9cf0ee1515272169c68950c970",
+  "order": 25401,
+  "parent": "6d48e5abf30dd370fedaca39f449f7e1a7678d501d39f1e6d8770b0b8e58ffb4",
+  "run": "u5401",
+  "seconds": 33.65982124302536,
+  "seed": 23901,
+  "stage": "L2.54a-disjoint",
+  "summary": {
+    "counts": {
+      "fever": 890,
+      "hotpotqa": 3532,
+      "nq": 3501
+    },
+    "d_cos": 0.9999954789738555,
+    "docs": 233009,
+    "excluded": 1621,
+    "expanded": 2302,
+    "multiple": {
+      "fever": 208,
+      "hotpotqa": 768,
+      "nq": 243
+    },
+    "n": 2304,
+    "peak": 955724800,
+    "q_cos": 0.9993174253419961,
+    "query_keys": 278645,
+    "tokens": 44091
+  }
+}

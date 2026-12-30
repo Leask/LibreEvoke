@@ -1,0 +1,141 @@
+{
+  "receipt": "39687354d727f0c9261a82e75917d3ede2adb9ef468ffd3299df0a2a2945cd04",
+  "code": {
+    "l2-39a-marginal.md": "6aaf1c83f926c41df631ef7c7289b52c3c8b1192a9b68a19ef9777da924f3fd8",
+    "l2-39b-price.md": "80276a9ae24819f03f9a0e532787744a399d258d2e854357ed7ac95686fadff1",
+    "l2-39c-accounting.md": "81ada1166213017f3bebda14dc0dad8eef1483a2a561a41ec868621818c3e814",
+    "l2-40a-addition.md": "561770bdca7cbcba1fe9fb2b7b976229fe57eca695da5c773be9a52280032292",
+    "l2-40b-token.md": "c14f460d798d3a5d468494904e18a9e0f7b4c1f576c2024b0411efe0e330e872",
+    "l2-44-background.md": "c4625cd82d305a49290a889ad74361de160060235177702eb42cace0c498daab",
+    "l2-45-mass.md": "2ba7645d0e8b831eaf5aeead3f183ee70eb31baa23eb92de1e9c622203a11bf4",
+    "l2_account_background.py": "b6dfb6b5b197a27b1009412c968abde89a22e2b220c6148da1c3ddec5a1bcfd7",
+    "l2_addition.py": "f7a8a149af96b49be708f25f52eff187e634ab25a3379bd1896c2ce03b644d4d",
+    "l2_background.py": "47b121c498f1988daeaed4166a116731f986291c84be78cbeb99500143dd9e51",
+    "l2_background_data.py": "4b5ccd869ac33d3f67808ae110ea54ea8e262a0e4f04b1272864e8a6a26749fe",
+    "l2_background_pins.json": "bde752f2ebdace7689a0191333670d543f0b36de1d712a6686abd5824d3d8758",
+    "l2_background_run.py": "ece2fd1a69587168daaf3c0614fc382d6aa8c8994e75947aa8272c729f1fc924",
+    "l2_channel_account.py": "473a064c4f232c761a40966a52a7d988a3aad066225397a521cb01d92f0358b9",
+    "l2_fiqa.py": "79b65fac100423d95b320ad5c7d7f551e0d545f919f0a2c39121138a2204d2f4",
+    "l2_fiqa_run.py": "dd99f010d970d1477bc60b53d9c8f401673772cf723d15b2f6c2ea51e39037bd",
+    "l2_fit_tokens.py": "4a634a0b6b71a60aae5975ee2ef433065fa1cd2acb26b4a7ce2359f2466f3b5c",
+    "l2_frontier.py": "d0e696ca69449a54bedc3311d02fedbc20140aa3ce1bc0a01871c494ad3bc542",
+    "l2_frontier_teacher.py": "56086c3a19802a2d97983584b4870b27627ff6072caeaa533e269dc233d86f80",
+    "l2_keepprice.py": "13cfc38721e7c4b76056427d220213275d695da219da01a3668f8e38a355f60e",
+    "l2_keepprice_run.py": "39dd804bfc2d4c089d0887e049636e7f7863de2da8a8578d3eb6a6bb930262a1",
+    "l2_marginal.py": "815cf7ddbf5d6bd58d4b24b9cb327e2114e3f8ecb1f205e17e4e0b7098063eb5",
+    "l2_marginal_run.py": "867f5b1a7cce958f50302d3400f34046b3ce6af5947426019a4eac1b7e58a76d",
+    "l2_word_context.py": "fe474a0f76b417fb9c1a9f83e89db1e847462ff8127acb355a9be92a3c051f1a",
+    "test_l2_account_background.py": "375ef9fa62ebde8f3f56dcb62ac183f12d5edafe40a736d46b6ebb104e5ed5f1",
+    "test_l2_addition.py": "1dd48c6190bec4c735b0148cb560c9004005bb27f77f2e01c68fe316d5574bb5",
+    "test_l2_background.py": "0c0374bba06d7ebb7312ab2a52ed47a2a6195b5a7968a07b0e1bc9ebc34b445d",
+    "test_l2_background_run.py": "687f8588d20b8d441d9d6fb467497981f608bbd911b20583dde7d82718a4ebe8",
+    "test_l2_channel_account.py": "6a14349627243d5204bc16ff12570600890f82f3238b4197b08c2bb5eae49b3b",
+    "test_l2_fiqa.py": "244449b4625c51c31a9d05a81c164182fa373f42a338221c731675f052e5496a",
+    "test_l2_fit_tokens.py": "ed9e4d26e4c36e2e9100e9a234a50fd83e27770dc13b74d00893cba673b9be7d",
+    "test_l2_keepprice.py": "ffed1fd61f81ff71ff550d2d97d653661617579a5da2d00c17ee0b5fb6b43673",
+    "test_l2_marginal.py": "334bf6cb8b0c1bb6dd9234c03615fda73752f763b9867b626b234bbfe70cb602",
+    "test_l2_word_context.py": "c4f2b6ebbc2942cba9ab9fd959cf8af9740f2b0ebff2e8f0ce5a01d7288f3c37"
+  },
+  "delta": {
+    "all_loss": {
+      "ci": [
+        -1.0983824835921454,
+        -1.020535419945632
+      ],
+      "mean": -1.0595518488806983,
+      "negative": 2697,
+      "positive": 399
+    },
+    "all_ndcg": {
+      "ci": [
+        -0.02189480399708106,
+        -0.01072730746937943
+      ],
+      "mean": -0.016436253017728684,
+      "negative": 937,
+      "positive": 721
+    },
+    "majority_contrast": {
+      "ci": [
+        -0.017783906117312058,
+        -0.012253456637952256
+      ],
+      "mean": -0.015025298218905471,
+      "negative": 1049,
+      "positive": 634
+    },
+    "mass_penalty": {
+      "ci": [
+        -1.3208079820466654,
+        -1.2757373572782598
+      ],
+      "mean": -1.297982435449272,
+      "negative": 3091,
+      "positive": 5
+    },
+    "outsider": {
+      "ci": [
+        0.005200327314627315,
+        0.008434146806993012
+      ],
+      "mean": 0.0068071717100411325,
+      "negative": 97,
+      "positive": 324
+    },
+    "pool_loss": {
+      "ci": [
+        0.20889819073468072,
+        0.2674765083134074
+      ],
+      "mean": 0.23843058656857374,
+      "negative": 1351,
+      "positive": 1745
+    },
+    "pool_ndcg": {
+      "ci": [
+        -0.02849269845180259,
+        -0.017811502099121985
+      ],
+      "mean": -0.023243424727769815,
+      "negative": 994,
+      "positive": 666
+    }
+  },
+  "deps": {
+    "l11_metrics": "fba2344da5eb0f88512b04d0932e48b5dfb9a79d961b01936c2a7a2fde1829a8",
+    "l12_witness": "f8a11a88e8a724cac42a903f41eb46deca6bdf631032b0e2f6f1fbb51601cd8c",
+    "l13_data": "0b9febc623f2a10ce04b0cf90834efc6fe4b49e4d21377b1abf7fb6c5963b9af",
+    "l1_encode": "3017e96ead32cb7fc6befcd16b90f9f9b24730f3f43b38ad44bc3923a67e128b"
+  },
+  "lock": "8b5ec26f9e445c2a5b0ff1f4ac3b7c8d67a949a6558bd01d03837eac95e592e2",
+  "parent": "e1a028212acf10269163f2d9e1764767ba040b692de0d512864993a197f86d71",
+  "run": "v4501",
+  "seconds": 68.31193642696599,
+  "seed": 23901,
+  "stage": "L2.45-account",
+  "summary": {
+    "conflict": true,
+    "inside": true,
+    "questions": 3096
+  },
+  "table": {
+    "Global": {
+      "all_loss": 3.039460221590897,
+      "all_ndcg": 0.7632671037445535,
+      "majority_contrast": 0.3850785432895023,
+      "mass_penalty": 0.6058928730942779,
+      "outsider": -0.0034449914172254635,
+      "pool_loss": 2.4335673484966205,
+      "pool_ndcg": 0.7667120951617791
+    },
+    "Local": {
+      "all_loss": 4.099012070471593,
+      "all_ndcg": 0.7797033567622826,
+      "majority_contrast": 0.4001038415084086,
+      "mass_penalty": 1.903875308543555,
+      "outsider": -0.010252163127266607,
+      "pool_loss": 2.1951367619280417,
+      "pool_ndcg": 0.7899555198895497
+    }
+  }
+}

@@ -1,0 +1,334 @@
+{
+  "receipt": "049ca44af8b4e7a1253e6ac830a341a8c05548b52628e0e2c1c6d676d45b1953",
+  "code": {
+    "l2-39a-marginal.md": "6aaf1c83f926c41df631ef7c7289b52c3c8b1192a9b68a19ef9777da924f3fd8",
+    "l2-39b-price.md": "80276a9ae24819f03f9a0e532787744a399d258d2e854357ed7ac95686fadff1",
+    "l2-39c-accounting.md": "81ada1166213017f3bebda14dc0dad8eef1483a2a561a41ec868621818c3e814",
+    "l2-40a-addition.md": "561770bdca7cbcba1fe9fb2b7b976229fe57eca695da5c773be9a52280032292",
+    "l2-40b-token.md": "c14f460d798d3a5d468494904e18a9e0f7b4c1f576c2024b0411efe0e330e872",
+    "l2-44-background.md": "c4625cd82d305a49290a889ad74361de160060235177702eb42cace0c498daab",
+    "l2-45-mass.md": "2ba7645d0e8b831eaf5aeead3f183ee70eb31baa23eb92de1e9c622203a11bf4",
+    "l2-46-numeric.md": "4949abc302bc23a21f07d9edcb612319f0c8c3ff30eeba6a78983524fda54e9a",
+    "l2-46-refresh.md": "35b0e0a42ec5afa9286dcea2c5ef8ee3f29c3ac73529f547001e10d249971aae",
+    "l2-47-withdraw.md": "87287125b779ee16377024935c89f597c99df0e00e3789c77c40604666d5eea5",
+    "l2-48-nolex.md": "83409c8b85adaa8fbfee8dc506ce22a3fae5aef144f9be58cfb381325addca87",
+    "l2-49-feedback.md": "36ee5a7453c0855a96fd253edf43ada902af81f939093ba6a7cbe3270b517a83",
+    "l2_account_background.py": "b6dfb6b5b197a27b1009412c968abde89a22e2b220c6148da1c3ddec5a1bcfd7",
+    "l2_addition.py": "f7a8a149af96b49be708f25f52eff187e634ab25a3379bd1896c2ce03b644d4d",
+    "l2_background.py": "47b121c498f1988daeaed4166a116731f986291c84be78cbeb99500143dd9e51",
+    "l2_background_data.py": "4b5ccd869ac33d3f67808ae110ea54ea8e262a0e4f04b1272864e8a6a26749fe",
+    "l2_background_pins.json": "bde752f2ebdace7689a0191333670d543f0b36de1d712a6686abd5824d3d8758",
+    "l2_background_run.py": "ece2fd1a69587168daaf3c0614fc382d6aa8c8994e75947aa8272c729f1fc924",
+    "l2_channel_account.py": "473a064c4f232c761a40966a52a7d988a3aad066225397a521cb01d92f0358b9",
+    "l2_feedback.py": "92c921f9b68b9a7874aab931805773d0170bf10dc0d48c741f734b19db60b2bc",
+    "l2_feedback_run.py": "f0f341f866a15017c24756ff0e43721d142e6f6e36ed6a50ef09f7eff952de84",
+    "l2_fiqa.py": "79b65fac100423d95b320ad5c7d7f551e0d545f919f0a2c39121138a2204d2f4",
+    "l2_fiqa_run.py": "dd99f010d970d1477bc60b53d9c8f401673772cf723d15b2f6c2ea51e39037bd",
+    "l2_fit_tokens.py": "4a634a0b6b71a60aae5975ee2ef433065fa1cd2acb26b4a7ce2359f2466f3b5c",
+    "l2_frontier.py": "d0e696ca69449a54bedc3311d02fedbc20140aa3ce1bc0a01871c494ad3bc542",
+    "l2_frontier_teacher.py": "56086c3a19802a2d97983584b4870b27627ff6072caeaa533e269dc233d86f80",
+    "l2_keepprice.py": "13cfc38721e7c4b76056427d220213275d695da219da01a3668f8e38a355f60e",
+    "l2_keepprice_run.py": "39dd804bfc2d4c089d0887e049636e7f7863de2da8a8578d3eb6a6bb930262a1",
+    "l2_marginal.py": "815cf7ddbf5d6bd58d4b24b9cb327e2114e3f8ecb1f205e17e4e0b7098063eb5",
+    "l2_marginal_run.py": "867f5b1a7cce958f50302d3400f34046b3ce6af5947426019a4eac1b7e58a76d",
+    "l2_nolex.py": "4f610988521e03cc9f00ea8316fc6d2f9d49a7c0c937cb6e2c31385c48329930",
+    "l2_refresh.py": "7b75bdeafdaed208bee761e1f84ce19294f38770600cbde784fc404e89d35f33",
+    "l2_withdraw.py": "cc51e5fc1f06c2119dfe6ed9f5cafcabddef7ef30f0c982c8441747ec9f36769",
+    "l2_word_context.py": "fe474a0f76b417fb9c1a9f83e89db1e847462ff8127acb355a9be92a3c051f1a",
+    "test_l2_account_background.py": "375ef9fa62ebde8f3f56dcb62ac183f12d5edafe40a736d46b6ebb104e5ed5f1",
+    "test_l2_addition.py": "1dd48c6190bec4c735b0148cb560c9004005bb27f77f2e01c68fe316d5574bb5",
+    "test_l2_background.py": "0c0374bba06d7ebb7312ab2a52ed47a2a6195b5a7968a07b0e1bc9ebc34b445d",
+    "test_l2_background_run.py": "687f8588d20b8d441d9d6fb467497981f608bbd911b20583dde7d82718a4ebe8",
+    "test_l2_channel_account.py": "6a14349627243d5204bc16ff12570600890f82f3238b4197b08c2bb5eae49b3b",
+    "test_l2_feedback.py": "ac71a9343f5d1ab5a3096dbbbba0dcbfa5ba54aeac00af67742ba37acb2b8e4d",
+    "test_l2_fiqa.py": "244449b4625c51c31a9d05a81c164182fa373f42a338221c731675f052e5496a",
+    "test_l2_fit_tokens.py": "ed9e4d26e4c36e2e9100e9a234a50fd83e27770dc13b74d00893cba673b9be7d",
+    "test_l2_keepprice.py": "ffed1fd61f81ff71ff550d2d97d653661617579a5da2d00c17ee0b5fb6b43673",
+    "test_l2_marginal.py": "334bf6cb8b0c1bb6dd9234c03615fda73752f763b9867b626b234bbfe70cb602",
+    "test_l2_nolex.py": "8accbdf99624fd9843411dac51d3e9402c50911fd519b1379c99a5804f8f1331",
+    "test_l2_refresh.py": "f36bf1f4b3d472ffe0ae7774c12db09a5497fe81466946cfcf950105ce93a27a",
+    "test_l2_withdraw.py": "ead3e45d1f92c4f16093e765bd533a0144df51825be3e3d94606a108ffc34c0f",
+    "test_l2_word_context.py": "c4f2b6ebbc2942cba9ab9fd959cf8af9740f2b0ebff2e8f0ce5a01d7288f3c37"
+  },
+  "compression": {
+    "imputed": 5522914,
+    "max_mass_difference": 0.00152587890625,
+    "mean_mass_difference": 0.00024030092275804943,
+    "missing": 4065,
+    "prefix": [
+      {
+        "add": 4.290106484789877,
+        "cut": 12.537608002635867,
+        "n": 32
+      },
+      {
+        "add": 34.736101778148246,
+        "cut": 103.24654454694503,
+        "n": 256
+      }
+    ],
+    "seconds": 25.249422806024086,
+    "upper_bound": -15458.892561537077
+  },
+  "costs": {
+    "Add": {
+      "count": 5529578,
+      "mean": 270614.7700258398,
+      "p95": 359496.25
+    },
+    "Cut": {
+      "count": 5529578,
+      "mean": 270614.7700258398,
+      "p95": 359496.25
+    },
+    "Original": {
+      "count": 11050108,
+      "mean": 410948.34916020674,
+      "p95": 534551.75
+    },
+    "Shuffle": {
+      "count": 5529578,
+      "mean": 270614.7700258398,
+      "p95": 359496.25
+    },
+    "WordAdd": {
+      "count": 10377772,
+      "mean": 416388.7635658915,
+      "p95": 596835
+    },
+    "WordCut": {
+      "count": 10377772,
+      "mean": 416388.7635658915,
+      "p95": 596835
+    },
+    "WordOriginal": {
+      "count": 15898302,
+      "mean": 556722.3427002584,
+      "p95": 764941.75
+    },
+    "WordShuffle": {
+      "count": 10377772,
+      "mean": 416388.7635658915,
+      "p95": 596835
+    }
+  },
+  "delta": {
+    "Cut": {
+      "ndcg": {
+        "better": 637,
+        "ci": [
+          -0.0031532663635847067,
+          0.004224142664493566
+        ],
+        "mean": 0.0005885323960314164,
+        "worse": 669
+      },
+      "recall": {
+        "better": 9,
+        "ci": [
+          -0.0010821478788966674,
+          0.001109316101238557
+        ],
+        "mean": 0.000015252655756531708,
+        "worse": 11
+      }
+    },
+    "Original": {
+      "ndcg": {
+        "better": 550,
+        "ci": [
+          -0.013635925631071914,
+          -0.005691396538108635
+        ],
+        "mean": -0.009744542977493859,
+        "worse": 781
+      },
+      "recall": {
+        "better": 7,
+        "ci": [
+          -0.0037446149703823373,
+          0.00005743335851913072
+        ],
+        "mean": -0.0017289333907550962,
+        "worse": 19
+      }
+    },
+    "Shuffle": {
+      "ndcg": {
+        "better": 447,
+        "ci": [
+          0.0026112223819481062,
+          0.0066764335122866895
+        ],
+        "mean": 0.004667147933712548,
+        "worse": 270
+      },
+      "recall": {
+        "better": 3,
+        "ci": [
+          -0.000805246179983751,
+          0.0002530963920301562
+        ],
+        "mean": -0.00024224806201550387,
+        "worse": 5
+      }
+    },
+    "WordCut": {
+      "ndcg": {
+        "better": 685,
+        "ci": [
+          -0.0012639686269709076,
+          0.005988780045609205
+        ],
+        "mean": 0.0023714941710349037,
+        "worse": 663
+      },
+      "recall": {
+        "better": 6,
+        "ci": [
+          -0.0017997590047954027,
+          0.00029125843382141837
+        ],
+        "mean": -0.0006630419178868791,
+        "worse": 9
+      }
+    },
+    "WordOriginal": {
+      "ndcg": {
+        "better": 630,
+        "ci": [
+          -0.010487188604042049,
+          -0.0026198532129576377
+        ],
+        "mean": -0.006625209417918461,
+        "worse": 776
+      },
+      "recall": {
+        "better": 11,
+        "ci": [
+          -0.003265462219556212,
+          -0.000188005728625915
+        ],
+        "mean": -0.0016270353964152415,
+        "worse": 19
+      }
+    },
+    "WordShuffle": {
+      "ndcg": {
+        "better": 424,
+        "ci": [
+          0.0013788938842393414,
+          0.005303232102072782
+        ],
+        "mean": 0.003400400962081093,
+        "worse": 296
+      },
+      "recall": {
+        "better": 3,
+        "ci": [
+          -0.00025378368401624213,
+          0.0003538305123053591
+        ],
+        "mean": 0.000042297280669373666,
+        "worse": 2
+      }
+    }
+  },
+  "deps": {
+    "l11_metrics": "fba2344da5eb0f88512b04d0932e48b5dfb9a79d961b01936c2a7a2fde1829a8",
+    "l12_witness": "f8a11a88e8a724cac42a903f41eb46deca6bdf631032b0e2f6f1fbb51601cd8c",
+    "l13_data": "0b9febc623f2a10ce04b0cf90834efc6fe4b49e4d21377b1abf7fb6c5963b9af",
+    "l1_encode": "3017e96ead32cb7fc6befcd16b90f9f9b24730f3f43b38ad44bc3923a67e128b"
+  },
+  "files": {
+    "Add.npz": "e3a5c33d1ec8166549b99306b75de74b2353f055a8ee6b4ce5df7dc9ba6a7cda",
+    "Cut.npz": "3ff7ed0603bae5ce83afea84c2ada78de0bbc1e07e821ffd925ce1073443514e",
+    "Shuffle.npz": "924484c5f9fab3a15f93ae76ff1d10046e7b100b8ac41a4a516eeee2cccbc77f",
+    "freeze.json": "e75faf7587d9a3abe460b9cbfa60177924705f23b118f7029c615c738a997404",
+    "metrics.npz": "275460fe81264aff4b1d1f7dd379f4b65b444a38de8cd2f37089ea80c7412c9c"
+  },
+  "lock": "c2910b591c784877b8b761bcec9928e0efaa2126d29abb0a5145bcc79d862edf",
+  "marginal": "f367bf7fbc00aae1aa1ecb3b4e7d54841db53f773b5aa96d92a9ffeff3ce61a0",
+  "reference": "5bd844a600742f265f64e8c16e837f942d71eef17ae0122473c2459f369f5d8a",
+  "rmse": {
+    "Add": [
+      0.007265109571104776,
+      0.013202766586936178
+    ],
+    "Cut": [
+      0.010723003282535353,
+      0.010626266549317094
+    ],
+    "Original": [
+      0,
+      0
+    ],
+    "Shuffle": [
+      0.007537333749311369,
+      0.014090269409802765
+    ],
+    "WordAdd": [
+      0.007265109571104776,
+      0.013329021411789503
+    ],
+    "WordCut": [
+      0.010723003282535353,
+      0.01065747391803394
+    ],
+    "WordOriginal": [
+      0,
+      0
+    ],
+    "WordShuffle": [
+      0.007537333749311369,
+      0.014221856034126264
+    ]
+  },
+  "run": "h4901",
+  "seconds": 102.46569170302246,
+  "seed": 23901,
+  "source": "967b5c187bec464eef9725e3354786f53e526990352a10145febed32b4efc3e4",
+  "stage": "L2.49-document-feedback",
+  "summary": {
+    "budget": true,
+    "documents": 57600,
+    "primary": false,
+    "quality": false,
+    "queries": 3096,
+    "replicate": false
+  },
+  "table": {
+    "Add": {
+      "ndcg": 0.7856841469322408,
+      "recall": 0.9397010552239187
+    },
+    "Cut": {
+      "ndcg": 0.7850956145362089,
+      "recall": 0.9396858025681621
+    },
+    "Original": {
+      "ndcg": 0.7954286899097347,
+      "recall": 0.9414299886146736
+    },
+    "Shuffle": {
+      "ndcg": 0.781016998998526,
+      "recall": 0.9399433032859342
+    },
+    "WordAdd": {
+      "ndcg": 0.7518875087443079,
+      "recall": 0.9388051219151945
+    },
+    "WordCut": {
+      "ndcg": 0.7495160145732751,
+      "recall": 0.9394681638330814
+    },
+    "WordOriginal": {
+      "ndcg": 0.7585127181622282,
+      "recall": 0.9404321573116098
+    },
+    "WordShuffle": {
+      "ndcg": 0.7484871077822266,
+      "recall": 0.9387628246345253
+    }
+  }
+}

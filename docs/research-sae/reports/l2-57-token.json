@@ -1,0 +1,208 @@
+{
+  "receipt": "1ca64775fc5a60d71d14e7d175bd353751a3846b57f13c5a430aaafdd5197a1e",
+  "code": {
+    "l2-51-supply.md": "389e2fe64f94708b24c4d0c865f921ac6a255c0b7d811a6a06e814c4f175f0f2",
+    "l2-52a-views.md": "b7bfd68732e287ba38897e3bf94898d5075a3381c0a0d4c9f07ed616a6d41e39",
+    "l2-52b-anchor.md": "b6bf766ac3c2f53cfbc963f6f9f0de97b3281b95dc56a14a6c312b5dde6a4c07",
+    "l2-52c-partner.md": "325de9ffc8a4e4c150ac769c376e2e19b3695d29fb72c0318adfd3050dd5f7ef",
+    "l2-52d-audit.md": "ab08f68b1c8de8d07382c94d41edc918f72a8cc45bdca568dceccc83fb791bc7",
+    "l2-54a-disjoint.md": "d2187958be69a398c5ce39d8e0d44978e11e793c6e955c3dee098e2ab06cdff7",
+    "l2-54b-impact.md": "c524bd13b100d2d0857c6f02026efbf8afba1f4becf312f85f63dc879e416fd9",
+    "l2-55-feasible.md": "433f19afcd9abc1361e5f61adf2b9ad1d25a5313f084e949d9ae23428287160e",
+    "l2-56-atom.md": "01728bb0745ba177d353f8f11ba950dff125e00b527efd63cc27c520588c5546",
+    "l2-57-token.md": "ea826c93cdb13c6d4abcbb574fbca07fc804914d84e207f8bf738a8825dc328c",
+    "l2_atom_distill.py": "749429f6af9c274069ed199a044bf1641dc1519aed26e9bab54bee42b592c417",
+    "l2_disjoint.py": "80a0cf8a666a9fd7e12ef8a7b1ac5dc01cce7c80ae57b94a7f161766d26f19d2",
+    "l2_evidence_supply.py": "950fe3211a71c0d6bbbe5fbd0f0fc9861ad08fd7f2b85a37028a10a6eb7d67b2",
+    "l2_feasible.py": "04f43e280011133d52aebb4782f47f1387433a4da4a6e391865e0df81416b463",
+    "l2_fiqa.py": "79b65fac100423d95b320ad5c7d7f551e0d545f919f0a2c39121138a2204d2f4",
+    "l2_fiqa_run.py": "dd99f010d970d1477bc60b53d9c8f401673772cf723d15b2f6c2ea51e39037bd",
+    "l2_impact.py": "9d89f99e446e2be6e0eeb359cd4261c62c0a227cbc185cfebbab048c37e5d897",
+    "l2_impact_evaluate.py": "94c9dd40847d13de6a1e8760b9c18a62595e1dc48e8ff5ac500148d9e4e8d784",
+    "l2_impact_fit.py": "a18d8f794b7034e9eaa162654df2ca034e0d8c95202e54bd4a247e223df484da",
+    "l2_impact_report.py": "0e78570bdadf0e3d7e8e7d75571fe2b71f89bd8e356faa52e0b28ad363b0a7af",
+    "l2_impact_slates.py": "c1f2172edd6e869926063983dd5a8c836c649684180174887977364d1063a9d7",
+    "l2_marginal.py": "815cf7ddbf5d6bd58d4b24b9cb327e2114e3f8ecb1f205e17e4e0b7098063eb5",
+    "l2_partner.py": "ba094b3df5e6718edbe077ad9895c5debf71b92e5f16feacb3923ac8187c4492",
+    "l2_partner_audit.py": "9910107bb3953699fef6983201213ff549b2b0234c1c23a3b36cbc93fecfcf97",
+    "l2_partner_evaluate.py": "98cd949ed296acbe04f3102a03c7d93443babaf7e178c7c436cc787b53402594",
+    "l2_partner_fit.py": "f839345ed5673d7fa425dc565f611509b2fabfbd7d55d9b1719c8e39cdb40b92",
+    "l2_partner_metrics.py": "f30edc884df46c457a4bdebed1d095b5c0e9af59a46a39e248137e3dd2467c2a",
+    "l2_partner_mine.py": "2afd40e4a183c5403a910113c0ad8e68ba8cc2284e6a20da90d71a8823b77d3e",
+    "l2_repair_solver.py": "8a34420174cd2dc59439fb8f120220b55249a46ce277891e6a217e4f1cf8c445",
+    "l2_token_budget.py": "f5dbc827bab3f7ca64f4b8049b3d97bf7cc68fd21dd61c4e18216778fb49a392",
+    "l2_view_anchor.py": "5023cab5bdaf8a1cd125f5120acb3abdfcd0b1df4b240b1fb4a5e832c55dd49d",
+    "l2_views.py": "00f265c3f80ff542b390fc4539ef6f9ad1f6d07b520c9c4a076c3d8e74fdd4ac",
+    "test_l2_atom_distill.py": "a67acfec14f7251d5d5990c530b88878cc7be6ab22f2ed6b89bcb2bda4b93a4f",
+    "test_l2_disjoint.py": "b2852482b4906384073e339ef643c466c610db27723b15adc44a79ed48543d36",
+    "test_l2_evidence_supply.py": "bf62ce02734853edd3b270d1be70ccf0925a2ffc33a4c823dd5d2dbeb6e168aa",
+    "test_l2_fiqa.py": "244449b4625c51c31a9d05a81c164182fa373f42a338221c731675f052e5496a",
+    "test_l2_impact.py": "84e184d41fb08968f8e03459e95fdfb1fa87b3c223b3a8010f4de54da6bd220c",
+    "test_l2_impact_report.py": "5d6408dd64fcea1f8694542745c464b1d43b11682f5ecd734a7e05a48fc58622",
+    "test_l2_impact_slates.py": "b3edb4649cef84bb36669921e8cf9ac7e18eec7c8b38cb6be6ef6a39aa137998",
+    "test_l2_marginal.py": "334bf6cb8b0c1bb6dd9234c03615fda73752f763b9867b626b234bbfe70cb602",
+    "test_l2_partner.py": "617f1de6e1df2c3b0a05468847855cd40cffd4e03efe7be36454d83fbb276cd6",
+    "test_l2_partner_readout.py": "02a420d1c208b473b38fe8590924434cfa722fcf696e06deae99fbe48991f255",
+    "test_l2_repair_solver.py": "ff86bde435d1b3793577cb8a445cb4e0d524eb65f27f5ff69142c361140a46d7",
+    "test_l2_token_budget.py": "7c87ea1a32573b71687982821e2a9939b082390ba317fdccdbed3d5b3f96a246",
+    "test_l2_view_anchor.py": "87a95c6a806e4e56a1ad95642324d380ae63067d6191977ca8753b8aeeb53fba",
+    "test_l2_views.py": "ca4219c9e8501aacf83f5d44a537dd5658115180c5a0dd9b9b7cd78888d52f9b"
+  },
+  "deps": {
+    "l11_metrics": "fba2344da5eb0f88512b04d0932e48b5dfb9a79d961b01936c2a7a2fde1829a8",
+    "l12_witness": "f8a11a88e8a724cac42a903f41eb46deca6bdf631032b0e2f6f1fbb51601cd8c",
+    "l13_data": "0b9febc623f2a10ce04b0cf90834efc6fe4b49e4d21377b1abf7fb6c5963b9af",
+    "l1_encode": "3017e96ead32cb7fc6befcd16b90f9f9b24730f3f43b38ad44bc3923a67e128b"
+  },
+  "files": {
+    "token.npz": "2e7bf61a2c25ba442ce431b94d2d8129763d52a846b2f6673b7f359d3b512a5d"
+  },
+  "lock": "5c6f83b32507c16a978651b89c69521cc5d35d2574782d7bc5d70b6f3f0681d6",
+  "parent": "507e52d3c1610a24dcb695be37fa07a069ce3effc2053f03603cb01c0f67df4e",
+  "run": "o5701",
+  "seconds": 7.087093661015388,
+  "seed": 23901,
+  "stage": "L2.57-token",
+  "summary": {
+    "count": 13.775244299674267,
+    "decision": "within",
+    "key": {
+      "achieved": 0.6959137793335124,
+      "final": 0.03738567283722732,
+      "initial": 0.12294431742183663,
+      "lower": 0.029316826045618145,
+      "n": 1842,
+      "repairs": 723,
+      "upper": 0.761543870750621
+    },
+    "kl": 0.024506596537484823,
+    "min_gap": 0.2594753218265725,
+    "mixed": 723,
+    "random": {
+      "achieved": 0.3669113087963972,
+      "final": 0.07783465700751085,
+      "initial": 0.12294431742183663,
+      "lower": 0.07455938088973897,
+      "n": 1842,
+      "repairs": 723,
+      "upper": 0.39355163009350946
+    },
+    "token": {
+      "achieved": 0.4000256310352378,
+      "final": 0.07376343926296985,
+      "initial": 0.12294431742183663,
+      "lower": 0.06928668916700666,
+      "n": 1842,
+      "repairs": 723,
+      "upper": 0.4364384575069399
+    },
+    "within": 0.7241067563059679
+  },
+  "table": {
+    "fever": {
+      "count": 12.280130293159608,
+      "decision": "within",
+      "key": {
+        "achieved": 0.62178580860295,
+        "final": 0.01963434133152394,
+        "initial": 0.05191328558824957,
+        "lower": 0.017699988001926837,
+        "n": 614,
+        "repairs": 141,
+        "upper": 0.6590470473721436
+      },
+      "kl": 0.017296811096673803,
+      "min_gap": 0.23340870932023017,
+      "mixed": 141,
+      "random": {
+        "achieved": 0.32024906212221105,
+        "final": 0.03528810456693015,
+        "initial": 0.05191328558824957,
+        "lower": 0.03446773261004068,
+        "n": 614,
+        "repairs": 141,
+        "upper": 0.3360517983118688
+      },
+      "token": {
+        "achieved": 0.37053929279170383,
+        "final": 0.032677373459885826,
+        "initial": 0.05191328558824957,
+        "lower": 0.03175135431724978,
+        "n": 614,
+        "repairs": 141,
+        "upper": 0.3883770992827198
+      },
+      "within": 0.7355261943882555
+    },
+    "hotpotqa": {
+      "count": 18.066775244299674,
+      "decision": "within",
+      "key": {
+        "achieved": 0.7489821436998483,
+        "final": 0.020577926807740957,
+        "initial": 0.08197794017942346,
+        "lower": 0.016394424193458563,
+        "n": 614,
+        "repairs": 250,
+        "upper": 0.8000141970196322
+      },
+      "kl": 0.025195195996561195,
+      "min_gap": 0.23473520149195481,
+      "mixed": 250,
+      "random": {
+        "achieved": 0.45092718269295895,
+        "final": 0.04501185857134412,
+        "initial": 0.08197794017942346,
+        "lower": 0.042440405992300846,
+        "n": 614,
+        "repairs": 250,
+        "upper": 0.48229479907140405
+      },
+      "token": {
+        "achieved": 0.46599961338271356,
+        "final": 0.04377625174990091,
+        "initial": 0.08197794017942346,
+        "lower": 0.03982103511365334,
+        "n": 614,
+        "repairs": 250,
+        "upper": 0.5142469422078935
+      },
+      "within": 0.6558617492215424
+    },
+    "nq": {
+      "count": 10.978827361563518,
+      "decision": "within",
+      "key": {
+        "achieved": 0.6937761910373994,
+        "final": 0.0719447503724171,
+        "initial": 0.2349417264978367,
+        "lower": 0.053856065941469106,
+        "n": 614,
+        "repairs": 332,
+        "upper": 0.7707684082164732
+      },
+      "kl": 0.03102778251921949,
+      "min_gap": 0.27386760392387033,
+      "mixed": 332,
+      "random": {
+        "achieved": 0.34790635036186746,
+        "final": 0.15320400788425828,
+        "initial": 0.2349417264978367,
+        "lower": 0.14677000406687563,
+        "n": 614,
+        "repairs": 332,
+        "upper": 0.37529188086464904
+      },
+      "token": {
+        "achieved": 0.3835207787984972,
+        "final": 0.14483669257912285,
+        "initial": 0.2349417264978367,
+        "lower": 0.1362876780701169,
+        "n": 614,
+        "repairs": 332,
+        "upper": 0.4199085871135291
+      },
+      "within": 0.7731571989212788
+    }
+  }
+}

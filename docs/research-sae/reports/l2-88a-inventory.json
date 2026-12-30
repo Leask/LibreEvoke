@@ -1,0 +1,22 @@
+{
+  "cached_ids": 17678,
+  "cached_unique": 17665,
+  "cached_vectors": 17666,
+  "clipped": 29065,
+  "corpus": "7399b221f6dabab5e9ab0eed6107a27091df3807f4684d588357e4c8abbdaef2",
+  "covered": 17681,
+  "documents": 297265,
+  "fp32_new_bytes": 4574576640,
+  "fresh_sha": "299bff0490c5cea61931d817f3a245e2ab08ee558cd42c36eb14afca49729e3f",
+  "limit": 768,
+  "order": "f02296c815c4390340bb91839a83b7b5fc43572914e17117d29f8c17b98c8901",
+  "parent": "b3b8a90897269a5f47203282c76d50d6ff6ae3fc38716a53c7597bb3b97f0219",
+  "remaining": 279210,
+  "script": "25394456fb288c0d9628a161088251fce7a9fc4ecf13de81782b37ab1f8a719b",
+  "seconds": 4.9692598500000145,
+  "slot_sha": "15a95eded11d1ab674ffe9cb5604a6a85e6c4a75a7b1c4e00e4eabf2b7618139",
+  "source": "3cf66887a072be6a926a59173770d7b270689f87abd1724dcdfde713cfcbc089",
+  "stage": "L2.88a-cache",
+  "teacher": "2b3739f77ec75b3b910a891bc775e0d153ba23d5793207a705384415af8f97a4",
+  "unique": 296875
+}

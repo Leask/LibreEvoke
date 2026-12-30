@@ -1,0 +1,58 @@
+{
+  "receipt": "6d48e5abf30dd370fedaca39f449f7e1a7678d501d39f1e6d8770b0b8e58ffb4",
+  "cache": {
+    "delta-v1": [
+      "e5382a35d21340e64eee1a0be975fd01afd0381bfce7c5063a947cde80631a0a",
+      "e18a5d30c315f750a73c675669c1a484e6f6ee495d5953fc397e87b552d5dfd6"
+    ],
+    "enc-v1": [
+      "0a2d2f5e4f2bb2750b3c4744236757120bf90fe652cf9cddf964bf7856bda1d7",
+      "5a423ca9526c052d97168b57bb1538b0ef1530a424aa0f24fb29e865eb9874b2"
+    ]
+  },
+  "code": {
+    "l2-51-supply.md": "389e2fe64f94708b24c4d0c865f921ac6a255c0b7d811a6a06e814c4f175f0f2",
+    "l2-52a-views.md": "b7bfd68732e287ba38897e3bf94898d5075a3381c0a0d4c9f07ed616a6d41e39",
+    "l2_evidence_supply.py": "950fe3211a71c0d6bbbe5fbd0f0fc9861ad08fd7f2b85a37028a10a6eb7d67b2",
+    "l2_fiqa.py": "79b65fac100423d95b320ad5c7d7f551e0d545f919f0a2c39121138a2204d2f4",
+    "l2_fiqa_run.py": "dd99f010d970d1477bc60b53d9c8f401673772cf723d15b2f6c2ea51e39037bd",
+    "l2_views.py": "00f265c3f80ff542b390fc4539ef6f9ad1f6d07b520c9c4a076c3d8e74fdd4ac",
+    "test_l2_evidence_supply.py": "bf62ce02734853edd3b270d1be70ccf0925a2ffc33a4c823dd5d2dbeb6e168aa",
+    "test_l2_fiqa.py": "244449b4625c51c31a9d05a81c164182fa373f42a338221c731675f052e5496a",
+    "test_l2_views.py": "ca4219c9e8501aacf83f5d44a537dd5658115180c5a0dd9b9b7cd78888d52f9b"
+  },
+  "deps": {
+    "l11_metrics": "fba2344da5eb0f88512b04d0932e48b5dfb9a79d961b01936c2a7a2fde1829a8",
+    "l12_witness": "f8a11a88e8a724cac42a903f41eb46deca6bdf631032b0e2f6f1fbb51601cd8c",
+    "l13_data": "0b9febc623f2a10ce04b0cf90834efc6fe4b49e4d21377b1abf7fb6c5963b9af",
+    "l1_encode": "3017e96ead32cb7fc6befcd16b90f9f9b24730f3f43b38ad44bc3923a67e128b"
+  },
+  "files": {
+    "d.npz": "d3b4e3e282af9a0f072464904b6c68eab6cc340688a91dd9386aa6adc541ec7f",
+    "ld.npz": "4fc585d8a127d68c37dd0499226efc3da1279b1aa494b7ef952d22935b1d1304",
+    "lq.npz": "3cfdec0dd65c6a68129ab0426f28082594a3bf37d7d249d3f76e420a1bdad4b5",
+    "q.npz": "aab46d23082bd15b0590a5c4094d8cfec7ee9b30741873b44cf4d4bbeca04adf",
+    "roles.json": "d394b813858f4f2fb33af7812a4080b77f7e778083f94dd1df850820114f45d5",
+    "tokens.npz": "5c36e3f69d721bee3b11a0dab0be9acaf55229352a278b1972abb62afa1c2f36",
+    "win.npz": "3323dbf24acadf8e61933a24ec8c64c36b8a1768b26e019c591be2391a51a42f"
+  },
+  "lock": "e42853822f9762364905d577cd36f76cd1318ce0d369b9db2e728914c8b813de",
+  "parent": "2b136e0c713002fe04e98dcae77b22c613479e53187607080cadf593bba33dcc",
+  "run": "u5201",
+  "seconds": 50.24241343798349,
+  "seed": 23901,
+  "stage": "L2.52a-paired-corpus",
+  "summary": {
+    "d_cos": 0.9999954789738555,
+    "document_keys": 44705760,
+    "expanded": 2465,
+    "lexical_keys": 15149064,
+    "pairs": 853,
+    "panel": 768,
+    "peak": 955724800,
+    "q_cos": 0.9993006600309992,
+    "query_keys": 282200,
+    "tokens": 40490
+  },
+  "view_seed": 25201
+}

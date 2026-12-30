@@ -1,0 +1,459 @@
+{
+  "receipt": "14c74d250318d23ec2783de95c71f58a8982caf8ec668952b1961dc96a960441",
+  "code": {
+    "l2-51-supply.md": "389e2fe64f94708b24c4d0c865f921ac6a255c0b7d811a6a06e814c4f175f0f2",
+    "l2-52a-views.md": "b7bfd68732e287ba38897e3bf94898d5075a3381c0a0d4c9f07ed616a6d41e39",
+    "l2-52b-anchor.md": "b6bf766ac3c2f53cfbc963f6f9f0de97b3281b95dc56a14a6c312b5dde6a4c07",
+    "l2-52c-partner.md": "325de9ffc8a4e4c150ac769c376e2e19b3695d29fb72c0318adfd3050dd5f7ef",
+    "l2_evidence_supply.py": "950fe3211a71c0d6bbbe5fbd0f0fc9861ad08fd7f2b85a37028a10a6eb7d67b2",
+    "l2_fiqa.py": "79b65fac100423d95b320ad5c7d7f551e0d545f919f0a2c39121138a2204d2f4",
+    "l2_fiqa_run.py": "dd99f010d970d1477bc60b53d9c8f401673772cf723d15b2f6c2ea51e39037bd",
+    "l2_marginal.py": "815cf7ddbf5d6bd58d4b24b9cb327e2114e3f8ecb1f205e17e4e0b7098063eb5",
+    "l2_partner.py": "ba094b3df5e6718edbe077ad9895c5debf71b92e5f16feacb3923ac8187c4492",
+    "l2_partner_fit.py": "f839345ed5673d7fa425dc565f611509b2fabfbd7d55d9b1719c8e39cdb40b92",
+    "l2_partner_mine.py": "2afd40e4a183c5403a910113c0ad8e68ba8cc2284e6a20da90d71a8823b77d3e",
+    "l2_view_anchor.py": "5023cab5bdaf8a1cd125f5120acb3abdfcd0b1df4b240b1fb4a5e832c55dd49d",
+    "l2_views.py": "00f265c3f80ff542b390fc4539ef6f9ad1f6d07b520c9c4a076c3d8e74fdd4ac",
+    "test_l2_evidence_supply.py": "bf62ce02734853edd3b270d1be70ccf0925a2ffc33a4c823dd5d2dbeb6e168aa",
+    "test_l2_fiqa.py": "244449b4625c51c31a9d05a81c164182fa373f42a338221c731675f052e5496a",
+    "test_l2_marginal.py": "334bf6cb8b0c1bb6dd9234c03615fda73752f763b9867b626b234bbfe70cb602",
+    "test_l2_partner.py": "617f1de6e1df2c3b0a05468847855cd40cffd4e03efe7be36454d83fbb276cd6",
+    "test_l2_view_anchor.py": "87a95c6a806e4e56a1ad95642324d380ae63067d6191977ca8753b8aeeb53fba",
+    "test_l2_views.py": "ca4219c9e8501aacf83f5d44a537dd5658115180c5a0dd9b9b7cd78888d52f9b"
+  },
+  "deps": {
+    "l11_metrics": "fba2344da5eb0f88512b04d0932e48b5dfb9a79d961b01936c2a7a2fde1829a8",
+    "l12_witness": "f8a11a88e8a724cac42a903f41eb46deca6bdf631032b0e2f6f1fbb51601cd8c",
+    "l13_data": "0b9febc623f2a10ce04b0cf90834efc6fe4b49e4d21377b1abf7fb6c5963b9af",
+    "l1_encode": "3017e96ead32cb7fc6befcd16b90f9f9b24730f3f43b38ad44bc3923a67e128b"
+  },
+  "files": {
+    "Independent-0.npz": "420106a67c8bc6773b90c763c1817626a53c72ae77cb0c0d03837e244a60c9ec",
+    "Independent-1.npz": "5eb494877c76cdaeb0621a8f7d0b4bc1d8def67c9ab5cdead7f2ff863f56abb3",
+    "Independent-2.npz": "7d40373533610d706a9b6debbb07df4064421fb99ce217492d0af115d4bd330f",
+    "Independent-3.npz": "56b54ce6597462da7883dcd72e2c6b80192894e2ff467f1649d15450af540801",
+    "Independent-4.npz": "9f7a561aeb55aba08db0c2e2a60dfb453b5deb5b1da7d46a2384bdfd6ed4d1eb",
+    "Paired-0.npz": "07611f19e04ee2230bd49cc52f0e34bf3ee383d3719448c3f91c202f477c16e4",
+    "Paired-1.npz": "e05f253fa32f10c1154b7de57778519b216875838c2ff6c367dce06e433226bc",
+    "Paired-2.npz": "1c2e1e5a094892aa4197b0c982c2a430453eb25738d5e2e0ff0fe44562b11312",
+    "Paired-3.npz": "8ac471b1388c636edbf32af9b108547b11bd1db35b7c44371e4f94934d60affd",
+    "Paired-4.npz": "4b89877a394be2aa12707fab0ff747abac273ed5f5060dd7a8817a221ce01b28",
+    "Sham-0.npz": "3b2a4303497813329d558d85099171fc98e1516d8f5f07d4c294f3f4ae0fa961",
+    "Sham-1.npz": "35d3513c846dc336df2d6537e0f290fc3e60c70579bc8108b1a2e6d5608ab354",
+    "Sham-2.npz": "02ca43ab87483e558195e1da912a019785824eb8db2ef5b66658ca45e5634c6d",
+    "Sham-3.npz": "0733641ec0990735db1ee4a84d4166f5c1ad692dac6f4bf13f055b92731785a8",
+    "Sham-4.npz": "01f69a351abac5f1694fd1debadaff744489e0265a285559a4e4f4ca13ac2f12",
+    "freeze.json": "9397e82717e624326b7ce50b96d05d7d64fbb2f7fd09995b3a37ddfe238db957"
+  },
+  "lock": "9cfaf1a2f222dce22ef62c083a76832626fc1919b3f313a20564e834bd8424a1",
+  "parent": "420b3a97c3fa3ef0d9c02d95cb05ee154ee0d9f2546fafd796b03df31a785fa4",
+  "run": "p5201",
+  "seconds": 167.8260201450321,
+  "seed": 23901,
+  "stage": "L2.52c-partner-head",
+  "summary": {
+    "columns": 15541,
+    "models": 15,
+    "pairs": 853,
+    "parity": [
+      0,
+      0,
+      0
+    ],
+    "peak": 8114369024,
+    "rows": 2474
+  },
+  "traces": {
+    "Independent-0.npz": [
+      {
+        "fallback": 0.38269794721407624,
+        "intensity": 0,
+        "loss": 0.6084971200607684,
+        "new_keys": 3.8291788856304985
+      },
+      {
+        "fallback": 0.41348973607038125,
+        "intensity": 0,
+        "loss": 0.5445458535270653,
+        "new_keys": 4.623900293255132
+      },
+      {
+        "fallback": 0.41348973607038125,
+        "intensity": 0,
+        "loss": 0.5255580184060155,
+        "new_keys": 4.563049853372434
+      },
+      {
+        "fallback": 0.4178885630498534,
+        "intensity": 0,
+        "loss": 0.5078743059071289,
+        "new_keys": 4.335043988269795
+      }
+    ],
+    "Independent-1.npz": [
+      {
+        "fallback": 0.37976539589442815,
+        "intensity": 0,
+        "loss": 0.5815018798627547,
+        "new_keys": 3.5102639296187683
+      },
+      {
+        "fallback": 0.4208211143695015,
+        "intensity": 0,
+        "loss": 0.5052653694655671,
+        "new_keys": 4.359237536656892
+      },
+      {
+        "fallback": 0.4310850439882698,
+        "intensity": 0,
+        "loss": 0.4824887207487807,
+        "new_keys": 4.07624633431085
+      },
+      {
+        "fallback": 0.4142228739002933,
+        "intensity": 0,
+        "loss": 0.46541358736907384,
+        "new_keys": 3.9655425219941347
+      }
+    ],
+    "Independent-2.npz": [
+      {
+        "fallback": 0.3717008797653959,
+        "intensity": 0,
+        "loss": 0.6217580912490811,
+        "new_keys": 3.5036656891495603
+      },
+      {
+        "fallback": 0.39589442815249265,
+        "intensity": 0,
+        "loss": 0.5379675921827495,
+        "new_keys": 4.222873900293255
+      },
+      {
+        "fallback": 0.4083577712609971,
+        "intensity": 0,
+        "loss": 0.5194878469414226,
+        "new_keys": 4.277126099706745
+      },
+      {
+        "fallback": 0.4032258064516129,
+        "intensity": 0,
+        "loss": 0.502728144051053,
+        "new_keys": 3.9552785923753664
+      }
+    ],
+    "Independent-3.npz": [
+      {
+        "fallback": 0.3704245973645681,
+        "intensity": 0,
+        "loss": 0.6220831400117856,
+        "new_keys": 3.526354319180088
+      },
+      {
+        "fallback": 0.4158125915080527,
+        "intensity": 0,
+        "loss": 0.5392907472702823,
+        "new_keys": 4.4824304538799415
+      },
+      {
+        "fallback": 0.4150805270863836,
+        "intensity": 0,
+        "loss": 0.5124674617684924,
+        "new_keys": 4.475109809663251
+      },
+      {
+        "fallback": 0.42752562225475843,
+        "intensity": 0,
+        "loss": 0.4970343615626742,
+        "new_keys": 4.229136163982431
+      }
+    ],
+    "Independent-4.npz": [
+      {
+        "fallback": 0.36822840409956076,
+        "intensity": 0,
+        "loss": 0.614874574439631,
+        "new_keys": 3.7562225475841875
+      },
+      {
+        "fallback": 0.4143484626647145,
+        "intensity": 0,
+        "loss": 0.542253078442101,
+        "new_keys": 4.654465592972182
+      },
+      {
+        "fallback": 0.4136163982430454,
+        "intensity": 0,
+        "loss": 0.5129499174718382,
+        "new_keys": 4.404099560761347
+      },
+      {
+        "fallback": 0.4260614934114202,
+        "intensity": 0,
+        "loss": 0.5017995087085931,
+        "new_keys": 4.144216691068814
+      }
+    ],
+    "Paired-0.npz": [
+      {
+        "fallback": 0.3819648093841642,
+        "intensity": 0.26666666666666683,
+        "loss": 0.6831393676755106,
+        "new_keys": 3.8225806451612905
+      },
+      {
+        "fallback": 0.4186217008797654,
+        "intensity": 0.26666666666666683,
+        "loss": 0.6129132779086548,
+        "new_keys": 4.658357771260997
+      },
+      {
+        "fallback": 0.40982404692082114,
+        "intensity": 0.26666666666666683,
+        "loss": 0.5898845563463092,
+        "new_keys": 4.718475073313783
+      },
+      {
+        "fallback": 0.4156891495601173,
+        "intensity": 0.26666666666666683,
+        "loss": 0.5714320327180864,
+        "new_keys": 4.417155425219941
+      }
+    ],
+    "Paired-1.npz": [
+      {
+        "fallback": 0.3819648093841642,
+        "intensity": 0.26666666666666683,
+        "loss": 0.6504359003052553,
+        "new_keys": 3.525659824046921
+      },
+      {
+        "fallback": 0.4186217008797654,
+        "intensity": 0.26666666666666683,
+        "loss": 0.571973715110417,
+        "new_keys": 4.411290322580645
+      },
+      {
+        "fallback": 0.4310850439882698,
+        "intensity": 0.26666666666666683,
+        "loss": 0.5513688579708239,
+        "new_keys": 4.073313782991202
+      },
+      {
+        "fallback": 0.41935483870967744,
+        "intensity": 0.26666666666666683,
+        "loss": 0.5312309259877331,
+        "new_keys": 3.8951612903225805
+      }
+    ],
+    "Paired-2.npz": [
+      {
+        "fallback": 0.37316715542521994,
+        "intensity": 0.26666666666666683,
+        "loss": 0.6952026336449533,
+        "new_keys": 3.477272727272727
+      },
+      {
+        "fallback": 0.3973607038123167,
+        "intensity": 0.26666666666666683,
+        "loss": 0.608674204591837,
+        "new_keys": 4.110703812316715
+      },
+      {
+        "fallback": 0.4010263929618768,
+        "intensity": 0.26666666666666683,
+        "loss": 0.5874568031090349,
+        "new_keys": 4.333577712609971
+      },
+      {
+        "fallback": 0.39956011730205276,
+        "intensity": 0.26666666666666683,
+        "loss": 0.5707450654912796,
+        "new_keys": 3.8643695014662756
+      }
+    ],
+    "Paired-3.npz": [
+      {
+        "fallback": 0.36456808199121526,
+        "intensity": 0.2666666666666669,
+        "loss": 0.6937328627004856,
+        "new_keys": 3.5387994143484627
+      },
+      {
+        "fallback": 0.4114202049780381,
+        "intensity": 0.2666666666666669,
+        "loss": 0.6214042786405105,
+        "new_keys": 4.1778916544655935
+      },
+      {
+        "fallback": 0.4158125915080527,
+        "intensity": 0.2666666666666669,
+        "loss": 0.5891014733112393,
+        "new_keys": 4.49194729136164
+      },
+      {
+        "fallback": 0.42972181551976574,
+        "intensity": 0.2666666666666669,
+        "loss": 0.5677000890673181,
+        "new_keys": 4.019765739385066
+      }
+    ],
+    "Paired-4.npz": [
+      {
+        "fallback": 0.36530014641288433,
+        "intensity": 0.2666666666666669,
+        "loss": 0.6861382163800247,
+        "new_keys": 3.780380673499268
+      },
+      {
+        "fallback": 0.40922401171303074,
+        "intensity": 0.2666666666666669,
+        "loss": 0.609740363459004,
+        "new_keys": 4.716691068814056
+      },
+      {
+        "fallback": 0.39824304538799415,
+        "intensity": 0.2666666666666669,
+        "loss": 0.5819408700641506,
+        "new_keys": 4.535139092240117
+      },
+      {
+        "fallback": 0.41215226939970717,
+        "intensity": 0.2666666666666669,
+        "loss": 0.5649754956264557,
+        "new_keys": 4.123718887262079
+      }
+    ],
+    "Sham-0.npz": [
+      {
+        "fallback": 0.3775659824046921,
+        "intensity": 0.26666666666666683,
+        "loss": 0.6067630753078135,
+        "new_keys": 3.866568914956012
+      },
+      {
+        "fallback": 0.4142228739002933,
+        "intensity": 0.26666666666666683,
+        "loss": 0.540027609425035,
+        "new_keys": 4.664222873900293
+      },
+      {
+        "fallback": 0.41642228739002934,
+        "intensity": 0.26666666666666683,
+        "loss": 0.5238152045795801,
+        "new_keys": 4.50366568914956
+      },
+      {
+        "fallback": 0.4340175953079179,
+        "intensity": 0.26666666666666683,
+        "loss": 0.5092232525482665,
+        "new_keys": 4.137096774193548
+      }
+    ],
+    "Sham-1.npz": [
+      {
+        "fallback": 0.37976539589442815,
+        "intensity": 0.26666666666666683,
+        "loss": 0.5804630727577081,
+        "new_keys": 3.5139296187683287
+      },
+      {
+        "fallback": 0.4208211143695015,
+        "intensity": 0.26666666666666683,
+        "loss": 0.5074359324420298,
+        "new_keys": 4.3658357771261
+      },
+      {
+        "fallback": 0.42595307917888564,
+        "intensity": 0.26666666666666683,
+        "loss": 0.4806673374418625,
+        "new_keys": 4.156891495601173
+      },
+      {
+        "fallback": 0.42668621700879766,
+        "intensity": 0.26666666666666683,
+        "loss": 0.46647883102235616,
+        "new_keys": 3.937683284457478
+      }
+    ],
+    "Sham-2.npz": [
+      {
+        "fallback": 0.3680351906158358,
+        "intensity": 0.26666666666666683,
+        "loss": 0.6224443982658954,
+        "new_keys": 3.505865102639296
+      },
+      {
+        "fallback": 0.3914956011730205,
+        "intensity": 0.26666666666666683,
+        "loss": 0.536643443878464,
+        "new_keys": 4.2404692082111435
+      },
+      {
+        "fallback": 0.40542521994134895,
+        "intensity": 0.26666666666666683,
+        "loss": 0.5162858065654591,
+        "new_keys": 4.325513196480938
+      },
+      {
+        "fallback": 0.39956011730205276,
+        "intensity": 0.26666666666666683,
+        "loss": 0.5008520133688156,
+        "new_keys": 4.005865102639296
+      }
+    ],
+    "Sham-3.npz": [
+      {
+        "fallback": 0.3601756954612006,
+        "intensity": 0.2666666666666669,
+        "loss": 0.6195516754981296,
+        "new_keys": 3.602489019033675
+      },
+      {
+        "fallback": 0.40556368960468525,
+        "intensity": 0.2666666666666669,
+        "loss": 0.5360653090483783,
+        "new_keys": 4.598828696925329
+      },
+      {
+        "fallback": 0.4231332357247438,
+        "intensity": 0.2666666666666669,
+        "loss": 0.5088171976773778,
+        "new_keys": 4.304538799414349
+      },
+      {
+        "fallback": 0.43704245973645683,
+        "intensity": 0.2666666666666669,
+        "loss": 0.4962523148752271,
+        "new_keys": 3.95900439238653
+      }
+    ],
+    "Sham-4.npz": [
+      {
+        "fallback": 0.369692532942899,
+        "intensity": 0.2666666666666669,
+        "loss": 0.6130443408805027,
+        "new_keys": 3.752562225475842
+      },
+      {
+        "fallback": 0.4143484626647145,
+        "intensity": 0.2666666666666669,
+        "loss": 0.5397721086288312,
+        "new_keys": 4.656661786237189
+      },
+      {
+        "fallback": 0.42020497803806733,
+        "intensity": 0.2666666666666669,
+        "loss": 0.5103331119826763,
+        "new_keys": 4.338945827232797
+      },
+      {
+        "fallback": 0.4253294289897511,
+        "intensity": 0.2666666666666669,
+        "loss": 0.5041455196803312,
+        "new_keys": 4.221815519765739
+      }
+    ]
+  },
+  "training_seed": 25201
+}

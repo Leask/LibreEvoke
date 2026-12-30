@@ -1,0 +1,55 @@
+{
+  "receipt": "967b5c187bec464eef9725e3354786f53e526990352a10145febed32b4efc3e4",
+  "cache": {
+    "delta-v1": [
+      "e5382a35d21340e64eee1a0be975fd01afd0381bfce7c5063a947cde80631a0a",
+      "e18a5d30c315f750a73c675669c1a484e6f6ee495d5953fc397e87b552d5dfd6"
+    ],
+    "enc-v1": [
+      "0a2d2f5e4f2bb2750b3c4744236757120bf90fe652cf9cddf964bf7856bda1d7",
+      "5a423ca9526c052d97168b57bb1538b0ef1530a424aa0f24fb29e865eb9874b2"
+    ]
+  },
+  "code": {
+    "l2-39a-marginal.md": "6aaf1c83f926c41df631ef7c7289b52c3c8b1192a9b68a19ef9777da924f3fd8",
+    "l2_fiqa.py": "79b65fac100423d95b320ad5c7d7f551e0d545f919f0a2c39121138a2204d2f4",
+    "l2_fiqa_run.py": "dd99f010d970d1477bc60b53d9c8f401673772cf723d15b2f6c2ea51e39037bd",
+    "test_l2_fiqa.py": "244449b4625c51c31a9d05a81c164182fa373f42a338221c731675f052e5496a"
+  },
+  "deps": {
+    "l11_metrics": "fba2344da5eb0f88512b04d0932e48b5dfb9a79d961b01936c2a7a2fde1829a8",
+    "l12_witness": "f8a11a88e8a724cac42a903f41eb46deca6bdf631032b0e2f6f1fbb51601cd8c",
+    "l13_data": "0b9febc623f2a10ce04b0cf90834efc6fe4b49e4d21377b1abf7fb6c5963b9af",
+    "l1_encode": "3017e96ead32cb7fc6befcd16b90f9f9b24730f3f43b38ad44bc3923a67e128b"
+  },
+  "files": {
+    "d.npz": "e396ce8344926611f79ea56920e2a3e0a4f97c8f97c868aeff5e3db8a497b817",
+    "ld.npz": "c425140330ada270a78f9f4078c9d4e3cd9a0c19e4b1ceed4fb2f908d5a877f4",
+    "lq.npz": "f71d326de7df67a329ec5d544a9882f88d8b33f24ef91eaea6da15044d866cf5",
+    "q.npz": "0b77fe89817c4798c02e6e6cc51236bc012610100926ab0c6a0f72e007e0e078",
+    "roles.json": "081f8063e7c3bc49d225907557f4eb668a42b45c970926c09ac022fb8c1beafe",
+    "win.npz": "0dba78323ea87786edb1b1c794988ad442fcfacd2b40255ac7e7e74f06e1a700"
+  },
+  "lock": "48bac221fb281f5a24ea1a6d058c80976562482055e4685d93a95507de1efa63",
+  "manifest": "6d1da51fbc148930b97907abdb79c3f8324b5a07e1eb679cec15e3c7a73dc499",
+  "run": "f3901",
+  "seconds": 25.251713948033284,
+  "seed": 23901,
+  "stage": "L2.39a-source",
+  "summary": {
+    "components": 4095,
+    "doc_min_cos": 0.9999996332111969,
+    "documents": 57600,
+    "fit": 3096,
+    "lexical": 4848194,
+    "lexical_query": 43332,
+    "patched": 11013,
+    "peak_bytes": 912009728,
+    "queries": 4096,
+    "query": 262144,
+    "query_min_cos": 0.9971835427999048,
+    "readout": 1000,
+    "readout_components": 1000,
+    "semantic": 21751218
+  }
+}

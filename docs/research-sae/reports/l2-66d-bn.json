@@ -1,0 +1,310 @@
+{
+  "receipt": "a64dc520c4fcc0d4cacf306a85cc4733371351e45c6e99e08265019bf13f53d9",
+  "bootstrap_seed": 26501,
+  "code": {
+    "l2-65a-article.md": "bdbaa4dbe6cac7a64e8c0962a5ddd8fd1ff96a23771950717ce959214b551e28",
+    "l2-65b-pass.md": "78585dccd7e7a1f3facf7b5fe13cc52a1fb224006fe0a2d8d866ca4b6ef89079",
+    "l2-65c-siblings.md": "48b1cab3e56f6eda58958866737616e408d789ddf01b5742d350468b78d5664c",
+    "l2-66a-bn.md": "14acd23a01d07fa2849955637940382cfdd72ebf1963ac2f661772ff73687eef",
+    "l2-66b-bn.md": "fd74b3a6eb387fc483663272047e8a0bd220fc11fff143f4ccd7bc81beee2f02",
+    "l2-66c-bn.md": "987bc120ed3c47969378dcb02b2e7fb48ffcacdb08ddc28ff02cc5476a8dded4",
+    "l2_answer_evaluate.py": "59c6b75f4aff8a380bc913551256ec808d375cf21ff94328343db7b83236dc59",
+    "l2_answer_fit.py": "ca356af92012dc7ca17b0d4296b4b3ce9e2105a96070fb672cd3e419c144a464",
+    "l2_answer_metrics.py": "12ea64a49a18375f190a4631f37a0da3b5d786483ef55d800fcb8c43d7cbce69",
+    "l2_answer_prior.py": "0fd45434acccdc7d492422b2e8db54146cc24e332f408fdb8fb820004f1d4496",
+    "l2_antique.py": "070801891759b9c2d2b89c9f17c001bf3de089e0cbd98dd14dba962503059e0d",
+    "l2_antique_encode.py": "d2ce8d54548ec3c06692140c50ac97ad2ca193efe7ddb733427ee0e91670508e",
+    "l2_bn_encode.py": "63b1d9aa9f4c48a4f978bbbaa911a31daff7c091b2ea66fc49cd37e645ba2a74",
+    "l2_bn_evaluate.py": "a0d03f6d5a5d19b4dd9759caabe9eeffd94273c7e9bf86016bf82894e8be1f7e",
+    "l2_bn_fit.py": "3538b5f6c387ec46fe625b53ff2300977005f83751fe055dde6d0d66ac076a4a",
+    "l2_bn_supply.py": "2815c0b352cba3a0829678fa44b08d4d58466f81520de7547666580b1f6c888d",
+    "l2_evidence_supply.py": "950fe3211a71c0d6bbbe5fbd0f0fc9861ad08fd7f2b85a37028a10a6eb7d67b2",
+    "l2_fiqa.py": "79b65fac100423d95b320ad5c7d7f551e0d545f919f0a2c39121138a2204d2f4",
+    "l2_fiqa_run.py": "dd99f010d970d1477bc60b53d9c8f401673772cf723d15b2f6c2ea51e39037bd",
+    "l2_metrics.py": "84e5202420190caecdc3b4ae8f041650a7b8ba92299bec4e6dc3ddb757e3c611",
+    "l2_screen.py": "c209345083e3049ba2d85485b1f0030b28fe9a38b567c7b507c36db746a2ae87",
+    "l2_siblings.py": "7cc538c3a20663fe4d14b1ed7bf9fe003c7d2900ab7b0dfb3d4b02da64a0d3c9",
+    "l2_sw_encode.py": "771662aa7018cdb4eab238d9cdcf1bd3d4404ef4f4fd6d27fb06adac9ecc2c27",
+    "l2_sw_evaluate.py": "d8e1db2e28063bbe35d37750ce018998a7f90deaf50d5d073b6db5324958f7b7",
+    "l2_sw_fit.py": "cdf45a914974b4b487e74a411b5e5e4fb7a5b51ac3a54f4e432288bd728c933c",
+    "l2_sw_supply.py": "4afa03b335320b709336aaef59d947dc380e5e9c8984aa972c91f69ff208efda",
+    "test_l2_answer_evaluate.py": "1b3f9c050d2197c96672b121c752fdbc59c7edfc99d37c8fe5ca0e0e763e2cff",
+    "test_l2_answer_metrics.py": "5813f433d06dccdbeaea2c85516f653ede5521a8bbdf70aa22511595f9c84ce0",
+    "test_l2_answer_prior.py": "f972e229f93346686ad392625ebd554c1f5278c411e94ea0d06d27e0a874d838",
+    "test_l2_antique_encode.py": "6e84a3ebe49577592d547f8c656ed7631993d2b0518cd0a0567daa8c9460802c",
+    "test_l2_bn_encode.py": "5b35c2c4de3e901cccd78a5d92eaf8cb7f90d5aab665ec4ab6f6311521053f28",
+    "test_l2_bn_fit.py": "1a448a2347ef0260ac78897e67de3a9f1a71db01a02def7bbd6f8fc91a9791f1",
+    "test_l2_bn_supply.py": "3bc05be747d43b0da8f9a2d17716dca79a7e5a851f5c76da4b205c2f58ef799c",
+    "test_l2_evidence_supply.py": "bf62ce02734853edd3b270d1be70ccf0925a2ffc33a4c823dd5d2dbeb6e168aa",
+    "test_l2_fiqa.py": "244449b4625c51c31a9d05a81c164182fa373f42a338221c731675f052e5496a",
+    "test_l2_siblings.py": "dd0657884c09e2e27d05422dfaedbfda342b25c5dbc9ac3119e1b7e12df07fad",
+    "test_l2_sw_encode.py": "04de56620a02ad3236dbd5b696fb8bc1bb5b03a6c4244d5c0ebbac7e640ecc11",
+    "test_l2_sw_evaluate.py": "3bf169552e95b50cd90b321bd7b0394bbaccd0108c0098af88e82e10d227fb7e",
+    "test_l2_sw_supply.py": "542d456e0de7433b8d427f2519fdeb884d801f2778be348bc490563bba04f955"
+  },
+  "cost": {
+    "DF": {
+      "mean": 1846899.3630769232,
+      "p95": 2676070.4000000004,
+      "payload_bytes": 426816874,
+      "postings": 70681355
+    },
+    "Hybrid": {
+      "mean": 1846899.3630769232,
+      "p95": 2676070.4000000004,
+      "payload_bytes": 426816874,
+      "postings": 70681355
+    },
+    "Lexical": {
+      "mean": 77850.37846153846,
+      "p95": 190497.00000000003,
+      "payload_bytes": 84250724,
+      "postings": 13608842
+    },
+    "Mix": {
+      "mean": 1846899.3630769232,
+      "p95": 2676070.4000000004,
+      "payload_bytes": 426816874,
+      "postings": 70681355
+    },
+    "Semantic": {
+      "mean": 1769048.9846153846,
+      "p95": 2584986.8000000003,
+      "payload_bytes": 342566154,
+      "postings": 57072513
+    },
+    "Sham": {
+      "mean": 1846899.3630769232,
+      "p95": 2676070.4000000004,
+      "payload_bytes": 426816874,
+      "postings": 70681355
+    },
+    "Sibling": {
+      "mean": 1846899.3630769232,
+      "p95": 2676070.4000000004,
+      "payload_bytes": 426816874,
+      "postings": 70681355
+    }
+  },
+  "deps": {
+    "l11_metrics": "fba2344da5eb0f88512b04d0932e48b5dfb9a79d961b01936c2a7a2fde1829a8",
+    "l12_witness": "f8a11a88e8a724cac42a903f41eb46deca6bdf631032b0e2f6f1fbb51601cd8c",
+    "l13_data": "0b9febc623f2a10ce04b0cf90834efc6fe4b49e4d21377b1abf7fb6c5963b9af",
+    "l1_encode": "3017e96ead32cb7fc6befcd16b90f9f9b24730f3f43b38ad44bc3923a67e128b"
+  },
+  "difference": {
+    "DF": {
+      "ndcg": {
+        "better": 62,
+        "ci": [
+          -0.018176979179992565,
+          0.005921428138022641
+        ],
+        "mean": -0.0060974585120606405,
+        "worse": 70
+      },
+      "recall": {
+        "better": 7,
+        "ci": [
+          -0.00750915750915751,
+          0.007235347985347985
+        ],
+        "mean": 0.0000293040293040292,
+        "worse": 5
+      }
+    },
+    "Hybrid": {
+      "ndcg": {
+        "better": 60,
+        "ci": [
+          -0.019301314970676747,
+          0.005218705986371343
+        ],
+        "mean": -0.006931755933721255,
+        "worse": 75
+      },
+      "recall": {
+        "better": 6,
+        "ci": [
+          -0.008585164835164836,
+          0.006444139194139194
+        ],
+        "mean": -0.0009963369963369962,
+        "worse": 5
+      }
+    },
+    "Lexical": {
+      "ndcg": {
+        "better": 208,
+        "ci": [
+          0.19072022339871106,
+          0.27239320143125595
+        ],
+        "mean": 0.23193304664025505,
+        "worse": 58
+      },
+      "recall": {
+        "better": 96,
+        "ci": [
+          0.11255311355311357,
+          0.19262271062271064
+        ],
+        "mean": 0.1518827838827839,
+        "worse": 23
+      }
+    },
+    "Mix": {
+      "ndcg": {
+        "better": 68,
+        "ci": [
+          -0.013580844580225997,
+          0.010814966601308703
+        ],
+        "mean": -0.0014543581303535047,
+        "worse": 71
+      },
+      "recall": {
+        "better": 8,
+        "ci": [
+          -0.0034844322344322345,
+          0.010542124542124543
+        ],
+        "mean": 0.003362637362637363,
+        "worse": 3
+      }
+    },
+    "Semantic": {
+      "ndcg": {
+        "better": 122,
+        "ci": [
+          0.02401122848065282,
+          0.05449306927777274
+        ],
+        "mean": 0.03917357374226881,
+        "worse": 50
+      },
+      "recall": {
+        "better": 20,
+        "ci": [
+          0.011465201465201465,
+          0.03369230769230769
+        ],
+        "mean": 0.02167032967032967,
+        "worse": 1
+      }
+    },
+    "Sham": {
+      "ndcg": {
+        "better": 63,
+        "ci": [
+          -0.015865089287592355,
+          0.007696598030142095
+        ],
+        "mean": -0.004152917369525079,
+        "worse": 71
+      },
+      "recall": {
+        "better": 6,
+        "ci": [
+          -0.013012820512820513,
+          0.005238095238095239
+        ],
+        "mean": -0.0031501831501831506,
+        "worse": 6
+      }
+    }
+  },
+  "eligible": {
+    "coverage": 325,
+    "ndcg": 325,
+    "outside": 316,
+    "recall": 325,
+    "same": 251,
+    "strict": 325
+  },
+  "files": {
+    "scores.npz": "ef438c706fa20491f45a33e2f78371634b98c081dfbd6594b081a94b200e25a3"
+  },
+  "lock": "5a7565dbcf49041fd09dea2e01ae5b2ad9006f4ad5114b0d09a4e375ba986c25",
+  "means": {
+    "DF": {
+      "coverage": 0.34400000000000003,
+      "ndcg": 0.6241676237138505,
+      "outside": 0.8849040586698815,
+      "recall": 0.9244212454212455,
+      "same": 0.8110304812496049,
+      "strict": 0.8420368446368446
+    },
+    "Hybrid": {
+      "coverage": 0.3452307692307692,
+      "ndcg": 0.6250019211355112,
+      "outside": 0.8833971267832028,
+      "recall": 0.9254468864468864,
+      "same": 0.8136058938847783,
+      "strict": 0.8427655381655383
+    },
+    "Lexical": {
+      "coverage": 0.28,
+      "ndcg": 0.3861371185615348,
+      "outside": 0.6990773809523809,
+      "recall": 0.7725677655677655,
+      "same": 0.6461258142035035,
+      "strict": 0.684039072039072
+    },
+    "Mix": {
+      "coverage": 0.33815384615384614,
+      "ndcg": 0.6195245233321434,
+      "outside": 0.8821256530038174,
+      "recall": 0.9210879120879122,
+      "same": 0.8185575159678746,
+      "strict": 0.8430726199726198
+    },
+    "Semantic": {
+      "coverage": 0.30953846153846154,
+      "ndcg": 0.5788965914595211,
+      "outside": 0.8843909483624673,
+      "recall": 0.9027802197802199,
+      "same": 0.8138193258711186,
+      "strict": 0.8414400192400192
+    },
+    "Sham": {
+      "coverage": 0.34707692307692306,
+      "ndcg": 0.622223082571315,
+      "outside": 0.8838667872212177,
+      "recall": 0.9276007326007325,
+      "same": 0.8057753114526023,
+      "strict": 0.840432449032449
+    },
+    "Sibling": {
+      "coverage": 0.3381538461538462,
+      "ndcg": 0.6180701652017899,
+      "outside": 0.881402953586498,
+      "recall": 0.9244505494505494,
+      "same": 0.8147679124770759,
+      "strict": 0.8436973248973249
+    }
+  },
+  "no_positive": 0,
+  "parent": "bc84d0992b6e1ac41b165ddf4e0614ddb9d1b40a14be6097f3cc597e3407275b",
+  "run": "j6614",
+  "seconds": 71.31439712602878,
+  "seed": 23901,
+  "stage": "L2.66d-retrieval",
+  "summary": {
+    "advance": false,
+    "controls": false,
+    "frozen": false,
+    "groups": 325,
+    "n": 325,
+    "recall": false
+  },
+  "underflow": {
+    "DF": 0,
+    "Hybrid": 0,
+    "Lexical": 0,
+    "Mix": 0,
+    "Semantic": 0,
+    "Sham": 0,
+    "Sibling": 0
+  }
+}

@@ -1,0 +1,61 @@
+{
+  "receipt": "57dbf53985de6e47fc03af39a5031506e69d3199cbe70dedc0b2ec5cd79a98e7",
+  "code": {
+    "l2_supply.py": "200cda16b090ad8745d6d0d32492dd3a4e03dcf6c9681775c166b981e081a879",
+    "l2_supply_run.py": "9a4c6b43a8e85b6ab6b39ffa55134f2735c4c7ac2c18453f88fd7e34872c1a25",
+    "l2_wordorder_review.py": "163f78ede35b8374cf5b59783bf54c4b5f87c8eb5d512b324f2cdc7225b08dcf",
+    "l2_wordorder_ties.py": "2378b48f25468bc4ebd4169a4cc9b03706d50c02e855fb198cc98e1a5137a895",
+    "test_l2_wordorder_review.py": "5f4ad86ca27a4735a896f40ddf35f6584112041590cab9ade5a045519baeb4e8",
+    "test_l2_wordorder_ties.py": "a0c617cc5e6d1118c265502241439e3eaf1d0492ed73d53b77a0854cff094a9b"
+  },
+  "flat": [
+    7,
+    0,
+    7,
+    828
+  ],
+  "lock": "aed5733a68a4a9d06ac73b7d8b525f62407413d2406eb414988acade2cb22db7",
+  "parent": "0d73599e533a435ebe8535f39647f568ee33052309febd057036c302f30be573",
+  "run": "t3801",
+  "seconds": 0.28441483300412074,
+  "seed": 23701,
+  "source": {
+    "examples": "4a735b693b4a424a6fc67f5be6e4c811495c488bbf66d02a602d308b2744263a",
+    "products": "25124442d064d64b26f74082d6fa09438d679efc0c183cf28d19064a2b65a265"
+  },
+  "stage": "L2.38a-counts",
+  "summary": {
+    "blank": {
+      "loss": 97,
+      "mean": 0.10813969519723587,
+      "near": 0,
+      "raw_nonzero": 1459,
+      "same": 938,
+      "win": 1013
+    },
+    "english": {
+      "loss": 284,
+      "mean": 0.0009235478257422161,
+      "near": 0,
+      "raw_nonzero": 880,
+      "same": 1427,
+      "win": 337
+    },
+    "lexical": {
+      "loss": 255,
+      "mean": 0.013533663566559124,
+      "near": 0,
+      "raw_nonzero": 1165,
+      "same": 1271,
+      "win": 522
+    },
+    "multi": {
+      "loss": 274,
+      "mean": 0.0017874107466489461,
+      "near": 0,
+      "raw_nonzero": 908,
+      "same": 1399,
+      "win": 375
+    }
+  }
+}
