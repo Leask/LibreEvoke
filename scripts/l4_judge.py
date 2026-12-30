@@ -55,7 +55,7 @@ def validate(folder, pins, cache_revision=None):
             check(hashlib.sha1(b'blob %d\0' % len(raw) + raw).hexdigest() == pin, 'Git object')
 
 
-def logits(tasks):
+def logits(tasks, *, instruction=TASK):
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
@@ -72,7 +72,7 @@ def logits(tasks):
     check(yes != no and all(tok.encode(k, add_special_tokens=False) == [v]
                              for k, v in [('yes', yes), ('no', no)]), 'Answer tokens')
     prefix, suffix = [tok.encode(t, add_special_tokens=False) for t in (PREFIX, SUFFIX)]
-    body = [f'<Instruct>: {TASK}\n<Query>: {q}\n<Document>: {d}' for q, d in tasks]
+    body = [f'<Instruct>: {instruction}\n<Query>: {q}\n<Document>: {d}' for q, d in tasks]
     ids = tok(body, add_special_tokens=False, padding=False,
               truncation=False, return_attention_mask=False).input_ids
     seq = [prefix + x + suffix for x in ids]

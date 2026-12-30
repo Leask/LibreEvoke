@@ -132,7 +132,7 @@ class Encoder:
 
         self.observe = Observe
 
-    def row(self, role, text):
+    def row(self, role, text, *, reserves=False):
         import torch
 
         tokens = self.tok(text, add_special_tokens=False, return_offsets_mapping=True,
@@ -167,7 +167,15 @@ class Encoder:
         row = dict(keys=keys, weights=weights, pos=pos,
                    spans=locate(pos, tokens['offset_mapping'], clipped),
                    clipped=np.asarray(clipped), tokens=np.asarray(n, np.int32))
-        if role == 'query':
+        if reserves:
+            wide = winners(k.cpu().numpy(), v.float().cpu().numpy(),
+                           self.gate, pooled, 2 * len(keys))
+            top = np.sort(np.argsort(-wide[1], kind='stable')[:len(keys)])
+            check(all(np.array_equal(a[top], b)
+                      for a, b in zip(wide, (keys, weights, pos), strict=True)), 'Prefix')
+            row.update(wide=wide[0], impact=wide[1], origin=wide[2],
+                       active=np.asarray(np.count_nonzero(pooled), np.int32))
+        if role == 'query' or reserves:
             row['context'] = np.where((pos >= 0)[:, None], states[pos.clip(min=0)], 0)
         return row, identity, witness
 
