@@ -266,9 +266,10 @@ class Census(unittest.TestCase):
     def test_after_exit_file(self):
         script = """
 from pathlib import Path
-from l3_supply_run import save
 import os
 import sys
+sys.path.insert(0, sys.argv[3])
+from l3_supply_run import save
 
 run = sys.argv[2]
 save(Path(sys.argv[1]) / (run + '.exit.json'), dict(code=0, supervisor=os.getpid()))
@@ -280,7 +281,8 @@ if run == 'tg3502':
             logs = root / 'logs'
             logs.mkdir()
             for run in ('tg3501', 'tg3502'):
-                cmd = [sys.executable, '-B', '-c', script, str(logs), run]
+                scripts = Path(__file__).resolve().parents[1] / 'scripts'
+                cmd = [sys.executable, '-B', '-c', script, str(logs), run, scripts]
                 with subprocess.Popen(cmd, stderr=subprocess.DEVNULL) as child:
                     if run == 'tg3501':
                         pin = stream.observe(root, run, child)

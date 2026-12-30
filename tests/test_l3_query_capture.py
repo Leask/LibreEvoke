@@ -2,6 +2,7 @@
 
 from contextlib import ExitStack
 import json
+from pathlib import Path
 import signal
 import subprocess
 import sys
@@ -87,6 +88,7 @@ class QueryCalls(unittest.TestCase):
         self.assertEqual(len(data), 1251 * 4096 * 4)
         child = """
 import sys
+sys.path[:0] = sys.argv[2:]
 from test_l3_query_capture import restore, sample, pin
 panel = sample.inputs()[1]
 row = sys.stdin.buffer.readline()
@@ -94,7 +96,9 @@ v, _ = restore(panel, row, sys.stdin.buffer.read(), sys.argv[1])
 assert 'torch' not in sys.modules and 'transformers' not in sys.modules
 print(pin(v))
 """
-        p = subprocess.run([sys.executable, '-B', '-c', child, sha(record)],
+        tests = Path(__file__).resolve().parent
+        p = subprocess.run([sys.executable, '-B', '-c', child, sha(record),
+                            tests, tests.parent / 'scripts'],
                            input=record + data, capture_output=True, timeout=120)
         self.assertEqual(p.returncode, 0, p.stderr[-400:])
         self.assertEqual(p.stdout.decode().strip(), json.loads(record)['query'])
