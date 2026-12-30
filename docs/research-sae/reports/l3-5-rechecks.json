@@ -1,0 +1,144 @@
+{
+  "stage": "L3.5h",
+  "date_utc": "2026-12-29",
+  "scope": "synthetic process counts and schedule arithmetic only",
+  "base": "9c5c5c0c87a77026dbad20a291a0323d686fefe9",
+  "sha256": {
+    "l3-0-e3001.json": "69c9db950d23a1184866a95d788b15c3d259c3e68281003206ad016391ea1eae",
+    "l3-0-u3001.json": "ed4f195df32603a5aa9dd4270108c446a75020ed7eed757467b4486ad860bb1f",
+    "l3-5-rechecks.md": "467a3c8bd611c0c0fb6093bcf7aaf3cfb9b7aa6165e2f108246f1c4751f970b7",
+    "l3-5-successor.json": "bcff90682273298e3a7933fb68e7f13734f36331609f6c5b15dfe634a55308be",
+    "l3_dense_admit.py": "76944060a18fea52022c37b92b4e45a2520499ea1d271db4be0ee4ebfa722d85",
+    "l3_dense_inventory.py": "531745a906f7b3abe1c8fbb0d030bc6bc2bb88c580fbf8c339e33e8314d1ce00",
+    "l3_dense_pilot.py": "b40d46c11e9a79c03c6ef6c9e3b2dea101e3ae8c1b935b203950fd868c69bf35",
+    "l3_visibility_run.py": "bd02308b075b70d2847dbcaa1cc908d407903883022d5223816fca5315a47a30",
+    "l3_wemm_cost.py": "c14a472d965e9e992a77545044b919b1684d0834a8e4e8c1abe011b9e65f6104",
+    "l3_wemm_first.py": "561ccaa0919a284f7a62e5df5e10bcb971ae7d45d69b5697af2743683bc99dc2",
+    "l3_wemm_follow.py": "bdaeda14bc6bb76e54edd3cb922fe21f186540bc9058a39511c3551e3358254b",
+    "l3_wemm_stream.py": "294dbcafc6112fea5d5d486f6979fb47a20e9d48fa11271fda246453a6595628",
+    "l3_wemm_successor.py": "744b0aa5b1cb6a67ea743eff6bd5d2ade9c690644e9cf4e6ecb2e0b9a548320c",
+    "test_l3_wemm_cost.py": "9c120ed9cc7af67cc6fc8c0356d46ef3f14bfc4f34667392cf69b5be08b59754",
+    "test_l3_wemm_first.py": "d4962235f1e783638605698db75e9c8c26728797a55bbbc020e13398bbc97aa6",
+    "test_l3_wemm_rechecks.py": "c263056fa311e8e96750e86a6e216188acc833bbcb98d9e15c05f1c2ca4024cb",
+    "test_l3_wemm_stream.py": "92e59dc58213dd05c16d3ea457bd32d698d5a015750fc134d17076ecca38f1c3",
+    "test_l3_wemm_successor.py": "f9b8f5d307c702b78296dd4174e916d5792a086c5b63c74e4b06758827c004e6"
+  },
+  "replay": "PYTHONPATH=scripts:tests python -B tests/test_l3_wemm_rechecks.py -v",
+  "synthetic": {
+    "audit": {
+      "attempts": 1,
+      "mapping_loads": 2,
+      "passes": 1,
+      "rows": 17267,
+      "source_bytes": 282428,
+      "th3501": 16,
+      "th3501_bytes": 134219776,
+      "ti3501": 18,
+      "ti3501_bytes": 134220032,
+      "tj3501": 2,
+      "tj3501_bytes": 14434560,
+      "unique_keys": 34530,
+      "window_slots": 17265
+    },
+    "proposal": {
+      "attempts": 1,
+      "mapping_loads": 2,
+      "passes": 1,
+      "rows": 17267,
+      "source_bytes": 282428,
+      "th3501": 16,
+      "th3501_bytes": 134219776,
+      "ti3501": 18,
+      "ti3501_bytes": 134220032,
+      "unique_keys": 34530,
+      "window_slots": 16384
+    },
+    "seal": {
+      "th3501": 16,
+      "th3501_bytes": 134219776,
+      "ti3501": 18,
+      "ti3501_bytes": 134220032,
+      "tj3501": 2,
+      "tj3501_bytes": 14434560,
+      "window_slots": 17265
+    },
+    "start": {},
+    "work": {
+      "attempts": 1,
+      "mapping_loads": 2,
+      "passes": 1,
+      "rows": 17267,
+      "source_bytes": 282428,
+      "th3501": 16,
+      "th3501_bytes": 134219776,
+      "ti3501": 18,
+      "ti3501_bytes": 134220032,
+      "tj3501": 4,
+      "tj3501_bytes": 28869120,
+      "unique_keys": 34530,
+      "window_slots": 17265
+    },
+    "window_hash": "2be3032217776f772e8f20095f5d9148463a767ade0a5ea5473090ab1de12c2c",
+    "tests": 2,
+    "seconds": 7.014,
+    "wrong_pin": "Independent pins",
+    "changed_pid": "Documents",
+    "npy_header_bytes": 128
+  },
+  "scenario": {
+    "independent_new_read": 37570232320,
+    "initial": [
+      [
+        18,
+        8192
+      ],
+      [
+        34,
+        8192
+      ]
+    ],
+    "one_open": {
+      "opens": 280,
+      "pilot_payload": 37580963840,
+      "rows": 645020040,
+      "sequential_bytes": 1024588187840,
+      "unique_keys": 1288726320
+    },
+    "remaining": 2293105,
+    "segments": 280,
+    "successor_only": {
+      "opens": 3,
+      "pilot_payload": 402653184,
+      "rows": 6910929,
+      "sequential_bytes": 10977730584,
+      "unique_keys": 13807782
+    },
+    "tail": [
+      4481,
+      7537
+    ],
+    "three_opens": {
+      "opens": 840,
+      "pilot_payload": 112742891520,
+      "rows": 1935060120,
+      "sequential_bytes": 3073764563520,
+      "unique_keys": 3866178960
+    },
+    "vector_width_bytes": 16384,
+    "independent_new_read_plus_original_minimum": 187985379328,
+    "assume": "one independent read of each new segment, no reads of older vectors or pilot openings charged to minimum"
+  },
+  "authorized": false,
+  "real_timings": false,
+  "repeat": {
+    "first_stream_fixture_sha256": "4a645f065818163d8188d315a8abb5a480fcb61cd5404c10723369cb2a38de79",
+    "initial_regression_error": "test_l3_wemm_stream.Reference: Pilot time accounting",
+    "change": "synthetic pilot clock shares the fake 3 s envelope, no live code changes",
+    "seconds": 7.501,
+    "all_counts_and_hashes_identical": true,
+    "original_36_and_39_file_packages_verified": true,
+    "regression_modules": 107,
+    "passed": 679,
+    "skipped": 1
+  }
+}

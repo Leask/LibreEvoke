@@ -1,0 +1,64 @@
+{
+  "stage": "L3.input-candidates",
+  "access": "metadata_only",
+  "checked_utc": "2026-12-28",
+  "origin": "https://huggingface.co/datasets/miracl/",
+  "counts_source": "https://github.com/project-miracl/miracl",
+  "content_verified": false,
+  "languages": {
+    "th": {
+      "topics": 2972,
+      "judgments": 21293,
+      "passages": 542166,
+      "files": [
+        {
+          "path": "miracl/resolve/5be20db9509754dadad47689368639fcec739c00/miracl-v1.0-th/topics/topics.miracl-v1.0-th-train.tsv",
+          "bytes": 379671,
+          "oid": "6aeb7a0c1abe346d06ff7da97542831e5a0b259a"
+        },
+        {
+          "path": "miracl/resolve/5be20db9509754dadad47689368639fcec739c00/miracl-v1.0-th/qrels/qrels.miracl-v1.0-th-train.tsv",
+          "bytes": 395454,
+          "oid": "3c449322118f0abe83d9ea580cd2fb105bd8ebf4"
+        },
+        {
+          "path": "miracl-corpus/resolve/d921ec7e349ce0d28daf30b2da9da5ee698bef0d/miracl-corpus-v1.0-th/docs-0.jsonl.gz",
+          "bytes": 101610412,
+          "oid": "49728f2682602179d8381d0bf0eeaf6eb75bdb5332f9366832ee8e430e4f422c"
+        },
+        {
+          "path": "miracl-corpus/resolve/d921ec7e349ce0d28daf30b2da9da5ee698bef0d/miracl-corpus-v1.0-th/docs-1.jsonl.gz",
+          "bytes": 8027002,
+          "oid": "62c501dbbe34af63449ccce9fe62f4b09e7296872a330217c2895969ab961c8a"
+        }
+      ]
+    },
+    "te": {
+      "topics": 3452,
+      "judgments": 18608,
+      "passages": 518079,
+      "files": [
+        {
+          "path": "miracl/resolve/5be20db9509754dadad47689368639fcec739c00/miracl-v1.0-te/topics/topics.miracl-v1.0-te-train.tsv",
+          "bytes": 375820,
+          "oid": "2b3136a3f86cf1da412a77bcf71e18cfa3349722"
+        },
+        {
+          "path": "miracl/resolve/5be20db9509754dadad47689368639fcec739c00/miracl-v1.0-te/qrels/qrels.miracl-v1.0-te-train.tsv",
+          "bytes": 334413,
+          "oid": "4d43e788f58ba5fbfaa8409e0edaa8daf3c89f4e"
+        },
+        {
+          "path": "miracl-corpus/resolve/d921ec7e349ce0d28daf30b2da9da5ee698bef0d/miracl-corpus-v1.0-te/docs-0.jsonl.gz",
+          "bytes": 68858140,
+          "oid": "ea8505168cd1ba50394ee25b7f13893f5736e89c74ac459ad7e32c27482fc04a"
+        },
+        {
+          "path": "miracl-corpus/resolve/d921ec7e349ce0d28daf30b2da9da5ee698bef0d/miracl-corpus-v1.0-te/docs-1.jsonl.gz",
+          "bytes": 3454223,
+          "oid": "621be64ea95d7937ae6fbf0a3d13e6dfcbfb620b007306b38889377a1323aed4"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,281 @@
+{
+  "stage": "L3.4h",
+  "date_utc": "2026-12-29",
+  "scope": "Local synthetic CPU only. Separate geometry axes. No live scores or model change.",
+  "pins": {
+    "l3-4-streaming.md": "c171e687b29ed1c7dbb9644692da99a41debc9c46f2eb26b2964e148f4065e16",
+    "l3_dense_readout.py": "2dae5841fb0d7c222bbb9320ab099c0ace7a1143ef1e29f65c18eb973edfc3ab",
+    "l3_signed_dry.py": "8a3f036c4f8c1c9972e96e1915f6af0f4e50950caeb289f24f18664860959766",
+    "l3_train_readout.py": "3fd72f9c26dd162fc358e95458c960d755fc5fcc2ea07a99cdf9ba85edfa80bf",
+    "test_l3_signed_roles.py": "afb7e55c7cc7ab38b9fe910e7ab6cdd72a422f1b439620ecdb70fac1014e64a3"
+  },
+  "before_sha256": {
+    "l3_dense_readout.py": "eb7b2a8a7717088b08275b6f595ca1e9ab1cc8c663e1fe2add8dd4a7c08dae85",
+    "l3_train_readout.py": "be221d45f25f4e5056f5d62495300564702c0029b339ff926a3ba62463fa51f0",
+    "l3_signed_dry.py": "cdd4c619a0786b9162cab70c75b2899cfac34158b60176e34096e4075ce7dd70"
+  },
+  "pilot_unchanged": {
+    "files": 24,
+    "sha256": "80ab2b1d7198ff6c756bc4dcf772509b20933e252a6c4b4ad524bd2f513506aa"
+  },
+  "target": {
+    "docs": 2303643,
+    "slots": 2301297,
+    "queries": [
+      1249,
+      2048
+    ],
+    "width": 4096,
+    "vector_bytes_per_traversal": 37704450048,
+    "unique_dots": 7587376209,
+    "scores_per_arm": 7595110971,
+    "estimate_only": true
+  },
+  "protocol": {
+    "threads": 1,
+    "seed": 34048,
+    "seconds_limit": 120,
+    "rss_limit": 3221225472,
+    "run": "PYTHONPATH=scripts python -B scripts/l3_signed_dry.py",
+    "lexical_measurement": "One warmup and five alternating pairs. Python list vs int32 bounds; seconds and traced peak bytes in that order.",
+    "adoption_min_reductions": [
+      0.1,
+      -0.05
+    ],
+    "score_sha256": "In (depth, general) order, per role-local batch: UTF-8 f'{left}:{start}:{scores.shape}:' then consecutive little endian FP64 (dense, fused) pairs of PID rows for every topic.",
+    "frontier_values_compared": 67740244
+  },
+  "before": {
+    "lexical": {
+      "8192": {
+        "seconds": [
+          [
+            0.07162679199973354,
+            0.023358708000159822
+          ],
+          [
+            0.07108199999493081,
+            0.023112999995646533
+          ],
+          [
+            0.08509879199846182,
+            0.024975915999675635
+          ],
+          [
+            0.08131049999792594,
+            0.028501083004812244
+          ],
+          [
+            0.07399912499386119,
+            0.026370916995801963
+          ]
+        ],
+        "baseline": 0.07399912499386119,
+        "typed": 0.024975915999675635,
+        "reduction": 0.6624836306949902
+      },
+      "65536": {
+        "seconds": [
+          [
+            0.019945166997786146,
+            0.013815999998769257
+          ],
+          [
+            0.019924708998587448,
+            0.013774582999758422
+          ],
+          [
+            0.01997066700278083,
+            0.013703624994377606
+          ],
+          [
+            0.019965707993833348,
+            0.013730791004491039
+          ],
+          [
+            0.020273458998417482,
+            0.013719333001063205
+          ]
+        ],
+        "baseline": 0.019965707993833348,
+        "typed": 0.013730791004491039,
+        "reduction": 0.3122812870581919
+      },
+      "count": 2303643,
+      "df": 767881,
+      "dtype": "<i4",
+      "visits": 1371037,
+      "digest": "7889065e2681fc527eeca49265ec753b74f4d819d8696a57c4c2ce8fb7f4f61d",
+      "lookup_bytes": [
+        6143384,
+        401
+      ],
+      "pass": true
+    },
+    "peak_bytes": 168001536,
+    "wall_s": 1.0227223330002744,
+    "python": "3.12.16",
+    "numpy": "2.5.2"
+  },
+  "after": {
+    "lexical": {
+      "8192": {
+        "seconds": [
+          [
+            0.0908355420033331,
+            0.024665999997523613
+          ],
+          [
+            0.07143912500032457,
+            0.023609916999703273
+          ],
+          [
+            0.07144691699795658,
+            0.023556084001029376
+          ],
+          [
+            0.0709629999983008,
+            0.023442582998541184
+          ],
+          [
+            0.07147841600090032,
+            0.02363987500575604
+          ]
+        ],
+        "baseline": 0.07144691699795658,
+        "typed": 0.023609916999703273,
+        "reduction": 0.6695460351301299
+      },
+      "65536": {
+        "seconds": [
+          [
+            0.020073042003787123,
+            0.013837417005561292
+          ],
+          [
+            0.020235292002325878,
+            0.014003791999130044
+          ],
+          [
+            0.020346874996903352,
+            0.01391449999937322
+          ],
+          [
+            0.020259082994016353,
+            0.013908542001445312
+          ],
+          [
+            0.020098707995202858,
+            0.01398075000179233
+          ]
+        ],
+        "baseline": 0.020235292002325878,
+        "typed": 0.01391449999937322,
+        "reduction": 0.3123647537295797
+      },
+      "count": 2303643,
+      "df": 767881,
+      "dtype": "<i4",
+      "visits": 1371037,
+      "digest": "7889065e2681fc527eeca49265ec753b74f4d819d8696a57c4c2ce8fb7f4f61d",
+      "lookup_bytes": [
+        6143384,
+        401
+      ],
+      "pass": true
+    },
+    "roles": [
+      {
+        "slots": 2301297,
+        "aliases": 2346,
+        "width": 8,
+        "queries": [
+          1,
+          1
+        ],
+        "separate_bytes": 147283008,
+        "shared_bytes": 73641504,
+        "score_sha256": [
+          "60fd049ff3686f708c09b105e93417c597d9815354731c6cd0fcb0fc621bab73",
+          "1d94bd2905d3c9aca9c91ad6d30017c87a1ca0ea9438e49e68fe99f38034e720"
+        ],
+        "comparisons_per_arm": 4607286,
+        "wall_s": 0.5034214170009363,
+        "peak_bytes": 266321920
+      },
+      {
+        "slots": 8209,
+        "aliases": 3,
+        "width": 4096,
+        "queries": [
+          129,
+          131
+        ],
+        "separate_bytes": 268992512,
+        "shared_bytes": 134496256,
+        "score_sha256": [
+          "3c0f025b8d885049375476692d51fbbcc35f71979ef2ba9f8e872cb3d7726524",
+          "4ae8245f1b04907e72d015fe251831db40f78c95bd7f2eeec34b44d99756ed9a"
+        ],
+        "comparisons_per_arm": 2135120,
+        "wall_s": 0.6591204579963232,
+        "peak_bytes": 718389248
+      },
+      {
+        "slots": 8219,
+        "aliases": 9,
+        "width": 16,
+        "queries": [
+          1249,
+          2048
+        ],
+        "separate_bytes": 1052032,
+        "shared_bytes": 526016,
+        "score_sha256": [
+          "a0bb31f6fe46af66d8eac151d5afe5f61a033c1bd38b9d513989a503e474acbc",
+          "3739e9d6dc6f9730f7bcb5726186e4256a97e8cbc0e531c86f066cbd78d1dc19"
+        ],
+        "comparisons_per_arm": 27127716,
+        "wall_s": 2.5746033749965136,
+        "peak_bytes": 806502400
+      }
+    ],
+    "peak_bytes": 806502400,
+    "wall_s": 5.036053583004104,
+    "python": "3.12.16",
+    "numpy": "2.5.2"
+  },
+  "prechange_replay": {
+    "roles": [
+      [
+        "60fd049ff3686f708c09b105e93417c597d9815354731c6cd0fcb0fc621bab73",
+        "1d94bd2905d3c9aca9c91ad6d30017c87a1ca0ea9438e49e68fe99f38034e720"
+      ],
+      [
+        "3c0f025b8d885049375476692d51fbbcc35f71979ef2ba9f8e872cb3d7726524",
+        "4ae8245f1b04907e72d015fe251831db40f78c95bd7f2eeec34b44d99756ed9a"
+      ],
+      [
+        "a0bb31f6fe46af66d8eac151d5afe5f61a033c1bd38b9d513989a503e474acbc",
+        "3739e9d6dc6f9730f7bcb5726186e4256a97e8cbc0e531c86f066cbd78d1dc19"
+      ]
+    ],
+    "sparse_sha256": "3540055fea9884c8d6d7785d1cc3bf5f0e62d1ee5932460ab1f710dfa59b70c0",
+    "semantic": 1703168,
+    "lexical": 1371037,
+    "peak": 840679424,
+    "initial_failure": "In-memory reference wrapper reused signed TILE for some sparse slices, produced IndexError. Repeated all comparisons with separate module constants; no scorer edit.",
+    "independent_signed_results_equal": true,
+    "independent_sparse_bytes_equal": true,
+    "sparse_config": "l3_train_dry.semantic with SEED; lexical(); IDs 0..63, two weight rows of 1/64 and scale 0.005. Digest of all four FP64 output columns in order."
+  },
+  "tests": {
+    "run": 572,
+    "passed": 571,
+    "skipped": 1,
+    "failed": 0,
+    "seconds": 34.735
+  },
+  "used_panels": false,
+  "authorization_for_real_run": false
+}

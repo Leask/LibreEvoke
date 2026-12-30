@@ -1,0 +1,84 @@
+{
+  "type": "synthetic-only",
+  "code": {
+    "scripts/l3_bounded_calibration.py": "beb81c9f52b19659ca80c34791c305032c366cf79b3ac4e8152058b853a20250",
+    "tests/test_l3_bounded_calibration.py": "3d36265a307ac8e4aa6f098e6ff9d8f2765c6664b8d843fd8a7c3fcccc16cb76",
+    "docs/research-sae/reports/designs/l3-0-bounded-calibration.md": "b3cfb5762f130a9f73e7e68eef92dab531920cb4136ed2c37d7bc120745d4e1b"
+  },
+  "seeds": {
+    "17": {
+      "modes": {
+        "direct": {
+          "changed": 0,
+          "error": 0,
+          "metrics": 0,
+          "passed": true,
+          "scale": 0.0875634450469551
+        },
+        "scatter": {
+          "changed": 0,
+          "error": 0,
+          "metrics": 0,
+          "passed": true,
+          "scale": 0.0875634450469551
+        }
+      },
+      "reference": 0.0875634450469551
+    },
+    "41": {
+      "modes": {
+        "direct": {
+          "changed": 0,
+          "error": 0,
+          "metrics": 0,
+          "passed": true,
+          "scale": 0.08407759702642627
+        },
+        "scatter": {
+          "changed": 0,
+          "error": 1.3877787807814457e-17,
+          "metrics": 0,
+          "passed": true,
+          "scale": 0.08407759702642625
+        }
+      },
+      "reference": 0.08407759702642627
+    },
+    "103": {
+      "modes": {
+        "direct": {
+          "changed": 0,
+          "error": 1.3877787807814457e-17,
+          "metrics": 0,
+          "passed": true,
+          "scale": 0.10344710826135439
+        },
+        "scatter": {
+          "changed": 0,
+          "error": 1.3877787807814457e-17,
+          "metrics": 0,
+          "passed": true,
+          "scale": 0.10344710826135439
+        }
+      },
+      "reference": 0.1034471082613544
+    }
+  },
+  "ulp": [
+    {
+      "ndcg10": 0,
+      "same": false,
+      "scale": 0.9999999999999999
+    },
+    {
+      "ndcg10": 0.14453241315894394,
+      "same": true,
+      "scale": 1
+    },
+    {
+      "ndcg10": 0.2890648263178879,
+      "same": false,
+      "scale": 1.0000000000000002
+    }
+  ]
+}

@@ -1,0 +1,87 @@
+{
+  "stage": "L3.4j",
+  "date_utc": "2026-12-29",
+  "parent_head": "9c5c5c0c87a77026dbad20a291a0323d686fefe9",
+  "scope": "Synthetic FIT calibration and handoff mechanics only. No live dense calibration, grade, admission or quality conclusion.",
+  "runtime": {
+    "synthetic": true,
+    "slots": 16753,
+    "rows": 16755,
+    "width": 4096,
+    "blocks": 33,
+    "segments": 3,
+    "request": 1280,
+    "projected": 1278,
+    "bytes": 20938752,
+    "archive_bytes": 274485632,
+    "scale": 0.14638045317592316,
+    "audit": {
+      "beta": 0.14638045317592316,
+      "bm25_energy": 11.133102885130267,
+      "dense_energy": 0.23855163486652686,
+      "max_dot_error": 0
+    },
+    "primary": {
+      "beta": 0.14638045317592316,
+      "bm25_energy": 11.133102885130269,
+      "bm25_sha256": "34a34f0a607e8a95dbb4f4e44547d0a38b7e090929ce34db41e8ab6fe29a5129",
+      "dense_energy": 0.23855163486652686,
+      "dense_sha256": "1b961f5781323f8c60e64c283c5fa9f506ee9a6d4b99d181064191c6d8168df5"
+    },
+    "held_unchanged": "a59e9f1c2f84b74e97d125b138dc830f0371d1d3d983babfdd9647eb4e1e2322",
+    "summary_unchanged": "3f6134243f2c7f12fd958d04727528aff3bea6393fc5281877ebbebfe35230bd",
+    "seconds": 4.585086708000745,
+    "peak_bytes": 277299200
+  },
+  "bounds": {
+    "vector_bytes_exclusive": 419430400,
+    "rss_bytes_exclusive": 3221225472,
+    "wall_s_exclusive": 120,
+    "threads": 1,
+    "max_projection_bytes": 20971520
+  },
+  "tested": {
+    "queries": 256,
+    "shown_per_query": 5,
+    "selected_seal_passes": 1,
+    "independent_control": true,
+    "exact_canonical_replay": true,
+    "late_failure_rejected": true,
+    "altered_order_rejected": true,
+    "ulp_change_rejected": true
+  },
+  "regression": {
+    "target": {
+      "run": 6,
+      "passed": 6
+    },
+    "suite": {
+      "modules": 96,
+      "run": 620,
+      "passed": 619,
+      "skipped": 1,
+      "seconds": 52.718,
+      "skip_context": "Linux-only fork memory check, test_l3_passage"
+    },
+    "initial_test_issue": "Wrong order fixture was not forwarded by make_plan. Forwarded it, checked error reasons, added offset and independent control mutation checks; no relaxed threshold."
+  },
+  "fingerprints_sha256": {
+    "l2_reference_metrics.py": "3277e25f41122d50d21ff897046fa232075f7e84e1c90da71d3f76ca6a2dad45",
+    "l3-4-coefficient.md": "6f17a3ae4385a6ef260570d1714389b1e00720fad15a6d07919867946c5355c9",
+    "l3_dense_binding.py": "a1e9707252c0e563325dfdaa8b948358ce93e703e5fe029bc1b5806abefc79ab",
+    "l3_dense_inventory.py": "531745a906f7b3abe1c8fbb0d030bc6bc2bb88c580fbf8c339e33e8314d1ce00",
+    "l3_dense_readout.py": "2dae5841fb0d7c222bbb9320ab099c0ace7a1143ef1e29f65c18eb973edfc3ab",
+    "l3_query_coefficient.py": "c26c4d7efa2e18461997a9c02b9b568098b19df58e1daed2f4327c3c6194942e",
+    "l3_query_frame.py": "857722c480808c4ce640cfb1db4c3f544114b5529fdf4a07d984c3f9986c396d",
+    "l3_query_frozen.py": "3f15156f8a87eed3203290f19cd7b345ce7b40a5587c6697311e36450047ad3a",
+    "l3_query_grading.py": "542b5dfb044a38df378490a376c4bb1fad3e5d6a29cea6488e55ea44d3550f40",
+    "l3_query_ledgers.py": "c2d75ad1c3485256bdea35e48389127a9b54ae902bdc28a8ad28e71998a7107d",
+    "l3_query_slots.py": "d3be04f3c668cc5f8a02a7ca2df16b2cdaa9f449d1fdd55a9b8aa6fd85c29eaf",
+    "l3_query_vectors.py": "f1d38b8014d02c2894a6f02f7efd4b99a17b0cf41ad01db53a0b2f4f8dc068dc",
+    "l3_train_terminal.py": "3b87e7176a7becd0a60bc83be447a7478abfa0e6319bafd9a4c75b1a9ebbe6eb",
+    "l3_visibility_run.py": "bd02308b075b70d2847dbcaa1cc908d407903883022d5223816fca5315a47a30",
+    "l3_wemm_stream.py": "294dbcafc6112fea5d5d486f6979fb47a20e9d48fa11271fda246453a6595628",
+    "test_l3_query_coefficient.py": "9d0dd5eb18a44169c585f2671db35197abb77ca90c039360ee1efd22faad8827",
+    "test_l3_wemm_stream.py": "4a645f065818163d8188d315a8abb5a480fcb61cd5404c10723369cb2a38de79"
+  }
+}

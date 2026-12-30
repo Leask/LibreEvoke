@@ -1,0 +1,145 @@
+{
+  "stage": "L3.5j",
+  "date_utc": "2026-12-29T20:50:12.343Z",
+  "scope": "Synthetic CPU integration and isolated imports only. Original Rio job read-only. No new jobs, no real scoring, sealed sets or teacher calls.",
+  "base": "9c5c5c0c87a77026dbad20a291a0323d686fefe9",
+  "files": {
+    "docs/research-sae/reports/designs/l3-5-handoff.md": "8a34421447ec90c03ecf5666e4feee683000e2fdc1c916b4458fab267b8ae851",
+    "scripts/l3_wemm_handoff.py": "00578085568b627b0d7561a06608ff885069acd9f39497afe64717010868b694",
+    "tests/test_l3_wemm_handoff.py": "e8c4dea43b5cc7e3a79999b0ccfd40aa6d24a396ab13866af2c431d777fa21b7",
+    "scripts/l3_stage_wait.py": "06acc2724d81f408c87867f34f5b645c3198350605adab08d26c943f66758318",
+    "scripts/l3_stage_pilot.py": "5ef7272558b976a350cdeb00e162627fbfb1e5f7b63cafd6be61f95d94ff9550"
+  },
+  "reader": {
+    "files": [
+      "scripts/l3_wemm_stream.py",
+      "scripts/l3_wemm_cost.py",
+      "scripts/l3_dense_readout.py",
+      "scripts/l3_graded.py",
+      "scripts/l3_stream.py",
+      "scripts/l3_train_readout.py",
+      "scripts/l2_reference_metrics.py",
+      "scripts/l3_wemm_first.py"
+    ],
+    "pins": {
+      "l2_reference_metrics.py": "3277e25f41122d50d21ff897046fa232075f7e84e1c90da71d3f76ca6a2dad45",
+      "l3_dense_readout.py": "2dae5841fb0d7c222bbb9320ab099c0ace7a1143ef1e29f65c18eb973edfc3ab",
+      "l3_graded.py": "5a83dcd606ec1aee9610532300b17676f3c252bc33f3f20f1d748b1cd693f5f1",
+      "l3_stream.py": "bb3d097adf6458b5554c2f5f768186d2bd39792b5325573d1bf69e43e1f3f2dd",
+      "l3_train_readout.py": "3fd72f9c26dd162fc358e95458c960d755fc5fcc2ea07a99cdf9ba85edfa80bf",
+      "l3_wemm_cost.py": "c14a472d965e9e992a77545044b919b1684d0834a8e4e8c1abe011b9e65f6104",
+      "l3_wemm_first.py": "561ccaa0919a284f7a62e5df5e10bcb971ae7d45d69b5697af2743683bc99dc2",
+      "l3_wemm_stream.py": "294dbcafc6112fea5d5d486f6979fb47a20e9d48fa11271fda246453a6595628"
+    },
+    "sha": "a896ae99368cd4d3a4df905d3f43c1ce881e9626016b95c6cabe87aad7b469e3"
+  },
+  "producer": "35ee7966e9ccca004e466c13a2fe8992a0c67243891d8faaf40ef6b8c51b5af9",
+  "approved": false,
+  "inputs": [
+    "TG_RUN",
+    "TG_RECEIPT",
+    "TG_EXIT",
+    "TG_WAIT",
+    "TG_LAUNCH",
+    "TH_RUN",
+    "TH_RECEIPT",
+    "TH_EXIT",
+    "TH_WAIT",
+    "TH_LAUNCH"
+  ],
+  "isolated": [
+    "review 26 L3/reader/l3_wemm_cost.py L3/reader/l3_wemm_first.py",
+    "start 28 L3/code/ti3501/l3_wemm_cost.py L3/code/ti3501/l3_wemm_first.py",
+    "supervisor 18 L3/code/ti3501/l3_wemm_cost.py L3/code/ti3501/l3_wemm_first.py"
+  ],
+  "synthetic": {
+    "slots": 16500,
+    "pilot": 8192,
+    "first": 8192,
+    "remaining": 116,
+    "windows": 18,
+    "fp32_dimensions": 4096,
+    "sha256_raw_output": "614c9706f86fd8d5dc180d702f2527ae4c0879c9769b455d1acffb5aaf0a451b",
+    "immutable_output_replays": 3,
+    "real_processes": [
+      "tx",
+      "ty",
+      "tg",
+      "th",
+      "ti"
+    ],
+    "substituted": [
+      "hardware",
+      "model",
+      "CPU affinity",
+      "device",
+      "source contracts",
+      "network",
+      "worker test packaging"
+    ],
+    "first_only": {
+      "steps": [
+        "review",
+        "start",
+        "producer",
+        "audit"
+      ],
+      "counters_per_step": {
+        "source_validations": 1,
+        "rows": 16500,
+        "restores": 2,
+        "pilot_npy": 16,
+        "payload_bytes": 134217728,
+        "npy_header_bytes": 2048
+      },
+      "excludes": [
+        "initial fixtures",
+        "refusal tests",
+        "repeat attempts",
+        "production and final checks of the pilot"
+      ]
+    },
+    "full_shape_scenario_not_physical_IO": {
+      "from": "l3-5-rechecks.json",
+      "source_bytes": 14636974112,
+      "positions": 9214572,
+      "pilot_payload_bytes": 536870912
+    }
+  },
+  "test_history": [
+    "Initial wrong refusal expectation: TG witness changes invalidate TH launch before TG file validation. Updated test only.",
+    "Renamed heading from already assigned L3.5h to L3.5j, unchanged criteria.",
+    "New fixture passed twice standalone then in integrated regression."
+  ],
+  "regression": {
+    "command": "python -B -m unittest test_l3_stage_pilot test_l3_stage_wait test_l3_stage_check test_l3_accept_handoff test_l3_accept_process test_l3_train_terminal test_l3_train_projection test_l3_train_acceptance test_l3_pilot_combined test_l3_pilot_process test_l3_dense_handoff test_l3_dense_pilot test_l3_wemm_stream test_l3_wemm_cost test_l3_wemm_first test_l3_wemm_successor test_l3_wemm_rechecks test_l3_wemm_handoff",
+    "passed": 109,
+    "seconds": 83.494,
+    "threads": 1
+  },
+  "te3301": {
+    "mem_kib": 41624792,
+    "now": 1798577412.343756,
+    "count": 1263616,
+    "postings": 242471671,
+    "reused": 666,
+    "fresh": 1262873,
+    "aliases": 77,
+    "sidecars": 616,
+    "checksum": "7f65caaaa328cc9666c2bd96f11813e2dc35716cd22198ebef07236f04e2c02e",
+    "last_time": 1798577407.273413,
+    "avg_hours": 9.528950388655232,
+    "disk_gib": 750,
+    "pct": 54.85294379380833,
+    "recent_hours": 9.114063207259223,
+    "iso": "2026-12-29T20:50:12.343Z",
+    "last_parts": 10,
+    "supervisor": 311316,
+    "worker": 311323,
+    "flags": [],
+    "lock_count": 2,
+    "verified_shards": 617,
+    "total": 2303643,
+    "verification": "prior prefix plus all current NPZ and sidecar bytes; not terminal"
+  }
+}

@@ -1,0 +1,105 @@
+{
+  "phase": "L3.4e",
+  "utc": "2026-12-29T11:20:36.674Z",
+  "scope": "Synthetic checks only. No evaluation panel, teacher weights, training or fit files.",
+  "source": {
+    "sha256": "6c8c01654d86c41d7c76ee5b222c2887243eb6b131cedf52abae55db16f6f4c3",
+    "files": {
+      "l3-4-trace.md": "9cdeffa8ba2c865c4bf24baa361902e2ce976d698453f057a2ca37c92439a1c1",
+      "l3_dense_readout.py": "eb7b2a8a7717088b08275b6f595ca1e9ab1cc8c663e1fe2add8dd4a7c08dae85",
+      "l3_dense_screen.py": "266fcd31bc29ed64e27177cdd25d736dd20b96efd751b2449026c988f5c15356",
+      "l3_graded.py": "5a83dcd606ec1aee9610532300b17676f3c252bc33f3f20f1d748b1cd693f5f1",
+      "l3_lex_score.py": "cb32159b9728fc495a0a6e9d1089c32c9f6bbfd8e8f7f70669bd8e1b08c46617",
+      "l3_rank_rehearsal.py": "bd2c5cce17a5fbfafffcecfd526a8aea828399d7bdfa4abef004807f7e8d7b09",
+      "l3_rank_trace.py": "3d88cfb06745768051e83ca0f9328249ba2a3d1c1d79a6acf89fc7f819c5ee19",
+      "l3_stream.py": "bb3d097adf6458b5554c2f5f768186d2bd39792b5325573d1bf69e43e1f3f2dd",
+      "l3_train_dry.py": "d2b028e6e3c66574fbaea36a61e680dd8b077e360d49dfc9b690ef9f6ba1eec8",
+      "l3_train_heads.py": "7ba5561d1908d2ce196ea478b3ad36a225d496f8ea60118687ab99adb71692a4",
+      "l3_train_pairs.py": "deb5a5eff48937730388960ac15fce2d3005f3e2528b78b62e95d95f3071abd8",
+      "l3_train_readout.py": "be221d45f25f4e5056f5d62495300564702c0029b339ff926a3ba62463fa51f0",
+      "test_l3_rank_trace.py": "33d3b8380b98c1909e6fca7ee5e88a1aec0001047e00eef6548ccc1b662cb1a8"
+    }
+  },
+  "pilot_unchanged_sha256": "80ab2b1d7198ff6c756bc4dcf772509b20933e252a6c4b4ad524bd2f513506aa",
+  "tests": {
+    "initial_failures": [
+      "incorrect exact unit sum assertion: observed 0.9999999999999999",
+      "incorrect expectation of 6 instead of 12 newly eligible judgments"
+    ],
+    "focused_passed_before_control_check": 47,
+    "final_command": "-m unittest test_l2_dense_resume test_l2_dense_capture test_l2_dense_inventory test_l2_reference_wait test_l2_reference_metrics test_l2_reference_rows test_l3_pipeline test_l3_verify test_l3_attribution test_l3_frontier test_l3_challenges test_l3_joint_margin test_l3_isolation test_l3_isolation_verify test_l3_t2_graph test_l3_t2_supply test_l3_t2_text test_l3_supply test_l3_posting_work test_l3_lex_work test_l3_term_witness test_l3_passage test_l3_support_control test_l3_visibility test_l3_visibility_pilot test_l3_visibility_effect test_l3_visibility_scan test_l3_visibility_run test_l3_rank_cover test_l3_visibility_verify test_l3_graded test_l3_reference_crosscheck test_l3_graded_scale test_l3_product_exposure test_l3_query_actions test_l3_query_actions_scale test_l3_direction_mass test_l3_teacher_capacity test_l3_bounded_calibration test_l3_order_capacity test_l3_order_check test_l3_reference_slots test_l3_target_credit test_l3_contexts test_l3_paired test_l3_anchor_frame test_l3_judgment_gap test_l3_handoff.Fixture test_l3_blind_order test_l3_blind_inputs test_l3_admission test_l3_admission_bundle.Envelope test_l3_df_sample test_l3_df_sample_size test_l3_lex_cache test_l3_lex_score test_l3_lex_verify test_l3_stream test_l3_stream_audit test_l3_disclosure test_l3_reference_terminal test_l3_train_draw test_l3_train_transport test_l3_train_policy test_l3_train_corpus test_l3_train_readout test_l3_train_pairs test_l3_train_heads test_l3_dense_inventory test_l3_dense_batches test_l3_train_replay test_l3_train_terminal test_l3_train_projection test_l3_train_acceptance test_l3_dense_pilot test_l3_dense_handoff test_l3_pilot_combined test_l3_pilot_process test_l3_train_priority test_l3_signed_readout test_l3_signed_binding test_l3_accept_process test_l3_accept_handoff test_l3_wemm_stream test_l3_priority_witness test_l3_rank_trace",
+    "total": 533,
+    "passed": 532,
+    "skipped": [
+      "test_l3_passage.test_fresh_meter_excludes_large_parent (Linux only)"
+    ]
+  },
+  "full_length": {
+    "before_extended_control_check": {
+      "component_sha256": "374a46c5ba12bb135148e72ed6bd6de22016e5e6a52672d65c6fd3410bad4232",
+      "coverage_changes": [
+        2,
+        0
+      ],
+      "draws": "9e64fd0c07a6340403eb1d64549d7d6258e6db6dd376d07f4358558adcc5da18",
+      "elapsed": 14.855319207999855,
+      "items_checked": 658,
+      "numpy": "2.5.2",
+      "peak_bytes": 509329408,
+      "positions": 2303643,
+      "seed": 34011,
+      "slots": 2301297,
+      "synthetic": true,
+      "systems": 47,
+      "topics": 2,
+      "width": 4
+    },
+    "after": {
+      "component_sha256": "374a46c5ba12bb135148e72ed6bd6de22016e5e6a52672d65c6fd3410bad4232",
+      "coverage_changes": [
+        2,
+        0
+      ],
+      "draws": "9e64fd0c07a6340403eb1d64549d7d6258e6db6dd376d07f4358558adcc5da18",
+      "elapsed": 13.358024125001975,
+      "items_checked": 658,
+      "numpy": "2.5.2",
+      "peak_bytes": 509952000,
+      "positions": 2303643,
+      "seed": 34011,
+      "slots": 2301297,
+      "synthetic": true,
+      "systems": 47,
+      "topics": 2,
+      "width": 4
+    },
+    "same_components_and_draws": true
+  },
+  "rio": {
+    "run": "te3301",
+    "scope": "live snapshot only, includes pilot in counts, hashes of extension records only",
+    "start": {
+      "now": 1798542638.6249518,
+      "count": 206848,
+      "postings": 39671742,
+      "reused": 1,
+      "fresh": 206829,
+      "checksum": "dc7cdb1274dae9a46b05289859a68418ed8d14485cf958b1dba00523a978b4e7",
+      "last_time": 1798542571.647934
+    },
+    "end": {
+      "now": 1798543236.674034,
+      "count": 225280,
+      "postings": 43207253,
+      "reused": 1,
+      "fresh": 225260,
+      "checksum": "dc039584e8fd609a4969cee04bef0733432168c7228a7351621bc7b647bed118",
+      "last_time": 1798543192.8402038
+    },
+    "verified_extension_files": 109,
+    "utc": "2026-12-29T11:20:36.674Z",
+    "avg_hours": 19.117257204066526,
+    "recent_hours": 19.456847834724154,
+    "pct": 9.779293058863722
+  }
+}

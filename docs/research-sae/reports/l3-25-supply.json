@@ -1,0 +1,212 @@
+{
+  "stage": "L3.25",
+  "utc": "2026-12-29",
+  "scope": "public aggregates only; univariate planning scenarios, not operational gates",
+  "base": "9c5c5c0c87a77026dbad20a291a0323d686fefe9",
+  "sha256": {
+    "docs/research-sae/reports/designs/l3-25-supply.md": "f91d6281667fe6761accef37d37f99068e0128373a31467e29e66084bf7cb782",
+    "scripts/l3_panel_budget.py": "3a09d7af1ccd4589e2a088046b5d08f51090ec9f6f4bed23eec1ee4de9ecf4ca",
+    "tests/test_l3_panel_budget.py": "9ff00bdd9fe8f8d63828abe8379ea8e6c19309701fdf6f3f2bc19e17291e497d",
+    "scripts/l3_lexical_priority.py": "ff3af5c23013403ef97bcf40d7e1f33d2c8454e2989294c7d31f69a86e7bf7d5",
+    "docs/research-sae/reports/l3-24-retention.zh.md": "d50638d4dccd24365a69954e2f48f18c0a8652b5ee5d64fdf9597b7d734a4306",
+    "docs/research-sae/reports/l3-23-priority.json": "250b93591338dedf38f0224bd3041b1619342d1f49dbe54aaff68fea85030215",
+    "docs/research-sae/reports/l2-72c-transfer.json": "c25fda671da44d9becd48401f4cb7eca27ec0a6214a0d29c5aa08f1a1942ab4d"
+  },
+  "units": "independent equal-weight units per domain; separate endpoint designs",
+  "normal_assumptions": {
+    "one_tail": 0.025,
+    "marginal_power": 0.8,
+    "rank_effect": 0.0075,
+    "rank_point": 0.005,
+    "rank_lower": 0,
+    "recall_effect": 0,
+    "recall_drift": -0.001,
+    "recall_lower": -0.002
+  },
+  "outcome": {
+    "balanced": {
+      "domains": 2,
+      "per_domain": {
+        "rank": [
+          223,
+          2664
+        ],
+        "recall": [
+          2344,
+          12018
+        ],
+        "recall_drift": [
+          9374,
+          48071
+        ]
+      }
+    },
+    "minimum_zero": 1843,
+    "parent": "c25fda671da44d9becd48401f4cb7eca27ec0a6214a0d29c5aa08f1a1942ab4d",
+    "rare": [
+      {
+        "families": 261,
+        "upper_if_zero": 0.014034226794396813,
+        "zero_at_boundary": 0.5930226429149557
+      },
+      {
+        "families": 480,
+        "upper_if_zero": 0.0076557101495866,
+        "zero_at_boundary": 0.38252499481723873
+      },
+      {
+        "families": 1249,
+        "upper_if_zero": 0.0029491091453214746,
+        "zero_at_boundary": 0.08204385679985512
+      },
+      {
+        "families": 1814,
+        "upper_if_zero": 0.0020314946057384277,
+        "zero_at_boundary": 0.02647292292959236
+      },
+      {
+        "families": 2048,
+        "upper_if_zero": 0.0017995894645376773,
+        "zero_at_boundary": 0.016570993865350946
+      }
+    ],
+    "sd": {
+      "Antique": {
+        "ndcg": [
+          0.03530018564473578,
+          0.15969003893281847
+        ],
+        "recall": [
+          0.06257277621459015,
+          0.15014222549917733
+        ]
+      },
+      "FiQA": {
+        "ndcg": [
+          0.07173096481448026,
+          0.2255029357708639
+        ],
+        "recall": [
+          0.02935483155303117,
+          0.04421796638372765
+        ]
+      }
+    },
+    "single": {
+      "Antique": {
+        "domains": 1,
+        "per_domain": {
+          "rank": [
+            174,
+            3559
+          ],
+          "recall": [
+            7683,
+            44234
+          ],
+          "recall_drift": [
+            30732,
+            176935
+          ]
+        }
+      },
+      "FiQA": {
+        "domains": 1,
+        "per_domain": {
+          "rank": [
+            718,
+            7096
+          ],
+          "recall": [
+            1691,
+            3837
+          ],
+          "recall_drift": [
+            6764,
+            15347
+          ]
+        }
+      }
+    },
+    "source": "250b93591338dedf38f0224bd3041b1619342d1f49dbe54aaff68fea85030215",
+    "twenty_per_family": {
+      "families": 100,
+      "upper_if_zero": 0.03621669264517642,
+      "zero_at_boundary": 0.8185668046884278
+    }
+  },
+  "double_replay_equal": true,
+  "check": {
+    "checked": 18,
+    "aggregates_match": true,
+    "cap_recall_sd_balanced": 0.04568841924652054,
+    "minimum_recall_sd_balanced": 0.04887258157038573
+  },
+  "check_source": [
+    "from itertools import product",
+    "from math import fsum, sqrt",
+    "from scipy.stats import norm, beta",
+    "import json",
+    "import l3_panel_budget as p",
+    "report = p.budget()",
+    "rows = json.loads((p.ROOT / 'l3-23-priority.json').read_text())['primary']['domains']",
+    "sd = {}",
+    "for name, group in rows.items():",
+    "    n = group['n']",
+    "    sd[name] = {}",
+    "    for j, key in enumerate(('ndcg', 'recall')):",
+    "        sd[name][key] = []",
+    "        for case in ('equal', 'scatter'):",
+    "            values = []",
+    "            for k, row in group['cells'].items():",
+    "                count = row['n']",
+    "                if not count:",
+    "                    continue",
+    "                total = row['net'][j] * n",
+    "                lo, hi = p.LIMITS[k.split('_')[j]]",
+    "                if case == 'equal':",
+    "                    values.extend([total / count] * count)",
+    "                else:",
+    "                    for i in reversed(range(count)):",
+    "                        z = min(float(hi), total - i * float(lo))",
+    "                        values.append(z)",
+    "                        total -= z",
+    "            assert len(values) == n",
+    "            mu = fsum(values) / n",
+    "            std = sqrt(fsum((x-mu)**2 for x in values) / n)",
+    "            assert abs(std - report['sd'][name][key][case=='scatter']) < 1e-12",
+    "            sd[name][key].append(std)",
+    "checks = 0",
+    "for name, profile in dict(**report['single'],macro=report['balanced']).items():",
+    "    pools = list(rows) if name=='macro' else [name]",
+    "    for metric, effect, limit, point, key in [('ndcg',.0075,0,.005,'rank'),",
+    "                                              ('recall',0,-.002,-2,'recall'),",
+    "                                              ('recall',-.001,-.002,-2,'recall_drift')]:",
+    "        for i, n in enumerate(profile['per_domain'][key]):",
+    "            spread = sqrt(sum(sd[q][metric][i]**2 for q in pools))/len(pools)",
+    "            def passes(m):",
+    "                se = spread/sqrt(m)",
+    "                return norm.sf((max(point,limit+norm.isf(.025)*se)-effect)/se)",
+    "            assert passes(n-1)<.8<=passes(n)",
+    "            checks+=1",
+    "for row in [*report['rare'],report['twenty_per_family']]:",
+    "    assert abs(beta.ppf(.975,1,row['families'])-row['upper_if_zero'])<1e-12",
+    "print(json.dumps({'checked':checks, 'aggregates_match':True,",
+    "'cap_recall_sd_balanced': .002*sqrt(4096)/(norm.isf(.025)+norm.ppf(.8)),",
+    "'minimum_recall_sd_balanced':sqrt(fsum(x['recall'][0]**2 for x in sd.values())/2)}))"
+  ],
+  "regression": {
+    "modules": [
+      "test_l3_panel_budget",
+      "test_l3_train_resolution",
+      "test_l3_query_precision",
+      "test_l3_lexical_priority",
+      "test_l3_lexical_separation",
+      "test_l3_retention",
+      "test_l3_paired",
+      "test_l3_query_grading",
+      "test_l3_product_exposure"
+    ],
+    "summary": "............................................................\n----------------------------------------------------------------------\nRan 60 tests in 3.801s\n\nOK"
+  }
+}

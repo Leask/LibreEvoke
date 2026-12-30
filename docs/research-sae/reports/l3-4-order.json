@@ -1,0 +1,286 @@
+{
+  "date_utc": "2026-12-29",
+  "base": "9c5c5c0c87a77026dbad20a291a0323d686fefe9",
+  "test_mode": "local synthetic only",
+  "launched_rio_jobs": [],
+  "private_data_access": false,
+  "regression": {
+    "command": "python -B -m unittest test_l2_dense_resume test_l2_dense_capture test_l2_dense_inventory test_l2_reference_wait test_l2_reference_metrics test_l2_reference_rows test_l3_pipeline test_l3_verify test_l3_attribution test_l3_frontier test_l3_challenges test_l3_joint_margin test_l3_isolation test_l3_isolation_verify test_l3_t2_graph test_l3_t2_supply test_l3_t2_text test_l3_supply test_l3_posting_work test_l3_lex_work test_l3_term_witness test_l3_passage test_l3_support_control test_l3_visibility test_l3_visibility_pilot test_l3_visibility_effect test_l3_visibility_scan test_l3_visibility_run test_l3_rank_cover test_l3_visibility_verify test_l3_graded test_l3_reference_crosscheck test_l3_graded_scale test_l3_product_exposure test_l3_query_actions test_l3_query_actions_scale test_l3_direction_mass test_l3_teacher_capacity test_l3_bounded_calibration test_l3_order_capacity test_l3_order_check test_l3_reference_slots test_l3_target_credit test_l3_contexts test_l3_paired test_l3_anchor_frame test_l3_judgment_gap test_l3_handoff.Fixture test_l3_blind_order test_l3_blind_inputs test_l3_admission test_l3_admission_bundle.Envelope test_l3_df_sample test_l3_df_sample_size test_l3_lex_cache test_l3_lex_score test_l3_lex_verify test_l3_stream test_l3_stream_audit test_l3_disclosure test_l3_reference_terminal test_l3_train_draw test_l3_train_transport test_l3_train_policy test_l3_train_corpus test_l3_train_readout test_l3_train_pairs test_l3_train_heads test_l3_dense_inventory test_l3_dense_batches test_l3_train_replay test_l3_train_terminal test_l3_train_projection test_l3_train_acceptance test_l3_dense_pilot test_l3_dense_handoff test_l3_pilot_combined test_l3_pilot_process test_l3_train_priority test_l3_signed_readout test_l3_signed_binding test_l3_accept_process test_l3_accept_handoff test_l3_wemm_stream test_l3_priority_witness test_l3_rank_trace test_l3_query_vectors test_l3_query_grading test_l3_query_leverage test_l3_wemm_cost test_l3_signed_roles test_l3_wemm_first test_l3_train_exposure test_l3_train_repair test_l3_query_ledgers test_l3_query_coefficient test_l3_wemm_successor test_l3_archive_types test_l3_train_spectrum test_l3_query_corpus test_l3_query_load test_l3_query_sealed test_l3_stage_wait test_l3_query_order",
+    "host": "Ann macOS",
+    "threads": 1,
+    "total": 663,
+    "passed": 662,
+    "skipped": 1,
+    "skip_reason": "tests/test_l3_passage.py:120 Linux fork accounting",
+    "seconds": 100.421
+  },
+  "stage": "L3.4o",
+  "sources": {
+    "docs/research-sae/reports/designs/l3-4-order.md": "634f774d95c3feeb91ac68164b3c83f6ff23f348b48b7ab7f3722e760884ad9d",
+    "scripts/l3_query_order.py": "40d5c4b2d60f76d9c3a3c9dcfcff23c6ee9486e3242fa4074cea6374c9c0e454",
+    "tests/test_l3_query_order.py": "0c613a3611ba13485d595347ebe1696e94195aefa6866459be3cf3420836e40e",
+    "scripts/l3_rank_trace.py": "3d88cfb06745768051e83ca0f9328249ba2a3d1c1d79a6acf89fc7f819c5ee19",
+    "scripts/l3_query_outcomes.py": "2792f044f867baf3a411b6bc7a04b08bae7753095594a2040fe30be510d41118",
+    "scripts/l3_query_ledgers.py": "c2d75ad1c3485256bdea35e48389127a9b54ae902bdc28a8ad28e71998a7107d",
+    "scripts/l3_train_pairs.py": "b1ada8a4d0e838896003055230ce5e060b60d99adb6b73275f7f26325274d855",
+    "scripts/l3_query_grading.py": "542b5dfb044a38df378490a376c4bb1fad3e5d6a29cea6488e55ea44d3550f40",
+    "tests/test_l3_query_ledgers.py": "64e1e75a8892600a794a076a87c5b12a58f91ccc897b29a359d7bcebc843113f",
+    "tests/test_l3_query_grading.py": "5f1a1957a0a68fd62d080f95b153acbe3aafa4a8aefd8ac65e09c14287bc278f",
+    "tests/test_l3_rank_trace.py": "33d3b8380b98c1909e6fca7ee5e88a1aec0001047e00eef6548ccc1b662cb1a8"
+  },
+  "tests": {
+    "passed": 6,
+    "random_direct_controls": 48,
+    "command": "python -B -m unittest -v test_l3_query_order"
+  },
+  "rehearsal": "python -B tests/test_l3_query_order.py",
+  "scope": "Generated columns and reference reduction, not full document scoring or a model result",
+  "result": {
+    "bytes": 88875720,
+    "draws": [
+      "499463bfb27b69c4523649e4ef4753d876c90833dcf094345813cf4ee9c6e6ed",
+      "75224990f37caa94094fa21d3e2ca9c7e6a78be566fe5fca63fe6b5478c9af7b",
+      "4cf573e254930c4f01fef9c8d8442b589c0ce81b4a49f4ba698a9d383c93404e"
+    ],
+    "elapsed": 15.6070790419908,
+    "full_positions": false,
+    "order": {
+      "contrasts": {
+        "both-blind": {
+          "gains": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "interval": [
+              0,
+              0
+            ],
+            "mean": 0
+          },
+          "harms": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "interval": [
+              0,
+              0
+            ],
+            "mean": 0
+          },
+          "moved": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "interval": [
+              0,
+              0
+            ],
+            "mean": 0
+          },
+          "net": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "interval": [
+              0,
+              0
+            ],
+            "mean": 0
+          }
+        },
+        "both-noise": {
+          "gains": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "interval": [
+              0,
+              0
+            ],
+            "mean": 0
+          },
+          "harms": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "interval": [
+              0,
+              0
+            ],
+            "mean": 0
+          },
+          "moved": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "interval": [
+              0,
+              0
+            ],
+            "mean": 0
+          },
+          "net": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "interval": [
+              0,
+              0
+            ],
+            "mean": 0
+          }
+        },
+        "dense-both": {
+          "gains": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "interval": [
+              0,
+              0
+            ],
+            "mean": 0
+          },
+          "harms": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "interval": [
+              0,
+              0
+            ],
+            "mean": 0
+          },
+          "moved": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "interval": [
+              0,
+              0
+            ],
+            "mean": 0
+          },
+          "net": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "interval": [
+              0,
+              0
+            ],
+            "mean": 0
+          }
+        },
+        "noise-blind": {
+          "gains": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "interval": [
+              0,
+              0
+            ],
+            "mean": 0
+          },
+          "harms": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "interval": [
+              0,
+              0
+            ],
+            "mean": 0
+          },
+          "moved": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "interval": [
+              0,
+              0
+            ],
+            "mean": 0
+          },
+          "net": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "interval": [
+              0,
+              0
+            ],
+            "mean": 0
+          }
+        }
+      },
+      "draws": "499463bfb27b69c4523649e4ef4753d876c90833dcf094345813cf4ee9c6e6ed",
+      "mean_available": 1,
+      "no_support": 0,
+      "pairs": 11241,
+      "seeds": [
+        31011,
+        31013,
+        31019
+      ],
+      "topics": 1249,
+      "unavailable": 0
+    },
+    "peak_bytes": 1029226496,
+    "positions": 2303643,
+    "primary_contrast": {
+      "better": 1249,
+      "by_seed": [
+        0.12667934816810558,
+        0.12667934816810558,
+        0.12667934816810558
+      ],
+      "gains": 0.12667934816810558,
+      "interval": [
+        0.1266793481681055,
+        0.12667934816810594
+      ],
+      "losses": 0,
+      "mean": 0.12667934816810555,
+      "worse": 0
+    },
+    "primary_unchanged": true,
+    "synthetic": true,
+    "synthetic_digest": "1ed38c14e991ef4bac92633a68bf8e1bc7fa7e170c1a989d8e183617e05b48a8",
+    "systems": 47,
+    "topics": 3297
+  }
+}

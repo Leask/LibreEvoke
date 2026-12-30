@@ -1,0 +1,223 @@
+{
+  "scope": "L3.6 document-only acceptance: Ann synthetic regression, receipt ancestry, Rio read-only telemetry. Not a corpus acceptance, query run, or model evaluation.",
+  "source_tree": "9c5c5c0c87a77026dbad20a291a0323d686fefe9 plus working tree",
+  "manifest_sha256": "eec08df27d04d71d7d3b6f1da9df733e6ef6ad49432e8f7927ce8d0a6c1e48da",
+  "manifest": {
+    "l3-0-f3001.json": "2a0460db1ab2294e5c201331ec53d3c5b7ee5785fa2ca18a54844ac269f1dc62",
+    "l3-0-lex-cache.json": "6c09213a350b95e144d2e92ff5e8c87e99709d90d47cc8db3374b2b00896539e",
+    "l3-3-corpus.json": "253e303a5bcf52357f31708bf9b3d29e0220338f5db1d84ac906f44ec90db001",
+    "l3-6-acceptance.md": "2fa1476612050f9d8e374b7a50154a43f762887d1b426e31cbd69fd69154e9c1",
+    "l3-6-projection.md": "2708a0186b686045627e729786d50e74957abed23af772821778d0926f6329d0",
+    "l3_df_sample.py": "c6cb8a0bc83691cb4cacd58292d2915c96cddd81baa916e282784e4cccd76a33",
+    "l3_df_sample_run.py": "4ff9eaeb19b1e948ba42f69f4944499a3bcc96737573e9dcff2b7513c3f87db8",
+    "l3_lex_cache.py": "d0984a1b86118005375820d1c7ace8253c5f042cf17ade2d284cb6a17f3be54e",
+    "l3_lex_verify.py": "26c0e014a1207ce3bce802cd9876bcb9dd07096cddb94d8973da8a884e2b9206",
+    "l3_stream.py": "bb3d097adf6458b5554c2f5f768186d2bd39792b5325573d1bf69e43e1f3f2dd",
+    "l3_stream_audit.py": "964a1fd3d59eb3172a52397178ae6cebac28082f01841a64ddc18efd9a9aee4f",
+    "l3_supply.py": "c33213fce6ccb33f37da29d16c4fa155d85c6f54d8907974b295b35410c09e8b",
+    "l3_supply_run.py": "d5df6ad6860f50d9a3a6c22209b75d86b827b51bfbde83201c9acce0e33c3ae7",
+    "l3_train_corpus.py": "9e32c54cf34d2c895b22f246995735b9957cbff831764813ec4b826595b3c5a4",
+    "l3_train_encode.py": "76fac63955325dfb9a96fffb8ac4c0b673ad1771b4fc7ced2acce6f402d92d73",
+    "l3_train_extend.py": "3309f5ab704ba99b968aa5c0ff87c8031993371e29645874f8aaa946902ae66b",
+    "l3_train_features.py": "308a02f5c0052114ffa6d7d58e4708f5996502c771f1604ba94e7678ac7bb32f",
+    "l3_train_guard.py": "6daf4e6824e4b7503ed4c3b083533c69dcb371ae8d7bd6d3257ec2e914c9ff3f",
+    "l3_train_projection.py": "89d06a7eb64be622f58d2ec9e976d7c8c5fc8bbc8e81fa854736a174eda13c16",
+    "l3_train_reader.py": "117be12f831cf64142e962f97e6da8afcfdce3734bc03706545d8bccdfd9b2a0",
+    "l3_train_replay.py": "537765c90f0cdcd70db85a23fef86351396590da85b75189dc337301135047f9",
+    "l3_train_run.py": "536793dbce198066f959056173fee26d1548c43c61797b5874bbe9e00d963203",
+    "l3_train_terminal.py": "3b87e7176a7becd0a60bc83be447a7478abfa0e6319bafd9a4c75b1a9ebbe6eb",
+    "l3_visibility.py": "0393167dd06cf49a085a55b230ae0e569e472b3f6cdd47d11c45f2d3be5192db",
+    "l3_visibility_pilot.py": "4592e9e82fa2495ae00d62d3fd066532ad4f191c9463639d6db28766cdfd1eb0",
+    "l3_visibility_run.py": "bd02308b075b70d2847dbcaa1cc908d407903883022d5223816fca5315a47a30",
+    "test_l3_train_acceptance.py": "f11e36b25c8a214f31e81f431927ca38a617778952cfb293414de52ea63324fc",
+    "test_l3_train_projection.py": "62e3b67f8f2e9fd292d1e4e90650bcebc3b7a8b587a53e805c7d48584df3f0dc",
+    "test_l3_train_replay.py": "e686a3ef994d20074ace9f286d769cbdff5a0a0eba01deac54bdf0696d44a845",
+    "test_l3_train_terminal.py": "1364a527a8040a5152a6ff3bb2f383b7511eb8ecdbc717c04382735685dead46"
+  },
+  "parents_sha256": {
+    "td3301": {
+      "lock": "55e9ba369a8eb12501dea7a60762671857f2883343e68dae43afc2521561ff49",
+      "code": "40b2b158e469dd6162524b38f6a0e16f84275c0362da2cf8cb842b4178149d8f",
+      "receipt": "8986aa6a47c63bc145dc730bc5627d3614fc2d7c812a8b2c37fa8af3e71ee309",
+      "exit": "df897abe9eafb795e5c62580713999d8e27988ebe6a9ac8b0c0fa68f574b35e6"
+    },
+    "te3301": {
+      "lock": "c3b900ce64fdf26f4ab2631505ecf554a983bd8b560e79971fc897db17b56b00",
+      "code": "d780a59702fcce9110f2e2d754a28b893bb7a2173ecb38ce5bd3b828b4651330",
+      "receipt": null,
+      "exit": null
+    },
+    "tf3001": {
+      "lock": "fee6de909e93eb53784882f171dec460d3cbe453f246f9c326f361cbbb98fcd0",
+      "code": "fe5d1d7459ec435187fb1d7440d866b298f9d9ffb6c853b0c45a366de7270e75",
+      "receipt": "6c09213a350b95e144d2e92ff5e8c87e99709d90d47cc8db3374b2b00896539e",
+      "exit": "9e15ae5bda43d267f90c63709076bef73eeb93243974388d97e3c4083fe4dad4"
+    }
+  },
+  "ancestry_replayed": "{'pilot': True, 'extension_lock': True, 'parents': True, 'PID_join': True}",
+  "synthetic": {
+    "joined_rows": 3329,
+    "empty_bags": 1,
+    "matched_positions": 1281,
+    "distinct_matched": 1280,
+    "one_byte_change_rejected": true,
+    "two_tile_rows": 16401,
+    "variance_witness": [
+      200,
+      7
+    ],
+    "model_forward": false
+  },
+  "original_failure": "test_incomplete_supervision initially expected FileNotFoundError; absent exit had already been rejected by the existing raw reader with ValueError: File path. Only test expectation changed.",
+  "tests": {
+    "host": "Ann",
+    "threads": 1,
+    "sets": {
+      "replay": 8,
+      "terminal": 15,
+      "projection": 4,
+      "acceptance": 1
+    },
+    "regression": {
+      "suite": [
+        "test_l2_dense_resume",
+        "test_l2_dense_capture",
+        "test_l2_dense_inventory",
+        "test_l2_reference_wait",
+        "test_l2_reference_metrics",
+        "test_l2_reference_rows",
+        "test_l3_pipeline",
+        "test_l3_verify",
+        "test_l3_attribution",
+        "test_l3_frontier",
+        "test_l3_challenges",
+        "test_l3_joint_margin",
+        "test_l3_isolation",
+        "test_l3_isolation_verify",
+        "test_l3_t2_graph",
+        "test_l3_t2_supply",
+        "test_l3_t2_text",
+        "test_l3_supply",
+        "test_l3_posting_work",
+        "test_l3_lex_work",
+        "test_l3_term_witness",
+        "test_l3_passage",
+        "test_l3_support_control",
+        "test_l3_visibility",
+        "test_l3_visibility_pilot",
+        "test_l3_visibility_effect",
+        "test_l3_visibility_scan",
+        "test_l3_visibility_run",
+        "test_l3_rank_cover",
+        "test_l3_visibility_verify",
+        "test_l3_graded",
+        "test_l3_reference_crosscheck",
+        "test_l3_graded_scale",
+        "test_l3_product_exposure",
+        "test_l3_query_actions",
+        "test_l3_query_actions_scale",
+        "test_l3_direction_mass",
+        "test_l3_teacher_capacity",
+        "test_l3_bounded_calibration",
+        "test_l3_order_capacity",
+        "test_l3_order_check",
+        "test_l3_reference_slots",
+        "test_l3_target_credit",
+        "test_l3_contexts",
+        "test_l3_paired",
+        "test_l3_anchor_frame",
+        "test_l3_judgment_gap",
+        "test_l3_handoff.Fixture",
+        "test_l3_blind_order",
+        "test_l3_blind_inputs",
+        "test_l3_admission",
+        "test_l3_admission_bundle.Envelope",
+        "test_l3_df_sample",
+        "test_l3_df_sample_size",
+        "test_l3_lex_cache",
+        "test_l3_lex_score",
+        "test_l3_lex_verify",
+        "test_l3_stream",
+        "test_l3_stream_audit",
+        "test_l3_disclosure",
+        "test_l3_reference_terminal",
+        "test_l3_train_draw",
+        "test_l3_train_transport",
+        "test_l3_train_policy",
+        "test_l3_train_corpus",
+        "test_l3_train_readout",
+        "test_l3_train_pairs",
+        "test_l3_train_heads",
+        "test_l3_dense_inventory",
+        "test_l3_dense_batches",
+        "test_l3_train_replay",
+        "test_l3_train_terminal",
+        "test_l3_train_projection",
+        "test_l3_train_acceptance"
+      ],
+      "ran": 457,
+      "passed": 456,
+      "skipped": 1,
+      "reason": "test_l3_passage: test_fresh_meter_excludes_large_parent requires Linux fork accounting",
+      "elapsed_seconds": 8.994,
+      "exit": 0
+    }
+  },
+  "rio": {
+    "task": "te3301",
+    "terminal": false,
+    "tmux": "evoke-l3-te3301",
+    "supervisor_pid": 311316,
+    "worker_pid": 311323,
+    "locks": [
+      "L2/gpu0.lock",
+      "L3/supply.lock"
+    ],
+    "gpu": 0,
+    "cpu": 3,
+    "extension_start_epoch": 1798535800.8202262,
+    "positions_expected": 2303643,
+    "scope": "Counts include pilot. Checksum is SHA-256 over canonical extension sidecars in order (NPZ digest checked against each). Each snapshot is partial.",
+    "snapshots": [
+      {
+        "now": 1798538134.590633,
+        "count": 73728,
+        "postings": 14140548,
+        "reused": 1,
+        "fresh": 73716,
+        "checksum": "ca8045d2e8a326e8ef7e3da3f70a5a96715179d398edd30b3de45e4e4519adb0",
+        "last_time": 1798538092.5974643
+      },
+      {
+        "now": 1798538460.6747804,
+        "count": 83968,
+        "postings": 16104523,
+        "reused": 1,
+        "fresh": 83955,
+        "checksum": "218b0ed0168022d881cc8e24f917eb5b37cfb1f5da94cda2bcde577249586dcf",
+        "last_time": 1798538435.8319411
+      }
+    ],
+    "remaining_hours_cumulative_recent": [
+      19.832592869564543,
+      20.66701896976851
+    ],
+    "stop_exit_failure": [
+      false,
+      false,
+      false
+    ],
+    "last_read": {
+      "available_ram_gib": 39.43,
+      "free_disk_gib": 751,
+      "used_gpu_mib": 2286,
+      "utilization_percent": 100,
+      "power_watts": 199.53
+    }
+  },
+  "pending": [
+    "te3301 terminal, external receipt and exit pins",
+    "isolated TRAIN document projection, then separately supervised joint corpus audit",
+    "WeMM document inventory and bounded pilot under exclusive locks"
+  ]
+}

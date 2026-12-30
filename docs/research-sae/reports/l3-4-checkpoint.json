@@ -1,0 +1,114 @@
+{
+  "stage": "L3.4v",
+  "scope": "synthetic checkpoint only; no T2 readout",
+  "files": {
+    "docs/research-sae/reports/designs/l3-4-checkpoint.md": "e3f457c1e2ac552e5a1c20f9d743f231e229e5229c5d94f58256806535231ff0",
+    "scripts/l3_query_checkpoint.py": "a73dce8e1eafcd964f77a08b5722854cf66e78c5a8613ffcc550d0a25ee7b03c",
+    "tests/test_l3_query_checkpoint.py": "9240003fcbf1614009fc1a9c94382d6bef826aa13deede4bb2d4f6b4664543b8"
+  },
+  "tests": {
+    "specific": 10,
+    "inclusive": 98,
+    "modules": [
+      "test_l3_query_checkpoint",
+      "test_l3_query_packets",
+      "test_l3_query_sealed",
+      "test_l3_query_corpus",
+      "test_l3_query_ledgers",
+      "test_l3_query_grading",
+      "test_l3_query_order",
+      "test_l3_retention",
+      "test_l3_query_precision",
+      "test_l3_train_pairs",
+      "test_l3_rank_trace",
+      "test_l3_train_readout",
+      "test_l3_query_load"
+    ]
+  },
+  "runs": [
+    {
+      "ledger": "1ed38c14e991ef4bac92633a68bf8e1bc7fa7e170c1a989d8e183617e05b48a8",
+      "matches": true,
+      "peak_bytes": 65191936,
+      "reducer": {
+        "analysis": "43b183e2ec592cc38e2382924d43fd275e76d776f867e328ef1edc94be42919a",
+        "contrasts": [
+          25,
+          25,
+          25
+        ],
+        "draws": [
+          "499463bfb27b69c4523649e4ef4753d876c90833dcf094345813cf4ee9c6e6ed",
+          "75224990f37caa94094fa21d3e2ca9c7e6a78be566fe5fca63fe6b5478c9af7b",
+          "4cf573e254930c4f01fef9c8d8442b589c0ce81b4a49f4ba698a9d383c93404e"
+        ],
+        "peak_bytes": 977141760,
+        "seconds": 11.787864208003157
+      },
+      "seconds": 34.71961037500296,
+      "supervisor": {
+        "peak_bytes": 65093632,
+        "seconds": 21.772907666003448
+      },
+      "synthetic": true,
+      "writer": {
+        "job": [
+          "tr3401",
+          "e087a684576c82501900f0405869981edc7bb119006301fc682a619e5b7d411c",
+          "d80580ede5e822744783bfce16e8a4b992240a95b7e1f39119cd753d736d6a55"
+        ],
+        "peak_bytes": 1123155968,
+        "receipt": "736376f9b8eeb5f5b31c8fa279fe751025295702ce457fffb11f6c611d874bf6",
+        "seconds": 21.30181495900615,
+        "sizes": {
+          "claim.json": 155,
+          "receipt.json": 4953,
+          "scores.bin": 88875720,
+          "study.json": 273196
+        }
+      }
+    },
+    {
+      "ledger": "1ed38c14e991ef4bac92633a68bf8e1bc7fa7e170c1a989d8e183617e05b48a8",
+      "matches": true,
+      "peak_bytes": 66453504,
+      "reducer": {
+        "analysis": "43b183e2ec592cc38e2382924d43fd275e76d776f867e328ef1edc94be42919a",
+        "contrasts": [
+          25,
+          25,
+          25
+        ],
+        "draws": [
+          "499463bfb27b69c4523649e4ef4753d876c90833dcf094345813cf4ee9c6e6ed",
+          "75224990f37caa94094fa21d3e2ca9c7e6a78be566fe5fca63fe6b5478c9af7b",
+          "4cf573e254930c4f01fef9c8d8442b589c0ce81b4a49f4ba698a9d383c93404e"
+        ],
+        "peak_bytes": 963035136,
+        "seconds": 9.570824833004735
+      },
+      "seconds": 31.662350667000283,
+      "supervisor": {
+        "peak_bytes": 66781184,
+        "seconds": 20.955256499990355
+      },
+      "synthetic": true,
+      "writer": {
+        "job": [
+          "tr3401",
+          "e087a684576c82501900f0405869981edc7bb119006301fc682a619e5b7d411c",
+          "d80580ede5e822744783bfce16e8a4b992240a95b7e1f39119cd753d736d6a55"
+        ],
+        "peak_bytes": 1117192192,
+        "receipt": "736376f9b8eeb5f5b31c8fa279fe751025295702ce457fffb11f6c611d874bf6",
+        "seconds": 20.45566766700358,
+        "sizes": {
+          "claim.json": 155,
+          "receipt.json": 4953,
+          "scores.bin": 88875720,
+          "study.json": 273196
+        }
+      }
+    }
+  ]
+}

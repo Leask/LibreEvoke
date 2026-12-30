@@ -1,0 +1,380 @@
+{
+  "date_utc": "2026-12-29",
+  "base": "9c5c5c0c87a77026dbad20a291a0323d686fefe9",
+  "sha256": {
+    "docs/research-sae/reports/designs/l3-17-slots.md": "f76eb98a2e829b09fefe84f33a10b216119cda3466bbf0b3aaf30befaeed86bc",
+    "scripts/l3_train_slots.py": "a88d1bff794d20a0c27250744c255a95ebb56f4641c1bcfd72a1d72d70d82192",
+    "scripts/l3_query_rank_slots.py": "a340e022b4a14d4035221536ba5cbfac4b8539475f5e9d2d6da190853bc02c88",
+    "tests/test_l3_slots.py": "07fe37bb981135480d25e19c44e1d05e49a3ea50dadc2ce181dfeddc89453b16"
+  },
+  "namespace_fix": {
+    "original_rank_path_at_run": "scripts/l3_query_slots.py",
+    "rank_source_unchanged": "a340e022b4a14d4035221536ba5cbfac4b8539475f5e9d2d6da190853bc02c88",
+    "original_test_at_run": "74cb6dbccfc437973a9a8c36e8f0d637ca343c8097c6b037a68a77610b404d71",
+    "fit_module_restored": "d3be04f3c668cc5f8a02a7ca2df16b2cdaa9f449d1fdd55a9b8aa6fd85c29eaf",
+    "fit_matches": [
+      "l3-4-coefficient",
+      "l3-4-fit"
+    ],
+    "rerun_modules": [
+      "test_l3_slots",
+      "test_l3_query_fit",
+      "test_l3_query_coefficient",
+      "test_l3_query_sealed"
+    ],
+    "passed": 27,
+    "seconds": 18.677
+  },
+  "analytic": {
+    "fit": "a54d352f93e41cec8ab41a8bd313a596215e7434e9c2164ec82847f93b370194",
+    "frozen_histogram": {
+      "20233": 1,
+      "22330": 58,
+      "23032": 6,
+      "32023": 6,
+      "32320": 1,
+      "33202": 6,
+      "33220": 147,
+      "02233": 25,
+      "03232": 6
+    },
+    "frozen_sha": "6aa4e1f29cbeaa4dfbeeca21905926ef1e4726d190a46a25feff2b776c13cfcb",
+    "ideal": 6.754142376861159,
+    "inputs": {
+      "l3-1-first.json": "8a3cf260eae2ef0ecc2b38427111a7fec6f634a0a3fae9eaa818b171694c6494",
+      "l3-12-gap.json": "c61a654c0e683533af55710263b98acb91dfd1335d55c1bfd260491c6b057410"
+    },
+    "mean": {
+      "blind": [
+        0.0003294903665207665,
+        0.00369982299369478
+      ],
+      "both": [
+        0.0002956964827750468,
+        0.0031306194562032755
+      ],
+      "both-blind": [
+        -0.003404126510919733,
+        0.002801129089682509
+      ],
+      "both-noise": [
+        -0.003119524742173981,
+        0.002826474502491799
+      ],
+      "noise": [
+        0.0003041449537114767,
+        0.0034152212249490277
+      ],
+      "noise-blind": [
+        -0.003395678039983303,
+        0.0030857308584282613
+      ]
+    },
+    "per_seed": [
+      {
+        "blind": [
+          0.0003801811921393459,
+          0.004269026531186285
+        ],
+        "both": [
+          0.0003041449537114767,
+          0.0032017698983897135
+        ],
+        "both-blind": [
+          -0.0039648815774748075,
+          0.0028215887062503675
+        ],
+        "both-noise": [
+          -0.003111076271237551,
+          0.002897624944678237
+        ],
+        "noise": [
+          0.0003041449537114767,
+          0.0034152212249490277
+        ],
+        "noise-blind": [
+          -0.0039648815774748075,
+          0.0030350400328096818
+        ]
+      },
+      {
+        "blind": [
+          0.0003294903665207665,
+          0.0036286725515083415
+        ],
+        "both": [
+          0.000278799540902187,
+          0.0029883185718303992
+        ],
+        "both-blind": [
+          -0.0033498730106061546,
+          0.002658828205309633
+        ],
+        "both-noise": [
+          -0.0029229703574875266,
+          0.0027095190309282123
+        ],
+        "noise": [
+          0.000278799540902187,
+          0.0032017698983897135
+        ],
+        "noise-blind": [
+          -0.0033498730106061546,
+          0.002872279531868947
+        ]
+      },
+      {
+        "blind": [
+          0.000278799540902187,
+          0.0032017698983897135
+        ],
+        "both": [
+          0.0003041449537114767,
+          0.0032017698983897135
+        ],
+        "both-blind": [
+          -0.002897624944678237,
+          0.0029229703574875266
+        ],
+        "both-noise": [
+          -0.003324527597796865,
+          0.002872279531868947
+        ],
+        "noise": [
+          0.0003294903665207665,
+          0.0036286725515083415
+        ],
+        "noise-blind": [
+          -0.002872279531868947,
+          0.0033498730106061546
+        ]
+      }
+    ],
+    "scope": "Five ranked FIT documents, counts alone; not corpus estimates or CIs",
+    "seeds": [
+      31011,
+      31013,
+      31019
+    ]
+  },
+  "generated": {
+    "bytes": 88875720,
+    "draws": [
+      "499463bfb27b69c4523649e4ef4753d876c90833dcf094345813cf4ee9c6e6ed",
+      "75224990f37caa94094fa21d3e2ca9c7e6a78be566fe5fca63fe6b5478c9af7b",
+      "4cf573e254930c4f01fef9c8d8442b589c0ce81b4a49f4ba698a9d383c93404e"
+    ],
+    "elapsed": 20.676845250010956,
+    "full_positions": false,
+    "pairs_moved": 0,
+    "peak_bytes": 1027014656,
+    "positions": 2303643,
+    "primary": {
+      "better": 1249,
+      "by_seed": [
+        0.12667934816810558,
+        0.12667934816810558,
+        0.12667934816810558
+      ],
+      "gains": 0.12667934816810558,
+      "interval": [
+        0.12667934816810555,
+        0.12667934816810555
+      ],
+      "losses": 0,
+      "mean": 0.12667934816810555,
+      "worse": 0
+    },
+    "primary_unchanged": true,
+    "slots": {
+      "contrasts": {
+        "both-blind": {
+          "after_room": {
+            "by_seed": [
+              0.0177603066460829,
+              0.0177603066460829,
+              0.0177603066460829
+            ],
+            "mean": 0.0177603066460829
+          },
+          "before_room": {
+            "by_seed": [
+              0.0177603066460829,
+              0.0177603066460829,
+              0.0177603066460829
+            ],
+            "mean": 0.0177603066460829
+          },
+          "grade1": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "mean": 0
+          },
+          "order": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "mean": 0
+          },
+          "positions": {
+            "by_seed": [
+              0.1266793481681055,
+              0.1266793481681055,
+              0.1266793481681055
+            ],
+            "mean": 0.1266793481681055
+          },
+          "total": {
+            "by_seed": [
+              0.1266793481681055,
+              0.1266793481681055,
+              0.1266793481681055
+            ],
+            "mean": 0.1266793481681055
+          }
+        },
+        "both-noise": {
+          "after_room": {
+            "by_seed": [
+              0.0177603066460829,
+              0.0177603066460829,
+              0.0177603066460829
+            ],
+            "mean": 0.0177603066460829
+          },
+          "before_room": {
+            "by_seed": [
+              0.0177603066460829,
+              0.0177603066460829,
+              0.0177603066460829
+            ],
+            "mean": 0.0177603066460829
+          },
+          "grade1": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "mean": 0
+          },
+          "order": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "mean": 0
+          },
+          "positions": {
+            "by_seed": [
+              0.1266793481681055,
+              0.1266793481681055,
+              0.1266793481681055
+            ],
+            "mean": 0.1266793481681055
+          },
+          "total": {
+            "by_seed": [
+              0.1266793481681055,
+              0.1266793481681055,
+              0.1266793481681055
+            ],
+            "mean": 0.1266793481681055
+          }
+        },
+        "noise-blind": {
+          "after_room": {
+            "by_seed": [
+              0.0177603066460829,
+              0.0177603066460829,
+              0.0177603066460829
+            ],
+            "mean": 0.0177603066460829
+          },
+          "before_room": {
+            "by_seed": [
+              0.0177603066460829,
+              0.0177603066460829,
+              0.0177603066460829
+            ],
+            "mean": 0.0177603066460829
+          },
+          "grade1": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "mean": 0
+          },
+          "order": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "mean": 0
+          },
+          "positions": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "mean": 0
+          },
+          "total": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "mean": 0
+          }
+        }
+      },
+      "draws": "499463bfb27b69c4523649e4ef4753d876c90833dcf094345813cf4ee9c6e6ed",
+      "seeds": [
+        31011,
+        31013,
+        31019
+      ],
+      "topics": 1249
+    },
+    "synthetic": true,
+    "synthetic_digest": "1ed38c14e991ef4bac92633a68bf8e1bc7fa7e170c1a989d8e183617e05b48a8",
+    "systems": 47,
+    "topics": 3297
+  },
+  "verification": {
+    "initial": {
+      "exit": 1,
+      "reason": "Generated unequal active counts rejected as support drift. Same 12 distractors in both arms after correction."
+    },
+    "units": "......\n----------------------------------------------------------------------\nRan 6 tests in 0.146s\n\nOK",
+    "regression_modules": [
+      "test_l3_slots",
+      "test_l3_rank_trace",
+      "test_l3_query_ledgers",
+      "test_l3_query_order",
+      "test_l3_query_grading",
+      "test_l3_query_precision",
+      "test_l3_train_pairs",
+      "test_l3_train_conditional",
+      "test_l3_train_heads",
+      "test_l3_train_resolution",
+      "test_l3_train_readout",
+      "test_l3_signed_readout"
+    ],
+    "regression": "................................................................................\n----------------------------------------------------------------------\nRan 80 tests in 6.526s\n\nOK",
+    "cpu_threads": 1,
+    "trained": false,
+    "unseen_topics": false
+  }
+}

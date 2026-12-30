@@ -1,0 +1,108 @@
+{
+  "scope": "Synthetic TRAIN handoff only. No real rows, no new selection or live qualification.",
+  "date_utc": "2026-12-29",
+  "base": "9c5c5c0c87a77026dbad20a291a0323d686fefe9",
+  "prior_reader_reproduction": {
+    "code": [
+      "from test_l3_query_grading import synthetic_run, guard, Group, panel",
+      "from l3_train_pairs import checked, contrasts, SEEDS",
+      "g = Group('depth','source','order',(8,9),(1,2),(((2,4,7),(0,3,1)),)*2)",
+      "left,right = synthetic_run(g)",
+      "def show():",
+      "    p=panel(g,left,right,guard)",
+      "    checked(p)",
+      "    print(float(contrasts(p.ledgers,slice(None))['protected:both-blind'][:,:,0].mean()),p.ledgers['frozen'].visits[0].tolist())",
+      "show()",
+      "for _, row in left:",
+      "    for seed in SEEDS:",
+      "        x,y = f'{seed}-1-both',f'{seed}-1-blind'",
+      "        row[x],row[y] = row[y],row[x]",
+      "show()",
+      "for _, row in left:",
+      "    for k in row:",
+      "        if k != 'bm25': row[k] = dict(row[k], semantic_visits=6)",
+      "show()"
+    ],
+    "columns": [
+      "protected:both-blind ndcg10",
+      "frozen semantic and lexical visits"
+    ],
+    "stdout": [
+      "0.35902797853926 [7, 4]",
+      "-0.35902797853926 [7, 4]",
+      "-0.35902797853926 [6, 4]"
+    ]
+  },
+  "runtime": {
+    "platform": "darwin",
+    "threads": 1,
+    "wall_limit_seconds": 120,
+    "peak_limit_bytes": 3221225472
+  },
+  "positions": {
+    "synthetic": true,
+    "full_positions": true,
+    "systems": 47,
+    "elapsed": 8.364333457997418,
+    "peak_bytes": 345456640,
+    "positions": 2303643,
+    "topics": 4,
+    "synthetic_digest": "71b292cdff2386a974803f41f64c5b06f369a6c74e5005ce6354ade68d747e55",
+    "bytes": 114784,
+    "slots": 2301297,
+    "width": 4,
+    "restored_against_per_role": true
+  },
+  "roles": {
+    "synthetic": true,
+    "full_positions": false,
+    "systems": 47,
+    "elapsed": 15.275437792006414,
+    "peak_bytes": 1009549312,
+    "positions": 2303643,
+    "topics": 3297,
+    "bytes": 88875720,
+    "synthetic_digest": "1ed38c14e991ef4bac92633a68bf8e1bc7fa7e170c1a989d8e183617e05b48a8",
+    "draws": [
+      "499463bfb27b69c4523649e4ef4753d876c90833dcf094345813cf4ee9c6e6ed",
+      "75224990f37caa94094fa21d3e2ca9c7e6a78be566fe5fca63fe6b5478c9af7b",
+      "4cf573e254930c4f01fef9c8d8442b589c0ce81b4a49f4ba698a9d383c93404e"
+    ],
+    "order": [
+      "depth",
+      "general",
+      "without_largest"
+    ],
+    "scope": "Generated outcomes only; positions is eligible dense denominator, not vectors scored.",
+    "complete_report_identical": true
+  },
+  "validation": {
+    "targeted": 11,
+    "modules": 95,
+    "tests": 614,
+    "passed": 613,
+    "skipped": [
+      "test_l3_passage.test_fresh_meter_excludes_large_parent: Linux fork accounting"
+    ],
+    "seconds": 40.088
+  },
+  "fingerprints": {
+    "l3-4-ledgers.md": "e63a0aaee787405cd2254586116501c855a416fc01e2980d2ab085a5ca6f18a0",
+    "l3_dense_readout.py": "2dae5841fb0d7c222bbb9320ab099c0ace7a1143ef1e29f65c18eb973edfc3ab",
+    "l3_graded.py": "5a83dcd606ec1aee9610532300b17676f3c252bc33f3f20f1d748b1cd693f5f1",
+    "l3_lex_score.py": "cb32159b9728fc495a0a6e9d1089c32c9f6bbfd8e8f7f70669bd8e1b08c46617",
+    "l3_query_frame.py": "857722c480808c4ce640cfb1db4c3f544114b5529fdf4a07d984c3f9986c396d",
+    "l3_query_grading.py": "542b5dfb044a38df378490a376c4bb1fad3e5d6a29cea6488e55ea44d3550f40",
+    "l3_query_ledgers.py": "c2d75ad1c3485256bdea35e48389127a9b54ae902bdc28a8ad28e71998a7107d",
+    "l3_query_outcomes.py": "2792f044f867baf3a411b6bc7a04b08bae7753095594a2040fe30be510d41118",
+    "l3_query_vectors.py": "f1d38b8014d02c2894a6f02f7efd4b99a17b0cf41ad01db53a0b2f4f8dc068dc",
+    "l3_rank_trace.py": "3d88cfb06745768051e83ca0f9328249ba2a3d1c1d79a6acf89fc7f819c5ee19",
+    "l3_stream.py": "bb3d097adf6458b5554c2f5f768186d2bd39792b5325573d1bf69e43e1f3f2dd",
+    "l3_stream_audit.py": "964a1fd3d59eb3172a52397178ae6cebac28082f01841a64ddc18efd9a9aee4f",
+    "l3_train_heads.py": "ed5300852ab269b6de583c9d7fe293a7a0264ecc4a8f2a4c50c1cadd7e853df2",
+    "l3_train_pairs.py": "b1ada8a4d0e838896003055230ce5e060b60d99adb6b73275f7f26325274d855",
+    "l3_train_readout.py": "3fd72f9c26dd162fc358e95458c960d755fc5fcc2ea07a99cdf9ba85edfa80bf",
+    "l3_train_terminal.py": "3b87e7176a7becd0a60bc83be447a7478abfa0e6319bafd9a4c75b1a9ebbe6eb",
+    "test_l3_query_ledgers.py": "64e1e75a8892600a794a076a87c5b12a58f91ccc897b29a359d7bcebc843113f"
+  }
+}

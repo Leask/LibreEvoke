@@ -1,0 +1,646 @@
+{
+  "version": "L3.16",
+  "date_utc": "2026-12-29",
+  "scope": "Synthetic mechanism controls using published TRAIN geometry. No live scores.",
+  "pins": {
+    "docs/research-sae/reports/designs/l3-16-resolution.md": "931188d2ea2a6413bc5face0c395af123f0d674d53cd051d72d16c6d1f615069",
+    "scripts/l3_train_resolution.py": "93ed08c2153865e241a3309a8b340d711af18436be6a408ba8137e94b4bf0c29",
+    "tests/test_l3_train_resolution.py": "f7a57305a416acb8d4dd8d3fcf404d22e015a8da73e908e4c1cb9ae7b08ac570",
+    "scripts/l3_query_precision.py": "b60116d58a8203cca5a8f37fe5cb4f1fcb9e64c67b5be7872983298d3d366c52",
+    "scripts/l3_query_outcomes.py": "03f1e2ef906cc2fa1685aa6c4328f70b8db0512aee7137f08553f133da6319d3",
+    "tests/test_l3_query_precision.py": "e641d6112dca9911d70d1e4d90fcf45d24dfae585e6c09ac7cf09c4bb8e29589",
+    "tests/test_l3_query_order.py": "0c613a3611ba13485d595347ebe1696e94195aefa6866459be3cf3420836e40e",
+    "tests/test_l3_train_pairs.py": "1994685a790f98129e93449297c7c0e6390a47d9374a455ea2f20990a14b57cc",
+    "scripts/l3_query_order.py": "8f10992a5272efff33a0765084dd4aae94fc28f4317a3f797d96b57715ad41e5"
+  },
+  "original": {
+    "scripts/l3_query_outcomes.py": "77bc655c823b3c729dcb0d2da602e2551bb9e5dbace66a44b0107137d58fc682",
+    "scripts/l3_train_resolution.py": "93ed08c2153865e241a3309a8b340d711af18436be6a408ba8137e94b4bf0c29",
+    "docs/research-sae/reports/designs/l3-16-resolution.md": "8db327a2b8d349e8d716adc01290a1e254bcb308dd26b6176ae4782d59c9c5f4"
+  },
+  "simulation": {
+    "assignment": "f0f506bb03166623ff9e13d65adb2c484f4f142367b24cf4cdd8a234f08ec125",
+    "depth_draws": "499463bfb27b69c4523649e4ef4753d876c90833dcf094345813cf4ee9c6e6ed",
+    "draws": 4096,
+    "general": {
+      "draws": "75224990f37caa94094fa21d3e2ca9c7e6a78be566fe5fca63fe6b5478c9af7b",
+      "loss_01_lower_range": [
+        -0.003398978847556528,
+        -0.002773809523809524
+      ],
+      "loss_01_mean": -0.0011376953125,
+      "omitted_range": [
+        1404,
+        1623
+      ],
+      "only_large_loss_limit": [
+        0.00588412017167382,
+        0.007210300429184549
+      ],
+      "rescue_lower": -0.003,
+      "rescue_mean": 0.0007543945312499995,
+      "topic_weight": 0.11376953125,
+      "weight975": [
+        0.2773809523809524,
+        0.3398978847556528
+      ]
+    },
+    "geometry": {
+      "depth": 1249,
+      "doubles": 2,
+      "general": 2048,
+      "groups": 1814,
+      "largest": 233,
+      "singles": 1811,
+      "sum_squares": 56108
+    },
+    "ideal_minimum": 8.740262365546286,
+    "panels": 2048,
+    "pointwise_radius": 0.030010087228747522,
+    "rare": [
+      {
+        "changed": 1,
+        "lower_units": 0,
+        "omission_probability": 0.367732122430464,
+        "omitted": 1516,
+        "positive": false
+      },
+      {
+        "changed": 2,
+        "lower_units": 0,
+        "omission_probability": 0.13511851558005605,
+        "omitted": 546,
+        "positive": false
+      },
+      {
+        "changed": 3,
+        "lower_units": 0,
+        "omission_probability": 0.04960772745383974,
+        "omitted": 208,
+        "positive": false
+      },
+      {
+        "changed": 4,
+        "lower_units": 1,
+        "omission_probability": 0.01819845038445843,
+        "omitted": 82,
+        "positive": true
+      },
+      {
+        "changed": 5,
+        "lower_units": 1,
+        "omission_probability": 0.006670671187943019,
+        "omitted": 23,
+        "positive": true
+      },
+      {
+        "changed": 6,
+        "lower_units": 2,
+        "omission_probability": 0.002443172571646255,
+        "omitted": 8,
+        "positive": true
+      },
+      {
+        "changed": 7,
+        "lower_units": 2,
+        "omission_probability": 0.0008941032542287533,
+        "omitted": 3,
+        "positive": true
+      },
+      {
+        "changed": 8,
+        "lower_units": 3,
+        "omission_probability": 0.00032694113247279475,
+        "omitted": 1,
+        "positive": true
+      }
+    ],
+    "scenarios": {
+      "coarse_entry": {
+        "0.0": {
+          "disagreements": 4,
+          "first": {
+            "fp": 6.944449463478011e-19,
+            "panel": 937,
+            "units_times_40": 0
+          },
+          "passes": 47,
+          "possible": true,
+          "probability_up": 0.125,
+          "rate": 0.02294921875,
+          "scaled_passes": 51
+        },
+        "0.001": {
+          "disagreements": 4,
+          "first": {
+            "fp": 2.3888906154364355e-19,
+            "panel": 138,
+            "units_times_40": 0
+          },
+          "passes": 83,
+          "possible": true,
+          "probability_up": 0.1264567103942577,
+          "rate": 0.04052734375,
+          "scaled_passes": 87
+        },
+        "0.005": {
+          "disagreements": 19,
+          "first": {
+            "fp": 1.3111120587046483e-18,
+            "panel": 29,
+            "units_times_40": 0
+          },
+          "passes": 357,
+          "possible": true,
+          "probability_up": 0.13228355197128858,
+          "rate": 0.17431640625,
+          "scaled_passes": 376
+        }
+      },
+      "fine_cut": {
+        "0.0": {
+          "disagreements": 3,
+          "first": {
+            "fp": 8.888895313251853e-20,
+            "panel": 1133,
+            "units_times_40": 0
+          },
+          "passes": 47,
+          "possible": true,
+          "probability_up": 0.125,
+          "rate": 0.02294921875,
+          "scaled_passes": 50
+        },
+        "0.001": {
+          "disagreements": 14,
+          "first": {
+            "fp": 8.194450366904052e-20,
+            "panel": 195,
+            "units_times_40": 0
+          },
+          "passes": 1154,
+          "possible": true,
+          "probability_up": 0.1401181699912782,
+          "rate": 0.5634765625,
+          "scaled_passes": 1168
+        },
+        "0.005": {
+          "disagreements": 0,
+          "first": null,
+          "passes": 2048,
+          "possible": true,
+          "probability_up": 0.2005908499563911,
+          "rate": 1,
+          "scaled_passes": 2048
+        }
+      },
+      "fine_entry": {
+        "0.0": {
+          "disagreements": 2,
+          "first": {
+            "fp": 8.000005781926669e-19,
+            "panel": 1133,
+            "units_times_40": 0
+          },
+          "passes": 47,
+          "possible": true,
+          "probability_up": 0.125,
+          "rate": 0.02294921875,
+          "scaled_passes": 49
+        },
+        "0.001": {
+          "disagreements": 8,
+          "first": {
+            "fp": 8.611117334712732e-20,
+            "panel": 196,
+            "units_times_40": 0
+          },
+          "passes": 179,
+          "possible": true,
+          "probability_up": 0.12937013118277313,
+          "rate": 0.08740234375,
+          "scaled_passes": 187
+        },
+        "0.005": {
+          "disagreements": 3,
+          "first": {
+            "fp": 2.472224008998172e-19,
+            "panel": 150,
+            "units_times_40": 0
+          },
+          "passes": 1787,
+          "possible": true,
+          "probability_up": 0.1468506559138657,
+          "rate": 0.87255859375,
+          "scaled_passes": 1790
+        }
+      },
+      "fine_first": {
+        "0.0": {
+          "disagreements": 3,
+          "first": {
+            "fp": 1.36111209484169e-19,
+            "panel": 1133,
+            "units_times_40": 0
+          },
+          "passes": 47,
+          "possible": true,
+          "probability_up": 0.125,
+          "rate": 0.02294921875,
+          "scaled_passes": 50
+        },
+        "0.001": {
+          "disagreements": 16,
+          "first": {
+            "fp": 8.194450366904052e-20,
+            "panel": 2,
+            "units_times_40": 0
+          },
+          "passes": 771,
+          "possible": true,
+          "probability_up": 0.13684091978441093,
+          "rate": 0.37646484375,
+          "scaled_passes": 787
+        },
+        "0.005": {
+          "disagreements": 0,
+          "first": null,
+          "passes": 2048,
+          "possible": true,
+          "probability_up": 0.1842045989220546,
+          "rate": 1,
+          "scaled_passes": 2048
+        }
+      }
+    },
+    "scores": {
+      "coarse_entry": {
+        "after": 1,
+        "before": 0.6567608757574758,
+        "feasible": true,
+        "maximum": 0.3432391242425242,
+        "min_corrected": 19
+      },
+      "fine_cut": {
+        "after": 0.8719803293157175,
+        "before": 0.8389075433708277,
+        "feasible": true,
+        "maximum": 0.03307278594488973,
+        "min_corrected": 189
+      },
+      "fine_entry": {
+        "after": 0.9184905046987664,
+        "before": 0.8040774632845917,
+        "feasible": true,
+        "maximum": 0.11441304141417473,
+        "min_corrected": 55
+      },
+      "fine_first": {
+        "after": 0.9770884228501592,
+        "before": 0.9348619734607907,
+        "feasible": true,
+        "maximum": 0.0422264493893685,
+        "min_corrected": 148
+      },
+      "fine_tail": {
+        "after": 0.9422328154532635,
+        "before": 0.9408638440373411,
+        "feasible": false,
+        "maximum": 0.0013689714159221887,
+        "min_corrected": 4562
+      }
+    },
+    "seed": 31601,
+    "sources": {
+      "docs/research-sae/reports/l3-1-first.json": "8a3cf260eae2ef0ecc2b38427111a7fec6f634a0a3fae9eaa818b171694c6494",
+      "scripts/l3_graded.py": "5a83dcd606ec1aee9610532300b17676f3c252bc33f3f20f1d748b1cd693f5f1",
+      "scripts/l3_train_pairs.py": "b1ada8a4d0e838896003055230ce5e060b60d99adb6b73275f7f26325274d855"
+    },
+    "synthetic": true
+  },
+  "trials": [
+    {
+      "wall": 5.137004624994006,
+      "rss": 325648384
+    },
+    {
+      "wall": 4.578912666998804,
+      "rss": 322174976
+    }
+  ],
+  "simulation_bytes_equal": true,
+  "legacy47_initial": [
+    "coarse_entry 937 33 [6.944449463478011e-19, 0.017862724640323513] {'disclosure': True, 'above_frozen': True, 'recall': True, 'retention': True}",
+    "fine_first 1133 35 [0.0, 0.002332766219268557] {'disclosure': False, 'above_frozen': True, 'recall': True, 'retention': True}",
+    "fine_cut 1133 35 [0.0, 0.0018270794477160865] {'disclosure': False, 'above_frozen': True, 'recall': True, 'retention': True}",
+    "fine_entry 1133 35 [0.0, 0.006320656411191395] {'disclosure': False, 'above_frozen': True, 'recall': True, 'retention': True}"
+  ],
+  "precision47": {
+    "down": 125,
+    "draws": "499463bfb27b69c4523649e4ef4753d876c90833dcf094345813cf4ee9c6e6ed",
+    "exact": {
+      "better": 158,
+      "by_seed": [
+        0.009068767894318092,
+        0.009068767894318092,
+        0.009068767894318092
+      ],
+      "gains": 0.04342016143340178,
+      "interval": [
+        0,
+        0.01786272464032352
+      ],
+      "losses": 0.03435139353908368,
+      "mean": 0.009068767894318094,
+      "worse": 125
+    },
+    "legacy": {
+      "interval": [
+        6.944449463478011e-19,
+        0.017862724640323513
+      ],
+      "mean": 0.009068767894318094
+    },
+    "new_checks": {
+      "above_frozen": true,
+      "disclosure": false,
+      "recall": true,
+      "retention": true
+    },
+    "null": true,
+    "old_checks": {
+      "above_frozen": true,
+      "disclosure": true,
+      "recall": true,
+      "retention": true
+    },
+    "panel": 937,
+    "scale": false,
+    "units_times_40": 0,
+    "up": 158,
+    "zero_draws": 12
+  },
+  "roundtrip": {
+    "bytes": 88875720,
+    "draws": [
+      "499463bfb27b69c4523649e4ef4753d876c90833dcf094345813cf4ee9c6e6ed",
+      "75224990f37caa94094fa21d3e2ca9c7e6a78be566fe5fca63fe6b5478c9af7b",
+      "4cf573e254930c4f01fef9c8d8442b589c0ce81b4a49f4ba698a9d383c93404e"
+    ],
+    "elapsed": 20.34976933299913,
+    "full_positions": false,
+    "order": {
+      "contrasts": {
+        "both-blind": {
+          "gains": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "interval": [
+              0,
+              0
+            ],
+            "mean": 0
+          },
+          "harms": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "interval": [
+              0,
+              0
+            ],
+            "mean": 0
+          },
+          "moved": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "interval": [
+              0,
+              0
+            ],
+            "mean": 0
+          },
+          "net": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "interval": [
+              0,
+              0
+            ],
+            "mean": 0
+          }
+        },
+        "both-noise": {
+          "gains": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "interval": [
+              0,
+              0
+            ],
+            "mean": 0
+          },
+          "harms": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "interval": [
+              0,
+              0
+            ],
+            "mean": 0
+          },
+          "moved": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "interval": [
+              0,
+              0
+            ],
+            "mean": 0
+          },
+          "net": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "interval": [
+              0,
+              0
+            ],
+            "mean": 0
+          }
+        },
+        "dense-both": {
+          "gains": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "interval": [
+              0,
+              0
+            ],
+            "mean": 0
+          },
+          "harms": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "interval": [
+              0,
+              0
+            ],
+            "mean": 0
+          },
+          "moved": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "interval": [
+              0,
+              0
+            ],
+            "mean": 0
+          },
+          "net": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "interval": [
+              0,
+              0
+            ],
+            "mean": 0
+          }
+        },
+        "noise-blind": {
+          "gains": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "interval": [
+              0,
+              0
+            ],
+            "mean": 0
+          },
+          "harms": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "interval": [
+              0,
+              0
+            ],
+            "mean": 0
+          },
+          "moved": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "interval": [
+              0,
+              0
+            ],
+            "mean": 0
+          },
+          "net": {
+            "by_seed": [
+              0,
+              0,
+              0
+            ],
+            "interval": [
+              0,
+              0
+            ],
+            "mean": 0
+          }
+        }
+      },
+      "draws": "499463bfb27b69c4523649e4ef4753d876c90833dcf094345813cf4ee9c6e6ed",
+      "mean_available": 1,
+      "no_support": 0,
+      "pairs": 11241,
+      "seeds": [
+        31011,
+        31013,
+        31019
+      ],
+      "topics": 1249,
+      "unavailable": 0
+    },
+    "peak_bytes": 1030782976,
+    "positions": 2303643,
+    "primary_contrast": {
+      "better": 1249,
+      "by_seed": [
+        0.12667934816810558,
+        0.12667934816810558,
+        0.12667934816810558
+      ],
+      "gains": 0.12667934816810558,
+      "interval": [
+        0.12667934816810555,
+        0.12667934816810555
+      ],
+      "losses": 0,
+      "mean": 0.12667934816810555,
+      "worse": 0
+    },
+    "primary_unchanged": true,
+    "synthetic": true,
+    "synthetic_digest": "1ed38c14e991ef4bac92633a68bf8e1bc7fa7e170c1a989d8e183617e05b48a8",
+    "systems": 47,
+    "topics": 3297
+  },
+  "python_platform_numpy_scipy": "3.12.16 macOS-27.4-arm64-arm-64bit 2.5.2 1.18.1",
+  "modules": [
+    "test_l3_train_resolution",
+    "test_l3_query_precision",
+    "test_l3_train_pairs",
+    "test_l3_query_grading",
+    "test_l3_query_ledgers",
+    "test_l3_query_order",
+    "test_l3_query_capture",
+    "test_l3_rank_trace",
+    "test_l3_train_readout",
+    "test_l3_graded",
+    "test_l3_graded_scale"
+  ],
+  "tests": "...........................................................................\n----------------------------------------------------------------------\nRan 75 tests in 14.838s\n\nOK"
+}

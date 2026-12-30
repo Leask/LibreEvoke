@@ -1,0 +1,106 @@
+{
+  "date_utc": "2026-12-29T20:40:19.734Z",
+  "scope": "L3.6f local CPU synthetic only; te3301 read-only status and byte validation. No new remote job, inference or model selection.",
+  "base": "9c5c5c0c87a77026dbad20a291a0323d686fefe9",
+  "sources": {
+    "docs/research-sae/reports/designs/l3-6-pilot-guard.md": "bb228dc29f09b750b8facd10a651b34f6e3ea5e56346c28ad5b69de514f40165",
+    "scripts/l3_stage_pilot.py": "5ef7272558b976a350cdeb00e162627fbfb1e5f7b63cafd6be61f95d94ff9550",
+    "tests/test_l3_stage_pilot.py": "79022116d03094fa0ea1115f87dfd4bf679502ef575a609e2e7b9d24bc14d7e4",
+    "scripts/l3_stage_wait.py": "06acc2724d81f408c87867f34f5b645c3198350605adab08d26c943f66758318",
+    "scripts/l3_stage_check.py": "971ebcd7fd88950674afec20759fe0fb9a5411d3bc86e4c3ac755dbef025ed6f"
+  },
+  "prior_witness": [
+    "old admitted after ty.stop: True",
+    "replay after ty.stop: Stopped ancestor"
+  ],
+  "isolated": {
+    "packages": 5,
+    "file_positions": 185,
+    "hash_conflicts": 0,
+    "imported_modules": 19,
+    "verified": [
+      "ty3601/l3_accept_verify.py",
+      "tg3501/l3_dense_admit.py"
+    ],
+    "method": "pre-existing five manifests, local source bytes, dedicated empty synthetic package directory and local venv with -I -B; no live runtime verification"
+  },
+  "pilot": {
+    "arguments": [
+      "TG_RUN",
+      "TG_RECEIPT",
+      "TG_EXIT",
+      "TG_WAIT",
+      "TG_LAUNCH"
+    ],
+    "requires": "Same verified mapping launch and audit; review under both locks. Independent single pilot only. Later stages must check provenance again.",
+    "original_stage_wait_for": [
+      "tx",
+      "ty",
+      "tg"
+    ],
+    "stage_pilot_for": [
+      "th"
+    ],
+    "pilot_payload": "substitute; real child pid and wait only"
+  },
+  "regressions": [
+    {
+      "modules": [
+        "test_l3_stage_pilot",
+        "test_l3_stage_wait",
+        "test_l3_stage_check",
+        "test_l3_accept_handoff",
+        "test_l3_accept_process",
+        "test_l3_train_terminal",
+        "test_l3_train_projection",
+        "test_l3_train_acceptance",
+        "test_l3_pilot_combined",
+        "test_l3_pilot_process",
+        "test_l3_dense_handoff",
+        "test_l3_dense_pilot",
+        "test_l3_wemm_stream",
+        "test_l3_wemm_cost",
+        "test_l3_wemm_first",
+        "test_l3_wemm_successor"
+      ],
+      "passed": 105,
+      "seconds": 68.031,
+      "when": "Before early stop precheck"
+    },
+    {
+      "modules": [
+        "test_l3_stage_pilot",
+        "test_l3_stage_wait",
+        "test_l3_stage_check"
+      ],
+      "passed": 18,
+      "seconds": 11.966,
+      "when": "Repeated after early stop precheck; not additional coverage count"
+    }
+  ],
+  "te3301": {
+    "mem_kib": 41465512,
+    "now": 1798576819.7348857,
+    "count": 1243136,
+    "postings": 238539748,
+    "reused": 649,
+    "fresh": 1242410,
+    "aliases": 77,
+    "sidecars": 606,
+    "checksum": "b08ee1183d0804e9cd1794abe64e2154ef22a1b0ff3dac9dceb4bae983b55833",
+    "last_time": 1798576761.1732135,
+    "avg_hours": 9.736270408795995,
+    "disk_gib": 750,
+    "pct": 53.963917152093444,
+    "recent_hours": 9.476784484752946,
+    "iso": "2026-12-29T20:40:19.734Z",
+    "last_parts": 8,
+    "supervisor": 311316,
+    "worker": 311323,
+    "flags": [],
+    "lock_count": 2,
+    "shards": 607,
+    "progress_basis": "td3301 pilot plus verified te3301 sidecars and NPZ bytes, not the coarser supervisor log; not yet terminal",
+    "total": 2303643
+  }
+}

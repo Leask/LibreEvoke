@@ -1,0 +1,134 @@
+{
+  "pilot": {
+    "audit": {
+      "count": 2048,
+      "nz": 392336,
+      "min": 89,
+      "max": 192
+    },
+    "pin": "8986aa6a47c63bc145dc730bc5627d3614fc2d7c812a8b2c37fa8af3e71ee309",
+    "exit": {
+      "run": "td3301",
+      "package": "40b2b158e469dd6162524b38f6a0e16f84275c0362da2cf8cb842b4178149d8f",
+      "start": 1798535544.011296,
+      "cpu": 7,
+      "pid": 308989,
+      "code": 0,
+      "cause": null,
+      "end": 1798535624.5418544,
+      "log_sha256": "136bbbbea5714ed7fde1dd96c425ba3379ede3478c011b26932a3d223e266f68"
+    },
+    "receipt": {
+      "clearml_tcp": false,
+      "code": {
+        "l2_pool.py": "e29b478981b337d86383c46bd6cbedcbb0b9dfbe59b314e3c56bf6d6f0401e08",
+        "l2_probe.py": "7c088e11fcbcef50b49560605ff79f2a14dadd911a6d187d9f8aaf408c893f3b",
+        "l3-1-first-fit.md": "e5b9cdaf35967a31f381eae49a7fc7fd71250506101651ecf84b68c59c7a4233",
+        "l3-1-first.md": "4a0010520685a828d1d210a73b95effda77e759663cf3d4bba9d046341203e51",
+        "l3-3-corpus.md": "76fc9bdc72a02ab40bc312f5794b4c896ac10005e804bc5066f0173cec4daf19",
+        "l3_blind_inputs.py": "e1933d4b05b4963674bd4aac12b6b50c26c53cb383f74d3632d9be23f2586393",
+        "l3_coupled.py": "95e7bd89bd08351d8efc7c47423e4fc023571c3996850b444d63ccabff8dce85",
+        "l3_coupled_probe.py": "637822f8df914f6155b90d33ee97a91598c6d32f7d54a306dacbc85964ef6a5f",
+        "l3_stream.py": "bb3d097adf6458b5554c2f5f768186d2bd39792b5325573d1bf69e43e1f3f2dd",
+        "l3_train_corpus.py": "9e32c54cf34d2c895b22f246995735b9957cbff831764813ec4b826595b3c5a4",
+        "l3_train_encode.py": "76fac63955325dfb9a96fffb8ac4c0b673ad1771b4fc7ced2acce6f402d92d73",
+        "l3_train_features.py": "308a02f5c0052114ffa6d7d58e4708f5996502c771f1604ba94e7678ac7bb32f",
+        "l3_train_reader.py": "117be12f831cf64142e962f97e6da8afcfdce3734bc03706545d8bccdfd9b2a0",
+        "l3_train_run.py": "78353e5efe4c9717b9a2fba0dd3275574f02fe19f0d4b5e9cd1af8d97795d52a",
+        "test_l3_train_corpus.py": "38e4c1c0f0112d1af8c454d21b849ab455aa293682f937cd77d7c6834f3aae65",
+        "test_l3_train_features.py": "fac2e11b3e5b0ae998b44417e3ec28eac5a248e960a42ae764cd6fd03ccd747b"
+      },
+      "cpu": [
+        7
+      ],
+      "cpu_seconds": 79.41398600000001,
+      "elapsed": 79.74609259700082,
+      "offline": true,
+      "package": "40b2b158e469dd6162524b38f6a0e16f84275c0362da2cf8cb842b4178149d8f",
+      "parent_packages": {
+        "f3001": "f5b7fe5d423eea90f3d3d688f6f8e7b09f56c05c4f0ba8e2e78da3f58132ad8a",
+        "tf3001": "fe5d1d7459ec435187fb1d7440d866b298f9d9ffb6c853b0c45a366de7270e75"
+      },
+      "peak_kib": 2711548,
+      "pid": 308989,
+      "result": {
+        "corpus": "07b84e543e9ba696124a727c00629d5bce586631648c436c98dd6e9b146da212",
+        "model": "ef8016025bfd0ea10e44ee27c4038a5852b1018a",
+        "order": "5087e82dea0acdffd6e2c676422eb6de7d0acde6c1e93c18c3f8180f29ac2e88",
+        "parent": "5a1a347c68e71a794b53bf3979b0955a8d10d5b1231534b7cf4132e87e3aa9ee",
+        "peak_cuda": 1800921088,
+        "projected_bytes": 1775296628.8564453,
+        "projected_hours": 21.062456147409733,
+        "seconds": 49.933559079996485,
+        "shard": {
+          "bytes": 1578286,
+          "count": 2048,
+          "fresh": 2048,
+          "postings": 392336,
+          "reused": 0,
+          "sha256": "0e9ede2a09e1355e85c85163f0ac43309b12285c0af9ce45eb8389302b1dfcf8",
+          "start": 0,
+          "tokens": "49486e4ee426c040d9998063013f9c9e9eb8079efaa87ef245f6dea25d9fce8d"
+        },
+        "source": "0714f95b146a0f68405311281399674397c1801fd26d639c5d807a90105ac1f3"
+      },
+      "run": "td3301",
+      "stage": "L3.3 pilot",
+      "start": 1798535544.114295,
+      "tests": 6
+    }
+  },
+  "extension": {
+    "start": {
+      "clearml_tcp": false,
+      "code": {
+        "l2_pool.py": "e29b478981b337d86383c46bd6cbedcbb0b9dfbe59b314e3c56bf6d6f0401e08",
+        "l2_probe.py": "7c088e11fcbcef50b49560605ff79f2a14dadd911a6d187d9f8aaf408c893f3b",
+        "l3-1-first-fit.md": "e5b9cdaf35967a31f381eae49a7fc7fd71250506101651ecf84b68c59c7a4233",
+        "l3-1-first.md": "4a0010520685a828d1d210a73b95effda77e759663cf3d4bba9d046341203e51",
+        "l3-3-corpus.md": "76fc9bdc72a02ab40bc312f5794b4c896ac10005e804bc5066f0173cec4daf19",
+        "l3_blind_inputs.py": "e1933d4b05b4963674bd4aac12b6b50c26c53cb383f74d3632d9be23f2586393",
+        "l3_coupled.py": "95e7bd89bd08351d8efc7c47423e4fc023571c3996850b444d63ccabff8dce85",
+        "l3_coupled_probe.py": "637822f8df914f6155b90d33ee97a91598c6d32f7d54a306dacbc85964ef6a5f",
+        "l3_stream.py": "bb3d097adf6458b5554c2f5f768186d2bd39792b5325573d1bf69e43e1f3f2dd",
+        "l3_train_corpus.py": "9e32c54cf34d2c895b22f246995735b9957cbff831764813ec4b826595b3c5a4",
+        "l3_train_encode.py": "76fac63955325dfb9a96fffb8ac4c0b673ad1771b4fc7ced2acce6f402d92d73",
+        "l3_train_extend.py": "3309f5ab704ba99b968aa5c0ff87c8031993371e29645874f8aaa946902ae66b",
+        "l3_train_features.py": "308a02f5c0052114ffa6d7d58e4708f5996502c771f1604ba94e7678ac7bb32f",
+        "l3_train_guard.py": "6daf4e6824e4b7503ed4c3b083533c69dcb371ae8d7bd6d3257ec2e914c9ff3f",
+        "l3_train_reader.py": "117be12f831cf64142e962f97e6da8afcfdce3734bc03706545d8bccdfd9b2a0",
+        "l3_train_run.py": "536793dbce198066f959056173fee26d1548c43c61797b5874bbe9e00d963203",
+        "test_l3_train_corpus.py": "38e4c1c0f0112d1af8c454d21b849ab455aa293682f937cd77d7c6834f3aae65",
+        "test_l3_train_extend.py": "e9286e94aa4c0d4fd23caf05d8f80a6378c44e3f623384bf6370eafd2b902c3e",
+        "test_l3_train_features.py": "fac2e11b3e5b0ae998b44417e3ec28eac5a248e960a42ae764cd6fd03ccd747b"
+      },
+      "cpu": [
+        3
+      ],
+      "offline": true,
+      "package": "d780a59702fcce9110f2e2d754a28b893bb7a2173ecb38ce5bd3b828b4651330",
+      "parent_packages": {
+        "f3001": "f5b7fe5d423eea90f3d3d688f6f8e7b09f56c05c4f0ba8e2e78da3f58132ad8a",
+        "tf3001": "fe5d1d7459ec435187fb1d7440d866b298f9d9ffb6c853b0c45a366de7270e75"
+      },
+      "pid": 311323,
+      "run": "te3301",
+      "stage": "L3.3 corpus",
+      "start": 1798535800.8202262
+    },
+    "verified": [
+      {
+        "bytes": 1580770,
+        "count": 2048,
+        "fresh": 2048,
+        "postings": 392957,
+        "reused": 0,
+        "sha256": "939d06a1cb3bca9aabf6b5255b36fa01ca8318f619d7b4a83cd86f95f10a9502",
+        "start": 2048,
+        "tokens": "6c101b08e30d23dda1ebb26737546f66b56645414833ccc622cd6825e222722f"
+      }
+    ],
+    "observed": 1798535905.6409898,
+    "complete": false
+  }
+}

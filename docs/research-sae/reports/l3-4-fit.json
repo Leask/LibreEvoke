@@ -1,0 +1,88 @@
+{
+  "id": "L3.4s",
+  "utc": "2026-12-29",
+  "base_head": "9c5c5c0c87a77026dbad20a291a0323d686fefe9",
+  "local_files_sha256": {
+    "docs/research-sae/reports/designs/l3-4-fit.md": "5951af98672fd8a08835cecbda5fdfaf487bc48460af0b208009adef8fc7f99a",
+    "scripts/l3_query_fit.py": "af3ca69c5be37b87568aa6cec821ceaf4a6fe0e532cad04429af559fa5474beb",
+    "tests/test_l3_query_fit.py": "5a59b52e15276acfc5680781fe9c6a047c9c54127c58d2704d976c23a8d704c4",
+    "scripts/l3_query_coefficient.py": "c26c4d7efa2e18461997a9c02b9b568098b19df58e1daed2f4327c3c6194942e",
+    "scripts/l3_query_slots.py": "d3be04f3c668cc5f8a02a7ca2df16b2cdaa9f449d1fdd55a9b8aa6fd85c29eaf",
+    "scripts/l3_query_capture.py": "8907c2b43d8cc6f67f8d509c02a33553b1433c5ec79e1f2b864e6986e90615ab",
+    "scripts/l3_query_corpus.py": "729398e66a1deff3c6d8831f5d6e70622ca1b6964e578c68dd32f04225e0c8ce",
+    "scripts/l3_query_source.py": "4e7c6476b71ff014bff427d5a12d201a8127782c985b14f73fd33f0983ad21bb",
+    "scripts/l3_query_student.py": "a45bc7194a01fc95f1113c8342be85e041421b78873f43686fe3d76f748e2ced",
+    "scripts/l3_query_frozen.py": "3f15156f8a87eed3203290f19cd7b345ce7b40a5587c6697311e36450047ad3a",
+    "scripts/l3_dense_binding.py": "a1e9707252c0e563325dfdaa8b948358ce93e703e5fe029bc1b5806abefc79ab",
+    "tests/test_l3_query_coefficient.py": "9d0dd5eb18a44169c585f2671db35197abb77ca90c039360ee1efd22faad8827",
+    "tests/test_l3_wemm_stream.py": "92e59dc58213dd05c16d3ea457bd32d698d5a015750fc134d17076ecca38f1c3"
+  },
+  "stages": [
+    {
+      "seconds": 7.136820540996268,
+      "parent_peak": 335118336,
+      "child_peak": 144523264,
+      "with_inversion": false
+    },
+    {
+      "seconds": 6.617175332998158,
+      "parent_peak": 334692352,
+      "child_peak": 144441344,
+      "with_inversion": true
+    },
+    {
+      "seconds": 7.983645833010087,
+      "parent_peak": 334151680,
+      "child_peak": 144965632,
+      "with_inversion": true
+    }
+  ],
+  "result": {
+    "alias_excess": 2,
+    "archive_bytes": 274485632,
+    "calls": 66,
+    "examples": 256,
+    "independent": {
+      "beta": 0.14856162703275919,
+      "bm25_energy": 11.133102885130267,
+      "dense_energy": 0.24571378210950243,
+      "max_dot_error": 1.3877787807814457e-16
+    },
+    "negative": {
+      "opposite_strict_pairs": 2560,
+      "rejected": true,
+      "same_scale": true
+    },
+    "payload_bytes": 20938752,
+    "primary": {
+      "beta": 0.14856162703275919,
+      "bm25_energy": 11.133102885130269,
+      "bm25_sha256": "34a34f0a607e8a95dbb4f4e44547d0a38b7e090929ce34db41e8ab6fe29a5129",
+      "dense_energy": 0.24571378210950245,
+      "dense_sha256": "75dd6ed2cbc3abb1a8289a763862b0ab37a421099c2f180f8eb816af994feb84"
+    },
+    "projection": "cb52ea33b24782011f8dfdd583415f13744c9f4dbf98cc89f3ea2340712a259c",
+    "query": "884ce6c83e6727bddcb98dcca7f8cd316440ff47576c2b46f270be629e24db99",
+    "replay_identical": true,
+    "slots": 1278,
+    "synthetic": true
+  },
+  "tests": {
+    "command": "unittest test_l3_query_fit test_l3_query_capture test_l3_query_source test_l3_query_coefficient test_l3_query_student test_l3_query_corpus test_l3_query_sealed test_l3_query_vectors test_l3_signed_binding test_l3_query_grading test_l3_query_ledgers",
+    "passed": 72,
+    "initial": "7/8. Negative terminal case hit the wrong root first. Fixed fixture patch only."
+  },
+  "mocked": [
+    "model",
+    "ICU",
+    "tokenizer",
+    "sparse acceptance",
+    "TF loader",
+    "supervisor pins"
+  ],
+  "synthetic_ipc_only": true,
+  "no_training": true,
+  "no_cuda": true,
+  "no_corpus_evaluation": true,
+  "monitor_only_te3301": true
+}

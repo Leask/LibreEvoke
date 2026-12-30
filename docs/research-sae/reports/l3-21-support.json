@@ -1,0 +1,2075 @@
+{
+  "census": {
+    "census": {
+      "conflict": 64,
+      "empty": 0,
+      "labels": {
+        "-1": 785,
+        "0": 183416,
+        "1": 182764,
+        "2": 183187
+      },
+      "pairs": 549526,
+      "questions": 478847,
+      "rows": 550152,
+      "self_copy": 467,
+      "unknown": 785,
+      "usable": 548210
+    },
+    "enrolled": {
+      "1_any": {
+        "available": 4108,
+        "digest": "05bd59a1969bd22ded8154bce49dc8e6338afa5a4e8b2269d99ae0b84522bd12",
+        "disjoint": 3612
+      },
+      "1_length": {
+        "available": 224,
+        "digest": "56a7bb2e738dd45a1258435c957325545826a0af9333b3be89a19fc96180adc2",
+        "disjoint": 203
+      },
+      "1_tf": {
+        "available": 984,
+        "digest": "ba6b0577e125d75b0c270e51e4969ab3a4e56a9b93e740486aa933fad7068466",
+        "disjoint": 884
+      },
+      "2_any": {
+        "available": 4585,
+        "digest": "d93daac0e30b3638e25038146999e30809e67afbfee92cb44b2a12a8ec893a27",
+        "disjoint": 3921
+      },
+      "2_length": {
+        "available": 163,
+        "digest": "b6276326ae884b1125e136c518e70e07e2619098da871e9a730ea9f54c120ec1",
+        "disjoint": 155
+      },
+      "2_tf": {
+        "available": 710,
+        "digest": "f78ba145a8995b85c623241540c32e7175a4b28b30b30e7403f36cd188be5d8e",
+        "disjoint": 629
+      }
+    },
+    "overlap": {
+      "any": {
+        "queries": 1100,
+        "texts": 2612
+      },
+      "length": {
+        "queries": 45,
+        "texts": 52
+      },
+      "tf": {
+        "queries": 210,
+        "texts": 349
+      }
+    },
+    "primary": "tf",
+    "revision": "cdb5c3d5eed6ead6e5a341c8e56e669bb666725b",
+    "source": "ef9a7b25d97390a62aeda7abe26aec8640600f50b818eaeb9107097d60ac6620"
+  },
+  "follow_up": {
+    "elapsed_s": 38.0735219999915,
+    "peak_bytes": 1878753280,
+    "primary": "50c373939629df27e37aa43250fae93b9f49f9bbb2dcb5adb24098bd7bce73e4",
+    "result": {
+      "audit": {
+        "absent": {
+          "keys": 866,
+          "mass": 0.09993481275473691,
+          "pair_hits": [
+            0,
+            0
+          ],
+          "slots": 5116,
+          "touched": 629,
+          "work": 0
+        },
+        "high": {
+          "keys": 361,
+          "mass": 0.47043639326175657,
+          "pair_hits": [
+            629,
+            628
+          ],
+          "slots": 17041,
+          "touched": 629,
+          "work": 9193190
+        },
+        "low": {
+          "keys": 1847,
+          "mass": 0.21799157147107484,
+          "pair_hits": [
+            155,
+            79
+          ],
+          "slots": 11192,
+          "touched": 629,
+          "work": 30668
+        },
+        "medium": {
+          "keys": 1082,
+          "mass": 0.31157203526716865,
+          "pair_hits": [
+            582,
+            511
+          ],
+          "slots": 12023,
+          "touched": 629,
+          "work": 717697
+        },
+        "single": {
+          "keys": 1193,
+          "mass": 0.023618204689522228,
+          "pair_hits": [
+            72,
+            46
+          ],
+          "slots": 1193,
+          "touched": 344,
+          "work": 17649
+        }
+      },
+      "controls": {
+        "inclusive": {
+          "actual": 6703369521448448,
+          "c": {
+            "10": 0.16375198728139906,
+            "100": 0.5818759936406995
+          },
+          "changed": 28898,
+          "compressed": false,
+          "e": {
+            "10": 0.43243243243243246,
+            "100": 0.8473767885532592
+          },
+          "estimate": {
+            "corrected": [
+              0.2750005063137323,
+              0.24038960550847271,
+              0.3096114071189919
+            ],
+            "other": [
+              0.4833460755622614,
+              0.4662050261145029,
+              0.5004871250100199
+            ],
+            "own": [
+              0.7583465818759937,
+              0.7248649522798297,
+              0.7918282114721577
+            ]
+          },
+          "minus_flat": {
+            "corrected": [
+              0.027558656445880122,
+              0.007679838924597972,
+              0.047437473967162275
+            ],
+            "other": [
+              0.0074174961773313215,
+              0.0029505163979106812,
+              0.011884475956751961
+            ],
+            "own": [
+              0.034976152623211444,
+              0.014951713647967359,
+              0.05500059159845553
+            ]
+          },
+          "native_minus": {
+            "corrected": [
+              0.03087754296072018,
+              0.01370314166803753,
+              0.04805194425340283
+            ],
+            "other": [
+              -0.0006708656952193857,
+              -0.0024113307002416504,
+              0.0010695993098028792
+            ],
+            "own": [
+              0.030206677265500796,
+              0.01300487785117082,
+              0.04740847667983077
+            ]
+          },
+          "own_changes": [
+            6,
+            0,
+            598,
+            0,
+            25
+          ],
+          "scores": "eb9d6f636cea789946b33db829675513b9fc626bf068707bdc608a91325aee89",
+          "upper": 126298916385718272
+        },
+        "lookup": {
+          "actual": 6350412979610112,
+          "c": {
+            "10": 0.16057233704292528,
+            "100": 0.5818759936406995
+          },
+          "changed": 29678,
+          "compressed": false,
+          "e": {
+            "10": 0.42289348171701113,
+            "100": 0.848966613672496
+          },
+          "estimate": {
+            "corrected": [
+              0.268767784269845,
+              0.23409206637276656,
+              0.3034435021669234
+            ],
+            "other": [
+              0.48321949712920115,
+              0.46608085538661914,
+              0.5003581388717832
+            ],
+            "own": [
+              0.7519872813990461,
+              0.7182104836324315,
+              0.7857640791656608
+            ]
+          },
+          "minus_flat": {
+            "corrected": [
+              0.021325934401992853,
+              0.0013882031662128952,
+              0.04126366563777281
+            ],
+            "other": [
+              0.00729091774427106,
+              0.002825681731211474,
+              0.011756153757330644
+            ],
+            "own": [
+              0.028616852146263912,
+              0.008530737691255449,
+              0.04870296660127238
+            ]
+          },
+          "native_minus": {
+            "corrected": [
+              0.03711026500460746,
+              0.018923456727997695,
+              0.05529707328121722
+            ],
+            "other": [
+              -0.0005442872621591242,
+              -0.002289015529117512,
+              0.0012004410047992639
+            ],
+            "own": [
+              0.03656597774244833,
+              0.018339473133537707,
+              0.05479248235135896
+            ]
+          },
+          "own_changes": [
+            6,
+            0,
+            594,
+            0,
+            29
+          ],
+          "scores": "2b9daa873d3b92e00aaa36624e6f835132eb541550986bacc86bd04134cf207c",
+          "upper": 132238908503621632
+        },
+        "rarity": {
+          "actual": 658266758747146240,
+          "c": {
+            "10": 0.11764705882352941,
+            "100": 0.5468998410174881
+          },
+          "changed": 69929,
+          "compressed": false,
+          "e": {
+            "10": 0.4133545310015898,
+            "100": 0.8108108108108109
+          },
+          "estimate": {
+            "corrected": [
+              0.2826686277885229,
+              0.2493561571745335,
+              0.3159810984025123
+            ],
+            "other": [
+              0.47885760432594454,
+              0.464940575930487,
+              0.4927746327214021
+            ],
+            "own": [
+              0.7615262321144675,
+              0.7281959499506947,
+              0.7948565142782402
+            ]
+          },
+          "minus_flat": {
+            "corrected": [
+              0.03522677792067076,
+              0.010140017418574895,
+              0.06031353842276663
+            ],
+            "other": [
+              0.00292902494101445,
+              -0.00787120529188624,
+              0.013729255173915142
+            ],
+            "own": [
+              0.03815580286168521,
+              0.01338663389392265,
+              0.06292497182944777
+            ]
+          },
+          "native_minus": {
+            "corrected": [
+              0.023209421485929544,
+              -0.0006719864579516101,
+              0.0470908294298107
+            ],
+            "other": [
+              0.003817605541097486,
+              -0.005816026633237428,
+              0.0134512377154324
+            ],
+            "own": [
+              0.02702702702702703,
+              0.003577671845833432,
+              0.05047638220822062
+            ]
+          },
+          "own_changes": [
+            20,
+            0,
+            572,
+            0,
+            37
+          ],
+          "scores": "d6e204876ba7f0ce4e960a53168dadf6d422e50fdfaf71dd516b622f7f0b8adb",
+          "upper": 11656298885361958912
+        },
+        "retain": {
+          "actual": 6678548424974848,
+          "c": {
+            "10": 0.16534181240063592,
+            "100": 0.5802861685214626
+          },
+          "changed": 29606,
+          "compressed": false,
+          "e": {
+            "10": 0.4260731319554849,
+            "100": 0.8473767885532592
+          },
+          "estimate": {
+            "corrected": [
+              0.26866145838607436,
+              0.23398041921269427,
+              0.3033424975594544
+            ],
+            "other": [
+              0.4833258230129718,
+              0.4661819961615563,
+              0.5004696498643872
+            ],
+            "own": [
+              0.7519872813990461,
+              0.7182104836324315,
+              0.7857640791656608
+            ]
+          },
+          "minus_flat": {
+            "corrected": [
+              0.021219608518222233,
+              0.0012842549087944168,
+              0.04115496212765005
+            ],
+            "other": [
+              0.00739724362804168,
+              0.0029266608486591215,
+              0.011867826407424238
+            ],
+            "own": [
+              0.028616852146263912,
+              0.008530737691255449,
+              0.04870296660127238
+            ]
+          },
+          "native_minus": {
+            "corrected": [
+              0.03721659088837807,
+              0.019033471762936266,
+              0.05539971001381988
+            ],
+            "other": [
+              -0.000650613145929744,
+              -0.0024019640411756162,
+              0.0011007377493161283
+            ],
+            "own": [
+              0.03656597774244833,
+              0.018339473133537707,
+              0.05479248235135896
+            ]
+          },
+          "own_changes": [
+            6,
+            0,
+            594,
+            0,
+            29
+          ],
+          "scores": "42c184a4618b8d05aba1c397b27062cc02c4c43f9b0ea0d02382e24bb1971a7e",
+          "upper": 132238908503621632
+        },
+        "rounded": {
+          "actual": 6970939789911296,
+          "c": {
+            "10": 0.15580286168521462,
+            "100": 0.5961844197138315
+          },
+          "changed": 0,
+          "compressed": false,
+          "e": {
+            "10": 0.492845786963434,
+            "100": 0.8696343402225755
+          },
+          "estimate": {
+            "corrected": [
+              0.30587804927445245,
+              0.27260710573729785,
+              0.33914899281160704
+            ],
+            "other": [
+              0.482675209867042,
+              0.4663680688794428,
+              0.49898235085464115
+            ],
+            "own": [
+              0.7885532591414944,
+              0.7566163955920571,
+              0.8204901226909318
+            ]
+          },
+          "minus_flat": {
+            "corrected": [
+              0.0584361994066003,
+              0.034795161991460044,
+              0.08207723682174056
+            ],
+            "other": [
+              0.006746630482111935,
+              0.0021223211901125645,
+              0.011370939774111306
+            ],
+            "own": [
+              0.06518282988871224,
+              0.04136579884495259,
+              0.08899986093247189
+            ]
+          },
+          "native_minus": {
+            "corrected": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "other": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "own": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          "own_changes": [
+            0,
+            0,
+            629,
+            0,
+            0
+          ],
+          "scores": "d5599d59206c6a4922ff14defab387125695b6d29c8be1f2fc4841038fc88931",
+          "upper": 175931073437892608
+        }
+      },
+      "total": {
+        "corrected": [
+          0.0584361994066003,
+          0.034795161991460044,
+          0.08207723682174056
+        ],
+        "other": [
+          0.006746630482111935,
+          0.0021223211901125645,
+          0.011370939774111306
+        ],
+        "own": [
+          0.06518282988871224,
+          0.04136579884495259,
+          0.08899986093247189
+        ]
+      }
+    }
+  },
+  "head": "9c5c5c0c87a77026dbad20a291a0323d686fefe9",
+  "initial_attempt": {
+    "before_repair": {
+      "docs/research-sae/reports/designs/l3-21-identity.md": "1afb8e139844fc47817d2042a1724ae39182f8d7a4ee0d88347a9fb26af9a423",
+      "docs/research-sae/reports/designs/l3-21-reversals.md": "adb85f2be1901d477e2be57018fe76701406107455a60e7c26472647cf9c8b50",
+      "docs/research-sae/reports/designs/l3-21-support.md": "a4c859adbfc43bba5d625506c5ac0e6e46d0ea50e35272452d5eb564456fc93a",
+      "scripts/l3_support.py": "487231ef722657c8b3d5e74851478b623d49e764d7ff72e562e20e1d38f5fee5",
+      "scripts/l3_support_census.py": "b6cce7d7b6a08bd7a62470ec82f92bd4828333d2195179ae27813b4163857e0f",
+      "scripts/l3_support_identity.py": "23e5ca523ef68a1e364d068dc27fc37e8624ad503b7ba92be61cd49ecc654d72",
+      "scripts/l3_support_run.py": "aeec41bdda733dca2225372b4f84d9e33cb8887c9914993e2787755ad0858ccb",
+      "tests/test_l3_support.py": "b358c975e2341afeb4cb9ebbd1cdc5c09e85d111f97e54078276a4425b4ea6aa",
+      "tests/test_l3_support_identity.py": "e211bb2d0c215546462fb76285d5f1fe6a0ed2ba46aa5cb2192fd97dc5e60494",
+      "tests/test_l3_support_run.py": "213c39530f324d120e1246ed8e1bfce9f0d8133d9ba43e7dc661efe303d6f627"
+    },
+    "changes": {
+      "docs/research-sae/reports/designs/l3-21-identity.md": [
+        [
+          "independent audit, no new Rio work, no production changes.",
+          "independent audit, no new Rio work, no production changes.\n\n## 22:36 UTC: failed arithmetic audit, before any L3.21c readout\n\nThe second full inference reproduced L3.21b exactly (including all estimates\nand fingerprints). The auxiliary audit then exited 1 in study at the combined\npositivity/worst-case integer check. No auxiliary results were returned.\nThe error did not prove overflow and did not distinguish the two guards.\nWeights are in memory only. Keep the failure, code digests and original lock.\nOne explicitly **post-failure** diagnostic recovery is allowed here to finish\nthe interrupted calculation. This is not an unchanged first attempt, an\nadditional statistical replicate, or permission to reroll a result. Require\nthe exact same L3.21b digest again. Do not repeat after this recovery.\n\nKeep positivity mandatory. If max(A) max(D) 64 exceeds signed 64-bit, use\nthree base-32768 blocks with proved safe dot products and arbitrary-precision\nrecombination. If actual sums exceed int64 use their per-query order and exact\ntie groups. Keep all controls, the same source, precision, deadline, colexical\ndefinition, independent aligned-score audit and reporting plan. No new contrasts."
+        ]
+      ],
+      "scripts/l3_support_identity.py": [
+        [
+          "def study(query, documents, primary):",
+          "def exact_product(q, d, values):\n    \"\"\"Split a wide coefficient before the dot, never a rounded product.\"\"\"\n    require(values.shape == q.data.shape and values.dtype == np.int64\n            and values.min() > 0 and int(values.max()) < 2 ** 45, 'Positive units')\n    size = int(np.diff(q.indptr).max())\n    upper = int(values.max()) * int(d.data.max()) * size\n    adjusted = q.copy()\n    if upper < 2 ** 63:\n        adjusted.data[:] = values\n        return (adjusted @ d.T).toarray(), upper\n    base = 2 ** 15\n    require((base - 1) * int(d.data.max()) * size < 2 ** 63, 'Split range')\n    out = np.zeros((q.shape[0], d.shape[0]), dtype=object)\n    for offset in (30, 15, 0):\n        adjusted.data[:] = (values >> offset) & (base - 1)\n        out *= base\n        out += (adjusted @ d.T).toarray()\n    return out, upper\n\n\ndef order_scores(scores):\n    if int(scores.max()) < 2 ** 63:\n        return scores.astype(np.int64, copy=False)\n    # Compress only after exact integer comparisons, preserving every tie.\n    return np.stack([np.unique(row, return_inverse=True)[1] for row in scores])\n\n\ndef study(query, documents, primary):"
+        ],
+        [
+          "        require(values.min() > 0 and int(values.max()) * int(d.data.max()) * 64 < 2 ** 63,\n                'Integer product')\n        adjusted = q.copy()\n        adjusted.data[:] = values\n        scores = (adjusted @ d.T).toarray()\n        validate(q, d, values, scores)",
+          "        exact, upper = exact_product(q, d, values)\n        validate(q, d, values, exact)\n        scores = order_scores(exact)"
+        ],
+        [
+          "                         scores=sha256(scores.tobytes()).hexdigest())",
+          "                         upper=upper, actual=int(exact.max()),\n                         compressed=int(exact.max()) >= 2 ** 63,\n                         scores=sha256(scores.tobytes()).hexdigest())"
+        ]
+      ],
+      "tests/test_l3_support_identity.py": [
+        [
+          "from l3_support_identity import TOTAL, nearest, shifts, validate",
+          "from l3_support_identity import (\n    TOTAL, exact_product, nearest, order_scores, shifts, validate,\n)"
+        ],
+        [
+          "    def test_integer_validation(self):",
+          "    def test_conservative_bound_and_wide_scores(self):\n        q = sparse((np.arange(64)[None, :], np.ones((1, 64))))\n        v = np.full(64, 2 ** 36 + 3, dtype=np.int64)\n        d = sparse((np.tile(np.arange(64), (4, 1)), np.array([\n            [1.] * 64, [2.] * 64, [1.] * 64, [1.] + [0.] * 63])))\n        m, bound = exact_product(q, d, v)\n        self.assertGreater(bound, 2 ** 63)\n        self.assertEqual(m[0, 0], 64 * (2 ** 36 + 3) * 2 ** 24)\n        validate(q, d, v, m)\n        self.assertEqual(order_scores(m).tolist(), [[1, 2, 1, 0]])\n        v[0] = 0\n        with self.assertRaises(ValueError):\n            exact_product(q, d, v)\n\n    def test_integer_validation(self):"
+        ]
+      ]
+    },
+    "message": "ValueError: Integer product; after exact full primary equality. No controls returned.",
+    "status": 1
+  },
+  "initial_driver": {
+    "scripts/l3_support_run.py": "236995634d74c643ab2a987cd574cb13c859752226f1878ba8ec26489e1782f2"
+  },
+  "input": "stanfordnlp/snli plain_text/train-00000-of-00001.parquet; CC BY-SA 4.0; aggregates only",
+  "kind": "frozen TRAIN support direction probe, not ranking certification",
+  "refactor_after_primary": [
+    [
+      "def main(folder, source, n):",
+      "def collect(folder, source, n):"
+    ],
+    [
+      "    return dict(revision=MULTI, source=SOURCE, bank=BANK, train=SHA, alpha=ALPHA,",
+      "    summary = dict(revision=MULTI, source=SOURCE, bank=BANK, train=SHA, alpha=ALPHA,"
+    ],
+    [
+      "                versions=versions, elapsed_s=elapsed, peak_bytes=rss)",
+      "                versions=versions, elapsed_s=elapsed, peak_bytes=rss)\n    return summary, q, d\n\n\ndef main(folder, source, n):\n    return collect(folder, source, n)[0]"
+    ]
+  ],
+  "regression": {
+    "count": 88,
+    "modules": [
+      "test_l3_support",
+      "test_l3_support_run",
+      "test_l3_support_identity",
+      "test_l3_query_origin",
+      "test_l3_visibility",
+      "test_l3_binding",
+      "test_l3_supply",
+      "test_l3_train_readout",
+      "test_l3_coupled",
+      "test_l3_support_control",
+      "test_l3_train_features",
+      "test_l3_query_packets"
+    ],
+    "status": 0
+  },
+  "reverse": {
+    "census": {
+      "conflict": 64,
+      "empty": 0,
+      "labels": {
+        "-1": 785,
+        "0": 183416,
+        "1": 182764,
+        "2": 183187
+      },
+      "pairs": 549526,
+      "questions": 478847,
+      "rows": 550152,
+      "self_copy": 467,
+      "unknown": 785,
+      "usable": 548210
+    },
+    "enrolled": {
+      "1_any": {
+        "available": 4108,
+        "digest": "05bd59a1969bd22ded8154bce49dc8e6338afa5a4e8b2269d99ae0b84522bd12",
+        "disjoint": 3612
+      },
+      "1_length": {
+        "available": 224,
+        "digest": "56a7bb2e738dd45a1258435c957325545826a0af9333b3be89a19fc96180adc2",
+        "disjoint": 203
+      },
+      "1_tf": {
+        "available": 984,
+        "digest": "ba6b0577e125d75b0c270e51e4969ab3a4e56a9b93e740486aa933fad7068466",
+        "disjoint": 884
+      },
+      "2_any": {
+        "available": 4585,
+        "digest": "d93daac0e30b3638e25038146999e30809e67afbfee92cb44b2a12a8ec893a27",
+        "disjoint": 3921
+      },
+      "2_length": {
+        "available": 163,
+        "digest": "b6276326ae884b1125e136c518e70e07e2619098da871e9a730ea9f54c120ec1",
+        "disjoint": 155
+      },
+      "2_tf": {
+        "available": 710,
+        "digest": "f78ba145a8995b85c623241540c32e7175a4b28b30b30e7403f36cd188be5d8e",
+        "disjoint": 629
+      }
+    },
+    "labels": 1258
+  },
+  "reverse_code": [
+    "from l3_support_census import raw, records, check, select, digest, groups, words",
+    "import json, resource",
+    "from collections import Counter",
+    "r=list(records(raw()))",
+    "b,s=groups(reversed(r))",
+    "p={}",
+    "for g in (1,2):",
+    "    for mode in ('length','tf','any'):",
+    "        n, items=select(b,g,mode)",
+    "        p[f'{g}_{mode}']=dict(available=n, disjoint=len(items), digest=digest(items))",
+    "        if mode=='tf' and g==2:",
+    "            fixed=items",
+    "check(reversed(r), {(2,'tf'):fixed})",
+    "verify=set()",
+    "for q,x,y in fixed:",
+    "    a,b1=Counter(words(x)),Counter(words(y))",
+    "    assert all(a[t]==b1[t] for t in set(words(q)))",
+    "    verify.update([(q,x,0),(q,y,2)])",
+    "assert len(verify)==1258",
+    "assert verify.issubset(set(r))",
+    "print(json.dumps(dict(enrolled=p,census=s,labels=len(verify)),sort_keys=True))"
+  ],
+  "source_sha256": {
+    "docs/research-sae/reports/designs/l3-21-identity.md": "c992a040053a40fe029ecad36697949230b693cab19b5fa3bb0781b09de82e15",
+    "docs/research-sae/reports/designs/l3-21-reversals.md": "adb85f2be1901d477e2be57018fe76701406107455a60e7c26472647cf9c8b50",
+    "docs/research-sae/reports/designs/l3-21-support.md": "a4c859adbfc43bba5d625506c5ac0e6e46d0ea50e35272452d5eb564456fc93a",
+    "scripts/l3_coupled_probe.py": "637822f8df914f6155b90d33ee97a91598c6d32f7d54a306dacbc85964ef6a5f",
+    "scripts/l3_query_origin.py": "191ff89e66a93a1a5d105e300ca8dedd186f99a32d8a4ba794b190ffa15132dc",
+    "scripts/l3_supply.py": "c33213fce6ccb33f37da29d16c4fa155d85c6f54d8907974b295b35410c09e8b",
+    "scripts/l3_support.py": "487231ef722657c8b3d5e74851478b623d49e764d7ff72e562e20e1d38f5fee5",
+    "scripts/l3_support_census.py": "b6cce7d7b6a08bd7a62470ec82f92bd4828333d2195179ae27813b4163857e0f",
+    "scripts/l3_support_identity.py": "f046e486b4e9c10908f5b520bfcb0475d6df79f04e237f9ed65b3249f5daae40",
+    "scripts/l3_support_run.py": "aeec41bdda733dca2225372b4f84d9e33cb8887c9914993e2787755ad0858ccb",
+    "scripts/l3_train_features.py": "308a02f5c0052114ffa6d7d58e4708f5996502c771f1604ba94e7678ac7bb32f",
+    "scripts/l3_visibility.py": "0393167dd06cf49a085a55b230ae0e569e472b3f6cdd47d11c45f2d3be5192db",
+    "tests/test_l3_support.py": "b358c975e2341afeb4cb9ebbd1cdc5c09e85d111f97e54078276a4425b4ea6aa",
+    "tests/test_l3_support_identity.py": "071fbbdc81daff282a5c84186d31422d7cab39ad143ecf7e9da44a84f04ee082",
+    "tests/test_l3_support_run.py": "213c39530f324d120e1246ed8e1bfce9f0d8133d9ba43e7dc661efe303d6f627"
+  },
+  "stages": [
+    {
+      "alpha": 0.004739119311605699,
+      "bank": "f78ba145a8995b85c623241540c32e7175a4b28b30b30e7403f36cd188be5d8e",
+      "d_input": {
+        "aliases": 0,
+        "digest": "e59f3fdf5f55e4d6a9e1f533b034f18b7161d861a2603c482d01b89af1cbb2cc"
+      },
+      "elapsed_s": 13.458714499996859,
+      "peak_bytes": 1693417472,
+      "prefixes": {
+        "32": [
+          "c80721f9735accf56ac4a1ef0e82c0e4bb659ff49a01cd7c3cdeb587db0f0f9b",
+          "8531b98621894e78e7d31f5080efd3cbd4f775a9b74d76039edff9c9f435445c",
+          "d648de79c5010c525c98387ffba929771cad82918ed9062e0031fc31681924f6",
+          "7b3f8016d89dd2e0483136fb714958aa9ee651754e922f46df1e9e776aac1752"
+        ]
+      },
+      "q_input": {
+        "aliases": 0,
+        "digest": "6a6fd4d60dd9aba519ea706e374696a6482b2ef0db934da3c46ecf70d1ffde1b"
+      },
+      "result": {
+        "changes": [
+          1,
+          0,
+          25,
+          0,
+          6
+        ],
+        "contrasts": {
+          "document": {
+            "corrected": [
+              0.052923387096774195,
+              -0.044525542352483745,
+              0.15037231654603214
+            ],
+            "other": [
+              0.009576612903225807,
+              -0.02713494853563933,
+              0.04628817434209094
+            ],
+            "own": [
+              0.0625,
+              -0.04301620422872833,
+              0.16801620422872832
+            ]
+          },
+          "identity": {
+            "corrected": [
+              0.15625,
+              0.002905184657344434,
+              0.30959481534265554
+            ],
+            "other": [
+              0.015625,
+              -0.06580339905946264,
+              0.09705339905946264
+            ],
+            "own": [
+              0.171875,
+              0.009542929512154102,
+              0.3342070704878459
+            ]
+          },
+          "interaction": {
+            "corrected": [
+              -0.017137096774193547,
+              -0.14314123474885831,
+              0.1088670412004712
+            ],
+            "other": [
+              0.017137096774193547,
+              -0.016939821148726775,
+              0.05121401469711387
+            ],
+            "own": [
+              0.0,
+              -0.12446012446018669,
+              0.12446012446018669
+            ]
+          },
+          "mass": {
+            "corrected": [
+              -0.005040322580645162,
+              -0.08667734677088615,
+              0.07659670160959584
+            ],
+            "other": [
+              -0.010584677419354838,
+              -0.06705914938167547,
+              0.045889794542965795
+            ],
+            "own": [
+              -0.015625,
+              -0.10880789497178427,
+              0.07755789497178427
+            ]
+          },
+          "primary": {
+            "corrected": [
+              0.1461693548387097,
+              -0.014023538938904179,
+              0.30636224861632355
+            ],
+            "other": [
+              0.010080645161290322,
+              -0.03240526859119371,
+              0.052566558913774354
+            ],
+            "own": [
+              0.15625,
+              0.001064269705308346,
+              0.3114357302946916
+            ]
+          },
+          "query": {
+            "corrected": [
+              0.09324596774193548,
+              -0.03556289129430716,
+              0.22205482677817812
+            ],
+            "other": [
+              0.0005040322580645161,
+              -0.03015607306940878,
+              0.03116413758553781
+            ],
+            "own": [
+              0.09375,
+              -0.026254830211927496,
+              0.21375483021192748
+            ]
+          }
+        },
+        "lexical_visits": [
+          1776,
+          55.5,
+          93
+        ],
+        "n": 32,
+        "same_length": {
+          "gain": 0.0,
+          "n": 3
+        },
+        "scores": {
+          "binary": {
+            "c": {
+              "10": 0.5385416666666667,
+              "100": 1.0
+            },
+            "e": {
+              "10": 0.796875,
+              "100": 1.0
+            },
+            "estimate": {
+              "corrected": [
+                0.15625,
+                0.0029051846573441564,
+                0.30959481534265587
+              ],
+              "other": [
+                0.515625,
+                0.4341966009405373,
+                0.5970533990594626
+              ],
+              "own": [
+                0.671875,
+                0.5095429295121536,
+                0.8342070704878464
+              ]
+            },
+            "lost": 10,
+            "tied": 1,
+            "won": 21
+          },
+          "bm25": {
+            "c": {
+              "10": 0.5017045454545455,
+              "100": 1.0
+            },
+            "e": {
+              "10": 0.4704545454545454,
+              "100": 1.0
+            },
+            "estimate": {
+              "corrected": [
+                -0.06653225806451613,
+                -0.20450285386180725,
+                0.071438337732775
+              ],
+              "other": [
+                0.5196572580645161,
+                0.4289547334432563,
+                0.610359782685776
+              ],
+              "own": [
+                0.453125,
+                0.2984274298650909,
+                0.6078225701349091
+              ]
+            },
+            "lost": 14,
+            "tied": 7,
+            "won": 11
+          },
+          "flat_both": {
+            "c": {
+              "10": 0.5625,
+              "100": 1.0
+            },
+            "e": {
+              "10": 0.78125,
+              "100": 1.0
+            },
+            "estimate": {
+              "corrected": [
+                0.15120967741935487,
+                -0.02462619373391506,
+                0.3270455485726248
+              ],
+              "other": [
+                0.5050403225806451,
+                0.4216821018345794,
+                0.5883985433267109
+              ],
+              "own": [
+                0.65625,
+                0.48905193920903867,
+                0.8234480607909613
+              ]
+            },
+            "lost": 11,
+            "tied": 0,
+            "won": 21
+          },
+          "flat_d": {
+            "c": {
+              "10": 0.59375,
+              "100": 1.0
+            },
+            "e": {
+              "10": 0.875,
+              "100": 1.0
+            },
+            "estimate": {
+              "corrected": [
+                0.2530241935483871,
+                0.09911919984183587,
+                0.4069291872549384
+              ],
+              "other": [
+                0.4969758064516129,
+                0.4229108481004765,
+                0.5710407648027492
+              ],
+              "own": [
+                0.75,
+                0.5975681008746276,
+                0.9024318991253724
+              ]
+            },
+            "lost": 8,
+            "tied": 0,
+            "won": 24
+          },
+          "flat_q": {
+            "c": {
+              "10": 0.5625,
+              "100": 1.0
+            },
+            "e": {
+              "10": 0.875,
+              "100": 1.0
+            },
+            "estimate": {
+              "corrected": [
+                0.21270161290322576,
+                0.03159330219912482,
+                0.3938099236073267
+              ],
+              "other": [
+                0.5060483870967742,
+                0.4219546147661024,
+                0.5901421594274461
+              ],
+              "own": [
+                0.71875,
+                0.5604756936569076,
+                0.8770243063430924
+              ]
+            },
+            "lost": 9,
+            "tied": 0,
+            "won": 23
+          },
+          "hybrid": {
+            "c": {
+              "10": 0.65625,
+              "100": 1.0
+            },
+            "e": {
+              "10": 0.875,
+              "100": 1.0
+            },
+            "estimate": {
+              "corrected": [
+                0.2691532258064516,
+                0.10512489931775956,
+                0.43318155229514366
+              ],
+              "other": [
+                0.5120967741935484,
+                0.43946540760729735,
+                0.5847281407797994
+              ],
+              "own": [
+                0.78125,
+                0.6357227674858559,
+                0.9267772325141441
+              ]
+            },
+            "lost": 7,
+            "tied": 0,
+            "won": 25
+          },
+          "native": {
+            "c": {
+              "10": 0.6875,
+              "100": 1.0
+            },
+            "e": {
+              "10": 0.90625,
+              "100": 1.0
+            },
+            "estimate": {
+              "corrected": [
+                0.2973790322580645,
+                0.15084995533029322,
+                0.4439081091858358
+              ],
+              "other": [
+                0.5151209677419355,
+                0.440333336811792,
+                0.589908598672079
+              ],
+              "own": [
+                0.8125,
+                0.6750997429217784,
+                0.9499002570782216
+              ]
+            },
+            "lost": 6,
+            "tied": 0,
+            "won": 26
+          },
+          "short": {
+            "c": {
+              "10": 0.140625,
+              "100": 1.0
+            },
+            "e": {
+              "10": 0.171875,
+              "100": 1.0
+            },
+            "estimate": {
+              "corrected": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "other": [
+                0.484375,
+                0.3169057337415934,
+                0.6518442662584065
+              ],
+              "own": [
+                0.484375,
+                0.3169057337415934,
+                0.6518442662584065
+              ]
+            },
+            "lost": 15,
+            "tied": 3,
+            "won": 14
+          },
+          "tf": {
+            "c": {
+              "10": 0.49500811688311686,
+              "100": 1.0
+            },
+            "e": {
+              "10": 0.49500811688311686,
+              "100": 1.0
+            },
+            "estimate": {
+              "corrected": [
+                -0.020161290322580627,
+                -0.08723325055532137,
+                0.046910669910160116
+              ],
+              "other": [
+                0.5201612903225806,
+                0.45308933008983987,
+                0.5872332505553214
+              ],
+              "own": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "lost": 0,
+            "tied": 32,
+            "won": 0
+          }
+        },
+        "stats": {
+          "d_nnz": [
+            12284,
+            191.9375,
+            192
+          ],
+          "masses": "017fed1c17ca4738039c20b6d05e46253479854eaf8086ed4c4a023356e03ce1",
+          "products": [
+            "f9bbb1537c4dd825595ae2a28152f6a29515157779b4ff7a60f52e3dba59df78",
+            "7ed2b0263bad9aa8618a385c0501ec689cdfa88383985ec8dcdc4837d6cd8f62",
+            "6895db38812c3ba9a3c3b7883d2c0192f6055306b1c6aadb6e4087aa17603ccb",
+            "3e93168ce3eb6bfc171f63107dfff236b187e8b502a0ecf7df08d98950bb809e"
+          ],
+          "q_nnz": [
+            2048,
+            64.0,
+            64
+          ],
+          "visits": [
+            25670,
+            802.1875,
+            978
+          ]
+        },
+        "verdict": "inconclusive"
+      },
+      "revision": "ef8016025bfd0ea10e44ee27c4038a5852b1018a",
+      "source": "0714f95b146a0f68405311281399674397c1801fd26d639c5d807a90105ac1f3",
+      "train": "ef9a7b25d97390a62aeda7abe26aec8640600f50b818eaeb9107097d60ac6620",
+      "versions": {
+        "numpy": "2.5.2",
+        "pyarrow": "22.0.0",
+        "scipy": "1.18.1",
+        "tokenizers": "0.22.2",
+        "torch": "2.9.1",
+        "transformers": "5.11.0"
+      }
+    },
+    {
+      "alpha": 0.004739119311605699,
+      "bank": "f78ba145a8995b85c623241540c32e7175a4b28b30b30e7403f36cd188be5d8e",
+      "d_input": {
+        "aliases": 0,
+        "digest": "08d150390e8b9c9e8b0183931b53d5d06408c0cc90531a8508657ab80f2df333"
+      },
+      "elapsed_s": 20.03075445900322,
+      "peak_bytes": 1794949120,
+      "prefixes": {
+        "256": [
+          "7ff4fe93968bf42337c63074e56addec48de9ab7f3b36ab6998942762a56a512",
+          "fab5ea3dc1dd97f56fb8510e78f628a898d51bc13d0968623ebb01277605791b",
+          "fa4bc0f2c0cb154d16d82fb37e685b2024d977c29c018afcceeb416159042ba7",
+          "81b95c8902c1eb43be147231e26c95451344184559f8a24f1ca4cd69e54dc635"
+        ],
+        "32": [
+          "c80721f9735accf56ac4a1ef0e82c0e4bb659ff49a01cd7c3cdeb587db0f0f9b",
+          "8531b98621894e78e7d31f5080efd3cbd4f775a9b74d76039edff9c9f435445c",
+          "d648de79c5010c525c98387ffba929771cad82918ed9062e0031fc31681924f6",
+          "7b3f8016d89dd2e0483136fb714958aa9ee651754e922f46df1e9e776aac1752"
+        ]
+      },
+      "q_input": {
+        "aliases": 0,
+        "digest": "2855e25cae808bb60e0dd12be95c38096a62aa018d8e18652aa5590ca15ab2f2"
+      },
+      "result": {
+        "changes": [
+          7,
+          0,
+          218,
+          0,
+          31
+        ],
+        "contrasts": {
+          "document": {
+            "corrected": [
+              0.011408547794117646,
+              -0.019057840709040305,
+              0.0418749362972756
+            ],
+            "other": [
+              0.0003102022058823529,
+              -0.008496846926757525,
+              0.009117251338522233
+            ],
+            "own": [
+              0.01171875,
+              -0.019877892072979686,
+              0.043315392072979686
+            ]
+          },
+          "identity": {
+            "corrected": [
+              0.23268229166666665,
+              0.17938542023989057,
+              0.28597916309344273
+            ],
+            "other": [
+              -0.017838541666666666,
+              -0.045065041694542694,
+              0.009387958361209363
+            ],
+            "own": [
+              0.21484375,
+              0.1618712477469926,
+              0.2678162522530074
+            ]
+          },
+          "interaction": {
+            "corrected": [
+              0.02978707107843137,
+              -0.013343912126303953,
+              0.0729180542831667
+            ],
+            "other": [
+              0.0014629289215686275,
+              -0.0038298810750861624,
+              0.006755738918223417
+            ],
+            "own": [
+              0.03125,
+              -0.011975284789091198,
+              0.0744752847890912
+            ]
+          },
+          "mass": {
+            "corrected": [
+              -0.0017003676470588236,
+              -0.033633421858713194,
+              0.030232686564595546
+            ],
+            "other": [
+              0.0017003676470588236,
+              -0.011796964527591797,
+              0.015197699821709446
+            ],
+            "own": [
+              0.0,
+              -0.03557011165483255,
+              0.03557011165483255
+            ]
+          },
+          "primary": {
+            "corrected": [
+              0.08642769607843137,
+              0.04059894841786356,
+              0.1322564437389992
+            ],
+            "other": [
+              0.0073223039215686275,
+              -0.0041639760344425215,
+              0.018808583877579776
+            ],
+            "own": [
+              0.09375,
+              0.04788261069168222,
+              0.1396173893083178
+            ]
+          },
+          "query": {
+            "corrected": [
+              0.07501914828431372,
+              0.042376717628121396,
+              0.10766157894050604
+            ],
+            "other": [
+              0.007012101715686275,
+              -0.0006801121584889807,
+              0.01470431558986153
+            ],
+            "own": [
+              0.08203125,
+              0.04923512459228489,
+              0.11482737540771511
+            ]
+          }
+        },
+        "lexical_visits": [
+          87288,
+          340.96875,
+          712
+        ],
+        "n": 256,
+        "same_length": {
+          "gain": 2.0,
+          "n": 22
+        },
+        "scores": {
+          "binary": {
+            "c": {
+              "10": 0.26384703621031746,
+              "100": 0.7107414621907612
+            },
+            "e": {
+              "10": 0.47944568452380953,
+              "100": 0.8668978448979023
+            },
+            "estimate": {
+              "corrected": [
+                0.23268229166666665,
+                0.17938542023989093,
+                0.2859791630934424
+              ],
+              "other": [
+                0.48216145833333335,
+                0.4549349583054573,
+                0.5093879583612093
+              ],
+              "own": [
+                0.71484375,
+                0.661871247746993,
+                0.767816252253007
+              ]
+            },
+            "lost": 64,
+            "tied": 18,
+            "won": 174
+          },
+          "bm25": {
+            "c": {
+              "10": 0.1640625,
+              "100": 0.6089841513382737
+            },
+            "e": {
+              "10": 0.1796875,
+              "100": 0.5808591513382736
+            },
+            "estimate": {
+              "corrected": [
+                0.006219362745098045,
+                -0.04321647928052564,
+                0.05565520477072173
+              ],
+              "other": [
+                0.48010876225490196,
+                0.4570496693997224,
+                0.5031678551100814
+              ],
+              "own": [
+                0.486328125,
+                0.4339036091442786,
+                0.5387526408557214
+              ]
+            },
+            "lost": 97,
+            "tied": 69,
+            "won": 90
+          },
+          "flat_both": {
+            "c": {
+              "10": 0.25390625,
+              "100": 0.71875
+            },
+            "e": {
+              "10": 0.4921875,
+              "100": 0.88671875
+            },
+            "estimate": {
+              "corrected": [
+                0.23098192401960782,
+                0.17372121231521784,
+                0.2882426357239978
+              ],
+              "other": [
+                0.4838618259803922,
+                0.4555788972889169,
+                0.5121447546718675
+              ],
+              "own": [
+                0.71484375,
+                0.6594280286619589,
+                0.7702594713380411
+              ]
+            },
+            "lost": 73,
+            "tied": 0,
+            "won": 183
+          },
+          "flat_d": {
+            "c": {
+              "10": 0.2890625,
+              "100": 0.765625
+            },
+            "e": {
+              "10": 0.5859375,
+              "100": 0.9296875
+            },
+            "estimate": {
+              "corrected": [
+                0.2911075367647059,
+                0.24050757648632684,
+                0.341707497043085
+              ],
+              "other": [
+                0.4901424632352941,
+                0.46474789372886,
+                0.5155370327417282
+              ],
+              "own": [
+                0.78125,
+                0.7305094667382549,
+                0.8319905332617451
+              ]
+            },
+            "lost": 56,
+            "tied": 0,
+            "won": 200
+          },
+          "flat_q": {
+            "c": {
+              "10": 0.28515625,
+              "100": 0.734375
+            },
+            "e": {
+              "10": 0.5390625,
+              "100": 0.921875
+            },
+            "estimate": {
+              "corrected": [
+                0.2274969362745098,
+                0.1688563527421036,
+                0.286137519806916
+              ],
+              "other": [
+                0.4834405637254902,
+                0.4555167482657172,
+                0.5113643791852632
+              ],
+              "own": [
+                0.7109375,
+                0.6552961613828107,
+                0.7665788386171893
+              ]
+            },
+            "lost": 74,
+            "tied": 0,
+            "won": 182
+          },
+          "hybrid": {
+            "c": {
+              "10": 0.2890625,
+              "100": 0.76953125
+            },
+            "e": {
+              "10": 0.625,
+              "100": 0.93359375
+            },
+            "estimate": {
+              "corrected": [
+                0.30731464460784313,
+                0.2539095091207902,
+                0.3607197800948961
+              ],
+              "other": [
+                0.48956035539215687,
+                0.46475197300598964,
+                0.5143687377783241
+              ],
+              "own": [
+                0.796875,
+                0.7474936712916702,
+                0.8462563287083298
+              ]
+            },
+            "lost": 52,
+            "tied": 0,
+            "won": 204
+          },
+          "native": {
+            "c": {
+              "10": 0.28515625,
+              "100": 0.7734375
+            },
+            "e": {
+              "10": 0.65234375,
+              "100": 0.9375
+            },
+            "estimate": {
+              "corrected": [
+                0.3174096200980392,
+                0.26586009795958654,
+                0.36895914223649184
+              ],
+              "other": [
+                0.4911841299019608,
+                0.4663297220421164,
+                0.5160385377618052
+              ],
+              "own": [
+                0.80859375,
+                0.7603068606948442,
+                0.8568806393051558
+              ]
+            },
+            "lost": 49,
+            "tied": 0,
+            "won": 207
+          },
+          "short": {
+            "c": {
+              "10": 0.017187499999999998,
+              "100": 0.18198529411764702
+            },
+            "e": {
+              "10": 0.021875,
+              "100": 0.20863970588235292
+            },
+            "estimate": {
+              "corrected": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "other": [
+                0.50390625,
+                0.445234447411666,
+                0.562578052588334
+              ],
+              "own": [
+                0.50390625,
+                0.445234447411666,
+                0.562578052588334
+              ]
+            },
+            "lost": 116,
+            "tied": 22,
+            "won": 118
+          },
+          "tf": {
+            "c": {
+              "10": 0.1491184875939012,
+              "100": 0.54965198302687
+            },
+            "e": {
+              "10": 0.1491184875939012,
+              "100": 0.54965198302687
+            },
+            "estimate": {
+              "corrected": [
+                0.011772365196078438,
+                -0.008903217074405386,
+                0.032447947466562266
+              ],
+              "other": [
+                0.48822763480392156,
+                0.46755205253343773,
+                0.5089032170744053
+              ],
+              "own": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "lost": 0,
+            "tied": 256,
+            "won": 0
+          }
+        },
+        "stats": {
+          "d_nnz": [
+            97980,
+            191.3671875,
+            192
+          ],
+          "masses": "0b34788f9e407d252a360749e65c28f5bb5ec814f43017b46433b96b2328aef4",
+          "products": [
+            "97102b8b06107a4f5cc161acc000c0f951353d01d1ede6fe31d21f0f243eb2b4",
+            "99412612451b6a30b199ebe27b36ff25ab597f93a053f041ab8ae769a57c07fc",
+            "89b644f2e677de335e5aaafa2a0160f0c7fe883039cebdf465b40d7b99f2f623",
+            "bad6a7fb9241026371fd5d00d85108f0362c052a9df0005e47ff0426eee13fa8"
+          ],
+          "q_nnz": [
+            16384,
+            64.0,
+            64
+          ],
+          "visits": [
+            1653640,
+            6459.53125,
+            8681
+          ]
+        },
+        "verdict": "amplitude"
+      },
+      "revision": "ef8016025bfd0ea10e44ee27c4038a5852b1018a",
+      "source": "0714f95b146a0f68405311281399674397c1801fd26d639c5d807a90105ac1f3",
+      "train": "ef9a7b25d97390a62aeda7abe26aec8640600f50b818eaeb9107097d60ac6620",
+      "versions": {
+        "numpy": "2.5.2",
+        "pyarrow": "22.0.0",
+        "scipy": "1.18.1",
+        "tokenizers": "0.22.2",
+        "torch": "2.9.1",
+        "transformers": "5.11.0"
+      }
+    },
+    {
+      "alpha": 0.004739119311605699,
+      "bank": "f78ba145a8995b85c623241540c32e7175a4b28b30b30e7403f36cd188be5d8e",
+      "d_input": {
+        "aliases": 0,
+        "digest": "9db3fbb09ba87d01449782f5ab7ef5e60357a413323979ebe9105c479e308658"
+      },
+      "elapsed_s": 36.441427541998564,
+      "peak_bytes": 1841610752,
+      "prefixes": {
+        "256": [
+          "7ff4fe93968bf42337c63074e56addec48de9ab7f3b36ab6998942762a56a512",
+          "fab5ea3dc1dd97f56fb8510e78f628a898d51bc13d0968623ebb01277605791b",
+          "fa4bc0f2c0cb154d16d82fb37e685b2024d977c29c018afcceeb416159042ba7",
+          "81b95c8902c1eb43be147231e26c95451344184559f8a24f1ca4cd69e54dc635"
+        ],
+        "32": [
+          "c80721f9735accf56ac4a1ef0e82c0e4bb659ff49a01cd7c3cdeb587db0f0f9b",
+          "8531b98621894e78e7d31f5080efd3cbd4f775a9b74d76039edff9c9f435445c",
+          "d648de79c5010c525c98387ffba929771cad82918ed9062e0031fc31681924f6",
+          "7b3f8016d89dd2e0483136fb714958aa9ee651754e922f46df1e9e776aac1752"
+        ],
+        "629": [
+          "9ab361d92b6707b05e18eeeaa3bc47b8394a54f026fdf79850be4583bfb924f4",
+          "aa28dfe37d974c93e697ba2cc71f13c5e1b9efe1751fa31ac9bfc0f0e0772312",
+          "85cbb04df0a08a59e4c4959acab7b6336dcf3079ca46ddf4858c05f7b5424c2d",
+          "72545dde2c738672666f0efcaa00af0fe79f9911bcd5dc105c4af8f7c6f026d1"
+        ]
+      },
+      "q_input": {
+        "aliases": 0,
+        "digest": "5840b5eb01ec4b92fe0a488ee853561249f35ee5c65ab37e17522f1779574475"
+      },
+      "result": {
+        "changes": [
+          19,
+          0,
+          543,
+          0,
+          67
+        ],
+        "contrasts": {
+          "document": {
+            "corrected": [
+              0.01410716636456614,
+              -0.004763272947702726,
+              0.032977605676835005
+            ],
+            "other": [
+              -0.0013885654106710681,
+              -0.007080467628464356,
+              0.00430333680712222
+            ],
+            "own": [
+              0.012718600953895072,
+              -0.006731236000074086,
+              0.03216843790786423
+            ]
+          },
+          "identity": {
+            "corrected": [
+              0.23290051947788928,
+              0.19926505265600689,
+              0.26653598629977165
+            ],
+            "other": [
+              -0.022248691179002158,
+              -0.04008982326776868,
+              -0.004407559090235637
+            ],
+            "own": [
+              0.21065182829888712,
+              0.17658423486410493,
+              0.2447194217336693
+            ]
+          },
+          "interaction": {
+            "corrected": [
+              0.004534039472218566,
+              -0.022609189972453685,
+              0.031677268916890815
+            ],
+            "other": [
+              -0.0013543892337447977,
+              -0.004273194115355177,
+              0.0015644156478655813
+            ],
+            "own": [
+              0.003179650238473768,
+              -0.024005989185580175,
+              0.03036528966252771
+            ]
+          },
+          "mass": {
+            "corrected": [
+              0.0027011837615059796,
+              -0.016098610445093774,
+              0.021500977968105732
+            ],
+            "other": [
+              -0.0011113586422690956,
+              -0.009115071609754962,
+              0.006892354325216772
+            ],
+            "own": [
+              0.001589825119236884,
+              -0.01885941270951686,
+              0.02203906294799063
+            ]
+          },
+          "primary": {
+            "corrected": [
+              0.07027634603505716,
+              0.042176751152390723,
+              0.09837594091772359
+            ],
+            "other": [
+              0.006035259688313266,
+              -0.0011544017369224642,
+              0.013224921113548997
+            ],
+            "own": [
+              0.07631160572337042,
+              0.04801407373374868,
+              0.10460913771299217
+            ]
+          },
+          "query": {
+            "corrected": [
+              0.056169179670491017,
+              0.0369004539443504,
+              0.07543790539663163
+            ],
+            "other": [
+              0.007423825098984335,
+              0.0028915698200316356,
+              0.011956080377937033
+            ],
+            "own": [
+              0.06359300476947535,
+              0.04425398037164005,
+              0.08293202916731066
+            ]
+          }
+        },
+        "lexical_visits": [
+          535752,
+          851.751987281399,
+          1734
+        ],
+        "n": 629,
+        "same_length": {
+          "gain": 7.0,
+          "n": 48
+        },
+        "scores": {
+          "binary": {
+            "c": {
+              "10": 0.15924068865245336,
+              "100": 0.5180376175492544
+            },
+            "e": {
+              "10": 0.3456426147602618,
+              "100": 0.7429772879875447
+            },
+            "estimate": {
+              "corrected": [
+                0.2329005194778892,
+                0.19926505265600578,
+                0.26653598629977265
+              ],
+              "other": [
+                0.47775130882099787,
+                0.45991017673223133,
+                0.4955924409097644
+              ],
+              "own": [
+                0.7106518282988871,
+                0.6765842348641037,
+                0.7447194217336705
+              ]
+            },
+            "lost": 162,
+            "tied": 40,
+            "won": 427
+          },
+          "bm25": {
+            "c": {
+              "10": 0.0979685890416956,
+              "100": 0.4467929171347516
+            },
+            "e": {
+              "10": 0.11326119256959324,
+              "100": 0.43773038630751493
+            },
+            "estimate": {
+              "corrected": [
+                0.0057289398803074265,
+                -0.02591960017232499,
+                0.03737747993293984
+              ],
+              "other": [
+                0.4839371968446528,
+                0.46928168809640497,
+                0.49859270559290064
+              ],
+              "own": [
+                0.48966613672496023,
+                0.45554944969389183,
+                0.5237828237560287
+              ]
+            },
+            "lost": 246,
+            "tied": 150,
+            "won": 233
+          },
+          "flat_both": {
+            "c": {
+              "10": 0.13513513513513514,
+              "100": 0.5087440381558028
+            },
+            "e": {
+              "10": 0.3497615262321145,
+              "100": 0.7488076311605724
+            },
+            "estimate": {
+              "corrected": [
+                0.23560170323939522,
+                0.1993885905520358,
+                0.27181481592675466
+              ],
+              "other": [
+                0.47663995017872873,
+                0.45822514141037696,
+                0.4950547589470805
+              ],
+              "own": [
+                0.712241653418124,
+                0.6768334494383617,
+                0.7476498573978863
+              ]
+            },
+            "lost": 181,
+            "tied": 0,
+            "won": 448
+          },
+          "flat_d": {
+            "c": {
+              "10": 0.1494435612082671,
+              "100": 0.56120826709062
+            },
+            "e": {
+              "10": 0.44038155802861684,
+              "100": 0.8378378378378378
+            },
+            "estimate": {
+              "corrected": [
+                0.28950386317377697,
+                0.25655584025275013,
+                0.3224518860948038
+              ],
+              "other": [
+                0.4847409698945855,
+                0.46817305971596634,
+                0.5013088800732046
+              ],
+              "own": [
+                0.7742448330683624,
+                0.7415458492139452,
+                0.8069438169227797
+              ]
+            },
+            "lost": 142,
+            "tied": 0,
+            "won": 487
+          },
+          "flat_q": {
+            "c": {
+              "10": 0.1573926868044515,
+              "100": 0.5421303656597775
+            },
+            "e": {
+              "10": 0.3958664546899841,
+              "100": 0.7933227344992051
+            },
+            "estimate": {
+              "corrected": [
+                0.24744184986785211,
+                0.2112825345858782,
+                0.28360116514982603
+              ],
+              "other": [
+                0.47592857938493005,
+                0.45773378081939753,
+                0.4941233779504626
+              ],
+              "own": [
+                0.7233704292527822,
+                0.6883834919686207,
+                0.7583573665369436
+              ]
+            },
+            "lost": 174,
+            "tied": 0,
+            "won": 455
+          },
+          "hybrid": {
+            "c": {
+              "10": 0.1573926868044515,
+              "100": 0.6136724960254372
+            },
+            "e": {
+              "10": 0.4451510333863275,
+              "100": 0.8616852146263911
+            },
+            "estimate": {
+              "corrected": [
+                0.30173640294472065,
+                0.2679846680360945,
+                0.3354881378533468
+              ],
+              "other": [
+                0.4820473808390631,
+                0.46572602480477376,
+                0.4983687368733525
+              ],
+              "own": [
+                0.7837837837837838,
+                0.7515865531986292,
+                0.8159810143689383
+              ]
+            },
+            "lost": 136,
+            "tied": 0,
+            "won": 493
+          },
+          "native": {
+            "c": {
+              "10": 0.15580286168521462,
+              "100": 0.5961844197138315
+            },
+            "e": {
+              "10": 0.492845786963434,
+              "100": 0.8696343402225755
+            },
+            "estimate": {
+              "corrected": [
+                0.30587804927445245,
+                0.27260710573729785,
+                0.33914899281160704
+              ],
+              "other": [
+                0.482675209867042,
+                0.4663680688794428,
+                0.49898235085464115
+              ],
+              "own": [
+                0.7885532591414944,
+                0.7566163955920571,
+                0.8204901226909318
+              ]
+            },
+            "lost": 133,
+            "tied": 0,
+            "won": 496
+          },
+          "short": {
+            "c": {
+              "10": 0.007525172231054585,
+              "100": 0.07581821172084864
+            },
+            "e": {
+              "10": 0.008373078961314256,
+              "100": 0.08316430020283976
+            },
+            "estimate": {
+              "corrected": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "other": [
+                0.4912559618441971,
+                0.45367766540723176,
+                0.5288342582811625
+              ],
+              "own": [
+                0.4912559618441971,
+                0.45367766540723176,
+                0.5288342582811625
+              ]
+            },
+            "lost": 296,
+            "tied": 48,
+            "won": 285
+          },
+          "tf": {
+            "c": {
+              "10": 0.0949904990194658,
+              "100": 0.4104908178745498
+            },
+            "e": {
+              "10": 0.0949904990194658,
+              "100": 0.4104908178745498
+            },
+            "estimate": {
+              "corrected": [
+                0.010080706408919227,
+                -0.0025415580016582406,
+                0.022702970819496696
+              ],
+              "other": [
+                0.4899192935910808,
+                0.4772970291805033,
+                0.5025415580016582
+              ],
+              "own": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "lost": 0,
+            "tied": 629,
+            "won": 0
+          }
+        },
+        "stats": {
+          "d_nnz": [
+            240822,
+            191.43243243243242,
+            192
+          ],
+          "masses": "dc3255bff74da74a22dd332f4592e5b8fc9cfc427bdff4771bd04646846b244b",
+          "products": [
+            "8ec8e8666181db1b3288c6a2aa6aee179a31fa0034d29fe0e647bc1cccb81720",
+            "412e08bf78179b89ddd2ee856ffad250d8faa42f96f6791cca8ca78ce4a1f521",
+            "261242aee2571e7f1078617da8ba6d2c06881f70717797674f6736207d0714d4",
+            "3c4c4da9c89d5e2218581d19aea7b1403081656e1690b263d6dbbd0b62eea59b"
+          ],
+          "q_nnz": [
+            40256,
+            64.0,
+            64
+          ],
+          "visits": [
+            9941555,
+            15805.33386327504,
+            21024
+          ]
+        },
+        "verdict": "amplitude"
+      },
+      "revision": "ef8016025bfd0ea10e44ee27c4038a5852b1018a",
+      "source": "0714f95b146a0f68405311281399674397c1801fd26d639c5d807a90105ac1f3",
+      "train": "ef9a7b25d97390a62aeda7abe26aec8640600f50b818eaeb9107097d60ac6620",
+      "versions": {
+        "numpy": "2.5.2",
+        "pyarrow": "22.0.0",
+        "scipy": "1.18.1",
+        "tokenizers": "0.22.2",
+        "torch": "2.9.1",
+        "transformers": "5.11.0"
+      }
+    }
+  ],
+  "utc": "2026-12-29",
+  "version": "L3.21"
+}

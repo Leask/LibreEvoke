@@ -1,0 +1,525 @@
+{
+  "stage": "L3.4t",
+  "tested_utc": "2026-12-29",
+  "synthetic": true,
+  "scope": "generated sparse offline TRAIN readout, no signed Dense",
+  "decision": "reject_general_replacement",
+  "failing": [
+    "increasing"
+  ],
+  "seed": 34073,
+  "compiler": "Apple clang 21.0.0 (clang-2100.5.3.3)",
+  "compiler_flags": "-std=c11 -O3 -Wall -Wextra -Werror -fno-fast-math -ffp-contract=off -fPIC -dynamiclib",
+  "python_platform_numpy_scipy": "3.12.16 macOS-27.4-arm64-arm-64bit 2.5.2 1.18.1",
+  "threads": 1,
+  "lib": {
+    "accum": "8197f79b3d693a923b87a5fdeaeacfe0dc17fcca3e5e635909e41b10a85702fa",
+    "frontier": "15ed8fe7802f44aebe8f7e1b458ef766fdb8813a90c66af59e4fd9a35c6146d7"
+  },
+  "sha256": {
+    "docs/research-sae/reports/designs/l3-4-frontier.md": "db1efc970edce8c26e204d9380453a3266cbb9498ad67c103a0521cffd7453c2",
+    "scripts/l3_query_frontier.py": "0759068f156dc7e8f26751f41175904b290009ac30918030ae0fbb19b504f9ce",
+    "scripts/l3_query_frontier.c": "ddee71c667c86d460c3fa8447d12b50fe26eb44ad80bb6fd5bb8b4810df201f4",
+    "tests/test_l3_query_frontier.py": "1450cd6ff74dd88902e7211ad996a1196af172ac2df0387912578debb0a03fe7",
+    "scripts/l3_query_accum.c": "620e975f5da03ce0600d51bd4e87528c6ef5386e855ed14828759aea16a7d602",
+    "scripts/l3_query_accum.py": "701af3d30f79a6f0de2913accc7b8b43a38c2b39f615c0195ec85638859e15a7",
+    "scripts/l3_query_load_dry.py": "159d9c1d58fbc5d1c9fb22bcec57ee35beb2b1304c41b27fb7d5d2dab6679e16",
+    "scripts/l3_train_readout.py": "3fd72f9c26dd162fc358e95458c960d755fc5fcc2ea07a99cdf9ba85edfa80bf",
+    "scripts/l3_graded.py": "5a83dcd606ec1aee9610532300b17676f3c252bc33f3f20f1d748b1cd693f5f1",
+    "scripts/l3_rank_trace.py": "3d88cfb06745768051e83ca0f9328249ba2a3d1c1d79a6acf89fc7f819c5ee19",
+    "tests/test_l3_query_accum.py": "06801de3e498c2a55ad927b4990cf58fd62830b62e57b8943537bce2909eb5ff",
+    "docs/research-sae/reports/l3-4-load.json": "181c97f05a19559a528b7585774487286f9ccadd20e101515eb3f71ad26abb91"
+  },
+  "tests": {
+    "modules": [
+      "test_l3_query_frontier",
+      "test_l3_query_accum",
+      "test_l3_train_readout",
+      "test_l3_graded",
+      "test_l3_graded_scale",
+      "test_l3_rank_trace",
+      "test_l3_stream",
+      "test_l3_train_pairs",
+      "test_l3_train_heads",
+      "test_l3_query_load",
+      "test_l3_query_grading",
+      "test_l3_query_fit"
+    ],
+    "passed": 76,
+    "skipped": 0
+  },
+  "cases": {
+    "low": {
+      "case": "low",
+      "columns": 45,
+      "counts": {
+        "equal": 12123,
+        "positive": 102507596,
+        "submitted": 3095976
+      },
+      "digest": "5213524f00045c2471417967d2422974da6133bf2f63664e68e542076752db9f",
+      "median_ratio": 2.1386692427865417,
+      "peak_bytes": 295256064,
+      "rows": 2303643,
+      "screen": true,
+      "seconds": 5.4860464999947,
+      "times": [
+        {
+          "compact": {
+            "cpu": 0.5504319999999998,
+            "producer": 0.3181538749777246,
+            "wall": 0.5504537089873338
+          },
+          "first": "reference",
+          "ratio": 2.1386692427865417,
+          "reference": {
+            "cpu": 1.1771889999999998,
+            "producer": 0.31608633493306115,
+            "wall": 1.1772384169889847
+          }
+        },
+        {
+          "compact": {
+            "cpu": 0.5455069999999997,
+            "producer": 0.3148193699744297,
+            "wall": 0.5455055839993292
+          },
+          "first": "compact",
+          "ratio": 2.1686700552832234,
+          "reference": {
+            "cpu": 1.1830150000000001,
+            "producer": 0.31982399795379024,
+            "wall": 1.1830216250091325
+          }
+        },
+        {
+          "compact": {
+            "cpu": 0.5719690000000002,
+            "producer": 0.33467012699111365,
+            "wall": 0.5719675409927731
+          },
+          "first": "reference",
+          "ratio": 2.103434484955438,
+          "reference": {
+            "cpu": 1.2030880000000002,
+            "producer": 0.31857883297197986,
+            "wall": 1.203096249999362
+          }
+        }
+      ]
+    },
+    "medium": {
+      "case": "medium",
+      "columns": 45,
+      "counts": {
+        "equal": 3869,
+        "positive": 102507596,
+        "submitted": 3099902
+      },
+      "digest": "189eb8d4055cf457346a818c3df3481c94af58e01397f889991a6cbb7eeedeab",
+      "median_ratio": 1.7614407672229149,
+      "peak_bytes": 298123264,
+      "rows": 2303643,
+      "screen": true,
+      "seconds": 6.690121709005325,
+      "times": [
+        {
+          "compact": {
+            "cpu": 0.8283849999999999,
+            "producer": 0.5835963389836252,
+            "wall": 0.8312195830076234
+          },
+          "first": "compact",
+          "ratio": 1.6689965111030807,
+          "reference": {
+            "cpu": 1.38653,
+            "producer": 0.5662647069984814,
+            "wall": 1.387302584000281
+          }
+        },
+        {
+          "compact": {
+            "cpu": 0.7633369999999999,
+            "producer": 0.5300879139686003,
+            "wall": 0.7633364590001293
+          },
+          "first": "reference",
+          "ratio": 1.7614407672229149,
+          "reference": {
+            "cpu": 1.3445119999999995,
+            "producer": 0.5465304159879452,
+            "wall": 1.3445719579904107
+          }
+        },
+        {
+          "compact": {
+            "cpu": 0.7634800000000004,
+            "producer": 0.5302542070276104,
+            "wall": 0.7634777920029592
+          },
+          "first": "compact",
+          "ratio": 1.7787274092713772,
+          "reference": {
+            "cpu": 1.357951,
+            "producer": 0.5632720000721747,
+            "wall": 1.358018875005655
+          }
+        }
+      ]
+    },
+    "lexical": {
+      "case": "lexical",
+      "columns": 45,
+      "counts": {
+        "equal": 145870,
+        "positive": 103663935,
+        "submitted": 3126760
+      },
+      "digest": "8a1676d8b08d528bc7af5fa374417f0a5f757cce770ad57b8b63a9db4a0461e0",
+      "median_ratio": 1.6076831729546572,
+      "peak_bytes": 374652928,
+      "rows": 2303643,
+      "screen": true,
+      "seconds": 7.7708459999994375,
+      "times": [
+        {
+          "compact": {
+            "cpu": 0.9631469999999998,
+            "producer": 0.7359472520038253,
+            "wall": 0.965703374997247
+          },
+          "first": "reference",
+          "ratio": 1.6282431611061103,
+          "reference": {
+            "cpu": 1.5707749999999998,
+            "producer": 0.7427800409932388,
+            "wall": 1.5723999159963569
+          }
+        },
+        {
+          "compact": {
+            "cpu": 0.9504040000000002,
+            "producer": 0.7239999129669741,
+            "wall": 0.9510285420110449
+          },
+          "first": "compact",
+          "ratio": 1.6076831729546572,
+          "reference": {
+            "cpu": 1.5289530000000005,
+            "producer": 0.7157517149898922,
+            "wall": 1.5289525839907583
+          }
+        },
+        {
+          "compact": {
+            "cpu": 0.9583790000000008,
+            "producer": 0.7230132509575924,
+            "wall": 0.958494165999582
+          },
+          "first": "reference",
+          "ratio": 1.5786455407608024,
+          "reference": {
+            "cpu": 1.5130869999999996,
+            "producer": 0.7124372489051893,
+            "wall": 1.5131225410004845
+          }
+        }
+      ]
+    },
+    "high": {
+      "case": "high",
+      "columns": 45,
+      "counts": {
+        "equal": 145870,
+        "positive": 103663935,
+        "submitted": 3126789
+      },
+      "digest": "a240ee60a8ba5d1cebc8533588977e7405477619f7838d47cdb1a65b3386e5c5",
+      "median_ratio": 1.3549294348755052,
+      "peak_bytes": 374374400,
+      "rows": 2303643,
+      "screen": true,
+      "seconds": 8.984790458009229,
+      "times": [
+        {
+          "compact": {
+            "cpu": 1.2585069999999998,
+            "producer": 1.029704209038755,
+            "wall": 1.2585850420000497
+          },
+          "first": "compact",
+          "ratio": 1.3416893993236696,
+          "reference": {
+            "cpu": 1.68836,
+            "producer": 1.0196636230684817,
+            "wall": 1.6886302089988021
+          }
+        },
+        {
+          "compact": {
+            "cpu": 1.2178340000000007,
+            "producer": 0.996508629003074,
+            "wall": 1.2179007499944419
+          },
+          "first": "reference",
+          "ratio": 1.3596663151809016,
+          "reference": {
+            "cpu": 1.6557779999999998,
+            "producer": 0.9927203309634933,
+            "wall": 1.6559386250009993
+          }
+        },
+        {
+          "compact": {
+            "cpu": 1.2238800000000003,
+            "producer": 1.0014067080046516,
+            "wall": 1.224071249991539
+          },
+          "first": "compact",
+          "ratio": 1.3549294348755052,
+          "reference": {
+            "cpu": 1.6584830000000004,
+            "producer": 0.9958393320121104,
+            "wall": 1.6585301669983892
+          }
+        }
+      ]
+    },
+    "increasing": {
+      "case": "increasing",
+      "columns": 45,
+      "counts": {
+        "equal": 0,
+        "positive": 11796480,
+        "submitted": 11796480
+      },
+      "digest": "76fe6eb79938cfee914d375cfe19ae021edb3d0369040a5557e4aef9670dd2bd",
+      "median_ratio": 0.5961404105235403,
+      "peak_bytes": 212631552,
+      "rows": 262144,
+      "screen": false,
+      "seconds": 0.5338744170003338,
+      "times": [
+        {
+          "compact": {
+            "cpu": 0.09787000000000001,
+            "producer": 0.000003001012373715639,
+            "wall": 0.09825516599812545
+          },
+          "first": "reference",
+          "ratio": 0.5961404105235403,
+          "reference": {
+            "cpu": 0.05838099999999996,
+            "producer": 0.000004209010512568057,
+            "wall": 0.0585738749941811
+          }
+        },
+        {
+          "compact": {
+            "cpu": 0.09694100000000005,
+            "producer": 0.0000032090028980746865,
+            "wall": 0.09727316698990762
+          },
+          "first": "compact",
+          "ratio": 0.593634933283674,
+          "reference": {
+            "cpu": 0.05760299999999996,
+            "producer": 0.000004624991561286151,
+            "wall": 0.05774474999634549
+          }
+        },
+        {
+          "compact": {
+            "cpu": 0.099711,
+            "producer": 0.0000036240089684724808,
+            "wall": 0.1000309160008328
+          },
+          "first": "reference",
+          "ratio": 0.604977135237991,
+          "reference": {
+            "cpu": 0.06026199999999993,
+            "producer": 0.000003002001903951168,
+            "wall": 0.060516416997415945
+          }
+        }
+      ]
+    },
+    "decreasing": {
+      "case": "decreasing",
+      "columns": 45,
+      "counts": {
+        "equal": 0,
+        "positive": 11796480,
+        "submitted": 2949120
+      },
+      "digest": "9566ef6edf9d04b39e62fa97130c3130d533ebd12842e99ca54603e3d790e7f6",
+      "median_ratio": 1.222623855328845,
+      "peak_bytes": 214188032,
+      "rows": 262144,
+      "screen": true,
+      "seconds": 0.5364105409971671,
+      "times": [
+        {
+          "compact": {
+            "cpu": 0.06790299999999994,
+            "producer": 0.0000030009978218004107,
+            "wall": 0.06817945899092592
+          },
+          "first": "compact",
+          "ratio": 1.222623855328845,
+          "reference": {
+            "cpu": 0.083225,
+            "producer": 0.0000025830231606960297,
+            "wall": 0.08335783300572075
+          }
+        },
+        {
+          "compact": {
+            "cpu": 0.06099699999999997,
+            "producer": 0.000001374981366097927,
+            "wall": 0.06099608300428372
+          },
+          "first": "reference",
+          "ratio": 1.264481474961531,
+          "reference": {
+            "cpu": 0.077129,
+            "producer": 0.0000028339854907244444,
+            "wall": 0.07712841700413264
+          }
+        },
+        {
+          "compact": {
+            "cpu": 0.06257799999999991,
+            "producer": 0.00000145800004247576,
+            "wall": 0.06257674998778384
+          },
+          "first": "compact",
+          "ratio": 1.198897098690049,
+          "reference": {
+            "cpu": 0.07502399999999998,
+            "producer": 0.000001918015186674893,
+            "wall": 0.0750230840058066
+          }
+        }
+      ]
+    },
+    "shuffled": {
+      "case": "shuffled",
+      "columns": 45,
+      "counts": {
+        "equal": 0,
+        "positive": 11796480,
+        "submitted": 3031155
+      },
+      "digest": "37818223a063ff53dc6f969878fd5654e7d5cfefdf3f0a37ebb24f47214d6ce7",
+      "median_ratio": 1.6724616785652238,
+      "peak_bytes": 212221952,
+      "rows": 262144,
+      "screen": true,
+      "seconds": 0.6198094580031466,
+      "times": [
+        {
+          "compact": {
+            "cpu": 0.06330499999999994,
+            "producer": 0.0000022919848561286926,
+            "wall": 0.063491790991975
+          },
+          "first": "reference",
+          "ratio": 1.7182339369091686,
+          "reference": {
+            "cpu": 0.10861500000000002,
+            "producer": 0.000003708992153406143,
+            "wall": 0.10909374999755528
+          }
+        },
+        {
+          "compact": {
+            "cpu": 0.06325400000000003,
+            "producer": 0.0000029590155463665724,
+            "wall": 0.06345974998839665
+          },
+          "first": "compact",
+          "ratio": 1.6724616785652238,
+          "reference": {
+            "cpu": 0.10575400000000001,
+            "producer": 0.0000043330073822289705,
+            "wall": 0.1061339999869233
+          }
+        },
+        {
+          "compact": {
+            "cpu": 0.06299900000000003,
+            "producer": 0.000002665983629412949,
+            "wall": 0.06316754200088326
+          },
+          "first": "reference",
+          "ratio": 1.654318763806078,
+          "reference": {
+            "cpu": 0.10419,
+            "producer": 0.0000035839766496792436,
+            "wall": 0.1044992499955697
+          }
+        }
+      ]
+    },
+    "equal": {
+      "case": "equal",
+      "columns": 45,
+      "counts": {
+        "equal": 8847360,
+        "positive": 11796480,
+        "submitted": 2949120
+      },
+      "digest": "e2315bb27fe1e16a6b0d2f0f308ed865fa3f24f5c1252da9baec110a23b5b200",
+      "median_ratio": 1.4983734630364447,
+      "peak_bytes": 210763776,
+      "rows": 262144,
+      "screen": true,
+      "seconds": 0.40839608300302643,
+      "times": [
+        {
+          "compact": {
+            "cpu": 0.046341999999999994,
+            "producer": 0.0000025400076992809772,
+            "wall": 0.04649450001306832
+          },
+          "first": "compact",
+          "ratio": 1.4983734630364447,
+          "reference": {
+            "cpu": 0.06942699999999996,
+            "producer": 0.0000032919924706220627,
+            "wall": 0.0696661249967292
+          }
+        },
+        {
+          "compact": {
+            "cpu": 0.045408000000000004,
+            "producer": 0.0000023329921532422304,
+            "wall": 0.045496083999751136
+          },
+          "first": "reference",
+          "ratio": 1.5142164103370956,
+          "reference": {
+            "cpu": 0.06867900000000005,
+            "producer": 0.000003333014319650829,
+            "wall": 0.06889091699849814
+          }
+        },
+        {
+          "compact": {
+            "cpu": 0.04530400000000001,
+            "producer": 0.000002417989890091121,
+            "wall": 0.04539400000066962
+          },
+          "first": "compact",
+          "ratio": 1.4047873506466766,
+          "reference": {
+            "cpu": 0.06369400000000003,
+            "producer": 0.000002540997229516506,
+            "wall": 0.06376891699619591
+          }
+        }
+      ]
+    }
+  }
+}

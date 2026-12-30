@@ -1,0 +1,265 @@
+{
+  "phase": "L3.5k",
+  "base_commit": "9c5c5c0c87a77026dbad20a291a0323d686fefe9",
+  "date_utc": "2026-12-29",
+  "scope": "local synthetic process rehearsal only, no teacher or panels",
+  "sources": {
+    "docs/research-sae/reports/designs/l3-5-transfer.md": "021c4575611e2c8897fcb2d4908b0d74f6421d23ed890db4bfcfa0704a76e76a",
+    "scripts/l3_wemm_transfer.py": "a5b9a94a31b76aa16a8c845f61d0c83fab345697038b1f32de2c04b027d9e69a",
+    "tests/test_l3_wemm_transfer.py": "bdcf4de351043335e79e700bcde24f296c0176fc56decf099b3fddea12cb5b86",
+    "scripts/l3_wemm_handoff.py": "00578085568b627b0d7561a06608ff885069acd9f39497afe64717010868b694",
+    "scripts/l3_wemm_successor.py": "744b0aa5b1cb6a67ea743eff6bd5d2ade9c690644e9cf4e6ecb2e0b9a548320c",
+    "scripts/l3_stage_pilot.py": "5ef7272558b976a350cdeb00e162627fbfb1e5f7b63cafd6be61f95d94ff9550",
+    "scripts/l3_stage_wait.py": "06acc2724d81f408c87867f34f5b645c3198350605adab08d26c943f66758318",
+    "scripts/l3_query_rank_slots.py": "a340e022b4a14d4035221536ba5cbfac4b8539475f5e9d2d6da190853bc02c88",
+    "scripts/l3_query_slots.py": "d3be04f3c668cc5f8a02a7ca2df16b2cdaa9f449d1fdd55a9b8aa6fd85c29eaf",
+    "tests/test_l3_slots.py": "07fe37bb981135480d25e19c44e1d05e49a3ea50dadc2ce181dfeddc89453b16"
+  },
+  "packages": {
+    "l3-6-runner": [
+      17,
+      "7836e28cc2100247b90cd3c7805b8962980e4f93af1dd11905601c778ed401d3"
+    ],
+    "l3-5-pilot": [
+      24,
+      "80ab2b1d7198ff6c756bc4dcf772509b20933e252a6c4b4ad524bd2f513506aa"
+    ],
+    "l3-5-first": [
+      36,
+      "35ee7966e9ccca004e466c13a2fe8992a0c67243891d8faaf40ef6b8c51b5af9"
+    ],
+    "l3-5-successor": [
+      39,
+      "1eb76e24fb5ef7439553e130586bf4d36158e535822171e775e5043f77e1073c"
+    ]
+  },
+  "shared": 63,
+  "fit_sources": 13,
+  "fixture": {
+    "real_processes": true,
+    "real_device": false,
+    "real_teacher": false,
+    "real_cli": false,
+    "empty_fixture_bundles": true,
+    "covered_slots": 16384,
+    "ordered_window": [
+      18,
+      19
+    ],
+    "digest": "94fea55dad88d927b0955e3fc8f656243ea428f23448b8665931f75c4ef9df7e",
+    "rows": 116,
+    "validation": {
+      "audit": {
+        "attempts": 1,
+        "mapping_loads": 2,
+        "passes": 1,
+        "rows": 16500,
+        "source_bytes": 192290,
+        "th3501": 16,
+        "th3501_bytes": 134219776,
+        "ti3501": 18,
+        "ti3501_bytes": 134220032,
+        "tj3501": 1,
+        "tj3501_bytes": 1900672,
+        "unique_keys": 33000,
+        "window_slots": 16500
+      },
+      "review": {
+        "attempts": 1,
+        "mapping_loads": 2,
+        "passes": 1,
+        "rows": 16500,
+        "source_bytes": 192290,
+        "th3501": 16,
+        "th3501_bytes": 134219776,
+        "ti3501": 18,
+        "ti3501_bytes": 134220032,
+        "unique_keys": 33000,
+        "window_slots": 16384
+      },
+      "start": {
+        "attempts": 1,
+        "mapping_loads": 2,
+        "passes": 1,
+        "rows": 16500,
+        "source_bytes": 192290,
+        "th3501": 16,
+        "th3501_bytes": 134219776,
+        "ti3501": 18,
+        "ti3501_bytes": 134220032,
+        "unique_keys": 33000,
+        "window_slots": 16384
+      }
+    }
+  },
+  "read_cost": {
+    "measured_outer_openings": 3,
+    "additional_worker_openings_from_l3_5h": 1,
+    "source_bytes_per_open": 3659243528,
+    "rows_per_open": 2303643,
+    "projected_logical_bytes": 14636974112,
+    "projected_positions": 9214572,
+    "physical_io_measured": false
+  },
+  "tests": {
+    "initial": {
+      "tests": 2,
+      "seconds": 17.965,
+      "matching_digest": true
+    },
+    "chain": {
+      "modules": [
+        "test_l3_stage_pilot",
+        "test_l3_stage_wait",
+        "test_l3_stage_check",
+        "test_l3_accept_handoff",
+        "test_l3_accept_process",
+        "test_l3_train_terminal",
+        "test_l3_train_projection",
+        "test_l3_train_acceptance",
+        "test_l3_pilot_combined",
+        "test_l3_pilot_process",
+        "test_l3_dense_handoff",
+        "test_l3_dense_pilot",
+        "test_l3_wemm_stream",
+        "test_l3_wemm_cost",
+        "test_l3_wemm_first",
+        "test_l3_wemm_successor",
+        "test_l3_wemm_rechecks",
+        "test_l3_wemm_handoff",
+        "test_l3_wemm_transfer"
+      ],
+      "tests": 111,
+      "seconds": 107.958
+    },
+    "namespace": {
+      "modules": 4,
+      "tests": 27,
+      "seconds": 18.677
+    },
+    "discovery_initial": {
+      "tests": 774,
+      "seconds": 179.068,
+      "import_errors": 12,
+      "skipped": 5,
+      "missing": [
+        "torch",
+        "regex"
+      ]
+    },
+    "partial_retest": {
+      "tests": 58,
+      "seconds": 11.172,
+      "import_errors": 2,
+      "skipped": 2,
+      "missing": [
+        "transformers"
+      ]
+    },
+    "dependencies": {
+      "python": "3.12.16",
+      "torch": "2.9.1",
+      "regex": "2025.11.3",
+      "numpy": "2.5.2",
+      "transformers": "5.11.0",
+      "target": "isolated Mac task dependencies",
+      "threads": 1,
+      "hub_offline": true
+    },
+    "corrected_subset": {
+      "modules": [
+        "test_l3_action_risk",
+        "test_l3_anchor_loss",
+        "test_l3_blind_loss",
+        "test_l3_direction_identity",
+        "test_l3_direction_response",
+        "test_l3_lex_coverage",
+        "test_l3_lex_score_gradient",
+        "test_l3_order_signal",
+        "test_l3_slate_replay",
+        "test_l3_train_extend",
+        "test_l3_train_features",
+        "test_l3_train_learn",
+        "test_l3_context_loss",
+        "test_l3_coupled"
+      ],
+      "tests": 60,
+      "seconds": 4.913,
+      "skipped": 2
+    },
+    "final_discovery": {
+      "pattern": "test_l3_*.py",
+      "tests": 820,
+      "passed": 815,
+      "seconds": 193.193,
+      "skipped": 5,
+      "skips": {
+        "linux_frozen_handoff": 2,
+        "linux_fork_accounting": 1,
+        "rio_native_lexical": 2
+      },
+      "exit": 0,
+      "matching_transfer_output": true
+    },
+    "rank_replay": {
+      "same_fields": [
+        "bytes",
+        "draws",
+        "full_positions",
+        "pairs_moved",
+        "positions",
+        "primary",
+        "primary_unchanged",
+        "slots",
+        "synthetic",
+        "synthetic_digest",
+        "systems",
+        "topics"
+      ],
+      "excluded": [
+        "elapsed",
+        "peak_bytes"
+      ],
+      "digest": "1ed38c14e991ef4bac92633a68bf8e1bc7fa7e170c1a989d8e183617e05b48a8",
+      "systems": 47,
+      "topics": 3297,
+      "elapsed": 21.247142874999554,
+      "peak_bytes": 1028358144,
+      "primary_unchanged": true
+    }
+  },
+  "rio_read_only": {
+    "run": "te3301",
+    "mem_kib": 41262852,
+    "now": 1798578799.6242406,
+    "count": 1306624,
+    "postings": 250728940,
+    "reused": 722,
+    "fresh": 1305825,
+    "aliases": 77,
+    "sidecars": 637,
+    "checksum": "bf050fc030373c2dde0e010efe375edb53ae00550f99516c6a7c3e143c95d30f",
+    "last_time": 1798578764.2157989,
+    "avg_hours": 9.128258397891832,
+    "disk_gib": 750,
+    "pct": 56.719899741409584,
+    "recent_hours": 8.539894034699913,
+    "iso": "2026-12-29T21:13:19.624Z",
+    "last_parts": 12,
+    "shards": 638,
+    "denominator": 2303643,
+    "pid": 311323,
+    "owner": 311316,
+    "locks": [
+      "L2/gpu0.lock",
+      "L3/supply.lock"
+    ],
+    "markers": [],
+    "previous_checksum": "729b756e1eaf58cd3edb9fb37d29a92f26339a7ccb4cbd7aac27f69980871003",
+    "previous_verified_descriptors": 625,
+    "checksum_scope": "te3301 descriptors only; all td3301 and te3301 shard payloads separately verified"
+  },
+  "approved": false,
+  "dispatched": false,
+  "scored": false
+}

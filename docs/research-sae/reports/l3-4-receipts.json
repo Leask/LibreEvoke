@@ -1,0 +1,38 @@
+{
+  "stage": "L3.4k",
+  "date_utc": "2026-12-29",
+  "scope": "Public TRAIN receipt rendering audit only; no new permission to use any output, evaluate or substitute for the original runtime receipts.",
+  "recipe": "In key-sorted objects and original list order, i keeps an integer and d restores an exactly equal float. Only JSON integers consume a symbol. Do not coerce booleans. UTF-8 JSON sorted keys, no spaces, LF. Require original raw SHA-256.",
+  "observations": {
+    "tc3101": {
+      "archive_sha256": "8a3cf260eae2ef0ecc2b38427111a7fec6f634a0a3fae9eaa818b171694c6494",
+      "raw_sha256": "a54d352f93e41cec8ab41a8bd313a596215e7434e9c2164ec82847f93b370194",
+      "raw_bytes": 24305,
+      "integer_rendering_sha256": "0e0759057227b95bc0f9aa94bf0e39803b5dbe113a160a9c998b4f7f0f3c9dd5",
+      "rendered_bytes": 23957,
+      "kinds": "iiiddddddddddiddddiddddiddddiddddiddddiddddiddddiddddiddddiddddiddddiddddiddddiddddiddddiddddiddddiddddiddddiddddiddddiddddiddddiddddiddddiddddiddddiddddiddddiddddiddddiddddiddddiddddiddddiddddiddddiddddiddddiddddiddddiii",
+      "restored_floats": 174,
+      "exit_sha256": "1733716ff676e6b4466881f0a6689b8ea8f09109ae9f9655b1226f847674263c",
+      "log_sha256": "b4b7644ca22fefbeaf1f1dc02578766e65dd9e5c99a71bb42ff8dfb6b8c0a2fd",
+      "exit_code": 0,
+      "exit_cause": null,
+      "log_verified": true,
+      "done_pin_match": true
+    },
+    "tp3202": {
+      "archive_sha256": "573c976ab980f662ef40a9cdc120d9a423f361fb8cf91527a431d875136fc870",
+      "raw_sha256": "a918eabc36db80edaf2d9cb17acab8efbb853acb94f327605cdfad0d227fea38",
+      "raw_bytes": 3950,
+      "integer_rendering_sha256": "02417db45fd060533c1adb28784184c1748f284e85809b9d9d5557823f7f0444",
+      "rendered_bytes": 3908,
+      "kinds": "iidddddddddddddddddddddiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii",
+      "restored_floats": 21,
+      "exit_sha256": "9e8af7bbe6ffda8497e8b66b6bb502524c5e861fbe7dba866023a4ec982fa3c7",
+      "log_sha256": "c69877ccf66fffcb8f46021150b7231bdc9e589acaa4fa1c6f39c32aee33c66d",
+      "exit_code": 0,
+      "exit_cause": null,
+      "log_verified": true,
+      "done_pin_match": true
+    }
+  }
+}

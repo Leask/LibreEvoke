@@ -1,0 +1,136 @@
+{
+  "stage": "L3.3r / L3.6r",
+  "scope": "launch and diagnostic handoff only; not a terminal, authorization or acceptance",
+  "base": "9c5c5c0c87a77026dbad20a291a0323d686fefe9",
+  "producer": {
+    "package": "c2cf839f88d4296c5e165d42ee3e4bc0105e713449115f2ad82b14a22e769218",
+    "code": {
+      "scripts/l2_pool.py": "e29b478981b337d86383c46bd6cbedcbb0b9dfbe59b314e3c56bf6d6f0401e08",
+      "scripts/l2_probe.py": "7c088e11fcbcef50b49560605ff79f2a14dadd911a6d187d9f8aaf408c893f3b",
+      "docs/research-sae/reports/designs/l3-1-first-fit.md": "e5b9cdaf35967a31f381eae49a7fc7fd71250506101651ecf84b68c59c7a4233",
+      "docs/research-sae/reports/designs/l3-1-first.md": "4a0010520685a828d1d210a73b95effda77e759663cf3d4bba9d046341203e51",
+      "docs/research-sae/reports/designs/l3-3-corpus.md": "76fc9bdc72a02ab40bc312f5794b4c896ac10005e804bc5066f0173cec4daf19",
+      "scripts/l3_blind_inputs.py": "e1933d4b05b4963674bd4aac12b6b50c26c53cb383f74d3632d9be23f2586393",
+      "scripts/l3_coupled.py": "95e7bd89bd08351d8efc7c47423e4fc023571c3996850b444d63ccabff8dce85",
+      "scripts/l3_coupled_probe.py": "637822f8df914f6155b90d33ee97a91598c6d32f7d54a306dacbc85964ef6a5f",
+      "scripts/l3_stream.py": "bb3d097adf6458b5554c2f5f768186d2bd39792b5325573d1bf69e43e1f3f2dd",
+      "scripts/l3_train_corpus.py": "9e32c54cf34d2c895b22f246995735b9957cbff831764813ec4b826595b3c5a4",
+      "scripts/l3_train_encode.py": "76fac63955325dfb9a96fffb8ac4c0b673ad1771b4fc7ced2acce6f402d92d73",
+      "scripts/l3_train_extend.py": "3309f5ab704ba99b968aa5c0ff87c8031993371e29645874f8aaa946902ae66b",
+      "scripts/l3_train_features.py": "308a02f5c0052114ffa6d7d58e4708f5996502c771f1604ba94e7678ac7bb32f",
+      "scripts/l3_train_guard.py": "6daf4e6824e4b7503ed4c3b083533c69dcb371ae8d7bd6d3257ec2e914c9ff3f",
+      "scripts/l3_train_reader.py": "117be12f831cf64142e962f97e6da8afcfdce3734bc03706545d8bccdfd9b2a0",
+      "scripts/l3_train_run.py": "536793dbce198066f959056173fee26d1548c43c61797b5874bbe9e00d963203",
+      "tests/test_l3_train_corpus.py": "38e4c1c0f0112d1af8c454d21b849ab455aa293682f937cd77d7c6834f3aae65",
+      "tests/test_l3_train_extend.py": "e9286e94aa4c0d4fd23caf05d8f80a6378c44e3f623384bf6370eafd2b902c3e",
+      "tests/test_l3_train_features.py": "fac2e11b3e5b0ae998b44417e3ec28eac5a248e960a42ae764cd6fd03ccd747b",
+      "docs/research-sae/reports/designs/l3-3-recovery.md": "90e4cd6c77b0305095169b97510d5ea6648d82f42d0abdff2e3bda27a5fabaf6",
+      "docs/research-sae/reports/l3-3-interrupted.json": "68cb210055c24111a2c08744bbcf41035a5d0174e81e9285b73a5882f0772625",
+      "scripts/l3_stage_wait.py": "06acc2724d81f408c87867f34f5b645c3198350605adab08d26c943f66758318",
+      "scripts/l3_lex_verify.py": "26c0e014a1207ce3bce802cd9876bcb9dd07096cddb94d8973da8a884e2b9206",
+      "scripts/l3_df_sample.py": "c6cb8a0bc83691cb4cacd58292d2915c96cddd81baa916e282784e4cccd76a33",
+      "scripts/l3_df_sample_run.py": "4ff9eaeb19b1e948ba42f69f4944499a3bcc96737573e9dcff2b7513c3f87db8",
+      "scripts/l3_stream_audit.py": "964a1fd3d59eb3172a52397178ae6cebac28082f01841a64ddc18efd9a9aee4f",
+      "scripts/l3_train_terminal.py": "3b87e7176a7becd0a60bc83be447a7478abfa0e6319bafd9a4c75b1a9ebbe6eb",
+      "scripts/l3_train_projection.py": "89d06a7eb64be622f58d2ec9e976d7c8c5fc8bbc8e81fa854736a174eda13c16",
+      "scripts/l3_train_replay.py": "537765c90f0cdcd70db85a23fef86351396590da85b75189dc337301135047f9",
+      "scripts/l3_train_lineage.py": "29f69982d9525fa2bf469d0a01cc34f800741cf5095874effd13973ae53c430a",
+      "scripts/l3_train_resume.py": "eea2bfd3437edc764f07a60ac500ba730615e96f8470372060a489ef87aedfec",
+      "scripts/l3_train_restart.py": "b815df7c84da1e3576ac212e2b80e9e70b249ad92da92ca1656a02d86f94e062",
+      "tests/test_l3_train_resume.py": "bfbc70bf6e6a89def048fba7197295585e5b8fd929047e21df98c87f8732b538"
+    },
+    "lock": "84b184596feb272abb5c5eee3cf386ed0637993f9681a0026e5ac5b3bed320c5",
+    "tmux": "evoke-l3-te3302",
+    "boot": "bec5e358-2785-442d-a73b-4cb826a93afc",
+    "cpu": 3,
+    "pids": [
+      16571,
+      16641,
+      16661
+    ],
+    "run": "te3302",
+    "tracking": "offline",
+    "cap_seconds": 75600,
+    "previous_charge_seconds": 52000
+  },
+  "reader": {
+    "docs/research-sae/reports/designs/l3-6-recovered.md": "d287e7cdeb97818a3687875e37ca132223c5b5cb5d9b47707956572613e3de1f",
+    "scripts/l3_recovery_verify.py": "a38e782fdac06e3d9cb51a72b30baef1704f73384e06c773271c6827e6c1cf16",
+    "tests/test_l3_recovery_verify.py": "21bd0caaed9006bc448db041dfe5cbe15e9a6d44dc8b920d2c371ee5ce516f72"
+  },
+  "tests": {
+    "local_resume": "...................................................\n----------------------------------------------------------------------\nRan 51 tests in 10.377s\n\nOK",
+    "local_recovery_reader": ".........................................................\n----------------------------------------------------------------------\nRan 57 tests in 10.187s\n\nOK",
+    "local_groups_overlap": true,
+    "earlier_reader_failure": "The synthetic owner fixture omitted the results directory. Repaired fixture, not inventory guard.",
+    "first_staging_only": {
+      "pin": "ecc1ffa0f19f0f533d494ddea6a2d5d2d74aae546082c125fdf327bc1026b6d7",
+      "screen": "Limits, CPU, local RAID, GPU availability, offline checks all passed\n........................\n----------------------------------------------------------------------\nRan 24 tests in 0.427s\n\nOK\nPackage and parents verified 33\nPilot, original sources and inventory verified\nDocument projection 1280 1280 616c605025098148063dc85d85dc242857f8bb14b37e268ad73f286ef3bc81d6\nSource census 07b84e543e9ba696124a727c00629d5bce586631648c436c98dd6e9b146da212\nCPU only; peak KiB 600144",
+      "not_launched": true
+    },
+    "rio_preflight": "Parent-death protection read back 9\nLimits, CPU, local RAID, GPU availability, offline checks all passed\n..........................\n----------------------------------------------------------------------\nRan 26 tests in 0.405s\n\nOK\nPackage and parents verified 33\nPilot, original sources and inventory verified\nDocument projection 1280 1280 616c605025098148063dc85d85dc242857f8bb14b37e268ad73f286ef3bc81d6\nSource census 07b84e543e9ba696124a727c00629d5bce586631648c436c98dd6e9b146da212\nCPU only; peak KiB 605260",
+    "local_resume_modules": [
+      "test_l3_train_resume",
+      "test_l3_train_corpus",
+      "test_l3_train_extend",
+      "test_l3_train_features",
+      "test_l3_train_acceptance",
+      "test_l3_train_replay",
+      "test_l3_stage_check",
+      "test_l3_stage_wait"
+    ],
+    "local_reader_modules": [
+      "test_l3_recovery_verify",
+      "test_l3_train_terminal",
+      "test_l3_train_replay",
+      "test_l3_train_projection",
+      "test_l3_train_acceptance",
+      "test_l3_stage_check",
+      "test_l3_stage_wait"
+    ]
+  },
+  "launch": "idle % {0: 98.0, 1: 99.7, 2: 99.3, 3: 97.7, 4: 100.0, 5: 98.3, 6: 64.9, 7: 84.5, 8: 97.0, 9: 79.1, 10: 98.7, 11: 97.0, 12: 63.3, 13: 100.0, 14: 97.3, 15: 66.0}\nready 1798588226.9867668 9, 0, 24128 46 750 bec5e358-2785-442d-a73b-4cb826a93afc\nrequested evoke-l3-te3302 3 1798588227.0031195\n16571 0 python\n\n['te3302.log']\n['lock.json']\n{\"cause\":null,\"cpu\":3,\"package\":\"c2cf839f88d4296c5e165d42ee3e4bc0105e713449115f2ad82b14a22e769218\",\"run\":\"te3302\",\"start\":1798588227.2433856,\"supervisor\":16641}\n..........................\n----------------------------------------------------------------------\nRan 26 tests in 0.399s\n\nOK",
+  "pre_cuda_snapshot": "lock 84b184596feb272abb5c5eee3cf386ed0637993f9681a0026e5ac5b3bed320c5 pid 16661 t 1798588606.5303373 boot bec5e358-2785-442d-a73b-4cb826a93afc\ntmux 16571 0 python\nPID    PPID PSR  NI STAT     ELAPSED   RSS %CPU COMMAND\n  16571   16569  11   0 Ss+        06:19 22564  0.0 python\n  16641   16571  13   0 S+         06:19 22696  0.0 python\n  16661   16641   3  15 RN+        06:19 1413768 99.7 python\nlocks [(16571, ['3', '4']), (16641, ['3', '4']), (16661, ['3', '4'])]\n['16571  FLOCK WRITE ~/Working/LibEvoke/L2/gpu0.lock', '16571  FLOCK WRITE ~/Working/LibEvoke/L3/supply.lock']\ngpu  24128 MiB, 0 %, 31.91\nflags ['lock.json', 'te3302.log']\n['Scanned 700000 CPU 341.6', 'Replayed 720896 prior 4 support_drift 23 amplitude_drift 55', 'Replayed 786432 prior 36 support_drift 26 amplitude_drift 69']\nnew 0\nflags failed\n0 idle",
+  "review": {
+    "replayed": 786432,
+    "mismatch_positions": {
+      "support": 26,
+      "amplitude_only": 69
+    },
+    "prefix_aliases_upper": 81,
+    "minimum_independently_computed_differences": 14
+  },
+  "model_source": "0714f95b146a0f68405311281399674397c1801fd26d639c5d807a90105ac1f3",
+  "production_edits": false,
+  "real_query_access": false,
+  "automatic_followups": false,
+  "prefix_verification": {
+    "verified_blocks": 760,
+    "count": 1556480,
+    "reused": 980,
+    "restored": 980,
+    "fresh": 1555419,
+    "local_aliases": 81,
+    "support_mismatch": 47,
+    "amplitude_only_mismatch": 119,
+    "independent_mismatch_min": 85,
+    "seconds": 593.42
+  },
+  "first_suffix": {
+    "first": {
+      "bytes": 1581806,
+      "count": 2048,
+      "fresh": 2048,
+      "postings": 393216,
+      "reused": 0,
+      "sha256": "e2c39276e6944e178e9efe58718d551e65dcf6e52567d631435cf69f090c492f",
+      "start": 1556480,
+      "tokens": "c5eecb6c0d25eef482d4dd2e60b00b03fc17d8cea1ad0dc25ba8e09f734147bd"
+    },
+    "descriptor": "3e14332250f95cbb3b070018daf641ee744aed21e8a63df01f5beec577ee577b",
+    "completed": 1798588880.6595442
+  },
+  "first_live": "lock 84b184596feb272abb5c5eee3cf386ed0637993f9681a0026e5ac5b3bed320c5 pid 16661 t 1798588890.966541 boot bec5e358-2785-442d-a73b-4cb826a93afc\ntmux 16571 0 python\nPID    PPID PSR  NI STAT     ELAPSED   RSS %CPU COMMAND\n  16571   16569  11   0 Ss+        11:03 22564  0.0 python\n  16641   16571  13   0 S+         11:03 22696  0.0 python\n  16661   16641   3  15 RNl+       11:03 2539960 99.7 python\nlocks [(16571, ['3', '4']), (16641, ['3', '4']), (16661, ['3', '4'])]\n['16571  FLOCK WRITE ~/Working/LibEvoke/L2/gpu0.lock', '16571  FLOCK WRITE ~/Working/LibEvoke/L3/supply.lock']\ngpu 16661, 2270 MiB 21852 MiB, 98 %, 50.28\nflags ['lock.json', 'te3302.log']\n['Replayed 1556480 prior 980 support_drift 47 amplitude_drift 119', 'Prefix verified 760 CPU wall 593.42', 'Verified 1558528 prior 980 elapsed 57.87 bytes 1203177854 peak_cuda 1800921088']\nnew 1\nceph-osd@8 failed\nmd0 degraded 0 sync_action idle",
+  "tracking_notes": "No terminal observed. No follow-on dispatch. Original worker remains independently supervised.",
+  "type": "in_progress_no_admission"
+}

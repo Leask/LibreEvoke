@@ -1,0 +1,153 @@
+{
+  "phase": "L3.7a replay witness",
+  "utc": "2026-12-29T11:09:06.925Z",
+  "scope": "Synthetic only. No real FIT swaps, new models or evaluation data.",
+  "source": {
+    "sha256": "e9fd47fb6cad9ccf6333eb9883a9da4e918929810bf1223e891e843266673907",
+    "files": {
+      "l3-2-policy.json": "573c976ab980f662ef40a9cdc120d9a423f361fb8cf91527a431d875136fc870",
+      "l3-7-priority.json": "aaa6bcd8f95e401f8942d40a6b4326f3fbe192d1b9a0822411424e661bd2204c",
+      "l3-7-priority.md": "3b1a94972e053b1c6ca49cb07cd61c508562b7be1404b437ec4c2a653b322fce",
+      "l3_priority_witness.py": "8cf91716374cef2e84241abd99cc5945aaa2be04aeae4f71f4c0dbf267acc59d",
+      "l3_train_audit.py": "c13e399673cde29a426ef214dd71a27348e9becd3cf1641666db8b983a4bf6d1",
+      "l3_train_policy.py": "f17066bc96f0a46f77e3d68dd0d79720e20d94799257210fcc0e20531cc7fecc",
+      "l3_train_priority.py": "9aa2474ae21882047d86f25c31b3f3ac9f2991871f4943009ba150821ffe4373",
+      "l3_train_shells.py": "782edb6d641b63150392a2bbc99f80a00cc286dcd55f9b30f97d386836e88be4",
+      "test_l3_priority_witness.py": "98dd7487a2804865d806ed4a6952a306f7a32fabf27087cdb8371b5da8dbbe4a",
+      "test_l3_train_policy.py": "c1372c09c92e68de27e3fddcea27f476e3da9f9787c2ca1b540a87c8f447dde8",
+      "test_l3_train_priority.py": "241fa8a8a9493680b8911dace95fdaf28c23f7557f44febdbbea26c2314e72b9"
+    }
+  },
+  "prior_synthetic_result_equal": true,
+  "synthetic_run": {
+    "check": {
+      "decision": "test",
+      "decision_sha256": [
+        "dd4a2e203e7aa0cf7befc41abf3255555992a0216b17a7eb65e943f9f3e9ff96",
+        "19302ee5b0479335813513282c3adb712f614c233413274ab303d189c179274c",
+        "c020d4bb7b8ec60b2c260264fd1521ab7266bd8409782dfcc12d18a01f7f91e1"
+      ],
+      "excess_denominator": 4032,
+      "excess_numerator": 2352398,
+      "near_outer_fit_votes": [
+        0,
+        0,
+        0
+      ],
+      "original": {
+        "decision": "test",
+        "excess": 583.4320436507936,
+        "fixed": [
+          [
+            85,
+            103
+          ],
+          [
+            109,
+            117
+          ]
+        ],
+        "pilot": 8,
+        "replay_sha256": "24d09d937f5fae0655cab1c08f8d764995e0fd4a3e4482d2d9fc7eee61643aa3",
+        "seeds": [
+          31011,
+          31013,
+          31019
+        ],
+        "shared": 83,
+        "swaps_per_query": 2016,
+        "totals": [
+          {
+            "any_net": 141,
+            "best_net": 193,
+            "best_safe": 193,
+            "damage_rescue": 53,
+            "gains": 20078,
+            "inert": 180137,
+            "losses": 24454,
+            "near_nonzero": 0,
+            "profitable_unsafe": 8,
+            "safe": 141,
+            "safe_swaps": 19948,
+            "student_damage": 57,
+            "uncertain": 0,
+            "uniform": -1.9126984126984126
+          },
+          {
+            "any_net": 151,
+            "best_net": 195,
+            "best_safe": 195,
+            "damage_rescue": 60,
+            "gains": 24210,
+            "inert": 180476,
+            "losses": 18674,
+            "near_nonzero": 0,
+            "profitable_unsafe": 11,
+            "safe": 151,
+            "safe_swaps": 24147,
+            "student_damage": 62,
+            "uncertain": 0,
+            "uniform": 2.7385912698412698
+          },
+          {
+            "any_net": 150,
+            "best_net": 200,
+            "best_safe": 198,
+            "damage_rescue": 63,
+            "gains": 24550,
+            "inert": 180040,
+            "losses": 21879,
+            "near_nonzero": 0,
+            "profitable_unsafe": 14,
+            "safe": 150,
+            "safe_swaps": 24392,
+            "student_damage": 68,
+            "uncertain": 0,
+            "uniform": 1.742063492063492
+          }
+        ]
+      }
+    },
+    "example": {
+      "budget_mass": 16,
+      "fine_gap": -0.625,
+      "max_gain": [
+        0.75,
+        0.5
+      ],
+      "safe_swaps": [
+        16,
+        0
+      ],
+      "uncertain": [
+        0,
+        0
+      ]
+    },
+    "synthetic": true
+  },
+  "regression": {
+    "focused_passed": 25,
+    "total": 524,
+    "passed": 523,
+    "skipped": [
+      "test_l3_passage.test_fresh_meter_excludes_large_parent (Linux only)"
+    ]
+  },
+  "rio_snapshot": {
+    "run": "te3301",
+    "sidecars_verified": 99,
+    "now": 1798542546.925066,
+    "count": 204800,
+    "postings": 39278856,
+    "reused": 1,
+    "fresh": 204782,
+    "checksum": "20de7d691df937083a0a10b0788724d9b304e5292aa1442602f3449bd6a6a4d6",
+    "last_time": 1798542502.7472243,
+    "eta_hours": [
+      19.271343763363138,
+      19.5885079283928
+    ],
+    "status": "running; not a completion receipt"
+  }
+}

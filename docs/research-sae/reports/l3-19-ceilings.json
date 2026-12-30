@@ -1,0 +1,126 @@
+{
+  "stage": "L3.19",
+  "utc": "2026-12-29",
+  "head": "9c5c5c0c87a77026dbad20a291a0323d686fefe9",
+  "scope": "generated only; no T2, deployment, real heads or experiment authorization",
+  "platform": "Ann macOS, Python 3.12, single numerical thread",
+  "sources": {
+    "docs/research-sae/reports/designs/l3-19-ceilings.md": "bcf51e54eb7d9eb462b51431e659468c3501d8696a5b3eab68ec1f5647327e06",
+    "scripts/l3_ceilings.py": "3c4a1a47ebca63fd25f078d7163a1fca76a76321402b799446495844249abdcf",
+    "tests/test_l3_ceilings.py": "9f27a5cbdc135b0c4b4416178d1db5cb88d2cc5ef2d55619eb40e650efde5dc0",
+    "scripts/l3_graded.py": "5a83dcd606ec1aee9610532300b17676f3c252bc33f3f20f1d748b1cd693f5f1",
+    "scripts/l3_train_dry.py": "d2b028e6e3c66574fbaea36a61e680dd8b077e360d49dfc9b690ef9f6ba1eec8",
+    "scripts/l3_train_readout.py": "3fd72f9c26dd162fc358e95458c960d755fc5fcc2ea07a99cdf9ba85edfa80bf",
+    "scripts/l3_stream.py": "bb3d097adf6458b5554c2f5f768186d2bd39792b5325573d1bf69e43e1f3f2dd",
+    "scripts/l3_supply.py": "c33213fce6ccb33f37da29d16c4fa155d85c6f54d8907974b295b35410c09e8b",
+    "scripts/l3_lex_score.py": "cb32159b9728fc495a0a6e9d1089c32c9f6bbfd8e8f7f70669bd8e1b08c46617",
+    "tests/test_l3_lex_score.py": "896f3909f3c7715d26cdaa119f0e45148c515658ba2b2f7b341a8b586d796660",
+    "tests/test_l3_stream.py": "8c5f353e6e6510f04e7a719387d82e11e5f21bf6823c9dd00780a67ee03b9ab9"
+  },
+  "tests": {
+    "command": "python -B -m unittest discover -s tests -p 'test_l3*.py'",
+    "passed": 838,
+    "skipped": 5,
+    "total": 843,
+    "seconds": 208.098,
+    "first_fixture": "Rejected unequal semantic visits 1 vs 2. Replaced (1,0) by (.875,.125); unchanged checks passed."
+  },
+  "command": "PYTHONPATH=scripts:tests python -B -m test_l3_ceilings",
+  "units": "seconds; peak RSS bytes",
+  "repeat_agreement": true,
+  "counterexample": {
+    "blocked": {
+      "band": {
+        "ndcg10": 0,
+        "recall100": 0
+      },
+      "mass": {
+        "ndcg10": 0,
+        "recall100": 0
+      },
+      "scale": {
+        "ndcg10": 1,
+        "recall100": 1
+      },
+      "support": {
+        "ndcg10": 1,
+        "recall100": 1
+      }
+    },
+    "changed": {
+      "ndcg10": 1,
+      "recall100": 1
+    },
+    "free": {
+      "band": {
+        "ndcg10": 1,
+        "recall100": 1
+      },
+      "mass": {
+        "ndcg10": 1,
+        "recall100": 1
+      },
+      "scale": {
+        "ndcg10": 1,
+        "recall100": 1
+      },
+      "support": {
+        "ndcg10": 1,
+        "recall100": 1
+      }
+    },
+    "frozen": "d41ea74510881e47398e8b4b0c029cd1e88a0ae00b3d3197e16b727722b1b41b",
+    "unchanged": {
+      "ndcg10": 0,
+      "recall100": 0
+    }
+  },
+  "geometry": {
+    "arms": 45,
+    "caps": {
+      "band": {
+        "ndcg10": 0.7018430671357336,
+        "recall100": 0.75
+      },
+      "mass": {
+        "ndcg10": 0.7592880361721297,
+        "recall100": 0.75
+      },
+      "scale": {
+        "ndcg10": 0.7592880361721297,
+        "recall100": 0.75
+      },
+      "support": {
+        "ndcg10": 0.7592880361721297,
+        "recall100": 0.75
+      }
+    },
+    "frozen": {
+      "ndcg10": 0,
+      "recall100": 0
+    },
+    "hash": "14b25b8f63d94284b22d333aabf3a3696591970d66408fa3701754ab297728f8",
+    "positions": 2303643,
+    "seed": 34011,
+    "visits": [
+      1703168,
+      1371037
+    ]
+  },
+  "numpy": "2.5.2",
+  "synthetic": true,
+  "resources": [
+    {
+      "peak": 333561856,
+      "plain": 1.316949082989595,
+      "total": 3.031525457990938,
+      "wrapped": 1.4127547920070356
+    },
+    {
+      "peak": 330432512,
+      "plain": 1.3213687079987722,
+      "total": 3.0336848750011995,
+      "wrapped": 1.4101734579890035
+    }
+  ]
+}

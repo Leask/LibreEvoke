@@ -1,0 +1,184 @@
+{
+  "stage": "L3.11b",
+  "date_utc": "2026-12-29",
+  "base": "9c5c5c0c87a77026dbad20a291a0323d686fefe9",
+  "study": "finite shared response diagnostic, synthetic inputs only",
+  "source_sha256": {
+    "l3-11-response.md": "bd94113d1efe5f004eb71290ba39dc46f690040822fe7aca32a85313b7fb58f7",
+    "l3-4-order.md": "634f774d95c3feeb91ac68164b3c83f6ff23f348b48b7ab7f3722e760884ad9d",
+    "l3_query_order.py": "40d5c4b2d60f76d9c3a3c9dcfcff23c6ee9486e3242fa4074cea6374c9c0e454",
+    "l3_train_heads.py": "ed5300852ab269b6de583c9d7fe293a7a0264ecc4a8f2a4c50c1cadd7e853df2",
+    "l3_train_readout.py": "3fd72f9c26dd162fc358e95458c960d755fc5fcc2ea07a99cdf9ba85edfa80bf",
+    "l3_train_response.py": "8484eb1c35a9df06e2f10190954468440719b357f7895d2688bc0a00ad58c140",
+    "l3_train_spectrum.py": "5f57eeff4cc9bbc2d2cf8bfb16caa06fba18f54f98a12b4f42a489d174f0d460",
+    "test_l3_train_response.py": "3b69d2c7a5dd2933a519eb98479f86798ed1e09e763a9486156e359c580d9405"
+  },
+  "replay": "PYTHONPATH=scripts:tests python -B tests/test_l3_train_response.py -v",
+  "parameters": {
+    "radius": 0.25,
+    "target_tolerance": 1e-10,
+    "temperature": 0.04434809967191162,
+    "grid_denominator": 8,
+    "steps": [
+      0.25,
+      1,
+      4,
+      16
+    ],
+    "oracle_seed": 31123,
+    "rotation_seed": 31122,
+    "projection_seed": 31121
+  },
+  "synthetic": {
+    "cases": {
+      "alternative": {
+        "budget": 0.1,
+        "dual": {
+          "p": 0,
+          "target": 0,
+          "upper": 0.10000000000001279
+        },
+        "lower_slack": 0.09999999999993998,
+        "outward": 0.1,
+        "primal": {
+          "error": 0.19999999999994317,
+          "keep": 0.0999999999999858,
+          "p": 0,
+          "radius": 0.24999999999997158,
+          "scale": 1,
+          "size": 0.0999999999999858
+        },
+        "status": "witness",
+        "target": [
+          0.1,
+          0
+        ],
+        "upper_slack": 0.10000000000001279
+      },
+      "blocked": {
+        "budget": 0.1,
+        "dual": {
+          "p": 1,
+          "target": 0.1,
+          "upper": 5.826450433232821e-14
+        },
+        "lower_slack": -0.1,
+        "outward": 0.1,
+        "primal": {
+          "error": 0,
+          "keep": 0,
+          "size": 0
+        },
+        "status": "blocked",
+        "target": [
+          0.1,
+          0
+        ],
+        "upper_slack": -0.09999999999994175
+      },
+      "joint": {
+        "budget": 0.1,
+        "dual": {
+          "p": 0.375,
+          "target": 0.037500000000000006,
+          "upper": 0.012500000000024818
+        },
+        "lower_slack": -0.036754446796673015,
+        "outward": 0.1,
+        "primal": {
+          "error": 0.06324555320333017,
+          "keep": -0.031622776601679295,
+          "p": 0.375,
+          "radius": 0.24999999999997158,
+          "scale": 1,
+          "size": 0.031622776601679295
+        },
+        "status": "blocked",
+        "target": [
+          0.1,
+          0
+        ],
+        "upper_slack": -0.024999999999975188
+      },
+      "miss": {
+        "budget": 0.1,
+        "dual": {
+          "p": 0.375,
+          "target": 0.037500000000000006,
+          "upper": 0.04670385423071682
+        },
+        "lower_slack": -0.02086959677823974,
+        "primal": {
+          "error": 0.13189585163841905,
+          "keep": -0.02086959677823761,
+          "p": 0.375,
+          "radius": 0.24999999999995737,
+          "scale": 1,
+          "size": 0.07797524846269942
+        },
+        "status": "unresolved",
+        "target": [
+          0.1,
+          0
+        ],
+        "upper_slack": 0.009203854230716811
+      },
+      "no_change": {
+        "budget": 0.1,
+        "outward": -0.1,
+        "status": "no_positive_target",
+        "target": [
+          -0.1,
+          0
+        ]
+      },
+      "unguarded": {
+        "budget": 0.1,
+        "dual": {
+          "p": 0,
+          "target": 0,
+          "upper": 0
+        },
+        "lower_slack": 0,
+        "outward": 0.1,
+        "primal": {
+          "error": 0.17888543819992933,
+          "keep": 0,
+          "p": 0.125,
+          "radius": 0.24999999999997158,
+          "scale": 1,
+          "size": 0.08944271909997888
+        },
+        "status": "witness",
+        "target": [
+          0.1,
+          0
+        ],
+        "upper_slack": 0
+      }
+    },
+    "crosscheck": {
+      "impossible": {
+        "blocked": 192,
+        "unresolved": 5
+      },
+      "possible": {
+        "unresolved": 2,
+        "witness": 57
+      }
+    }
+  },
+  "regression": {
+    "count": 10,
+    "seconds": 0.529,
+    "first_failures": [
+      "opposite scores vs reconstructed sign",
+      "rotated near miss incorrectly called feasible"
+    ],
+    "intermediate_failure": "negative preservation example missed by pre-scaling contraction",
+    "revised_crosscheck_same_as_first": true
+  },
+  "actual_arms_loaded": 0,
+  "live_admission": false,
+  "trained": false
+}

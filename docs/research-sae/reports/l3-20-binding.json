@@ -1,0 +1,1633 @@
+{
+  "study": "L3.20",
+  "utc": "2026-12-29",
+  "claim": "Authored English directional catalogs only. Not a confirmation set.",
+  "source": {
+    "docs/research-sae/reports/designs/l3-20-binding.md": "6f791a36d0a6d3e17ab92553c4dff9f0149775edac20f75f759a88eb4aba91d2",
+    "scripts/l3_binding.py": "6ef7db228bc9abaee2b8327c68a34d6c68e8b5ec86f516bc82ab1c6d9cb2430b",
+    "scripts/l3_binding_run.py": "1393a98cb8811ef0bd3fa1150efdd1f2a776462217e0ecacc9763a78704a4a81",
+    "tests/test_l3_binding.py": "a1e64c2d6833c9abdc768e2089ce513c3de3f5193dc1f8a6511b71f37ea80751",
+    "scripts/l3_query_origin.py": "191ff89e66a93a1a5d105e300ca8dedd186f99a32d8a4ba794b190ffa15132dc",
+    "scripts/l3_visibility.py": "0393167dd06cf49a085a55b230ae0e569e472b3f6cdd47d11c45f2d3be5192db",
+    "scripts/l3_train_features.py": "308a02f5c0052114ffa6d7d58e4708f5996502c771f1604ba94e7678ac7bb32f",
+    "scripts/l3_lex_score.py": "cb32159b9728fc495a0a6e9d1089c32c9f6bbfd8e8f7f70669bd8e1b08c46617",
+    "scripts/l3_lex_cache.py": "d0984a1b86118005375820d1c7ace8253c5f042cf17ade2d284cb6a17f3be54e",
+    "scripts/l3_train_heads.py": "ed5300852ab269b6de583c9d7fe293a7a0264ecc4a8f2a4c50c1cadd7e853df2",
+    "scripts/l3_coupled_probe.py": "637822f8df914f6155b90d33ee97a91598c6d32f7d54a306dacbc85964ef6a5f",
+    "scripts/l3_supply.py": "c33213fce6ccb33f37da29d16c4fa155d85c6f54d8907974b295b35410c09e8b"
+  },
+  "prior_tests_sha256": "c1d1445058af02fb9a2be1e82392015a6e9bb9dabf63c2a6c6afd937b82737cb",
+  "tracking": "Offline, ClearML debug.ping HTTP 000, curl exit 28",
+  "environment": {
+    "device": "CPU Darwin",
+    "threads": 1,
+    "hub_offline": true,
+    "model_load": "SlideOnModel class override warning; no missing/unexpected loading keys; pinned safetensors and source."
+  },
+  "first_attempt": {
+    "entry": "db0ea0cbe5d9fe858ffdab10efa30790f1bd1bb00a898fd51c5b0846bd40e12c",
+    "exit": 1,
+    "reason": "Token count: padding leaked through tokenizer witness; reproduced on pilot documents at batch starts 8,24,32,48,56. Reset and checked IDs each batch before scoring."
+  },
+  "pilot": {
+    "n": 4,
+    "time_s": 8.541453958998318,
+    "peak_bytes": 1651671040,
+    "trace": {
+      "document": {
+        "complete": "f085c8cf4016889f89bc0a5ac7343f4c54b7d95c2d3c10f73c87fdb2fe03196f",
+        "inputs": "317c9fdc1c17bb35ab3f5cf498ecc6c74f5a3afc72d0d232d4351146b8966c39",
+        "pilot": "f085c8cf4016889f89bc0a5ac7343f4c54b7d95c2d3c10f73c87fdb2fe03196f"
+      },
+      "query": {
+        "complete": "d94387c0ac158a56628ae1bd9e085ea0dafcf80e7edd36505e9fa71391cfdc3f",
+        "inputs": "fe11480452fa0e5672411f264ea3368e1dba4cca615536a5b4b49a139a658187",
+        "pilot": "d94387c0ac158a56628ae1bd9e085ea0dafcf80e7edd36505e9fa71391cfdc3f"
+      }
+    }
+  },
+  "unit": {
+    "modules": [
+      "test_l3_binding",
+      "test_l3_query_origin",
+      "test_l3_competing",
+      "test_l3_coupled",
+      "test_l3_train_features",
+      "test_l3_lex_score",
+      "test_l3_train_readout",
+      "test_l3_ceilings",
+      "test_l3_visibility",
+      "test_l3_lex_score_gradient"
+    ],
+    "tests": 77,
+    "skips": 0,
+    "exit": 0
+  },
+  "runs": [
+    {
+      "elapsed_s": 35.90971650001302,
+      "peak_bytes": 1995669504
+    },
+    {
+      "elapsed_s": 33.119905583007494,
+      "peak_bytes": 2136719360,
+      "independent": "72 matrices, 1254528 exact semantic cells, 26206156 visited postings",
+      "replay_main": [
+        "import json",
+        "import sys",
+        "from pathlib import Path",
+        "import numpy as np",
+        "import l3_binding as b",
+        "from l3_binding_run import main",
+        "from l3_supply import require",
+        "",
+        "original=b.check_pairs",
+        "totals=[0,0,0]",
+        "def check(q, d, sem):",
+        "    original(q,d,sem)",
+        "    # Rebuild each atom's list from row-ordered document codes.",
+        "    inverted={}",
+        "    for j in range(d.shape[0]):",
+        "        lo,hi=d.indptr[j:j+2]",
+        "        for t,w in zip(d.indices[lo:hi],d.data[lo:hi],strict=True):",
+        "            inverted.setdefault(t, []).append((j,w))",
+        "    ref=np.zeros_like(sem)",
+        "    for i in range(q.shape[0]):",
+        "        lo,hi=q.indptr[i:i+2]",
+        "        for t,w in zip(q.indices[lo:hi],q.data[lo:hi],strict=True):",
+        "            hits=inverted.get(t, ())",
+        "            totals[2]+=len(hits)",
+        "            for j,z in hits:",
+        "                ref[i,j]+=w*z",
+        "    require(np.array_equal(ref,sem),'Inverted scores')",
+        "    totals[0]+=1",
+        "    totals[1]+=ref.size",
+        "",
+        "b.check_pairs=check",
+        "obj=main(Path(sys.argv[1]), Path(sys.argv[2]),12)",
+        "expected=sum(t[k]['semantic_visits'] for r in obj['results'].values()",
+        "             for t in r['scores'].values() for k in b.ARMS)",
+        "require(totals==[72,72*132*132,expected],'Inverted volume')",
+        "print('independent',totals)",
+        "print(json.dumps(obj,sort_keys=True,allow_nan=False))"
+      ]
+    }
+  ],
+  "replay_equal": true,
+  "probe_legend": "Per role matrices: learned, swapped. Rows true, columns predicted. Neutral / source / destination.",
+  "totals": {
+    "annotated": {
+      "both": 792,
+      "opposite": 396,
+      "top1": 1584,
+      "mean_visits": 2714.9494949494947,
+      "maxp95": 3718,
+      "q_nnz": 50688,
+      "d_nnz": 152064,
+      "semantic_visits": 4195936,
+      "interaction": 792,
+      "document_keys": 6348
+    },
+    "bm25": {
+      "both": 0,
+      "opposite": 0,
+      "top1": 0,
+      "mean_visits": 66,
+      "maxp95": 176,
+      "interaction": 0
+    },
+    "inverted": {
+      "both": 107,
+      "opposite": 57,
+      "top1": 333,
+      "mean_visits": 2612.255050505051,
+      "maxp95": 3940,
+      "q_nnz": 50688,
+      "d_nnz": 152064,
+      "semantic_visits": 4033268,
+      "interaction": 273,
+      "document_keys": 5632
+    },
+    "learned": {
+      "both": 415,
+      "opposite": 214,
+      "top1": 854,
+      "mean_visits": 2718.6098484848485,
+      "maxp95": 3973,
+      "q_nnz": 50688,
+      "d_nnz": 152064,
+      "semantic_visits": 4201734,
+      "interaction": 547,
+      "document_keys": 5632
+    },
+    "original": {
+      "both": 274,
+      "opposite": 115,
+      "top1": 1042,
+      "mean_visits": 3252.5050505050513,
+      "maxp95": 4459,
+      "q_nnz": 50688,
+      "d_nnz": 152064,
+      "semantic_visits": 5047424,
+      "interaction": 619,
+      "document_keys": 4213
+    },
+    "position": {
+      "both": 396,
+      "opposite": 0,
+      "top1": 792,
+      "mean_visits": 2704.810606060606,
+      "maxp95": 3718,
+      "q_nnz": 50688,
+      "d_nnz": 152064,
+      "semantic_visits": 4179876,
+      "interaction": 396,
+      "document_keys": 6348
+    },
+    "swapped": {
+      "both": 284,
+      "opposite": 124,
+      "top1": 910,
+      "mean_visits": 2937.1603535353534,
+      "maxp95": 4212,
+      "q_nnz": 50688,
+      "d_nnz": 152064,
+      "semantic_visits": 4547918,
+      "interaction": 549,
+      "document_keys": 4945
+    }
+  },
+  "posthoc_learned_nonmirror_lower": {
+    "file": {
+      "10": 28,
+      "11": 0,
+      "00": 33,
+      "01": 0
+    },
+    "language": {
+      "10": 9,
+      "11": 18,
+      "00": 9,
+      "01": 23
+    },
+    "parcel": {
+      "10": 0,
+      "11": 0,
+      "00": 0,
+      "01": 0
+    }
+  },
+  "full": {
+    "alpha": 0.004739119311605699,
+    "gate": {
+      "aided_check": true,
+      "domains": {
+        "file": {
+          "assisted": true,
+          "lift": false,
+          "opposite": {
+            "annotated": 132,
+            "inverted": 31,
+            "learned": 71,
+            "original": 64,
+            "position": 0,
+            "swapped": 59
+          },
+          "retained": false,
+          "top1": {
+            "annotated": 528,
+            "inverted": 120,
+            "learned": 223,
+            "original": 400,
+            "position": 264,
+            "swapped": 330
+          }
+        },
+        "language": {
+          "assisted": true,
+          "lift": true,
+          "opposite": {
+            "annotated": 132,
+            "inverted": 6,
+            "learned": 111,
+            "original": 43,
+            "position": 0,
+            "swapped": 47
+          },
+          "retained": true,
+          "top1": {
+            "annotated": 528,
+            "inverted": 25,
+            "learned": 383,
+            "original": 370,
+            "position": 264,
+            "swapped": 355
+          }
+        },
+        "parcel": {
+          "assisted": true,
+          "lift": true,
+          "opposite": {
+            "annotated": 132,
+            "inverted": 20,
+            "learned": 32,
+            "original": 8,
+            "position": 0,
+            "swapped": 18
+          },
+          "retained": false,
+          "top1": {
+            "annotated": 528,
+            "inverted": 188,
+            "learned": 248,
+            "original": 272,
+            "position": 264,
+            "swapped": 225
+          }
+        }
+      },
+      "next_check": false,
+      "opposite_pairs": 132,
+      "top1_trials": 528
+    },
+    "results": {
+      "file": {
+        "confusion": {
+          "document": [
+            [
+              [
+                2640,
+                0,
+                0
+              ],
+              [
+                235,
+                72,
+                23
+              ],
+              [
+                259,
+                16,
+                55
+              ]
+            ],
+            [
+              [
+                2640,
+                0,
+                0
+              ],
+              [
+                268,
+                48,
+                14
+              ],
+              [
+                288,
+                41,
+                1
+              ]
+            ]
+          ],
+          "query": [
+            [
+              [
+                2374,
+                2,
+                0
+              ],
+              [
+                60,
+                269,
+                1
+              ],
+              [
+                151,
+                0,
+                179
+              ]
+            ],
+            [
+              [
+                2376,
+                0,
+                0
+              ],
+              [
+                202,
+                74,
+                54
+              ],
+              [
+                272,
+                58,
+                0
+              ]
+            ]
+          ]
+        },
+        "heads": [
+          "24ec6a19b6147b36c9d06f234fe748cd73361d138a605224e6fe9b4fa4dba527",
+          "472c80f90be358841833afdfab02832f335ca1633ca60c0f057eff5e79217c45"
+        ],
+        "scores": {
+          "10": {
+            "annotated": {
+              "both": 66,
+              "d_nnz": 25344,
+              "document_keys": 1224,
+              "interaction": 66,
+              "mean_visits": 3086.1439393939395,
+              "p95_visits": 3582,
+              "q_nnz": 8448,
+              "scores": "b7fb84618a10eae12e1e427227d9e1fb24860d037ba78fc2734297e3394ff958",
+              "semantic_visits": 401563,
+              "tied": 0,
+              "top1": 132
+            },
+            "bm25": {
+              "both": 0,
+              "interaction": 0,
+              "mean_visits": 44,
+              "p95_visits": 44,
+              "scores": "de31a4ef075a3365528cb4b6dd281a1c00339cfec22adacd35b05e6261c95679",
+              "tied": 132,
+              "top1": 0
+            },
+            "inverted": {
+              "both": 12,
+              "d_nnz": 25344,
+              "document_keys": 1145,
+              "interaction": 16,
+              "mean_visits": 3166.560606060606,
+              "p95_visits": 3772,
+              "q_nnz": 8448,
+              "scores": "be27702b28bd02cccf6e0dba4cd9923c9f90c43968d2790eb475ca268fd8e5a8",
+              "semantic_visits": 412178,
+              "tied": 0,
+              "top1": 30
+            },
+            "learned": {
+              "both": 59,
+              "d_nnz": 25344,
+              "document_keys": 1145,
+              "interaction": 66,
+              "mean_visits": 3187.439393939394,
+              "p95_visits": 3807,
+              "q_nnz": 8448,
+              "scores": "cec7aa3270a7c00105b40861eb1b43a861d5eec573729bc3376600080301f382",
+              "semantic_visits": 414934,
+              "tied": 0,
+              "top1": 90
+            },
+            "original": {
+              "both": 54,
+              "d_nnz": 25344,
+              "document_keys": 799,
+              "interaction": 66,
+              "mean_visits": 3879.25,
+              "p95_visits": 4383,
+              "q_nnz": 8448,
+              "scores": "216cd182fe05317ff2f9c66527643659d7da20eef4d57fdf289a9e3f2f160706",
+              "semantic_visits": 506253,
+              "tied": 0,
+              "top1": 120
+            },
+            "position": {
+              "both": 0,
+              "d_nnz": 25344,
+              "document_keys": 1224,
+              "interaction": 0,
+              "mean_visits": 3049.4545454545455,
+              "p95_visits": 3514,
+              "q_nnz": 8448,
+              "scores": "8657c17c3d730fc702cbf0c9450cb7e4e92874742dd1c8c531488b410338c235",
+              "semantic_visits": 396720,
+              "tied": 0,
+              "top1": 0
+            },
+            "swapped": {
+              "both": 49,
+              "d_nnz": 25344,
+              "document_keys": 940,
+              "interaction": 62,
+              "mean_visits": 3551.310606060606,
+              "p95_visits": 4212,
+              "q_nnz": 8448,
+              "scores": "6155bce51570da15bb109354b87cf4bf86d4145a4d385d57bea25143ff849a46",
+              "semantic_visits": 462965,
+              "tied": 0,
+              "top1": 100
+            }
+          },
+          "11": {
+            "annotated": {
+              "both": 66,
+              "d_nnz": 25344,
+              "document_keys": 1217,
+              "interaction": 66,
+              "mean_visits": 3021.787878787879,
+              "p95_visits": 3468,
+              "q_nnz": 8448,
+              "scores": "bf56e8459a1ff34695adab2c8d847693c073e834d4feb0b7b18d658416318540",
+              "semantic_visits": 393068,
+              "tied": 0,
+              "top1": 132
+            },
+            "bm25": {
+              "both": 0,
+              "interaction": 0,
+              "mean_visits": 44,
+              "p95_visits": 44,
+              "scores": "de31a4ef075a3365528cb4b6dd281a1c00339cfec22adacd35b05e6261c95679",
+              "tied": 132,
+              "top1": 0
+            },
+            "inverted": {
+              "both": 16,
+              "d_nnz": 25344,
+              "document_keys": 993,
+              "interaction": 26,
+              "mean_visits": 3098.492424242424,
+              "p95_visits": 3747,
+              "q_nnz": 8448,
+              "scores": "90bee4e53186e34fce0f452c9a4c4e74e6c4b3e3cf4f82d0833d7835063a88d4",
+              "semantic_visits": 403193,
+              "tied": 0,
+              "top1": 35
+            },
+            "learned": {
+              "both": 7,
+              "d_nnz": 25344,
+              "document_keys": 993,
+              "interaction": 20,
+              "mean_visits": 3100.9242424242425,
+              "p95_visits": 3742,
+              "q_nnz": 8448,
+              "scores": "df28cd7b9933abfb3ee79204fd047a0bf90d03ddbb95350f403fd3f23bd8fba8",
+              "semantic_visits": 403514,
+              "tied": 0,
+              "top1": 23
+            },
+            "original": {
+              "both": 22,
+              "d_nnz": 25344,
+              "document_keys": 781,
+              "interaction": 46,
+              "mean_visits": 3818.219696969697,
+              "p95_visits": 4340,
+              "q_nnz": 8448,
+              "scores": "6f086b7c700f94dda652c5242a97f2fb7c66ce814fd1c31a20b61b3f0bd02904",
+              "semantic_visits": 498197,
+              "tied": 0,
+              "top1": 84
+            },
+            "position": {
+              "both": 66,
+              "d_nnz": 25344,
+              "document_keys": 1217,
+              "interaction": 66,
+              "mean_visits": 3021.787878787879,
+              "p95_visits": 3468,
+              "q_nnz": 8448,
+              "scores": "bf56e8459a1ff34695adab2c8d847693c073e834d4feb0b7b18d658416318540",
+              "semantic_visits": 393068,
+              "tied": 0,
+              "top1": 132
+            },
+            "swapped": {
+              "both": 17,
+              "d_nnz": 25344,
+              "document_keys": 879,
+              "interaction": 40,
+              "mean_visits": 3510.310606060606,
+              "p95_visits": 4193,
+              "q_nnz": 8448,
+              "scores": "13411f99006c0d8a789c30a8bde48f82632a7625954ce653eaa0c7b6d586c59d",
+              "semantic_visits": 457553,
+              "tied": 0,
+              "top1": 69
+            }
+          },
+          "00": {
+            "annotated": {
+              "both": 66,
+              "d_nnz": 25344,
+              "document_keys": 1224,
+              "interaction": 66,
+              "mean_visits": 3137.1060606060605,
+              "p95_visits": 3718,
+              "q_nnz": 8448,
+              "scores": "b091a5973f8524b0759acb9386fc756e6967abdaa562a2b420c14f952f068056",
+              "semantic_visits": 408290,
+              "tied": 0,
+              "top1": 132
+            },
+            "bm25": {
+              "both": 0,
+              "interaction": 0,
+              "mean_visits": 44,
+              "p95_visits": 44,
+              "scores": "de31a4ef075a3365528cb4b6dd281a1c00339cfec22adacd35b05e6261c95679",
+              "tied": 132,
+              "top1": 0
+            },
+            "inverted": {
+              "both": 9,
+              "d_nnz": 25344,
+              "document_keys": 1145,
+              "interaction": 15,
+              "mean_visits": 3160.8636363636365,
+              "p95_visits": 3940,
+              "q_nnz": 8448,
+              "scores": "02a7ae9e35824dc1e41cb631bda9038dbf2e531776e8b10bc7a34429528f0da5",
+              "semantic_visits": 411426,
+              "tied": 0,
+              "top1": 22
+            },
+            "learned": {
+              "both": 59,
+              "d_nnz": 25344,
+              "document_keys": 1145,
+              "interaction": 66,
+              "mean_visits": 3180.462121212121,
+              "p95_visits": 3973,
+              "q_nnz": 8448,
+              "scores": "fcd284bdbd34a918ef26c01a36c158cd013b433ac1e7e3796da83656f1d4d9d8",
+              "semantic_visits": 414013,
+              "tied": 0,
+              "top1": 85
+            },
+            "original": {
+              "both": 62,
+              "d_nnz": 25344,
+              "document_keys": 799,
+              "interaction": 66,
+              "mean_visits": 3909.0833333333335,
+              "p95_visits": 4459,
+              "q_nnz": 8448,
+              "scores": "a41b2cb9a657cabcd9886167ee4123e7253056e76af9591082d92b8fe64d5a27",
+              "semantic_visits": 510191,
+              "tied": 0,
+              "top1": 128
+            },
+            "position": {
+              "both": 66,
+              "d_nnz": 25344,
+              "document_keys": 1224,
+              "interaction": 66,
+              "mean_visits": 3137.1060606060605,
+              "p95_visits": 3718,
+              "q_nnz": 8448,
+              "scores": "b091a5973f8524b0759acb9386fc756e6967abdaa562a2b420c14f952f068056",
+              "semantic_visits": 408290,
+              "tied": 0,
+              "top1": 132
+            },
+            "swapped": {
+              "both": 57,
+              "d_nnz": 25344,
+              "document_keys": 940,
+              "interaction": 64,
+              "mean_visits": 3551.439393939394,
+              "p95_visits": 4207,
+              "q_nnz": 8448,
+              "scores": "c4227bc29a7e1bbb852b5949f408c5726643877fe8128d85d2261ed569690296",
+              "semantic_visits": 462982,
+              "tied": 0,
+              "top1": 111
+            }
+          },
+          "01": {
+            "annotated": {
+              "both": 66,
+              "d_nnz": 25344,
+              "document_keys": 1217,
+              "interaction": 66,
+              "mean_visits": 3091.4848484848485,
+              "p95_visits": 3622,
+              "q_nnz": 8448,
+              "scores": "305c86174acdad4bd7bc13f2879b48e84ec3966509f2e437d6450fff22b1c974",
+              "semantic_visits": 402268,
+              "tied": 0,
+              "top1": 132
+            },
+            "bm25": {
+              "both": 0,
+              "interaction": 0,
+              "mean_visits": 44,
+              "p95_visits": 44,
+              "scores": "de31a4ef075a3365528cb4b6dd281a1c00339cfec22adacd35b05e6261c95679",
+              "tied": 132,
+              "top1": 0
+            },
+            "inverted": {
+              "both": 19,
+              "d_nnz": 25344,
+              "document_keys": 993,
+              "interaction": 31,
+              "mean_visits": 3117.3636363636365,
+              "p95_visits": 3899,
+              "q_nnz": 8448,
+              "scores": "3f6b0177ce0583c635e2268781498565f88f199b651eddf44b334cce0ffaf351",
+              "semantic_visits": 405684,
+              "tied": 0,
+              "top1": 33
+            },
+            "learned": {
+              "both": 12,
+              "d_nnz": 25344,
+              "document_keys": 993,
+              "interaction": 24,
+              "mean_visits": 3117.0757575757575,
+              "p95_visits": 3885,
+              "q_nnz": 8448,
+              "scores": "b259ec697680f4a0c6a6283d03d0ecbd76fe1771c8aaf0c661571cddc6a542e6",
+              "semantic_visits": 405646,
+              "tied": 0,
+              "top1": 25
+            },
+            "original": {
+              "both": 10,
+              "d_nnz": 25344,
+              "document_keys": 781,
+              "interaction": 31,
+              "mean_visits": 3878.4469696969695,
+              "p95_visits": 4410,
+              "q_nnz": 8448,
+              "scores": "164966092b4d5b2fb26b1e1eb0a107d6a4467d743eccc484d351a2c3ea2cd623",
+              "semantic_visits": 506147,
+              "tied": 0,
+              "top1": 68
+            },
+            "position": {
+              "both": 0,
+              "d_nnz": 25344,
+              "document_keys": 1217,
+              "interaction": 0,
+              "mean_visits": 3086.9545454545455,
+              "p95_visits": 3633,
+              "q_nnz": 8448,
+              "scores": "7b147780a5e04591be125da33a828012ed2b581cc90f528eebd4028c5660b84f",
+              "semantic_visits": 401670,
+              "tied": 0,
+              "top1": 0
+            },
+            "swapped": {
+              "both": 10,
+              "d_nnz": 25344,
+              "document_keys": 879,
+              "interaction": 24,
+              "mean_visits": 3541.257575757576,
+              "p95_visits": 4188,
+              "q_nnz": 8448,
+              "scores": "d269ac577769331889db14237e77c8b30154ccac8dd9fdbda39553e780a8f198",
+              "semantic_visits": 461638,
+              "tied": 0,
+              "top1": 50
+            }
+          }
+        }
+      },
+      "language": {
+        "confusion": {
+          "document": [
+            [
+              [
+                2990,
+                41,
+                5
+              ],
+              [
+                0,
+                205,
+                59
+              ],
+              [
+                0,
+                38,
+                226
+              ]
+            ],
+            [
+              [
+                2990,
+                0,
+                46
+              ],
+              [
+                0,
+                0,
+                264
+              ],
+              [
+                0,
+                9,
+                255
+              ]
+            ]
+          ],
+          "query": [
+            [
+              [
+                2190,
+                2,
+                184
+              ],
+              [
+                0,
+                264,
+                0
+              ],
+              [
+                0,
+                0,
+                264
+              ]
+            ],
+            [
+              [
+                2333,
+                0,
+                43
+              ],
+              [
+                0,
+                0,
+                264
+              ],
+              [
+                0,
+                28,
+                236
+              ]
+            ]
+          ]
+        },
+        "heads": [
+          "3de8639a8ea743ce4949dd176e102a1743c1f5dd481e1550a98404c3b7399909",
+          "d50dfd78237425314f1415ae1de309ed2826917484c63b4bac4b6f0e3683f018"
+        ],
+        "scores": {
+          "10": {
+            "annotated": {
+              "both": 66,
+              "d_nnz": 25344,
+              "document_keys": 1091,
+              "interaction": 66,
+              "mean_visits": 2866.2045454545455,
+              "p95_visits": 3224,
+              "q_nnz": 8448,
+              "scores": "05411079f2258700a9c933e6e830a59a58af1a0ef5d9ddaea7ee0fa89def151f",
+              "semantic_visits": 355107,
+              "tied": 0,
+              "top1": 132
+            },
+            "bm25": {
+              "both": 0,
+              "interaction": 0,
+              "mean_visits": 176,
+              "p95_visits": 176,
+              "scores": "ea96fb158586bc8f4947661ad0567aaefa4d798aa70dd089469c3a2827e8d070",
+              "tied": 132,
+              "top1": 0
+            },
+            "inverted": {
+              "both": 0,
+              "d_nnz": 25344,
+              "document_keys": 1091,
+              "interaction": 0,
+              "mean_visits": 2625.992424242424,
+              "p95_visits": 3157,
+              "q_nnz": 8448,
+              "scores": "d5e25958e3f33c4cc0ffd9f6a23dc0ae68170ac8c2af3afe06a3129b38aef035",
+              "semantic_visits": 323399,
+              "tied": 0,
+              "top1": 0
+            },
+            "learned": {
+              "both": 66,
+              "d_nnz": 25344,
+              "document_keys": 1091,
+              "interaction": 66,
+              "mean_visits": 2682.871212121212,
+              "p95_visits": 3221,
+              "q_nnz": 8448,
+              "scores": "67129f23537a69816c6eaadb41a887a57230770567242c83063fbfbed2062a36",
+              "semantic_visits": 330907,
+              "tied": 0,
+              "top1": 123
+            },
+            "original": {
+              "both": 34,
+              "d_nnz": 25344,
+              "document_keys": 763,
+              "interaction": 66,
+              "mean_visits": 3426.348484848485,
+              "p95_visits": 3862,
+              "q_nnz": 8448,
+              "scores": "a106ab39b8b5b41d56f4e5c0dbeb666bd5b626b3030518c2cdc090609dfe2bc1",
+              "semantic_visits": 429046,
+              "tied": 0,
+              "top1": 100
+            },
+            "position": {
+              "both": 0,
+              "d_nnz": 25344,
+              "document_keys": 1091,
+              "interaction": 0,
+              "mean_visits": 2811.1136363636365,
+              "p95_visits": 3163,
+              "q_nnz": 8448,
+              "scores": "0269e125c08e5cee8ae0dfae378bcccb5bbccd77407c9d3b940676255e57cf7f",
+              "semantic_visits": 347835,
+              "tied": 0,
+              "top1": 0
+            },
+            "swapped": {
+              "both": 35,
+              "d_nnz": 25344,
+              "document_keys": 839,
+              "interaction": 61,
+              "mean_visits": 3045.060606060606,
+              "p95_visits": 3437,
+              "q_nnz": 8448,
+              "scores": "486f4b5b48f4efcf743ffc70efff85bf27af98d473b36bf75389bc2630562f39",
+              "semantic_visits": 378716,
+              "tied": 0,
+              "top1": 99
+            }
+          },
+          "11": {
+            "annotated": {
+              "both": 66,
+              "d_nnz": 25344,
+              "document_keys": 1119,
+              "interaction": 66,
+              "mean_visits": 2112.8636363636365,
+              "p95_visits": 2360,
+              "q_nnz": 8448,
+              "scores": "69081834b8cb1a8286f76c8f32ccd81bc9c9ec192c78724b2334face0a2de7ef",
+              "semantic_visits": 273090,
+              "tied": 0,
+              "top1": 132
+            },
+            "bm25": {
+              "both": 0,
+              "interaction": 0,
+              "mean_visits": 44,
+              "p95_visits": 44,
+              "scores": "de31a4ef075a3365528cb4b6dd281a1c00339cfec22adacd35b05e6261c95679",
+              "tied": 132,
+              "top1": 0
+            },
+            "inverted": {
+              "both": 9,
+              "d_nnz": 25344,
+              "document_keys": 1070,
+              "interaction": 16,
+              "mean_visits": 1918.7424242424242,
+              "p95_visits": 2275,
+              "q_nnz": 8448,
+              "scores": "81f5a3faeaa1394dfe10968a3ac02d8e00ccbb0c0606f88ad4c338de018118ea",
+              "semantic_visits": 247466,
+              "tied": 0,
+              "top1": 11
+            },
+            "learned": {
+              "both": 44,
+              "d_nnz": 25344,
+              "document_keys": 1070,
+              "interaction": 49,
+              "mean_visits": 1927.1666666666667,
+              "p95_visits": 2283,
+              "q_nnz": 8448,
+              "scores": "84f956a7db69371a24b136045894f45cf75aaff24e612bf5d75442362d02e177",
+              "semantic_visits": 248578,
+              "tied": 0,
+              "top1": 70
+            },
+            "original": {
+              "both": 14,
+              "d_nnz": 25344,
+              "document_keys": 753,
+              "interaction": 64,
+              "mean_visits": 2683.2272727272725,
+              "p95_visits": 2995,
+              "q_nnz": 8448,
+              "scores": "e2ac92f2cb7146db5d9423a522c07b820f9cb6963e5e5ef0c147bb5a5c485cb4",
+              "semantic_visits": 348378,
+              "tied": 0,
+              "top1": 79
+            },
+            "position": {
+              "both": 66,
+              "d_nnz": 25344,
+              "document_keys": 1119,
+              "interaction": 66,
+              "mean_visits": 2112.8636363636365,
+              "p95_visits": 2360,
+              "q_nnz": 8448,
+              "scores": "69081834b8cb1a8286f76c8f32ccd81bc9c9ec192c78724b2334face0a2de7ef",
+              "semantic_visits": 273090,
+              "tied": 0,
+              "top1": 132
+            },
+            "swapped": {
+              "both": 22,
+              "d_nnz": 25344,
+              "document_keys": 809,
+              "interaction": 58,
+              "mean_visits": 2240.5757575757575,
+              "p95_visits": 2544,
+              "q_nnz": 8448,
+              "scores": "e23f8025ec29e4c44f9b8c8239ef97b504fde2de8eb425b2edebe26a65d885ca",
+              "semantic_visits": 289948,
+              "tied": 0,
+              "top1": 86
+            }
+          },
+          "00": {
+            "annotated": {
+              "both": 66,
+              "d_nnz": 25344,
+              "document_keys": 1091,
+              "interaction": 66,
+              "mean_visits": 2980.992424242424,
+              "p95_visits": 3364,
+              "q_nnz": 8448,
+              "scores": "de75ae0b277a76aa985febe3b867601389c02dce431d65f17b00ecf41586c108",
+              "semantic_visits": 370259,
+              "tied": 0,
+              "top1": 132
+            },
+            "bm25": {
+              "both": 0,
+              "interaction": 0,
+              "mean_visits": 176,
+              "p95_visits": 176,
+              "scores": "ea96fb158586bc8f4947661ad0567aaefa4d798aa70dd089469c3a2827e8d070",
+              "tied": 132,
+              "top1": 0
+            },
+            "inverted": {
+              "both": 0,
+              "d_nnz": 25344,
+              "document_keys": 1091,
+              "interaction": 0,
+              "mean_visits": 2701.3636363636365,
+              "p95_visits": 3232,
+              "q_nnz": 8448,
+              "scores": "f30cdda33280b1a1d12b420ec9e6778e753c61d8c7e3fba2c1d18f241da44c0d",
+              "semantic_visits": 333348,
+              "tied": 0,
+              "top1": 0
+            },
+            "learned": {
+              "both": 66,
+              "d_nnz": 25344,
+              "document_keys": 1091,
+              "interaction": 66,
+              "mean_visits": 2770.9848484848485,
+              "p95_visits": 3285,
+              "q_nnz": 8448,
+              "scores": "c46579a6bc55249a6de1a5dd5227ee12e055ef464d1ae34c4a7af4dd5354dd88",
+              "semantic_visits": 342538,
+              "tied": 0,
+              "top1": 123
+            },
+            "original": {
+              "both": 51,
+              "d_nnz": 25344,
+              "document_keys": 763,
+              "interaction": 66,
+              "mean_visits": 3510.0454545454545,
+              "p95_visits": 3931,
+              "q_nnz": 8448,
+              "scores": "75345fc2cdd46d57d581d4c855f56dd0bb60fee8d92ea0f63e1d9d65e5a79a18",
+              "semantic_visits": 440094,
+              "tied": 0,
+              "top1": 117
+            },
+            "position": {
+              "both": 66,
+              "d_nnz": 25344,
+              "document_keys": 1091,
+              "interaction": 66,
+              "mean_visits": 2980.992424242424,
+              "p95_visits": 3364,
+              "q_nnz": 8448,
+              "scores": "de75ae0b277a76aa985febe3b867601389c02dce431d65f17b00ecf41586c108",
+              "semantic_visits": 370259,
+              "tied": 0,
+              "top1": 132
+            },
+            "swapped": {
+              "both": 40,
+              "d_nnz": 25344,
+              "document_keys": 839,
+              "interaction": 63,
+              "mean_visits": 3080.151515151515,
+              "p95_visits": 3492,
+              "q_nnz": 8448,
+              "scores": "5f7c622b4a889925fbb3b41719329397bbdf33fa11a225becef4b16e98659be8",
+              "semantic_visits": 383348,
+              "tied": 0,
+              "top1": 103
+            }
+          },
+          "01": {
+            "annotated": {
+              "both": 66,
+              "d_nnz": 25344,
+              "document_keys": 1119,
+              "interaction": 66,
+              "mean_visits": 2285.060606060606,
+              "p95_visits": 2591,
+              "q_nnz": 8448,
+              "scores": "9e4bdd6d34c0a66f925634025524c54a8ef402a58a8aca99ff36658d2c1ead38",
+              "semantic_visits": 295820,
+              "tied": 0,
+              "top1": 132
+            },
+            "bm25": {
+              "both": 0,
+              "interaction": 0,
+              "mean_visits": 44,
+              "p95_visits": 44,
+              "scores": "de31a4ef075a3365528cb4b6dd281a1c00339cfec22adacd35b05e6261c95679",
+              "tied": 132,
+              "top1": 0
+            },
+            "inverted": {
+              "both": 6,
+              "d_nnz": 25344,
+              "document_keys": 1070,
+              "interaction": 14,
+              "mean_visits": 2055.181818181818,
+              "p95_visits": 2530,
+              "q_nnz": 8448,
+              "scores": "d70698407d749a2b499d21614a10c738240e76edc33a84fa9e891b4c809488fd",
+              "semantic_visits": 265476,
+              "tied": 0,
+              "top1": 14
+            },
+            "learned": {
+              "both": 45,
+              "d_nnz": 25344,
+              "document_keys": 1070,
+              "interaction": 50,
+              "mean_visits": 2046.9772727272727,
+              "p95_visits": 2509,
+              "q_nnz": 8448,
+              "scores": "7f80ce12e97c435c79e491af157d40dbcdc020e45a33235591a07d517d41a00d",
+              "semantic_visits": 264393,
+              "tied": 0,
+              "top1": 67
+            },
+            "original": {
+              "both": 9,
+              "d_nnz": 25344,
+              "document_keys": 753,
+              "interaction": 58,
+              "mean_visits": 2833.5151515151515,
+              "p95_visits": 3197,
+              "q_nnz": 8448,
+              "scores": "6e2b29c6adfbd5887b3dca10af25c27f4b61fbcd7023bb003c5fa57ccd3e7427",
+              "semantic_visits": 368216,
+              "tied": 0,
+              "top1": 74
+            },
+            "position": {
+              "both": 0,
+              "d_nnz": 25344,
+              "document_keys": 1119,
+              "interaction": 0,
+              "mean_visits": 2259.8030303030305,
+              "p95_visits": 2593,
+              "q_nnz": 8448,
+              "scores": "af16bd3fedda49523399623d58461a96fa25d0a98a84ffa543a317de7ebc86fd",
+              "semantic_visits": 292486,
+              "tied": 0,
+              "top1": 0
+            },
+            "swapped": {
+              "both": 12,
+              "d_nnz": 25344,
+              "document_keys": 809,
+              "interaction": 38,
+              "mean_visits": 2342.462121212121,
+              "p95_visits": 2760,
+              "q_nnz": 8448,
+              "scores": "b1c27b0d516a82b70306584b569f3b86aabb9b90e0fd374fc83030cb95866741",
+              "semantic_visits": 303397,
+              "tied": 0,
+              "top1": 67
+            }
+          }
+        }
+      },
+      "parcel": {
+        "confusion": {
+          "document": [
+            [
+              [
+                2640,
+                0,
+                0
+              ],
+              [
+                57,
+                207,
+                0
+              ],
+              [
+                60,
+                204,
+                0
+              ]
+            ],
+            [
+              [
+                2640,
+                0,
+                0
+              ],
+              [
+                111,
+                113,
+                40
+              ],
+              [
+                107,
+                115,
+                42
+              ]
+            ]
+          ],
+          "query": [
+            [
+              [
+                2376,
+                0,
+                0
+              ],
+              [
+                30,
+                234,
+                0
+              ],
+              [
+                97,
+                159,
+                8
+              ]
+            ],
+            [
+              [
+                2376,
+                0,
+                0
+              ],
+              [
+                95,
+                102,
+                67
+              ],
+              [
+                118,
+                137,
+                9
+              ]
+            ]
+          ]
+        },
+        "heads": [
+          "78db0fcc307d6655f0f6ca3a0608809a70b204b79d484a56866cce644aa3beae",
+          "0cc46da58d9b318fc2dae3e5e5a262dd58d740e82889da0c7333604d6e1e34f1"
+        ],
+        "scores": {
+          "10": {
+            "annotated": {
+              "both": 66,
+              "d_nnz": 25344,
+              "document_keys": 863,
+              "interaction": 66,
+              "mean_visits": 2449.507575757576,
+              "p95_visits": 2799,
+              "q_nnz": 8448,
+              "scores": "0edc878b7a52271dc8e1502af91f9844b9dd66b05dc2d650e410afd0c5d63762",
+              "semantic_visits": 317527,
+              "tied": 0,
+              "top1": 132
+            },
+            "bm25": {
+              "both": 0,
+              "interaction": 0,
+              "mean_visits": 44,
+              "p95_visits": 44,
+              "scores": "de31a4ef075a3365528cb4b6dd281a1c00339cfec22adacd35b05e6261c95679",
+              "tied": 132,
+              "top1": 0
+            },
+            "inverted": {
+              "both": 14,
+              "d_nnz": 25344,
+              "document_keys": 680,
+              "interaction": 46,
+              "mean_visits": 2318.4848484848485,
+              "p95_visits": 2723,
+              "q_nnz": 8448,
+              "scores": "34ab3bda77116f0f3b7dc2657d81c34f68c1f575946b2a3d335fd0b9eb0d050f",
+              "semantic_visits": 300232,
+              "tied": 0,
+              "top1": 52
+            },
+            "learned": {
+              "both": 27,
+              "d_nnz": 25344,
+              "document_keys": 680,
+              "interaction": 39,
+              "mean_visits": 2603.5,
+              "p95_visits": 2999,
+              "q_nnz": 8448,
+              "scores": "4df88f7f48ff573bc056a58eecccbb3feca6b44f49286504b924cf54186dcd0a",
+              "semantic_visits": 337854,
+              "tied": 0,
+              "top1": 82
+            },
+            "original": {
+              "both": 5,
+              "d_nnz": 25344,
+              "document_keys": 569,
+              "interaction": 28,
+              "mean_visits": 2731.098484848485,
+              "p95_visits": 3124,
+              "q_nnz": 8448,
+              "scores": "18cc99841498cf4d79a193ae1b5f1958c694a5ed18c6d89f34c16b8366879e57",
+              "semantic_visits": 354697,
+              "tied": 0,
+              "top1": 66
+            },
+            "position": {
+              "both": 0,
+              "d_nnz": 25344,
+              "document_keys": 863,
+              "interaction": 0,
+              "mean_visits": 2449.280303030303,
+              "p95_visits": 2792,
+              "q_nnz": 8448,
+              "scores": "a95d61cb5ec9f6a8d5591d56eb776a5e2979285761bba69f872dca1b3165eed4",
+              "semantic_visits": 317497,
+              "tied": 0,
+              "top1": 0
+            },
+            "swapped": {
+              "both": 11,
+              "d_nnz": 25344,
+              "document_keys": 752,
+              "interaction": 33,
+              "mean_visits": 2537.371212121212,
+              "p95_visits": 2909,
+              "q_nnz": 8448,
+              "scores": "d01fe8a7344d3aecbcc808df51c0bfdb4e3592a9e1d66af5cff4f89e66ba3bc6",
+              "semantic_visits": 329125,
+              "tied": 0,
+              "top1": 63
+            }
+          },
+          "11": {
+            "annotated": {
+              "both": 66,
+              "d_nnz": 25344,
+              "document_keys": 834,
+              "interaction": 66,
+              "mean_visits": 2476.810606060606,
+              "p95_visits": 2827,
+              "q_nnz": 8448,
+              "scores": "6ac9447388b664b9e7c4e6bae1a6f3218cf74ab5558cdea06e42dcbe62d61ec0",
+              "semantic_visits": 321131,
+              "tied": 0,
+              "top1": 132
+            },
+            "bm25": {
+              "both": 0,
+              "interaction": 0,
+              "mean_visits": 44,
+              "p95_visits": 44,
+              "scores": "de31a4ef075a3365528cb4b6dd281a1c00339cfec22adacd35b05e6261c95679",
+              "tied": 132,
+              "top1": 0
+            },
+            "inverted": {
+              "both": 4,
+              "d_nnz": 25344,
+              "document_keys": 653,
+              "interaction": 29,
+              "mean_visits": 2346.8939393939395,
+              "p95_visits": 2755,
+              "q_nnz": 8448,
+              "scores": "c89e6ae937be5d5f9efaa33ebdd1a05c892f9fb2791f70fcb7dc887f6651a763",
+              "semantic_visits": 303982,
+              "tied": 0,
+              "top1": 39
+            },
+            "learned": {
+              "both": 4,
+              "d_nnz": 25344,
+              "document_keys": 653,
+              "interaction": 26,
+              "mean_visits": 2628.962121212121,
+              "p95_visits": 3018,
+              "q_nnz": 8448,
+              "scores": "6797ebecb86e49bd7b3d673caa1837b2e3ee250b791d4db5009172972e27f04a",
+              "semantic_visits": 341215,
+              "tied": 0,
+              "top1": 38
+            },
+            "original": {
+              "both": 5,
+              "d_nnz": 25344,
+              "document_keys": 548,
+              "interaction": 41,
+              "mean_visits": 2750.037878787879,
+              "p95_visits": 3130,
+              "q_nnz": 8448,
+              "scores": "00d8e316bd995e1d1d4e441e52af9d016207f08b8242f1d2330e2af7fc22fc08",
+              "semantic_visits": 357197,
+              "tied": 0,
+              "top1": 69
+            },
+            "position": {
+              "both": 66,
+              "d_nnz": 25344,
+              "document_keys": 834,
+              "interaction": 66,
+              "mean_visits": 2476.810606060606,
+              "p95_visits": 2827,
+              "q_nnz": 8448,
+              "scores": "6ac9447388b664b9e7c4e6bae1a6f3218cf74ab5558cdea06e42dcbe62d61ec0",
+              "semantic_visits": 321131,
+              "tied": 0,
+              "top1": 132
+            },
+            "swapped": {
+              "both": 8,
+              "d_nnz": 25344,
+              "document_keys": 726,
+              "interaction": 36,
+              "mean_visits": 2561.242424242424,
+              "p95_visits": 2932,
+              "q_nnz": 8448,
+              "scores": "5d76a944df8698506d6911971f63c6001888137db1a0f695311c1839c9a50895",
+              "semantic_visits": 332276,
+              "tied": 0,
+              "top1": 49
+            }
+          },
+          "00": {
+            "annotated": {
+              "both": 66,
+              "d_nnz": 25344,
+              "document_keys": 863,
+              "interaction": 66,
+              "mean_visits": 2527.6060606060605,
+              "p95_visits": 2904,
+              "q_nnz": 8448,
+              "scores": "8cf56c3eb12db58b73f4785db22b9f0d01eed14648ea2fe09fe5f5b29614e989",
+              "semantic_visits": 327836,
+              "tied": 0,
+              "top1": 132
+            },
+            "bm25": {
+              "both": 0,
+              "interaction": 0,
+              "mean_visits": 44,
+              "p95_visits": 44,
+              "scores": "de31a4ef075a3365528cb4b6dd281a1c00339cfec22adacd35b05e6261c95679",
+              "tied": 132,
+              "top1": 0
+            },
+            "inverted": {
+              "both": 12,
+              "d_nnz": 25344,
+              "document_keys": 680,
+              "interaction": 44,
+              "mean_visits": 2410.0151515151515,
+              "p95_visits": 2840,
+              "q_nnz": 8448,
+              "scores": "d2c9ec6cc290950a3d08635707ebe76c191abef3dffb8e82a80fb0c163fa4bbf",
+              "semantic_visits": 312314,
+              "tied": 0,
+              "top1": 45
+            },
+            "learned": {
+              "both": 21,
+              "d_nnz": 25344,
+              "document_keys": 680,
+              "interaction": 50,
+              "mean_visits": 2681.189393939394,
+              "p95_visits": 3067,
+              "q_nnz": 8448,
+              "scores": "a6b8fae51c0ccc3873318531e5defb33e3cc25cd8dd4b9d4df642ee19d6887cf",
+              "semantic_visits": 348109,
+              "tied": 0,
+              "top1": 79
+            },
+            "original": {
+              "both": 5,
+              "d_nnz": 25344,
+              "document_keys": 569,
+              "interaction": 50,
+              "mean_visits": 2801.189393939394,
+              "p95_visits": 3176,
+              "q_nnz": 8448,
+              "scores": "efd6d34b008a52556dc6c571751d34ea57468b946804c829dd559fa7ab3e3879",
+              "semantic_visits": 363949,
+              "tied": 0,
+              "top1": 70
+            },
+            "position": {
+              "both": 66,
+              "d_nnz": 25344,
+              "document_keys": 863,
+              "interaction": 66,
+              "mean_visits": 2527.6060606060605,
+              "p95_visits": 2904,
+              "q_nnz": 8448,
+              "scores": "8cf56c3eb12db58b73f4785db22b9f0d01eed14648ea2fe09fe5f5b29614e989",
+              "semantic_visits": 327836,
+              "tied": 0,
+              "top1": 132
+            },
+            "swapped": {
+              "both": 16,
+              "d_nnz": 25344,
+              "document_keys": 752,
+              "interaction": 44,
+              "mean_visits": 2636.181818181818,
+              "p95_visits": 3003,
+              "q_nnz": 8448,
+              "scores": "9d44b9499d3552225290e7bb7a3d4c282d29578bcc9b4d50898bb020b3cd00bf",
+              "semantic_visits": 342168,
+              "tied": 0,
+              "top1": 67
+            }
+          },
+          "01": {
+            "annotated": {
+              "both": 66,
+              "d_nnz": 25344,
+              "document_keys": 834,
+              "interaction": 66,
+              "mean_visits": 2543.8257575757575,
+              "p95_visits": 2903,
+              "q_nnz": 8448,
+              "scores": "4addfae25ad2a64141c285592ba09e3cac82bf441d62db574c90548220351766",
+              "semantic_visits": 329977,
+              "tied": 0,
+              "top1": 132
+            },
+            "bm25": {
+              "both": 0,
+              "interaction": 0,
+              "mean_visits": 44,
+              "p95_visits": 44,
+              "scores": "de31a4ef075a3365528cb4b6dd281a1c00339cfec22adacd35b05e6261c95679",
+              "tied": 132,
+              "top1": 0
+            },
+            "inverted": {
+              "both": 6,
+              "d_nnz": 25344,
+              "document_keys": 653,
+              "interaction": 36,
+              "mean_visits": 2427.1060606060605,
+              "p95_visits": 2844,
+              "q_nnz": 8448,
+              "scores": "2c0d7bd0356c60f9f9df27d30e0359b89fa72a533cb0348b1c733895608e86af",
+              "semantic_visits": 314570,
+              "tied": 0,
+              "top1": 52
+            },
+            "learned": {
+              "both": 5,
+              "d_nnz": 25344,
+              "document_keys": 653,
+              "interaction": 25,
+              "mean_visits": 2695.7651515151515,
+              "p95_visits": 3048,
+              "q_nnz": 8448,
+              "scores": "3274afc599793523a03f4171dcf688e4d11927d8dfed56108202e008929471e2",
+              "semantic_visits": 350033,
+              "tied": 0,
+              "top1": 49
+            },
+            "original": {
+              "both": 3,
+              "d_nnz": 25344,
+              "document_keys": 548,
+              "interaction": 37,
+              "mean_visits": 2809.598484848485,
+              "p95_visits": 3143,
+              "q_nnz": 8448,
+              "scores": "e323e25f4836660a446082640a3b3e01162c427a5ea0030b94a9a673373c41d9",
+              "semantic_visits": 365059,
+              "tied": 0,
+              "top1": 67
+            },
+            "position": {
+              "both": 0,
+              "d_nnz": 25344,
+              "document_keys": 834,
+              "interaction": 0,
+              "mean_visits": 2543.9545454545455,
+              "p95_visits": 2914,
+              "q_nnz": 8448,
+              "scores": "756ede40e35dbf21dc647c118c650e7208d57e9e760717fd994660883729a207",
+              "semantic_visits": 329994,
+              "tied": 0,
+              "top1": 0
+            },
+            "swapped": {
+              "both": 7,
+              "d_nnz": 25344,
+              "document_keys": 726,
+              "interaction": 26,
+              "mean_visits": 2648.560606060606,
+              "p95_visits": 2998,
+              "q_nnz": 8448,
+              "scores": "1a7819e20796e45416676a7b4c83cdc00eb14ab20796185df1b69a1e8db0cb95",
+              "semantic_visits": 343802,
+              "tied": 0,
+              "top1": 46
+            }
+          }
+        }
+      }
+    },
+    "revision": "ef8016025bfd0ea10e44ee27c4038a5852b1018a",
+    "seed": 31011,
+    "size": 12,
+    "source": "0714f95b146a0f68405311281399674397c1801fd26d639c5d807a90105ac1f3",
+    "trace": {
+      "document": {
+        "complete": "f6aa2740a0372b3dd1b8169442681b50a73d9908f95b3ea10d75f78e0ffafaae",
+        "inputs": "cf42224343f001fc8eb3a3eca7888f0d980a5c7c00abd8ecd016887a2e3619e4",
+        "pilot": "f085c8cf4016889f89bc0a5ac7343f4c54b7d95c2d3c10f73c87fdb2fe03196f"
+      },
+      "query": {
+        "complete": "78f8f4314a462493a12b218554387ae49600440458d6725827cc400d419620f6",
+        "inputs": "d38658a27a7405826352977a4ecae9f469112efc062419d70037788f696f74ef",
+        "pilot": "d94387c0ac158a56628ae1bd9e085ea0dafcf80e7edd36505e9fa71391cfdc3f"
+      }
+    },
+    "versions": {
+      "numpy": "2.5.2",
+      "scipy": "1.18.1",
+      "tokenizers": "0.22.2",
+      "torch": "2.9.1",
+      "transformers": "5.11.0"
+    }
+  }
+}

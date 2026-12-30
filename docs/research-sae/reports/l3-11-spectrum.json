@@ -1,0 +1,705 @@
+{
+  "stage": "L3.11",
+  "date_utc": "2026-12-29",
+  "scope": "TRAIN parameter-only inspection of all 42 already fitted heads. No examples, labels, inference or optimization. No selection or authorization.",
+  "head": "9c5c5c0c87a77026dbad20a291a0323d686fefe9",
+  "input": {
+    "time": 1798552201.4865203,
+    "run": "tc3101",
+    "pin": "a54d352f93e41cec8ab41a8bd313a596215e7434e9c2164ec82847f93b370194",
+    "file_count": 84,
+    "pairs": 42,
+    "bytes": {
+      "json": 14608,
+      "npy": 5510400
+    },
+    "files_sha256": "bf12653b112110468e9895da2ad525e63d59441fcd065374df21d482b0dc1e55",
+    "exit": "1733716ff676e6b4466881f0a6689b8ea8f09109ae9f9655b1226f847674263c",
+    "log": "b4b7644ca22fefbeaf1f1dc02578766e65dd9e5c99a71bb42ff8dfb6b8c0a2fd",
+    "keys": "tc3101 receipt and exit in base64, done and log SHA256, files: 42 base64 NPY items keyed by their receipt basenames. Packet via stdin, JSON summary via stdout. No payloads in results."
+  },
+  "origin": "Independent twice via memory-only stream; Mac CPU, one numerical thread; no GPU allocation, remote writer or new fit.",
+  "equal_replay": true,
+  "prelocked_sha256": {
+    "l3-1-first-fit.md": "e5b9cdaf35967a31f381eae49a7fc7fd71250506101651ecf84b68c59c7a4233",
+    "l3-11-spectrum.md": "4e2c046f76f572e29c912c559678db028d1fe68d0c82ba7303df4668f0b3c2a9",
+    "l3_supply.py": "c33213fce6ccb33f37da29d16c4fa155d85c6f54d8907974b295b35410c09e8b",
+    "l3_supply_run.py": "d5df6ad6860f50d9a3a6c22209b75d86b827b51bfbde83201c9acce0e33c3ae7",
+    "l3_train_audit.py": "c13e399673cde29a426ef214dd71a27348e9becd3cf1641666db8b983a4bf6d1",
+    "l3_train_fit.py": "9594261934f55f639d895253797d994f138471b0c3398071a55f8431cbdeaa50",
+    "l3_train_heads.py": "ed5300852ab269b6de583c9d7fe293a7a0264ecc4a8f2a4c50c1cadd7e853df2",
+    "l3_train_learn.py": "7606bc1b9a0c94a2195b2e421aabade397ed694f38f56f49843a8b79df01a2c8",
+    "l3_train_pairs.py": "b1ada8a4d0e838896003055230ce5e060b60d99adb6b73275f7f26325274d855",
+    "l3_train_spectrum.py": "5f57eeff4cc9bbc2d2cf8bfb16caa06fba18f54f98a12b4f42a489d174f0d460",
+    "test_l3_train_spectrum.py": "4efc38fe02de9dedc41d86278468ed426319f8424487789c0c9da26ce56c4131"
+  },
+  "summaries": {
+    "capped": [
+      74,
+      76,
+      78
+    ],
+    "fraction": [
+      0.819515033812039,
+      0.8349159572433735,
+      0.8499175707390834
+    ],
+    "stable_rank": [
+      90.20965597863668,
+      91.05827000912137,
+      92.43348491792082
+    ],
+    "rank90": [
+      83,
+      84,
+      85
+    ],
+    "both": [
+      0.8274338428141276,
+      0.8371714953591233
+    ],
+    "noise": [
+      0.814049093281582,
+      0.8251904942866599
+    ],
+    "margin": [
+      0.009338155508151758,
+      0.016824585031255168
+    ],
+    "superposition_cosine": [
+      0.9425134471373854,
+      0.9493849580440575
+    ],
+    "matched": [
+      0.5028506028325281,
+      0.5107942590142158
+    ],
+    "guard": [
+      0.20463898912206832,
+      0.21120603854319958
+    ],
+    "residual": [
+      0.3585775753557394,
+      0.3855912812243535
+    ],
+    "rank16": 0.1773646050018093
+  },
+  "summary_order": "Spectra min, median, max. Contrasts min, max over the two protections and three shuffles. rank16 is a derived upper bound, not a trained model.",
+  "result": {
+    "additive": false,
+    "groups": {
+      "0": {
+        "comparisons": [
+          {
+            "guard": 0.21120603854319958,
+            "matched": 0.5107942590142158,
+            "residual": 0.3840476767165992,
+            "seed": 31011,
+            "superposition_cosine": 0.9425134471373854
+          },
+          {
+            "guard": 0.20486848581370834,
+            "matched": 0.5072151197961456,
+            "residual": 0.3693011599232563,
+            "seed": 31013,
+            "superposition_cosine": 0.9464322091378156
+          },
+          {
+            "guard": 0.2092068620878234,
+            "matched": 0.5063442366567998,
+            "residual": 0.3585775753557394,
+            "seed": 31019,
+            "superposition_cosine": 0.9489432323806269
+          }
+        ],
+        "contrasts": {
+          "both": {
+            "coherence": 0.8872027480629718,
+            "cosines": [
+              0.8308736783128372,
+              0.834287003918918,
+              0.8274338428141276
+            ],
+            "mean_relative": 0.5187560745746309,
+            "relative": [
+              0.5235209042537534,
+              0.5180343457958425,
+              0.5147129736742968
+            ]
+          },
+          "coarse": {
+            "coherence": 0.8801892663213459,
+            "cosines": [
+              0.8163450587818574,
+              0.8280561445746604,
+              0.8168816666992816
+            ],
+            "mean_relative": 0.3890590589113649,
+            "relative": [
+              0.38639129699461644,
+              0.3922458162613133,
+              0.38854006347816483
+            ]
+          },
+          "first": {
+            "coherence": 0.8717459538770668,
+            "cosines": [
+              0.8068604511571855,
+              0.8096980577766328,
+              0.8067992948550279
+            ],
+            "mean_relative": 0.36728351044230473,
+            "relative": [
+              0.3738293395843503,
+              0.3645524615125027,
+              0.36346873023006115
+            ]
+          },
+          "matched": {
+            "coherence": 0.8622260648698902,
+            "cosines": [
+              0.7879155415422954,
+              0.7964262942716602,
+              0.7965230337083152
+            ],
+            "mean_relative": 0.2921925094217943,
+            "relative": [
+              0.2980633110362863,
+              0.29041055784095987,
+              0.28810365938813676
+            ]
+          },
+          "noise": {
+            "coherence": 0.8777608015023015,
+            "cosines": [
+              0.814049093281582,
+              0.8203388806138688,
+              0.8157762990739781
+            ],
+            "mean_relative": 0.5046222731895983,
+            "relative": [
+              0.5043781516755679,
+              0.5074334321290377,
+              0.5020552357641891
+            ]
+          },
+          "second": {
+            "coherence": 0.8758031827823104,
+            "cosines": [
+              0.812301683066431,
+              0.8191150102765143,
+              0.8099737145375161
+            ],
+            "mean_relative": 0.3964187721555015,
+            "relative": [
+              0.39822998700002554,
+              0.3980024110372781,
+              0.39302391842920065
+            ]
+          }
+        },
+        "margins": [
+          0.016824585031255168,
+          0.013948123305049132,
+          0.01165754374014949
+        ]
+      },
+      "1": {
+        "comparisons": [
+          {
+            "guard": 0.21105435832258043,
+            "matched": 0.5084858967008318,
+            "residual": 0.3855912812243535,
+            "seed": 31011,
+            "superposition_cosine": 0.942575925408841
+          },
+          {
+            "guard": 0.20463898912206832,
+            "matched": 0.5042475124890811,
+            "residual": 0.3700330626734961,
+            "seed": 31013,
+            "superposition_cosine": 0.9464107725838506
+          },
+          {
+            "guard": 0.20872387997290623,
+            "matched": 0.5028506028325281,
+            "residual": 0.35923624114942193,
+            "seed": 31019,
+            "superposition_cosine": 0.9493849580440575
+          }
+        ],
+        "contrasts": {
+          "both": {
+            "coherence": 0.8887295913484372,
+            "cosines": [
+              0.8324012990624975,
+              0.8371714953591233,
+              0.8298686743662781
+            ],
+            "mean_relative": 0.521047456156232,
+            "relative": [
+              0.5255247463176483,
+              0.5201735849774524,
+              0.5174440371735954
+            ]
+          },
+          "coarse": {
+            "coherence": 0.8797990245705531,
+            "cosines": [
+              0.8158052850318698,
+              0.827139363721501,
+              0.8166352745043052
+            ],
+            "mean_relative": 0.3860016700594282,
+            "relative": [
+              0.38360090135971076,
+              0.3896243530457036,
+              0.3847797557728703
+            ]
+          },
+          "first": {
+            "coherence": 0.8743868849027723,
+            "cosines": [
+              0.8104174996794146,
+              0.8143425053955495,
+              0.8103747606096761
+            ],
+            "mean_relative": 0.3719481150903108,
+            "relative": [
+              0.37802409723223196,
+              0.369097184432256,
+              0.3687230636064445
+            ]
+          },
+          "matched": {
+            "coherence": 0.8642515333249757,
+            "cosines": [
+              0.7904884148280248,
+              0.7998210422725075,
+              0.7995591529433348
+            ],
+            "mean_relative": 0.29464617543171684,
+            "relative": [
+              0.30024863128111506,
+              0.2927001604421351,
+              0.2909897345719004
+            ]
+          },
+          "noise": {
+            "coherence": 0.8809944115733965,
+            "cosines": [
+              0.8189508462432663,
+              0.8251904942866599,
+              0.8205305188581263
+            ],
+            "mean_relative": 0.5099550287771131,
+            "relative": [
+              0.5105284130125655,
+              0.5120234839666444,
+              0.5073131893521293
+            ]
+          },
+          "second": {
+            "coherence": 0.8776848564405326,
+            "cosines": [
+              0.8149987187696677,
+              0.8219184944042405,
+              0.812870020714439
+            ],
+            "mean_relative": 0.39892994917268054,
+            "relative": [
+              0.4009166068040635,
+              0.39984011086923515,
+              0.396033129844743
+            ]
+          }
+        },
+        "margins": [
+          0.013450452819231185,
+          0.01198100107246336,
+          0.009338155508151758
+        ]
+      }
+    },
+    "majority_count": true,
+    "majority_mass": true,
+    "pairs": [
+      [
+        31011,
+        31013
+      ],
+      [
+        31011,
+        31019
+      ],
+      [
+        31013,
+        31019
+      ]
+    ],
+    "spectra": {
+      "31011-0-blind": {
+        "capped": 76,
+        "fraction": 0.834900328335639,
+        "rank90": 84,
+        "stable_rank": 91.02882993411289
+      },
+      "31011-0-both": {
+        "capped": 77,
+        "fraction": 0.8412586524028005,
+        "rank90": 84,
+        "stable_rank": 91.52951922702094
+      },
+      "31011-0-coarse": {
+        "capped": 76,
+        "fraction": 0.8347440793315373,
+        "rank90": 84,
+        "stable_rank": 91.04586888577958
+      },
+      "31011-0-first": {
+        "capped": 77,
+        "fraction": 0.8412053149745837,
+        "rank90": 84,
+        "stable_rank": 91.5353227438017
+      },
+      "31011-0-matched": {
+        "capped": 77,
+        "fraction": 0.8442163846483242,
+        "rank90": 84,
+        "stable_rank": 91.20884337263347
+      },
+      "31011-0-noise": {
+        "capped": 77,
+        "fraction": 0.8358715314945564,
+        "rank90": 84,
+        "stable_rank": 92.11941919151411
+      },
+      "31011-0-second": {
+        "capped": 75,
+        "fraction": 0.8248091500689814,
+        "rank90": 83,
+        "stable_rank": 90.93012607065202
+      },
+      "31011-1-blind": {
+        "capped": 75,
+        "fraction": 0.8290420859665185,
+        "rank90": 83,
+        "stable_rank": 90.46585362739806
+      },
+      "31011-1-both": {
+        "capped": 76,
+        "fraction": 0.8340626923588575,
+        "rank90": 84,
+        "stable_rank": 91.1202487490002
+      },
+      "31011-1-coarse": {
+        "capped": 75,
+        "fraction": 0.8298968118760864,
+        "rank90": 83,
+        "stable_rank": 90.37268118966855
+      },
+      "31011-1-first": {
+        "capped": 76,
+        "fraction": 0.834931586151108,
+        "rank90": 84,
+        "stable_rank": 91.0254220352914
+      },
+      "31011-1-matched": {
+        "capped": 76,
+        "fraction": 0.8383742574560564,
+        "rank90": 83,
+        "stable_rank": 90.65163836329205
+      },
+      "31011-1-noise": {
+        "capped": 77,
+        "fraction": 0.840312755735214,
+        "rank90": 84,
+        "stable_rank": 91.63254927938148
+      },
+      "31011-1-second": {
+        "capped": 76,
+        "fraction": 0.8403136086388409,
+        "rank90": 83,
+        "stable_rank": 90.44242437428383
+      },
+      "31013-0-blind": {
+        "capped": 77,
+        "fraction": 0.8359662552982465,
+        "rank90": 84,
+        "stable_rank": 92.10898108863104
+      },
+      "31013-0-both": {
+        "capped": 78,
+        "fraction": 0.8499175707390834,
+        "rank90": 84,
+        "stable_rank": 91.77360568292706
+      },
+      "31013-0-coarse": {
+        "capped": 76,
+        "fraction": 0.8310458928291653,
+        "rank90": 84,
+        "stable_rank": 91.4510265387025
+      },
+      "31013-0-first": {
+        "capped": 77,
+        "fraction": 0.835664779061867,
+        "rank90": 85,
+        "stable_rank": 92.14221052422661
+      },
+      "31013-0-matched": {
+        "capped": 77,
+        "fraction": 0.8416485521492986,
+        "rank90": 84,
+        "stable_rank": 91.48711751878706
+      },
+      "31013-0-noise": {
+        "capped": 78,
+        "fraction": 0.8438500405914848,
+        "rank90": 85,
+        "stable_rank": 92.43348491792082
+      },
+      "31013-0-second": {
+        "capped": 77,
+        "fraction": 0.8422774426163554,
+        "rank90": 84,
+        "stable_rank": 91.41880822643874
+      },
+      "31013-1-blind": {
+        "capped": 77,
+        "fraction": 0.8409974429244416,
+        "rank90": 84,
+        "stable_rank": 91.55794782472117
+      },
+      "31013-1-both": {
+        "capped": 76,
+        "fraction": 0.8305846575259284,
+        "rank90": 84,
+        "stable_rank": 91.50181057567558
+      },
+      "31013-1-coarse": {
+        "capped": 76,
+        "fraction": 0.8362012723720191,
+        "rank90": 83,
+        "stable_rank": 90.88720922944026
+      },
+      "31013-1-first": {
+        "capped": 76,
+        "fraction": 0.8290291603779495,
+        "rank90": 84,
+        "stable_rank": 91.67349428981716
+      },
+      "31013-1-matched": {
+        "capped": 76,
+        "fraction": 0.8350269404567554,
+        "rank90": 84,
+        "stable_rank": 91.01502756118059
+      },
+      "31013-1-noise": {
+        "capped": 77,
+        "fraction": 0.8371726819497667,
+        "rank90": 84,
+        "stable_rank": 91.97624535557908
+      },
+      "31013-1-second": {
+        "capped": 76,
+        "fraction": 0.8346652543754292,
+        "rank90": 84,
+        "stable_rank": 91.05446716704398
+      },
+      "31019-0-blind": {
+        "capped": 76,
+        "fraction": 0.8353856034917466,
+        "rank90": 84,
+        "stable_rank": 90.97595132395737
+      },
+      "31019-0-both": {
+        "capped": 76,
+        "fraction": 0.8345955414850782,
+        "rank90": 84,
+        "stable_rank": 91.06207285119878
+      },
+      "31019-0-coarse": {
+        "capped": 76,
+        "fraction": 0.8362667809843469,
+        "rank90": 84,
+        "stable_rank": 90.88008961750499
+      },
+      "31019-0-first": {
+        "capped": 76,
+        "fraction": 0.8321056794448763,
+        "rank90": 84,
+        "stable_rank": 91.33455266247171
+      },
+      "31019-0-matched": {
+        "capped": 75,
+        "fraction": 0.8245444451020381,
+        "rank90": 84,
+        "stable_rank": 90.95931753044363
+      },
+      "31019-0-noise": {
+        "capped": 77,
+        "fraction": 0.8401017583671081,
+        "rank90": 84,
+        "stable_rank": 91.65556342801075
+      },
+      "31019-0-second": {
+        "capped": 75,
+        "fraction": 0.8263777457541709,
+        "rank90": 84,
+        "stable_rank": 90.7575263072376
+      },
+      "31019-1-blind": {
+        "capped": 75,
+        "fraction": 0.8293228443141927,
+        "rank90": 83,
+        "stable_rank": 90.43522738363843
+      },
+      "31019-1-both": {
+        "capped": 75,
+        "fraction": 0.8278327776397325,
+        "rank90": 83,
+        "stable_rank": 90.5980072616059
+      },
+      "31019-1-coarse": {
+        "capped": 75,
+        "fraction": 0.8307928137317306,
+        "rank90": 83,
+        "stable_rank": 90.27521514433538
+      },
+      "31019-1-first": {
+        "capped": 75,
+        "fraction": 0.8261884886086316,
+        "rank90": 83,
+        "stable_rank": 90.77831636979825
+      },
+      "31019-1-matched": {
+        "capped": 74,
+        "fraction": 0.819515033812039,
+        "rank90": 83,
+        "stable_rank": 90.29730626878563
+      },
+      "31019-1-noise": {
+        "capped": 76,
+        "fraction": 0.8333373570091699,
+        "rank90": 84,
+        "stable_rank": 91.19955965104249
+      },
+      "31019-1-second": {
+        "capped": 75,
+        "fraction": 0.8313965859459798,
+        "rank90": 83,
+        "stable_rank": 90.20965597863668
+      }
+    },
+    "stronger": true
+  },
+  "regression": {
+    "target_run": 4,
+    "modules": [
+      "test_l2_dense_resume",
+      "test_l2_dense_capture",
+      "test_l2_dense_inventory",
+      "test_l2_reference_wait",
+      "test_l2_reference_metrics",
+      "test_l2_reference_rows",
+      "test_l3_pipeline",
+      "test_l3_verify",
+      "test_l3_attribution",
+      "test_l3_frontier",
+      "test_l3_challenges",
+      "test_l3_joint_margin",
+      "test_l3_isolation",
+      "test_l3_isolation_verify",
+      "test_l3_t2_graph",
+      "test_l3_t2_supply",
+      "test_l3_t2_text",
+      "test_l3_supply",
+      "test_l3_posting_work",
+      "test_l3_lex_work",
+      "test_l3_term_witness",
+      "test_l3_passage",
+      "test_l3_support_control",
+      "test_l3_visibility",
+      "test_l3_visibility_pilot",
+      "test_l3_visibility_effect",
+      "test_l3_visibility_scan",
+      "test_l3_visibility_run",
+      "test_l3_rank_cover",
+      "test_l3_visibility_verify",
+      "test_l3_graded",
+      "test_l3_reference_crosscheck",
+      "test_l3_graded_scale",
+      "test_l3_product_exposure",
+      "test_l3_query_actions",
+      "test_l3_query_actions_scale",
+      "test_l3_direction_mass",
+      "test_l3_teacher_capacity",
+      "test_l3_bounded_calibration",
+      "test_l3_order_capacity",
+      "test_l3_order_check",
+      "test_l3_reference_slots",
+      "test_l3_target_credit",
+      "test_l3_contexts",
+      "test_l3_paired",
+      "test_l3_anchor_frame",
+      "test_l3_judgment_gap",
+      "test_l3_handoff.Fixture",
+      "test_l3_blind_order",
+      "test_l3_blind_inputs",
+      "test_l3_admission",
+      "test_l3_admission_bundle.Envelope",
+      "test_l3_df_sample",
+      "test_l3_df_sample_size",
+      "test_l3_lex_cache",
+      "test_l3_lex_score",
+      "test_l3_lex_verify",
+      "test_l3_stream",
+      "test_l3_stream_audit",
+      "test_l3_disclosure",
+      "test_l3_reference_terminal",
+      "test_l3_train_draw",
+      "test_l3_train_transport",
+      "test_l3_train_policy",
+      "test_l3_train_corpus",
+      "test_l3_train_readout",
+      "test_l3_train_pairs",
+      "test_l3_train_heads",
+      "test_l3_dense_inventory",
+      "test_l3_dense_batches",
+      "test_l3_train_replay",
+      "test_l3_train_terminal",
+      "test_l3_train_projection",
+      "test_l3_train_acceptance",
+      "test_l3_dense_pilot",
+      "test_l3_dense_handoff",
+      "test_l3_pilot_combined",
+      "test_l3_pilot_process",
+      "test_l3_train_priority",
+      "test_l3_signed_readout",
+      "test_l3_signed_binding",
+      "test_l3_accept_process",
+      "test_l3_accept_handoff",
+      "test_l3_wemm_stream",
+      "test_l3_priority_witness",
+      "test_l3_rank_trace",
+      "test_l3_query_vectors",
+      "test_l3_query_grading",
+      "test_l3_query_leverage",
+      "test_l3_wemm_cost",
+      "test_l3_signed_roles",
+      "test_l3_wemm_first",
+      "test_l3_train_exposure",
+      "test_l3_train_repair",
+      "test_l3_query_ledgers",
+      "test_l3_query_coefficient",
+      "test_l3_wemm_successor",
+      "test_l3_archive_types",
+      "test_l3_train_spectrum"
+    ],
+    "run": 635,
+    "passed": 634,
+    "skipped": 1,
+    "skip_reason": "Darwin, Linux fork memory only",
+    "seconds": 59.99
+  }
+}

@@ -1,0 +1,280 @@
+{
+  "stage": "L3.4u",
+  "date": "2026-12-29",
+  "head": "9c5c5c0c87a77026dbad20a291a0323d686fefe9",
+  "kind": "Private checkpoint transport on synthetic local CPU fixtures only",
+  "source_sha256": {
+    "docs/research-sae/reports/designs/l3-4-packets.md": "fa573647d60b268595b329bcf8e6a65512a3efdcdebc24da09f0cd92b66a8119",
+    "scripts/l3_query_packets.py": "99328e69b9bb671203ab4e147f5b0e668dfe6f05c099ca30266954eab4231f57",
+    "tests/test_l3_query_packets.py": "c79a6e3542387d26ded6b97430109319d0c447208f4c958efcc77e360f701e5f",
+    "scripts/l3_stage_wait.py": "06acc2724d81f408c87867f34f5b645c3198350605adab08d26c943f66758318",
+    "scripts/l3_query_frame.py": "f8b61ac9d2f4de2d5337bfaf42d8d92492ca6de62646bd55074c799d71b85cbe",
+    "scripts/l3_query_capture.py": "8907c2b43d8cc6f67f8d509c02a33553b1433c5ec79e1f2b864e6986e90615ab",
+    "scripts/l3_query_student.py": "a45bc7194a01fc95f1113c8342be85e041421b78873f43686fe3d76f748e2ced",
+    "scripts/l3_query_source.py": "4e7c6476b71ff014bff427d5a12d201a8127782c985b14f73fd33f0983ad21bb",
+    "scripts/l3_query_fit.py": "af3ca69c5be37b87568aa6cec821ceaf4a6fe0e532cad04429af559fa5474beb",
+    "scripts/l3_query_vectors.py": "f1d38b8014d02c2894a6f02f7efd4b99a17b0cf41ad01db53a0b2f4f8dc068dc",
+    "tests/test_l3_query_capture.py": "54ddeada5af18cb28e45da31b3d50f23c38ecc02121150421f319b8966a92102",
+    "tests/test_l3_query_vectors.py": "fe0d8d8e25bcb60842133634961883d6cc12dbfc45232eb658dc60e7e8d71d59",
+    "tests/test_l3_query_student.py": "154f49bc9eeec2e334abc9bdbfa615026adfa94952c169e36b2123ac70833b63",
+    "docs/research-sae/reports/l3-4-queries.json": "c702a4c4d799c0857f011e910e39a15a6ca9d1468dcd5e7bac57dbdfbf7ddb98",
+    "docs/research-sae/reports/l3-4-student.json": "fadaabd9321850aa22fe2b6ac2362b5199141dd691c3e2168ea24b09ad55708b"
+  },
+  "prior_test_sha256": "266edd99b8cdeb0abba8a8367a57994fd2e3fdd8b9143797b4cb9335a4e420fe",
+  "replays": [
+    {
+      "peak_bytes": 71237632,
+      "refused_supervisor_code": 5,
+      "reviews": [
+        {
+          "features": {
+            "depth_student": "a81e2106e62b81d94ef0ec7a10991283ecb3271e2143b2b4c52d6ae136d0f1d9",
+            "depth_teacher": "ecfd0090dec9bd4f4db267602da2b7065ec85f442ae466fd56ca21bb101461c2",
+            "fit_teacher": "7bb1690ccb4b962834171fbe4fe0fbe67f577472cfb15abf3301db14e03a0c91",
+            "general_student": "1aff7b6d0673c55c53fce8cedccab9dceaebbd4e54315388148de04106c3726a",
+            "general_teacher": "3743c862573424f8965532c31fd5a6d327d11203d6c6518391a89545efc7a8db"
+          },
+          "peak_bytes": 856866816,
+          "seconds": 1.2070756659959443
+        },
+        {
+          "features": {
+            "depth_student": "a81e2106e62b81d94ef0ec7a10991283ecb3271e2143b2b4c52d6ae136d0f1d9",
+            "depth_teacher": "ecfd0090dec9bd4f4db267602da2b7065ec85f442ae466fd56ca21bb101461c2",
+            "fit_teacher": "7bb1690ccb4b962834171fbe4fe0fbe67f577472cfb15abf3301db14e03a0c91",
+            "general_student": "1aff7b6d0673c55c53fce8cedccab9dceaebbd4e54315388148de04106c3726a",
+            "general_teacher": "3743c862573424f8965532c31fd5a6d327d11203d6c6518391a89545efc7a8db"
+          },
+          "peak_bytes": 856539136,
+          "seconds": 1.2106999160023406
+        }
+      ],
+      "seconds": 13.849796957991202,
+      "slots": {
+        "tq3400": {
+          "bytes": 4227072,
+          "claim_bytes": 245,
+          "kind": "teacher",
+          "peak_bytes": 70598656,
+          "pins": [
+            "d1484acedb38bbf05f02741b5dae69ee51a28cc75b4347ef0d790ae884e665e1",
+            "385bdd423d3ad8a6cea748fc8b3f1291404382a5aaa906642637bf8a55d8df38",
+            "109953e46de005baf3023e6162068e13ac4848c3ef36c1e76432f3812d5ab53e"
+          ],
+          "record_bytes": 1627,
+          "role": "fit",
+          "seconds": 0.67595866699412,
+          "worker_peak": 82837504
+        },
+        "tq3401": {
+          "bytes": 20496384,
+          "claim_bytes": 309,
+          "kind": "teacher",
+          "peak_bytes": 70057984,
+          "pins": [
+            "a1c85e1ff015f314bbbfe4c31f42726e1c1ca37d3d05bde2398a79c3a9763a51",
+            "77dce39bf1e4a8bc4c9263620fcf3a8e81764a5fd9dd9ea905ec3147da251ce6",
+            "dec60b6a5ce87cbeffd001fa18cc0d340f7a9add9a9975fea463481da823403a"
+          ],
+          "record_bytes": 4673,
+          "role": "depth",
+          "seconds": 0.8175562499964144,
+          "worker_peak": 131940352
+        },
+        "tq3402": {
+          "bytes": 82498948,
+          "claim_bytes": 309,
+          "kind": "student",
+          "peak_bytes": 69173248,
+          "pins": [
+            "183714223e31be51da0b45960e113cee0f33bbf1226b3936fdb0c405efc7e110",
+            "ca889bd2980ad9a605fc28487123390f235a6b55e808f9eec742ae9472c596fa",
+            "76a3ba34be82b9fa1fdf579f98a2442792733cc391b04eb841a3fd6bbc574d88"
+          ],
+          "record_bytes": 849,
+          "role": "depth",
+          "seconds": 1.4126388329896145,
+          "worker_peak": 240107520
+        },
+        "tq3403": {
+          "bytes": 33587200,
+          "claim_bytes": 311,
+          "kind": "teacher",
+          "peak_bytes": 69140480,
+          "pins": [
+            "e0537b4438eb990b294fcf0a0917ffaaa3c42d12dde60ba7baa8fc21693b9dbd",
+            "6945c33d0451926786e708d644e3971aeeaafba29e7d2b6a23360e4d1837b1b8",
+            "e0fe291418a456a6c753a377c5f44491848209d1047a21b7c2b19161217daf9e"
+          ],
+          "record_bytes": 7073,
+          "role": "general",
+          "seconds": 0.9361935420020018,
+          "worker_peak": 171524096
+        },
+        "tq3404": {
+          "bytes": 135274496,
+          "claim_bytes": 311,
+          "kind": "student",
+          "peak_bytes": 69730304,
+          "pins": [
+            "52e39c3040513383160c48cebb74ab58a5ee6f59050be63cfa49aea6a7150dec",
+            "6e83c6d3f53953ce153f878348b85168ab690d236e6446c4950dd51f295cad38",
+            "68916529d2d8d55acecea6da72c23df1029287a66a6ea8d68e771f22a8c1263c"
+          ],
+          "record_bytes": 851,
+          "role": "general",
+          "seconds": 1.9551875829929486,
+          "worker_peak": 349110272
+        }
+      },
+      "total_bytes": 276084100
+    },
+    {
+      "peak_bytes": 69484544,
+      "refused_supervisor_code": 5,
+      "reviews": [
+        {
+          "features": {
+            "depth_student": "a81e2106e62b81d94ef0ec7a10991283ecb3271e2143b2b4c52d6ae136d0f1d9",
+            "depth_teacher": "ecfd0090dec9bd4f4db267602da2b7065ec85f442ae466fd56ca21bb101461c2",
+            "fit_teacher": "7bb1690ccb4b962834171fbe4fe0fbe67f577472cfb15abf3301db14e03a0c91",
+            "general_student": "1aff7b6d0673c55c53fce8cedccab9dceaebbd4e54315388148de04106c3726a",
+            "general_teacher": "3743c862573424f8965532c31fd5a6d327d11203d6c6518391a89545efc7a8db"
+          },
+          "identities": {
+            "depth": "e0b9fb6ac1d93286b5958fedfc36d12185e8eb63c0efb33ed10b196a8ab1296c",
+            "general": "4e281ba72fd0e324b478d632b18518da5f5cca9e4d895c65e940778b1e926b4c"
+          },
+          "peak_bytes": 638451712,
+          "seconds": 1.0985065840068273
+        },
+        {
+          "features": {
+            "depth_student": "a81e2106e62b81d94ef0ec7a10991283ecb3271e2143b2b4c52d6ae136d0f1d9",
+            "depth_teacher": "ecfd0090dec9bd4f4db267602da2b7065ec85f442ae466fd56ca21bb101461c2",
+            "fit_teacher": "7bb1690ccb4b962834171fbe4fe0fbe67f577472cfb15abf3301db14e03a0c91",
+            "general_student": "1aff7b6d0673c55c53fce8cedccab9dceaebbd4e54315388148de04106c3726a",
+            "general_teacher": "3743c862573424f8965532c31fd5a6d327d11203d6c6518391a89545efc7a8db"
+          },
+          "identities": {
+            "depth": "e0b9fb6ac1d93286b5958fedfc36d12185e8eb63c0efb33ed10b196a8ab1296c",
+            "general": "4e281ba72fd0e324b478d632b18518da5f5cca9e4d895c65e940778b1e926b4c"
+          },
+          "peak_bytes": 638484480,
+          "seconds": 1.131340750012896
+        }
+      ],
+      "seconds": 13.339411541994195,
+      "slots": {
+        "tq3400": {
+          "bytes": 4227072,
+          "claim_bytes": 245,
+          "kind": "teacher",
+          "peak_bytes": 69337088,
+          "pins": [
+            "d1484acedb38bbf05f02741b5dae69ee51a28cc75b4347ef0d790ae884e665e1",
+            "7483aac8f56472fcc2faed70d00c00b2d002444f08ddd93f4a1fb42a7a92952d",
+            "cb75823490aea1d4a3f6d211f1d10f232f897907012148463c8a0fed45de160d"
+          ],
+          "record_bytes": 1627,
+          "role": "fit",
+          "seconds": 0.6719931669940706,
+          "worker_peak": 81707008
+        },
+        "tq3401": {
+          "bytes": 20496384,
+          "claim_bytes": 309,
+          "kind": "teacher",
+          "peak_bytes": 68960256,
+          "pins": [
+            "a1c85e1ff015f314bbbfe4c31f42726e1c1ca37d3d05bde2398a79c3a9763a51",
+            "0ff185a519eaaa265e904244c4efdb2a1fcabbf70e293703bfd21f7675eb6252",
+            "aaab1d5db7c84112ef251ef6ef3cb720ec436df551f93b581ab29171eec22826"
+          ],
+          "record_bytes": 4673,
+          "role": "depth",
+          "seconds": 0.8505372500076191,
+          "worker_peak": 131940352
+        },
+        "tq3402": {
+          "bytes": 82498948,
+          "claim_bytes": 309,
+          "kind": "student",
+          "peak_bytes": 69877760,
+          "pins": [
+            "183714223e31be51da0b45960e113cee0f33bbf1226b3936fdb0c405efc7e110",
+            "660c81b5ed9da8d49453703b8f47b98c98346d148791df86bf97f843c27cab84",
+            "c97385aa5abfc9844750b2e8fea14f6784951453f87e8d27b350624f62d81c6a"
+          ],
+          "record_bytes": 849,
+          "role": "depth",
+          "seconds": 1.3746531659999164,
+          "worker_peak": 237322240
+        },
+        "tq3403": {
+          "bytes": 33587200,
+          "claim_bytes": 311,
+          "kind": "teacher",
+          "peak_bytes": 68517888,
+          "pins": [
+            "e0537b4438eb990b294fcf0a0917ffaaa3c42d12dde60ba7baa8fc21693b9dbd",
+            "3292bdb47e749a09b5042e88095875dd18ece17a1b4bcaaf9ce970b8a3ed40cd",
+            "44f5d6a075a0f2a0151297dc0db0a2b96c6a9758e4d412234b4f01a4dc8bdff5"
+          ],
+          "record_bytes": 7073,
+          "role": "general",
+          "seconds": 0.901966249992256,
+          "worker_peak": 170328064
+        },
+        "tq3404": {
+          "bytes": 135274496,
+          "claim_bytes": 311,
+          "kind": "student",
+          "peak_bytes": 70778880,
+          "pins": [
+            "52e39c3040513383160c48cebb74ab58a5ee6f59050be63cfa49aea6a7150dec",
+            "89aa814ffae5488506d878a0fd4baa75030bff96f0cf2370034d9da6852b1653",
+            "55143c7fc0afa21dfac91fb6f39d7c3b5d0d43a60be8ed8d1e6f17c368724d96"
+          ],
+          "record_bytes": 851,
+          "role": "general",
+          "seconds": 1.8683212500036461,
+          "worker_peak": 344457216
+        }
+      },
+      "total_bytes": 276084100
+    }
+  ],
+  "comparison": "The first comparison recomputed artificial direct feature coordinates. The second refused all forward calls in the CPU consumers and matched the earlier L3.4f and L3.4r pins.",
+  "terminal_pins_order": [
+    "encoder.json",
+    "supervisor exit",
+    "outer wait"
+  ],
+  "applies_to": "Each successful checkpoint still requires downstream source, placement, resources, code and external terminal verification.",
+  "fixture_retention": "Temporary synthetic bytes only. No real queries, handles, credentials or encodings.",
+  "limits": {
+    "worker_seconds": 180,
+    "process_peak_bytes": 3221225472,
+    "record_bytes": 65536
+  },
+  "tests": {
+    "modules": [
+      "test_l3_query_packets",
+      "test_l3_query_capture",
+      "test_l3_query_coefficient",
+      "test_l3_query_fit",
+      "test_l3_query_ledgers",
+      "test_l3_query_source",
+      "test_l3_query_student",
+      "test_l3_query_vectors",
+      "test_l3_stage_wait"
+    ],
+    "passed": 64,
+    "skipped": 0,
+    "summary": "................................................................\n----------------------------------------------------------------------\nRan 64 tests in 32.725s\n\nOK"
+  },
+  "rio_changes": false,
+  "training": false,
+  "release": false
+}

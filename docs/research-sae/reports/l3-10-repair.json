@@ -1,0 +1,265 @@
+{
+  "scope": "L3.10 2026-12-29 UTC. Published TRAIN summaries only; fold and optimization runs synthetic only. No live private-row study or new model.",
+  "replay": {
+    "inputs": {
+      "first": "8a3cf260eae2ef0ecc2b38427111a7fec6f634a0a3fae9eaa818b171694c6494",
+      "audit": "c13e399673cde29a426ef214dd71a27348e9becd3cf1641666db8b983a4bf6d1",
+      "policy": "573c976ab980f662ef40a9cdc120d9a423f361fb8cf91527a431d875136fc870",
+      "census": "2a0460db1ab2294e5c201331ec53d3c5b7ee5785fa2ca18a54844ac269f1dc62"
+    },
+    "baseline": {
+      "alpha": 0.004739119311605699,
+      "temperature": 0.04434809967191162
+    },
+    "opportunity": {
+      "strict_errors": 367,
+      "ties": 0,
+      "spectral": 47,
+      "spectral_boundary": 0,
+      "box": 95,
+      "box_boundary": 0,
+      "simplex": 365,
+      "simplex_boundary": 0,
+      "sae_correct": 88,
+      "lexical_correct": 54
+    },
+    "bounds": {
+      "errors": 367,
+      "single": 142,
+      "dominated": 225,
+      "intersection_at_least": {
+        "free": 223,
+        "free_not_spectral": 176,
+        "free_not_box": 128
+      },
+      "topics_at_least": {
+        "free": 56,
+        "free_not_spectral": 44,
+        "free_not_box": 32
+      }
+    },
+    "fold_scales": {
+      "31011": [
+        0.004710561920021909,
+        0.004627018180436222,
+        0.004788105416965606,
+        0.00483735221715604
+      ],
+      "31013": [
+        0.004655485336065119,
+        0.0047783602485888576,
+        0.004750388450173123,
+        0.004774759445159054
+      ],
+      "31019": [
+        0.004709382586354179,
+        0.004783807899878451,
+        0.0046508940063552905,
+        0.0048138622552234694
+      ]
+    }
+  },
+  "rehearsal": {
+    "score_checks": 2211840,
+    "probes": {
+      "two_atom": {
+        "counts": {
+          "topics": 1,
+          "price_below_one": 0,
+          "with_outside_movement": 0,
+          "with_possible_entry": 0,
+          "positive_tenth": 1,
+          "mutable_background": 0,
+          "possible_entries": 0,
+          "errors": 4,
+          "affected_topics": 1,
+          "mass_specific": 0,
+          "mass_any": 0,
+          "mass_all": 0,
+          "rank_specific": 4,
+          "rank_any": 1,
+          "rank_all": 1,
+          "flat_specific": 4,
+          "flat_any": 1,
+          "flat_all": 1,
+          "reachable": 4,
+          "dominated": 4,
+          "dominated_reachable": 4,
+          "human_gain": 4,
+          "dominated_human_gain": 4,
+          "proposals": 4,
+          "mass_gain": 4,
+          "dominated_mass_gain": 4,
+          "rank_refusal": 4,
+          "dominated_rank_refusal": 4,
+          "dominated_rank_specific": 4,
+          "flat_refusal": 4,
+          "dominated_flat_refusal": 4,
+          "dominated_flat_specific": 4,
+          "mass_witness_guard_active": 0,
+          "mass_witness_broke_win": 0
+        },
+        "price": 8.846754746792465,
+        "first_error": {
+          "geometry": "reachable",
+          "best_margin": 9.9988,
+          "human": {
+            "status": "gain",
+            "lower": -1.068620408785371,
+            "upper": -0.7187141438816717,
+            "proposals": 0
+          },
+          "mass": {
+            "status": "gain",
+            "lower": -1.068620408785371,
+            "upper": -0.6187091438316716,
+            "proposals": 0
+          },
+          "rank": {
+            "status": "refusal",
+            "lower": 0.562472437761443,
+            "upper": 2.6434765525238157,
+            "proposals": 0
+          },
+          "flat": {
+            "status": "refusal",
+            "lower": 1.198896333977174,
+            "upper": 1.198896335594612,
+            "proposals": 1
+          },
+          "mass_specific": false,
+          "flat_specific": true,
+          "rank_specific": true,
+          "anchored_active": false,
+          "broken": 0,
+          "dominated": true
+        }
+      },
+      "unit_temperature": {
+        "counts": {
+          "topics": 1,
+          "price_below_one": 1,
+          "with_outside_movement": 0,
+          "with_possible_entry": 0,
+          "positive_tenth": 1,
+          "mutable_background": 0,
+          "possible_entries": 0,
+          "errors": 4,
+          "affected_topics": 1,
+          "mass_specific": 4,
+          "mass_any": 1,
+          "mass_all": 1,
+          "rank_specific": 0,
+          "rank_any": 0,
+          "rank_all": 0,
+          "flat_specific": 0,
+          "flat_any": 0,
+          "flat_all": 0,
+          "reachable": 4,
+          "dominated": 4,
+          "dominated_reachable": 4,
+          "human_gain": 4,
+          "dominated_human_gain": 4,
+          "proposals": 4,
+          "mass_refusal": 4,
+          "dominated_mass_refusal": 4,
+          "dominated_mass_specific": 4,
+          "rank_refusal": 4,
+          "dominated_rank_refusal": 4,
+          "flat_refusal": 4,
+          "dominated_flat_refusal": 4,
+          "mass_witness_guard_active": 0,
+          "mass_witness_broke_win": 0
+        },
+        "price": 0.5615761588408137,
+        "first_error": {
+          "geometry": "reachable",
+          "best_margin": 0.9998800000000001,
+          "human": {
+            "status": "gain",
+            "lower": -0.33691200073495775,
+            "upper": -0.05310815252033674,
+            "proposals": 0
+          },
+          "mass": {
+            "status": "refusal",
+            "lower": 0.04694184772964782,
+            "upper": 0.04694184797966325,
+            "proposals": 1
+          },
+          "rank": {
+            "status": "refusal",
+            "lower": 0.16325606833250286,
+            "upper": 0.37345398790652884,
+            "proposals": 0
+          },
+          "flat": {
+            "status": "refusal",
+            "lower": 0.09096205794852864,
+            "upper": 0.2288659656941444,
+            "proposals": 0
+          },
+          "mass_specific": true,
+          "flat_specific": false,
+          "rank_specific": false,
+          "dominated": true
+        }
+      }
+    }
+  },
+  "fingerprints": {
+    "l3-10-repair.md": "46b42d717a39cfcce42d657dfc6dde0823350d0197dee90dcc2e6e052dffeee1",
+    "l3_dense_binding.py": "a1e9707252c0e563325dfdaa8b948358ce93e703e5fe029bc1b5806abefc79ab",
+    "l3_train_context.py": "3330a65149f24bccee146b1f114c19baafd284f7de93e0d3fed6059b3d129b46",
+    "l3_train_dominance.py": "63bd9e12b01fc4fabefa7336f5820f9e909b4933143aabaecd1a124f965f1eed",
+    "l3_train_exposure.py": "c2e5b820c64c4d28de720467c82d1deb93532c380158a10a50e1a5964a9b6335",
+    "l3_train_repair.py": "a65ea9cc6ba9de1c6a06127ae20291286f630cdbbeb3ec76504418c9006db716",
+    "l3_train_shells.py": "782edb6d641b63150392a2bbc99f80a00cc286dcd55f9b30f97d386836e88be4",
+    "test_l3_train_repair.py": "e00ee3330bc8e9255fc3b2966cc54041b21b7aafaf55a7647104568c19f6fb4e"
+  },
+  "source_sha": {
+    "l3-0-f3001.json": "2a0460db1ab2294e5c201331ec53d3c5b7ee5785fa2ca18a54844ac269f1dc62",
+    "l3-1-first.json": "8a3cf260eae2ef0ecc2b38427111a7fec6f634a0a3fae9eaa818b171694c6494",
+    "l3-2-policy.json": "573c976ab980f662ef40a9cdc120d9a423f361fb8cf91527a431d875136fc870",
+    "l3_train_audit.py": "c13e399673cde29a426ef214dd71a27348e9becd3cf1641666db8b983a4bf6d1",
+    "l3_train_policy.py": "f17066bc96f0a46f77e3d68dd0d79720e20d94799257210fcc0e20531cc7fecc"
+  },
+  "runtime_initial_synthetic": {
+    "python": "3.12.16",
+    "numpy": "2.5.2",
+    "scipy": "1.18.1",
+    "exposures": 2304,
+    "score_checks": 2211840,
+    "fixture": "All twelve synthetic banks, repeated binary values. Not ranking quality or a live timing forecast.",
+    "cpu_seconds": 4.557973,
+    "peak_rss_bytes": 124600320,
+    "platform": "darwin",
+    "fold_seconds": [
+      0.37170100000000006,
+      0.35537700000000005,
+      0.3542850000000002,
+      0.353437,
+      0.36244699999999996,
+      0.373688,
+      0.39162600000000003,
+      0.38868800000000014,
+      0.38661300000000054,
+      0.3674850000000003,
+      0.37480700000000056,
+      0.36369899999999955
+    ]
+  },
+  "regression": {
+    "modules": 94,
+    "total": 605,
+    "passed": 604,
+    "skipped": 1,
+    "seconds": 44.835,
+    "platform": "darwin"
+  },
+  "limitations": [
+    "Descriptive: 256 FIT topics, 4 fine pairs each. Intersections are lower bounds, never simultaneous repairs.",
+    "The archived tc3101 and tp3202 JSON extracts were not reproduced byte for byte as terminal receipts. No change to raw receipt pins.",
+    "No production run, evaluation split, new training, corpus comparison or resource authorization."
+  ]
+}

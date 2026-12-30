@@ -1,0 +1,127 @@
+{
+  "date_utc": "2026-12-29",
+  "base": "9c5c5c0c87a77026dbad20a291a0323d686fefe9",
+  "test_mode": "local synthetic only",
+  "launched_rio_jobs": [],
+  "private_data_access": false,
+  "regression": {
+    "command": "python -B -m unittest test_l2_dense_resume test_l2_dense_capture test_l2_dense_inventory test_l2_reference_wait test_l2_reference_metrics test_l2_reference_rows test_l3_pipeline test_l3_verify test_l3_attribution test_l3_frontier test_l3_challenges test_l3_joint_margin test_l3_isolation test_l3_isolation_verify test_l3_t2_graph test_l3_t2_supply test_l3_t2_text test_l3_supply test_l3_posting_work test_l3_lex_work test_l3_term_witness test_l3_passage test_l3_support_control test_l3_visibility test_l3_visibility_pilot test_l3_visibility_effect test_l3_visibility_scan test_l3_visibility_run test_l3_rank_cover test_l3_visibility_verify test_l3_graded test_l3_reference_crosscheck test_l3_graded_scale test_l3_product_exposure test_l3_query_actions test_l3_query_actions_scale test_l3_direction_mass test_l3_teacher_capacity test_l3_bounded_calibration test_l3_order_capacity test_l3_order_check test_l3_reference_slots test_l3_target_credit test_l3_contexts test_l3_paired test_l3_anchor_frame test_l3_judgment_gap test_l3_handoff.Fixture test_l3_blind_order test_l3_blind_inputs test_l3_admission test_l3_admission_bundle.Envelope test_l3_df_sample test_l3_df_sample_size test_l3_lex_cache test_l3_lex_score test_l3_lex_verify test_l3_stream test_l3_stream_audit test_l3_disclosure test_l3_reference_terminal test_l3_train_draw test_l3_train_transport test_l3_train_policy test_l3_train_corpus test_l3_train_readout test_l3_train_pairs test_l3_train_heads test_l3_dense_inventory test_l3_dense_batches test_l3_train_replay test_l3_train_terminal test_l3_train_projection test_l3_train_acceptance test_l3_dense_pilot test_l3_dense_handoff test_l3_pilot_combined test_l3_pilot_process test_l3_train_priority test_l3_signed_readout test_l3_signed_binding test_l3_accept_process test_l3_accept_handoff test_l3_wemm_stream test_l3_priority_witness test_l3_rank_trace test_l3_query_vectors test_l3_query_grading test_l3_query_leverage test_l3_wemm_cost test_l3_signed_roles test_l3_wemm_first test_l3_train_exposure test_l3_train_repair test_l3_query_ledgers test_l3_query_coefficient test_l3_wemm_successor test_l3_archive_types test_l3_train_spectrum test_l3_query_corpus test_l3_query_load test_l3_query_sealed test_l3_stage_wait test_l3_query_order",
+    "host": "Ann macOS",
+    "threads": 1,
+    "total": 663,
+    "passed": 662,
+    "skipped": 1,
+    "skip_reason": "tests/test_l3_passage.py:120 Linux fork accounting",
+    "seconds": 100.421
+  },
+  "stage": "L3.6d",
+  "sources": {
+    "docs/research-sae/reports/designs/l3-6-wait.md": "26aa3209b3d49362841bf2e9acc41db3eac7f635e7ebd65271862b9b0bab2350",
+    "scripts/l3_stage_wait.py": "06acc2724d81f408c87867f34f5b645c3198350605adab08d26c943f66758318",
+    "tests/test_l3_stage_wait.py": "02f3a8feaba8632781a22857cecfee8457c858f2a2c0e1770ff197a302e3987c",
+    "scripts/l3_accept_job.py": "52298ca7923a58d29e749d28142a4f313a8ab1dfd6ab2c5f8a69359a18a11206",
+    "scripts/l3_accept_verify.py": "2bb2f55237f2d63995af95ee9c7617756694cbacca89eef94a21f6722d77826f",
+    "scripts/l3_train_guard.py": "6daf4e6824e4b7503ed4c3b083533c69dcb371ae8d7bd6d3257ec2e914c9ff3f",
+    "scripts/l3_dense_job.py": "02277c4cfaed25829d5afb46d74596f7825ef5aa10d0d9d7cf38654fc7e4c97b",
+    "scripts/l3_dense_admit.py": "76944060a18fea52022c37b92b4e45a2520499ea1d271db4be0ee4ebfa722d85",
+    "scripts/l3_query_corpus.py": "729398e66a1deff3c6d8831f5d6e70622ca1b6964e578c68dd32f04225e0c8ce",
+    "scripts/l3_wemm_stream.py": "294dbcafc6112fea5d5d486f6979fb47a20e9d48fa11271fda246453a6595628",
+    "tests/test_l3_accept_process.py": "052de475a4d1e778f06b9ed283766ab975b9ee28443e17a0b229fe48e4748b98",
+    "tests/test_l3_pilot_process.py": "026fc287cf106437a019e5dc067dc0ef13c59a9e6f24f5f492eba723b65c4f0c",
+    "tests/test_l3_accept_handoff.py": "4f96166e931668188ada87173f55323f6ece3a8bb93f91a9b33f03eb9dc53102"
+  },
+  "isolated_packages": {
+    "L3/code/f3001": {
+      "files": 34,
+      "sha256": "f5b7fe5d423eea90f3d3d688f6f8e7b09f56c05c4f0ba8e2e78da3f58132ad8a"
+    },
+    "L3/code/tf3001": {
+      "files": 26,
+      "sha256": "fe5d1d7459ec435187fb1d7440d866b298f9d9ffb6c853b0c45a366de7270e75"
+    },
+    "L2/code/d8803": {
+      "files": 84,
+      "sha256": "563a539dbcf20e2642b1932e0e4da713beb9db98f0a82663b7e74855528d8894"
+    },
+    "L3/code/tx3601": {
+      "files": 17,
+      "sha256": "7836e28cc2100247b90cd3c7805b8962980e4f93af1dd11905601c778ed401d3"
+    },
+    "L3/code/tg3501": {
+      "files": 24,
+      "sha256": "80ab2b1d7198ff6c756bc4dcf772509b20933e252a6c4b4ad524bd2f513506aa"
+    }
+  },
+  "script_sha256": "06acc2724d81f408c87867f34f5b645c3198350605adab08d26c943f66758318",
+  "tests": {
+    "passed": 6,
+    "command": "python -B -m unittest -v test_l3_stage_wait",
+    "synthetic_supervisors": [
+      "tx3601",
+      "ty3601",
+      "ty3602 (drift veto)",
+      "tg3501"
+    ],
+    "admission_and_argv_only": [
+      "th3501"
+    ],
+    "accept_rows": 3329,
+    "mapping_rows": 16500,
+    "hardware_mocked": true
+  },
+  "negative_control": {
+    "missing_parent": "ModuleNotFoundError: No module named 'l3_lex_cache'",
+    "with_parents_tx": "Custodian arguments (intentionally absent)",
+    "with_parents_tg": "L2/gpu0.lock (intentionally absent)"
+  },
+  "initial_failures": [
+    "os.fstat received a file instead of its descriptor; fixed",
+    "First simulated HOME lacked Working/LibEvoke; corrected fixture only"
+  ],
+  "rio_metadata_only": {
+    "torch": "2.9.1+cu128",
+    "tokenizers": "0.22.2",
+    "numpy": "2.5.5",
+    "scipy": "1.18.1",
+    "transformers_default": "5.3.0",
+    "transformers_text_v1": "5.11.0",
+    "model_loaded": false
+  },
+  "te3301": {
+    "snapshot": {
+      "mem_kib": 40803832,
+      "now": 1798566898.3686888,
+      "count": 937984,
+      "postings": 179951891,
+      "reused": 289,
+      "fresh": 937628,
+      "aliases": 67,
+      "sidecars": 457,
+      "checksum": "d2750e46116ba1714f385e9190292f00de6f29951fef47e623d2c5b5c8ea32eb",
+      "last_time": 1798566895.8998623,
+      "avg_hours": 12.60433017972439,
+      "disk_gib": 750,
+      "pct": 40.717420190541674,
+      "recent_hours": 12.240636311001149,
+      "iso": "2026-12-29T17:54:58.368Z",
+      "last_parts": 15
+    },
+    "supervisor": 311316,
+    "worker": 311323,
+    "terminal": false,
+    "verified_prefixes": [
+      {
+        "iso": "2026-12-29T14:26:47.104Z",
+        "count": 559104,
+        "sidecars": 272,
+        "checksum": "bfbaab80d42eb0e45261a6f51125befa00bda6c4d8071b72db64371be7ef498f"
+      },
+      {
+        "iso": "2026-12-29T17:38:47.442Z",
+        "count": 907264,
+        "sidecars": 442,
+        "checksum": "45eebf4cf459abb40b830f9e06c9b5a56840c912e192ccf1603aeb04ecfb0367"
+      }
+    ]
+  }
+}

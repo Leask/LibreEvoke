@@ -1,0 +1,315 @@
+{
+  "scope": "L3.5e, aggregate historical document timing + synthetic custody only. No T2 WeMM forwards. Not a time allocation.",
+  "utc": "2026-12-29",
+  "source_bundle": {
+    "bundle": "01de0a4334314d1a878d5b9f355a5d51f3b67fa2aac789dcdcb483721934ae52",
+    "pins": {
+      "l2-88c-results.json": "38d3e6d8ed2a912557e60d6e64e9bae451546ecb693a09c31ff40c741fefdd10",
+      "l3-0-e3001.json": "69c9db950d23a1184866a95d788b15c3d259c3e68281003206ad016391ea1eae",
+      "l3-5-cost.md": "d2166409e605876b92a63efb98f99127e1a61ce801440e38e77198a8710c0570",
+      "l3_wemm_cost.py": "1f49aec407fbb9242487a539760829da00e65adf9afc2c5c4d19c8d679d12fcf",
+      "l3_wemm_stream.py": "7464305d5376df36c03691282891d041becce2b327d9219397adfdb3f2d5a10d",
+      "test_l3_wemm_cost.py": "9c120ed9cc7af67cc6fc8c0356d46ef3f14bfc4f34667392cf69b5be08b59754",
+      "test_l3_wemm_stream.py": "4a645f065818163d8188d315a8abb5a480fcb61cd5404c10723369cb2a38de79"
+    }
+  },
+  "unchanged_pilot": {
+    "count": 24,
+    "sha256": "80ab2b1d7198ff6c756bc4dcf772509b20933e252a6c4b4ad524bd2f513506aa"
+  },
+  "verified_sha256": "1346bfe06dd381e55104f861de1813809e487b9bba1e1e61a0d5cb6ac45b427d",
+  "seconds": {
+    "32": 5.97,
+    "256": 39.87,
+    "4096": 658.45,
+    "8192": 1311.04,
+    "16384": 2563.74,
+    "24576": 3836.91,
+    "32768": 5015.75,
+    "40960": 5843.45,
+    "49152": 6444.87,
+    "57344": 7800.66,
+    "65536": 8990.75,
+    "69120": 9960.324595311,
+    "72704": 10487.980741672001,
+    "73728": 10654.219608113,
+    "81920": 11979.51171864,
+    "90112": 13306.470666516,
+    "98304": 14607.632581664,
+    "106496": 15858.418386753,
+    "114688": 17113.985657877998,
+    "122880": 18386.836832276997,
+    "131072": 19664.557570582,
+    "139264": 20895.168258427,
+    "147456": 22056.976736705,
+    "155648": 23196.819886450998,
+    "163840": 24615.21527293,
+    "172032": 25825.46173042,
+    "180224": 26997.277330637,
+    "188416": 28203.992975678997,
+    "196608": 29465.959237223,
+    "204800": 30696.584408918,
+    "212992": 31876.829087223,
+    "221184": 33057.541524643,
+    "229376": 34284.125293795,
+    "237568": 35502.900034192004,
+    "245760": 36796.447812697,
+    "253952": 38032.524706778,
+    "262144": 39216.63000782,
+    "270336": 40387.262880685,
+    "278528": 41628.479189613994,
+    "279210": 41734.664794471
+  },
+  "derived": {
+    "historical": {
+      "intervals": [
+        7,
+        25
+      ],
+      "predictions": 30,
+      "last": {
+        "mape": 0.08647791436172897,
+        "worst_ratio": 2.254314788334275,
+        "exceeded": [
+          57344
+        ]
+      },
+      "cumulative": {
+        "mape": 0.09385046246494692,
+        "worst_ratio": 1.320446917798213,
+        "exceeded": []
+      }
+    },
+    "pid_padded": {
+      "minimum": 110848,
+      "maximum": 175768,
+      "total": 2431988,
+      "mean": 151999.25,
+      "cv": 0.09601143271569336
+    },
+    "geometry": {
+      "remaining": 2293105,
+      "windows": 4481,
+      "batches": 573277,
+      "batch_remainders": [
+        1
+      ],
+      "first_rows": 8192,
+      "first_end": 18,
+      "first_ranges": [
+        [
+          0,
+          32
+        ],
+        [
+          32,
+          256
+        ],
+        [
+          256,
+          512
+        ],
+        [
+          512,
+          1024
+        ],
+        [
+          1024,
+          1536
+        ],
+        [
+          1536,
+          2048
+        ],
+        [
+          2048,
+          2560
+        ],
+        [
+          2560,
+          3072
+        ],
+        [
+          3072,
+          3584
+        ],
+        [
+          3584,
+          4096
+        ],
+        [
+          4096,
+          4608
+        ],
+        [
+          4608,
+          5120
+        ],
+        [
+          5120,
+          5632
+        ],
+        [
+          5632,
+          6144
+        ],
+        [
+          6144,
+          6656
+        ],
+        [
+          6656,
+          7168
+        ],
+        [
+          7168,
+          7680
+        ],
+        [
+          7680,
+          8192
+        ]
+      ],
+      "write_bytes": 37570232320,
+      "verify_bytes": 75140464640,
+      "seal_bytes": 37704450048,
+      "logical_bytes": 150415147008,
+      "new_window_fsyncs": 13443,
+      "pilot_read_per_open": 134217728,
+      "free_floor_plus_payload": 54750101504
+    }
+  },
+  "replay": "PYTHONPATH=scripts:tests python -B tests/test_l3_wemm_cost.py --replay < docs/research-sae/reports/l3-5-cost.json",
+  "precision": "The timing extract is not the parent receipt. d8801 stamps are rounded to hundredths. Recheck full external parent fingerprint before operational use.",
+  "synthetic": {
+    "windows": 19,
+    "fsync": 57,
+    "write_bytes_with_headers": 140265856,
+    "verified_bytes_with_headers": 280531712,
+    "seal_bytes_with_headers": 274485632,
+    "trial_outcomes": [
+      "one_bit_veto_no_switch",
+      "positive_screen_no_switch"
+    ],
+    "authorized": false
+  },
+  "testing": {
+    "prior_error": "SyntaxError in new synthetic overlap test, corrected before execution",
+    "specific": 7,
+    "suite": [
+      "test_l2_dense_resume",
+      "test_l2_dense_capture",
+      "test_l2_dense_inventory",
+      "test_l2_reference_wait",
+      "test_l2_reference_metrics",
+      "test_l2_reference_rows",
+      "test_l3_pipeline",
+      "test_l3_verify",
+      "test_l3_attribution",
+      "test_l3_frontier",
+      "test_l3_challenges",
+      "test_l3_joint_margin",
+      "test_l3_isolation",
+      "test_l3_isolation_verify",
+      "test_l3_t2_graph",
+      "test_l3_t2_supply",
+      "test_l3_t2_text",
+      "test_l3_supply",
+      "test_l3_posting_work",
+      "test_l3_lex_work",
+      "test_l3_term_witness",
+      "test_l3_passage",
+      "test_l3_support_control",
+      "test_l3_visibility",
+      "test_l3_visibility_pilot",
+      "test_l3_visibility_effect",
+      "test_l3_visibility_scan",
+      "test_l3_visibility_run",
+      "test_l3_rank_cover",
+      "test_l3_visibility_verify",
+      "test_l3_graded",
+      "test_l3_reference_crosscheck",
+      "test_l3_graded_scale",
+      "test_l3_product_exposure",
+      "test_l3_query_actions",
+      "test_l3_query_actions_scale",
+      "test_l3_direction_mass",
+      "test_l3_teacher_capacity",
+      "test_l3_bounded_calibration",
+      "test_l3_order_capacity",
+      "test_l3_order_check",
+      "test_l3_reference_slots",
+      "test_l3_target_credit",
+      "test_l3_contexts",
+      "test_l3_paired",
+      "test_l3_anchor_frame",
+      "test_l3_judgment_gap",
+      "test_l3_handoff.Fixture",
+      "test_l3_blind_order",
+      "test_l3_blind_inputs",
+      "test_l3_admission",
+      "test_l3_admission_bundle.Envelope",
+      "test_l3_df_sample",
+      "test_l3_df_sample_size",
+      "test_l3_lex_cache",
+      "test_l3_lex_score",
+      "test_l3_lex_verify",
+      "test_l3_stream",
+      "test_l3_stream_audit",
+      "test_l3_disclosure",
+      "test_l3_reference_terminal",
+      "test_l3_train_draw",
+      "test_l3_train_transport",
+      "test_l3_train_policy",
+      "test_l3_train_corpus",
+      "test_l3_train_readout",
+      "test_l3_train_pairs",
+      "test_l3_train_heads",
+      "test_l3_dense_inventory",
+      "test_l3_dense_batches",
+      "test_l3_train_replay",
+      "test_l3_train_terminal",
+      "test_l3_train_projection",
+      "test_l3_train_acceptance",
+      "test_l3_dense_pilot",
+      "test_l3_dense_handoff",
+      "test_l3_pilot_combined",
+      "test_l3_pilot_process",
+      "test_l3_train_priority",
+      "test_l3_signed_readout",
+      "test_l3_signed_binding",
+      "test_l3_accept_process",
+      "test_l3_accept_handoff",
+      "test_l3_wemm_stream",
+      "test_l3_priority_witness",
+      "test_l3_rank_trace",
+      "test_l3_query_vectors",
+      "test_l3_query_grading",
+      "test_l3_query_leverage",
+      "test_l3_wemm_cost"
+    ],
+    "regression": {
+      "ran": 566,
+      "passed": 565,
+      "skipped": 1,
+      "seconds": 39.26
+    }
+  },
+  "rio": {
+    "utc": "2026-12-29T12:06:17.217Z",
+    "avg_hours": 18.432273664918597,
+    "recent_hours": 18.517255120252084,
+    "pct": 13.335399625723257,
+    "aliases": 27,
+    "side": 149,
+    "raw": {
+      "now": 1798545977.2170231,
+      "count": 307200,
+      "postings": 58921799,
+      "reused": 2,
+      "fresh": 307171,
+      "checksum": "e5ace5f5830cdd65ec6eebdf007c4f7421494c994755e4cb08f6fc6a0d0bc1eb",
+      "last_time": 1798545943.219796
+    }
+  }
+}

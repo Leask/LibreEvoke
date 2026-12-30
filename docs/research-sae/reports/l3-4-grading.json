@@ -1,0 +1,217 @@
+{
+  "stage": "L3.4g",
+  "utc_date": "2026-12-29",
+  "scope": "synthetic grading projection and paired decision only",
+  "base_head": "9c5c5c0c87a77026dbad20a291a0323d686fefe9",
+  "inputs": "No actual qrels, private roles, models, development topics or private graph read. Existing aggregate draw and census receipts checked only.",
+  "design": "designs/l3-4-grading.md",
+  "selected_files": {
+    "sha256": "72c85996226a301c1be98c5750c5268d17988eb5e20b80d7e6beb54863e6cc73",
+    "files": {
+      "l3-0-f3001.json": "2a0460db1ab2294e5c201331ec53d3c5b7ee5785fa2ca18a54844ac269f1dc62",
+      "l3-1-first.json": "8a3cf260eae2ef0ecc2b38427111a7fec6f634a0a3fae9eaa818b171694c6494",
+      "l3-4-grading.md": "8c0f2282d082dd26d4e69b9a78dd2eb00c18c62d36434bb3914e56039bee856e",
+      "l3_dense_readout.py": "eb7b2a8a7717088b08275b6f595ca1e9ab1cc8c663e1fe2add8dd4a7c08dae85",
+      "l3_graded.py": "5a83dcd606ec1aee9610532300b17676f3c252bc33f3f20f1d748b1cd693f5f1",
+      "l3_query_frame.py": "857722c480808c4ce640cfb1db4c3f544114b5529fdf4a07d984c3f9986c396d",
+      "l3_query_grading.py": "542b5dfb044a38df378490a376c4bb1fad3e5d6a29cea6488e55ea44d3550f40",
+      "l3_query_outcomes.py": "2792f044f867baf3a411b6bc7a04b08bae7753095594a2040fe30be510d41118",
+      "l3_rank_trace.py": "3d88cfb06745768051e83ca0f9328249ba2a3d1c1d79a6acf89fc7f819c5ee19",
+      "l3_train_draw.py": "1ef39fd282e6696a17318d8e4ab220f17b708b6cca25d0019056234ce295740a",
+      "l3_train_heads.py": "7ba5561d1908d2ce196ea478b3ad36a225d496f8ea60118687ab99adb71692a4",
+      "l3_train_pack.py": "82a2803e88c27289bef3dc4c31f90357daaaf583a629e122117572bc49206e7f",
+      "l3_train_pairs.py": "b1ada8a4d0e838896003055230ce5e060b60d99adb6b73275f7f26325274d855",
+      "l3_train_readout.py": "be221d45f25f4e5056f5d62495300564702c0029b339ff926a3ba62463fa51f0",
+      "test_l3_query_grading.py": "5f1a1957a0a68fd62d080f95b153acbe3aafa4a8aefd8ac65e09c14287bc278f",
+      "test_l3_query_vectors.py": "fe0d8d8e25bcb60842133634961883d6cc12dbfc45232eb658dc60e7e8d71d59",
+      "test_l3_rank_trace.py": "33d3b8380b98c1909e6fca7ee5e88a1aec0001047e00eef6548ccc1b662cb1a8",
+      "test_l3_train_pairs.py": "1994685a790f98129e93449297c7c0e6390a47d9374a455ea2f20990a14b57cc"
+    }
+  },
+  "hash_method": "SHA256 of compact JSON of sorted basename -> SHA256. Not a launch package.",
+  "pilot": {
+    "files": 24,
+    "unchanged_sha256": "80ab2b1d7198ff6c756bc4dcf772509b20933e252a6c4b4ad524bd2f513506aa"
+  },
+  "adversarial": {
+    "both": [
+      1,
+      0,
+      0.2
+    ],
+    "blind": [
+      0.2,
+      1,
+      0
+    ],
+    "depth_frozen": 0.25,
+    "additional_check": "Positive nDCG@10 with judged@10=0 must be rejected.",
+    "before": "True {'mean': 1.8503717077085944e-17, 'by_seed': [0.7999999999999998, -1.0, 0.19999999999999996], 'interval': [1.8503717077085855e-17, 1.850371707708592e-17], 'gains': 1.8503717077085944e-17, 'losses': 0.0, 'better': 0, 'worse': 0}\naccepted",
+    "after": "False {'mean': 0.0, 'by_seed': [0.7999999999999998, -1.0, 0.19999999999999996], 'interval': [0.0, 0.0], 'gains': 0.0, 'losses': 0.0, 'better': 0, 'worse': 0}\nrefused",
+    "one_ulp_positive_preserved": true
+  },
+  "rehearsal": {
+    "program": "tests/test_l3_query_grading.py",
+    "synthetic": true,
+    "numeric_threads": 1,
+    "caps": {
+      "seconds": 120,
+      "peak_bytes": 3221225472
+    },
+    "queries": 258042,
+    "judgments_stream_lines": 1613421,
+    "documents": 2303643,
+    "topics": 3297,
+    "synthetic_selected_pairs": 23079,
+    "systems": 47,
+    "checks": 1084713,
+    "full_corpus_scoring": false,
+    "original_reader_integration": {
+      "topics": 6,
+      "positions": 5,
+      "systems": 47,
+      "ledger_field_parity": true
+    },
+    "synthetic_projection": "c1afbe0bbdf10f34759ff8415aa5a96c809c6874b6f69fc99ee95fd54afafc51",
+    "synthetic_results": {
+      "depth": {
+        "draws": "499463bfb27b69c4523649e4ef4753d876c90833dcf094345813cf4ee9c6e6ed",
+        "groups": 1249,
+        "mean": 0.12667934816810555,
+        "topics": 1249
+      },
+      "general": {
+        "draws": "75224990f37caa94094fa21d3e2ca9c7e6a78be566fe5fca63fe6b5478c9af7b",
+        "groups": 1814,
+        "mean": 0.12655563786716015,
+        "topics": 2048
+      },
+      "without_largest": {
+        "draws": "4cf573e254930c4f01fef9c8d8442b589c0ce81b4a49f4ba698a9d383c93404e",
+        "groups": 1813,
+        "mean": 0.12667934816810555,
+        "topics": 1815
+      }
+    },
+    "independent_formula": {
+      "depth": 0.12667934816810553,
+      "general": 0.12655563786716012,
+      "without_largest": 0.12667934816810553
+    },
+    "maximum_absolute_difference": 2.7755575615628914e-17,
+    "replays_identical": true,
+    "runs": [
+      {
+        "peak_bytes": 249446400,
+        "source_seconds": 2.3829895829985617,
+        "total_seconds": 6.296207540995965
+      },
+      {
+        "peak_bytes": 250970112,
+        "source_seconds": 2.3957758329997887,
+        "total_seconds": 6.323231833004684
+      }
+    ]
+  },
+  "regression": {
+    "modules": [
+      "test_l2_dense_resume",
+      "test_l2_dense_capture",
+      "test_l2_dense_inventory",
+      "test_l2_reference_wait",
+      "test_l2_reference_metrics",
+      "test_l2_reference_rows",
+      "test_l3_pipeline",
+      "test_l3_verify",
+      "test_l3_attribution",
+      "test_l3_frontier",
+      "test_l3_challenges",
+      "test_l3_joint_margin",
+      "test_l3_isolation",
+      "test_l3_isolation_verify",
+      "test_l3_t2_graph",
+      "test_l3_t2_supply",
+      "test_l3_t2_text",
+      "test_l3_supply",
+      "test_l3_posting_work",
+      "test_l3_lex_work",
+      "test_l3_term_witness",
+      "test_l3_passage",
+      "test_l3_support_control",
+      "test_l3_visibility",
+      "test_l3_visibility_pilot",
+      "test_l3_visibility_effect",
+      "test_l3_visibility_scan",
+      "test_l3_visibility_run",
+      "test_l3_rank_cover",
+      "test_l3_visibility_verify",
+      "test_l3_graded",
+      "test_l3_reference_crosscheck",
+      "test_l3_graded_scale",
+      "test_l3_product_exposure",
+      "test_l3_query_actions",
+      "test_l3_query_actions_scale",
+      "test_l3_direction_mass",
+      "test_l3_teacher_capacity",
+      "test_l3_bounded_calibration",
+      "test_l3_order_capacity",
+      "test_l3_order_check",
+      "test_l3_reference_slots",
+      "test_l3_target_credit",
+      "test_l3_contexts",
+      "test_l3_paired",
+      "test_l3_anchor_frame",
+      "test_l3_judgment_gap",
+      "test_l3_handoff.Fixture",
+      "test_l3_blind_order",
+      "test_l3_blind_inputs",
+      "test_l3_admission",
+      "test_l3_admission_bundle.Envelope",
+      "test_l3_df_sample",
+      "test_l3_df_sample_size",
+      "test_l3_lex_cache",
+      "test_l3_lex_score",
+      "test_l3_lex_verify",
+      "test_l3_stream",
+      "test_l3_stream_audit",
+      "test_l3_disclosure",
+      "test_l3_reference_terminal",
+      "test_l3_train_draw",
+      "test_l3_train_transport",
+      "test_l3_train_policy",
+      "test_l3_train_corpus",
+      "test_l3_train_readout",
+      "test_l3_train_pairs",
+      "test_l3_train_heads",
+      "test_l3_dense_inventory",
+      "test_l3_dense_batches",
+      "test_l3_train_replay",
+      "test_l3_train_terminal",
+      "test_l3_train_projection",
+      "test_l3_train_acceptance",
+      "test_l3_dense_pilot",
+      "test_l3_dense_handoff",
+      "test_l3_pilot_combined",
+      "test_l3_pilot_process",
+      "test_l3_train_priority",
+      "test_l3_signed_readout",
+      "test_l3_signed_binding",
+      "test_l3_accept_process",
+      "test_l3_accept_handoff",
+      "test_l3_wemm_stream",
+      "test_l3_priority_witness",
+      "test_l3_rank_trace",
+      "test_l3_query_vectors",
+      "test_l3_query_grading"
+    ],
+    "seconds": 26.959,
+    "total": 550,
+    "passed": 549,
+    "skipped": 1,
+    "skip": "Linux fork accounting only: test_l3_passage.Native.test_fresh_meter_excludes_large_parent"
+  },
+  "limitations": [
+    "No scoring authorization. Authenticating terminals, identity of both query encoders, calibration and output witnesses is still a separate requirement.",
+    "Floating-point cluster totals and percentile calculations still use the locked NumPy routine. No claim of exact arithmetic for all possible inputs."
+  ]
+}

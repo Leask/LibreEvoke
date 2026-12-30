@@ -1,0 +1,512 @@
+{
+  "as_of": "2026-12-29T14:20:45Z",
+  "checkout": "9c5c5c0c87a77026dbad20a291a0323d686fefe9",
+  "real_training": false,
+  "real_scoring": false,
+  "synthetic": true,
+  "authorization": false,
+  "threads": 1,
+  "tests": {
+    "targeted": 10,
+    "seconds": 7.448,
+    "peak_bytes": 694140928,
+    "regression": {
+      "modules": [
+        "test_l2_dense_resume",
+        "test_l2_dense_capture",
+        "test_l2_dense_inventory",
+        "test_l2_reference_wait",
+        "test_l2_reference_metrics",
+        "test_l2_reference_rows",
+        "test_l3_pipeline",
+        "test_l3_verify",
+        "test_l3_attribution",
+        "test_l3_frontier",
+        "test_l3_challenges",
+        "test_l3_joint_margin",
+        "test_l3_isolation",
+        "test_l3_isolation_verify",
+        "test_l3_t2_graph",
+        "test_l3_t2_supply",
+        "test_l3_t2_text",
+        "test_l3_supply",
+        "test_l3_posting_work",
+        "test_l3_lex_work",
+        "test_l3_term_witness",
+        "test_l3_passage",
+        "test_l3_support_control",
+        "test_l3_visibility",
+        "test_l3_visibility_pilot",
+        "test_l3_visibility_effect",
+        "test_l3_visibility_scan",
+        "test_l3_visibility_run",
+        "test_l3_rank_cover",
+        "test_l3_visibility_verify",
+        "test_l3_graded",
+        "test_l3_reference_crosscheck",
+        "test_l3_graded_scale",
+        "test_l3_product_exposure",
+        "test_l3_query_actions",
+        "test_l3_query_actions_scale",
+        "test_l3_direction_mass",
+        "test_l3_teacher_capacity",
+        "test_l3_bounded_calibration",
+        "test_l3_order_capacity",
+        "test_l3_order_check",
+        "test_l3_reference_slots",
+        "test_l3_target_credit",
+        "test_l3_contexts",
+        "test_l3_paired",
+        "test_l3_anchor_frame",
+        "test_l3_judgment_gap",
+        "test_l3_handoff.Fixture",
+        "test_l3_blind_order",
+        "test_l3_blind_inputs",
+        "test_l3_admission",
+        "test_l3_admission_bundle.Envelope",
+        "test_l3_df_sample",
+        "test_l3_df_sample_size",
+        "test_l3_lex_cache",
+        "test_l3_lex_score",
+        "test_l3_lex_verify",
+        "test_l3_stream",
+        "test_l3_stream_audit",
+        "test_l3_disclosure",
+        "test_l3_reference_terminal",
+        "test_l3_train_draw",
+        "test_l3_train_transport",
+        "test_l3_train_policy",
+        "test_l3_train_corpus",
+        "test_l3_train_readout",
+        "test_l3_train_pairs",
+        "test_l3_train_heads",
+        "test_l3_dense_inventory",
+        "test_l3_dense_batches",
+        "test_l3_train_replay",
+        "test_l3_train_terminal",
+        "test_l3_train_projection",
+        "test_l3_train_acceptance",
+        "test_l3_dense_pilot",
+        "test_l3_dense_handoff",
+        "test_l3_pilot_combined",
+        "test_l3_pilot_process",
+        "test_l3_train_priority",
+        "test_l3_signed_readout",
+        "test_l3_signed_binding",
+        "test_l3_accept_process",
+        "test_l3_accept_handoff",
+        "test_l3_wemm_stream",
+        "test_l3_priority_witness",
+        "test_l3_rank_trace",
+        "test_l3_query_vectors",
+        "test_l3_query_grading",
+        "test_l3_query_leverage",
+        "test_l3_wemm_cost",
+        "test_l3_signed_roles",
+        "test_l3_wemm_first",
+        "test_l3_train_exposure",
+        "test_l3_train_repair",
+        "test_l3_query_ledgers",
+        "test_l3_query_coefficient",
+        "test_l3_wemm_successor",
+        "test_l3_archive_types",
+        "test_l3_train_spectrum",
+        "test_l3_query_corpus",
+        "test_l3_query_load",
+        "test_l3_query_sealed"
+      ],
+      "run": 651,
+      "seconds": 83.834,
+      "passed": 650,
+      "skipped": [
+        "test_l3_passage.test_fresh_meter_excludes_large_parent (Linux fork accounting)"
+      ],
+      "exit": 0
+    }
+  },
+  "stage": "L3.4m",
+  "procedures": "Independent CPU processes. PYTHONPATH=scripts:tests. Set OPENBLAS_NUM_THREADS, OMP_NUM_THREADS, VECLIB_MAXIMUM_THREADS and MKL_NUM_THREADS to 1. Run python -B scripts/l3_query_load_dry.py CASE once per case. All in-memory. Original D192 repeated backing tiles, not full backing storage. Signed slots and file IO abbreviated.",
+  "scope": "Exact counts and synthetic timings. No Rio timing extrapolation, no deployment latency or retrieval-quality claim.",
+  "cases": {
+    "signed": {
+      "case": "signed",
+      "elapsed": 7.934916750004049,
+      "numpy": "2.5.2",
+      "platform": "darwin",
+      "result": {
+        "aliases": 2346,
+        "checked_topics": 4,
+        "digest": "964ee155cf1a6cc9fd88f5a4bda27ba0e222592b9ae15b5a93a6190cf78bb594",
+        "geometry": {
+          "batches": 26,
+          "dot_flops": 646082863104,
+          "dots": 78867537,
+          "input_bytes": 391921664,
+          "logical_operand_bytes": 20379926528,
+          "multiplies": 78,
+          "positions": 26267,
+          "questions": 3297,
+          "signed_merges": 19782,
+          "signed_positions": 173204598,
+          "slots": 23921,
+          "sparse_positions": 3897103455,
+          "tiles": 3,
+          "width": 4096
+        },
+        "lexical": 51548595,
+        "readout": 7.107294624998758,
+        "times": [
+          {
+            "cpu": 2.141489,
+            "dot_and_layout": 1.402819790004287,
+            "scored": 27009024,
+            "signed_frontiers": 0.8193662069970742,
+            "validation_in_dot": 0.09586933299578959,
+            "wall": 2.2223583339946344
+          },
+          {
+            "cpu": 2.060779,
+            "dot_and_layout": 1.3406047940006829,
+            "scored": 27009024,
+            "signed_frontiers": 0.7973343759949785,
+            "validation_in_dot": 0.06914366600540234,
+            "wall": 2.138199583001551
+          },
+          {
+            "cpu": 2.0313999999999997,
+            "dot_and_layout": 1.3472233320062514,
+            "scored": 32584251,
+            "signed_frontiers": 0.7594537090335507,
+            "validation_in_dot": 0.06422804099565838,
+            "wall": 2.106855958001688
+          }
+        ]
+      },
+      "rss_bytes": 1143111680,
+      "seed": 34073,
+      "synthetic": true
+    },
+    "low": {
+      "case": "low",
+      "elapsed": 6.337831666998682,
+      "numpy": "2.5.2",
+      "platform": "darwin",
+      "result": {
+        "busy": false,
+        "checked": [
+          0,
+          1,
+          42,
+          43,
+          44
+        ],
+        "digest": "5213524f00045c2471417967d2422974da6133bf2f63664e68e542076752db9f",
+        "overlap": 1,
+        "rows": 2303643,
+        "times": [
+          {
+            "accumulate": 0.6664306290331297,
+            "cpu": 1.643689,
+            "wall": 1.70532975000242
+          },
+          {
+            "accumulate": 0.6673021199603681,
+            "cpu": 1.6441819999999998,
+            "wall": 1.7048758330056444
+          },
+          {
+            "accumulate": 0.6668131640180945,
+            "cpu": 1.641432,
+            "wall": 1.703960625003674
+          }
+        ],
+        "work": {
+          "lexical": 1371037,
+          "lexical_additions": 61696665,
+          "semantic": 2303643,
+          "semantic_products": 99056649,
+          "traversed": 5045717
+        }
+      },
+      "rss_bytes": 305512448,
+      "seed": 34073,
+      "synthetic": true
+    },
+    "medium": {
+      "case": "medium",
+      "elapsed": 11.431726208000327,
+      "numpy": "2.5.2",
+      "platform": "darwin",
+      "result": {
+        "busy": false,
+        "checked": [
+          0,
+          1,
+          42,
+          43,
+          44
+        ],
+        "digest": "189eb8d4055cf457346a818c3df3481c94af58e01397f889991a6cbb7eeedeab",
+        "overlap": 6,
+        "rows": 2303643,
+        "times": [
+          {
+            "accumulate": 1.9801986680104164,
+            "cpu": 2.813489,
+            "wall": 2.9183377919980558
+          },
+          {
+            "accumulate": 1.9438254199994844,
+            "cpu": 2.7570900000000003,
+            "wall": 2.8636837500016554
+          },
+          {
+            "accumulate": 1.9591043760083267,
+            "cpu": 2.7869069999999994,
+            "wall": 2.891980958003842
+          }
+        ],
+        "work": {
+          "lexical": 1371037,
+          "lexical_additions": 61696665,
+          "semantic": 13821858,
+          "semantic_products": 594339894,
+          "traversed": 16563932
+        }
+      },
+      "rss_bytes": 302481408,
+      "seed": 34073,
+      "synthetic": true
+    },
+    "lexical": {
+      "case": "lexical",
+      "elapsed": 11.80571229099587,
+      "numpy": "2.5.2",
+      "platform": "darwin",
+      "result": {
+        "busy": true,
+        "checked": [
+          0,
+          1,
+          42,
+          43,
+          44
+        ],
+        "digest": "8a1676d8b08d528bc7af5fa374417f0a5f757cce770ad57b8b63a9db4a0461e0",
+        "overlap": 6,
+        "rows": 2303643,
+        "times": [
+          {
+            "accumulate": 2.0453038760169875,
+            "cpu": 2.858377,
+            "wall": 2.9674601669976255
+          },
+          {
+            "accumulate": 2.058639830982429,
+            "cpu": 2.8633459999999995,
+            "wall": 2.9693408329985687
+          },
+          {
+            "accumulate": 2.0067113760160282,
+            "cpu": 2.7995610000000006,
+            "wall": 2.9042494999957853
+          }
+        ],
+        "work": {
+          "lexical": 4175354,
+          "lexical_additions": 187890930,
+          "semantic": 13821858,
+          "semantic_products": 594339894,
+          "traversed": 22172566
+        }
+      },
+      "rss_bytes": 396574720,
+      "seed": 34073,
+      "synthetic": true
+    },
+    "high": {
+      "case": "high",
+      "elapsed": 24.08096724999632,
+      "numpy": "2.5.2",
+      "platform": "darwin",
+      "result": {
+        "busy": true,
+        "checked": [
+          0,
+          1,
+          42,
+          43,
+          44
+        ],
+        "digest": "a240ee60a8ba5d1cebc8533588977e7405477619f7838d47cdb1a65b3386e5c5",
+        "overlap": 18,
+        "rows": 2303643,
+        "times": [
+          {
+            "accumulate": 5.850423080970359,
+            "cpu": 6.3924959999999995,
+            "wall": 6.630794500000775
+          },
+          {
+            "accumulate": 5.829025005004951,
+            "cpu": 6.366212,
+            "wall": 6.605294208005944
+          },
+          {
+            "accumulate": 5.507121838003513,
+            "cpu": 6.061141000000001,
+            "wall": 6.257326165999984
+          }
+        ],
+        "work": {
+          "lexical": 4175354,
+          "lexical_additions": 187890930,
+          "semantic": 41465574,
+          "semantic_products": 1783019682,
+          "traversed": 49816282
+        }
+      },
+      "rss_bytes": 365461504,
+      "seed": 34073,
+      "synthetic": true
+    }
+  },
+  "medians": {
+    "low": {
+      "wall": 1.7048758330056444,
+      "accum": 0.6668131640180945,
+      "share": 0.3913313219996834,
+      "lex": 1371037,
+      "sem": 2303643
+    },
+    "medium": {
+      "wall": 2.891980958003842,
+      "accum": 1.9591043760083267,
+      "share": 0.6785364852005917,
+      "lex": 1371037,
+      "sem": 13821858
+    },
+    "lexical": {
+      "wall": 2.9674601669976255,
+      "accum": 2.0453038760169875,
+      "share": 0.6909569498140364,
+      "lex": 4175354,
+      "sem": 13821858
+    },
+    "high": {
+      "wall": 6.605294208005944,
+      "accum": 5.829025005004951,
+      "share": 0.88231102335771,
+      "lex": 4175354,
+      "sem": 41465574
+    }
+  },
+  "ratios": {
+    "extremes": 3.874355000012529,
+    "constant_lex_low": 1.696300048376759,
+    "constant_lex_high": 2.2259082974276128,
+    "constant_overlap": 1.02609948339559
+  },
+  "full_logical_layout": {
+    "n": 2303643,
+    "u": 2301297,
+    "q": 3297,
+    "b": 26,
+    "k": 4096,
+    "m": 2103263,
+    "f": 362467702,
+    "sparse": 341779993695,
+    "signed": 15190221942,
+    "merges": 1852914,
+    "products": 7587376209,
+    "flops": 62155785904128,
+    "operand": 1960631402496,
+    "raw": 37704450048,
+    "mem": {
+      "tf": 3010714336,
+      "semantic": 1787679540,
+      "student": 217773444,
+      "teacher": 54018048,
+      "mapping": 18419760,
+      "heads": 5505024,
+      "dense_query": 108036096,
+      "dense_tile": 268435456,
+      "dense_alias": 61878096
+    },
+    "combined": 5532459800
+  },
+  "decision": {
+    "twofold_threshold_met": true,
+    "use_df_work_with_topic_counts": true,
+    "accumulation_share_gt_half_in_medium_and_high": true,
+    "change_frozen_kernel": false
+  },
+  "source_pins_by_basename": {
+    "l11_encode.py": "a52c7d4710691e9c4cf1920e79889d7d94a7d40e9c2517caca0885c1dc872b3c",
+    "l11_metrics.py": "fba2344da5eb0f88512b04d0932e48b5dfb9a79d961b01936c2a7a2fde1829a8",
+    "l11_pins.json": "ee36e27f5fca0f9601494109d606bd1f3a545961a9b398e235cc9e306bab60fb",
+    "l12_witness.py": "f8a11a88e8a724cac42a903f41eb46deca6bdf631032b0e2f6f1fbb51601cd8c",
+    "l13_data.py": "0b9febc623f2a10ce04b0cf90834efc6fe4b49e4d21377b1abf7fb6c5963b9af",
+    "l1_encode.py": "3017e96ead32cb7fc6befcd16b90f9f9b24730f3f43b38ad44bc3923a67e128b",
+    "l3-4-corpus.md": "a6909a00ee7933733a8880a8d089b7397feccc8134ae9aa2ed766cf1148635c4",
+    "l3-4-load.md": "cd7a66b6c75ac06579a592e41edf317e41c16818d2a4fdaa67a83d5220af3fe3",
+    "l3-4-sealed.md": "9b12efe1389428c09e062196ec08861c5fa59617ef2c8868449de344a14f5c81",
+    "l3-5-batching.md": "e88a5f27dbc5f7bd2811ce6342b0de93129d188398b144fe31a26e59b8480ba0",
+    "l3-5-inventory.md": "aa5fb7f481a110ced2c754dc387053eb2ac2353ccef20ae10510564e0e5c67a5",
+    "l3-5-pilot.md": "b28e88a67dc75523ef4f617a35c53f8d14e755d9617f85aaa1b0170332e26850",
+    "l3_accept_job.py": "52298ca7923a58d29e749d28142a4f313a8ab1dfd6ab2c5f8a69359a18a11206",
+    "l3_accept_verify.py": "2bb2f55237f2d63995af95ee9c7617756694cbacca89eef94a21f6722d77826f",
+    "l3_dense_admit.py": "76944060a18fea52022c37b92b4e45a2520499ea1d271db4be0ee4ebfa722d85",
+    "l3_dense_batches.py": "e3cdf9cf5e6da8ee9b69cf3e9a1d129371a4fd9cf606024aa38d5291683e7ff2",
+    "l3_dense_dry.py": "cf06511d155fe9cc75344d1fc010ee17705bfe2da66f246f2d8231247e630ae8",
+    "l3_dense_inventory.py": "531745a906f7b3abe1c8fbb0d030bc6bc2bb88c580fbf8c339e33e8314d1ce00",
+    "l3_dense_job.py": "02277c4cfaed25829d5afb46d74596f7825ef5aa10d0d9d7cf38654fc7e4c97b",
+    "l3_dense_pilot.py": "b40d46c11e9a79c03c6ef6c9e3b2dea101e3ae8c1b935b203950fd868c69bf35",
+    "l3_dense_readout.py": "2dae5841fb0d7c222bbb9320ab099c0ace7a1143ef1e29f65c18eb973edfc3ab",
+    "l3_dense_screen.py": "266fcd31bc29ed64e27177cdd25d736dd20b96efd751b2449026c988f5c15356",
+    "l3_dense_teacher.py": "0994beb651205aa34f6e62eb099c3b71be9b9b50293ba049e5a0897757c26abd",
+    "l3_df_sample.py": "c6cb8a0bc83691cb4cacd58292d2915c96cddd81baa916e282784e4cccd76a33",
+    "l3_df_sample_run.py": "4ff9eaeb19b1e948ba42f69f4944499a3bcc96737573e9dcff2b7513c3f87db8",
+    "l3_graded.py": "5a83dcd606ec1aee9610532300b17676f3c252bc33f3f20f1d748b1cd693f5f1",
+    "l3_lex_cache.py": "d0984a1b86118005375820d1c7ace8253c5f042cf17ade2d284cb6a17f3be54e",
+    "l3_lex_score.py": "cb32159b9728fc495a0a6e9d1089c32c9f6bbfd8e8f7f70669bd8e1b08c46617",
+    "l3_lex_verify.py": "26c0e014a1207ce3bce802cd9876bcb9dd07096cddb94d8973da8a884e2b9206",
+    "l3_query_corpus.py": "729398e66a1deff3c6d8831f5d6e70622ca1b6964e578c68dd32f04225e0c8ce",
+    "l3_query_frozen.py": "3f15156f8a87eed3203290f19cd7b345ce7b40a5587c6697311e36450047ad3a",
+    "l3_query_grading.py": "542b5dfb044a38df378490a376c4bb1fad3e5d6a29cea6488e55ea44d3550f40",
+    "l3_query_ledgers.py": "c2d75ad1c3485256bdea35e48389127a9b54ae902bdc28a8ad28e71998a7107d",
+    "l3_query_load.py": "db337d5caacb57792385aba3cc91b492ff48a378c7a0cad12e3f1bf66d3418a4",
+    "l3_query_load_dry.py": "159d9c1d58fbc5d1c9fb22bcec57ee35beb2b1304c41b27fb7d5d2dab6679e16",
+    "l3_query_sealed.py": "587c369b50fbcc0b71c5372241603570e4d0e0f8451fecbcc7a6bc66d283ab31",
+    "l3_rank_trace.py": "3d88cfb06745768051e83ca0f9328249ba2a3d1c1d79a6acf89fc7f819c5ee19",
+    "l3_signed_dry.py": "8a3f036c4f8c1c9972e96e1915f6af0f4e50950caeb289f24f18664860959766",
+    "l3_stream.py": "bb3d097adf6458b5554c2f5f768186d2bd39792b5325573d1bf69e43e1f3f2dd",
+    "l3_stream_audit.py": "964a1fd3d59eb3172a52397178ae6cebac28082f01841a64ddc18efd9a9aee4f",
+    "l3_supply.py": "c33213fce6ccb33f37da29d16c4fa155d85c6f54d8907974b295b35410c09e8b",
+    "l3_supply_run.py": "d5df6ad6860f50d9a3a6c22209b75d86b827b51bfbde83201c9acce0e33c3ae7",
+    "l3_teacher_capacity.py": "f8a400654811bb15db913dc099d13baff5993db50ec15d91476dd8eb83d92f8f",
+    "l3_train_corpus.py": "9e32c54cf34d2c895b22f246995735b9957cbff831764813ec4b826595b3c5a4",
+    "l3_train_dry.py": "d2b028e6e3c66574fbaea36a61e680dd8b077e360d49dfc9b690ef9f6ba1eec8",
+    "l3_train_guard.py": "6daf4e6824e4b7503ed4c3b083533c69dcb371ae8d7bd6d3257ec2e914c9ff3f",
+    "l3_train_heads.py": "ed5300852ab269b6de583c9d7fe293a7a0264ecc4a8f2a4c50c1cadd7e853df2",
+    "l3_train_projection.py": "89d06a7eb64be622f58d2ec9e976d7c8c5fc8bbc8e81fa854736a174eda13c16",
+    "l3_train_replay.py": "537765c90f0cdcd70db85a23fef86351396590da85b75189dc337301135047f9",
+    "l3_train_terminal.py": "3b87e7176a7becd0a60bc83be447a7478abfa0e6319bafd9a4c75b1a9ebbe6eb",
+    "l3_wemm_stream.py": "294dbcafc6112fea5d5d486f6979fb47a20e9d48fa11271fda246453a6595628",
+    "test_l3_accept_handoff.py": "4f96166e931668188ada87173f55323f6ece3a8bb93f91a9b33f03eb9dc53102",
+    "test_l3_accept_process.py": "052de475a4d1e778f06b9ed283766ab975b9ee28443e17a0b229fe48e4748b98",
+    "test_l3_dense_batches.py": "e27da082974afd98ed678072bf164d544974377294bb739aa61367dbd88a3449",
+    "test_l3_dense_handoff.py": "f3874d46d0355eef161733cccdda469d6b3573e267c25becf224a56ab48802fc",
+    "test_l3_dense_inventory.py": "54028c90fc13188d1a271aeb35cc0887e4886ec9929095e0bea71a6629d37908",
+    "test_l3_dense_pilot.py": "cdb599aabf5295536a0e1cf33dace4aa0edc5c76d2faedfa727974a2e3b7f6d7",
+    "test_l3_query_corpus.py": "05c7451b0e75a9284c808dce872ca6cba81260e9f461a448f29b424753890787",
+    "test_l3_query_ledgers.py": "64e1e75a8892600a794a076a87c5b12a58f91ccc897b29a359d7bcebc843113f",
+    "test_l3_query_load.py": "f2b0ea327824c0d7fdaf8729f70d6491b1a81ed13e29c4e350846f1f8072ec2c",
+    "test_l3_query_sealed.py": "307b2068a5c305c540d4c3085d71c70a0eade51a7624b9399809746def88942c",
+    "test_l3_train_acceptance.py": "f11e36b25c8a214f31e81f431927ca38a617778952cfb293414de52ea63324fc",
+    "test_l3_train_projection.py": "62e3b67f8f2e9fd292d1e4e90650bcebc3b7a8b587a53e805c7d48584df3f0dc",
+    "test_l3_train_replay.py": "e686a3ef994d20074ace9f286d769cbdff5a0a0eba01deac54bdf0696d44a845",
+    "test_l3_train_terminal.py": "1364a527a8040a5152a6ff3bb2f383b7511eb8ecdbc717c04382735685dead46",
+    "test_l3_wemm_stream.py": "4a645f065818163d8188d315a8abb5a480fcb61cd5404c10723369cb2a38de79"
+  }
+}

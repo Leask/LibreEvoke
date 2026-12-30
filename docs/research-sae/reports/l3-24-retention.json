@@ -1,0 +1,186 @@
+{
+  "phase": "L3.24",
+  "base": "9c5c5c0c87a77026dbad20a291a0323d686fefe9",
+  "scope": "generated only, no model, real TRAIN, or T2 access",
+  "sha256": {
+    "docs/research-sae/reports/designs/l3-24-retention.md": "c61dff7852089f80dd44a3975d163baebd59c2e6c9eefe2dec2c1fec0af42432",
+    "scripts/l3_retention.py": "6db5b792376abe598a41a1a3f3337358296f846090cd6ced7c21026311f299a0",
+    "tests/test_l3_retention.py": "00c498488592de6837ec10c39b74571d6f2385243d412b92302b940cc9e5f4c1",
+    "scripts/l3_graded.py": "5a83dcd606ec1aee9610532300b17676f3c252bc33f3f20f1d748b1cd693f5f1",
+    "scripts/l3_query_ledgers.py": "c2d75ad1c3485256bdea35e48389127a9b54ae902bdc28a8ad28e71998a7107d",
+    "scripts/l3_rank_trace.py": "3d88cfb06745768051e83ca0f9328249ba2a3d1c1d79a6acf89fc7f819c5ee19",
+    "scripts/l3_query_outcomes.py": "03f1e2ef906cc2fa1685aa6c4328f70b8db0512aee7137f08553f133da6319d3",
+    "scripts/l3_train_pairs.py": "b1ada8a4d0e838896003055230ce5e060b60d99adb6b73275f7f26325274d855",
+    "scripts/l3_query_precision.py": "b60116d58a8203cca5a8f37fe5cb4f1fcb9e64c67b5be7872983298d3d366c52",
+    "tests/test_l3_query_ledgers.py": "64e1e75a8892600a794a076a87c5b12a58f91ccc897b29a359d7bcebc843113f",
+    "tests/test_l3_query_grading.py": "5f1a1957a0a68fd62d080f95b153acbe3aafa4a8aefd8ac65e09c14287bc278f",
+    "tests/test_l3_rank_trace.py": "33d3b8380b98c1909e6fca7ee5e88a1aec0001047e00eef6548ccc1b662cb1a8"
+  },
+  "single_process": true,
+  "numerical_threads": 1,
+  "regression": {
+    "command": "PYTHONPATH=scripts:tests python -B -m unittest test_l3_retention test_l3_rank_trace test_l3_query_ledgers test_l3_query_precision test_l3_paired test_l3_graded test_l3_query_grading test_l3_train_readout test_l3_signed_readout",
+    "output": "..........................................................................\n----------------------------------------------------------------------\nRan 74 tests in 4.620s\n\nOK"
+  },
+  "census": {
+    "cases": 346,
+    "tighter_min": 10,
+    "tighter_max": 10,
+    "tighter_both": 6,
+    "example": {
+      "old": "1/2",
+      "new": "1/2",
+      "net": "0",
+      "shared_lo": "1/12",
+      "shared_hi": "5/12",
+      "gain_lo": "1/12",
+      "gain_hi": "5/12",
+      "loss_lo": "1/12",
+      "loss_hi": "5/12",
+      "hidden_lo": "1/12",
+      "hidden_hi": "5/12",
+      "flat": true,
+      "flat_certain": true,
+      "flat_possible": true,
+      "ndcg_net": 0,
+      "up_absent": 0,
+      "up_below": 0,
+      "up_partial": 0,
+      "up_full": 0,
+      "down_absent": 0,
+      "down_below": 0,
+      "down_partial": 0,
+      "down_full": 0
+    }
+  },
+  "prior_attempts": [
+    {
+      "status": "unit_error",
+      "reason": "missing bootstrap import"
+    },
+    {
+      "status": "fixture_error",
+      "reason": "positive and net gain not interchangeable; grade-1 swap and binary64 arithmetic",
+      "isolated": "0.7645509449291412 0.8912302930972468 0.12667934816810555 0.1266793481681055 0.0 5.551115123125783e-17\n1.0000000000000002 1.0000000000000002 0.0 0.10144867592605139 0.10144867592605139 -0.10144867592605139\n0.0 0.0 0.0 0.0 0.0 0.0"
+    },
+    {
+      "status": "pass_before_constant_column_fix",
+      "elapsed": 22.581620124998153,
+      "reason": "removed rounding in constant diagnostic columns only"
+    }
+  ],
+  "command": "PYTHONPATH=scripts:tests python -B -m test_l3_retention",
+  "rehearsal": {
+    "synthetic": true,
+    "arms": 47,
+    "contrasts": 6,
+    "fields": 23,
+    "screen_parity": true,
+    "draws_per_role": 4096,
+    "elapsed": 22.242028332999325,
+    "peak_bytes": 1067565056,
+    "positions": 2303643,
+    "topics": 3297,
+    "bytes": 88875720,
+    "synthetic_digest": "1ed38c14e991ef4bac92633a68bf8e1bc7fa7e170c1a989d8e183617e05b48a8",
+    "draws": [
+      "499463bfb27b69c4523649e4ef4753d876c90833dcf094345813cf4ee9c6e6ed",
+      "75224990f37caa94094fa21d3e2ca9c7e6a78be566fe5fca63fe6b5478c9af7b",
+      "4cf573e254930c4f01fef9c8d8442b589c0ce81b4a49f4ba698a9d383c93404e"
+    ],
+    "summary_sha256": "a421b8e6b6b63dd99d7fce1fd827cecde08066548b0fe8803f85b89bab5d303f",
+    "depth": {
+      "topics": 1249,
+      "flat": {
+        "mean": 1,
+        "interval": [
+          1,
+          1
+        ]
+      },
+      "net": {
+        "mean": 0.12667934816810555,
+        "interval": [
+          0.12667934816810555,
+          0.12667934816810555
+        ]
+      },
+      "up": {
+        "mean": 0.1266793481681055,
+        "interval": [
+          0.1266793481681055,
+          0.1266793481681055
+        ]
+      },
+      "down": {
+        "mean": 0,
+        "interval": [
+          0,
+          0
+        ]
+      }
+    },
+    "general": {
+      "topics": 2048,
+      "flat": {
+        "mean": 0.9990234375,
+        "interval": [
+          0.9976095617529881,
+          1
+        ]
+      },
+      "net": {
+        "mean": 0.12655563786716015,
+        "interval": [
+          0.12637652900913787,
+          0.12667934816810536
+        ]
+      },
+      "up": {
+        "mean": 0.1266051733534521,
+        "interval": [
+          0.12649778240665904,
+          0.12667934816810536
+        ]
+      },
+      "down": {
+        "mean": 0.00004953548629201728,
+        "interval": [
+          0,
+          0.00012125339752117696
+        ]
+      }
+    },
+    "without_largest": {
+      "topics": 1815,
+      "flat": {
+        "mean": 1,
+        "interval": [
+          1,
+          1
+        ]
+      },
+      "net": {
+        "mean": 0.12667934816810555,
+        "interval": [
+          0.12667934816810555,
+          0.12667934816810555
+        ]
+      },
+      "up": {
+        "mean": 0.1266793481681055,
+        "interval": [
+          0.1266793481681055,
+          0.1266793481681055
+        ]
+      },
+      "down": {
+        "mean": 0,
+        "interval": [
+          0,
+          0
+        ]
+      }
+    }
+  }
+}

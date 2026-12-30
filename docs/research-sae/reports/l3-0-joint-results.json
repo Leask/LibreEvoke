@@ -1,0 +1,2326 @@
+{
+  "scope": "Bengali FIT descriptive counterfactual only. Aggregate extract; no student training, selection or evaluation on independent data.",
+  "joint_receipt": "08fd9be260d2a26d0a0f1bf027ea656d5cf507220f130caaaa2628cf7cc6e4f6",
+  "joint": {
+    "files": {
+      "stats.json": "55eedb9716f7f67bc1f7fa7c0ea986f5c2111bbcc940e86836823b3c84bf168e",
+      "topics.jsonl": "82451d92afbc9160cbc7d0d351e65660864e804a6b1da43e2035b34fa5de52de"
+    },
+    "lock": "65b696014538a665c0700a4663a4af835a31acad07df2efc8cb9f42e6d125054",
+    "numpy": "2.5.5",
+    "package": "e1c304a314ec0d0811e11db126ce17b4d96a54a40a89686238d59f43cc05f97b",
+    "parent": "a34de03de964df0680201a169d204e68230d0a445bf6a947e77d615c4c71a3b2",
+    "peak_kib": 2890108,
+    "reference": "034ba6bdbbb45cdb5154209ad3ea4737e068eb686793a58c0d0c6248814e8a7c",
+    "run": "j3002",
+    "scipy": "1.18.1",
+    "seconds": 81.85001006799575,
+    "stage": "L3.0-joint-development",
+    "summary": {
+      "development_only": true,
+      "groups": 243,
+      "positives": 961,
+      "topics": 531,
+      "trained": false
+    }
+  },
+  "prefix_sha": {
+    "32": "ed89bbc5fbb2e2fe0744ae12be9e99f61197d9c46f5ff92dcf217b772f01f03a",
+    "256": "6176474056929e8f411fd6f691b6553f1eff7023fc7e6486b146c49d98f02181",
+    "531": "82451d92afbc9160cbc7d0d351e65660864e804a6b1da43e2035b34fa5de52de"
+  },
+  "checksums": {
+    "l3_reference_slots": "a5282e4ca74fb4dad7afe2eba9b12e72cbbbdb2bb0b22fffc4b1524f44c59701",
+    "l3_reference_terminal": "7097dd0afef57cfae5e6055ad2e7d8c8b8067585c9c87e3c26f3e3d90eec1570",
+    "l3_paired": "1d0d42c9bb2c3ef97c65455e9c1496b65d81114d858a0b70a0f803311e1384c6",
+    "l3_target_credit": "ea00841b81f984b0a92d7ca1d67bf54232bbcc17d2e18455c4bcaa14e5c9ae4a",
+    "l3_judgment_gap": "498dce8c0e1a350fa97e35182e1a5b4c4afc37f2f8cbecf3409cce5036ed2d68",
+    "l3_admission": "4fd3d303304e6ccd5783953535aae5ec28e2e59d86f6b448e0a01ea6f9847ac0",
+    "l3_admission_bundle": "b0dba5ccd3449c0e8719e4f90d1c7086a20bba86fbcb88abd5aa9aaf7e12ae0d"
+  },
+  "supervision": {
+    "j3002": {
+      "start": "2026-12-29T08:22:03Z",
+      "payload": "59e9784b794a368ec4d6b5a870acae118f9b763b5732c7ba2bc5d5411410650c",
+      "end": "2026-12-29T08:23:25Z",
+      "exit": 0,
+      "seconds": 82.4851,
+      "cpu_seconds": 82.11229,
+      "peak_kib": 2890108,
+      "core": 1,
+      "threads": 1,
+      "clearml": false,
+      "package_recheck": true
+    },
+    "supplement": {
+      "start": "2026-12-29T08:24:34Z",
+      "payload": "9cbce4952ca7de6f56f0d8076217089d0a6c9738bf15df4ffae24844e57b19ed",
+      "end": "2026-12-29T08:26:37Z",
+      "exit": 0,
+      "seconds": 122.7934,
+      "cpu_seconds": 122.284232,
+      "peak_kib": 3134836,
+      "core": 8,
+      "threads": 1,
+      "clearml": false,
+      "package_recheck": true
+    }
+  },
+  "statistics": {
+    "Hybrid10": {
+      "clipped": {
+        "categories": {
+          "no": {
+            "ci": [0.7899258125047878, 0.8967731490529723],
+            "mean": 0.10593162427474016,
+            "share": 0.8375398376641887,
+            "topics": 183
+          },
+          "yes": {
+            "ci": [0.10322685094702762, 0.21007418749521217],
+            "mean": 0.02054788095115142,
+            "share": 0.16246016233581112,
+            "topics": 49
+          }
+        },
+        "draws": 4096,
+        "excluded": 0,
+        "share_difference_ci": {
+          "no_minus_yes": [0.5798516250095755, 0.7935462981059448]
+        }
+      },
+      "damage": {
+        "ci": [-0.15827349868018592, -0.1224124940138424],
+        "mean": -0.141749451378037
+      },
+      "net": {
+        "ci": [-0.04179890491707709, 0.01321213218464459],
+        "mean": -0.015269946152145407
+      },
+      "opportunity": {
+        "ci": [0.10984539998314446, 0.1436474952448201],
+        "mean": 0.1264795052258916
+      },
+      "pairs": {
+        "judged": 115,
+        "unjudged": 1271
+      },
+      "repeated": {
+        "categories": {
+          "no": {
+            "ci": [1, 1],
+            "mean": 0.1264795052258916,
+            "share": 1,
+            "topics": 218
+          },
+          "yes": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          }
+        },
+        "draws": 4096,
+        "excluded": 0,
+        "share_difference_ci": {
+          "no_minus_yes": [1, 1]
+        }
+      },
+      "support": {
+        "categories": {
+          "both": {
+            "ci": [1, 1],
+            "mean": 0.1264795052258916,
+            "share": 1,
+            "topics": 218
+          },
+          "lexical": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "neither": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "semantic": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          }
+        },
+        "draws": 4096,
+        "excluded": 0,
+        "share_difference_ci": {
+          "lexical_minus_both": [-1, -1],
+          "neither_minus_both": [-1, -1],
+          "neither_minus_lexical": [0, 0],
+          "neither_minus_semantic": [0, 0],
+          "semantic_minus_both": [-1, -1],
+          "semantic_minus_lexical": [0, 0]
+        }
+      },
+      "ties": 363,
+      "unchanged_topics": 170
+    },
+    "Hybrid100": {
+      "clipped": {
+        "categories": {
+          "no": {
+            "ci": [0.41612482227202624, 0.7281422687899919],
+            "mean": 0.03527934714375392,
+            "share": 0.5617191404297851,
+            "topics": 31
+          },
+          "yes": {
+            "ci": [0.2718577312100082, 0.5838751777279738],
+            "mean": 0.027526679221594477,
+            "share": 0.438280859570215,
+            "topics": 25
+          }
+        },
+        "draws": 4096,
+        "excluded": 0,
+        "share_difference_ci": {
+          "no_minus_yes": [-0.16775035545594758, 0.45628453757998366]
+        }
+      },
+      "damage": {
+        "ci": [-0.03981682715776035, -0.014547930882676644],
+        "mean": -0.025930409828714907
+      },
+      "net": {
+        "ci": [0.01252028160590861, 0.06041806967525477],
+        "mean": 0.03687561653663349
+      },
+      "opportunity": {
+        "ci": [0.0439113438100494, 0.08459131247218987],
+        "mean": 0.06280602636534839
+      },
+      "pairs": {
+        "judged": 39,
+        "unjudged": 5007
+      },
+      "repeated": {
+        "categories": {
+          "no": {
+            "ci": [1, 1],
+            "mean": 0.06280602636534839,
+            "share": 1,
+            "topics": 51
+          },
+          "yes": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          }
+        },
+        "draws": 4096,
+        "excluded": 0,
+        "share_difference_ci": {
+          "no_minus_yes": [1, 1]
+        }
+      },
+      "support": {
+        "categories": {
+          "both": {
+            "ci": [1, 1],
+            "mean": 0.06280602636534839,
+            "share": 1,
+            "topics": 51
+          },
+          "lexical": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "neither": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "semantic": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          }
+        },
+        "draws": 4096,
+        "excluded": 0,
+        "share_difference_ci": {
+          "lexical_minus_both": [-1, -1],
+          "neither_minus_both": [-1, -1],
+          "neither_minus_lexical": [0, 0],
+          "neither_minus_semantic": [0, 0],
+          "semantic_minus_both": [-1, -1],
+          "semantic_minus_lexical": [0, 0]
+        }
+      },
+      "ties": 879,
+      "unchanged_topics": 458
+    },
+    "Token10": {
+      "all_Box": {
+        "categories": {
+          "between": {
+            "ci": [0, 0.01256098099758926],
+            "mean": 0.0009445587605006718,
+            "share": 0.00481320607468371,
+            "topics": 2
+          },
+          "flat": {
+            "ci": [0, 0.01670891976275512],
+            "mean": 0.0012723989506803614,
+            "share": 0.006483787578858136,
+            "topics": 2
+          },
+          "gain": {
+            "ci": [0.19396499956855226, 0.32205833701267034],
+            "mean": 0.05050105370608782,
+            "share": 0.25733918168016107,
+            "topics": 104
+          },
+          "harm": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "no_rival": {
+            "ci": [0.02662748966120406, 0.06150024500104262],
+            "mean": 0.00849370217717222,
+            "share": 0.04328152003380895,
+            "topics": 25
+          },
+          "other_conflict": {
+            "ci": [0.022945414302357157, 0.06701809231459892],
+            "mean": 0.009003919505066777,
+            "share": 0.04588144419387842,
+            "topics": 30
+          },
+          "single": {
+            "ci": [0.555436076050606, 0.6972675773615683],
+            "mean": 0.12307449355498047,
+            "share": 0.6271530420229814,
+            "topics": 175
+          },
+          "unresolved": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "within": {
+            "ci": [0.0009812458126397812, 0.034268220370973296],
+            "mean": 0.002953031407831264,
+            "share": 0.015047818415628487,
+            "topics": 4
+          }
+        },
+        "conditional_mean": {
+          "arrivals": 1.7924528301886793,
+          "ndcg": 0.289189305602424,
+          "new_rival_pairs": 0.22641509433962265,
+          "recall": 0.002358490566037735,
+          "strict": 0.07284404013177596
+        },
+        "draws": 4096,
+        "excluded": 0,
+        "feasible_topics": 106,
+        "share_difference_ci": {
+          "between_minus_flat": [-0.010023144643316826, 0.005900327347260377],
+          "between_minus_gain": [-0.3180233945344419, -0.18754235030551025],
+          "between_minus_harm": [0, 0.01256098099758926],
+          "between_minus_other_conflict": [-0.06401739314824897, -0.015423262096448571],
+          "between_minus_unresolved": [0, 0.01256098099758926],
+          "flat_minus_harm": [0, 0.01670891976275512],
+          "gain_minus_flat": [0.18670089971420467, 0.3180649108828116],
+          "gain_minus_harm": [0.19396499956855226, 0.32205833701267034],
+          "no_rival_minus_between": [0.02005452054792458, 0.057382189987757536],
+          "no_rival_minus_flat": [0.01740895726599817, 0.05722434938779248],
+          "no_rival_minus_gain": [-0.2776214348200481, -0.15066655855850153],
+          "no_rival_minus_harm": [0.02662748966120406, 0.06150024500104262],
+          "no_rival_minus_other_conflict": [-0.029898626144267148, 0.02830179204121811],
+          "no_rival_minus_single": [-0.6619302412462175, -0.5054278577162792],
+          "no_rival_minus_unresolved": [0.02662748966120406, 0.06150024500104262],
+          "no_rival_minus_within": [0.0030919552549656805, 0.05252680164615581],
+          "other_conflict_minus_flat": [0.01250066446012246, 0.0631603200827758],
+          "other_conflict_minus_gain": [-0.2801884229152853, -0.14160665826554167],
+          "other_conflict_minus_harm": [0.022945414302357157, 0.06701809231459892],
+          "other_conflict_minus_unresolved": [0.022945414302357157, 0.06701809231459892],
+          "single_minus_between": [0.5492385131774309, 0.6929826546136353],
+          "single_minus_flat": [0.5491798928718021, 0.6911299289419669],
+          "single_minus_gain": [0.2346792624713399, 0.499883244621514],
+          "single_minus_harm": [0.555436076050606, 0.6972675773615683],
+          "single_minus_other_conflict": [0.5020151472638642, 0.6562446806419724],
+          "single_minus_unresolved": [0.555436076050606, 0.6972675773615683],
+          "single_minus_within": [0.5368046647563837, 0.684077854270116],
+          "unresolved_minus_flat": [-0.01670891976275512, 0],
+          "unresolved_minus_gain": [-0.32205833701267034, -0.19396499956855226],
+          "unresolved_minus_harm": [0, 0],
+          "within_minus_between": [-0.006161937047497275, 0.030016950098407953],
+          "within_minus_flat": [-0.009091878480428158, 0.029852798831473903],
+          "within_minus_gain": [-0.3105700547559097, -0.1749811870309934],
+          "within_minus_harm": [0.0009812458126397812, 0.034268220370973296],
+          "within_minus_other_conflict": [-0.0586904376974691, 0.0017244767266681674],
+          "within_minus_unresolved": [0.0009812458126397812, 0.034268220370973296]
+        }
+      },
+      "all_Simplex": {
+        "categories": {
+          "between": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "flat": {
+            "ci": [0.1748219949163089, 0.29742447869051153],
+            "mean": 0.04609499110971099,
+            "share": 0.23488712454919283,
+            "topics": 49
+          },
+          "gain": {
+            "ci": [0.17168172820733013, 0.2769400533369548],
+            "mean": 0.044358491008331044,
+            "share": 0.22603840789315277,
+            "topics": 57
+          },
+          "harm": {
+            "ci": [0.42735886936306267, 0.5711237731880955],
+            "mean": 0.09729597376710532,
+            "share": 0.49579294752384545,
+            "topics": 180
+          },
+          "no_rival": {
+            "ci": [0.02662748966120406, 0.06150024500104262],
+            "mean": 0.00849370217717222,
+            "share": 0.043281520033808946,
+            "topics": 25
+          },
+          "other_conflict": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "single": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "unresolved": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "within": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          }
+        },
+        "conditional_mean": {
+          "arrivals": 9.353146853146853,
+          "ndcg": -0.23070857725106836,
+          "new_rival_pairs": 16.18881118881119,
+          "recall": -0.39881784881784893,
+          "strict": 0.1979112554112556
+        },
+        "draws": 4096,
+        "excluded": 0,
+        "feasible_topics": 286,
+        "share_difference_ci": {
+          "between_minus_flat": [-0.29742447869051153, -0.1748219949163089],
+          "between_minus_gain": [-0.2769400533369548, -0.17168172820733013],
+          "between_minus_harm": [-0.5711237731880955, -0.42735886936306267],
+          "between_minus_other_conflict": [0, 0],
+          "between_minus_unresolved": [0, 0],
+          "flat_minus_harm": [-0.3879455648762938, -0.14162431607967696],
+          "gain_minus_flat": [-0.10123093911230713, 0.07672646693477253],
+          "gain_minus_harm": [-0.3824876930159657, -0.16486219981310402],
+          "no_rival_minus_between": [0.02662748966120406, 0.06150024500104262],
+          "no_rival_minus_flat": [-0.2585556388969262, -0.12807403015332192],
+          "no_rival_minus_gain": [-0.23718615067763493, -0.12328488320822369],
+          "no_rival_minus_harm": [-0.5322880278857457, -0.38114069875175743],
+          "no_rival_minus_other_conflict": [0.02662748966120406, 0.06150024500104262],
+          "no_rival_minus_single": [0.02662748966120406, 0.06150024500104262],
+          "no_rival_minus_unresolved": [0.02662748966120406, 0.06150024500104262],
+          "no_rival_minus_within": [0.02662748966120406, 0.06150024500104262],
+          "other_conflict_minus_flat": [-0.29742447869051153, -0.1748219949163089],
+          "other_conflict_minus_gain": [-0.2769400533369548, -0.17168172820733013],
+          "other_conflict_minus_harm": [-0.5711237731880955, -0.42735886936306267],
+          "other_conflict_minus_unresolved": [0, 0],
+          "single_minus_between": [0, 0],
+          "single_minus_flat": [-0.29742447869051153, -0.1748219949163089],
+          "single_minus_gain": [-0.2769400533369548, -0.17168172820733013],
+          "single_minus_harm": [-0.5711237731880955, -0.42735886936306267],
+          "single_minus_other_conflict": [0, 0],
+          "single_minus_unresolved": [0, 0],
+          "single_minus_within": [0, 0],
+          "unresolved_minus_flat": [-0.29742447869051153, -0.1748219949163089],
+          "unresolved_minus_gain": [-0.2769400533369548, -0.17168172820733013],
+          "unresolved_minus_harm": [-0.5711237731880955, -0.42735886936306267],
+          "within_minus_between": [0, 0],
+          "within_minus_flat": [-0.29742447869051153, -0.1748219949163089],
+          "within_minus_gain": [-0.2769400533369548, -0.17168172820733013],
+          "within_minus_harm": [-0.5711237731880955, -0.42735886936306267],
+          "within_minus_other_conflict": [0, 0],
+          "within_minus_unresolved": [0, 0]
+        }
+      },
+      "clipped": {
+        "categories": {
+          "no": {
+            "ci": [0.6655757759933052, 0.7920046638069125],
+            "mean": 0.14309302287752315,
+            "share": 0.7291618433498818,
+            "topics": 240
+          },
+          "yes": {
+            "ci": [0.2079953361930876, 0.33442422400669486],
+            "mean": 0.05315013518479641,
+            "share": 0.2708381566501182,
+            "topics": 100
+          }
+        },
+        "draws": 4096,
+        "excluded": 0,
+        "share_difference_ci": {
+          "no_minus_yes": [0.3311515519866103, 0.5840093276138248]
+        }
+      },
+      "damage": {
+        "ci": [-0.05830062737789083, -0.039513918175978546],
+        "mean": -0.04870885613961346
+      },
+      "judged_Box": {
+        "categories": {
+          "between": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "flat": {
+            "ci": [0.0028955000387574244, 0.031172640376227634],
+            "mean": 0.003051365931601908,
+            "share": 0.01554890352219519,
+            "topics": 4
+          },
+          "gain": {
+            "ci": [0.10547578401607907, 0.1962089692209001],
+            "mean": 0.02986345556238803,
+            "share": 0.15217577956478107,
+            "topics": 58
+          },
+          "harm": {
+            "ci": [0.006375803812625276, 0.03533551355938043],
+            "mean": 0.0036618010018745497,
+            "share": 0.0186595091417745,
+            "topics": 9
+          },
+          "no_rival": {
+            "ci": [0.47294540126604834, 0.599118289892903],
+            "mean": 0.10497592639301911,
+            "share": 0.5349278284631083,
+            "topics": 187
+          },
+          "other_conflict": {
+            "ci": [0.01622724690825265, 0.06483154483090314],
+            "mean": 0.007667419516559946,
+            "share": 0.03907101573510684,
+            "topics": 15
+          },
+          "single": {
+            "ci": [0.18246872477040477, 0.3036840804853418],
+            "mean": 0.04702318965687601,
+            "share": 0.2396169635730342,
+            "topics": 67
+          },
+          "unresolved": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "within": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          }
+        },
+        "conditional_mean": {
+          "arrivals": 1.9014084507042253,
+          "ndcg": 0.1707498051832203,
+          "new_rival_pairs": 0.8732394366197183,
+          "recall": 0.0026827632461435247,
+          "strict": 0.19471886876816444
+        },
+        "draws": 4096,
+        "excluded": 0,
+        "feasible_topics": 71,
+        "share_difference_ci": {
+          "between_minus_flat": [-0.031172640376227634, -0.0028955000387574244],
+          "between_minus_gain": [-0.1962089692209001, -0.10547578401607907],
+          "between_minus_harm": [-0.03533551355938043, -0.006375803812625276],
+          "between_minus_other_conflict": [-0.06483154483090314, -0.01622724690825265],
+          "between_minus_unresolved": [0, 0],
+          "flat_minus_harm": [-0.025096552728356054, 0.017547991072730234],
+          "gain_minus_flat": [0.0851707737827067, 0.18687250848722206],
+          "gain_minus_harm": [0.08191344192172922, 0.18050633592456555],
+          "no_rival_minus_between": [0.47294540126604834, 0.599118289892903],
+          "no_rival_minus_flat": [0.4564918793725649, 0.5848761276891303],
+          "no_rival_minus_gain": [0.30355628118932027, 0.4728407884644584],
+          "no_rival_minus_harm": [0.45192512046856137, 0.5819509675341913],
+          "no_rival_minus_other_conflict": [0.4207338618856777, 0.569113524566069],
+          "no_rival_minus_single": [0.17704618735162322, 0.40371022721271965],
+          "no_rival_minus_unresolved": [0.47294540126604834, 0.599118289892903],
+          "no_rival_minus_within": [0.47294540126604834, 0.599118289892903],
+          "other_conflict_minus_flat": [-0.006348086124774828, 0.05449140426051578],
+          "other_conflict_minus_gain": [-0.1643947202735033, -0.05638502190950912],
+          "other_conflict_minus_harm": [-0.00913714231390366, 0.05016639174977025],
+          "other_conflict_minus_unresolved": [0.01622724690825265, 0.06483154483090314],
+          "single_minus_between": [0.18246872477040477, 0.3036840804853418],
+          "single_minus_flat": [0.16689106869579892, 0.2898802151837604],
+          "single_minus_gain": [-0.000343586427238321, 0.18320235724589273],
+          "single_minus_harm": [0.16173469358247258, 0.28548072608948666],
+          "single_minus_other_conflict": [0.14228576100647738, 0.2664742000320599],
+          "single_minus_unresolved": [0.18246872477040477, 0.3036840804853418],
+          "single_minus_within": [0.18246872477040477, 0.3036840804853418],
+          "unresolved_minus_flat": [-0.031172640376227634, -0.0028955000387574244],
+          "unresolved_minus_gain": [-0.1962089692209001, -0.10547578401607907],
+          "unresolved_minus_harm": [-0.03533551355938043, -0.006375803812625276],
+          "within_minus_between": [0, 0],
+          "within_minus_flat": [-0.031172640376227634, -0.0028955000387574244],
+          "within_minus_gain": [-0.1962089692209001, -0.10547578401607907],
+          "within_minus_harm": [-0.03533551355938043, -0.006375803812625276],
+          "within_minus_other_conflict": [-0.06483154483090314, -0.01622724690825265],
+          "within_minus_unresolved": [0, 0]
+        }
+      },
+      "judged_Simplex": {
+        "categories": {
+          "between": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "flat": {
+            "ci": [0.06673534975616492, 0.15474841845434847],
+            "mean": 0.022334184672706987,
+            "share": 0.11380873042011724,
+            "topics": 22
+          },
+          "gain": {
+            "ci": [0.013054705644178162, 0.07079955995227231],
+            "mean": 0.0074033982162137,
+            "share": 0.03772563736394139,
+            "topics": 9
+          },
+          "harm": {
+            "ci": [0.26547552700146215, 0.3705375081148404],
+            "mean": 0.06152964878037975,
+            "share": 0.313537803752833,
+            "topics": 107
+          },
+          "no_rival": {
+            "ci": [0.4729454012660483, 0.599118289892903],
+            "mean": 0.10497592639301911,
+            "share": 0.5349278284631083,
+            "topics": 187
+          },
+          "other_conflict": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "single": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "unresolved": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "within": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          }
+        },
+        "conditional_mean": {
+          "arrivals": 9.601449275362318,
+          "ndcg": -0.37115027225438174,
+          "new_rival_pairs": 19.28985507246377,
+          "recall": -0.5890096618357488,
+          "strict": 0.2960406602254429
+        },
+        "draws": 4096,
+        "excluded": 0,
+        "feasible_topics": 138,
+        "share_difference_ci": {
+          "between_minus_flat": [-0.15474841845434847, -0.06673534975616492],
+          "between_minus_gain": [-0.07079955995227231, -0.013054705644178162],
+          "between_minus_harm": [-0.3705375081148404, -0.26547552700146215],
+          "between_minus_other_conflict": [0, 0],
+          "between_minus_unresolved": [0, 0],
+          "flat_minus_harm": [-0.28654971187733425, -0.13143472906953202],
+          "gain_minus_flat": [-0.12445195750141168, -0.017589758214916068],
+          "gain_minus_harm": [-0.3405922597685045, -0.21372332636108848],
+          "no_rival_minus_between": [0.4729454012660483, 0.599118289892903],
+          "no_rival_minus_flat": [0.33305542689130874, 0.5141161134447249],
+          "no_rival_minus_gain": [0.4175037140293044, 0.572226840783682],
+          "no_rival_minus_harm": [0.11852366046868543, 0.32397809061291233],
+          "no_rival_minus_other_conflict": [0.4729454012660483, 0.599118289892903],
+          "no_rival_minus_single": [0.4729454012660483, 0.599118289892903],
+          "no_rival_minus_unresolved": [0.4729454012660483, 0.599118289892903],
+          "no_rival_minus_within": [0.4729454012660483, 0.599118289892903],
+          "other_conflict_minus_flat": [-0.15474841845434847, -0.06673534975616492],
+          "other_conflict_minus_gain": [-0.07079955995227231, -0.013054705644178162],
+          "other_conflict_minus_harm": [-0.3705375081148404, -0.26547552700146215],
+          "other_conflict_minus_unresolved": [0, 0],
+          "single_minus_between": [0, 0],
+          "single_minus_flat": [-0.15474841845434847, -0.06673534975616492],
+          "single_minus_gain": [-0.07079955995227231, -0.013054705644178162],
+          "single_minus_harm": [-0.3705375081148404, -0.26547552700146215],
+          "single_minus_other_conflict": [0, 0],
+          "single_minus_unresolved": [0, 0],
+          "single_minus_within": [0, 0],
+          "unresolved_minus_flat": [-0.15474841845434847, -0.06673534975616492],
+          "unresolved_minus_gain": [-0.07079955995227231, -0.013054705644178162],
+          "unresolved_minus_harm": [-0.3705375081148404, -0.26547552700146215],
+          "within_minus_between": [0, 0],
+          "within_minus_flat": [-0.15474841845434847, -0.06673534975616492],
+          "within_minus_gain": [-0.07079955995227231, -0.013054705644178162],
+          "within_minus_harm": [-0.3705375081148404, -0.26547552700146215],
+          "within_minus_other_conflict": [0, 0],
+          "within_minus_unresolved": [0, 0]
+        }
+      },
+      "net": {
+        "ci": [0.12147999521932022, 0.17725024168445205],
+        "mean": 0.1475343019227061
+      },
+      "opportunity": {
+        "ci": [0.17344558511037528, 0.22311127352515087],
+        "mean": 0.19624315806231957
+      },
+      "pairs": {
+        "judged": 264,
+        "unjudged": 1652
+      },
+      "repeated": {
+        "categories": {
+          "no": {
+            "ci": [1, 1],
+            "mean": 0.19624315806231957,
+            "share": 1.0000000000000002,
+            "topics": 307
+          },
+          "yes": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          }
+        },
+        "draws": 4096,
+        "excluded": 0,
+        "share_difference_ci": {
+          "no_minus_yes": [1, 1]
+        }
+      },
+      "support": {
+        "categories": {
+          "both": {
+            "ci": [0.94649521050917, 0.9951629347719811],
+            "mean": 0.1910351801134696,
+            "share": 0.9734616075267393,
+            "topics": 301
+          },
+          "lexical": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "neither": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "semantic": {
+            "ci": [0.004837065228018776, 0.05350478949083005],
+            "mean": 0.0052079779488499916,
+            "share": 0.026538392473260806,
+            "topics": 6
+          }
+        },
+        "draws": 4096,
+        "excluded": 0,
+        "share_difference_ci": {
+          "lexical_minus_both": [-0.9951629347719811, -0.94649521050917],
+          "neither_minus_both": [-0.9951629347719811, -0.94649521050917],
+          "neither_minus_lexical": [0, 0],
+          "neither_minus_semantic": [-0.05350478949083005, -0.004837065228018776],
+          "semantic_minus_both": [-0.9903258695439624, -0.8929904210183399],
+          "semantic_minus_lexical": [0.004837065228018776, 0.05350478949083005]
+        }
+      },
+      "ties": 393,
+      "unchanged_topics": 192
+    },
+    "Token100": {
+      "all_Box": {
+        "categories": {
+          "between": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "flat": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "gain": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "harm": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "no_rival": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "other_conflict": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "single": {
+            "ci": [1, 1],
+            "mean": 0.06955430006277465,
+            "share": 1,
+            "topics": 56
+          },
+          "unresolved": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "within": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          }
+        },
+        "draws": 4096,
+        "excluded": 0,
+        "feasible_topics": 0,
+        "share_difference_ci": {
+          "between_minus_flat": [0, 0],
+          "between_minus_gain": [0, 0],
+          "between_minus_harm": [0, 0],
+          "between_minus_other_conflict": [0, 0],
+          "between_minus_unresolved": [0, 0],
+          "flat_minus_harm": [0, 0],
+          "gain_minus_flat": [0, 0],
+          "gain_minus_harm": [0, 0],
+          "no_rival_minus_between": [0, 0],
+          "no_rival_minus_flat": [0, 0],
+          "no_rival_minus_gain": [0, 0],
+          "no_rival_minus_harm": [0, 0],
+          "no_rival_minus_other_conflict": [0, 0],
+          "no_rival_minus_single": [-1, -1],
+          "no_rival_minus_unresolved": [0, 0],
+          "no_rival_minus_within": [0, 0],
+          "other_conflict_minus_flat": [0, 0],
+          "other_conflict_minus_gain": [0, 0],
+          "other_conflict_minus_harm": [0, 0],
+          "other_conflict_minus_unresolved": [0, 0],
+          "single_minus_between": [1, 1],
+          "single_minus_flat": [1, 1],
+          "single_minus_gain": [1, 1],
+          "single_minus_harm": [1, 1],
+          "single_minus_other_conflict": [1, 1],
+          "single_minus_unresolved": [1, 1],
+          "single_minus_within": [1, 1],
+          "unresolved_minus_flat": [0, 0],
+          "unresolved_minus_gain": [0, 0],
+          "unresolved_minus_harm": [0, 0],
+          "within_minus_between": [0, 0],
+          "within_minus_flat": [0, 0],
+          "within_minus_gain": [0, 0],
+          "within_minus_harm": [0, 0],
+          "within_minus_other_conflict": [0, 0],
+          "within_minus_unresolved": [0, 0]
+        }
+      },
+      "all_Simplex": {
+        "categories": {
+          "between": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "flat": {
+            "ci": [0.05795275405271462, 0.2765087394514461],
+            "mean": 0.01120527306967985,
+            "share": 0.16110108303249096,
+            "topics": 9
+          },
+          "gain": {
+            "ci": [0.6232258722430151, 0.8773275382307395],
+            "mean": 0.05285624607658506,
+            "share": 0.7599277978339349,
+            "topics": 41
+          },
+          "harm": {
+            "ci": [0.013057680662521642, 0.0975259712964631],
+            "mean": 0.003609541745134965,
+            "share": 0.051895306859205764,
+            "topics": 5
+          },
+          "no_rival": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "other_conflict": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "single": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "unresolved": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "within": {
+            "ci": [0, 0.0924143470516665],
+            "mean": 0.0018832391713747645,
+            "share": 0.027075812274368227,
+            "topics": 1
+          }
+        },
+        "conditional_mean": {
+          "arrivals": 91.69090909090909,
+          "ndcg": 0.27990049599531797,
+          "new_rival_pairs": 55.49090909090909,
+          "recall": 0.47090909090909094,
+          "strict": 0.3905519480519479
+        },
+        "draws": 4096,
+        "excluded": 0,
+        "feasible_topics": 55,
+        "share_difference_ci": {
+          "between_minus_flat": [-0.2765087394514461, -0.05795275405271462],
+          "between_minus_gain": [-0.8773275382307395, -0.6232258722430151],
+          "between_minus_harm": [-0.0975259712964631, -0.013057680662521642],
+          "between_minus_other_conflict": [0, 0],
+          "between_minus_unresolved": [0, 0],
+          "flat_minus_harm": [-0.005057922089339868, 0.2346793784959252],
+          "gain_minus_flat": [0.36036332255095954, 0.8099197020523522],
+          "gain_minus_harm": [0.5500143395126447, 0.8494061434042881],
+          "no_rival_minus_between": [0, 0],
+          "no_rival_minus_flat": [-0.2765087394514461, -0.05795275405271462],
+          "no_rival_minus_gain": [-0.8773275382307395, -0.6232258722430151],
+          "no_rival_minus_harm": [-0.0975259712964631, -0.013057680662521642],
+          "no_rival_minus_other_conflict": [0, 0],
+          "no_rival_minus_single": [0, 0],
+          "no_rival_minus_unresolved": [0, 0],
+          "no_rival_minus_within": [-0.0924143470516665, 0],
+          "other_conflict_minus_flat": [-0.2765087394514461, -0.05795275405271462],
+          "other_conflict_minus_gain": [-0.8773275382307395, -0.6232258722430151],
+          "other_conflict_minus_harm": [-0.0975259712964631, -0.013057680662521642],
+          "other_conflict_minus_unresolved": [0, 0],
+          "single_minus_between": [0, 0],
+          "single_minus_flat": [-0.2765087394514461, -0.05795275405271462],
+          "single_minus_gain": [-0.8773275382307395, -0.6232258722430151],
+          "single_minus_harm": [-0.0975259712964631, -0.013057680662521642],
+          "single_minus_other_conflict": [0, 0],
+          "single_minus_unresolved": [0, 0],
+          "single_minus_within": [-0.0924143470516665, 0],
+          "unresolved_minus_flat": [-0.2765087394514461, -0.05795275405271462],
+          "unresolved_minus_gain": [-0.8773275382307395, -0.6232258722430151],
+          "unresolved_minus_harm": [-0.0975259712964631, -0.013057680662521642],
+          "within_minus_between": [0, 0.0924143470516665],
+          "within_minus_flat": [-0.2627543157190162, -0.010873250070639962],
+          "within_minus_gain": [-0.8745213613821905, -0.5557081927551608],
+          "within_minus_harm": [-0.08220267657944934, 0.04224186693573045],
+          "within_minus_other_conflict": [0, 0.0924143470516665],
+          "within_minus_unresolved": [0, 0.0924143470516665]
+        }
+      },
+      "clipped": {
+        "categories": {
+          "no": {
+            "ci": [0.4559812977534497, 0.7492292488067013],
+            "mean": 0.04124293785310734,
+            "share": 0.5929602888086641,
+            "topics": 36
+          },
+          "yes": {
+            "ci": [0.25077075119329867, 0.5440187022465504],
+            "mean": 0.028311362209667294,
+            "share": 0.4070397111913357,
+            "topics": 26
+          }
+        },
+        "draws": 4096,
+        "excluded": 0,
+        "share_difference_ci": {
+          "no_minus_yes": [-0.08803740449310068, 0.49845849761340266]
+        }
+      },
+      "damage": {
+        "ci": [-0.009602194787379972, -0.0005458891184388219],
+        "mean": -0.00389202762084118
+      },
+      "judged_Box": {
+        "categories": {
+          "between": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "flat": {
+            "ci": [0.005040469348320515, 0.12329174690856669],
+            "mean": 0.0038292529817953547,
+            "share": 0.05505415162454873,
+            "topics": 4
+          },
+          "gain": {
+            "ci": [0, 0.10277115643795384],
+            "mean": 0.002824858757062147,
+            "share": 0.04061371841155234,
+            "topics": 3
+          },
+          "harm": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "no_rival": {
+            "ci": [0.26845700761971547, 0.5656520695820793],
+            "mean": 0.02871939736346516,
+            "share": 0.4129061371841155,
+            "topics": 24
+          },
+          "other_conflict": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "single": {
+            "ci": [0.33836268332757224, 0.6369998376351462],
+            "mean": 0.03418079096045198,
+            "share": 0.4914259927797833,
+            "topics": 26
+          },
+          "unresolved": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "within": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          }
+        },
+        "conditional_mean": {
+          "arrivals": 18,
+          "ndcg": -0.0009677118033005115,
+          "new_rival_pairs": 21.285714285714285,
+          "recall": 0.21428571428571427,
+          "strict": 0.23253968253968255
+        },
+        "draws": 4096,
+        "excluded": 0,
+        "feasible_topics": 7,
+        "share_difference_ci": {
+          "between_minus_flat": [-0.12329174690856669, -0.005040469348320515],
+          "between_minus_gain": [-0.10277115643795384, 0],
+          "between_minus_harm": [0, 0],
+          "between_minus_other_conflict": [0, 0],
+          "between_minus_unresolved": [0, 0],
+          "flat_minus_harm": [0.005040469348320515, 0.12329174690856669],
+          "gain_minus_flat": [-0.09733992175603234, 0.06979803143424175],
+          "gain_minus_harm": [0, 0.10277115643795384],
+          "no_rival_minus_between": [0.26845700761971547, 0.5656520695820793],
+          "no_rival_minus_flat": [0.19163631694448335, 0.5337600189515108],
+          "no_rival_minus_gain": [0.2072596166266243, 0.5340076063510599],
+          "no_rival_minus_harm": [0.26845700761971547, 0.5656520695820793],
+          "no_rival_minus_other_conflict": [0.26845700761971547, 0.5656520695820793],
+          "no_rival_minus_single": [-0.35914565734044096, 0.21150735396348852],
+          "no_rival_minus_unresolved": [0.26845700761971547, 0.5656520695820793],
+          "no_rival_minus_within": [0.26845700761971547, 0.5656520695820793],
+          "other_conflict_minus_flat": [-0.12329174690856669, -0.005040469348320515],
+          "other_conflict_minus_gain": [-0.10277115643795384, 0],
+          "other_conflict_minus_harm": [0, 0],
+          "other_conflict_minus_unresolved": [0, 0],
+          "single_minus_between": [0.33836268332757224, 0.6369998376351462],
+          "single_minus_flat": [0.26359910234284795, 0.6075294926642784],
+          "single_minus_gain": [0.27293517967140185, 0.6089711075857286],
+          "single_minus_harm": [0.33836268332757224, 0.6369998376351462],
+          "single_minus_other_conflict": [0.33836268332757224, 0.6369998376351462],
+          "single_minus_unresolved": [0.33836268332757224, 0.6369998376351462],
+          "single_minus_within": [0.33836268332757224, 0.6369998376351462],
+          "unresolved_minus_flat": [-0.12329174690856669, -0.005040469348320515],
+          "unresolved_minus_gain": [-0.10277115643795384, 0],
+          "unresolved_minus_harm": [0, 0],
+          "within_minus_between": [0, 0],
+          "within_minus_flat": [-0.12329174690856669, -0.005040469348320515],
+          "within_minus_gain": [-0.10277115643795384, 0],
+          "within_minus_harm": [0, 0],
+          "within_minus_other_conflict": [0, 0],
+          "within_minus_unresolved": [0, 0]
+        }
+      },
+      "judged_Simplex": {
+        "categories": {
+          "between": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "flat": {
+            "ci": [0.1343240298087739, 0.4593798174001781],
+            "mean": 0.02040175768989328,
+            "share": 0.2933212996389891,
+            "topics": 12
+          },
+          "gain": {
+            "ci": [0.07903636603914124, 0.2982821400245151],
+            "mean": 0.012711864406779662,
+            "share": 0.18276173285198555,
+            "topics": 10
+          },
+          "harm": {
+            "ci": [0.03815148106486689, 0.19562676486103495],
+            "mean": 0.007721280602636534,
+            "share": 0.11101083032490973,
+            "topics": 11
+          },
+          "no_rival": {
+            "ci": [0.26845700761971547, 0.5656520695820791],
+            "mean": 0.02871939736346516,
+            "share": 0.4129061371841155,
+            "topics": 24
+          },
+          "other_conflict": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "single": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "unresolved": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "within": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          }
+        },
+        "conditional_mean": {
+          "arrivals": 94.06060606060606,
+          "ndcg": -0.14832127576726892,
+          "new_rival_pairs": 153.27272727272728,
+          "recall": -0.009595959595959592,
+          "strict": 0.4963143338143337
+        },
+        "draws": 4096,
+        "excluded": 0,
+        "feasible_topics": 33,
+        "share_difference_ci": {
+          "between_minus_flat": [-0.4593798174001781, -0.1343240298087739],
+          "between_minus_gain": [-0.2982821400245151, -0.07903636603914124],
+          "between_minus_harm": [-0.19562676486103495, -0.03815148106486689],
+          "between_minus_other_conflict": [0, 0],
+          "between_minus_unresolved": [0, 0],
+          "flat_minus_harm": [-0.027943834709805764, 0.39401527680429194],
+          "gain_minus_flat": [-0.356905750951074, 0.12825513806386785],
+          "gain_minus_harm": [-0.03960151939150086, 0.19169766149373688],
+          "no_rival_minus_between": [0.26845700761971547, 0.5656520695820791],
+          "no_rival_minus_flat": [-0.15076131797226547, 0.39083460183604624],
+          "no_rival_minus_gain": [0.011191201673800326, 0.43783689854743535],
+          "no_rival_minus_harm": [0.11447456898967069, 0.4860770078274637],
+          "no_rival_minus_other_conflict": [0.26845700761971547, 0.5656520695820791],
+          "no_rival_minus_single": [0.26845700761971547, 0.5656520695820791],
+          "no_rival_minus_unresolved": [0.26845700761971547, 0.5656520695820791],
+          "no_rival_minus_within": [0.26845700761971547, 0.5656520695820791],
+          "other_conflict_minus_flat": [-0.4593798174001781, -0.1343240298087739],
+          "other_conflict_minus_gain": [-0.2982821400245151, -0.07903636603914124],
+          "other_conflict_minus_harm": [-0.19562676486103495, -0.03815148106486689],
+          "other_conflict_minus_unresolved": [0, 0],
+          "single_minus_between": [0, 0],
+          "single_minus_flat": [-0.4593798174001781, -0.1343240298087739],
+          "single_minus_gain": [-0.2982821400245151, -0.07903636603914124],
+          "single_minus_harm": [-0.19562676486103495, -0.03815148106486689],
+          "single_minus_other_conflict": [0, 0],
+          "single_minus_unresolved": [0, 0],
+          "single_minus_within": [0, 0],
+          "unresolved_minus_flat": [-0.4593798174001781, -0.1343240298087739],
+          "unresolved_minus_gain": [-0.2982821400245151, -0.07903636603914124],
+          "unresolved_minus_harm": [-0.19562676486103495, -0.03815148106486689],
+          "within_minus_between": [0, 0],
+          "within_minus_flat": [-0.4593798174001781, -0.1343240298087739],
+          "within_minus_gain": [-0.2982821400245151, -0.07903636603914124],
+          "within_minus_harm": [-0.19562676486103495, -0.03815148106486689],
+          "within_minus_other_conflict": [0, 0],
+          "within_minus_unresolved": [0, 0]
+        }
+      },
+      "net": {
+        "ci": [0.04576172311647664, 0.08873952077077077],
+        "mean": 0.06566227244193344
+      },
+      "opportunity": {
+        "ci": [0.049911190569123826, 0.09293401880330836],
+        "mean": 0.06955430006277465
+      },
+      "pairs": {
+        "judged": 64,
+        "unjudged": 5673
+      },
+      "repeated": {
+        "categories": {
+          "no": {
+            "ci": [1, 1],
+            "mean": 0.06955430006277465,
+            "share": 1,
+            "topics": 56
+          },
+          "yes": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          }
+        },
+        "draws": 4096,
+        "excluded": 0,
+        "share_difference_ci": {
+          "no_minus_yes": [1, 1]
+        }
+      },
+      "support": {
+        "categories": {
+          "both": {
+            "ci": [0.9666810736849648, 1],
+            "mean": 0.06892655367231638,
+            "share": 0.9909747292418772,
+            "topics": 55
+          },
+          "lexical": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "neither": {
+            "ci": [0, 0],
+            "mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "semantic": {
+            "ci": [0, 0.03331892631503526],
+            "mean": 0.0006277463904582548,
+            "share": 0.009025270758122742,
+            "topics": 1
+          }
+        },
+        "draws": 4096,
+        "excluded": 0,
+        "share_difference_ci": {
+          "lexical_minus_both": [-1, -0.9666810736849648],
+          "neither_minus_both": [-1, -0.9666810736849648],
+          "neither_minus_lexical": [0, 0],
+          "neither_minus_semantic": [-0.03331892631503526, 0],
+          "semantic_minus_both": [-1, -0.9333621473699295],
+          "semantic_minus_lexical": [0, 0.03331892631503526]
+        }
+      },
+      "ties": 892,
+      "unchanged_topics": 474
+    }
+  },
+  "supplement": {
+    "admission": {
+      "WeMM_BM25_minus_Hybrid": {
+        "admission_minus_outside": {
+          "ambiguity_span": [0.7644171584725812, 0.9017379525983111],
+          "center_ci": [0.7644171584725812, 0.9017379525983111],
+          "lower_center_upper": [
+            0.8399178480876756,
+            0.8399178480876756,
+            0.8399178480876756
+          ]
+        },
+        "categories": {
+          "absent": {
+            "ci": [0, 0],
+            "damage_mean": 0,
+            "mean": 0,
+            "net_mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "admitted": {
+            "ci": [0.8822085792362906, 0.9508689762991556],
+            "damage_mean": -0.141749451378037,
+            "mean": 0.1163559495412082,
+            "net_mean": -0.025393501836828775,
+            "share": 0.919958924043838,
+            "topics": 206
+          },
+          "below": {
+            "ci": [0.04913102370084446, 0.11779142076370944],
+            "damage_mean": 0,
+            "mean": 0.010123555684683365,
+            "net_mean": 0.010123555684683365,
+            "share": 0.0800410759561619,
+            "topics": 19
+          },
+          "boundary": {
+            "ci": [0, 0],
+            "damage_mean": 0,
+            "mean": 0,
+            "net_mean": 0,
+            "share": 0,
+            "topics": 0
+          }
+        },
+        "draws": 4096,
+        "excluded": 0,
+        "share_difference_ci": {
+          "admitted_minus_absent": [0.8822085792362906, 0.9508689762991556],
+          "admitted_minus_below": [0.7644171584725812, 0.9017379525983111],
+          "admitted_minus_boundary": [0.8822085792362906, 0.9508689762991556],
+          "below_minus_absent": [0.04913102370084446, 0.11779142076370944],
+          "boundary_minus_absent": [0, 0],
+          "boundary_minus_below": [-0.11779142076370944, -0.04913102370084446]
+        }
+      },
+      "WeMM_minus_Token": {
+        "admission_minus_outside": {
+          "ambiguity_span": [0.7231308120258504, 0.8739909697848514],
+          "center_ci": [0.7231308120258504, 0.8739909697848514],
+          "lower_center_upper": [
+            0.8009952195961021,
+            0.8009952195961021,
+            0.8009952195961021
+          ]
+        },
+        "categories": {
+          "absent": {
+            "ci": [0, 0],
+            "damage_mean": 0,
+            "mean": 0,
+            "net_mean": 0,
+            "share": 0,
+            "topics": 0
+          },
+          "admitted": {
+            "ci": [0.8615654060129252, 0.9369954848924257],
+            "damage_mean": -0.04870885613961346,
+            "mean": 0.1767164947743399,
+            "net_mean": 0.12800763863472642,
+            "share": 0.900497609798051,
+            "topics": 289
+          },
+          "below": {
+            "ci": [0.06300451510757435, 0.13843459398707478],
+            "damage_mean": 0,
+            "mean": 0.01952666328797967,
+            "net_mean": 0.01952666328797967,
+            "share": 0.09950239020194898,
+            "topics": 28
+          },
+          "boundary": {
+            "ci": [0, 0],
+            "damage_mean": 0,
+            "mean": 0,
+            "net_mean": 0,
+            "share": 0,
+            "topics": 0
+          }
+        },
+        "draws": 4096,
+        "excluded": 0,
+        "share_difference_ci": {
+          "admitted_minus_absent": [0.8615654060129252, 0.9369954848924257],
+          "admitted_minus_below": [0.7231308120258504, 0.8739909697848514],
+          "admitted_minus_boundary": [0.8615654060129252, 0.9369954848924257],
+          "below_minus_absent": [0.06300451510757435, 0.13843459398707478],
+          "boundary_minus_absent": [0, 0],
+          "boundary_minus_below": [-0.13843459398707478, -0.06300451510757435]
+        }
+      }
+    },
+    "credit": {
+      "100_all_Box": {
+        "fraction": {
+          "ci": [0, 0],
+          "excluded": 0,
+          "value": 0
+        },
+        "improved_without_recovery": 0,
+        "measured": {
+          "ci": [0, 0],
+          "mean": 0
+        },
+        "net": {
+          "ci": [0, 0],
+          "mean": 0
+        },
+        "opportunity": {
+          "ci": [0.049911190569123826, 0.09293401880330836],
+          "mean": 0.06955430006277465
+        },
+        "recovered": {
+          "ci": [0, 0],
+          "mean": 0
+        },
+        "recovered_without_improvement": 0,
+        "sibling_gain": {
+          "ci": [0, 0],
+          "mean": 0
+        },
+        "sibling_harm": {
+          "ci": [0, 0],
+          "mean": 0
+        },
+        "strict_cost": {
+          "ci": [0, 0],
+          "mean": 0
+        },
+        "target_extra": {
+          "ci": [0, 0],
+          "mean": 0
+        },
+        "target_harm": {
+          "ci": [0, 0],
+          "mean": 0
+        },
+        "tie_cost": {
+          "ci": [0, 0],
+          "mean": 0
+        },
+        "topic_gain_mass": {
+          "ci": [0, 0],
+          "mean": 0
+        }
+      },
+      "100_all_Simplex": {
+        "fraction": {
+          "ci": [0.7214675443347414, 0.9409495761824627],
+          "excluded": 0,
+          "value": 0.8375451263537904
+        },
+        "improved_without_recovery": 0,
+        "measured": {
+          "ci": [0.04839869826066595, 0.09119314143567875],
+          "mean": 0.06767106089139988
+        },
+        "net": {
+          "ci": [0.0316982214572576, 0.06902376207798329],
+          "mean": 0.0487758945386064
+        },
+        "opportunity": {
+          "ci": [0.049911190569123826, 0.09293401880330836],
+          "mean": 0.06955430006277465
+        },
+        "recovered": {
+          "ci": [0.04089125265264964, 0.07890616095461042],
+          "mean": 0.058254865034526045
+        },
+        "recovered_without_improvement": 8,
+        "sibling_gain": {
+          "ci": [0, 0],
+          "mean": 0
+        },
+        "sibling_harm": {
+          "ci": [0.003980414189139589, 0.015889855469598046],
+          "mean": 0.009478970495919649
+        },
+        "strict_cost": {
+          "ci": [0, 0.008260808124122875],
+          "mean": 0.002824858757062147
+        },
+        "target_extra": {
+          "ci": [0, 0],
+          "mean": 0
+        },
+        "target_harm": {
+          "ci": [0, 0],
+          "mean": 0
+        },
+        "tie_cost": {
+          "ci": [0, 0],
+          "mean": 0
+        },
+        "topic_gain_mass": {
+          "ci": [0.03575370974893364, 0.07409134870164281],
+          "mean": 0.05285624607658506
+        }
+      },
+      "100_judged_Box": {
+        "fraction": {
+          "ci": [0, 0.10277115643795384],
+          "excluded": 0,
+          "value": 0.04061371841155234
+        },
+        "improved_without_recovery": 0,
+        "measured": {
+          "ci": [0.0018557314297537762, 0.013814723521235995],
+          "mean": 0.006654111738857501
+        },
+        "net": {
+          "ci": [0, 0.007074728173454288],
+          "mean": 0.002824858757062147
+        },
+        "opportunity": {
+          "ci": [0.049911190569123826, 0.09293401880330836],
+          "mean": 0.06955430006277465
+        },
+        "recovered": {
+          "ci": [0, 0.007074728173454288],
+          "mean": 0.002824858757062147
+        },
+        "recovered_without_improvement": 0,
+        "sibling_gain": {
+          "ci": [0, 0],
+          "mean": 0
+        },
+        "sibling_harm": {
+          "ci": [0, 0],
+          "mean": 0
+        },
+        "strict_cost": {
+          "ci": [0, 0.002769151138716356],
+          "mean": 0.0010043942247332078
+        },
+        "target_extra": {
+          "ci": [0, 0],
+          "mean": 0
+        },
+        "target_harm": {
+          "ci": [0, 0],
+          "mean": 0
+        },
+        "tie_cost": {
+          "ci": [0, 0],
+          "mean": 0
+        },
+        "topic_gain_mass": {
+          "ci": [0, 0.007074728173454288],
+          "mean": 0.002824858757062147
+        }
+      },
+      "100_judged_Simplex": {
+        "fraction": {
+          "ci": [0.07506826976292913, 0.28013027813983227],
+          "excluded": 0,
+          "value": 0.16922382671480143
+        },
+        "improved_without_recovery": 0,
+        "measured": {
+          "ci": [0.02584252450980392, 0.05774772539665198],
+          "mean": 0.04083490269930947
+        },
+        "net": {
+          "ci": [-0.010818833906079739, 0.010600032454121673],
+          "mean": -0.0005963590709353417
+        },
+        "opportunity": {
+          "ci": [0.049911190569123826, 0.09293401880330836],
+          "mean": 0.06955430006277465
+        },
+        "recovered": {
+          "ci": [0.004638181901112935, 0.020953875030783185],
+          "mean": 0.011770244821092278
+        },
+        "recovered_without_improvement": 0,
+        "sibling_gain": {
+          "ci": [0, 0],
+          "mean": 0
+        },
+        "sibling_harm": {
+          "ci": [0.00398015873015873, 0.02256505883464227],
+          "mean": 0.01236660389202762
+        },
+        "strict_cost": {
+          "ci": [0, 0.0021798462122650463],
+          "mean": 0.0006277463904582548
+        },
+        "target_extra": {
+          "ci": [0, 0],
+          "mean": 0
+        },
+        "target_harm": {
+          "ci": [0, 0],
+          "mean": 0
+        },
+        "tie_cost": {
+          "ci": [0, 0],
+          "mean": 0
+        },
+        "topic_gain_mass": {
+          "ci": [0.004746693881287659, 0.022716885491108528],
+          "mean": 0.012711864406779662
+        }
+      },
+      "10_all_Box": {
+        "fraction": {
+          "ci": [0.18072189250335355, 0.30211829176234783],
+          "excluded": 0,
+          "value": 0.24015231999187164
+        },
+        "improved_without_recovery": 0,
+        "measured": {
+          "ci": [0.040720761495104396, 0.0625401951332955],
+          "mean": 0.05177345265676817
+        },
+        "net": {
+          "ci": [0.04472834972343218, 0.06995268234264036],
+          "mean": 0.05772893859483418
+        },
+        "opportunity": {
+          "ci": [0.17344558511037528, 0.22311127352515087],
+          "mean": 0.19624315806231957
+        },
+        "recovered": {
+          "ci": [0.036550721950619335, 0.05755648098328157],
+          "mean": 0.04712824969119762
+        },
+        "recovered_without_improvement": 1,
+        "sibling_gain": {
+          "ci": [0.0006491253992673703, 0.003756715918847635],
+          "mean": 0.002140260486346887
+        },
+        "sibling_harm": {
+          "ci": [0.0003030045376474633, 0.004852963796234998],
+          "mean": 0.0019529381283364233
+        },
+        "strict_cost": {
+          "ci": [0.00017190409175976934, 0.003101338786904631],
+          "mean": 0.0012710729929845098
+        },
+        "target_extra": {
+          "ci": [0.005784511852119489, 0.014857403063264944],
+          "mean": 0.010413366545626105
+        },
+        "target_harm": {
+          "ci": [0, 0],
+          "mean": 0
+        },
+        "tie_cost": {
+          "ci": [0, 0],
+          "mean": 0
+        },
+        "topic_gain_mass": {
+          "ci": [0.039521284559059455, 0.06100719537838936],
+          "mean": 0.05050105370608782
+        }
+      },
+      "10_all_Simplex": {
+        "fraction": {
+          "ci": [0.1504818933180605, 0.23526857996892636],
+          "excluded": 0,
+          "value": 0.1931171477724612
+        },
+        "improved_without_recovery": 1,
+        "measured": {
+          "ci": [0.16467615981286804, 0.21494069597758753],
+          "mean": 0.18774945588514738
+        },
+        "net": {
+          "ci": [-0.1533870471288923, -0.09685370710786077],
+          "mean": -0.124261116937487
+        },
+        "opportunity": {
+          "ci": [0.17344558511037528, 0.22311127352515087],
+          "mean": 0.19624315806231957
+        },
+        "recovered": {
+          "ci": [0.029024545320018965, 0.04710349473093114],
+          "mean": 0.03789791895485543
+        },
+        "recovered_without_improvement": 21,
+        "sibling_gain": {
+          "ci": [0.0005193633436122892, 0.0028265104997903393],
+          "mean": 0.0014736217526811163
+        },
+        "sibling_harm": {
+          "ci": [0.07131453034419646, 0.10497984418123883],
+          "mean": 0.08831157310140465
+        },
+        "strict_cost": {
+          "ci": [0.04610147319728353, 0.07444381237780683],
+          "mean": 0.0603335573508836
+        },
+        "target_extra": {
+          "ci": [0.00923214490663837, 0.018815478125477722],
+          "mean": 0.014291367146924765
+        },
+        "target_harm": {
+          "ci": [0.07407457609849967, 0.10862757038493476],
+          "mean": 0.08961245169054367
+        },
+        "tie_cost": {
+          "ci": [0, 0],
+          "mean": 0
+        },
+        "topic_gain_mass": {
+          "ci": [0.03259784318144319, 0.0567500928500301],
+          "mean": 0.044358491008331044
+        }
+      },
+      "10_judged_Box": {
+        "fraction": {
+          "ci": [0.07433243112401519, 0.14011254236666307],
+          "excluded": 0,
+          "value": 0.10753265724953072
+        },
+        "improved_without_recovery": 0,
+        "measured": {
+          "ci": [0.02779384276588529, 0.04397055139766079],
+          "mean": 0.03657662249586449
+        },
+        "net": {
+          "ci": [0.016109956332800927, 0.028768487842705397],
+          "mean": 0.02283095323542118
+        },
+        "opportunity": {
+          "ci": [0.17344558511037528, 0.22311127352515087],
+          "mean": 0.19624315806231957
+        },
+        "recovered": {
+          "ci": [0.01518998162632942, 0.026289182467187696],
+          "mean": 0.02110254825348089
+        },
+        "recovered_without_improvement": 3,
+        "sibling_gain": {
+          "ci": [0.0007089416585271418, 0.0032914200925505746],
+          "mean": 0.001904017680622231
+        },
+        "sibling_harm": {
+          "ci": [0.00034574151248552667, 0.0040192984494224065],
+          "mean": 0.002002898946525387
+        },
+        "strict_cost": {
+          "ci": [0.00014399308364093576, 0.0035661874069220934],
+          "mean": 0.0015936417526787798
+        },
+        "target_extra": {
+          "ci": [0.0002977608212776218, 0.004766896099337232],
+          "mean": 0.0021247697208394574
+        },
+        "target_harm": {
+          "ci": [0, 0.0008633793883488033],
+          "mean": 0.00029748347299601114
+        },
+        "tie_cost": {
+          "ci": [0, 0],
+          "mean": 0
+        },
+        "topic_gain_mass": {
+          "ci": [0.02158397112584332, 0.03702714959646702],
+          "mean": 0.02986345556238803
+        }
+      },
+      "10_judged_Simplex": {
+        "fraction": {
+          "ci": [0.012536187264744434, 0.040019566787185004],
+          "excluded": 0,
+          "value": 0.024322152552249073
+        },
+        "improved_without_recovery": 1,
+        "measured": {
+          "ci": [0.07549127607505193, 0.11015880526844823],
+          "mean": 0.09126723166930044
+        },
+        "net": {
+          "ci": [-0.1146763582981289, -0.07960486227461375],
+          "mean": -0.09645713290226868
+        },
+        "opportunity": {
+          "ci": [0.17344558511037528, 0.22311127352515087],
+          "mean": 0.19624315806231957
+        },
+        "recovered": {
+          "ci": [0.0024030264087817744, 0.008098820350729723],
+          "mean": 0.0047730560277268646
+        },
+        "recovered_without_improvement": 9,
+        "sibling_gain": {
+          "ci": [0, 0.0009169753462386512],
+          "mean": 0.0002924984956172913
+        },
+        "sibling_harm": {
+          "ci": [0.046784252519491046, 0.07311064599248002],
+          "mean": 0.05995590860827559
+        },
+        "strict_cost": {
+          "ci": [0.009584727820492503, 0.025090648371153282],
+          "mean": 0.017098524952779602
+        },
+        "target_extra": {
+          "ci": [0.0003763247691097579, 0.004451543651331831],
+          "mean": 0.002009553488709157
+        },
+        "target_harm": {
+          "ci": [0.03470923507136081, 0.054499092962733885],
+          "mean": 0.043576332306046406
+        },
+        "tie_cost": {
+          "ci": [0, 0],
+          "mean": 0
+        },
+        "topic_gain_mass": {
+          "ci": [0.0024446468832208792, 0.01474651328740771],
+          "mean": 0.0074033982162137
+        }
+      }
+    },
+    "overlap": {
+      "10": {
+        "overlap": {
+          "categories": {
+            "hit_blocked": {
+              "ci": [0, 0],
+              "mean": 0,
+              "share": 0,
+              "topics": 0
+            },
+            "hit_other": {
+              "ci": [1, 1],
+              "mean": 0.19624315806231957,
+              "share": 1.0000000000000002,
+              "topics": 307
+            },
+            "miss_blocked": {
+              "ci": [0, 0],
+              "mean": 0,
+              "share": 0,
+              "topics": 0
+            },
+            "miss_other": {
+              "ci": [0, 0],
+              "mean": 0,
+              "share": 0,
+              "topics": 0
+            }
+          },
+          "draws": 4096,
+          "excluded": 0,
+          "share_difference_ci": {
+            "hit_blocked_minus_hit_other": [-1, -1],
+            "miss_blocked_minus_hit_blocked": [0, 0],
+            "miss_blocked_minus_hit_other": [-1, -1],
+            "miss_blocked_minus_miss_other": [0, 0],
+            "miss_other_minus_hit_blocked": [0, 0],
+            "miss_other_minus_hit_other": [-1, -1]
+          }
+        },
+        "pressure": {
+          "categories": {
+            "added_block": {
+              "ci": [0, 0],
+              "mean": 0,
+              "share": 0,
+              "topics": 0
+            },
+            "already_blocked": {
+              "ci": [0, 0],
+              "mean": 0,
+              "share": 0,
+              "topics": 0
+            },
+            "no_extension": {
+              "ci": [0.056802692133730945, 0.11758650029332256],
+              "mean": 0.01658229129510868,
+              "share": 0.08449869773214085,
+              "topics": 32
+            },
+            "stays_open": {
+              "ci": [0.31675672269931526, 0.4423284863368243],
+              "mean": 0.07468494037419178,
+              "share": 0.380573473804751,
+              "topics": 112
+            },
+            "unpaired": {
+              "ci": [0.47294540126604834, 0.599118289892903],
+              "mean": 0.10497592639301911,
+              "share": 0.5349278284631083,
+              "topics": 187
+            },
+            "unresolved": {
+              "ci": [0, 0],
+              "mean": 0,
+              "share": 0,
+              "topics": 0
+            }
+          },
+          "draws": 4096,
+          "excluded": 0,
+          "share_difference_ci": {
+            "added_block_minus_stays_open": [-0.4423284863368243, -0.31675672269931526],
+            "added_block_minus_unresolved": [0, 0],
+            "already_blocked_minus_added_block": [0, 0],
+            "already_blocked_minus_no_extension": [-0.11758650029332256, -0.056802692133730945],
+            "already_blocked_minus_stays_open": [-0.4423284863368243, -0.31675672269931526],
+            "already_blocked_minus_unresolved": [0, 0],
+            "no_extension_minus_added_block": [0.056802692133730945, 0.11758650029332256],
+            "no_extension_minus_stays_open": [-0.36992612855864254, -0.21649949621174167],
+            "no_extension_minus_unresolved": [0.056802692133730945, 0.11758650029332256],
+            "stays_open_minus_unresolved": [0.31675672269931526, 0.4423284863368243],
+            "unpaired_minus_added_block": [0.47294540126604834, 0.599118289892903],
+            "unpaired_minus_already_blocked": [0.47294540126604834, 0.599118289892903],
+            "unpaired_minus_no_extension": [0.37697094617997084, 0.5275871873090203],
+            "unpaired_minus_stays_open": [0.03343032469610322, 0.2773627125836004],
+            "unpaired_minus_unresolved": [0.47294540126604834, 0.599118289892903]
+          }
+        },
+        "route": {
+          "categories": {
+            "box_only": {
+              "ci": [0.18246872477040474, 0.30368408048534173],
+              "mean": 0.04702318965687601,
+              "share": 0.2396169635730342,
+              "topics": 67
+            },
+            "box_union": {
+              "ci": [0.016227246908252658, 0.06483154483090314],
+              "mean": 0.007667419516559946,
+              "share": 0.03907101573510684,
+              "topics": 15
+            },
+            "hit_blocked": {
+              "ci": [0, 0],
+              "mean": 0,
+              "share": 0,
+              "topics": 0
+            },
+            "joint_open": {
+              "ci": [0.13769017930063923, 0.23163692872578479],
+              "mean": 0.03657662249586449,
+              "share": 0.18638419222875077,
+              "topics": 71
+            },
+            "miss": {
+              "ci": [0, 0],
+              "mean": 0,
+              "share": 0,
+              "topics": 0
+            },
+            "no_judged_rival": {
+              "ci": [0.47294540126604834, 0.599118289892903],
+              "mean": 0.10497592639301911,
+              "share": 0.5349278284631083,
+              "topics": 187
+            },
+            "shared_conflict": {
+              "ci": [0, 0],
+              "mean": 0,
+              "share": 0,
+              "topics": 0
+            },
+            "sibling_or_unclear": {
+              "ci": [0, 0],
+              "mean": 0,
+              "share": 0,
+              "topics": 0
+            },
+            "unresolved": {
+              "ci": [0, 0],
+              "mean": 0,
+              "share": 0,
+              "topics": 0
+            }
+          },
+          "draws": 4096,
+          "excluded": 0,
+          "share_difference_ci": {
+            "box_only_minus_box_union": [0.14228576100647738, 0.2664742000320599],
+            "box_only_minus_joint_open": [-0.03381565211991258, 0.1497738300866987],
+            "box_only_minus_no_judged_rival": [-0.4037102272127197, -0.17704618735162322],
+            "box_only_minus_shared_conflict": [0.18246872477040474, 0.30368408048534173],
+            "box_only_minus_sibling_or_unclear": [0.18246872477040474, 0.30368408048534173],
+            "box_only_minus_unresolved": [0.18246872477040474, 0.30368408048534173],
+            "box_union_minus_joint_open": [-0.20039738547691233, -0.08616803851478226],
+            "box_union_minus_no_judged_rival": [-0.569113524566069, -0.4207338618856777],
+            "box_union_minus_shared_conflict": [0.016227246908252658, 0.06483154483090314],
+            "box_union_minus_sibling_or_unclear": [0.016227246908252658, 0.06483154483090314],
+            "box_union_minus_unresolved": [0.016227246908252658, 0.06483154483090314],
+            "hit_blocked_minus_box_only": [-0.30368408048534173, -0.18246872477040474],
+            "hit_blocked_minus_box_union": [-0.06483154483090314, -0.016227246908252658],
+            "hit_blocked_minus_joint_open": [-0.23163692872578479, -0.13769017930063923],
+            "hit_blocked_minus_no_judged_rival": [-0.599118289892903, -0.47294540126604834],
+            "hit_blocked_minus_shared_conflict": [0, 0],
+            "hit_blocked_minus_sibling_or_unclear": [0, 0],
+            "hit_blocked_minus_unresolved": [0, 0],
+            "joint_open_minus_no_judged_rival": [-0.4386777346064412, -0.2675506740681031],
+            "joint_open_minus_shared_conflict": [0.13769017930063923, 0.23163692872578479],
+            "joint_open_minus_sibling_or_unclear": [0.13769017930063923, 0.23163692872578479],
+            "joint_open_minus_unresolved": [0.13769017930063923, 0.23163692872578479],
+            "miss_minus_box_only": [-0.30368408048534173, -0.18246872477040474],
+            "miss_minus_box_union": [-0.06483154483090314, -0.016227246908252658],
+            "miss_minus_hit_blocked": [0, 0],
+            "miss_minus_joint_open": [-0.23163692872578479, -0.13769017930063923],
+            "miss_minus_no_judged_rival": [-0.599118289892903, -0.47294540126604834],
+            "miss_minus_shared_conflict": [0, 0],
+            "miss_minus_sibling_or_unclear": [0, 0],
+            "miss_minus_unresolved": [0, 0],
+            "no_judged_rival_minus_unresolved": [0.47294540126604834, 0.599118289892903],
+            "shared_conflict_minus_no_judged_rival": [-0.599118289892903, -0.47294540126604834],
+            "shared_conflict_minus_sibling_or_unclear": [0, 0],
+            "shared_conflict_minus_unresolved": [0, 0],
+            "sibling_or_unclear_minus_no_judged_rival": [-0.599118289892903, -0.47294540126604834],
+            "sibling_or_unclear_minus_unresolved": [0, 0]
+          }
+        }
+      },
+      "100": {
+        "overlap": {
+          "categories": {
+            "hit_blocked": {
+              "ci": [0, 0],
+              "mean": 0,
+              "share": 0,
+              "topics": 0
+            },
+            "hit_other": {
+              "ci": [1, 1],
+              "mean": 0.06955430006277465,
+              "share": 1,
+              "topics": 56
+            },
+            "miss_blocked": {
+              "ci": [0, 0],
+              "mean": 0,
+              "share": 0,
+              "topics": 0
+            },
+            "miss_other": {
+              "ci": [0, 0],
+              "mean": 0,
+              "share": 0,
+              "topics": 0
+            }
+          },
+          "draws": 4096,
+          "excluded": 0,
+          "share_difference_ci": {
+            "hit_blocked_minus_hit_other": [-1, -1],
+            "miss_blocked_minus_hit_blocked": [0, 0],
+            "miss_blocked_minus_hit_other": [-1, -1],
+            "miss_blocked_minus_miss_other": [0, 0],
+            "miss_other_minus_hit_blocked": [0, 0],
+            "miss_other_minus_hit_other": [-1, -1]
+          }
+        },
+        "pressure": {
+          "categories": {
+            "added_block": {
+              "ci": [0, 0.0924143470516665],
+              "mean": 0.0018832391713747645,
+              "share": 0.027075812274368227,
+              "topics": 1
+            },
+            "already_blocked": {
+              "ci": [0, 0],
+              "mean": 0,
+              "share": 0,
+              "topics": 0
+            },
+            "no_extension": {
+              "ci": [0, 0],
+              "mean": 0,
+              "share": 0,
+              "topics": 0
+            },
+            "stays_open": {
+              "ci": [0.4027145305952834, 0.7087492657333728],
+              "mean": 0.03895166352793471,
+              "share": 0.5600180505415161,
+              "topics": 32
+            },
+            "unpaired": {
+              "ci": [0.26845700761971547, 0.5656520695820791],
+              "mean": 0.02871939736346516,
+              "share": 0.4129061371841155,
+              "topics": 24
+            },
+            "unresolved": {
+              "ci": [0, 0],
+              "mean": 0,
+              "share": 0,
+              "topics": 0
+            }
+          },
+          "draws": 4096,
+          "excluded": 0,
+          "share_difference_ci": {
+            "added_block_minus_stays_open": [-0.6988718413717334, -0.3466064680431568],
+            "added_block_minus_unresolved": [0, 0.0924143470516665],
+            "already_blocked_minus_added_block": [-0.0924143470516665, 0],
+            "already_blocked_minus_no_extension": [0, 0],
+            "already_blocked_minus_stays_open": [-0.7087492657333728, -0.4027145305952834],
+            "already_blocked_minus_unresolved": [0, 0],
+            "no_extension_minus_added_block": [-0.0924143470516665, 0],
+            "no_extension_minus_stays_open": [-0.7087492657333728, -0.4027145305952834],
+            "no_extension_minus_unresolved": [0, 0],
+            "stays_open_minus_unresolved": [0.4027145305952834, 0.7087492657333728],
+            "unpaired_minus_added_block": [0.22734519944341375, 0.5467316221451876],
+            "unpaired_minus_already_blocked": [0.26845700761971547, 0.5656520695820791],
+            "unpaired_minus_no_extension": [0.26845700761971547, 0.5656520695820791],
+            "unpaired_minus_stays_open": [-0.4378145166670428, 0.15344745207934557],
+            "unpaired_minus_unresolved": [0.26845700761971547, 0.5656520695820791]
+          }
+        },
+        "route": {
+          "categories": {
+            "box_only": {
+              "ci": [0.3383626833275722, 0.6369998376351462],
+              "mean": 0.03418079096045198,
+              "share": 0.4914259927797833,
+              "topics": 26
+            },
+            "box_union": {
+              "ci": [0, 0],
+              "mean": 0,
+              "share": 0,
+              "topics": 0
+            },
+            "hit_blocked": {
+              "ci": [0, 0],
+              "mean": 0,
+              "share": 0,
+              "topics": 0
+            },
+            "joint_open": {
+              "ci": [0.02954255018475202, 0.18424633776107585],
+              "mean": 0.006654111738857501,
+              "share": 0.09566787003610107,
+              "topics": 7
+            },
+            "miss": {
+              "ci": [0, 0],
+              "mean": 0,
+              "share": 0,
+              "topics": 0
+            },
+            "no_judged_rival": {
+              "ci": [0.26845700761971547, 0.5656520695820791],
+              "mean": 0.02871939736346516,
+              "share": 0.4129061371841155,
+              "topics": 24
+            },
+            "shared_conflict": {
+              "ci": [0, 0],
+              "mean": 0,
+              "share": 0,
+              "topics": 0
+            },
+            "sibling_or_unclear": {
+              "ci": [0, 0],
+              "mean": 0,
+              "share": 0,
+              "topics": 0
+            },
+            "unresolved": {
+              "ci": [0, 0],
+              "mean": 0,
+              "share": 0,
+              "topics": 0
+            }
+          },
+          "draws": 4096,
+          "excluded": 0,
+          "share_difference_ci": {
+            "box_only_minus_box_union": [0.3383626833275722, 0.6369998376351462],
+            "box_only_minus_joint_open": [0.20139517625462855, 0.5771967143821286],
+            "box_only_minus_no_judged_rival": [-0.21150735396348855, 0.359145657340441],
+            "box_only_minus_shared_conflict": [0.3383626833275722, 0.6369998376351462],
+            "box_only_minus_sibling_or_unclear": [0.3383626833275722, 0.6369998376351462],
+            "box_only_minus_unresolved": [0.3383626833275722, 0.6369998376351462],
+            "box_union_minus_joint_open": [-0.18424633776107585, -0.02954255018475202],
+            "box_union_minus_no_judged_rival": [-0.5656520695820791, -0.26845700761971547],
+            "box_union_minus_shared_conflict": [0, 0],
+            "box_union_minus_sibling_or_unclear": [0, 0],
+            "box_union_minus_unresolved": [0, 0],
+            "hit_blocked_minus_box_only": [-0.6369998376351462, -0.3383626833275722],
+            "hit_blocked_minus_box_union": [0, 0],
+            "hit_blocked_minus_joint_open": [-0.18424633776107585, -0.02954255018475202],
+            "hit_blocked_minus_no_judged_rival": [-0.5656520695820791, -0.26845700761971547],
+            "hit_blocked_minus_shared_conflict": [0, 0],
+            "hit_blocked_minus_sibling_or_unclear": [0, 0],
+            "hit_blocked_minus_unresolved": [0, 0],
+            "joint_open_minus_no_judged_rival": [-0.49994776762312343, -0.13409627423402554],
+            "joint_open_minus_shared_conflict": [0.02954255018475202, 0.18424633776107585],
+            "joint_open_minus_sibling_or_unclear": [0.02954255018475202, 0.18424633776107585],
+            "joint_open_minus_unresolved": [0.02954255018475202, 0.18424633776107585],
+            "miss_minus_box_only": [-0.6369998376351462, -0.3383626833275722],
+            "miss_minus_box_union": [0, 0],
+            "miss_minus_hit_blocked": [0, 0],
+            "miss_minus_joint_open": [-0.18424633776107585, -0.02954255018475202],
+            "miss_minus_no_judged_rival": [-0.5656520695820791, -0.26845700761971547],
+            "miss_minus_shared_conflict": [0, 0],
+            "miss_minus_sibling_or_unclear": [0, 0],
+            "miss_minus_unresolved": [0, 0],
+            "no_judged_rival_minus_unresolved": [0.26845700761971547, 0.5656520695820791],
+            "shared_conflict_minus_no_judged_rival": [-0.5656520695820791, -0.26845700761971547],
+            "shared_conflict_minus_sibling_or_unclear": [0, 0],
+            "shared_conflict_minus_unresolved": [0, 0],
+            "sibling_or_unclear_minus_no_judged_rival": [-0.5656520695820791, -0.26845700761971547],
+            "sibling_or_unclear_minus_unresolved": [0, 0]
+          }
+        }
+      }
+    },
+    "sensitivity": {
+      "WeMM_BM25_minus_Hybrid": {
+        "ndcg10": {
+          "erase_topics": 10,
+          "maximum": {
+            "ci": [0.2610430990538629, 0.30618003548244377],
+            "mean": 0.28335874395333793
+          },
+          "minimum": {
+            "ci": [-0.33323687044271466, -0.2956744948225454],
+            "mean": -0.31473397526204444
+          },
+          "observed": {
+            "ci": [-0.04179890491707709, 0.013212132184644593],
+            "mean": -0.015269946152145407
+          },
+          "topics_with_outside": 531,
+          "unequal_credit": 6403,
+          "unjudged_in_cut": 6557
+        },
+        "recall100": {
+          "erase_topics": 20,
+          "maximum": {
+            "ci": [0.4038948035667157, 0.4368637218146676],
+            "mean": 0.42057065136161187
+          },
+          "minimum": {
+            "ci": [-0.3938739782888112, -0.3615506252307922],
+            "mean": -0.37704092308612086
+          },
+          "observed": {
+            "ci": [0.012520281605908611, 0.06041806967525476],
+            "mean": 0.03687561653663349
+          },
+          "topics_with_outside": 531,
+          "unequal_credit": 72416,
+          "unjudged_in_cut": 86487
+        }
+      },
+      "WeMM_minus_Token": {
+        "ndcg10": {
+          "erase_topics": 136,
+          "maximum": {
+            "ci": [0.3383156032832286, 0.38368294110437196],
+            "mean": 0.3589909785562184
+          },
+          "minimum": {
+            "ci": [-0.19484778306947026, -0.16111909716607228],
+            "mean": -0.17919400039565295
+          },
+          "observed": {
+            "ci": [0.12147999521932024, 0.1772502416844521],
+            "mean": 0.1475343019227061
+          },
+          "topics_with_outside": 531,
+          "unequal_credit": 5924,
+          "unjudged_in_cut": 6132
+        },
+        "recall100": {
+          "erase_topics": 49,
+          "maximum": {
+            "ci": [0.4231995856638593, 0.4538363009186107],
+            "mean": 0.43775745075180106
+          },
+          "minimum": {
+            "ci": [-0.376207366635649, -0.3433068566047193],
+            "mean": -0.3598541236959316
+          },
+          "observed": {
+            "ci": [0.04576172311647664, 0.08873952077077077],
+            "mean": 0.06566227244193346
+          },
+          "topics_with_outside": 531,
+          "unequal_credit": 68809,
+          "unjudged_in_cut": 84633
+        }
+      }
+    }
+  }
+}
