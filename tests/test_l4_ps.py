@@ -1,4 +1,7 @@
+import numpy as np
+
 from l4_ps_encode import questions
+from l4_ps_judge import audit, pair_stats
 
 
 def test_counterfactual_triplet():
@@ -7,3 +10,15 @@ def test_counterfactual_triplet():
     assert b['positive'] == a['negative'] == [1, 3]
     assert both['positive'] == [1, 2, 3, 4] and not both['negative']
     assert all(r['dev'] and r['query'].endswith(': abc') for r in (a, b, both))
+
+
+def test_order_flips_and_claim_free_veto():
+    rows = questions([dict(group='G', claim='A', sides=[[0, 2], [1]], dev=False)])
+    t = np.array([[2., 1., 3.], [-2., -1., -3.], [0., 0., 0.]])
+    flat = t * 0
+    assert pair_stats(t, rows).tolist() == [[1., 1., 0.]]
+    assert pair_stats(-t, rows).tolist() == [[0., 0., 1.]]
+    assert pair_stats(flat, rows).tolist() == [[.5, 0., 0.]]
+    arms = dict(teacher=t, F=flat, sae=flat, blank=flat, swap=-t)
+    assert audit(arms, rows)['admitted']
+    assert not audit(dict(arms, blank=t), rows)['admitted']
