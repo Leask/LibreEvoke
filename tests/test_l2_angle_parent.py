@@ -12,9 +12,18 @@ from l2_angle_run import references, training_panel
 
 
 class ParentTest(unittest.TestCase):
+    @unittest.skipUnless(hasattr(os, 'pidfd_open'), 'Requires Linux pidfd')
     def test_wrong_live_pid(self):
         with self.assertRaises(ValueError):
             parent.wait_parent(os.getpid(), timeout=0)
+
+    def test_wrong_command_closes_pidfd(self):
+        with patch.object(os, 'pidfd_open', return_value=42, create=True), \
+                patch.object(Path, 'read_bytes', return_value=b'other\0'), \
+                patch.object(os, 'close') as close:
+            with self.assertRaisesRegex(ValueError, 'Unexpected parent PID'):
+                parent.wait_parent(123, timeout=0)
+            close.assert_called_once_with(42)
 
     def test_missing_or_failed(self):
         with patch.object(Path, 'is_file', return_value=False), self.assertRaises(ValueError):

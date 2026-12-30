@@ -12,7 +12,7 @@ It sees only the two ternary recommendations (H, B): human and
 native. It must be equivariant under swapping the two movements:
 the expected sign changes sign. With canonical positive B, or
 positive H when B is zero, there are four free expectations in
-[-1,1]: agree, disagree, native only and human only. Double ties
+`[-1, 1]`: agree, disagree, native only and human only. Double ties
 must use a fair coin. Include explicit negative-native and
 agree-reverse/disagree-human (fall back to negative native on
 a single tie; fair on double tie). Compare with human, native,

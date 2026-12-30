@@ -48,7 +48,9 @@ class DissentTest(unittest.TestCase):
         t = torch.full((64,), -.4, dtype=torch.double)
         self.assertGreater(loss(t, 'Guard').item(), loss(t, 'Robust').item())
         self.assertEqual(loss(-t, 'Alert').item(), loss(-t, 'Human').item())
-        self.assertEqual(loss(t, 'Guard').item(), loss(t[:1], 'Scalar').item())
+        # Scalar and vector double kernels may round differently.
+        self.assertAlmostEqual(loss(t, 'Guard').item(),
+                               loss(t[:1], 'Scalar').item(), delta=1e-14)
 
     def test_turnover(self):
         y = np.array([2, 1, 0, 3, 3])

@@ -75,8 +75,20 @@ jobs:
                                 ':(exclude,glob)**/*.md' \
                                 ':(exclude)docs/' \
                                 ':(exclude)tests/' \
+                                ':(exclude,glob)scripts/l[1-4]_*.py' \
+                                ':(exclude,glob)scripts/l1[0-9]*_*.py' \
+                                ':(exclude)scripts/l11_pins.json' \
+                                ':(exclude)scripts/l2_background_pins.json' \
+                                ':(exclude)scripts/l2_measure.cc' \
+                                ':(exclude)scripts/l2_measure_pin.json' \
+                                ':(exclude)scripts/l2_projection_mixed.cc' \
+                                ':(exclude)scripts/l2_tile.cc' \
+                                ':(exclude)scripts/l3_lex_probe.c' \
+                                ':(exclude)scripts/l3_passage.cpp' \
+                                ':(exclude)scripts/l3_query_accum.c' \
+                                ':(exclude)scripts/l3_query_frontier.c' \
                                 ':(exclude).github/'; then
-                              echo 'Only docs, tests, or workflow metadata changed; keep the published release unchanged.'
+                              echo 'Only metadata or research changed; keep the published release unchanged.'
                               exit 0
                           fi
                           echo "${tag_name} already identifies different source; review a new version." >&2

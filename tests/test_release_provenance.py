@@ -226,6 +226,9 @@ def test_ci_runs_complete_source_syntax_and_python_tests() -> None:
     assert "! -name 'test_ng*.py'" in workflow
     assert "! -name 'test_prepare_ng*.py'" in workflow
     assert "! -name 'test_review_ng*.py'" in workflow
+    assert "! -name 'test_l[1-4]*.py'" in workflow
+    assert 'python -m pytest -q tests/test_l[1-4]*.py' in workflow
+    assert 'https://download.pytorch.org/whl/cpu' in workflow
     assert 'workflow_dispatch:' in workflow
 
 

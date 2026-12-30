@@ -141,6 +141,12 @@ coverage, and benchmark validation gates, see
 These static checks do not execute every SQL snippet or establish performance.
 For query/API changes, also run the relevant isolated PostgreSQL regressions.
 
+CI runs the L-series research suite once, outside the PostgreSQL matrix:
+`python -m pytest -q tests/test_l[1-4]*.py`. For a local replay, use the
+Python 3.12 CPU dependencies and single-thread settings in the `research-tests`
+job of [.github/workflows/ci.yml](.github/workflows/ci.yml). The live pidfd
+check requires Linux. These tests do not download model weights.
+
 ## Release Automation
 
 Release ZIPs and Docker images always carry the frozen milestone checkout.
@@ -203,8 +209,10 @@ preserve their original source and workflows for reproducibility.
    current install SQL, not transitions between Evoke beta versions.
 2. On a successful push build of `main`, `Prepare Release` checks the exact
    current commit and version, then creates or verifies `libevoke-vX.Y.Z`. It does not
-   move a published tag. Documentation-only updates do not rebuild published
+   move a published tag. Updates limited to documentation, tests, workflow
+   metadata or the listed L-series research paths do not rebuild published
    artifacts when the existing release meets the workflow's reuse checks.
+   Do not put build, runtime or packaging dependencies in those paths.
 3. `Release` builds the PostgreSQL ZIPs and the PG18 container for the reviewed
    tag. Artifacts use the `libevoke-` prefix, and images publish to
    `ghcr.io/leask/libevoke`, not the original upstream image.
