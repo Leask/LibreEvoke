@@ -1,6 +1,6 @@
 # SAE / II-42 Research Report Archive
 
-Updated: 2026-10-10
+Updated: 2026-12-30
 
 This directory is the canonical archive for research plans, experiment reports,
 design notes, milestone summaries, and route-closure documents. Research
@@ -29,6 +29,12 @@ archive, checksums, and path mapping are documented in
 [Research Artifacts](../artifacts/README.md). Small fixtures required
 by tests remain under `tests/fixtures/research/`; active experiment output
 belongs under the ignored `runs/` directory.
+
+## L4 Directional Retrieval
+
+- [Paired human judgments, offline teacher controls and encoder limits](l4-9-direction-review.zh.md)
+- [Incomplete judgments and opposite-stance displacement](l4-5-disagreement-review.zh.md)
+- [First three mechanisms and their stop decisions](l4-0-review-20261230.zh.md)
 
 ## Numbered Stages
 
