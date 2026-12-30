@@ -20,7 +20,7 @@ from l4_score import LEX, array_digest, encoded, lexical, semantic, stats, trave
 def library(pins):
     bank, _, _ = parent(*pins[:2], 'bank')
     queries, _, _ = parent(*pins[2:], 'allq')
-    docs, panel, _ = data()
+    docs, panel = data()
     keep = [i for i, r in enumerate(panel) if not r['dev']]
     query = encoded(queries, 'query', [r['query'] for r in panel])
     d = encoded(bank, 'document', [r['text'] for r in docs])

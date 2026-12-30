@@ -2,6 +2,8 @@ import numpy as np
 import pytest
 import torch
 
+import l4_profile_eval
+
 from l4_profile import center, objective, shuffled, split, subset, supervision, targets
 from l4_profile_eval import read_index
 from l4_score import semantic
@@ -91,3 +93,15 @@ def test_single_fp16_readout(tmp_path):
     assert work.tolist() == [1, 2] and size == 32769 * 4 + 3 * 6
     with pytest.raises(ValueError):
         read_index(tmp_path, 'bad', d, d['weights'], z + 1, d)
+
+
+def test_global_query_selection_keeps_all_documents(monkeypatch):
+    rows = [dict(query='x', dev=False), dict(query='y', dev=True)]
+    docs = [dict(text='u'), dict(text='v')]
+    monkeypatch.setattr(l4_profile_eval, 'parent', lambda *a: ('p', None, None))
+    monkeypatch.setattr(l4_profile_eval, 'data', lambda: (docs, rows))
+    monkeypatch.setattr(l4_profile_eval, 'encoded',
+                        lambda src, role, texts: {'ids': np.array(texts)})
+    lib, items, q, d = l4_profile_eval.library(['a', 'b', 'c', 'd'])
+    assert lib == docs and items == rows[:1]
+    assert q['ids'].tolist() == ['x'] and d['ids'].tolist() == ['u', 'v']
