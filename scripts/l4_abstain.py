@@ -163,7 +163,7 @@ def teaching(name, pin, base):
     return np.load(scores, allow_pickle=False) if meta['admitted'] else None
 
 
-def main(out, name, pin):
+def main(out, name, pin, *, trainer=train):
     enable()
     docs, rows, q, d = panel(False)
     base = frozen(docs, rows, q, d)[0]['F']
@@ -184,7 +184,7 @@ def main(out, name, pin):
         for seed in SEEDS:
             feats, original, u, c = backbone(src, records, seed, data, arm == 'T', True)
             targets = labels(rows, base, unit, risk, teacher, arm, seed)
-            model, loss, trained = train(feats, original, x, y, rows, targets, seed)
+            model, loss, trained = trainer(feats, original, x, y, rows, targets, seed)
             gated = compile_gate(model, feats, original)
             delta, visits, size = read(x, y, *gated, unit)
             i, j, target, _ = targets
