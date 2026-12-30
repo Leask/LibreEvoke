@@ -1,7 +1,16 @@
+import json
+
 import numpy as np
 
 from l4_ps_encode import questions
 from l4_ps_judge import audit, pair_stats
+from l4_ps_votes import ballot
+
+
+def test_unrelated_votes_are_not_opposition():
+    meta = json.dumps(dict(votes=[1, 2, 3, 4, 5]))
+    assert ballot(dict(metadata=meta, labels='SUPPORT')) == (3, 15, 5)
+    assert ballot(dict(metadata=meta, labels='UNDERMINE')) == (7, 15, 5)
 
 
 def test_counterfactual_triplet():

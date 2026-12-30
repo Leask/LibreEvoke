@@ -3,6 +3,7 @@ import pytest
 import torch
 
 from l4_kp_eval import frozen
+from l4_ps_bounds import extreme, separation
 from l4_ps_encode import questions
 from l4_ps_eval import report
 from l4_ps_fit import fit
@@ -65,3 +66,12 @@ def test_retention_is_mandatory_and_zero_lift_does_not_pass():
     assert report(values)['passed']
     values['H'][:, 2] -= .003
     assert not report(values)['passed']
+
+
+def test_ceiling_can_fail_and_constant_movement_is_not_polarity():
+    rows = questions([dict(group='A', claim='A', sides=[[0], [1]], dev=True)])
+    base = np.array([[2., 1.], [2., 1.], [2., 1.]])
+    assert extreme(dict(F=base, sae=base), rows, True)['dual'] == 0
+    assert separation(base, rows).tolist() == [[.5, 0., 2.5, 2.5]]
+    base[1] = [-2., -1.]
+    assert separation(base, rows).tolist() == [[1., 2.5, 0., 2.5]]
