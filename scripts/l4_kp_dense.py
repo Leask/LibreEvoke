@@ -11,8 +11,12 @@ from l4_run import check, save
 from l4_score import LEX, lexical, traverse
 
 
-def main(out):
-    docs, _, _, _, items = collection(True)
+def main(out, cohort='dev'):
+    check(cohort in ('dev', 'fit'), 'Reference cohort')
+    docs, panel, _, _, items = collection(True)
+    if cohort == 'fit':
+        items = [r for r in panel if not r['dev']]
+        check(len(items) == 137 and len(docs) == 5583, 'Full fit reference')
     queries = [r['query'] for r in items]
     texts = [r['text'] for r in docs]
     encode, model = load()
@@ -36,4 +40,4 @@ def main(out):
 
 
 if __name__ == '__main__':
-    main(Path(sys.argv[1]))
+    main(Path(sys.argv[1]), *sys.argv[2:])

@@ -31,7 +31,7 @@ def teach(name, pin, scores):
     return judge
 
 
-def fit(model, x, w, u, links, bm, target, device, steps=40):
+def fit(model, x, w, u, links, bm, target, device, steps=40, auxiliary=None):
     def tensor(values):
         return torch.as_tensor(values, device=device)
 
@@ -53,6 +53,8 @@ def fit(model, x, w, u, links, bm, target, device, steps=40):
         penalty = (raw.square().sum(-1) * active).sum() / active.sum()
         loss = (weight * torch.nn.functional.softplus(
             (predicted[low] - predicted[high]) / temp)).sum() + .01 * penalty
+        if auxiliary is not None:
+            loss = loss + auxiliary(predicted)
         if step == 0 or step == steps:
             trace.append(float(loss.detach()))
         if step == 0:
