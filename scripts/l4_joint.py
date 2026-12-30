@@ -66,10 +66,11 @@ def solve(a, cap, limit, target):
     result = milp(m.sum(0) + 1e-7, integrality=np.ones(len(upper)),
                   bounds=Bounds(0, upper),
                   constraints=LinearConstraint(m[keep], target[keep], limit[keep]),
-                  options={'mip_rel_gap': 0., 'time_limit': 3.})
+                  options={'mip_rel_gap': 1e-4 if need.sum() > 1 else 0.,
+                           'time_limit': 10.})
     if result.status == 2:
         return code
-    check(result.success, 'Unresolved integer program')
+    check(result.success, f'Unresolved integer program: {result.message}')
     code[live] = np.rint(result.x).astype(code.dtype)
     score = a @ code
     check((score >= target - 1e-6).all() and (score <= limit + 1e-6).all()
