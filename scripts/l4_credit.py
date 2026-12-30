@@ -145,7 +145,7 @@ def tensors(raw, device):
                                else torch.float64) for k, v in raw.items()}
 
 
-def train(seed, arm, x, w, t):
+def train(seed, arm, x, w, t, extra=None):
     torch.manual_seed(seed)
     head = network().to(w.device)
     opt = torch.optim.AdamW(head.parameters(), lr=.002, weight_decay=.01)
@@ -157,6 +157,8 @@ def train(seed, arm, x, w, t):
             check(torch.equal(w, v), 'Not identity')
         repairs += count
         loss = losses(v, w, t)[ARMS.index(arm)]
+        if extra is not None:
+            loss = loss + extra(v)
         loss.backward()
         nn.utils.clip_grad_norm_(head.parameters(), 1., error_if_nonfinite=True)
         opt.step()
