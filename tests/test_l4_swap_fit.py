@@ -4,6 +4,7 @@ import numpy as np
 
 from l4_swap_audit import opportunities
 from l4_swap_fit import FOLDS, reserve, supervision
+from l4_swap_interference import batch
 from l4_swap_lock import admissible, decisions
 
 
@@ -58,3 +59,14 @@ def test_hit_rates_use_per_document_legal_action_counts():
     assert result['possible'] == 1 and result['1']['found'] == 0
     assert np.isclose(result['1']['expected'], 1./3)
     assert result['3'] == dict(found=1, expected=1., credit=1.)
+
+
+def test_batch_reads_joint_ties_and_never_counts_draws_as_families():
+    rows = [dict(positive=[1], negative=[0])] * 4
+    x = np.tile([0., 2., -1.], (4, 1))
+    y = np.tile([1., 1., -1.], (4, 1))
+    keep = np.array([[1, 0], [0, 1], [1, 1], [1, 1]], bool)
+    family, lost = batch(rows, x, y, np.arange(2), keep)
+    assert family.shape == (4, 1)
+    np.testing.assert_allclose(family[:, 0], [0., 0.] + [1/np.log2(3)-1]*2)
+    assert lost.tolist() == [0, 0, 4, 4]
