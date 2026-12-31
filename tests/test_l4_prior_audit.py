@@ -4,6 +4,22 @@ import numpy as np
 import pytest
 
 from l4_prior_audit import decision, interval, verify_path
+from l4_prior_final import SinglePanel
+from l4_prior_labels import queries
+
+
+def test_multi_character_panel_is_one_fold_and_one_file_stem(monkeypatch):
+    files = []
+
+    def read(folder, name):
+        files.append(name)
+        return dict(base=np.zeros((96, 3)))
+
+    monkeypatch.setattr('l4_prior_labels.load', read)
+    label = SinglePanel('next')
+    assert queries(None, label)[0]['base'].shape == (96, 3)
+    assert files == ['next0', 'next1']
+    assert f'{label}41301' == 'next41301'
 
 
 def test_ratio_resamples_whole_claims_and_keeps_missing_counts():

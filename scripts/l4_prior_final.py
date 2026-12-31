@@ -1,5 +1,6 @@
 """Read the locked L4.19 systems on the new TRAIN panel exactly once."""
 
+from dataclasses import dataclass
 from pathlib import Path
 import sys
 
@@ -7,6 +8,19 @@ from l4_ladder import load
 from l4_prior_audit import audit, decision
 from l4_repair import verified
 from l4_run import check, save
+
+
+@dataclass(frozen=True)
+class SinglePanel:
+    """One file stem for the audit, one label for the fold batch reader."""
+
+    name: str
+
+    def __str__(self):
+        return self.name
+
+    def __iter__(self):
+        return iter((self.name,))
 
 
 def sources(name, pin):
@@ -22,7 +36,7 @@ def sources(name, pin):
 def main(out, name, pin):
     fresh, fit, bank, unit = sources(name, pin)
     table = load(bank, 'docs')
-    report, _ = audit(out, 'next', fresh, table, unit, fit)
+    report, _ = audit(out, SinglePanel('next'), fresh, table, unit, fit)
     check(report['families'] == 32, 'Incorrect test denominator')
     save(out / 'summary.json', dict(source=[name, pin], result=report,
                                     decision=decision(report)))
