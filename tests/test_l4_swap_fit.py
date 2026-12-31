@@ -3,6 +3,7 @@
 import numpy as np
 
 from l4_swap_fit import FOLDS, reserve, supervision
+from l4_swap_lock import admissible, decisions
 
 
 def test_fit_calibration_and_readout_do_not_share_families():
@@ -27,3 +28,20 @@ def test_conflict_on_shared_key_or_shared_request():
     hot = np.array([[1], [0], [1], [0]], bool)
     accepted = reserve(signed, slots, moves, hot, np.array([4., 3., 2., 1.]))
     assert accepted.tolist() == [True, False, False, True]
+
+
+def test_strict_calibration_and_positive_control_have_matched_docs():
+    r = dict(gain=.001, loss=0, exits=0, extra=0, work={'p95': 4},
+             prior_work={'p95': 4})
+    assert admissible(r)
+    for key, value in [('gain', 0.), ('loss', 1), ('exits', 1),
+                       ('extra', 1), ('work', {'p95': 5})]:
+        assert not admissible({**r, key: value})
+    mask = np.ones((3, 3, 5), bool)
+    mask[:, :, :3] = False
+    model = dict(score=np.array([0., 1., -1.]), drop=np.zeros(3, int),
+                 add=np.full(3, 4), control=np.zeros(3, bool),
+                 eligible=np.zeros(3, bool))
+    result = decisions(model, mask, np.random.default_rng(0))
+    for k in ('positive', 'random'):
+        assert result[k][0].tolist() == [1] and mask[result[k]].all()
