@@ -2,6 +2,7 @@
 
 import numpy as np
 
+from l4_swap_attribution import by_prior, decompose
 from l4_swap_audit import opportunities
 from l4_swap_fit import FOLDS, reserve, supervision
 from l4_swap_interference import batch
@@ -88,3 +89,17 @@ def test_static_exchange_order_accounts_for_both_changed_keys():
     mask[:, :, 3] = True
     odds = displacement(table, 1, mask)
     np.testing.assert_allclose(np.exp(odds), [4./10., 4./6., 4./5.])
+
+
+def test_matched_prior_does_not_change_selected_documents():
+    table = dict(S1=np.tile([1, 2, 0], (2, 1)),
+                 merit=np.tile([5., 10., 6., 4., 2.], (2, 1)),
+                 **{'1': np.ones((2, 5), np.int8)})
+    prior = by_prior(table, 1)
+    assert list(zip(*prior)) == [(0, 2, 3), (1, 2, 3)]
+    m = {k: np.zeros((2, 3, 5))
+         for k in ('own', 'opposite', 'unknown', 'visits', 'loss', 'exits')}
+    m['own'][0, 2, 3] = 1.
+    result = decompose(m, tuple(v[1:] for v in prior), prior, prior)
+    assert result['identical'] == 1 and result['prior_hit'] == 0
+    assert result['null_hit'] == .5
