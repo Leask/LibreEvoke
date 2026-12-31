@@ -32,6 +32,7 @@ belongs under the ignored `runs/` directory.
 
 ## L4 Directional Retrieval
 
+- [L4.21: cross-frame swap transfer, separate gain and risk, pooled posting budgets](l4-21-transfer.zh.md)
 - [L4.20: full-corpus single swaps, abstention, interference and visit accounting](l4-20-swap.zh.md)
 - [L4.19: residual atom priorities, conditional completion and ranking spill](l4-19-conditional.zh.md)
 - [L4.18: cross-claim atom transfer, routing ceilings and three-key selection](l4-18-ladder.zh.md)
