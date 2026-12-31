@@ -5,6 +5,7 @@ import pytest
 
 from l4_transfer_eval import decision, difference
 from l4_transfer_fit import shortlist, targets
+from l4_transfer_funnel import breakdown
 from l4_transfer_lock import allocate, first
 
 
@@ -68,3 +69,13 @@ def test_no_promotion_from_unchanged_panel_or_unproven_marginal_gain():
     assert not decision(diff, stats)['passed']
     r['panels'][0] = 0
     assert not decision(diff, stats)['improved']
+
+
+def test_cost_overlap_counts_the_same_document_not_just_totals():
+    z = np.zeros(3)
+    m = dict(own=np.array([1., 0., 1.]), opposite=z, unknown=z,
+             loss=z, exits=z, visits=np.array([1, 0, 1]))
+    masks = np.array([[False, True, False], [True, False, True]])
+    stats = breakdown(m, (np.arange(3),), np.array([0, 1, 1]), masks)
+    assert stats['costly'] == stats['higher'] == 2
+    assert stats['predicted'] == stats['overlap'] == 1
