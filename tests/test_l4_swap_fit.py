@@ -7,6 +7,7 @@ from l4_swap_audit import opportunities
 from l4_swap_fit import FOLDS, reserve, supervision
 from l4_swap_interference import batch
 from l4_swap_lock import admissible, decisions
+from l4_swap_price import bins
 from l4_swap_verify import displacement, losses
 
 
@@ -103,3 +104,13 @@ def test_matched_prior_does_not_change_selected_documents():
     result = decompose(m, tuple(v[1:] for v in prior), prior, prior)
     assert result['identical'] == 1 and result['prior_hit'] == 0
     assert result['null_hit'] == .5
+
+
+def test_price_ledger_never_offsets_rank_harm_with_saved_work():
+    own = np.array([.5, .25, -.5])
+    m = dict(own=own, opposite=np.zeros(3), unknown=np.zeros(3),
+             loss=np.zeros(3), exits=np.zeros(3), visits=np.array([0, 1, -3]))
+    good, ledger = bins(m, np.arange(3))
+    assert good.tolist() == [True, True, False]
+    assert ledger['spend'] == dict(count=1, visits=1, gain=.25)
+    assert ledger['rest'] == dict(count=1, visits=-3, gain=-.5)
