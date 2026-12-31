@@ -2,6 +2,7 @@
 
 import numpy as np
 
+from l4_swap_audit import opportunities
 from l4_swap_fit import FOLDS, reserve, supervision
 from l4_swap_lock import admissible, decisions
 
@@ -45,3 +46,15 @@ def test_strict_calibration_and_positive_control_have_matched_docs():
     result = decisions(model, mask, np.random.default_rng(0))
     for k in ('positive', 'random'):
         assert result[k][0].tolist() == [1] and mask[result[k]].all()
+
+
+def test_hit_rates_use_per_document_legal_action_counts():
+    mask = np.ones((2, 3, 2), bool)
+    mask[0, :, 1] = False
+    m = {k: np.zeros_like(mask, dtype=float)
+         for k in ('own', 'opposite', 'unknown', 'visits', 'loss', 'exits')}
+    m['own'][0, 1, 0] = 1.
+    result = opportunities(m, mask, np.arange(mask.sum()))
+    assert result['possible'] == 1 and result['1']['found'] == 0
+    assert np.isclose(result['1']['expected'], 1./3)
+    assert result['3'] == dict(found=1, expected=1., credit=1.)
