@@ -32,6 +32,7 @@ belongs under the ignored `runs/` directory.
 
 ## L4 Directional Retrieval
 
+- [L4.19: residual atom priorities, conditional completion and ranking spill](l4-19-conditional.zh.md)
 - [L4.18: cross-claim atom transfer, routing ceilings and three-key selection](l4-18-ladder.zh.md)
 - [L4.17: document switches, interference, actual posting cost and transfer failure](l4-17-switch.zh.md)
 - [L4.16: multi-view posting sets, structured choice and activation spill](l4-16-sets.zh.md)
