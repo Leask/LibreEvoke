@@ -1,7 +1,9 @@
 """No pooling of work into gain/risk and no padding in candidate unions."""
 
 import numpy as np
+import pytest
 
+from l4_transfer_eval import decision, difference
 from l4_transfer_fit import shortlist, targets
 from l4_transfer_lock import allocate, first
 
@@ -43,3 +45,26 @@ def test_no_borrowing_and_no_tail_increase_even_with_total_credit():
     assert stats['saved'] == stats['spent'] == 1
     pool[0] = False
     assert not allocate(work, step, utility, pool, rng)[1].any()
+
+
+def test_local_comparator_requires_the_same_edits():
+    all_moves = np.array([[0, 1, 2], [0, 1, 0], [6, 7, 8]])
+    local = all_moves[:, [0, 2]]
+    prices = np.array([-3, 2, 0])
+    result = difference(tuple(local), tuple(all_moves), prices)
+    assert np.stack(result).ravel().tolist() == [1, 1, 7]
+    local[2, 0] = 9
+    with pytest.raises(ValueError):
+        difference(tuple(local), tuple(all_moves), prices)
+
+
+def test_no_promotion_from_unchanged_panel_or_unproven_marginal_gain():
+    r = dict(panels=[.01]*3, gain=[.01, .001], recall=[0, 0])
+    diff = dict(policy_S=r, policy_R=r, policy_locked_local=r)
+    record = dict(loss=0, exits=0, extra=0, work={'p95': 3}, prior_work={'p95': 3})
+    stats = {'a': dict(policy=record)}
+    assert decision(diff, stats)['passed']
+    diff['policy_locked_local'] = dict(gain=[.01, -.01])
+    assert not decision(diff, stats)['passed']
+    r['panels'][0] = 0
+    assert not decision(diff, stats)['improved']
