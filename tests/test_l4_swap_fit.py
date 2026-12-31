@@ -6,6 +6,7 @@ from l4_swap_audit import opportunities
 from l4_swap_fit import FOLDS, reserve, supervision
 from l4_swap_interference import batch
 from l4_swap_lock import admissible, decisions
+from l4_swap_verify import displacement, losses
 
 
 def test_fit_calibration_and_readout_do_not_share_families():
@@ -70,3 +71,20 @@ def test_batch_reads_joint_ties_and_never_counts_draws_as_families():
     assert family.shape == (4, 1)
     np.testing.assert_allclose(family[:, 0], [0., 0.] + [1/np.log2(3)-1]*2)
     assert lost.tolist() == [0, 0, 4, 4]
+
+
+def test_joint_breaks_are_not_identified_by_subtracting_counts():
+    rows = [dict(positive=[0], negative=[1])] * 3
+    x = np.tile([2., 0.], (3, 1))
+    y = np.array([[1., 1.], [0., -1.], [2., 2.]])
+    result = losses(rows, x, y)
+    assert result == dict(single=1, coupled=1, both=0, rescued=1,
+                          demoted=0, elevated=1)
+
+
+def test_static_exchange_order_accounts_for_both_changed_keys():
+    table = dict(S1=np.array([[1, 2, 0]]), merit=np.array([[5., 10., 6., 4.]]))
+    mask = np.zeros((1, 3, 4), bool)
+    mask[:, :, 3] = True
+    odds = displacement(table, 1, mask)
+    np.testing.assert_allclose(np.exp(odds), [4./10., 4./6., 4./5.])
