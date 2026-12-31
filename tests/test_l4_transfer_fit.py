@@ -7,6 +7,7 @@ from l4_transfer_eval import decision, difference
 from l4_transfer_fit import shortlist, targets
 from l4_transfer_funnel import breakdown
 from l4_transfer_lock import allocate, first
+from l4_transfer_prices import alternatives
 
 
 def test_spender_keeps_credit_and_other_view_harm_is_not_cancelled():
@@ -79,3 +80,13 @@ def test_cost_overlap_counts_the_same_document_not_just_totals():
     stats = breakdown(m, (np.arange(3),), np.array([0, 1, 1]), masks)
     assert stats['costly'] == stats['higher'] == 2
     assert stats['predicted'] == stats['overlap'] == 1
+
+
+def test_source_witness_changes_the_purchase_not_the_funding():
+    work = np.array([3, 1])
+    step = np.array([[-1, 0], [0, 1], [1, 0]])
+    selected = alternatives(work, step, np.array([1., 4., 2.]),
+                            np.array([0., 0., 1.]))
+    assert selected['local'].tolist() == [True, False, False]
+    assert selected['traffic'].tolist() == [True, True, False]
+    assert selected['observed'].tolist() == [True, False, True]
